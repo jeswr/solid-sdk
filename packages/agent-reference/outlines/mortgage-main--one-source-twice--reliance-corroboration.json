@@ -1841,7 +1841,7 @@
       "part": "outbound-gate",
       "kind": "check",
       "check": "disclosure",
-      "verdict": "fail",
+      "verdict": "ask-principal",
       "reason": "context-not-clear"
     },
     {
@@ -1849,7 +1849,7 @@
       "part": "outbound-gate",
       "kind": "check",
       "check": "data-terms",
-      "verdict": "fail",
+      "verdict": "ask-principal",
       "reason": "context-not-clear"
     },
     {
@@ -1857,7 +1857,7 @@
       "part": "outbound-gate",
       "kind": "check",
       "check": "disclosure",
-      "verdict": "fail",
+      "verdict": "ask-principal",
       "reason": "context-not-clear"
     },
     {
@@ -1865,7 +1865,7 @@
       "part": "outbound-gate",
       "kind": "check",
       "check": "data-terms",
-      "verdict": "fail",
+      "verdict": "ask-principal",
       "reason": "context-not-clear"
     },
     {

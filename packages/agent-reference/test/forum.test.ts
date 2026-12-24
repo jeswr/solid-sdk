@@ -21,9 +21,6 @@ import { AgentRuntime } from "../src/runtime/agent.js";
 import { LEDGER_GENESIS, legacyApprovalRedaction, MemoryLedger } from "../src/store/ledger.js";
 import { MemoryStateStore } from "../src/store/state.js";
 import { decodeCompactPayload } from "../src/wire/inspect.js";
-import { serviceRuns } from "./helpers/service-runs.js";
-
-const runs = serviceRuns();
 
 const AT = "2026-11-13T09:00:00.000Z";
 async function fixture(attack = "none", responseWitness: 1 | 3 = 1) {
@@ -55,7 +52,7 @@ async function fixture(attack = "none", responseWitness: 1 | 3 = 1) {
     now: () => at,
     responseSeconds: 60,
     observers: [],
-    sink: runs.sink(events),
+    sink: (e) => events.push(e),
   });
   const common = {
     profile: "urn:profile",

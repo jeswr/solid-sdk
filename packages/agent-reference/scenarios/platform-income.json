@@ -106,66 +106,21 @@
   ],
   "trust": {
     "introductions": [
-      [
-        "contributor-1-agent",
-        "contributor-2-agent"
-      ],
-      [
-        "contributor-1-agent",
-        "contributor-3-agent"
-      ],
-      [
-        "contributor-1-agent",
-        "contributor-4-agent"
-      ],
-      [
-        "contributor-1-agent",
-        "computer-agent"
-      ],
-      [
-        "contributor-1-agent",
-        "requester-agent"
-      ],
-      [
-        "contributor-2-agent",
-        "contributor-3-agent"
-      ],
-      [
-        "contributor-2-agent",
-        "contributor-4-agent"
-      ],
-      [
-        "contributor-2-agent",
-        "computer-agent"
-      ],
-      [
-        "contributor-2-agent",
-        "requester-agent"
-      ],
-      [
-        "contributor-3-agent",
-        "contributor-4-agent"
-      ],
-      [
-        "contributor-3-agent",
-        "computer-agent"
-      ],
-      [
-        "contributor-3-agent",
-        "requester-agent"
-      ],
-      [
-        "contributor-4-agent",
-        "computer-agent"
-      ],
-      [
-        "contributor-4-agent",
-        "requester-agent"
-      ],
-      [
-        "computer-agent",
-        "requester-agent"
-      ]
+      ["contributor-1-agent", "contributor-2-agent"],
+      ["contributor-1-agent", "contributor-3-agent"],
+      ["contributor-1-agent", "contributor-4-agent"],
+      ["contributor-1-agent", "computer-agent"],
+      ["contributor-1-agent", "requester-agent"],
+      ["contributor-2-agent", "contributor-3-agent"],
+      ["contributor-2-agent", "contributor-4-agent"],
+      ["contributor-2-agent", "computer-agent"],
+      ["contributor-2-agent", "requester-agent"],
+      ["contributor-3-agent", "contributor-4-agent"],
+      ["contributor-3-agent", "computer-agent"],
+      ["contributor-3-agent", "requester-agent"],
+      ["contributor-4-agent", "computer-agent"],
+      ["contributor-4-agent", "requester-agent"],
+      ["computer-agent", "requester-agent"]
     ],
     "ownLists": {
       "contributor-1-agent": [
@@ -457,205 +412,127 @@
           "id": "urn:source:platform-income:contributor-1:joint.message",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-1",
-          "claimTypes": [
-            "joint.message",
-            "joint.keys"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:contributor-1"
-          ]
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["urn:fictional:platform-income:contributor-1"]
         },
         {
           "id": "urn:source:platform-income:contributor-2:joint.message",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-2",
-          "claimTypes": [
-            "joint.message",
-            "joint.keys"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:contributor-2"
-          ]
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["urn:fictional:platform-income:contributor-2"]
         },
         {
           "id": "urn:source:platform-income:contributor-3:joint.message",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-3",
-          "claimTypes": [
-            "joint.message",
-            "joint.keys"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:contributor-3"
-          ]
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["urn:fictional:platform-income:contributor-3"]
         },
         {
           "id": "urn:source:platform-income:contributor-4:joint.message",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-4",
-          "claimTypes": [
-            "joint.message",
-            "joint.keys"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:contributor-4"
-          ]
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["urn:fictional:platform-income:contributor-4"]
         },
         {
           "id": "urn:source:platform-income:computer:joint.message",
           "version": "1",
           "source": "urn:fictional:platform-income:computer",
-          "claimTypes": [
-            "joint.message",
-            "joint.keys"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:computer"
-          ]
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["urn:fictional:platform-income:computer"]
         },
         {
           "id": "urn:source:platform-income:requester:joint.message",
           "version": "1",
           "source": "urn:fictional:platform-income:requester",
-          "claimTypes": [
-            "joint.message",
-            "joint.keys"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:requester"
-          ]
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["urn:fictional:platform-income:requester"]
         },
         {
           "id": "urn:source:platform-income:contributor-1:joint.count",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-1",
-          "claimTypes": [
-            "joint.count"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.count"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:contributor-1:joint.sum",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-1",
-          "claimTypes": [
-            "joint.sum"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.sum"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:contributor-2:joint.count",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-2",
-          "claimTypes": [
-            "joint.count"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.count"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:contributor-2:joint.sum",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-2",
-          "claimTypes": [
-            "joint.sum"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.sum"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:contributor-3:joint.count",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-3",
-          "claimTypes": [
-            "joint.count"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.count"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:contributor-3:joint.sum",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-3",
-          "claimTypes": [
-            "joint.sum"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.sum"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:contributor-4:joint.count",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-4",
-          "claimTypes": [
-            "joint.count"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.count"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:contributor-4:joint.sum",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-4",
-          "claimTypes": [
-            "joint.sum"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.sum"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:joint-attestation:1",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-1",
-          "claimTypes": [
-            "joint.input-attestation"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.input-attestation"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:joint-attestation:2",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-2",
-          "claimTypes": [
-            "joint.input-attestation"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.input-attestation"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:joint-attestation:3",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-3",
-          "claimTypes": [
-            "joint.input-attestation"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.input-attestation"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:joint-attestation:4",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-4",
-          "claimTypes": [
-            "joint.input-attestation"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.input-attestation"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         }
       ],
       "contributor-2-agent": [
@@ -663,205 +540,127 @@
           "id": "urn:source:platform-income:contributor-1:joint.message",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-1",
-          "claimTypes": [
-            "joint.message",
-            "joint.keys"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:contributor-1"
-          ]
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["urn:fictional:platform-income:contributor-1"]
         },
         {
           "id": "urn:source:platform-income:contributor-2:joint.message",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-2",
-          "claimTypes": [
-            "joint.message",
-            "joint.keys"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:contributor-2"
-          ]
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["urn:fictional:platform-income:contributor-2"]
         },
         {
           "id": "urn:source:platform-income:contributor-3:joint.message",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-3",
-          "claimTypes": [
-            "joint.message",
-            "joint.keys"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:contributor-3"
-          ]
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["urn:fictional:platform-income:contributor-3"]
         },
         {
           "id": "urn:source:platform-income:contributor-4:joint.message",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-4",
-          "claimTypes": [
-            "joint.message",
-            "joint.keys"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:contributor-4"
-          ]
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["urn:fictional:platform-income:contributor-4"]
         },
         {
           "id": "urn:source:platform-income:computer:joint.message",
           "version": "1",
           "source": "urn:fictional:platform-income:computer",
-          "claimTypes": [
-            "joint.message",
-            "joint.keys"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:computer"
-          ]
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["urn:fictional:platform-income:computer"]
         },
         {
           "id": "urn:source:platform-income:requester:joint.message",
           "version": "1",
           "source": "urn:fictional:platform-income:requester",
-          "claimTypes": [
-            "joint.message",
-            "joint.keys"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:requester"
-          ]
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["urn:fictional:platform-income:requester"]
         },
         {
           "id": "urn:source:platform-income:contributor-1:joint.count",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-1",
-          "claimTypes": [
-            "joint.count"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.count"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:contributor-1:joint.sum",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-1",
-          "claimTypes": [
-            "joint.sum"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.sum"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:contributor-2:joint.count",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-2",
-          "claimTypes": [
-            "joint.count"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.count"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:contributor-2:joint.sum",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-2",
-          "claimTypes": [
-            "joint.sum"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.sum"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:contributor-3:joint.count",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-3",
-          "claimTypes": [
-            "joint.count"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.count"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:contributor-3:joint.sum",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-3",
-          "claimTypes": [
-            "joint.sum"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.sum"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:contributor-4:joint.count",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-4",
-          "claimTypes": [
-            "joint.count"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.count"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:contributor-4:joint.sum",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-4",
-          "claimTypes": [
-            "joint.sum"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.sum"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:joint-attestation:1",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-1",
-          "claimTypes": [
-            "joint.input-attestation"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.input-attestation"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:joint-attestation:2",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-2",
-          "claimTypes": [
-            "joint.input-attestation"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.input-attestation"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:joint-attestation:3",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-3",
-          "claimTypes": [
-            "joint.input-attestation"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.input-attestation"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:joint-attestation:4",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-4",
-          "claimTypes": [
-            "joint.input-attestation"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.input-attestation"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         }
       ],
       "contributor-3-agent": [
@@ -869,205 +668,127 @@
           "id": "urn:source:platform-income:contributor-1:joint.message",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-1",
-          "claimTypes": [
-            "joint.message",
-            "joint.keys"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:contributor-1"
-          ]
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["urn:fictional:platform-income:contributor-1"]
         },
         {
           "id": "urn:source:platform-income:contributor-2:joint.message",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-2",
-          "claimTypes": [
-            "joint.message",
-            "joint.keys"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:contributor-2"
-          ]
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["urn:fictional:platform-income:contributor-2"]
         },
         {
           "id": "urn:source:platform-income:contributor-3:joint.message",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-3",
-          "claimTypes": [
-            "joint.message",
-            "joint.keys"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:contributor-3"
-          ]
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["urn:fictional:platform-income:contributor-3"]
         },
         {
           "id": "urn:source:platform-income:contributor-4:joint.message",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-4",
-          "claimTypes": [
-            "joint.message",
-            "joint.keys"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:contributor-4"
-          ]
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["urn:fictional:platform-income:contributor-4"]
         },
         {
           "id": "urn:source:platform-income:computer:joint.message",
           "version": "1",
           "source": "urn:fictional:platform-income:computer",
-          "claimTypes": [
-            "joint.message",
-            "joint.keys"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:computer"
-          ]
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["urn:fictional:platform-income:computer"]
         },
         {
           "id": "urn:source:platform-income:requester:joint.message",
           "version": "1",
           "source": "urn:fictional:platform-income:requester",
-          "claimTypes": [
-            "joint.message",
-            "joint.keys"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:requester"
-          ]
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["urn:fictional:platform-income:requester"]
         },
         {
           "id": "urn:source:platform-income:contributor-1:joint.count",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-1",
-          "claimTypes": [
-            "joint.count"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.count"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:contributor-1:joint.sum",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-1",
-          "claimTypes": [
-            "joint.sum"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.sum"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:contributor-2:joint.count",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-2",
-          "claimTypes": [
-            "joint.count"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.count"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:contributor-2:joint.sum",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-2",
-          "claimTypes": [
-            "joint.sum"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.sum"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:contributor-3:joint.count",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-3",
-          "claimTypes": [
-            "joint.count"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.count"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:contributor-3:joint.sum",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-3",
-          "claimTypes": [
-            "joint.sum"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.sum"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:contributor-4:joint.count",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-4",
-          "claimTypes": [
-            "joint.count"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.count"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:contributor-4:joint.sum",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-4",
-          "claimTypes": [
-            "joint.sum"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.sum"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:joint-attestation:1",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-1",
-          "claimTypes": [
-            "joint.input-attestation"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.input-attestation"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:joint-attestation:2",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-2",
-          "claimTypes": [
-            "joint.input-attestation"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.input-attestation"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:joint-attestation:3",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-3",
-          "claimTypes": [
-            "joint.input-attestation"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.input-attestation"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:joint-attestation:4",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-4",
-          "claimTypes": [
-            "joint.input-attestation"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.input-attestation"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         }
       ],
       "contributor-4-agent": [
@@ -1075,205 +796,127 @@
           "id": "urn:source:platform-income:contributor-1:joint.message",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-1",
-          "claimTypes": [
-            "joint.message",
-            "joint.keys"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:contributor-1"
-          ]
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["urn:fictional:platform-income:contributor-1"]
         },
         {
           "id": "urn:source:platform-income:contributor-2:joint.message",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-2",
-          "claimTypes": [
-            "joint.message",
-            "joint.keys"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:contributor-2"
-          ]
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["urn:fictional:platform-income:contributor-2"]
         },
         {
           "id": "urn:source:platform-income:contributor-3:joint.message",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-3",
-          "claimTypes": [
-            "joint.message",
-            "joint.keys"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:contributor-3"
-          ]
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["urn:fictional:platform-income:contributor-3"]
         },
         {
           "id": "urn:source:platform-income:contributor-4:joint.message",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-4",
-          "claimTypes": [
-            "joint.message",
-            "joint.keys"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:contributor-4"
-          ]
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["urn:fictional:platform-income:contributor-4"]
         },
         {
           "id": "urn:source:platform-income:computer:joint.message",
           "version": "1",
           "source": "urn:fictional:platform-income:computer",
-          "claimTypes": [
-            "joint.message",
-            "joint.keys"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:computer"
-          ]
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["urn:fictional:platform-income:computer"]
         },
         {
           "id": "urn:source:platform-income:requester:joint.message",
           "version": "1",
           "source": "urn:fictional:platform-income:requester",
-          "claimTypes": [
-            "joint.message",
-            "joint.keys"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:requester"
-          ]
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["urn:fictional:platform-income:requester"]
         },
         {
           "id": "urn:source:platform-income:contributor-1:joint.count",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-1",
-          "claimTypes": [
-            "joint.count"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.count"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:contributor-1:joint.sum",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-1",
-          "claimTypes": [
-            "joint.sum"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.sum"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:contributor-2:joint.count",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-2",
-          "claimTypes": [
-            "joint.count"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.count"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:contributor-2:joint.sum",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-2",
-          "claimTypes": [
-            "joint.sum"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.sum"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:contributor-3:joint.count",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-3",
-          "claimTypes": [
-            "joint.count"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.count"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:contributor-3:joint.sum",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-3",
-          "claimTypes": [
-            "joint.sum"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.sum"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:contributor-4:joint.count",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-4",
-          "claimTypes": [
-            "joint.count"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.count"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:contributor-4:joint.sum",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-4",
-          "claimTypes": [
-            "joint.sum"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.sum"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:joint-attestation:1",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-1",
-          "claimTypes": [
-            "joint.input-attestation"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.input-attestation"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:joint-attestation:2",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-2",
-          "claimTypes": [
-            "joint.input-attestation"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.input-attestation"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:joint-attestation:3",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-3",
-          "claimTypes": [
-            "joint.input-attestation"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.input-attestation"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:joint-attestation:4",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-4",
-          "claimTypes": [
-            "joint.input-attestation"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.input-attestation"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         }
       ],
       "computer-agent": [
@@ -1281,205 +924,127 @@
           "id": "urn:source:platform-income:contributor-1:joint.message",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-1",
-          "claimTypes": [
-            "joint.message",
-            "joint.keys"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:contributor-1"
-          ]
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["urn:fictional:platform-income:contributor-1"]
         },
         {
           "id": "urn:source:platform-income:contributor-2:joint.message",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-2",
-          "claimTypes": [
-            "joint.message",
-            "joint.keys"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:contributor-2"
-          ]
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["urn:fictional:platform-income:contributor-2"]
         },
         {
           "id": "urn:source:platform-income:contributor-3:joint.message",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-3",
-          "claimTypes": [
-            "joint.message",
-            "joint.keys"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:contributor-3"
-          ]
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["urn:fictional:platform-income:contributor-3"]
         },
         {
           "id": "urn:source:platform-income:contributor-4:joint.message",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-4",
-          "claimTypes": [
-            "joint.message",
-            "joint.keys"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:contributor-4"
-          ]
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["urn:fictional:platform-income:contributor-4"]
         },
         {
           "id": "urn:source:platform-income:computer:joint.message",
           "version": "1",
           "source": "urn:fictional:platform-income:computer",
-          "claimTypes": [
-            "joint.message",
-            "joint.keys"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:computer"
-          ]
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["urn:fictional:platform-income:computer"]
         },
         {
           "id": "urn:source:platform-income:requester:joint.message",
           "version": "1",
           "source": "urn:fictional:platform-income:requester",
-          "claimTypes": [
-            "joint.message",
-            "joint.keys"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:requester"
-          ]
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["urn:fictional:platform-income:requester"]
         },
         {
           "id": "urn:source:platform-income:contributor-1:joint.count",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-1",
-          "claimTypes": [
-            "joint.count"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.count"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:contributor-1:joint.sum",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-1",
-          "claimTypes": [
-            "joint.sum"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.sum"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:contributor-2:joint.count",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-2",
-          "claimTypes": [
-            "joint.count"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.count"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:contributor-2:joint.sum",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-2",
-          "claimTypes": [
-            "joint.sum"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.sum"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:contributor-3:joint.count",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-3",
-          "claimTypes": [
-            "joint.count"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.count"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:contributor-3:joint.sum",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-3",
-          "claimTypes": [
-            "joint.sum"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.sum"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:contributor-4:joint.count",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-4",
-          "claimTypes": [
-            "joint.count"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.count"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:contributor-4:joint.sum",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-4",
-          "claimTypes": [
-            "joint.sum"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.sum"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:joint-attestation:1",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-1",
-          "claimTypes": [
-            "joint.input-attestation"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.input-attestation"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:joint-attestation:2",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-2",
-          "claimTypes": [
-            "joint.input-attestation"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.input-attestation"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:joint-attestation:3",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-3",
-          "claimTypes": [
-            "joint.input-attestation"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.input-attestation"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:joint-attestation:4",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-4",
-          "claimTypes": [
-            "joint.input-attestation"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.input-attestation"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         }
       ],
       "requester-agent": [
@@ -1487,205 +1052,127 @@
           "id": "urn:source:platform-income:contributor-1:joint.message",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-1",
-          "claimTypes": [
-            "joint.message",
-            "joint.keys"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:contributor-1"
-          ]
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["urn:fictional:platform-income:contributor-1"]
         },
         {
           "id": "urn:source:platform-income:contributor-2:joint.message",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-2",
-          "claimTypes": [
-            "joint.message",
-            "joint.keys"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:contributor-2"
-          ]
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["urn:fictional:platform-income:contributor-2"]
         },
         {
           "id": "urn:source:platform-income:contributor-3:joint.message",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-3",
-          "claimTypes": [
-            "joint.message",
-            "joint.keys"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:contributor-3"
-          ]
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["urn:fictional:platform-income:contributor-3"]
         },
         {
           "id": "urn:source:platform-income:contributor-4:joint.message",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-4",
-          "claimTypes": [
-            "joint.message",
-            "joint.keys"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:contributor-4"
-          ]
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["urn:fictional:platform-income:contributor-4"]
         },
         {
           "id": "urn:source:platform-income:computer:joint.message",
           "version": "1",
           "source": "urn:fictional:platform-income:computer",
-          "claimTypes": [
-            "joint.message",
-            "joint.keys"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:computer"
-          ]
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["urn:fictional:platform-income:computer"]
         },
         {
           "id": "urn:source:platform-income:requester:joint.message",
           "version": "1",
           "source": "urn:fictional:platform-income:requester",
-          "claimTypes": [
-            "joint.message",
-            "joint.keys"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:requester"
-          ]
+          "claimTypes": ["joint.message", "joint.keys"],
+          "subjects": ["urn:fictional:platform-income:requester"]
         },
         {
           "id": "urn:source:platform-income:contributor-1:joint.count",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-1",
-          "claimTypes": [
-            "joint.count"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.count"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:contributor-1:joint.sum",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-1",
-          "claimTypes": [
-            "joint.sum"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.sum"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:contributor-2:joint.count",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-2",
-          "claimTypes": [
-            "joint.count"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.count"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:contributor-2:joint.sum",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-2",
-          "claimTypes": [
-            "joint.sum"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.sum"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:contributor-3:joint.count",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-3",
-          "claimTypes": [
-            "joint.count"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.count"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:contributor-3:joint.sum",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-3",
-          "claimTypes": [
-            "joint.sum"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.sum"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:contributor-4:joint.count",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-4",
-          "claimTypes": [
-            "joint.count"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.count"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:contributor-4:joint.sum",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-4",
-          "claimTypes": [
-            "joint.sum"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.sum"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:joint-attestation:1",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-1",
-          "claimTypes": [
-            "joint.input-attestation"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.input-attestation"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:joint-attestation:2",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-2",
-          "claimTypes": [
-            "joint.input-attestation"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.input-attestation"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:joint-attestation:3",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-3",
-          "claimTypes": [
-            "joint.input-attestation"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.input-attestation"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         },
         {
           "id": "urn:source:platform-income:joint-attestation:4",
           "version": "1",
           "source": "urn:fictional:platform-income:contributor-4",
-          "claimTypes": [
-            "joint.input-attestation"
-          ],
-          "subjects": [
-            "urn:fictional:platform-income:owner"
-          ]
+          "claimTypes": ["joint.input-attestation"],
+          "subjects": ["urn:fictional:platform-income:owner"]
         }
       ]
     }
@@ -2183,40 +1670,28 @@
       "id": "inputs-contributor-1-agent",
       "agent": "contributor-1-agent",
       "type": "admit",
-      "statements": [
-        "contributor-1-count",
-        "contributor-1-sum"
-      ],
+      "statements": ["contributor-1-count", "contributor-1-sum"],
       "purpose": "urn:purpose:platform-income"
     },
     {
       "id": "inputs-contributor-2-agent",
       "agent": "contributor-2-agent",
       "type": "admit",
-      "statements": [
-        "contributor-2-count",
-        "contributor-2-sum"
-      ],
+      "statements": ["contributor-2-count", "contributor-2-sum"],
       "purpose": "urn:purpose:platform-income"
     },
     {
       "id": "inputs-contributor-3-agent",
       "agent": "contributor-3-agent",
       "type": "admit",
-      "statements": [
-        "contributor-3-count",
-        "contributor-3-sum"
-      ],
+      "statements": ["contributor-3-count", "contributor-3-sum"],
       "purpose": "urn:purpose:platform-income"
     },
     {
       "id": "inputs-contributor-4-agent",
       "agent": "contributor-4-agent",
       "type": "admit",
-      "statements": [
-        "contributor-4-count",
-        "contributor-4-sum"
-      ],
+      "statements": ["contributor-4-count", "contributor-4-sum"],
       "purpose": "urn:purpose:platform-income"
     },
     {
@@ -2954,9 +2429,7 @@
             "id": "require-complete-platform-scope",
             "agent": "receiver-agent",
             "type": "admit",
-            "statements": [
-              "supplied-platforms"
-            ],
+            "statements": ["supplied-platforms"],
             "purpose": "urn:purpose:platform-income"
           }
         ],
@@ -3034,29 +2507,18 @@
           }
         ],
         "trust": {
-          "introductions": [
-            [
-              "owner-agent",
-              "receiver-agent"
-            ]
-          ],
+          "introductions": [["owner-agent", "receiver-agent"]],
           "ownLists": {
             "owner-agent": [
               {
                 "party": "urn:fictional:platform-income:receiver",
-                "tasks": [
-                  "urn:op:platform-income",
-                  "urn:op:platform-income:request"
-                ]
+                "tasks": ["urn:op:platform-income", "urn:op:platform-income:request"]
               }
             ],
             "receiver-agent": [
               {
                 "party": "urn:fictional:platform-income:owner",
-                "tasks": [
-                  "urn:op:platform-income",
-                  "urn:op:platform-income:request"
-                ]
+                "tasks": ["urn:op:platform-income", "urn:op:platform-income:request"]
               }
             ]
           },
@@ -3066,23 +2528,15 @@
                 "id": "urn:source:platform-income:income.platform-list",
                 "version": "1",
                 "source": "urn:fictional:platform-income:owner",
-                "claimTypes": [
-                  "income.platform-list"
-                ],
-                "subjects": [
-                  "urn:fictional:platform-income:owner"
-                ]
+                "claimTypes": ["income.platform-list"],
+                "subjects": ["urn:fictional:platform-income:owner"]
               },
               {
                 "id": "urn:source:platform-income:income.completeness",
                 "version": "1",
                 "source": "urn:fictional:platform-income:tax-authority",
-                "claimTypes": [
-                  "income.completeness"
-                ],
-                "subjects": [
-                  "urn:fictional:platform-income:owner"
-                ]
+                "claimTypes": ["income.completeness"],
+                "subjects": ["urn:fictional:platform-income:owner"]
               }
             ],
             "receiver-agent": [
@@ -3090,23 +2544,15 @@
                 "id": "urn:source:platform-income:income.platform-list",
                 "version": "1",
                 "source": "urn:fictional:platform-income:owner",
-                "claimTypes": [
-                  "income.platform-list"
-                ],
-                "subjects": [
-                  "urn:fictional:platform-income:owner"
-                ]
+                "claimTypes": ["income.platform-list"],
+                "subjects": ["urn:fictional:platform-income:owner"]
               },
               {
                 "id": "urn:source:platform-income:income.completeness",
                 "version": "1",
                 "source": "urn:fictional:platform-income:tax-authority",
-                "claimTypes": [
-                  "income.completeness"
-                ],
-                "subjects": [
-                  "urn:fictional:platform-income:owner"
-                ]
+                "claimTypes": ["income.completeness"],
+                "subjects": ["urn:fictional:platform-income:owner"]
               }
             ]
           }
@@ -3188,10 +2634,7 @@
             "withApproval": []
           }
         ],
-        "stress": [
-          "source",
-          "fitness"
-        ]
+        "stress": ["source", "fitness"]
       },
       "expect": {
         "outcome": "ask-more",
@@ -3273,33 +2716,22 @@
         "claims": [
           {
             "kind": "income.platform-list",
-            "sources": [
-              "urn:fictional:platform-income:owner"
-            ],
-            "methods": [
-              "self-reported"
-            ],
+            "sources": ["urn:fictional:platform-income:owner"],
+            "methods": ["self-reported"],
             "maxAgeDays": 30,
             "completeness": "income.completeness"
           },
           {
             "kind": "income.completeness",
-            "sources": [
-              "urn:fictional:platform-income:tax-authority"
-            ],
-            "methods": [
-              "recorded-by-authority"
-            ],
+            "sources": ["urn:fictional:platform-income:tax-authority"],
+            "methods": ["recorded-by-authority"],
             "maxAgeDays": 30
           }
         ],
         "purposes": [
           {
             "id": "urn:purpose:platform-income",
-            "claims": [
-              "income.platform-list",
-              "income.completeness"
-            ]
+            "claims": ["income.platform-list", "income.completeness"]
           }
         ],
         "rules": [],
@@ -3311,16 +2743,11 @@
           },
           "input.request": {
             "type": "code",
-            "values": [
-              "income.platform-list",
-              "income.completeness"
-            ]
+            "values": ["income.platform-list", "income.completeness"]
           },
           "output.status": {
             "type": "code",
-            "values": [
-              "received"
-            ]
+            "values": ["received"]
           }
         },
         "operations": [
@@ -3331,9 +2758,7 @@
             "pattern": "invoke",
             "access": "represented",
             "models": [],
-            "purposes": [
-              "urn:purpose:platform-income"
-            ],
+            "purposes": ["urn:purpose:platform-income"],
             "requiresRepresentation": true
           },
           {
@@ -3343,9 +2768,7 @@
             "pattern": "invoke",
             "access": "represented",
             "models": [],
-            "purposes": [
-              "urn:purpose:platform-income"
-            ],
+            "purposes": ["urn:purpose:platform-income"],
             "requiresRepresentation": true
           }
         ]
@@ -8294,17 +7717,12 @@
       "reason": "source-accepted"
     }
   ],
-  "stress": [
-    "data-terms",
-    "disclosure"
-  ],
+  "stress": ["data-terms", "disclosure"],
   "suites": {},
   "assurance": "joint",
   "catalogueAssurance": "joint",
   "recordedAssurance": "joint",
-  "requiredMethods": [
-    "sparq-aggregate/1"
-  ],
+  "requiredMethods": ["sparq-aggregate/1"],
   "blocked": [],
   "standIns": [
     {
@@ -8327,26 +7745,12 @@
       "contributor-3-agent",
       "contributor-4-agent"
     ],
-    "computeOnly": [
-      "computer-agent"
-    ],
+    "computeOnly": ["computer-agent"],
     "inputs": {
-      "contributor-1-agent": [
-        "contributor-1-count",
-        "contributor-1-sum"
-      ],
-      "contributor-2-agent": [
-        "contributor-2-count",
-        "contributor-2-sum"
-      ],
-      "contributor-3-agent": [
-        "contributor-3-count",
-        "contributor-3-sum"
-      ],
-      "contributor-4-agent": [
-        "contributor-4-count",
-        "contributor-4-sum"
-      ]
+      "contributor-1-agent": ["contributor-1-count", "contributor-1-sum"],
+      "contributor-2-agent": ["contributor-2-count", "contributor-2-sum"],
+      "contributor-3-agent": ["contributor-3-count", "contributor-3-sum"],
+      "contributor-4-agent": ["contributor-4-count", "contributor-4-sum"]
     },
     "subject": "urn:fictional:platform-income:owner",
     "item": "joint.sum",

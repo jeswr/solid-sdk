@@ -74,9 +74,9 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
-    "statement": "sha-256:80debadc2312cf0458292452b36d3a0107e5b8c3ac3ccbf5182fd66eefd1ec4f"
+    "statement": "sha-256:87a957eb2038754fd11703df9b4d73ffa2d3e9e15623aec10e097c625db93d6d"
   },
   "standIns": [
     {
@@ -246,7 +246,7 @@
       "caption": "The architect's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:b0795cdb4ded9b4f25ffc806edabf0abd1ae0ad9128573836301f4bde044c984"
+        "sha-256:445d8c2ccfe7e58266dd0738a6c8a71f5b25422058fd056ac5416339a285beaf"
       ]
     },
     {
@@ -436,7 +436,7 @@
       "caption": "The architect's building height statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:d6ba2f2e2bc081abb5037efe75318c312de89cf0d478eeb3a3f8b3edd978501c"
+        "sha-256:28ffac08eab43a6f96356a9e1b65b8275b907f59562e0e4516783a5263f446f0"
       ]
     },
     {
@@ -732,7 +732,7 @@
       "caption": "The invoke message goes to The architect’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:92b08f0820eeb0df6305f36b5bb033895cbb119a5bdd9058153ae14097123437"
+        "sha-256:7dd21770be207fa484907612b07d5dd329dda5e18145bb175e0e55207fbc1bff"
       ]
     },
     {
@@ -1150,7 +1150,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:7db772a3f495af38621db530b8f89dd624365aabc9ab10e319970e8f43bb7e72"
+        "sha-256:f2b82600f0287c13850c98143fbb35da17ddd61ee112f1b3b7b4256c9f21cb22"
       ]
     },
     {
@@ -1710,7 +1710,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f339e322efab7036b21210456a9a5a0790136626dfb1be5aa2e35181c66aa3aa"
+        "sha-256:cceb5fec97b2601c76fb8677fdb864113a3e125c5f64ce3403e69be7a7e18cd4"
       ]
     },
     {
@@ -2211,7 +2211,7 @@
       "part": "outbound-gate",
       "kind": "check",
       "check": "disclosure",
-      "verdict": "pass",
+      "verdict": "ask-principal",
       "refs": [
         {
           "layer": "data-access",
@@ -2229,8 +2229,8 @@
           "id": "urn:fictional:permit-application:receiver"
         }
       ],
-      "reason": "approval-given",
-      "caption": "Context item invoke from The planning office’s agent (The planning office) is not established as needed for this purpose. The principal approved this exact text.",
+      "reason": "context-not-clear",
+      "caption": "Context item invoke from The planning office’s agent (The planning office) is not established as needed for this purpose.",
       "gateRun": 2
     },
     {
@@ -2250,7 +2250,7 @@
       "part": "outbound-gate",
       "kind": "check",
       "check": "data-terms",
-      "verdict": "pass",
+      "verdict": "ask-principal",
       "refs": [
         {
           "layer": "usage-control",
@@ -2263,8 +2263,8 @@
           "id": "urn:fictional:permit-application:receiver-agent:actor"
         }
       ],
-      "reason": "approval-given",
-      "caption": "invoke from The planning office’s agent: Default terms permit this interaction only and prohibit onward sharing. The principal approved this exact text.",
+      "reason": "context-not-clear",
+      "caption": "invoke from The planning office’s agent: Default terms permit this interaction only and prohibit onward sharing.",
       "gateRun": 2
     },
     {
@@ -2386,7 +2386,7 @@
       "caption": "The invoke message goes to The planning office’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:b87b9dbd312aea525e2f272101b77bf4f19f12b13d615200c153afd545ca453a"
+        "sha-256:35994cbdfd5c26f9a12d8c45a212f3d3d53dc39f81488989780ad72ce0f31a48"
       ]
     },
     {
@@ -3195,7 +3195,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:84d66b4d9bbb86d50995836fa773c9f12414296c8c441f3be622813d53b66e35"
+        "sha-256:0211f7e3f0e671d7ca13be1306f8c0596b8d1729df065e3df57a16621501a7e3"
       ]
     },
     {
@@ -3276,7 +3276,7 @@
       "kind": "store",
       "caption": "Model-output reading of unstructured data sha-256:2bdd48f988f43e58487d86bd83a86319ced8bc151ce13a173552684c04dffbe6; claim building height.",
       "linked": [
-        "sha-256:4f6e6599cbd02f992505b94beeaef91469dc68b081f839a0e63d253a9695f322"
+        "sha-256:8abdfacd972dcf167f4ec47078ebc7e2dbf6791842b7eecb890fe6db64f828f0"
       ]
     },
     {
@@ -3372,7 +3372,7 @@
       "caption": "Unaccepted support cannot authorize an action.",
       "gateRun": 2,
       "linked": [
-        "sha-256:f57508d5a84b823aa71ca1cc3d8337931ba5ece510cdc8b56188104644c4d8c9"
+        "sha-256:c1fb8debdcbd6227b57962df64f7b8cb1d3af4615c541e5668b7fc224d122371"
       ]
     }
   ],

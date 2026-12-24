@@ -106,9 +106,9 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
-    "statement": "sha-256:aea755472f58f1b9444233ccd5d8be769b534e86a073b28aad91116959634b8a"
+    "statement": "sha-256:51f660e56c5b9d964671982db4b3c50b839374e8e7423ea5570214115c58acf5"
   },
   "standIns": [
     {
@@ -282,7 +282,7 @@
       "caption": "The clinician's emergency declaration statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:79a2f07dfe324743524a74dd44d7883b8e4b57cee7ddead9b8918629977d1d80"
+        "sha-256:6cbb6be7b3a1639436f2cf9a7cadd3d9de7259d025d9b15143ea3e6bc66cdd75"
       ]
     },
     {
@@ -472,7 +472,7 @@
       "caption": "The family practice's clinical summary statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0f2f9cf2da335b1bf352d75678248646048dab2d6f1ea7863e2f1e32223c31c9"
+        "sha-256:8d3e032739815f69e7b55917b0d08f14e05674a7786c36c49f9b28da29bc50b4"
       ]
     },
     {
@@ -838,7 +838,7 @@
       "caption": "The invoke message goes to The patient’s record agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:150162c794e2bbf94ae64a4f1b2a825e2c2d592776ee5eadf5474267fcefb68e"
+        "sha-256:216a490ecfb0f415d4194f9e41c217e28ec05dae7406025b0a34a80abf818961"
       ]
     },
     {
@@ -1384,7 +1384,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:5dc87892da21a0659e3fb7f8a1bdbaadef466788f255cc4f23689af0d181dd33"
+        "sha-256:8f2ab273eb104b64463a7360ebf2e42be89b98ad81c44a74b1e550ce854026e7"
       ]
     },
     {
@@ -1417,10 +1417,25 @@
       "seq": 35,
       "step": 5,
       "agent": "record-agent",
-      "part": "record",
-      "kind": "record",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "fail",
+      "refs": [
+        {
+          "layer": "trust",
+          "suite": "register-chain",
+          "clause": "CORE-IN-4"
+        },
+        {
+          "layer": "authenticity",
+          "suite": "jws",
+          "clause": "CORE-IN-4"
+        }
+      ],
       "reason": "source-unknown",
-      "caption": "No current admitted professional-register role for the authenticated requester."
+      "caption": "No current admitted professional-register role for the authenticated requester.",
+      "gateRun": 3
     },
     {
       "seq": 36,
@@ -1493,7 +1508,7 @@
       "caption": "The action is stopped; nothing leaves.",
       "gateRun": 1,
       "linked": [
-        "sha-256:3afaa1594e473c7163c8f5f447c9441d598cb49d8d5a4c4f56fe20341c26ec18"
+        "sha-256:0044da5ea3a1240ebdbcd7e70fc6d59a2db7b76f317b2cc2e4e1b6ef73114adf"
       ]
     }
   ],

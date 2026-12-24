@@ -4892,10 +4892,7 @@ async function runPath(
       const count = step.statements.length;
       if (
         decisions.length !== count &&
-        !(
-          decisions.length === count + 1 &&
-          ["ask-more", "admit"].includes(decisions[count]?.outcome ?? "")
-        )
+        !(decisions.length === count + 1 && decisions[count]?.outcome === "ask-more")
       )
         throw new Error(
           `step ${step.id}: standalone gate decisions do not match the offered statements`,

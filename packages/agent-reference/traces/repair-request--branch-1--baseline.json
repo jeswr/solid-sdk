@@ -71,9 +71,9 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
-    "statement": "sha-256:61028224668fa0d80b103f58f1c3dcf053a3092dcb64ebbf1a073aa325c3498b"
+    "statement": "sha-256:361aafdd409bb83765998e8b338dd49021d6a2406f6c098edb0f6487b4c41dbf"
   },
   "standIns": [
     {
@@ -247,7 +247,7 @@
       "caption": "The tenant's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:cdd4d90e85ff9844c308581846d8a877d824f9a2f4ff8b715032721e81b275c1"
+        "sha-256:432839f562e1cb099f43b0f18a1cda99c924e05cb6da1d3161eefa0b34d806ff"
       ]
     },
     {
@@ -543,7 +543,7 @@
       "caption": "The invoke message goes to The tenant’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:1a33fa80485e03f88e529cd2e19f252f2e4d29c30e9f0e4e94658844e9aaf3c3"
+        "sha-256:8845da6ffa45ba438b3ff8971c148391d2c68b622ef7310762f8181d5323d7a4"
       ]
     },
     {
@@ -961,7 +961,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:358843261ce793054c7ddf78842786149eaadfc0477e458f94b2609e1e064d46"
+        "sha-256:6ff3dd1f33e189850b02cf7d9aa35eaa98be68bc8a53424a0b3a6e642b26bf53"
       ]
     },
     {
@@ -1393,7 +1393,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:d532d430df25d0555a6360738c8594d933f0e43f032dbd12877a22d606ffb6ab"
+        "sha-256:8dc1f6a560ec023651bfb909376e7d1ff271b87d7a78f5e74d9790aacb65bff0"
       ]
     },
     {
@@ -1766,7 +1766,7 @@
       "part": "outbound-gate",
       "kind": "check",
       "check": "disclosure",
-      "verdict": "pass",
+      "verdict": "ask-principal",
       "refs": [
         {
           "layer": "data-access",
@@ -1784,8 +1784,8 @@
           "id": "urn:fictional:repair-request:receiver"
         }
       ],
-      "reason": "approval-given",
-      "caption": "Context item invoke from The landlord’s agent (The landlord) is not established as needed for this purpose. The principal approved this exact text.",
+      "reason": "context-not-clear",
+      "caption": "Context item invoke from The landlord’s agent (The landlord) is not established as needed for this purpose.",
       "gateRun": 2
     },
     {
@@ -1805,7 +1805,7 @@
       "part": "outbound-gate",
       "kind": "check",
       "check": "data-terms",
-      "verdict": "pass",
+      "verdict": "ask-principal",
       "refs": [
         {
           "layer": "usage-control",
@@ -1818,8 +1818,8 @@
           "id": "urn:fictional:repair-request:receiver-agent:actor"
         }
       ],
-      "reason": "approval-given",
-      "caption": "invoke from The landlord’s agent: Default terms permit this interaction only and prohibit onward sharing. The principal approved this exact text.",
+      "reason": "context-not-clear",
+      "caption": "invoke from The landlord’s agent: Default terms permit this interaction only and prohibit onward sharing.",
       "gateRun": 2
     },
     {
@@ -1941,7 +1941,7 @@
       "caption": "The invoke message goes to The landlord’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:9fd2b7954a3608818a88e36629e0e59584f2f4bbd3042881c823f0cd730bfe40"
+        "sha-256:5e295ddaedece89240f1881c407f31ca79856815dd228239a02a423e11f65280"
       ]
     },
     {
@@ -2544,7 +2544,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:8f7abfce5ed42a126b7cc291e51210a4a7eec4c63b6ee24f089328983daa30c7"
+        "sha-256:0c283eb5464e16e65971941d427ad2112cca473c7230a21feb8898fdbc5f2533"
       ]
     },
     {
@@ -2599,7 +2599,7 @@
       "kind": "store",
       "caption": "Model-output reading of unstructured data sha-256:f1d51679d4375cfc1c2fd7aeaccf162f545d057c0df8887b76a88e4e7a06ecac; claim repair booking.",
       "linked": [
-        "sha-256:543ccc647ee6e86da1fa021b4a3d759ba82b8d38a82cf6f8bdae56d0a780ac41"
+        "sha-256:39d032cb48fc86981c0cd7f981027e1c678b8f413e24ae031c81941617bda20e"
       ]
     },
     {
@@ -2763,7 +2763,7 @@
       "caption": "The landlord’s agent's repair booking statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:c28df23e0eb612c61c849687faf282574538d4547c3c0b846b2a438c7a3f0102"
+        "sha-256:097de01368accc7641a1bb8a6cf3c7ab486c4bf2522c20d02baba693274d1e10"
       ]
     },
     {
@@ -2789,7 +2789,7 @@
       },
       "caption": "The landlord’s agent's repair booking statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:5e4e9b13c1c985fe9d20d27325dfc3c338a93e03c00cb34618828bf1c30566a8"
+        "sha-256:7b4f23777053958cabbfbdc79670ceff0e96c35d9e26e207cadea707c9779061"
       ]
     },
     {
@@ -2995,7 +2995,7 @@
       "caption": "The gate holds the action and asks The landlord.",
       "gateRun": 2,
       "linked": [
-        "sha-256:8e91f3e78677027695d6039a1a68707d254f3bd20832ab9cd1121a1dcaef70fe"
+        "sha-256:f6ae85e8c43368ac88f2cd9f9538998ce8b3f4b806ab976ee19b344c77487457"
       ]
     },
     {

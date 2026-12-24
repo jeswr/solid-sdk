@@ -38,7 +38,7 @@
     {
       "id": "second-holder",
       "identity": "urn:fictional:tax-agent:second-holder",
-      "name": "The accountant’s firm",
+      "name": "The accountant\u2019s firm",
       "role": "source",
       "runs": "issuer-only"
     },
@@ -46,7 +46,7 @@
       "id": "owner-agent",
       "identity": "urn:fictional:tax-agent:owner-agent",
       "actor": "urn:fictional:tax-agent:owner-agent:actor",
-      "name": "The representative’s agent",
+      "name": "The representative\u2019s agent",
       "role": "agent",
       "runs": "agent",
       "actsFor": "subject"

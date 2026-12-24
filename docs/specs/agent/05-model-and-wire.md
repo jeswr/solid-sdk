@@ -14,9 +14,6 @@ request carries its context in the document; the `describe` example is rewritten
 published message context. The draft number is unchanged, as for the other documents revised
 on those dates.
 
-Revised 24 December 2026: the table of IRI forms in MW-1a lists clauses and rules. The draft
-number is unchanged.
-
 **Question: what, exactly, is a message made of, and does every part of the agent read it
 the same way?**
 
@@ -71,8 +68,6 @@ tool may fold it out of sight.
   | A parameter | `https://answerableagents.org/ns/parameter/<parameter>` |
   | A configuration | `https://answerableagents.org/ns/config/<configuration>/<version>` |
   | A version of a specification | `https://answerableagents.org/ns/spec/<document>/<version>` |
-  | A numbered clause of a specification | `https://answerableagents.org/ns/clause/<clause>`, such as `…/ns/clause/CORE-C-2` |
-  | A rule that states how a clause is decided | `https://answerableagents.org/ns/rule/<rule>`, such as `…/ns/rule/step-up` |
 
   Things that are described one at a time have an IRI with a path and no fragment, so that
   each can be fetched on its own. The last part of the path is always the identifier the

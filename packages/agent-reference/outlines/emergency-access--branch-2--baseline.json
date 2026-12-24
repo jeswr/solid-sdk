@@ -230,6 +230,14 @@
     },
     {
       "agent": "record-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "fail",
+      "reason": "source-unknown"
+    },
+    {
+      "agent": "record-agent",
       "part": "outbound-gate",
       "kind": "check",
       "check": "mandate",

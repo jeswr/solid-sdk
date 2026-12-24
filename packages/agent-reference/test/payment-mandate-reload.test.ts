@@ -426,6 +426,7 @@ it("runs the generic outbound checks and preserves the held payment and its exac
   ];
   expect(releasedChecks.map(({ check, verdict, reason }) => [check, verdict, reason])).toEqual([
     ...expectedRelease,
+    ...expectedRelease,
     ["evidence", "pass", "evidence-complete"],
   ]);
   expect(releasedChecks.slice(-2).map(({ caption }) => caption)).toEqual([

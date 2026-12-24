@@ -43,9 +43,6 @@ function transactionalRecords(): TestRealTransaction {
         async delete(id) {
           staged.delete(id);
         },
-        async deleteAll(prefix) {
-          for (const id of [...staged.keys()]) if (id.startsWith(prefix)) staged.delete(id);
-        },
       });
       rows = staged;
       return output;

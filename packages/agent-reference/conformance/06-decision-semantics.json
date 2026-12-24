@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Claude Opus 5.6; AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Claude Opus 5.5 (Brief 60-38); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Codex GPT-6 (Brief 60-38f); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36d); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38h); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43); AUTHORED-BY Claude Fable 5.2 (Brief 60-45); AUTHORED-BY Claude Fable 5.2 (Brief 70d)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Claude Opus 5.5 (Brief 60-38); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Codex GPT-6 (Brief 60-38f); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36d); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38h); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43); AUTHORED-BY Claude Fable 5.2 (Brief 60-45); AUTHORED-BY Claude Fable 5.2 (Brief 70d)",
   "schema": "agent-conformance/0.1",
   "document": "06-decision-semantics.md",
   "requirements": [
@@ -13,7 +13,7 @@
         "mortgage-main--profile-key-swapped--identity-webid.json"
       ],
       "reasons": [],
-      "note": "The gates run the checks in the phases of CORE-C-1c and stop before source assessment when integrity fails, and test/gate-runs.test.ts asserts the order for every gate run of every published trace. The 15 recordings that need a proof adapter (listed in test/gate-runs.test.ts) are older and do not meet it yet."
+      "note": "The gates run the checks in the phases of CORE-C-1c and stop before source assessment when integrity fails, but no test asserts the order per gate run, and the payment evaluation in mortgage-main--baseline records two passes over the action in one gate run."
     },
     {
       "id": "CORE-C-1a",
@@ -35,44 +35,30 @@
     },
     {
       "id": "CORE-C-1c",
-      "status": "partly",
-      "code": [
-        "src/engine/gate-runs.ts",
-        "src/gates/outbound.ts",
-        "src/gates/inbound.ts",
-        "src/runtime/agent.ts"
-      ],
-      "tests": ["test/gate-runs.test.ts"],
-      "traces": ["mortgage-main--baseline.json"],
+      "status": "not-met",
+      "code": ["src/gates/outbound.ts", "src/gates/inbound.ts", "src/runtime/agent.ts"],
+      "tests": [],
+      "traces": [],
       "reasons": [],
-      "note": "The scenario runner applies the ordering assertion to every gate run before it writes a trace, and test/gate-runs.test.ts applies it to every published trace. The 15 recordings that need a proof adapter (listed in test/gate-runs.test.ts) are older and do not meet it yet."
+      "note": "No test applies the ordering assertion to gate runs. Applied by hand to the committed traces it holds for every inbound run and 96 of 97 outbound runs of the nine required baseline scenarios; the exception is the payment run in mortgage-main--baseline, where a second pass over the action is not a new gate run. Other published traces also break it: runs of some data access profiles record source before integrity, and some re-evaluations after a hold share a gate run."
     },
     {
       "id": "CORE-C-1d",
       "status": "partly",
       "code": ["src/trace/types.ts", "src/runtime/agent.ts"],
-      "tests": ["test/gate-runs.test.ts", "test/gate-runs-runtime.test.ts"],
+      "tests": [],
       "traces": ["mortgage-main--baseline.json"],
       "reasons": [],
-      "note": "The runtime and each service give an evaluation one identifier, open a new run for a new evaluation and refuse to go on over a blocking verdict, and test/gate-runs.test.ts asserts one decision, and nothing after it, for every run of every published trace. Identifiers start again at 1 when a runtime restarts, and the wait for the record still records a decision (CORE-OUT-9a). The 15 recordings that need a proof adapter (listed in test/gate-runs.test.ts) are older and do not meet it yet."
+      "note": "Trace events carry a gateRun number for each agent and gate, but the field is optional, a re-evaluation after an approval can keep the number of the run that asked, and no test asserts one decision for each run."
     },
     {
       "id": "CORE-C-2",
       "status": "partly",
       "code": ["src/gates/inbound.ts", "src/gates/outbound.ts", "src/gates/common.ts"],
-      "tests": [
-        "test/gate-runs.test.ts",
-        "test/gate-runs-runtime.test.ts",
-        "test/traces.test.ts",
-        "test/confinement.test.ts"
-      ],
-      "traces": [
-        "mortgage-main--baseline.json",
-        "mortgage-over-ask--baseline.json",
-        "insurance-claim-photos--baseline.json"
-      ],
+      "tests": ["test/traces.test.ts", "test/confinement.test.ts"],
+      "traces": ["mortgage-main--baseline.json", "mortgage-over-ask--baseline.json", "insurance-claim-photos--baseline.json"],
       "reasons": [],
-      "note": "Admission and release require pass or reasoned not-applicable verdicts from the checks of the final evaluation. An evaluation after an approval is a new gate run whose verdict is a pass with approval-given, the runtime throws before it records or releases an outcome that a verdict of the run rules out, and test/gate-runs.test.ts asserts it for every published trace. A message whose failed item is withheld is still admitted (section 5.2). The 15 recordings that need a proof adapter (listed in test/gate-runs.test.ts) are older and do not meet it yet."
+      "note": "Admission and release require pass or reasoned not-applicable verdicts from the checks of the final evaluation, but the evaluation after an approval is recorded in the gate run that asked, so published outbound runs hold an ask-principal verdict and end in go, as run 2 of insurance-claim-photos--baseline does at events 81 to 86."
     },
     {
       "id": "CORE-C-3",
@@ -89,25 +75,6 @@
       ],
       "reasons": ["indeterminate-policy"],
       "note": "The gates keep indeterminate results from becoming permission and can seek a remedy or approval when allowed, but two published runs end an outbound gate run in ask-more outside CORE-OUT-15: a wait for an unreachable record store, and a missed acknowledgement recorded with result-uncertain."
-    },
-    {
-      "id": "CORE-C-3a",
-      "status": "partly",
-      "code": [
-        "src/engine/gate-runs.ts",
-        "src/runtime/agent.ts",
-        "src/gates/outbound.ts",
-        "src/gates/inbound.ts"
-      ],
-      "tests": [
-        "test/gate-runs.test.ts",
-        "test/gate-runs-runtime.test.ts",
-        "test/formal-data.test.ts",
-        "test/content.test.ts"
-      ],
-      "traces": ["mortgage-main--baseline.json"],
-      "reasons": [],
-      "note": "The scenario runner and test/gate-runs.test.ts assert for every outbound gate run that no stop or ask for more is overridden by a weaker outcome, and that no message is admitted over a question to the principal. A trace does not say whether the sender could cure a failure, so the inbound order between refuse and ask for more is checked only as far as the formal rules allow."
     },
     {
       "id": "CORE-C-4",
@@ -215,14 +182,13 @@
       "status": "partly",
       "code": ["src/gates/inbound.ts", "src/runtime/agent.ts"],
       "tests": [
-        "test/runtime-graph-ingress.test.ts",
         "test/sender-rate.test.ts",
         "test/scenario-runs.test.ts",
         "test/refusal-scenarios.test.ts"
       ],
       "traces": ["mortgage-replay--baseline.json"],
       "reasons": ["replay-conflict"],
-      "note": "An exact redelivery is reported as a duplicate and returns the first reply without a second evaluation, and changed content under a seen identifier fails with replay-conflict, but no test covers a redelivery while the first evaluation is held or after the window has closed, the replay key is not shown to be scoped to the sender, and no trace records the outbound gate run for a reply that is sent again; the inbound gate checks the proof, then the audience, then the time window, and the runtime checks the replay key after them, which is the order the clause states and test/runtime-graph-ingress.test.ts asserts for the audience and the time window."
+      "note": "An exact redelivery is reported as a duplicate and returns the first reply without a second evaluation, and changed content under a seen identifier fails with replay-conflict, but no test covers a redelivery while the first evaluation is held or after the window has closed, the replay key is not shown to be scoped to the sender, and no trace records the outbound gate run for a reply that is sent again; the inbound gate checks the proof, then the audience, then the time window, and the runtime checks the replay key after them, which is the order the clause states, but no test asserts that order."
     },
     {
       "id": "CORE-IN-3",

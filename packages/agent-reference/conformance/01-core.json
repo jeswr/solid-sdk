@@ -321,7 +321,7 @@
       "tests": ["test/anonymous.test.ts", "test/runtime-graph-ingress.test.ts"],
       "traces": ["mortgage-main--baseline.json", "mortgage-main--identity-anonymous.json"],
       "reasons": [],
-      "note": "The inbound gate admits a public request after the form, window, audience and replay checks, but it records the result as intact and cites the rule for signed messages; the code unsigned-public-request is not in the registry version that public-read/0.1 pins (it is a recorded Pass code, so no message context needs to define it), so the recording rule cannot be met under that version, and no test asserts that replay-conflict comes last, although the runtime checks the replay key after the gate has checked eligibility, the audience and the time window in the order that test/runtime-graph-ingress.test.ts asserts."
+      "note": "The inbound gate admits a public request after the form, window, audience and replay checks, but it records the result as intact and cites the rule for signed messages; the code unsigned-public-request is not in the registry version that public-read/0.1 pins (it is a recorded Pass code, so no message context needs to define it), so the recording rule cannot be met under that version, and no test asserts the order of precedence among unsigned-not-allowed, wrong-audience, expired and replay-conflict, although the inbound gate checks them in the order the clause gives (eligibility, then audience, then time window, with the replay key checked afterwards by the runtime)."
     },
     {
       "id": "CORE-E-2",

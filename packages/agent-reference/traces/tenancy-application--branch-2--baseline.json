@@ -82,9 +82,9 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
-    "statement": "sha-256:c47304f88f1de29955d6c99f6cf1169183ec84cfc7f66de34592d05d9e6ba575"
+    "statement": "sha-256:148402cedcaafd5811a8dfce4a3a2b5d47b67c4f6f63896bc3130048add48838"
   },
   "standIns": [
     {
@@ -372,7 +372,7 @@
       "caption": "The propose message goes to The tenant’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:82f7e7497b2bf3ee89fae02484a71d2979d43bd9736bb5ba594b4d41b6753118"
+        "sha-256:24aa6f71f26785d61a03097216f30610df979d8b2352dd8f1d6dc130eb12566c"
       ]
     },
     {
@@ -820,7 +820,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:6cdbbb488837317ec5244291b05f23df6d15553126eafb9bc5e2f67692069116"
+        "sha-256:329a3e33da9145c53f5c1da50acfe2eafbce1d268c7dc5222550b5515c500859"
       ]
     },
     {
@@ -1090,7 +1090,7 @@
       "caption": "The propose message goes to The letting agency’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:78d9ca34a18ef4645f0931b03b64171676b702041ecd748472213bf258af7fa7"
+        "sha-256:a7bec4b4a90928d6cc361f6416a20222691e15435c73733a3d6e2d241a65ef28"
       ]
     },
     {
@@ -1552,7 +1552,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:7bc91864bf8c8b0721d9b319ef386c661026031c17a7df6f179d8bb157064e5d"
+        "sha-256:1dfb36d4020c2f302da5ee3dbad4d2dfd1c6181f010feea2e7bff2ce4458b091"
       ]
     },
     {
@@ -1822,7 +1822,7 @@
       "caption": "The propose message goes to The tenant’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:4b122f7a0d9550fcdf76ea937ac5796b0f99e232e5c9f1c77a6b03337c56109e"
+        "sha-256:b0523f84f304fef07610f38ed1bd006b150b4cf21e2a8a5e5ea4475dfca23896"
       ]
     },
     {
@@ -2284,7 +2284,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:6f51e9c9f548c5d43433aa3797b04c49cf4c0e44797914eeafa081f841054928"
+        "sha-256:fbe2ca9c0f9d5e38d119fe96fb17b8425ad9b8747e37d7d0625b4d2e75170bae"
       ]
     },
     {
@@ -2480,6 +2480,35 @@
       },
       "part": "outbound-gate",
       "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "refs": [
+        {
+          "layer": "data-access",
+          "suite": "by-value",
+          "clause": "CORE-OUT-4"
+        }
+      ],
+      "reason": "no-personal-data",
+      "caption": "The gate establishes from the vocabulary that the actual payload is only public query parameters.",
+      "gateRun": 2
+    },
+    {
+      "seq": 59,
+      "step": 4,
+      "agent": "owner-agent",
+      "actionDigest": "sha-256:b7870808b40f0988a5ccd930ae418769c0c35f02ecace13925ce81f976c76df1",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:tenancy-application",
+        "operation": "urn:op:tenancy-application",
+        "conversation": "urn:awp:engine-tenancy-application-branch-2:receiver-agent:0001",
+        "recipient": "urn:fictional:tenancy-application:receiver",
+        "purpose": "urn:purpose:tenancy-application",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
       "check": "limits-approval",
       "verdict": "fail",
       "refs": [
@@ -2494,7 +2523,7 @@
       "gateRun": 2
     },
     {
-      "seq": 59,
+      "seq": 60,
       "step": 4,
       "agent": "owner-agent",
       "actionDigest": "sha-256:b7870808b40f0988a5ccd930ae418769c0c35f02ecace13925ce81f976c76df1",
@@ -2515,7 +2544,7 @@
       "caption": "The round limit stops the message before release.",
       "gateRun": 2,
       "linked": [
-        "sha-256:2c53320f8ed7e043dbde84c6b655dd135c84a74a231d1b7ea03c3e3eabf09da8"
+        "sha-256:517f63547247a1a68b33504aab2730ef0c7b7152908d8935aadeda0706a177ba"
       ]
     }
   ],

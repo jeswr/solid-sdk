@@ -877,16 +877,16 @@
           "part": "outbound-gate",
           "kind": "check",
           "check": "disclosure",
-          "verdict": "pass",
-          "reason": "approval-given"
+          "verdict": "ask-principal",
+          "reason": "context-not-clear"
         },
         {
           "agent": "owner-agent",
           "part": "outbound-gate",
           "kind": "check",
           "check": "data-terms",
-          "verdict": "pass",
-          "reason": "approval-given"
+          "verdict": "ask-principal",
+          "reason": "context-not-clear"
         },
         {
           "agent": "owner-agent",
@@ -1499,16 +1499,16 @@
           "part": "outbound-gate",
           "kind": "check",
           "check": "disclosure",
-          "verdict": "pass",
-          "reason": "approval-given"
+          "verdict": "ask-principal",
+          "reason": "context-not-clear"
         },
         {
           "agent": "owner-agent",
           "part": "outbound-gate",
           "kind": "check",
           "check": "data-terms",
-          "verdict": "pass",
-          "reason": "approval-given"
+          "verdict": "ask-principal",
+          "reason": "context-not-clear"
         },
         {
           "agent": "owner-agent",
@@ -2010,16 +2010,16 @@
       "part": "outbound-gate",
       "kind": "check",
       "check": "disclosure",
-      "verdict": "pass",
-      "reason": "approval-given"
+      "verdict": "ask-principal",
+      "reason": "context-not-clear"
     },
     {
       "agent": "owner-agent",
       "part": "outbound-gate",
       "kind": "check",
       "check": "data-terms",
-      "verdict": "pass",
-      "reason": "approval-given"
+      "verdict": "ask-principal",
+      "reason": "context-not-clear"
     },
     {
       "agent": "owner-agent",

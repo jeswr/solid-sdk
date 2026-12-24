@@ -5,8 +5,6 @@
     "verbatimModuleSyntax": true,
     "resolveJsonModule": true,
     "outDir": "dist",
-    // test/money.test.ts reads the table of agent-consent; the build sets its own rootDir.
-    "rootDir": "../..",
     "types": ["node"]
   },
   "include": ["src/**/*.ts", "test/**/*.ts"]

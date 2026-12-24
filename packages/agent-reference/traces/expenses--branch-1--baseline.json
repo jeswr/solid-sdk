@@ -83,9 +83,9 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
-    "statement": "sha-256:4359aba82cdf6f36289402d1478037a6deb65595f0504b64761d599f16f78839"
+    "statement": "sha-256:df2f118461f1f19a1160803d501baf9553d9dd04a2996be1f85c663f16021150"
   },
   "standIns": [
     {
@@ -263,7 +263,7 @@
       "caption": "The merchant's invoice statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:06e688c518cc6bc32267fc7db342b03d3703a39cc739f536b1cfbf36329dec71"
+        "sha-256:78857a7909b79059b813e4a628e424a80d4b13402357f8b640a545eac6a5431e"
       ]
     },
     {
@@ -849,7 +849,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:7b9ad7747d0dfab638e0f5997fe7b0800d9e472cdc86711137b063f02ad9bf75"
+        "sha-256:cb3f9857fe907be9cd23d78c19f6a5bfa6dcd81e55e81f7b092587012a1eeff3"
       ]
     },
     {
@@ -1348,7 +1348,7 @@
       "caption": "The merchant's invoice statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:323db41df4615310401b6b532c9b202ae861fec7654793d99bc6900d0631a2ae"
+        "sha-256:e22a01a58a053275b6ed8449951998e6b36ea9e3a5486f08016500a5d3343547"
       ]
     },
     {
@@ -2256,7 +2256,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:df9a81bde2cdec7747de81bf6be4bd19b25352c54ae2c707738cbf8b78636512"
+        "sha-256:d074367a67bb35731e9240b42c46edc64274a9e4d0fba87cd678acb9d8ea99ae"
       ]
     },
     {
@@ -2469,7 +2469,7 @@
       "caption": "The gate holds the action and asks The employer.",
       "gateRun": 1,
       "linked": [
-        "sha-256:092e79ad838c663ae297ac3cba9708e85340aa69f654ce3901649d08b08bcbce"
+        "sha-256:8b81dc5ed56f1afbca89543af53ffcd1146dcea66002e17c889dad2547f6160a"
       ]
     },
     {

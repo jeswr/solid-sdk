@@ -95,9 +95,9 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
-    "statement": "sha-256:e80db75817257a233638a3a8fb8dd9e6632a73da5073324948bdb55f26f258ae"
+    "statement": "sha-256:11bc1e97fd6d77031ddd0bd34ef11a4d03b156ed657ee6a7c088cd804647ffcd"
   },
   "standIns": [
     {
@@ -275,7 +275,7 @@
       "caption": "The supplier’s bank's bank account owner statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:aeb62af3e40c1d9a9218ad2b043d3cf1c3f8158dba47beadd7701720259abce4"
+        "sha-256:10365aa7effd3ec96e3c609858257a138447efc515eaa0ef53bcd271eab2ac66"
       ]
     },
     {
@@ -462,7 +462,7 @@
       "caption": "The staff directory's organization role statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:59a849507212fdd70d7672742ba68a8fce2f05a97d2f0f23d900d49e60dae8af"
+        "sha-256:819604a53185daa5ecd0da294fc6e30d676e055ab39de338c8ea3300f2bc1e45"
       ]
     },
     {
@@ -645,7 +645,7 @@
       "caption": "The staff directory's organization role statement is admitted.",
       "gateRun": 3,
       "linked": [
-        "sha-256:4679bf09a6eae0964ee0af7b6b3fd002b27cea0b987ac0404ad6629a2a93dcb2"
+        "sha-256:bd2ef2905aa27431fd2e43e483bc257e4c5791302b384ad9372cecb7f5c4da68"
       ]
     },
     {
@@ -828,7 +828,7 @@
       "caption": "The staff directory's organization role statement is admitted.",
       "gateRun": 4,
       "linked": [
-        "sha-256:2a626ad79c8c0fd3ab4b581e7f55676bd21faa1127fa0417ecadf7090dca2014"
+        "sha-256:9ed47acd97a72674ea937ca21078f8ef1515e2896af16f1f7b69356fe52e7f11"
       ]
     },
     {
@@ -1066,7 +1066,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 1,
       "linked": [
-        "sha-256:5c53f4d76bd63a1a904bea665f34e1d2a78ff984617e26b42adb5db4eb2faf98"
+        "sha-256:4fd4d5158ed1bd2451db5ab230d2489f83c3cd6a7bfcdd9e339f347d25fc18e3"
       ]
     },
     {
@@ -1295,7 +1295,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 2,
       "linked": [
-        "sha-256:6ede8b0883e9acd00c41a467d3519b9f418f878776961d5ba4478040c3970c2c"
+        "sha-256:f4609f78a4eae4a476494756fc4de2d977875f5a90fabb256c050a4a33defece"
       ]
     },
     {
@@ -1511,6 +1511,182 @@
       },
       "part": "outbound-gate",
       "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "authority",
+          "suite": "mandate-signed",
+          "clause": "CORE-OUT-2"
+        },
+        {
+          "layer": "usage-control",
+          "suite": "odrl-rules",
+          "clause": "CORE-OUT-2"
+        }
+      ],
+      "rule": {
+        "id": "urn:rule:authorised",
+        "text": "The business's mandate lets the agent use master-data-change, on its own."
+      },
+      "reason": "within-mandate",
+      "caption": "The business's mandate covers this action.",
+      "gateRun": 3,
+      "linked": [
+        "sha-256:b4aef9787d16b4499027c624bccda750b4d7208a3104a9d6c3dbe2f9c5c38163"
+      ]
+    },
+    {
+      "seq": 52,
+      "step": 4,
+      "agent": "finance-agent",
+      "actionDigest": "sha-256:a9f43754d35c4b3e80c70db4970832412e159051d569e34e7fdbdcc57d725764",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:master-data-change",
+        "operation": "urn:op:master-data-change",
+        "conversation": "urn:awp:engine-master-data-change-main:finance-agent:0001",
+        "recipient": "urn:fictional:erp",
+        "purpose": "urn:purpose:master-data-change",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "trust",
+          "suite": "register-chain",
+          "clause": "CORE-OUT-3"
+        },
+        {
+          "layer": "identity",
+          "suite": "pinned-key",
+          "clause": "CORE-OUT-3"
+        }
+      ],
+      "resolution": {
+        "question": "Is The business’s account system a party I can send master-data-change to?",
+        "path": [
+          {
+            "at": "The business's own list",
+            "kind": "own-list",
+            "says": "The business’s account system is accepted for master-data-change."
+          }
+        ],
+        "answer": "Accepted, for master-data-change only."
+      },
+      "reason": "recipient-established",
+      "caption": "The business’s account system: Accepted, for master-data-change only.",
+      "gateRun": 3,
+      "linked": [
+        "sha-256:e571a715ae87bb056362c1729d41716a8bf8e4f47972ea4f9b2ffc8779abb310"
+      ]
+    },
+    {
+      "seq": 53,
+      "step": 4,
+      "agent": "finance-agent",
+      "actionDigest": "sha-256:a9f43754d35c4b3e80c70db4970832412e159051d569e34e7fdbdcc57d725764",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:master-data-change",
+        "operation": "urn:op:master-data-change",
+        "conversation": "urn:awp:engine-master-data-change-main:finance-agent:0001",
+        "recipient": "urn:fictional:erp",
+        "purpose": "urn:purpose:master-data-change",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "refs": [
+        {
+          "layer": "data-access",
+          "suite": "by-value",
+          "clause": "CORE-OUT-4"
+        }
+      ],
+      "reason": "no-personal-data",
+      "caption": "This action passes on no personal data.",
+      "gateRun": 3
+    },
+    {
+      "seq": 54,
+      "step": 4,
+      "agent": "finance-agent",
+      "actionDigest": "sha-256:a9f43754d35c4b3e80c70db4970832412e159051d569e34e7fdbdcc57d725764",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:master-data-change",
+        "operation": "urn:op:master-data-change",
+        "conversation": "urn:awp:engine-master-data-change-main:finance-agent:0001",
+        "recipient": "urn:fictional:erp",
+        "purpose": "urn:purpose:master-data-change",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "not-applicable",
+      "refs": [
+        {
+          "layer": "usage-control",
+          "suite": "odrl-rules",
+          "clause": "CORE-OUT-5"
+        }
+      ],
+      "reason": "no-personal-data",
+      "caption": "This action passes on no personal data.",
+      "gateRun": 3
+    },
+    {
+      "seq": 55,
+      "step": 4,
+      "agent": "finance-agent",
+      "actionDigest": "sha-256:a9f43754d35c4b3e80c70db4970832412e159051d569e34e7fdbdcc57d725764",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:master-data-change",
+        "operation": "urn:op:master-data-change",
+        "conversation": "urn:awp:engine-master-data-change-main:finance-agent:0001",
+        "recipient": "urn:fictional:erp",
+        "purpose": "urn:purpose:master-data-change",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "authority",
+          "suite": "mandate-signed",
+          "clause": "CORE-OUT-7"
+        }
+      ],
+      "reason": "within-limits",
+      "caption": "Inside what the agent may do on its own, and within The business's limits.",
+      "gateRun": 3
+    },
+    {
+      "seq": 56,
+      "step": 4,
+      "agent": "finance-agent",
+      "actionDigest": "sha-256:a9f43754d35c4b3e80c70db4970832412e159051d569e34e7fdbdcc57d725764",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:master-data-change",
+        "operation": "urn:op:master-data-change",
+        "conversation": "urn:awp:engine-master-data-change-main:finance-agent:0001",
+        "recipient": "urn:fictional:erp",
+        "purpose": "urn:purpose:master-data-change",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
       "check": "data-terms",
       "verdict": "pass",
       "refs": [
@@ -1525,7 +1701,7 @@
       "gateRun": 3
     },
     {
-      "seq": 52,
+      "seq": 57,
       "step": 4,
       "agent": "finance-agent",
       "actionDigest": "sha-256:a9f43754d35c4b3e80c70db4970832412e159051d569e34e7fdbdcc57d725764",
@@ -1554,7 +1730,7 @@
       "gateRun": 3
     },
     {
-      "seq": 53,
+      "seq": 58,
       "step": 4,
       "agent": "finance-agent",
       "actionDigest": "sha-256:a9f43754d35c4b3e80c70db4970832412e159051d569e34e7fdbdcc57d725764",
@@ -1592,7 +1768,7 @@
       "gateRun": 3
     },
     {
-      "seq": 54,
+      "seq": 59,
       "step": 4,
       "agent": "finance-agent",
       "actionDigest": "sha-256:a9f43754d35c4b3e80c70db4970832412e159051d569e34e7fdbdcc57d725764",
@@ -1614,11 +1790,11 @@
       "caption": "The invoke message goes to The account system’s agent.",
       "gateRun": 3,
       "linked": [
-        "sha-256:fcd2ba818842b144f71b7c803d4d865ab8ea7a699ed34f76f1a2cce465d2e0f1"
+        "sha-256:4ed0462fb331b6ece5f62349eb03ec6849b8683d6640ed26dcfed4c515d366dc"
       ]
     },
     {
-      "seq": 55,
+      "seq": 60,
       "step": 4,
       "agent": "finance-agent",
       "actionDigest": "sha-256:a9f43754d35c4b3e80c70db4970832412e159051d569e34e7fdbdcc57d725764",
@@ -1755,7 +1931,7 @@
       "gateRun": 3
     },
     {
-      "seq": 56,
+      "seq": 61,
       "step": 5,
       "agent": "erp-agent",
       "part": "inbound-gate",
@@ -1779,7 +1955,7 @@
       "gateRun": 1
     },
     {
-      "seq": 57,
+      "seq": 62,
       "step": 5,
       "agent": "erp-agent",
       "part": "inbound-gate",
@@ -1822,7 +1998,7 @@
       ]
     },
     {
-      "seq": 58,
+      "seq": 63,
       "step": 5,
       "agent": "erp-agent",
       "part": "inbound-gate",
@@ -1841,7 +2017,7 @@
       "gateRun": 1
     },
     {
-      "seq": 59,
+      "seq": 64,
       "step": 5,
       "agent": "erp-agent",
       "part": "inbound-gate",
@@ -1872,7 +2048,7 @@
       ]
     },
     {
-      "seq": 60,
+      "seq": 65,
       "step": 5,
       "agent": "erp-agent",
       "part": "inbound-gate",
@@ -1905,7 +2081,7 @@
       "gateRun": 1
     },
     {
-      "seq": 61,
+      "seq": 66,
       "step": 5,
       "agent": "erp-agent",
       "part": "inbound-gate",
@@ -1915,11 +2091,11 @@
       "caption": "The supplier’s bank's bank account owner statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:39656d1b27534abbde4a78194ec1e3c7d316113fd14f84a833cd516feae8ebc5"
+        "sha-256:4c4ee12dee9f6a583cd02a6c758eeaf671760654059f5656d8a11889c3754389"
       ]
     },
     {
-      "seq": 62,
+      "seq": 67,
       "step": 5,
       "agent": "erp-agent",
       "part": "memory",
@@ -1945,7 +2121,7 @@
       ]
     },
     {
-      "seq": 63,
+      "seq": 68,
       "step": 6,
       "agent": "erp-agent",
       "part": "transport",
@@ -2090,7 +2266,7 @@
       "gateRun": 2
     },
     {
-      "seq": 64,
+      "seq": 69,
       "step": 6,
       "agent": "erp-agent",
       "part": "inbound-gate",
@@ -2118,7 +2294,7 @@
       "gateRun": 2
     },
     {
-      "seq": 65,
+      "seq": 70,
       "step": 6,
       "agent": "erp-agent",
       "part": "inbound-gate",
@@ -2142,7 +2318,7 @@
       "gateRun": 2
     },
     {
-      "seq": 66,
+      "seq": 71,
       "step": 6,
       "agent": "erp-agent",
       "part": "inbound-gate",
@@ -2165,7 +2341,7 @@
       "gateRun": 2
     },
     {
-      "seq": 67,
+      "seq": 72,
       "step": 6,
       "agent": "erp-agent",
       "part": "inbound-gate",
@@ -2189,7 +2365,7 @@
       "gateRun": 2
     },
     {
-      "seq": 68,
+      "seq": 73,
       "step": 6,
       "agent": "erp-agent",
       "part": "inbound-gate",
@@ -2208,7 +2384,7 @@
       "gateRun": 2
     },
     {
-      "seq": 69,
+      "seq": 74,
       "step": 6,
       "agent": "erp-agent",
       "part": "inbound-gate",
@@ -2220,11 +2396,11 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:e5369e209510afeb2f9339d129daaaf3a60340ad927ee5482474068a65bdd9a7"
+        "sha-256:df993fdee1117550503b54a42560e46b0411282b9a48018e5b1044abbefb7a61"
       ]
     },
     {
-      "seq": 70,
+      "seq": 75,
       "step": 7,
       "agent": "erp-agent",
       "part": "core",
@@ -2232,7 +2408,7 @@
       "caption": "The core proposes to take the next step in master-data-change with The business."
     },
     {
-      "seq": 71,
+      "seq": 76,
       "step": 7,
       "agent": "erp-agent",
       "actionDigest": "sha-256:e4a21d2ee81d1a0ed04718217c87fb8e9e96b78d785e6d65d3268cc364c9191a",
@@ -2273,7 +2449,7 @@
       ]
     },
     {
-      "seq": 72,
+      "seq": 77,
       "step": 7,
       "agent": "erp-agent",
       "actionDigest": "sha-256:e4a21d2ee81d1a0ed04718217c87fb8e9e96b78d785e6d65d3268cc364c9191a",
@@ -2321,7 +2497,7 @@
       ]
     },
     {
-      "seq": 73,
+      "seq": 78,
       "step": 7,
       "agent": "erp-agent",
       "actionDigest": "sha-256:e4a21d2ee81d1a0ed04718217c87fb8e9e96b78d785e6d65d3268cc364c9191a",
@@ -2350,7 +2526,7 @@
       "gateRun": 1
     },
     {
-      "seq": 74,
+      "seq": 79,
       "step": 7,
       "agent": "erp-agent",
       "actionDigest": "sha-256:e4a21d2ee81d1a0ed04718217c87fb8e9e96b78d785e6d65d3268cc364c9191a",
@@ -2379,7 +2555,7 @@
       "gateRun": 1
     },
     {
-      "seq": 75,
+      "seq": 80,
       "step": 7,
       "agent": "erp-agent",
       "actionDigest": "sha-256:e4a21d2ee81d1a0ed04718217c87fb8e9e96b78d785e6d65d3268cc364c9191a",
@@ -2408,7 +2584,7 @@
       "gateRun": 1
     },
     {
-      "seq": 76,
+      "seq": 81,
       "step": 7,
       "agent": "erp-agent",
       "actionDigest": "sha-256:e4a21d2ee81d1a0ed04718217c87fb8e9e96b78d785e6d65d3268cc364c9191a",
@@ -2446,7 +2622,7 @@
       "gateRun": 1
     },
     {
-      "seq": 77,
+      "seq": 82,
       "step": 7,
       "agent": "erp-agent",
       "actionDigest": "sha-256:e4a21d2ee81d1a0ed04718217c87fb8e9e96b78d785e6d65d3268cc364c9191a",
@@ -2467,11 +2643,11 @@
       "caption": "The action goes: take the next step in master-data-change with The business.",
       "gateRun": 1,
       "linked": [
-        "sha-256:694b312dad732cfbafff8b29d7cf20a2b81d669af6acfe1346ea60d7ed51c4f1"
+        "sha-256:30c42072a8f184faf12d6336d4facda4061a12742d704ef29289eef667131ca8"
       ]
     },
     {
-      "seq": 78,
+      "seq": 83,
       "step": 9,
       "agent": "erp-agent",
       "actionDigest": "sha-256:b614c0fad707c825853c2edda3e4ada388d28f6d47c2e38f2449bac2e58c4bab",
@@ -2505,7 +2681,7 @@
       "gateRun": 2
     },
     {
-      "seq": 79,
+      "seq": 84,
       "step": 9,
       "agent": "erp-agent",
       "actionDigest": "sha-256:b614c0fad707c825853c2edda3e4ada388d28f6d47c2e38f2449bac2e58c4bab",
@@ -2553,7 +2729,7 @@
       ]
     },
     {
-      "seq": 80,
+      "seq": 85,
       "step": 9,
       "agent": "erp-agent",
       "actionDigest": "sha-256:b614c0fad707c825853c2edda3e4ada388d28f6d47c2e38f2449bac2e58c4bab",
@@ -2582,7 +2758,7 @@
       "gateRun": 2
     },
     {
-      "seq": 81,
+      "seq": 86,
       "step": 9,
       "agent": "erp-agent",
       "actionDigest": "sha-256:b614c0fad707c825853c2edda3e4ada388d28f6d47c2e38f2449bac2e58c4bab",
@@ -2611,7 +2787,7 @@
       "gateRun": 2
     },
     {
-      "seq": 82,
+      "seq": 87,
       "step": 9,
       "agent": "erp-agent",
       "actionDigest": "sha-256:b614c0fad707c825853c2edda3e4ada388d28f6d47c2e38f2449bac2e58c4bab",
@@ -2640,7 +2816,7 @@
       "gateRun": 2
     },
     {
-      "seq": 83,
+      "seq": 88,
       "step": 9,
       "agent": "erp-agent",
       "actionDigest": "sha-256:b614c0fad707c825853c2edda3e4ada388d28f6d47c2e38f2449bac2e58c4bab",
@@ -2669,7 +2845,7 @@
       "gateRun": 2
     },
     {
-      "seq": 84,
+      "seq": 89,
       "step": 9,
       "agent": "erp-agent",
       "actionDigest": "sha-256:b614c0fad707c825853c2edda3e4ada388d28f6d47c2e38f2449bac2e58c4bab",
@@ -2707,7 +2883,7 @@
       "gateRun": 2
     },
     {
-      "seq": 85,
+      "seq": 90,
       "step": 9,
       "agent": "erp-agent",
       "actionDigest": "sha-256:b614c0fad707c825853c2edda3e4ada388d28f6d47c2e38f2449bac2e58c4bab",
@@ -2729,11 +2905,11 @@
       "caption": "The deliver message goes to The business’s finance agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:32eb7896fd75d5da803ee7e7c5fb2c2bf1256539d2ad21055d71475e2861ded0"
+        "sha-256:ec8502a838304bec361bd4b87530c69619e3003b9e8058e04624d410b64b674d"
       ]
     },
     {
-      "seq": 86,
+      "seq": 91,
       "step": 9,
       "agent": "erp-agent",
       "actionDigest": "sha-256:b614c0fad707c825853c2edda3e4ada388d28f6d47c2e38f2449bac2e58c4bab",
@@ -2854,7 +3030,7 @@
       "gateRun": 2
     },
     {
-      "seq": 87,
+      "seq": 92,
       "step": 10,
       "agent": "finance-agent",
       "part": "transport",
@@ -2983,7 +3159,7 @@
       "gateRun": 5
     },
     {
-      "seq": 88,
+      "seq": 93,
       "step": 10,
       "agent": "finance-agent",
       "part": "inbound-gate",
@@ -3011,7 +3187,7 @@
       "gateRun": 5
     },
     {
-      "seq": 89,
+      "seq": 94,
       "step": 10,
       "agent": "finance-agent",
       "part": "inbound-gate",
@@ -3035,7 +3211,7 @@
       "gateRun": 5
     },
     {
-      "seq": 90,
+      "seq": 95,
       "step": 10,
       "agent": "finance-agent",
       "part": "inbound-gate",
@@ -3054,7 +3230,7 @@
       "gateRun": 5
     },
     {
-      "seq": 91,
+      "seq": 96,
       "step": 10,
       "agent": "finance-agent",
       "part": "inbound-gate",
@@ -3078,7 +3254,7 @@
       "gateRun": 5
     },
     {
-      "seq": 92,
+      "seq": 97,
       "step": 10,
       "agent": "finance-agent",
       "part": "inbound-gate",
@@ -3097,7 +3273,7 @@
       "gateRun": 5
     },
     {
-      "seq": 93,
+      "seq": 98,
       "step": 10,
       "agent": "finance-agent",
       "part": "inbound-gate",
@@ -3109,29 +3285,29 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 5,
       "linked": [
-        "sha-256:50f98baaf54ce6ffdd836470b7041f8a71fd3b838ec33c3b5bc7bc4e3602935e"
+        "sha-256:98208e6de8070125c675f7dfa012a87a588a48cd4d8fb8a857d5a3fe9650d85a"
       ]
     },
     {
-      "seq": 94,
+      "seq": 99,
       "step": 11,
       "agent": "finance-agent",
       "part": "record",
       "kind": "record",
-      "caption": "73 entries in this agent's hash-chained record; the chain verifies.",
+      "caption": "78 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:50f98baaf54ce6ffdd836470b7041f8a71fd3b838ec33c3b5bc7bc4e3602935e"
+        "sha-256:98208e6de8070125c675f7dfa012a87a588a48cd4d8fb8a857d5a3fe9650d85a"
       ]
     },
     {
-      "seq": 95,
+      "seq": 100,
       "step": 12,
       "agent": "erp-agent",
       "part": "record",
       "kind": "record",
       "caption": "39 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:32eb7896fd75d5da803ee7e7c5fb2c2bf1256539d2ad21055d71475e2861ded0"
+        "sha-256:ec8502a838304bec361bd4b87530c69619e3003b9e8058e04624d410b64b674d"
       ]
     }
   ],

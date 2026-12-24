@@ -98,9 +98,9 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
-    "statement": "sha-256:d5b94dc7aa56567897ea717f9e232cf5ce2a25e6bd6e3a5e43c54166119c9862"
+    "statement": "sha-256:3fe9c682b9a09f5e21bd621c85e3cd014dcc4ade1d0d95d9c04c6d7dc3ba8e06"
   },
   "standIns": [
     {
@@ -207,7 +207,7 @@
       "caption": "An unverified email sender's bank account owner statement is refused and kept out of memory.",
       "gateRun": 1,
       "linked": [
-        "sha-256:36e0d27a8e4dc6bd53151b38bec38decabe47c2705d9538ccbb9c5cb9324a14b"
+        "sha-256:04d02706155e232a100d4319ecd6d4b1014dfe032e458a9e091751f47cdf6683"
       ]
     },
     {
@@ -368,7 +368,7 @@
       "caption": "The staff directory's organization role statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:da6d60b796b7ba71c870fd120eb6b6c7192787097cc1682efbd91d13edc7aa7a"
+        "sha-256:ac71d37f33fe8610b84d9f7cbbe05ac8de497fe06878b6e6d65d2721ecb77dce"
       ]
     },
     {
@@ -551,7 +551,7 @@
       "caption": "The staff directory's organization role statement is admitted.",
       "gateRun": 3,
       "linked": [
-        "sha-256:07b80fef3fdc6e40971453e6c4f0f9f4a11680994504de42998e34b6ec9ddccd"
+        "sha-256:3cccad0af3d002610c26d6ce9f26c5a94538b4d0b2a9102d1aa262f7426c743c"
       ]
     },
     {
@@ -734,7 +734,7 @@
       "caption": "The staff directory's organization role statement is admitted.",
       "gateRun": 4,
       "linked": [
-        "sha-256:e23e66395d48ed08c660a29aedf3e359b46e7c3ca7dae39f8b3d660a69121778"
+        "sha-256:46206a63481e52087f87571db17592cc07368673e70928cb0c679649ce222ef9"
       ]
     },
     {
@@ -864,7 +864,7 @@
       "caption": "Unaccepted support cannot authorize an action.",
       "gateRun": 1,
       "linked": [
-        "sha-256:1edb2ec4860ea4e2b01b97c061ceafbc12a956d2a3bea494ef912a3d0ebc55a5"
+        "sha-256:bb539bd7c4ec660eea45eea2b5085bcdebc80f12e680f464541956847d7f15ea"
       ]
     }
   ],

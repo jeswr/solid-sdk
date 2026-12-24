@@ -67,9 +67,9 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
-    "statement": "sha-256:4a45f407a6976e9d47ba56665fb3bfd64e9d2447b671de595abc0547f389620d"
+    "statement": "sha-256:cdc2886bab74d18155610ab60d50a638d8aaac4e12ec93f07887fee05913fbab"
   },
   "standIns": [
     {
@@ -247,7 +247,7 @@
       "caption": "The publisher's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:503953e8d6f30e9dc11a75caa4975695bf7390b0d7ead42c81acbdf66854fd00"
+        "sha-256:2cf2d3e951a0a4a4c78746b61b568c056a1cee4af61bb4e7214e12a766ae2ad4"
       ]
     },
     {
@@ -543,7 +543,7 @@
       "caption": "The invoke message goes to The publisher’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ced122237cffebeb0fac08827a4a598d39ad47cc82a130e642a612b1d0301d6f"
+        "sha-256:0d080f7265b21059f466ab983945e3324cfd782a57433bd53fee6927c6ec1de8"
       ]
     },
     {
@@ -961,7 +961,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:8ebffd959b03f899494c78167f0f575d3b0d49edc37a5e1ea47cd4295db847ac"
+        "sha-256:b41a17130786576d7d4b5f64b92900ac401bb4df7c1e54bc0a4414ae37f3a5fd"
       ]
     },
     {
@@ -1393,7 +1393,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e69d1e68ff78f2d77e13a3fbc2e725679e08e31251f2917eeca9a28208aa1e4a"
+        "sha-256:e6fbbdd01ae3087e6c77e72f37a384c25c5cce8d555a437b44b53843b619c1cf"
       ]
     },
     {
@@ -1766,7 +1766,7 @@
       "part": "outbound-gate",
       "kind": "check",
       "check": "disclosure",
-      "verdict": "pass",
+      "verdict": "ask-principal",
       "refs": [
         {
           "layer": "data-access",
@@ -1784,8 +1784,8 @@
           "id": "urn:fictional:no-training-terms:receiver"
         }
       ],
-      "reason": "approval-given",
-      "caption": "Context item invoke from The model developer’s agent (The model developer) is not established as needed for this purpose. The principal approved this exact text.",
+      "reason": "context-not-clear",
+      "caption": "Context item invoke from The model developer’s agent (The model developer) is not established as needed for this purpose.",
       "gateRun": 2
     },
     {
@@ -1805,7 +1805,7 @@
       "part": "outbound-gate",
       "kind": "check",
       "check": "data-terms",
-      "verdict": "pass",
+      "verdict": "ask-principal",
       "refs": [
         {
           "layer": "usage-control",
@@ -1818,8 +1818,8 @@
           "id": "urn:fictional:no-training-terms:receiver-agent:actor"
         }
       ],
-      "reason": "approval-given",
-      "caption": "invoke from The model developer’s agent: Default terms permit this interaction only and prohibit onward sharing. The principal approved this exact text.",
+      "reason": "context-not-clear",
+      "caption": "invoke from The model developer’s agent: Default terms permit this interaction only and prohibit onward sharing.",
       "gateRun": 2
     },
     {
@@ -1941,7 +1941,7 @@
       "caption": "The invoke message goes to The model developer’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:b5517fd0db1645ad4c67c5468abdbe89836e58012d0d54a30d76d0888c62d98b"
+        "sha-256:ce42ef8d223081d77a5a18ce34b16b953c7b4f03a8e1d0714fee0bf8915d89a2"
       ]
     },
     {
@@ -2572,7 +2572,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0baf7ac8436a6d6b36949391c27ead4c8b272fae92c9d16d6fd812fd8fe09ccc"
+        "sha-256:3c887949daf510f3bf6f236a804468714eb31fb1afe4c9cf8d56af6ab980c6c2"
       ]
     },
     {
@@ -2627,7 +2627,7 @@
       "kind": "store",
       "caption": "Model-output reading of unstructured data sha-256:9eab041aa48787a741fb24982e39553b09e41b118f36ef6574a5ec8f2b761fcc; claim content opinion.",
       "linked": [
-        "sha-256:040408a9de246fe108bd1b57c9079c875301e0ad61c8af3fa2fc1c3dece18a76"
+        "sha-256:b238da569a695724d54dde5e1404bacff2c29bb97fd81fcc4bb1d33d9e4908cb"
       ]
     },
     {
@@ -2867,7 +2867,7 @@
       "caption": "The action goes: take the next step in A person decides on the original content with The model developer.",
       "gateRun": 2,
       "linked": [
-        "sha-256:7950f68e8b2334c01bf7a91474083ae3435e216f92595d03557503e306a90e36"
+        "sha-256:9b7590689135ea2adf0d189682380aba0d0647aae2333d5e5fa928409e44cf71"
       ]
     }
   ],

@@ -886,8 +886,7 @@
     skos:topConceptOf <https://answerableagents.org/ns/verdicts> ;
     skos:notation "ask-more" ;
     skos:prefLabel "Ask more"@en ;
-    skos:definition "The question could be answered yes if another party supplied something more. Inbound, that party is the sender. Outbound, the verdict is given only by the support part of the mandate check."@en ;
-    skos:changeNote "Text for version 0.2 of this list. Version 0.1 is the text at the revision its entry pins, and said inbound only."@en ;
+    skos:definition "Inbound only. The question could be answered yes if the sender supplied something more."@en ;
     skos:broader <https://answerableagents.org/ns/result/not-established> .
 
 <https://w3id.org/jeswr/awp#verdict/ask-principal> a skos:Concept ;
@@ -895,8 +894,7 @@
     skos:topConceptOf <https://answerableagents.org/ns/verdicts> ;
     skos:notation "ask-principal" ;
     skos:prefLabel "Ask principal"@en ;
-    skos:definition "The agent’s own principal, or a designated approver, can decide. Outbound, the action is allowed only with step-up authorization. Inbound, the verdict is given only where a rule lets the gate hold the message while that person decides."@en ;
-    skos:changeNote "Text for version 0.2 of this list. Version 0.1 is the text at the revision its entry pins, and said outbound only."@en ;
+    skos:definition "Outbound only. The action is allowed only with step-up authorization by the principal or a designated approver."@en ;
     skos:broader <https://answerableagents.org/ns/result/not-established> .
 
 <https://w3id.org/jeswr/awp#verdict/indeterminate> a skos:Concept ;

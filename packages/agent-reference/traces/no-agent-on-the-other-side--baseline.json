@@ -55,9 +55,9 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
-    "statement": "sha-256:3929fcaa12bc3ab76a3456de8a7d5c9229df5eb22d70aa898c798aef95108940"
+    "statement": "sha-256:7ca3d3616b63a074e9e62d3f4d598cbca64ddba399ad2fde99e8bce26f9dc819"
   },
   "standIns": [
     {
@@ -76,10 +76,22 @@
       "agent": "reader-agent",
       "part": "core",
       "kind": "propose",
-      "caption": "The core proposes to share Send an approved plain-text email with A small business with an email address."
+      "caption": "Agent-written plain text for exact principal review.",
+      "chat": {
+        "who": "agent",
+        "text": "Hello, is the advertised item available?\n\nWritten by an agent (model-generated) for The customer (urn:fictional:no-agent-on-the-other-side:party-1).\nReply in structured form: https://fictional.example/structured-reply"
+      }
     },
     {
       "seq": 2,
+      "step": 1,
+      "agent": "reader-agent",
+      "part": "core",
+      "kind": "propose",
+      "caption": "The core proposes to share Send an approved plain-text email with A small business with an email address."
+    },
+    {
+      "seq": 3,
       "step": 1,
       "agent": "reader-agent",
       "actionDigest": "sha-256:3652923cde63450a54b276844ba23e7c1f11ab715f01942e30a58f1f5701c887",
@@ -113,7 +125,7 @@
       "gateRun": 1
     },
     {
-      "seq": 3,
+      "seq": 4,
       "step": 1,
       "agent": "reader-agent",
       "actionDigest": "sha-256:3652923cde63450a54b276844ba23e7c1f11ab715f01942e30a58f1f5701c887",
@@ -159,18 +171,6 @@
       "linked": [
         "sha-256:bcc1974456617894abf6da6de5ee12852dc4e8f7da0c89be3428883bbbbbc315"
       ]
-    },
-    {
-      "seq": 4,
-      "step": 1,
-      "agent": "reader-agent",
-      "part": "core",
-      "kind": "propose",
-      "caption": "Agent-written plain text for exact principal review.",
-      "chat": {
-        "who": "agent",
-        "text": "Hello, is the advertised item available?\n\nWritten by an agent (model-generated) for The customer (urn:fictional:no-agent-on-the-other-side:party-1).\nReply in structured form: https://fictional.example/structured-reply"
-      }
     },
     {
       "seq": 5,
@@ -285,7 +285,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 1,
       "linked": [
-        "sha-256:80a0f28bd1d12ecb3fbac2d85618222f233c3d57e625047bf62aa5b06a7eab95"
+        "sha-256:c6164fffdae7c9106e9a8da9abc4cc84d61c0252a9fa3a7c142c1346e3c406b4"
       ]
     },
     {
@@ -319,6 +319,18 @@
       "seq": 11,
       "step": 2,
       "agent": "reader-agent",
+      "part": "core",
+      "kind": "propose",
+      "caption": "Agent-written plain text for exact principal review.",
+      "chat": {
+        "who": "agent",
+        "text": "Hello, is the advertised item available?\n\nWritten by an agent (model-generated) for The customer (urn:fictional:no-agent-on-the-other-side:party-1).\nReply in structured form: https://fictional.example/structured-reply"
+      }
+    },
+    {
+      "seq": 12,
+      "step": 2,
+      "agent": "reader-agent",
       "actionDigest": "sha-256:3652923cde63450a54b276844ba23e7c1f11ab715f01942e30a58f1f5701c887",
       "actionScope": {
         "action": "distribute",
@@ -350,7 +362,7 @@
       "gateRun": 2
     },
     {
-      "seq": 12,
+      "seq": 13,
       "step": 2,
       "agent": "reader-agent",
       "actionDigest": "sha-256:3652923cde63450a54b276844ba23e7c1f11ab715f01942e30a58f1f5701c887",
@@ -396,18 +408,6 @@
       "linked": [
         "sha-256:bcc1974456617894abf6da6de5ee12852dc4e8f7da0c89be3428883bbbbbc315"
       ]
-    },
-    {
-      "seq": 13,
-      "step": 2,
-      "agent": "reader-agent",
-      "part": "core",
-      "kind": "propose",
-      "caption": "Agent-written plain text for exact principal review.",
-      "chat": {
-        "who": "agent",
-        "text": "Hello, is the advertised item available?\n\nWritten by an agent (model-generated) for The customer (urn:fictional:no-agent-on-the-other-side:party-1).\nReply in structured form: https://fictional.example/structured-reply"
-      }
     },
     {
       "seq": 14,
@@ -556,7 +556,7 @@
       "caption": "The action goes: share Send an approved plain-text email with A small business with an email address.",
       "gateRun": 2,
       "linked": [
-        "sha-256:03cc3f501380153f7178aeb702153e3bc12863ab92945d28904a07d31562e723"
+        "sha-256:081810edc70078fdfffd692911c2428230ee75d959cc3299782a0ae5d6d30406"
       ]
     },
     {
@@ -605,7 +605,7 @@
       "caption": "Admit labelled unstructured content only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:15376dd6b7d7a58cb7a119053664fc53530d05a4ebc1a2b633fc5984a962653a"
+        "sha-256:971175da8b75d594289a06a8e122e7c51428dfbbe24fb34390bc75b693ce779a"
       ]
     },
     {
@@ -616,7 +616,7 @@
       "kind": "store",
       "caption": "Model-output reading of unstructured data sha-256:578622feee73c8e80a67dc03c50bab440784f7efb87c6f6c84628675f2226986; claim email reading.",
       "linked": [
-        "sha-256:a52f65e6c5a4b56e1d55566c7c45f327eb8a539373598aef384a0f6b4c53e229"
+        "sha-256:2b2449df89abea7fb21c9a83361b03955171561d2034ee43d5f0854f210c6346"
       ]
     }
   ],

@@ -20,9 +20,6 @@ import { TrustStore } from "../src/mechanisms/trust.js";
 import { testKey } from "../src/reference/keys.js";
 import { MemoryLedger } from "../src/store/ledger.js";
 import { FileStateStore, MemoryStateStore, type StateStore } from "../src/store/state.js";
-import { serviceRuns } from "./helpers/service-runs.js";
-
-const runs = serviceRuns();
 
 async function fixture(store: StateStore = new MemoryStateStore(), conditional = false) {
   const parties = ["urn:a", "urn:b", "urn:coordinator"];
@@ -111,7 +108,6 @@ async function fixture(store: StateStore = new MemoryStateStore(), conditional =
     definition,
     now: () => at,
     mandateActive: (a: string) => !revoked.has(a),
-    sink: runs.sink(),
   };
   const service = new LocalAgreementCoordinator(options);
   async function request(i: number, operation: string, patch: Record<string, unknown> = {}) {

@@ -1078,7 +1078,7 @@ export class LocalDatasetHolder {
     const gateRun = ++this.gateRun;
     const events: TraceEventInput[] = [];
     const emit = (event: TraceEventInput) => events.push(event);
-    const requestGate = new ServiceGate({ ...this.options, sink: emit }, gateRun);
+    const requestGate = new ServiceGate({ ...this.options, sink: emit });
     const refuse = () => {
       this.emitTrace({
         part: "inbound-gate",
@@ -1143,9 +1143,7 @@ export class LocalDatasetHolder {
 
     // Population queries keep their detailed release checks after request admission.
     for (const event of events) this.emitTrace(event);
-    const direct = (event: TraceEventInput) => this.emitTrace(event);
-    const gate = new ServiceGate({ ...this.options, sink: direct }, gateRun);
-    return this.answer(gateRun, r, grant, gate, direct);
+    return this.answer(gateRun, r, grant, this.gate, (event) => this.emitTrace(event));
   }
 
   private matchesRequest(grant: QueryGrant | SubjectQueryGrant, request: DatasetRequest): boolean {

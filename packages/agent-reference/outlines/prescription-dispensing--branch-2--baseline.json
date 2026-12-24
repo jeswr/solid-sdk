@@ -101,6 +101,14 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
+    },
+    {
+      "agent": "register",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
       "verdict": "fail",
       "reason": "status-withdrawn"
     },

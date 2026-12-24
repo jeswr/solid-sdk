@@ -104,12 +104,6 @@
     },
     {
       "agent": "owner-agent",
-      "part": "inbound-gate",
-      "kind": "decision",
-      "verdict": "pass"
-    },
-    {
-      "agent": "owner-agent",
       "part": "outbound-gate",
       "kind": "check",
       "check": "mandate",

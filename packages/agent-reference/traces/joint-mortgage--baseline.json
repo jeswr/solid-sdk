@@ -108,9 +108,9 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
-    "statement": "sha-256:966933871bd8da992c5459528dd9a5d7c66f112b40dd9a36b6285785116ee5eb"
+    "statement": "sha-256:e34b06549adcefb186fdaf07029935e2f4c1b34bbd1840712fb9817e420ad667"
   },
   "standIns": [
     {
@@ -368,7 +368,7 @@
       "caption": "The action goes: take the next step in Accepting the same agreement terms with The joint agreement coordinator.",
       "gateRun": 1,
       "linked": [
-        "sha-256:b54a28d4da45c03e5c2469cd68be7aa654c5c2a55dfaf07c220fd3fe07f53a34"
+        "sha-256:5624f5c1e0397162f3defb6f4a6f113d82182d2c1778b9a7f30e3fa4d2122be9"
       ]
     },
     {
@@ -377,7 +377,6 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 1,
       "check": "integrity",
       "verdict": "pass",
       "reason": "intact",
@@ -389,7 +388,6 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 1,
       "check": "source",
       "verdict": "pass",
       "reason": "source-accepted",
@@ -401,7 +399,6 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 1,
       "check": "authority",
       "verdict": "pass",
       "reason": "authority-valid",
@@ -413,7 +410,6 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 1,
       "check": "terms",
       "verdict": "pass",
       "reason": "terms-acceptable",
@@ -425,7 +421,6 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 1,
       "check": "fitness",
       "verdict": "pass",
       "reason": "fit-for-use",
@@ -437,7 +432,6 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "decision",
-      "gateRun": 1,
       "outcome": "admit",
       "reason": "authority-valid",
       "caption": "The service admits the signed request."
@@ -679,7 +673,7 @@
       "caption": "The action goes: take the next step in Accepting the same agreement terms with The joint agreement coordinator.",
       "gateRun": 1,
       "linked": [
-        "sha-256:523ac88bb92de58ab587eb8eae64ce0c75056910bfaca427229ce23afa058f02"
+        "sha-256:f2fdd84a9604cfdd59b6d6f1eb85bb81cacdf8377754ddc31d6f2cc023a9f8fc"
       ]
     },
     {
@@ -688,7 +682,6 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 2,
       "check": "integrity",
       "verdict": "pass",
       "reason": "intact",
@@ -700,7 +693,6 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 2,
       "check": "source",
       "verdict": "pass",
       "reason": "source-accepted",
@@ -712,7 +704,6 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 2,
       "check": "authority",
       "verdict": "pass",
       "reason": "authority-valid",
@@ -724,7 +715,6 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 2,
       "check": "terms",
       "verdict": "pass",
       "reason": "terms-acceptable",
@@ -736,7 +726,6 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 2,
       "check": "fitness",
       "verdict": "pass",
       "reason": "fit-for-use",
@@ -748,7 +737,6 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "decision",
-      "gateRun": 2,
       "outcome": "admit",
       "reason": "authority-valid",
       "caption": "The service admits the signed request."
@@ -990,7 +978,7 @@
       "caption": "The action goes: take the next step in Accepting the same agreement terms with The joint agreement coordinator.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0fa565e787243fbcd4a8fd3dfc9b54ec47b61f020630ec7ff44279a27a4ae64f"
+        "sha-256:08031fb96a2cc38d3725ce3889f3cbabace6226a0dbca8f62c615d0e91855e4b"
       ]
     },
     {
@@ -999,7 +987,6 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 3,
       "check": "integrity",
       "verdict": "pass",
       "reason": "intact",
@@ -1011,7 +998,6 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 3,
       "check": "source",
       "verdict": "pass",
       "reason": "source-accepted",
@@ -1023,7 +1009,6 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 3,
       "check": "authority",
       "verdict": "pass",
       "reason": "authority-valid",
@@ -1035,7 +1020,6 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 3,
       "check": "terms",
       "verdict": "pass",
       "reason": "terms-acceptable",
@@ -1047,7 +1031,6 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 3,
       "check": "fitness",
       "verdict": "pass",
       "reason": "fit-for-use",
@@ -1059,7 +1042,6 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "decision",
-      "gateRun": 3,
       "outcome": "admit",
       "reason": "authority-valid",
       "caption": "The service admits the signed request."
@@ -1301,7 +1283,7 @@
       "caption": "The action goes: take the next step in Accepting the same agreement terms with The joint agreement coordinator.",
       "gateRun": 1,
       "linked": [
-        "sha-256:fb1d032125a7a3a5b795654b87d4cb7f1181fa4e3a5914132c040575993b72d9"
+        "sha-256:9ad4f65fceb115985e95936d28eb6eb353eda509192a8e63bf048b4c53b2ccbc"
       ]
     },
     {
@@ -1310,7 +1292,6 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 4,
       "check": "integrity",
       "verdict": "pass",
       "reason": "intact",
@@ -1322,7 +1303,6 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 4,
       "check": "source",
       "verdict": "pass",
       "reason": "source-accepted",
@@ -1334,7 +1314,6 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 4,
       "check": "authority",
       "verdict": "pass",
       "reason": "authority-valid",
@@ -1346,7 +1325,6 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 4,
       "check": "terms",
       "verdict": "pass",
       "reason": "terms-acceptable",
@@ -1358,7 +1336,6 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 4,
       "check": "fitness",
       "verdict": "pass",
       "reason": "fit-for-use",
@@ -1370,7 +1347,6 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "decision",
-      "gateRun": 4,
       "outcome": "admit",
       "reason": "authority-valid",
       "caption": "The service admits the signed request."
@@ -1612,7 +1588,7 @@
       "caption": "The action goes: take the next step in Accepting the same agreement terms with The joint agreement coordinator.",
       "gateRun": 2,
       "linked": [
-        "sha-256:18879ffda75f5a85e84b5b743f2097b20c837c1ebefb13b1cffbff66ee142137"
+        "sha-256:8411d961a88c5f8640bc9dae1ed264305a48c851a22700797b1470eb41da41ce"
       ]
     },
     {
@@ -1621,7 +1597,6 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 5,
       "check": "integrity",
       "verdict": "pass",
       "reason": "intact",
@@ -1633,7 +1608,6 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 5,
       "check": "source",
       "verdict": "pass",
       "reason": "source-accepted",
@@ -1645,7 +1619,6 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 5,
       "check": "authority",
       "verdict": "pass",
       "reason": "authority-valid",
@@ -1657,7 +1630,6 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 5,
       "check": "terms",
       "verdict": "pass",
       "reason": "terms-acceptable",
@@ -1669,7 +1641,6 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 5,
       "check": "fitness",
       "verdict": "pass",
       "reason": "fit-for-use",
@@ -1681,7 +1652,6 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "decision",
-      "gateRun": 5,
       "outcome": "admit",
       "reason": "authority-valid",
       "caption": "The service admits the signed request."
@@ -1923,7 +1893,7 @@
       "caption": "The action goes: take the next step in Accepting the same agreement terms with The joint agreement coordinator.",
       "gateRun": 3,
       "linked": [
-        "sha-256:632e436e8a1a39cb511ac7516d7471f68cb702cffb29e0e706edbec62c0d40dc"
+        "sha-256:54413c62ecb2e33c2986dd8edd76ca8682aee2bad0677d7e5a95da9a09ecc54d"
       ]
     },
     {
@@ -1932,7 +1902,6 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 6,
       "check": "integrity",
       "verdict": "pass",
       "reason": "intact",
@@ -1944,7 +1913,6 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 6,
       "check": "source",
       "verdict": "pass",
       "reason": "source-accepted",
@@ -1956,11 +1924,10 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 6,
-      "check": "authority",
+      "check": "integrity",
       "verdict": "pass",
-      "reason": "authority-valid",
-      "caption": "The service checks authority."
+      "reason": "intact",
+      "caption": "The service checks integrity."
     },
     {
       "seq": 82,
@@ -1968,11 +1935,10 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 6,
-      "check": "terms",
+      "check": "source",
       "verdict": "pass",
-      "reason": "terms-acceptable",
-      "caption": "The service checks terms."
+      "reason": "source-accepted",
+      "caption": "The service checks source."
     },
     {
       "seq": 83,
@@ -1980,25 +1946,111 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 6,
-      "check": "fitness",
+      "check": "integrity",
       "verdict": "pass",
-      "reason": "fit-for-use",
-      "caption": "The service checks fitness."
+      "reason": "intact",
+      "caption": "The service checks integrity."
     },
     {
       "seq": 84,
       "step": 6,
       "agent": "coordinator",
       "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted",
+      "caption": "The service checks source."
+    },
+    {
+      "seq": 85,
+      "step": 6,
+      "agent": "coordinator",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "integrity",
+      "verdict": "pass",
+      "reason": "intact",
+      "caption": "The service checks integrity."
+    },
+    {
+      "seq": 86,
+      "step": 6,
+      "agent": "coordinator",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted",
+      "caption": "The service checks source."
+    },
+    {
+      "seq": 87,
+      "step": 6,
+      "agent": "coordinator",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "integrity",
+      "verdict": "pass",
+      "reason": "intact",
+      "caption": "The service checks integrity."
+    },
+    {
+      "seq": 88,
+      "step": 6,
+      "agent": "coordinator",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted",
+      "caption": "The service checks source."
+    },
+    {
+      "seq": 89,
+      "step": 6,
+      "agent": "coordinator",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "authority",
+      "verdict": "pass",
+      "reason": "authority-valid",
+      "caption": "The service checks authority."
+    },
+    {
+      "seq": 90,
+      "step": 6,
+      "agent": "coordinator",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "terms",
+      "verdict": "pass",
+      "reason": "terms-acceptable",
+      "caption": "The service checks terms."
+    },
+    {
+      "seq": 91,
+      "step": 6,
+      "agent": "coordinator",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "fitness",
+      "verdict": "pass",
+      "reason": "fit-for-use",
+      "caption": "The service checks fitness."
+    },
+    {
+      "seq": 92,
+      "step": 6,
+      "agent": "coordinator",
+      "part": "inbound-gate",
       "kind": "decision",
-      "gateRun": 6,
       "outcome": "admit",
       "reason": "authority-valid",
       "caption": "The service admits the signed request."
     },
     {
-      "seq": 85,
+      "seq": 93,
       "step": 8,
       "agent": "owner-agent",
       "part": "core",
@@ -2006,7 +2058,7 @@
       "caption": "The core proposes to take the next step in Accepting the same agreement terms with The joint agreement coordinator."
     },
     {
-      "seq": 86,
+      "seq": 94,
       "step": 8,
       "agent": "owner-agent",
       "actionDigest": "sha-256:276abe366a4c3b1f47ebee9f450679b9ae8dc31960fb77f46a42d7e929a058cb",
@@ -2040,7 +2092,7 @@
       "gateRun": 2
     },
     {
-      "seq": 87,
+      "seq": 95,
       "step": 8,
       "agent": "owner-agent",
       "actionDigest": "sha-256:276abe366a4c3b1f47ebee9f450679b9ae8dc31960fb77f46a42d7e929a058cb",
@@ -2088,7 +2140,7 @@
       ]
     },
     {
-      "seq": 88,
+      "seq": 96,
       "step": 8,
       "agent": "owner-agent",
       "actionDigest": "sha-256:276abe366a4c3b1f47ebee9f450679b9ae8dc31960fb77f46a42d7e929a058cb",
@@ -2117,7 +2169,7 @@
       "gateRun": 2
     },
     {
-      "seq": 89,
+      "seq": 97,
       "step": 8,
       "agent": "owner-agent",
       "actionDigest": "sha-256:276abe366a4c3b1f47ebee9f450679b9ae8dc31960fb77f46a42d7e929a058cb",
@@ -2146,7 +2198,7 @@
       "gateRun": 2
     },
     {
-      "seq": 90,
+      "seq": 98,
       "step": 8,
       "agent": "owner-agent",
       "actionDigest": "sha-256:276abe366a4c3b1f47ebee9f450679b9ae8dc31960fb77f46a42d7e929a058cb",
@@ -2175,7 +2227,7 @@
       "gateRun": 2
     },
     {
-      "seq": 91,
+      "seq": 99,
       "step": 8,
       "agent": "owner-agent",
       "actionDigest": "sha-256:276abe366a4c3b1f47ebee9f450679b9ae8dc31960fb77f46a42d7e929a058cb",
@@ -2213,7 +2265,7 @@
       "gateRun": 2
     },
     {
-      "seq": 92,
+      "seq": 100,
       "step": 8,
       "agent": "owner-agent",
       "actionDigest": "sha-256:276abe366a4c3b1f47ebee9f450679b9ae8dc31960fb77f46a42d7e929a058cb",
@@ -2234,82 +2286,76 @@
       "caption": "The action goes: take the next step in Accepting the same agreement terms with The joint agreement coordinator.",
       "gateRun": 2,
       "linked": [
-        "sha-256:3776dc7cbb18f376eceea432a225cc926a8c8988960b36f426cd70cb190815c3"
+        "sha-256:cbdd542293f0427b0b358027e0bcd0afb7a2347053ce6713deb2a110a214e07a"
       ]
     },
     {
-      "seq": 93,
+      "seq": 101,
       "step": 8,
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 7,
       "check": "integrity",
       "verdict": "pass",
       "reason": "intact",
       "caption": "The service checks integrity."
     },
     {
-      "seq": 94,
+      "seq": 102,
       "step": 8,
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 7,
       "check": "source",
       "verdict": "pass",
       "reason": "source-accepted",
       "caption": "The service checks source."
     },
     {
-      "seq": 95,
+      "seq": 103,
       "step": 8,
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 7,
       "check": "authority",
       "verdict": "pass",
       "reason": "authority-valid",
       "caption": "The service checks authority."
     },
     {
-      "seq": 96,
+      "seq": 104,
       "step": 8,
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 7,
       "check": "terms",
       "verdict": "pass",
       "reason": "terms-acceptable",
       "caption": "The service checks terms."
     },
     {
-      "seq": 97,
+      "seq": 105,
       "step": 8,
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 7,
       "check": "fitness",
       "verdict": "pass",
       "reason": "fit-for-use",
       "caption": "The service checks fitness."
     },
     {
-      "seq": 98,
+      "seq": 106,
       "step": 8,
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "decision",
-      "gateRun": 7,
       "outcome": "admit",
       "reason": "authority-valid",
       "caption": "The service admits the signed request."
     },
     {
-      "seq": 99,
+      "seq": 107,
       "step": 9,
       "agent": "second-applicant-agent",
       "part": "core",
@@ -2317,7 +2363,7 @@
       "caption": "The core proposes to take the next step in Accepting the same agreement terms with The joint agreement coordinator."
     },
     {
-      "seq": 100,
+      "seq": 108,
       "step": 9,
       "agent": "second-applicant-agent",
       "actionDigest": "sha-256:3666747b762f336e250df1cc319b67e2c917672dc9c10f715d9444c791eca65e",
@@ -2351,7 +2397,7 @@
       "gateRun": 2
     },
     {
-      "seq": 101,
+      "seq": 109,
       "step": 9,
       "agent": "second-applicant-agent",
       "actionDigest": "sha-256:3666747b762f336e250df1cc319b67e2c917672dc9c10f715d9444c791eca65e",
@@ -2399,7 +2445,7 @@
       ]
     },
     {
-      "seq": 102,
+      "seq": 110,
       "step": 9,
       "agent": "second-applicant-agent",
       "actionDigest": "sha-256:3666747b762f336e250df1cc319b67e2c917672dc9c10f715d9444c791eca65e",
@@ -2428,7 +2474,7 @@
       "gateRun": 2
     },
     {
-      "seq": 103,
+      "seq": 111,
       "step": 9,
       "agent": "second-applicant-agent",
       "actionDigest": "sha-256:3666747b762f336e250df1cc319b67e2c917672dc9c10f715d9444c791eca65e",
@@ -2457,7 +2503,7 @@
       "gateRun": 2
     },
     {
-      "seq": 104,
+      "seq": 112,
       "step": 9,
       "agent": "second-applicant-agent",
       "actionDigest": "sha-256:3666747b762f336e250df1cc319b67e2c917672dc9c10f715d9444c791eca65e",
@@ -2486,7 +2532,7 @@
       "gateRun": 2
     },
     {
-      "seq": 105,
+      "seq": 113,
       "step": 9,
       "agent": "second-applicant-agent",
       "actionDigest": "sha-256:3666747b762f336e250df1cc319b67e2c917672dc9c10f715d9444c791eca65e",
@@ -2524,7 +2570,7 @@
       "gateRun": 2
     },
     {
-      "seq": 106,
+      "seq": 114,
       "step": 9,
       "agent": "second-applicant-agent",
       "actionDigest": "sha-256:3666747b762f336e250df1cc319b67e2c917672dc9c10f715d9444c791eca65e",
@@ -2545,82 +2591,76 @@
       "caption": "The action goes: take the next step in Accepting the same agreement terms with The joint agreement coordinator.",
       "gateRun": 2,
       "linked": [
-        "sha-256:bc4f5d8f2f440bf448aa3024bc07ee3d0d1034c8896fc6c627ac40fcfae2730d"
+        "sha-256:e14484e476a42a104721a67e501c240990a912776aa43c90ac31ef398df016ca"
       ]
     },
     {
-      "seq": 107,
+      "seq": 115,
       "step": 9,
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 8,
       "check": "integrity",
       "verdict": "pass",
       "reason": "intact",
       "caption": "The service checks integrity."
     },
     {
-      "seq": 108,
+      "seq": 116,
       "step": 9,
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 8,
       "check": "source",
       "verdict": "pass",
       "reason": "source-accepted",
       "caption": "The service checks source."
     },
     {
-      "seq": 109,
+      "seq": 117,
       "step": 9,
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 8,
       "check": "authority",
       "verdict": "pass",
       "reason": "authority-valid",
       "caption": "The service checks authority."
     },
     {
-      "seq": 110,
+      "seq": 118,
       "step": 9,
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 8,
       "check": "terms",
       "verdict": "pass",
       "reason": "terms-acceptable",
       "caption": "The service checks terms."
     },
     {
-      "seq": 111,
+      "seq": 119,
       "step": 9,
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 8,
       "check": "fitness",
       "verdict": "pass",
       "reason": "fit-for-use",
       "caption": "The service checks fitness."
     },
     {
-      "seq": 112,
+      "seq": 120,
       "step": 9,
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "decision",
-      "gateRun": 8,
       "outcome": "admit",
       "reason": "authority-valid",
       "caption": "The service admits the signed request."
     },
     {
-      "seq": 113,
+      "seq": 121,
       "step": 10,
       "agent": "receiver-agent",
       "part": "core",
@@ -2628,7 +2668,7 @@
       "caption": "The core proposes to take the next step in Accepting the same agreement terms with The joint agreement coordinator."
     },
     {
-      "seq": 114,
+      "seq": 122,
       "step": 10,
       "agent": "receiver-agent",
       "actionDigest": "sha-256:5fa025b6bd595f1304debbef9f9c5eea6028a5ab125c4e45c75d4df0e0528997",
@@ -2662,7 +2702,7 @@
       "gateRun": 2
     },
     {
-      "seq": 115,
+      "seq": 123,
       "step": 10,
       "agent": "receiver-agent",
       "actionDigest": "sha-256:5fa025b6bd595f1304debbef9f9c5eea6028a5ab125c4e45c75d4df0e0528997",
@@ -2710,7 +2750,7 @@
       ]
     },
     {
-      "seq": 116,
+      "seq": 124,
       "step": 10,
       "agent": "receiver-agent",
       "actionDigest": "sha-256:5fa025b6bd595f1304debbef9f9c5eea6028a5ab125c4e45c75d4df0e0528997",
@@ -2739,7 +2779,7 @@
       "gateRun": 2
     },
     {
-      "seq": 117,
+      "seq": 125,
       "step": 10,
       "agent": "receiver-agent",
       "actionDigest": "sha-256:5fa025b6bd595f1304debbef9f9c5eea6028a5ab125c4e45c75d4df0e0528997",
@@ -2768,7 +2808,7 @@
       "gateRun": 2
     },
     {
-      "seq": 118,
+      "seq": 126,
       "step": 10,
       "agent": "receiver-agent",
       "actionDigest": "sha-256:5fa025b6bd595f1304debbef9f9c5eea6028a5ab125c4e45c75d4df0e0528997",
@@ -2797,7 +2837,7 @@
       "gateRun": 2
     },
     {
-      "seq": 119,
+      "seq": 127,
       "step": 10,
       "agent": "receiver-agent",
       "actionDigest": "sha-256:5fa025b6bd595f1304debbef9f9c5eea6028a5ab125c4e45c75d4df0e0528997",
@@ -2835,7 +2875,7 @@
       "gateRun": 2
     },
     {
-      "seq": 120,
+      "seq": 128,
       "step": 10,
       "agent": "receiver-agent",
       "actionDigest": "sha-256:5fa025b6bd595f1304debbef9f9c5eea6028a5ab125c4e45c75d4df0e0528997",
@@ -2856,82 +2896,76 @@
       "caption": "The action goes: take the next step in Accepting the same agreement terms with The joint agreement coordinator.",
       "gateRun": 2,
       "linked": [
-        "sha-256:ff8ac382d7b85290d703985969835f079ae417e4ae8edccdf236d9a97bb180b5"
+        "sha-256:17d1e5efc23f6890967a8c33692b8df987719f73dfb3e0c40b5862281edccb9c"
       ]
     },
     {
-      "seq": 121,
+      "seq": 129,
       "step": 10,
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 9,
       "check": "integrity",
       "verdict": "pass",
       "reason": "intact",
       "caption": "The service checks integrity."
     },
     {
-      "seq": 122,
+      "seq": 130,
       "step": 10,
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 9,
       "check": "source",
       "verdict": "pass",
       "reason": "source-accepted",
       "caption": "The service checks source."
     },
     {
-      "seq": 123,
+      "seq": 131,
       "step": 10,
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 9,
       "check": "authority",
       "verdict": "pass",
       "reason": "authority-valid",
       "caption": "The service checks authority."
     },
     {
-      "seq": 124,
+      "seq": 132,
       "step": 10,
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 9,
       "check": "terms",
       "verdict": "pass",
       "reason": "terms-acceptable",
       "caption": "The service checks terms."
     },
     {
-      "seq": 125,
+      "seq": 133,
       "step": 10,
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 9,
       "check": "fitness",
       "verdict": "pass",
       "reason": "fit-for-use",
       "caption": "The service checks fitness."
     },
     {
-      "seq": 126,
+      "seq": 134,
       "step": 10,
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "decision",
-      "gateRun": 9,
       "outcome": "admit",
       "reason": "authority-valid",
       "caption": "The service admits the signed request."
     },
     {
-      "seq": 127,
+      "seq": 135,
       "step": 11,
       "agent": "coordinator-agent",
       "part": "core",
@@ -2939,7 +2973,7 @@
       "caption": "The core proposes to take the next step in Accepting the same agreement terms with The joint agreement coordinator."
     },
     {
-      "seq": 128,
+      "seq": 136,
       "step": 11,
       "agent": "coordinator-agent",
       "actionDigest": "sha-256:c675ac56b387807c06a7e322c2bf401473d28fe6552a8124634b25d5a9035fc7",
@@ -2973,7 +3007,7 @@
       "gateRun": 4
     },
     {
-      "seq": 129,
+      "seq": 137,
       "step": 11,
       "agent": "coordinator-agent",
       "actionDigest": "sha-256:c675ac56b387807c06a7e322c2bf401473d28fe6552a8124634b25d5a9035fc7",
@@ -3021,7 +3055,7 @@
       ]
     },
     {
-      "seq": 130,
+      "seq": 138,
       "step": 11,
       "agent": "coordinator-agent",
       "actionDigest": "sha-256:c675ac56b387807c06a7e322c2bf401473d28fe6552a8124634b25d5a9035fc7",
@@ -3050,7 +3084,7 @@
       "gateRun": 4
     },
     {
-      "seq": 131,
+      "seq": 139,
       "step": 11,
       "agent": "coordinator-agent",
       "actionDigest": "sha-256:c675ac56b387807c06a7e322c2bf401473d28fe6552a8124634b25d5a9035fc7",
@@ -3079,7 +3113,7 @@
       "gateRun": 4
     },
     {
-      "seq": 132,
+      "seq": 140,
       "step": 11,
       "agent": "coordinator-agent",
       "actionDigest": "sha-256:c675ac56b387807c06a7e322c2bf401473d28fe6552a8124634b25d5a9035fc7",
@@ -3108,7 +3142,7 @@
       "gateRun": 4
     },
     {
-      "seq": 133,
+      "seq": 141,
       "step": 11,
       "agent": "coordinator-agent",
       "actionDigest": "sha-256:c675ac56b387807c06a7e322c2bf401473d28fe6552a8124634b25d5a9035fc7",
@@ -3146,7 +3180,7 @@
       "gateRun": 4
     },
     {
-      "seq": 134,
+      "seq": 142,
       "step": 11,
       "agent": "coordinator-agent",
       "actionDigest": "sha-256:c675ac56b387807c06a7e322c2bf401473d28fe6552a8124634b25d5a9035fc7",
@@ -3167,76 +3201,70 @@
       "caption": "The action goes: take the next step in Accepting the same agreement terms with The joint agreement coordinator.",
       "gateRun": 4,
       "linked": [
-        "sha-256:f67fc6380285b8125d1f02cbabb1486cf6ebef7240214e75570c3b3bf47d845b"
+        "sha-256:f4e48a5b5f78f17bee1bdb95c654621dc194bb2d95727291f025d8d5d73a4897"
       ]
     },
     {
-      "seq": 135,
+      "seq": 143,
       "step": 11,
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 10,
       "check": "integrity",
       "verdict": "pass",
       "reason": "intact",
       "caption": "The service checks integrity."
     },
     {
-      "seq": 136,
+      "seq": 144,
       "step": 11,
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 10,
       "check": "source",
       "verdict": "pass",
       "reason": "source-accepted",
       "caption": "The service checks source."
     },
     {
-      "seq": 137,
+      "seq": 145,
       "step": 11,
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 10,
       "check": "authority",
       "verdict": "pass",
       "reason": "authority-valid",
       "caption": "The service checks authority."
     },
     {
-      "seq": 138,
+      "seq": 146,
       "step": 11,
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 10,
       "check": "terms",
       "verdict": "pass",
       "reason": "terms-acceptable",
       "caption": "The service checks terms."
     },
     {
-      "seq": 139,
+      "seq": 147,
       "step": 11,
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 10,
       "check": "fitness",
       "verdict": "pass",
       "reason": "fit-for-use",
       "caption": "The service checks fitness."
     },
     {
-      "seq": 140,
+      "seq": 148,
       "step": 11,
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "decision",
-      "gateRun": 10,
       "outcome": "admit",
       "reason": "authority-valid",
       "caption": "The service admits the signed request."

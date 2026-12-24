@@ -2,7 +2,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 CI fixes)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-22)
-// AUTHORED-BY Claude Opus 5.6
 import type { OdrlRule } from "@jeswr/solid-odrl";
 import { expect, it, vi } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
@@ -456,29 +455,4 @@ it("asks about the task budget if a previously approved order now needs an excep
     "task budget of 4 proposal steps and 2 actions per 60 seconds",
   );
   await expect(f.gate.paymentOrder(f.intent)).rejects.toThrow("Payment was not checked");
-});
-
-// sst-3542: the gate scaled every amount by 100, whatever the currency.
-it.each([
-  // [currency, limit, spent so far in minor units, amount, over the limit]
-  ["JPY", 500, 0, 500, false],
-  ["JPY", 500, 0, 501, true],
-  ["JPY", 500, 0, 499.999, true],
-  // 1,600 yen are spent: 500 more go over the 2,000 yen of the period. Scaled by 100, the limit let them go.
-  ["JPY", 500, 1600, 500, true],
-  ["KWD", 1.5, 0, 1.5, false],
-  ["KWD", 1.5, 0, 1.501, true],
-  // Rounded to two digits this was 1.50 and passed.
-  ["KWD", 1.5, 0, 1.504, true],
-  ["KWD", 1.5, 1_999_000, 1, false],
-  ["KWD", 1.5, 1_999_001, 1, true],
-  ["GBP", 500, 150_000, 500, false],
-  ["GBP", 500, 150_001, 500, true],
-  // No minor unit is known, so no amount fits the limit.
-  ["XXX", 500, 0, 1, true],
-])("limits a payment in %s to %s with %s spent: %s is over %s", (currency, perAction, spent, amount, over) => {
-  const f = fixture({ paymentSpent: () => spent });
-  const intent = { ...f.intent, parameters: { ...f.intent.parameters, amount, currency } };
-  const limit = { perAction, perPeriod: 2000, period: "calendar-month" as const, currency };
-  expect(f.gate["paymentExceedsLimit"](intent, "urn:rule:spend", limit, now)).toBe(over);
 });

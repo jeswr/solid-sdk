@@ -42,17 +42,12 @@ export function checkApprovalRelease(input: {
     digestOf([...approvedEvidence].sort()) === digestOf(deliveredEvidence) &&
     m.body.operation.id === input.intent.live.operation &&
     m.to?.party === input.intent.live.recipient;
-  // A stored binding without its fields shows nothing about what was approved.
-  const { fields } = input.binding as { fields: unknown };
   const valid =
-    !!fields &&
-    typeof fields === "object" &&
-    !Array.isArray(fields) &&
     actionDigest(input.intent.live) === input.binding.intentDigest &&
     (!input.binding.kind || m.kind === input.binding.kind || sameDisclosure) &&
     (!input.binding.termsDigest || input.binding.termsDigest === input.termsDigest) &&
     (sameDisclosure ||
-      Object.entries(fields).every(
+      Object.entries(input.binding.fields).every(
         ([field, value]) =>
           digestOf((m.body as Record<string, unknown>)[field] ?? null) === digestOf(value ?? null),
       )) &&

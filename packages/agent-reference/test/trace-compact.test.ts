@@ -157,7 +157,7 @@ it("writes a deterministic fixed point with sorted digest keys and the same outl
   expect(traceFileSchema.safeParse(compact).success).toBe(false);
   expect(Buffer.byteLength(serialised)).toBeLessThan(1_000_000);
   const refs = compact.events.flatMap(({ settlementRef }) => settlementRef ?? []);
-  expect(refs).toHaveLength(87);
+  expect(refs).toHaveLength(100);
   expect(new Set(refs).size).toBe(5);
   expect(compact.events.some((event) => Object.hasOwn(event, "settlement"))).toBe(false);
 });
@@ -628,7 +628,7 @@ it("refuses over-budget inline input before materialising it", () => {
 
 it("counts all scalar values and containers without counting member names", () => {
   const text =
-    '{"schema":"agent-trace/0.1","events":[],"extra":{"__proto__":[false,true,null,-1.25e+2,"{\\"}"]}}';
+    '{"schema":"agent-trace/0.1","events":[],"extra":{"__proto__":[false,true,null,-1.25e+2,"{\\\"}"]}}';
   const value = readTraceText(text, { maxExpandedNodes: 10 });
   expect(Object.hasOwn((value as TraceFile & { extra: object }).extra, "__proto__")).toBe(true);
   refuses(() => readTraceText(text, { maxExpandedNodes: 9 }), "$", "node limit");

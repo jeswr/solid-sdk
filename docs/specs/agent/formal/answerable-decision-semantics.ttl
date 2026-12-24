@@ -313,48 +313,49 @@ o:stop ans:decisionVerdict v:fail .
 o:ask-more ans:decisionVerdict v:ask-more .
 o:ask-principal ans:decisionVerdict v:ask-principal .
 
-# The table of section 5.1 names the clauses that the registry definitions leave out.
+# The registry definitions of these two verdicts still say "inbound only" and "outbound
+# only"; Decision Semantics says they have to follow (revisions of 14 December 2026).
 v:ask-more ans:tableMeaning "The question could be answered yes if another party supplied something more. Inbound, that party is the sender. Outbound, the verdict is given only by the support part of the mandate check (CORE-OUT-15)" .
 v:ask-principal ans:tableMeaning "The agent's own principal, or a designated approver, can decide. Outbound, the action is allowed only with step-up authorization (CORE-OUT-7, and CORE-OUT-15 for a claim a person may choose to rely on). Inbound, the verdict is given only where CORE-IN-19 or CORE-IN-22 lets the gate hold the message" .
 
 # ---- Decision rules ----
 # An anyVerdict row needs one witness verdict, optionally at one check, that meets the
 # row's conditions. Curability and approval are properties of each verdict. The largest
-# precedence among matching rows wins, which is CORE-C-3a: the most restrictive outcome.
-# 5: an integrity failure, which ends the run. 4: refuse and stop. 3: ask for more.
-# 2: the hold of a message and step-up authorization. 1: admit and go.
+# precedence among matching rows wins; ties keep every candidate outcome.
+# Precedence 3: an integrity failure. Precedence 2: curability comes first (section 5.2)
+# and a record that cannot be written (CORE-OUT-9a). Precedence 1: everything else.
 rule:admit a ans:DecisionRule ; ans:gate gate:inbound ; ans:allVerdicts v:pass, v:not-applicable ;
     ans:necessaryOnly true ; ans:outcome o:admit ; ans:precedence 1 ; ans:clause c:CORE-C-2 .
 rule:integrity a ans:DecisionRule ; ans:gate gate:inbound ; ans:atCheck check:integrity ;
-    ans:anyVerdict v:fail ; ans:outcome o:refuse ; ans:precedence 5 ; ans:clause c:CORE-E-9 .
+    ans:anyVerdict v:fail ; ans:outcome o:refuse ; ans:precedence 3 ; ans:clause c:CORE-E-9 .
 rule:refuse a ans:DecisionRule ; ans:gate gate:inbound ; ans:anyVerdict v:fail ;
-    ans:curable false ; ans:outcome o:refuse ; ans:precedence 4 ; ans:clause c:CORE-IN-20 .
+    ans:curable false ; ans:outcome o:refuse ; ans:precedence 2 ; ans:clause c:CORE-IN-20 .
 rule:unresolved a ans:DecisionRule ; ans:gate gate:inbound ; ans:anyVerdict v:indeterminate ;
-    ans:curable false ; ans:outcome o:refuse ; ans:precedence 4 ; ans:clause c:CORE-C-3 .
+    ans:curable false ; ans:outcome o:refuse ; ans:precedence 2 ; ans:clause c:CORE-C-3 .
 rule:challenge a ans:DecisionRule ; ans:gate gate:inbound ; ans:anyVerdict v:ask-more ;
-    ans:outcome o:ask-more ; ans:precedence 3 ; ans:clause c:CORE-E-9 .
+    ans:outcome o:ask-more ; ans:precedence 1 ; ans:clause c:CORE-E-9 .
 rule:replace a ans:DecisionRule ; ans:gate gate:inbound ; ans:anyVerdict v:fail ;
-    ans:curable true ; ans:outcome o:ask-more ; ans:precedence 3 ; ans:clause c:CORE-IN-20 .
+    ans:curable true ; ans:outcome o:ask-more ; ans:precedence 1 ; ans:clause c:CORE-IN-20 .
 rule:resolve a ans:DecisionRule ; ans:gate gate:inbound ; ans:anyVerdict v:indeterminate ;
-    ans:curable true ; ans:outcome o:ask-more ; ans:precedence 3 ; ans:clause c:CORE-C-3 .
+    ans:curable true ; ans:outcome o:ask-more ; ans:precedence 1 ; ans:clause c:CORE-C-3 .
 rule:hold-sender a ans:DecisionRule ; ans:gate gate:inbound ; ans:atCheck check:source ;
-    ans:anyVerdict v:ask-principal ; ans:outcome o:ask-principal ; ans:precedence 2 ; ans:clause c:CORE-IN-19 .
+    ans:anyVerdict v:ask-principal ; ans:outcome o:ask-principal ; ans:precedence 1 ; ans:clause c:CORE-IN-19 .
 rule:hold-objection a ans:DecisionRule ; ans:gate gate:inbound ; ans:atCheck check:authority ;
-    ans:anyVerdict v:ask-principal ; ans:outcome o:ask-principal ; ans:precedence 2 ; ans:clause c:CORE-IN-22 .
+    ans:anyVerdict v:ask-principal ; ans:outcome o:ask-principal ; ans:precedence 1 ; ans:clause c:CORE-IN-22 .
 rule:go a ans:DecisionRule ; ans:gate gate:outbound ; ans:allVerdicts v:pass, v:not-applicable ;
     ans:necessaryOnly true ; ans:outcome o:go ; ans:precedence 1 ; ans:clause c:CORE-C-2 .
 rule:stop a ans:DecisionRule ; ans:gate gate:outbound ; ans:anyVerdict v:fail ;
-    ans:outcome o:stop ; ans:precedence 4 ; ans:clause c:CORE-E-4 .
+    ans:outcome o:stop ; ans:precedence 1 ; ans:clause c:CORE-E-4 .
 rule:step-up a ans:DecisionRule ; ans:gate gate:outbound ; ans:anyVerdict v:ask-principal ;
-    ans:outcome o:ask-principal ; ans:precedence 2 ; ans:clause c:CORE-OUT-7 .
+    ans:outcome o:ask-principal ; ans:precedence 1 ; ans:clause c:CORE-OUT-7 .
 rule:refer a ans:DecisionRule ; ans:gate gate:outbound ; ans:anyVerdict v:indeterminate ;
-    ans:canApprove true ; ans:outcome o:ask-principal ; ans:precedence 2 ; ans:clause c:CORE-C-3 .
+    ans:canApprove true ; ans:outcome o:ask-principal ; ans:precedence 1 ; ans:clause c:CORE-C-3 .
 rule:blocked a ans:DecisionRule ; ans:gate gate:outbound ; ans:anyVerdict v:indeterminate ;
-    ans:canApprove false ; ans:outcome o:stop ; ans:precedence 4 ; ans:clause c:CORE-C-3 .
+    ans:canApprove false ; ans:outcome o:stop ; ans:precedence 1 ; ans:clause c:CORE-C-3 .
 rule:record-unavailable a ans:DecisionRule ; ans:gate gate:outbound ; ans:atCheck check:evidence ;
-    ans:anyVerdict v:indeterminate ; ans:outcome o:stop ; ans:precedence 4 ; ans:clause c:CORE-OUT-9a .
+    ans:anyVerdict v:indeterminate ; ans:outcome o:stop ; ans:precedence 2 ; ans:clause c:CORE-OUT-9a .
 rule:ask-other-party a ans:DecisionRule ; ans:gate gate:outbound ; ans:atCheck check:fitness ;
-    ans:anyVerdict v:ask-more ; ans:outcome o:ask-more ; ans:precedence 3 ; ans:clause c:CORE-OUT-15 .
+    ans:anyVerdict v:ask-more ; ans:outcome o:ask-more ; ans:precedence 1 ; ans:clause c:CORE-OUT-15 .
 
 # ---- Section 5.2. Check rules for inbound items and messages ----
 # Conditions that need facts a trace does not carry are stated in rdfs:comment only.
@@ -404,7 +405,7 @@ rule:public-request a ans:CheckRule ;
         [ ans:atCheck check:fitness ; ans:givesVerdict v:not-applicable ; ans:verdictReason ok:no-claims ] .
 rule:public-request-integrity a ans:CheckRule ; ans:atCheck check:integrity ;
     rdfs:comment "The order of failure codes CORE-IN-1 gives for the integrity check of a public request." ;
-    ans:reasonOrder ( r:malformed r:unsigned-not-allowed r:wrong-audience r:expired r:replay-conflict ) .
+    ans:reasonOrder ( r:malformed r:unsigned-not-allowed r:expired r:wrong-audience r:replay-conflict ) .
 rule:delivery-order a ans:CheckRule ; ans:atCheck check:integrity ;
     rdfs:comment "The order of the integrity sub-checks for a delivery (CORE-IN-2a): the proof where there is one, then the audience, then the time window, then the replay key. An identical retry gives no verdict and no outcome." ;
     ans:reasonOrder ( r:bad-signature r:wrong-audience r:expired r:replay-conflict ) .

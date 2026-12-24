@@ -67,9 +67,9 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
-    "statement": "sha-256:1ddc68e31eef8187e96908cc8671ba2136eb7e6a35731f386a1afbc24bb63171"
+    "statement": "sha-256:0b51aea7dc0f6910b3858aba43d4a5853b3c799c47902833bad3576f5327caf6"
   },
   "standIns": [
     {
@@ -247,7 +247,7 @@
       "caption": "The merchant's merchant receipt statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:03a0a72ee611a95cb63d334949979080f48582beeec83f0bb60717e03a526047"
+        "sha-256:a1c47faa7b8b2585e68c63430e1b0f8e43e7f20de78f1109d40d0c53c983c01d"
       ]
     },
     {
@@ -437,7 +437,7 @@
       "caption": "The customer's unstructured content statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:e29257783fc0df0c1571bc3eacc3525a3f16f510571c51a03b91d2a04f9e1bf2"
+        "sha-256:2c314ebb833475e4627ce9448866df9eea9ee07c2751fd5e4dfeb41bc2af29ad"
       ]
     },
     {
@@ -733,7 +733,7 @@
       "caption": "The invoke message goes to The customer’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:02f1d7e3af4b9c045948ee7d6fa680be4786b05d29363076c986cd67ec4b9465"
+        "sha-256:ee72b276fcc87e61dd445802d86bb1be77c9aa4e47c5da15fc2b7fa27c47c0ce"
       ]
     },
     {
@@ -1149,7 +1149,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:53b488ea63003b9ab325d11d1f1ae85a461fb498d2d4cf1872983e3d229a4aec"
+        "sha-256:f404cfdca5719a0c25a20d31ce92054d79b4a9fd5b8f6d17559b82b9c7e8c53d"
       ]
     },
     {
@@ -1709,7 +1709,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:8b4251ea6935ee48957cbbddc88e74c49afaac283357262ecf280c138750f9c1"
+        "sha-256:ea02d4d11468c32b6f843df6cecf8b2b2f8eb8f8ed0254de20790f5f19f1f914"
       ]
     },
     {
@@ -2210,7 +2210,7 @@
       "part": "outbound-gate",
       "kind": "check",
       "check": "disclosure",
-      "verdict": "pass",
+      "verdict": "ask-principal",
       "refs": [
         {
           "layer": "data-access",
@@ -2228,8 +2228,8 @@
           "id": "urn:fictional:return-and-refund:receiver"
         }
       ],
-      "reason": "approval-given",
-      "caption": "Context item invoke from The merchant’s agent (The merchant) is not established as needed for this purpose. The principal approved this exact text.",
+      "reason": "context-not-clear",
+      "caption": "Context item invoke from The merchant’s agent (The merchant) is not established as needed for this purpose.",
       "gateRun": 2
     },
     {
@@ -2249,7 +2249,7 @@
       "part": "outbound-gate",
       "kind": "check",
       "check": "data-terms",
-      "verdict": "pass",
+      "verdict": "ask-principal",
       "refs": [
         {
           "layer": "usage-control",
@@ -2262,8 +2262,8 @@
           "id": "urn:fictional:return-and-refund:receiver-agent:actor"
         }
       ],
-      "reason": "approval-given",
-      "caption": "invoke from The merchant’s agent: Default terms permit this interaction only and prohibit onward sharing. The principal approved this exact text.",
+      "reason": "context-not-clear",
+      "caption": "invoke from The merchant’s agent: Default terms permit this interaction only and prohibit onward sharing.",
       "gateRun": 2
     },
     {
@@ -2385,7 +2385,7 @@
       "caption": "The invoke message goes to The merchant’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:12d7a7328ac273887389f176e83188c6d4b05987d31ccff3f6329179e1a255ff"
+        "sha-256:3a2dfec4dfe238c292e71b53f6493575b892356067167db5c299d4521358f474"
       ]
     },
     {
@@ -3344,7 +3344,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:c79ff8289d2915ac70c05700f0d6142d4f3f209de272674c7451ad621446850f"
+        "sha-256:57e3c37f7f1decb58ffb8e57df0861b50ab3d3710d0c7c6a472558a3d545e7d9"
       ]
     },
     {
@@ -3654,7 +3654,7 @@
       "caption": "The action goes: take the next step in Returning a faulty item with The merchant.",
       "gateRun": 2,
       "linked": [
-        "sha-256:15630b93e045be783bdaccfcb0d8e3eb2ac6b42512531c6271deb82bb232d3fa"
+        "sha-256:5e5bdffe2fcbbc938702267f971af7b0f0257cd0d371cf4ac8d4188e4fb80bf2"
       ]
     }
   ],

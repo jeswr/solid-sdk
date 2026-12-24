@@ -380,11 +380,6 @@ export function networkedWorld({
       }));
     },
     walletView: () => wallet?.view(),
-    /** Clear the test wallet and every saved order, quote and payment from this browser. */
-    async discardSaved() {
-      await transaction("readwrite", (store) => store.deleteAll("x402:"));
-      wallet?.forget();
-    },
     async authorize(
       purchase: PreparedShopPurchase,
       facts: PaymentFacts,

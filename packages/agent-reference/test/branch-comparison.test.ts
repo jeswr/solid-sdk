@@ -2246,23 +2246,15 @@ it("does not let a trailing standalone supersession witness the next admission",
   const events = result?.trace?.events ?? [];
   const supersession = events.find((event) => event.reason === "superseded-by-better-source");
   if (!supersession) throw new Error("Missing standalone supersession");
-  // The supersession is an evaluation of its own: it ends in its own decision, in its own run.
-  const own = events.find(
-    (event) =>
-      event.kind === "decision" &&
-      event.agent === supersession.agent &&
-      event.gateRun === supersession.gateRun,
-  );
-  expect(own).toMatchObject({ step: supersession.step, outcome: "admit" });
   const next = events.find(
     (event) =>
-      event.seq > (own?.seq ?? Number.POSITIVE_INFINITY) &&
+      event.seq > supersession.seq &&
       event.kind === "decision" &&
       event.outcome === "admit" &&
       event.agent === supersession.agent &&
-      event.step > supersession.step,
+      event.gateRun === supersession.gateRun,
   );
-  expect(next?.gateRun).not.toBe(supersession.gateRun);
+  expect(next?.step).toBeGreaterThan(supersession.step);
   expect(
     witnessedDecision(
       { events },

@@ -88,9 +88,9 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
-    "statement": "sha-256:2b4c817b525a8bfc68066b8b8cb09b9bf4739abc75f42fc6ca0e50533836d403"
+    "statement": "sha-256:9de07abf0974a9531e714eceda88ec7d1789fb40b625c52948b95b2212961342"
   },
   "standIns": [
     {
@@ -260,7 +260,7 @@
       "caption": "The prescriber's prescription statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:3d0d43a7e72bb7a833e727d9fafd7492cc0d3644688f56d9d16629c649538a99"
+        "sha-256:852120a38243a65317d323e2a314279773e111a9253430786edbb29d9face81e"
       ]
     },
     {
@@ -497,25 +497,13 @@
       "part": "inbound-gate",
       "kind": "check",
       "gateRun": 1,
-      "check": "authority",
-      "verdict": "pass",
-      "reason": "authority-valid",
-      "caption": "The single-use register checks authority."
-    },
-    {
-      "seq": 17,
-      "step": 2,
-      "agent": "register",
-      "part": "inbound-gate",
-      "kind": "check",
-      "gateRun": 1,
       "check": "terms",
       "verdict": "pass",
       "reason": "terms-acceptable",
       "caption": "The single-use register checks terms."
     },
     {
-      "seq": 18,
+      "seq": 17,
       "step": 2,
       "agent": "register",
       "part": "inbound-gate",
@@ -525,6 +513,18 @@
       "verdict": "pass",
       "reason": "fit-for-use",
       "caption": "The single-use register checks fitness."
+    },
+    {
+      "seq": 18,
+      "step": 2,
+      "agent": "register",
+      "part": "inbound-gate",
+      "kind": "check",
+      "gateRun": 1,
+      "check": "authority",
+      "verdict": "pass",
+      "reason": "authority-valid",
+      "caption": "The single-use register checks authority."
     },
     {
       "seq": 19,
@@ -568,25 +568,13 @@
       "part": "inbound-gate",
       "kind": "check",
       "gateRun": 2,
-      "check": "authority",
-      "verdict": "pass",
-      "reason": "authority-valid",
-      "caption": "The single-use register checks authority."
-    },
-    {
-      "seq": 23,
-      "step": 2,
-      "agent": "register",
-      "part": "inbound-gate",
-      "kind": "check",
-      "gateRun": 2,
       "check": "terms",
       "verdict": "pass",
       "reason": "terms-acceptable",
       "caption": "The single-use register checks terms."
     },
     {
-      "seq": 24,
+      "seq": 23,
       "step": 2,
       "agent": "register",
       "part": "inbound-gate",
@@ -596,6 +584,18 @@
       "verdict": "pass",
       "reason": "fit-for-use",
       "caption": "The single-use register checks fitness."
+    },
+    {
+      "seq": 24,
+      "step": 2,
+      "agent": "register",
+      "part": "inbound-gate",
+      "kind": "check",
+      "gateRun": 2,
+      "check": "authority",
+      "verdict": "pass",
+      "reason": "authority-valid",
+      "caption": "The single-use register checks authority."
     },
     {
       "seq": 25,
@@ -668,7 +668,7 @@
       "caption": "The action goes: take the next step in Dispensing a prescription with The first pharmacy.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0bee115e0f3cbc756efc4f29e54ab127e4cd33feb36ab65dfe8abc05090263d9"
+        "sha-256:c3d0befb80773f3f82b0471b8ba905649eb0cc2afbae08b163cfffccf33aa4be"
       ]
     },
     {
@@ -832,7 +832,7 @@
       "caption": "The prescriber's prescription statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:854c105be432960f2624da0751a6f962703386f2dee31697919c0412dfb5b35c"
+        "sha-256:fc08b00a9139f581de6a8088766fb0a7412aa274ebec0b115f7ed7db3bf2d5ba"
       ]
     },
     {
@@ -1069,25 +1069,13 @@
       "part": "inbound-gate",
       "kind": "check",
       "gateRun": 3,
-      "check": "authority",
-      "verdict": "pass",
-      "reason": "authority-valid",
-      "caption": "The single-use register checks authority."
-    },
-    {
-      "seq": 44,
-      "step": 4,
-      "agent": "register",
-      "part": "inbound-gate",
-      "kind": "check",
-      "gateRun": 3,
       "check": "terms",
       "verdict": "pass",
       "reason": "terms-acceptable",
       "caption": "The single-use register checks terms."
     },
     {
-      "seq": 45,
+      "seq": 44,
       "step": 4,
       "agent": "register",
       "part": "inbound-gate",
@@ -1097,6 +1085,18 @@
       "verdict": "pass",
       "reason": "fit-for-use",
       "caption": "The single-use register checks fitness."
+    },
+    {
+      "seq": 45,
+      "step": 4,
+      "agent": "register",
+      "part": "inbound-gate",
+      "kind": "check",
+      "gateRun": 3,
+      "check": "authority",
+      "verdict": "pass",
+      "reason": "authority-valid",
+      "caption": "The single-use register checks authority."
     },
     {
       "seq": 46,
@@ -1165,7 +1165,7 @@
       "caption": "Required effect evidence is unavailable or withdrawn.",
       "gateRun": 1,
       "linked": [
-        "sha-256:c9a47b1671aed5755e0962ecd1103355bc6f28092e6fc97db06410e36bbd7e4e"
+        "sha-256:df5e4c3326e2afb66e9705b14406cf92d4a0ded756cd7028317ceb04ecedd69c"
       ]
     }
   ],

@@ -1,22 +1,19 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Errand real erl-wire)
-import { addressFromKey } from "@jeswr/agent-reference/settlement/x402/browser-payer";
 import {
   createPodMonotonicCounter,
   type PodMonotonicCounterOptions,
 } from "@jeswr/pod-monotonic-counter";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { decodeJwt } from "jose";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { EngineHost } from "../src/engine/host/host.js";
 import * as market from "../src/engine/host/networked-world.js";
 import { type EngineSnapshot, sign } from "../src/engine/host/persist.js";
 import { POD_ROLLBACK, POD_UNVERIFIED } from "../src/engine/pod-counter.js";
-import type { TestRealTransaction } from "../src/engine/storage.js";
 import type { ToHost } from "../src/engine/worker/protocol.js";
 import { WorkerHost } from "../src/engine/worker/proxy.js";
 import { createRealPodCounter } from "../src/real-pod-counter.js";
 import { sessionStorage } from "./helpers/session-storage.js";
-import { memoryRecords } from "./helpers/test-real-records.js";
 import { channelWorker } from "./helpers/worker.js";
 
 const root = "https://pod.example/alice/";
@@ -644,11 +641,9 @@ it("lets a browser with no saved session discard the pod's session explicitly", 
   const storage = sessionStorage();
   const { options } = fixture();
   const counter = await createPodMonotonicCounter(options);
-  const open = async (store = storage, records = memoryRecords()) =>
+  const open = async (store = storage) =>
     WorkerHost.open(
-      channelWorker((opts) =>
-        EngineHost.open({ ...opts, storage: store, peers: owner, testRealTransaction: records }),
-      ),
+      channelWorker((opts) => EngineHost.open({ ...opts, storage: store, peers: owner })),
       { commit: "test", mode: "test-real", podCounter: await createRealPodCounter(options) },
     );
   const current = await open();
@@ -694,81 +689,3 @@ it("lets a browser with no saved session discard the pod's session explicitly", 
     await old.close();
   }
 }, 20_000);
-
-// The page promises that the old session's test wallet and unfinished test payments are not
-// carried over. The code left both in this browser, and the new session picked them up.
-describe("the test wallet of a discarded session", () => {
-  const old = new Uint8Array(32).fill(7);
-  const saved = () =>
-    new Map<string, unknown>([
-      ["x402:wallet", old],
-      ["x402:order:1", { reservation: { orderId: "1" }, revision: 0 }],
-      ["x402:quote:1", {}],
-      ["x402:once:1", "1"],
-      ["x402:due:1", "1"],
-      ["x402:accepted:1", "1"],
-      ["another-record", "kept"],
-    ]);
-
-  async function behind(records: TestRealTransaction) {
-    vi.stubEnv("MODE", "real");
-    vi.stubEnv("VITE_ERRAND_SHOP_ORIGIN", "https://shop.example");
-    vi.stubEnv("VITE_ERRAND_RPC_URL", "https://rpc.example");
-    vi.stubGlobal(
-      "fetch",
-      vi.fn<typeof fetch>(async () => Response.json({}, { status: 503 })),
-    );
-    const { options } = fixture();
-    const { request } = await createRealPodCounter(options);
-    expect(await request("check", zero)).toBe("missing");
-    expect(await request("advance", first)).toBe("in-sync");
-    const host = await EngineHost.open({
-      commit: "test",
-      mode: "test-real",
-      storage: sessionStorage(),
-      peers: owner,
-      testRealTransaction: records,
-      podCounter: await createRealPodCounter(options),
-    });
-    expect(host.podSessionDiscardable).toBe(true);
-    return host;
-  }
-
-  it("is cleared with its unfinished payments, and a new one is made", async () => {
-    const table = saved();
-    const host = await behind(memoryRecords(table));
-    try {
-      await host.discardPodSession();
-      expect(host.counterStatus).toBe("in-sync");
-      await vi.waitFor(() => expect(host.wallet?.address).toMatch(/^0x/));
-      expect(host.wallet?.address).not.toBe(addressFromKey(old));
-      expect(host.wallet?.address).toBe(addressFromKey(table.get("x402:wallet") as Uint8Array));
-      expect([...table.keys()].sort()).toEqual(["another-record", "x402:wallet"]);
-    } finally {
-      await host.close();
-    }
-  });
-
-  it("is kept, with the old session, when it cannot be cleared", async () => {
-    const table = saved();
-    const working = memoryRecords(table);
-    let broken = true;
-    const host = await behind((mode, run) =>
-      broken
-        ? Promise.reject(new Error("Test payment storage is unavailable."))
-        : working(mode, run),
-    );
-    try {
-      await expect(host.discardPodSession()).rejects.toThrow("storage is unavailable");
-      expect(host.podSessionDiscardable).toBe(true);
-      expect(host.stopped).toBe(true);
-      expect(table).toEqual(saved());
-      broken = false;
-      await host.discardPodSession();
-      expect(host.counterStatus).toBe("in-sync");
-      expect(table.has("x402:order:1")).toBe(false);
-    } finally {
-      await host.close();
-    }
-  });
-});

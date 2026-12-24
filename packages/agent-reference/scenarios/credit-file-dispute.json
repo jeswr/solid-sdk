@@ -616,12 +616,6 @@
         },
         {
           "agent": "owner-agent",
-          "part": "inbound-gate",
-          "kind": "decision",
-          "verdict": "pass"
-        },
-        {
-          "agent": "owner-agent",
           "part": "outbound-gate",
           "kind": "check",
           "check": "mandate",
@@ -872,12 +866,6 @@
       "check": "fitness",
       "verdict": "pass",
       "reason": "superseded-by-better-source"
-    },
-    {
-      "agent": "owner-agent",
-      "part": "inbound-gate",
-      "kind": "decision",
-      "verdict": "pass"
     },
     {
       "agent": "owner-agent",

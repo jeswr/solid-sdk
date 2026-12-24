@@ -68,9 +68,9 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
-    "statement": "sha-256:f8cdd6eebdab192d7afca224309a8698d7a7d742ef7c86081731beae603feb94"
+    "statement": "sha-256:4b9eec7a84c38d58c77411505d3c7fed2cdb2c3c6870aca9088ffe88305be782"
   },
   "standIns": [
     {
@@ -240,7 +240,7 @@
       "caption": "The borrower's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:6c463f15878c47e6ae78140e2f575b5dd58ca9abf2ae79053995def9a58dc02b"
+        "sha-256:f70108b5d23021dce25f9fb08661c7d6423520a11242333a0ab19c7d66bfac6d"
       ]
     },
     {
@@ -536,7 +536,7 @@
       "caption": "The invoke message goes to The borrower’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:72a74b2f522eb1abb4d9d19a723981e6d1eaf7c72b46b67dabb0b4c21cf4c059"
+        "sha-256:16dbe7ef71eb03dd3179a6893d1107ec5695d208bdc63d6ad81400f4bd55af94"
       ]
     },
     {
@@ -954,7 +954,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:6de715a4e97d8f878b73984e82db8e840a00cc01bdaca368598f0df986f8378c"
+        "sha-256:a6fca851323614b190aab5591c755c13200ed1bf1c88ddda65c21b99dbd0fa15"
       ]
     },
     {
@@ -1160,7 +1160,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 1,
       "linked": [
-        "sha-256:9f804f50d1b3a56d02fd4d95537c446acb65163635f200efa1596374e7711b1f"
+        "sha-256:b97216134086ba10828e1c502cfb608e56fc833c7253309f9f1d2c150700d656"
       ]
     },
     {
@@ -1615,7 +1615,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 2,
       "linked": [
-        "sha-256:9cc4d0eb59e2264d9f0547907ee634bcfd9d3205efc9908a3e7f93796117291c"
+        "sha-256:ffe04ad57b5bbfc246440ddfbbb29b90f75e04da94bcd2654a792ff6d474a667"
       ]
     },
     {
@@ -1992,7 +1992,7 @@
       "part": "outbound-gate",
       "kind": "check",
       "check": "disclosure",
-      "verdict": "pass",
+      "verdict": "ask-principal",
       "refs": [
         {
           "layer": "data-access",
@@ -2010,8 +2010,8 @@
           "id": "urn:fictional:hardship-request:receiver"
         }
       ],
-      "reason": "approval-given",
-      "caption": "Context item invoke from The lender’s agent (The lender) is not established as needed for this purpose. The principal approved this exact text.",
+      "reason": "context-not-clear",
+      "caption": "Context item invoke from The lender’s agent (The lender) is not established as needed for this purpose.",
       "gateRun": 3
     },
     {
@@ -2031,7 +2031,7 @@
       "part": "outbound-gate",
       "kind": "check",
       "check": "data-terms",
-      "verdict": "pass",
+      "verdict": "ask-principal",
       "refs": [
         {
           "layer": "usage-control",
@@ -2044,8 +2044,8 @@
           "id": "urn:fictional:hardship-request:receiver-agent:actor"
         }
       ],
-      "reason": "approval-given",
-      "caption": "invoke from The lender’s agent: Default terms permit this interaction only and prohibit onward sharing. The principal approved this exact text.",
+      "reason": "context-not-clear",
+      "caption": "invoke from The lender’s agent: Default terms permit this interaction only and prohibit onward sharing.",
       "gateRun": 3
     },
     {
@@ -2167,7 +2167,7 @@
       "caption": "The invoke message goes to The lender’s agent.",
       "gateRun": 3,
       "linked": [
-        "sha-256:613730a0cc92860848ff76940b37689149e985ddd4347f800bebcf661f26fdf8"
+        "sha-256:f4fb3b2fe18780cb6452632e13ce09f07e65beb47365b4da68009c0645f1a13c"
       ]
     },
     {
@@ -2770,7 +2770,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0de44c1a653dff06cdf02b6c44b9a609a39fdef5cf85fc9af83ceb64e73dd640"
+        "sha-256:807f0605ac316c23956b6e7ba09ac47b4fbb7cd9612579bf4723510c47bda15c"
       ]
     },
     {
@@ -2825,7 +2825,7 @@
       "kind": "store",
       "caption": "Model-output reading of unstructured data sha-256:b2c34fad4f9a0152bb5737aabaf78dc891ad87c6bb00dc9097f01958a3020562; claim content opinion.",
       "linked": [
-        "sha-256:313ae66aac5b2b0000f3de25f1cc99b503fbdcd9d2b78b36e950932e6cf9cedb"
+        "sha-256:b376c8f05cd47167d3967d47bdf17a15e6d57b2fa148e68b51b5087e7e12fbcf"
       ]
     },
     {
@@ -3031,7 +3031,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 2,
       "linked": [
-        "sha-256:9164653a00a3ce0198bd7784bddb2eb42d74f5b0b07c255aa04ac706614d050c"
+        "sha-256:2f8800b2a21d5b34ca35883653308dcaf5d5ff2734fac972b4349e2ade76b605"
       ]
     },
     {

@@ -668,22 +668,6 @@
       "agent": "owner-agent",
       "part": "outbound-gate",
       "kind": "check",
-      "check": "mandate",
-      "verdict": "not-applicable",
-      "reason": "no-action"
-    },
-    {
-      "agent": "owner-agent",
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "recipient",
-      "verdict": "not-applicable",
-      "reason": "no-action"
-    },
-    {
-      "agent": "owner-agent",
-      "part": "outbound-gate",
-      "kind": "check",
       "check": "disclosure",
       "verdict": "pass",
       "reason": "minimal-disclosure"
@@ -708,9 +692,9 @@
       "agent": "owner-agent",
       "part": "outbound-gate",
       "kind": "check",
-      "check": "limits-approval",
-      "verdict": "not-applicable",
-      "reason": "no-action"
+      "check": "evidence",
+      "verdict": "pass",
+      "reason": "evidence-complete"
     },
     {
       "agent": "owner-agent",
@@ -719,12 +703,6 @@
       "check": "evidence",
       "verdict": "pass",
       "reason": "evidence-complete"
-    },
-    {
-      "agent": "owner-agent",
-      "part": "outbound-gate",
-      "kind": "decision",
-      "verdict": "pass"
     },
     {
       "agent": "owner-agent",

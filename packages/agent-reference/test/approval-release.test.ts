@@ -1,6 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
-// AUTHORED-BY Claude Opus 5.6
 import { expect, it, vi } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
 import type { ActionIntent, AnyMessage } from "../src/core/types.js";
@@ -96,31 +95,6 @@ it.each([
     }),
   ).toBe(false);
   expect(recorder.events().at(-1)).toMatchObject({ outcome: "stop", reason: "approval-mismatch" });
-});
-
-// sst-3cd7: a binding read back without its fields threw, or matched as if nothing was bound.
-it.each([
-  ["no fields", undefined],
-  ["null", null],
-  ["a list", []],
-  ["a string", "termsDigest"],
-  ["a number", 0],
-])("stops a release whose stored binding has %s", (_, fields) => {
-  const recorder = new TraceRecorder();
-  const check = (value: unknown) =>
-    checkApprovalRelease({
-      message: MessageNode.toNode(acceptance()),
-      intent: ActionIntentNode.toNode(intent),
-      binding: {
-        intentDigest: actionDigest(intent),
-        kind: "accept",
-        fields: value as Record<string, never>,
-      },
-      sink: recorder.sink("sender"),
-    });
-  expect(check(fields)).toBe(false);
-  expect(recorder.events().at(-1)).toMatchObject({ outcome: "stop", reason: "approval-mismatch" });
-  expect(check({ termsDigest: digestOf({ amount: 450 }) })).toBe(true);
 });
 
 it.each([

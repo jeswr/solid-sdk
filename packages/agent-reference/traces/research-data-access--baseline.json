@@ -62,7 +62,7 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
     "statement": "sha-256:83453305983cbefb0014830b966ff372092ec188e5be070689cd55524af7d9ec"
   },
@@ -323,7 +323,6 @@
       "agent": "party-2",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 1,
       "check": "integrity",
       "verdict": "pass",
       "reason": "intact",
@@ -335,7 +334,6 @@
       "agent": "party-2",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 1,
       "check": "source",
       "verdict": "pass",
       "reason": "source-accepted",
@@ -347,7 +345,6 @@
       "agent": "party-2",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 1,
       "check": "authority",
       "verdict": "pass",
       "reason": "authority-valid",
@@ -359,7 +356,6 @@
       "agent": "party-2",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 1,
       "check": "terms",
       "verdict": "pass",
       "reason": "terms-acceptable",
@@ -371,7 +367,6 @@
       "agent": "party-2",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 1,
       "check": "fitness",
       "verdict": "pass",
       "reason": "fit-for-use",
@@ -383,7 +378,6 @@
       "agent": "party-2",
       "part": "inbound-gate",
       "kind": "decision",
-      "gateRun": 1,
       "outcome": "admit",
       "reason": "authority-valid",
       "caption": "The service admits the signed request."

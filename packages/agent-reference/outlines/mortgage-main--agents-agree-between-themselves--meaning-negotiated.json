@@ -1463,14 +1463,6 @@
       "agent": "sams-agent",
       "part": "outbound-gate",
       "kind": "check",
-      "check": "recipient",
-      "verdict": "pass",
-      "reason": "recipient-established"
-    },
-    {
-      "agent": "sams-agent",
-      "part": "outbound-gate",
-      "kind": "check",
       "check": "disclosure",
       "verdict": "ask-principal",
       "reason": "approval-required"

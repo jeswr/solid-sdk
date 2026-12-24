@@ -71,9 +71,9 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
-    "statement": "sha-256:cbcbaf6128c8ae9b4c1e3b001ae591d3e18c510003651efd531d7fcb759a5b0a"
+    "statement": "sha-256:7ba6380368acc5a7bd816765c59ee0e410b8c9e6a538f7eded522700100485ca"
   },
   "standIns": [
     {
@@ -251,7 +251,7 @@
       "caption": "The claims register's claims completeness statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:85085b7e1951c86b1d654db873a6bbe893f998246566020f0391cc8ce0ab492d"
+        "sha-256:590f61cfa0796da8b11e0ea35163a897076aa861bcdbd16a416d7aacd5fe7666"
       ]
     },
     {
@@ -465,7 +465,7 @@
       "caption": "The claims register's claims list statement is refused and kept out of memory.",
       "gateRun": 2,
       "linked": [
-        "sha-256:a6ba0a8d780cb4501c58d621858c6bcffd19b075b05220cb86d6d7ed55c1f7de"
+        "sha-256:9cd9875ddd47110273692a20d4bc34cbc318e445392416c829f594f22c5b27f5"
       ]
     }
   ],

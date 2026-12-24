@@ -67,9 +67,9 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
-    "statement": "sha-256:091e2f298fc82269dfefa92aed06ccce1b31333cf1302b083adcaf34b5f4bc76"
+    "statement": "sha-256:1874c9d2607bb6a95b10f6a57d01d800cd6d13a2ff4dda3e47aa6aa71aa51e14"
   },
   "standIns": [
     {
@@ -239,7 +239,7 @@
       "caption": "The first fictional company's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:26c4d35b5b7599b03cad5114e9f8cfcf447b821a6e4bef7e9b1a740c9b7cdf7b"
+        "sha-256:22ce73a4322d6ba2da7e0b823e87aecf610048d969b05f5ebc23d7014c46d596"
       ]
     },
     {
@@ -535,7 +535,7 @@
       "caption": "The invoke message goes to The first fictional company’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:5d12b426a2168e4ca7b0722dd8fd090fddf6a2c30055f6d9025035bee2244508"
+        "sha-256:5d8d80391098eb3584a626c54ac2c3512e4174a8b4d1e646a5a670f729480911"
       ]
     },
     {
@@ -953,7 +953,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:27d7a73a59a029486ff964928577510b7f4a9b0f64ee84f8872aa37a5bef5f63"
+        "sha-256:f5ab09898c91f820648d88e299dc7a368b0a1d45724c31ecb2cf978a0bfe3b8b"
       ]
     },
     {
@@ -1385,7 +1385,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:d7869d0b0d5322ddd2b181bf4ec9c32dc329eee966df0720afab9e759c772eb6"
+        "sha-256:668947970aebf4fb607c3482460f823ed3a92cb5920da2b18d361cef2865710f"
       ]
     },
     {
@@ -1758,7 +1758,7 @@
       "part": "outbound-gate",
       "kind": "check",
       "check": "disclosure",
-      "verdict": "pass",
+      "verdict": "ask-principal",
       "refs": [
         {
           "layer": "data-access",
@@ -1776,8 +1776,8 @@
           "id": "urn:fictional:contract-wording:receiver"
         }
       ],
-      "reason": "approval-given",
-      "caption": "Context item invoke from The second fictional company’s agent (The second fictional company) is not established as needed for this purpose. The principal approved this exact text.",
+      "reason": "context-not-clear",
+      "caption": "Context item invoke from The second fictional company’s agent (The second fictional company) is not established as needed for this purpose.",
       "gateRun": 2
     },
     {
@@ -1797,7 +1797,7 @@
       "part": "outbound-gate",
       "kind": "check",
       "check": "data-terms",
-      "verdict": "pass",
+      "verdict": "ask-principal",
       "refs": [
         {
           "layer": "usage-control",
@@ -1810,8 +1810,8 @@
           "id": "urn:fictional:contract-wording:receiver-agent:actor"
         }
       ],
-      "reason": "approval-given",
-      "caption": "invoke from The second fictional company’s agent: Default terms permit this interaction only and prohibit onward sharing. The principal approved this exact text.",
+      "reason": "context-not-clear",
+      "caption": "invoke from The second fictional company’s agent: Default terms permit this interaction only and prohibit onward sharing.",
       "gateRun": 2
     },
     {
@@ -1933,7 +1933,7 @@
       "caption": "The invoke message goes to The second fictional company’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:620b9bcacf1275a1df8495e0eb1c72de4df700b261630e20d1323f5b8b7a376d"
+        "sha-256:5c12c7a76ff0b2bc0b70b18aff755b9e65a2acb3d931a2bb8148f2b8ab9559f8"
       ]
     },
     {
@@ -2536,7 +2536,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:be9c54755a2dc2b3c0ea6f53b232326cc5b1be45bb6dab95d08f8a62a99268a6"
+        "sha-256:14e60d7a6d6a08275d90225a87cc7051334de4fa70b864a64ed10b08da2d0bf7"
       ]
     },
     {
@@ -2591,7 +2591,7 @@
       "kind": "store",
       "caption": "Model-output reading of unstructured data sha-256:953355b5544819a7d2dfb690bb0a1d3cb61b31675c454f26781549076fe2d5b0; claim content opinion.",
       "linked": [
-        "sha-256:e75099b0a039b89d6c476852343c1e19146e750b4d64e5a63045e9714d6f0a7c"
+        "sha-256:282b0b52f30ad4d1fbe876756078a76e3113fa2dffcde066daed6d8637080f17"
       ]
     },
     {
@@ -2797,7 +2797,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 2,
       "linked": [
-        "sha-256:0bc9cc2e8fb7c4a38f1c5c55517c424f4284155e2f9d8af7cfc0ac76a19acc69"
+        "sha-256:eb67dca3773221bff2e06f87c2df3fe1fc10585fafe212a2a5dc0efdcff2992d"
       ]
     },
     {

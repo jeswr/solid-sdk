@@ -558,14 +558,6 @@
       "agent": "escrow",
       "part": "inbound-gate",
       "kind": "check",
-      "check": "authority",
-      "verdict": "pass",
-      "reason": "authority-valid"
-    },
-    {
-      "agent": "escrow",
-      "part": "inbound-gate",
-      "kind": "check",
       "check": "terms",
       "verdict": "pass",
       "reason": "terms-acceptable"
@@ -577,6 +569,14 @@
       "check": "fitness",
       "verdict": "pass",
       "reason": "fit-for-use"
+    },
+    {
+      "agent": "escrow",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "authority",
+      "verdict": "pass",
+      "reason": "authority-valid"
     },
     {
       "agent": "escrow",
@@ -604,14 +604,6 @@
       "agent": "escrow",
       "part": "inbound-gate",
       "kind": "check",
-      "check": "authority",
-      "verdict": "pass",
-      "reason": "authority-valid"
-    },
-    {
-      "agent": "escrow",
-      "part": "inbound-gate",
-      "kind": "check",
       "check": "terms",
       "verdict": "pass",
       "reason": "terms-acceptable"
@@ -623,6 +615,14 @@
       "check": "fitness",
       "verdict": "pass",
       "reason": "fit-for-use"
+    },
+    {
+      "agent": "escrow",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "authority",
+      "verdict": "pass",
+      "reason": "authority-valid"
     },
     {
       "agent": "escrow",

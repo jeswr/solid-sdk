@@ -188,9 +188,7 @@ Test mode signs in with a WebID and uses a separate device passkey. The worker
 creates a Base Sepolia test wallet in IndexedDB and shows only its address and
 USDC balance in the header. Code running on the app origin can read the wallet key,
 so use this wallet only on testnet. Fund that address with Base Sepolia USDC from the
-[CDP faucet](https://portal.cdp.coinbase.com/products/faucet). Reload to refresh the balance after funding. Starting over from the
-old-session page clears that wallet, its orders and its payments from the browser, so any
-Base Sepolia USDC left in it is lost. Errand signs only
+[CDP faucet](https://portal.cdp.coinbase.com/products/faucet). Reload to refresh the balance after funding. Errand signs only
 for Base Sepolia (`eip155:84532`) USDC at `0x036CbD53842c5426634e7929541eC2318f3dCF7e` with EIP-712 domain `USDC` / `2`.
 The test shop must set `ERRAND_SHOP_RPC_URL` and `ERRAND_SHOP_MIN_CONFIRMATIONS`
 to recover receipts after an ambiguous settlement.

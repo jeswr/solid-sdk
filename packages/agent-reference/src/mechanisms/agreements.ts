@@ -1,9 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 /** Durable multi-principal completion. Local holds and confirmation share one atomic snapshot. */
-
 import { z } from "zod";
 import { digestOf } from "../core/canonical.js";
-import { majorUnits, minorUnits } from "../core/money.js";
 import { id, iso } from "../core/schema.js";
 import type { Json, ReasonCode } from "../core/types.js";
 import type { ItemTerms } from "../gates/common.js";
@@ -64,17 +62,10 @@ function validDefinition(d: AgreementDefinition): boolean {
     (!d.terms.useBy || d.terms.useBy.every((p) => d.parties.includes(p))) &&
     new Set(d.reservations.map((r) => r.id)).size === d.reservations.length &&
     d.reservations.every(
-      (r) => d.parties.includes(r.provider) && minorUnits(r.amount, r.currency) !== undefined,
+      (r) => d.parties.includes(r.provider) && Number.isSafeInteger(Math.round(r.amount * 100)),
     ) &&
-    (!d.budget || minorUnits(d.budget.amount, d.budget.currency) !== undefined) &&
+    (!d.budget || Number.isSafeInteger(Math.round(d.budget.amount * 100))) &&
     Date.parse(d.terms.validUntil) > Date.parse(d.terms.validFrom)
-  );
-}
-/** The reservations added up in minor units; NaN when one does not fit its currency. */
-function reservedMinor(d: AgreementDefinition): number {
-  return d.reservations.reduce(
-    (sum, held) => sum + (minorUnits(held.amount, held.currency) ?? Number.NaN),
-    0,
   );
 }
 export const agreementRequestSchema = z.strictObject({
@@ -162,18 +153,17 @@ export class LocalAgreementCoordinator {
     this.options.store.save(state);
     this.gate.record("agreement-transition", { agreement: this.definition.id, ...s });
   }
-  private abort(gate: ServiceGate, s: AgreementState, step: string, reason: ReasonCode) {
-    if (this.state().status !== "pending") return gate.fail("no-agreement");
+  private abort(s: AgreementState, step: string, reason: ReasonCode) {
+    if (this.state().status !== "pending") return this.gate.fail("no-agreement");
     s.status = "void";
     s.step = step;
     s.reason = reason;
     for (const key of Object.keys(s.holds)) s.holds[key] = "released";
     this.save(s);
-    return gate.fail(reason, step === "condition" ? "fitness" : "authority");
+    return this.gate.fail(reason, step === "condition" ? "fitness" : "authority");
   }
   async request(jws: string) {
-    const gate = new ServiceGate(this.options);
-    const admitted = await gate.request(
+    const admitted = await this.gate.request(
       jws,
       "awp-agreement-request+jws",
       agreementRequestSchema,
@@ -182,63 +172,63 @@ export class LocalAgreementCoordinator {
     if (!admitted.ok) return admitted;
     const r = admitted.request,
       d = this.definition;
-    if (r.agreement !== d.id || !d.parties.includes(r.party)) return gate.fail("not-authorised");
-    if (r.termsDigest !== digestOf(d)) return gate.fail("terms-digest-mismatch", "terms");
+    if (r.agreement !== d.id || !d.parties.includes(r.party))
+      return this.gate.fail("not-authorised");
+    if (r.termsDigest !== digestOf(d)) return this.gate.fail("terms-digest-mismatch", "terms");
     // The host resolves current authority, independently of the request and core.
     const active = this.options.mandateActive(r.actor);
     const prior = this.state();
     if (!active && prior.status === "pending")
-      return this.abort(gate, prior, "mandate", "mandate-withdrawn");
-    if (!active) return gate.fail("mandate-withdrawn");
+      return this.abort(prior, "mandate", "mandate-withdrawn");
+    if (!active) return this.gate.fail("mandate-withdrawn");
     if (r.operation === "collect")
-      return prior.status === "complete" ? this.answer(gate, prior) : gate.fail("no-agreement");
+      return prior.status === "complete" ? this.answer(prior) : this.gate.fail("no-agreement");
     if (["end", "replace"].includes(r.operation)) {
-      if (prior.status !== "complete") return gate.fail("no-agreement");
+      if (prior.status !== "complete") return this.gate.fail("no-agreement");
       prior.status = r.operation === "end" ? "ended" : "replaced";
       this.save(prior);
-      return this.answer(gate, prior);
+      return this.answer(prior);
     }
     if (prior.status === "complete" && r.operation === "accept" && !prior.signatures[r.party]) {
       prior.signatures[r.party] = jws;
       this.save(prior);
-      return this.answer(gate, prior);
+      return this.answer(prior);
     }
-    if (prior.status !== "pending") return gate.fail("no-agreement");
+    if (prior.status !== "pending") return this.gate.fail("no-agreement");
     if (Date.parse(d.terms.validUntil) <= Date.parse(this.options.now()))
-      return this.abort(gate, prior, "expiry", "expired");
-    if (r.operation === "withdraw")
-      return this.abort(gate, prior, "withdrawal", "mandate-withdrawn");
+      return this.abort(prior, "expiry", "expired");
+    if (r.operation === "withdraw") return this.abort(prior, "withdrawal", "mandate-withdrawn");
     if (r.operation === "hold") {
-      if (r.party !== d.coordinator) return gate.fail("not-authorised");
-      const total = reservedMinor(d);
-      if (!Number.isSafeInteger(total)) return this.abort(gate, prior, "budget", "limit-exceeded");
+      if (r.party !== d.coordinator) return this.gate.fail("not-authorised");
+      const total = d.reservations.reduce((n, h) => n + Math.round(h.amount * 100), 0);
+      if (!Number.isSafeInteger(total)) return this.abort(prior, "budget", "limit-exceeded");
       if (
         d.budget &&
         (d.reservations.some((h) => h.currency !== d.budget?.currency) ||
-          total > (minorUnits(d.budget.amount, d.budget.currency) ?? -1))
+          total > Math.round(d.budget.amount * 100))
       )
-        return this.abort(gate, prior, "budget", "limit-exceeded");
+        return this.abort(prior, "budget", "limit-exceeded");
       for (const h of d.reservations) prior.holds[h.id] = "held";
       prior.step = "holds";
       this.save(prior);
-      return this.answer(gate, prior);
+      return this.answer(prior);
     }
     if (r.operation === "accept") {
       if (d.reservations.some((h) => prior.holds[h.id] !== "held"))
-        return this.abort(gate, prior, "acceptance-before-holds", "no-agreement");
+        return this.abort(prior, "acceptance-before-holds", "no-agreement");
       prior.signatures[r.party] = jws;
       prior.step = `accepted:${r.party}`;
       this.save(prior);
-      return this.answer(gate, prior);
+      return this.answer(prior);
     }
-    if (r.party !== d.coordinator) return gate.fail("not-authorised");
+    if (r.party !== d.coordinator) return this.gate.fail("not-authorised");
     const conditionEvidence = [...r.evidence];
     if (d.conditions.some((c) => c.kind === "funds.held" && c.source === d.coordinator))
       conditionEvidence.push(await this.fundsHeldStatement());
     for (const c of d.conditions) {
       let met = false;
       for (const evidence of conditionEvidence) {
-        const checked = await gate.verify(evidence, TYP.statement, claimSchema, "issuer");
+        const checked = await this.gate.verify(evidence, TYP.statement, claimSchema, "issuer");
         const claim = checked.payload;
         if (!claim || checked.signer?.subject !== claim.issuer) continue;
         if (claim.issuer !== c.source || claim.subject !== c.subject || claim.claimType !== c.kind)
@@ -279,41 +269,42 @@ export class LocalAgreementCoordinator {
           continue;
         met = true;
       }
-      if (!met) return this.abort(gate, this.state(), "condition", "evidence-missing");
+      if (!met) return this.abort(this.state(), "condition", "evidence-missing");
     }
     const current = this.state();
     const acceptedActors: string[] = [];
     for (const party of d.required) {
       const proof = current.signatures[party];
-      if (!proof) return this.abort(gate, current, "acceptance", "terms-not-acceptable");
-      const checked = await gate.stored(
+      if (!proof) return this.abort(current, "acceptance", "terms-not-acceptable");
+      const checked = await this.gate.request(
         proof,
         "awp-agreement-request+jws",
         agreementRequestSchema,
         "urn:op:agreement",
+        true,
       );
       if (!checked.ok || !this.options.mandateActive(checked.request.actor))
-        return this.abort(gate, this.state(), "mandate", "mandate-withdrawn");
+        return this.abort(this.state(), "mandate", "mandate-withdrawn");
       acceptedActors.push(checked.request.actor);
     }
     // Reload after awaits: a concurrent withdrawal must win. Single-writer save is atomic.
     const final = this.state();
-    if (final.status !== "pending") return gate.fail("no-agreement");
+    if (final.status !== "pending") return this.gate.fail("no-agreement");
     if (acceptedActors.some((actor) => !this.options.mandateActive(actor)))
-      return this.abort(gate, final, "mandate", "mandate-withdrawn");
+      return this.abort(final, "mandate", "mandate-withdrawn");
     if (d.reservations.some((h) => final.holds[h.id] !== "held"))
-      return this.abort(gate, final, "holds", "no-agreement");
+      return this.abort(final, "holds", "no-agreement");
     final.status = "complete";
     final.step = "release";
     for (const h of d.reservations) final.holds[h.id] = "confirmed";
     this.save(final);
-    return this.answer(gate, final);
+    return this.answer(final);
   }
   private fundsHeldStatement() {
     const d = this.definition,
       state = this.state();
     const currency = d.reservations[0]?.currency ?? d.budget?.currency ?? "GBP";
-    const total = reservedMinor(d);
+    const total = d.reservations.reduce((n, h) => n + Math.round(h.amount * 100), 0);
     const held =
       state.status === "pending" &&
       d.reservations.length > 0 &&
@@ -328,7 +319,7 @@ export class LocalAgreementCoordinator {
       method: "recorded-by-authority",
       asOf: this.options.now(),
       value: held,
-      amount: held ? majorUnits(total, currency) : 0,
+      amount: held ? total / 100 : 0,
       currency,
       plan: d.id,
       terms: {
@@ -350,11 +341,11 @@ export class LocalAgreementCoordinator {
     this.gate.record("escrow-hold-statement", { statement });
     return signStatement(this.options.key, TYP.statement, statement);
   }
-  private async answer(gate: ServiceGate, s: AgreementState) {
-    gate.check("authority");
-    gate.check("terms");
-    gate.check("fitness");
-    gate.decision();
+  private async answer(s: AgreementState) {
+    this.gate.check("authority");
+    this.gate.check("terms");
+    this.gate.check("fitness");
+    this.gate.decision();
     return {
       ok: true as const,
       status: s.status,
@@ -447,13 +438,14 @@ export async function verifyAgreementCredential(
     return gate.fail("expired", "terms");
   const seen = new Set<string>();
   for (const proof of credential.signatures) {
-    const p = await gate.stored(
+    const p = await gate.request(
       proof,
       "awp-agreement-request+jws",
       agreementRequestSchema,
       "urn:op:agreement",
+      true,
     );
-    if (!p.ok) return gate.fail(p.reason, p.check === "integrity" ? "source" : p.check);
+    if (!p.ok) return p;
     if (
       p.request.operation !== "accept" ||
       p.request.agreement !== d.id ||
@@ -480,10 +472,9 @@ export async function verifyAgreementCredential(
     s.agreement !== d.id ||
     s.definitionDigest !== digestOf(d)
   )
-    return gate.fail("bad-signature", "source");
+    return gate.fail("bad-signature", "integrity");
   if (Math.abs(Date.parse(now) - Date.parse(s.at)) > 60_000) return gate.fail("lookup-failed");
   if (s.status !== "complete") return gate.fail("terms-not-acceptable", "terms");
-  gate.check("authority");
   gate.check("terms");
   gate.check("fitness");
   gate.decision();

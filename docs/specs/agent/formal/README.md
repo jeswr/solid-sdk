@@ -3,7 +3,7 @@
 # Answerable formal model
 
 This proof of concept covers the numbered clauses of [Core 0.7](../01-core.md) and
-[Decision Semantics 0.1](../06-decision-semantics.md), as revised on 24 December 2026.
+[Decision Semantics 0.1](../06-decision-semantics.md), as revised on 17 December 2026.
 The drafts remain authoritative.
 A finding asks for review of a rule, an outline or the limits of the projection. The
 report makes no conformance claim about an agent.
@@ -35,8 +35,8 @@ vocabulary changes.
 | Document | Formalised | PartlyFormalised | ProseOnly | Total |
 | --- | ---: | ---: | ---: | ---: |
 | Core | 0 | 32 | 38 | 70 |
-| Decision Semantics | 7 | 29 | 15 | 51 |
-| Both | 7 | 61 | 53 | 121 |
+| Decision Semantics | 6 | 29 | 15 | 50 |
+| Both | 6 | 61 | 53 | 120 |
 
 [The clause graph](answerable-clauses.ttl) gives each numbered bullet one IRI under
 `https://answerableagents.org/ns/clause/`. Its document is the version IRI in the
@@ -84,8 +84,8 @@ fails on any `ans:` or `awp:` IRI in the formal graphs that no loaded graph decl
 Only terms that the loader, the checker, the shapes or the tests read are declared. A
 condition that needs facts a trace does not carry (a configured floor, a domain profile's
 list of kinds, the fields of a grant) is stated in the `rdfs:comment` of its rule and is
-not checked. Rules and clauses have IRIs under `…/ns/rule/` and `…/ns/clause/`, as
-the table in MW-1a says.
+not checked. Rules and clauses keep IRIs under `…/ns/rule/` and `…/ns/clause/`, forms that
+MW-1a does not list; whether to add them is a maintainer decision.
 
 ## Reading the data
 
@@ -107,14 +107,13 @@ graphs, the registries, the ontology and the profiles.
 Each of the 16 `ans:DecisionRule` rows has a gate, a clause, an outcome and integer
 precedence. `ans:anyVerdict` needs one matching verdict. `ans:allVerdicts` requires every
 check and restricts each verdict of the gate run to the indicated set. `ans:atCheck`
-restricts a match to that check. The precedence is CORE-C-3a, the most restrictive outcome:
-an integrity failure first (5), then every other refuse and stop (4), then ask for more (3),
-then the hold of a message and step-up authorization (2), then admit and go (1). So a `fail`
-or `indeterminate` the sender cannot cure refuses whatever the other verdicts give
-("Curability comes first" of §5.2), and a record that cannot be written stops the action
-whatever the mandate allows (CORE-OUT-9a). The model applies "curability comes first" to
-every inbound check, not only to needed kinds of claim; that is its reading. Rows with one
-precedence give one outcome at each gate, so no mixture of verdicts has two.
+restricts a match to that check. An integrity failure wins first (precedence 3). Next
+(precedence 2) come the rows that encode "Curability comes first" of §5.2 (a `fail` or
+`indeterminate` the sender cannot cure refuses, whatever the other verdicts give) and the
+record that cannot be written (CORE-OUT-9a: stop, whatever the mandate allows). The model
+applies "curability comes first" to every inbound check, not only to needed kinds of claim;
+that is its reading. Other rows have equal precedence. Ties preserve all candidate
+outcomes.
 
 `ans:curable` asks whether the sender can cure the cause of one verdict. `ans:canApprove`
 asks whether the mandate lets an approver decide one verdict. Both are properties of each
@@ -168,17 +167,28 @@ until its next decision.
 
 ## Contradictions and open interpretations
 
-The revisions of 24 December 2026 settled two that this section used to list: the order of
-the audience and the time window for a public request (CORE-IN-1), and mixed verdicts
-(CORE-C-3a). `checkConsistency` now finds nothing. What is still open:
-
+- **CORE-E-1a, CORE-IN-1, CORE-IN-2a.** The order of failure codes for an unsigned public
+  request differs. CORE-E-1a gives `wrong-audience` before `expired`, and so does the
+  general order of CORE-IN-2a (the proof, then the audience, then the time window). CORE-IN-1
+  gives `expired` before the audience. The 17 December revision moved CORE-IN-2a and did not
+  move CORE-IN-1. The checker reports the two inversions (`reason-order`).
+- **CORE-C-2, CORE-C-3, CORE-E-4, CORE-OUT-7, CORE-OUT-15, CORE-IN-20, CORE-IN-22.** There
+  is still no general tie-break for mixed verdicts (the first open question of Decision
+  Semantics). With curability and approval per verdict and curability first, the eleven
+  overlapping row pairs are: inbound, a hold for an objection (CORE-IN-22) against a curable
+  `fail`, an `ask-more` or a curable `indeterminate` at an earlier check
+  (`hold-objection`/`replace`, `challenge`/`hold-objection`, `hold-objection`/`resolve`);
+  outbound, `stop` against `step-up` and against `refer`, `blocked` against `step-up` and
+  against `refer` (two undecided verdicts, one an approver may decide), and stop and ask for
+  more (CORE-OUT-15) against `stop`, `step-up`, `refer` and `blocked`. "A prohibition still
+  stops the action" (§5.3) settles stop against step-up for a prohibition only.
 - **CORE-C-2, CORE-C-3, CORE-E-8.** Core §5.3 and Decision Semantics §4 say three results.
   The registry distinguishes a fourth, `does-not-arise`, for `not-applicable`. The §5.1
   verdict table also omits "or" before the last example for `indeterminate` where the
   registry includes it. The latter difference is editorial.
-- **§5.1 and the registry.** The registry definitions of `ask-more` and `ask-principal` now
-  say what §5.1 says, without the clause numbers. The graph carries the table's own words
-  with `ans:tableMeaning`, so that `--compare` can compare them.
+- **§5.1 and the registry.** The registry definitions of `ask-more` and `ask-principal` still
+  say "inbound only" and "outbound only", as the revisions of 14 December say. The graph
+  carries the §5.1 meaning with `ans:tableMeaning` until the registry follows.
 - **CORE-IN-20, CORE-E-9, CORE-E-10.** The reference engine still decides replaceability by
   the reason code alone and asks for a replacement that cannot exist (sst-ans.348). Core
   permits proceeding with a passing alternative; Decision Semantics requires asking again.
@@ -195,64 +205,55 @@ agree. Group membership is unordered.
 
 ## Committed-trace report
 
-Against Core and Decision Semantics as revised on 24 December 2026, run on the committed
-traces.
-
-The report of 17 December found 311 phase restarts inside one `gateRun`, 66 runs with checks
-and no decision, and 22 runs that ended in go with an `ask-principal` verdict. Two causes were
-behind them, and both were in the engine and its recorder:
-
-- **Several evaluations shared one identifier, or one evaluation ran twice.** The gate
-  evaluated a payment again when it sealed the message, a derivation and a joint check began
-  no run and made no decision, and some service gates recorded verdicts alone. Each of these
-  is now one run with one decision (CORE-C-1d).
-- **An approved item kept the verdict that had asked.** The release was properly approved, but
-  the run that went ahead said `ask-principal` again instead of `pass` with `approval-given`
-  (CORE-C-2). No recorded action went ahead without the approval it needed.
-
-The runtime now refuses to end a run in go or admit over a verdict that rules it out: anything
-but `pass` or `not-applicable`. The one exception is a `fail` or `indeterminate` of the source,
-terms or fitness check in an admitted message, because one item can fail there while the message
-is admitted (section 5.2). `src/gates/ruled-out.ts` holds the rule, and
-`scripts/run-scenarios.mjs` applies the same one, so it refuses to write a trace whose runs break
-it (`src/engine/gate-runs.ts`). `test/gate-runs.test.ts` holds every committed trace to them.
-
+Against Core and Decision Semantics as revised on 17 December 2026, run on the committed
+traces. The headline findings of the earlier report (1,770 runs with a second disclosure
+after limits-approval, 3,734 repeated checks, three inbound `ask-principal` and five outbound
+`ask-more`) are conformant under CORE-C-1a to CORE-C-1c and outcome table 0.2, and are gone.
 What remains:
 
-- **15 recordings made before the fix** give all 130 `check-order` and 46 `no-decision`
-  findings, and 5 `missing-check`. They need a proof adapter that is not installed here, so
-  they could not be recorded again. `test/gate-runs.test.ts` lists them, and fails when one
-  is sound and still on the list.
-- **12 outcome conflicts**: 11 runs admit a message in which one item has a blocking verdict,
-  which section 5.2 allows and the projection does not model, and one run waits for the
-  record where the rules give stop (CORE-OUT-9a).
+- **311 phase restarts inside one `gateRun`** (`check-order`). Most are a gate run that
+  gives verdicts and no decision and is followed by a new evaluation under the same
+  identifier: 143 outbound restarts at `mandate` (for example, settlement checks P1–P8 and
+  the action stage of a payment, then the whole outbound run again under `gateRun` 2 in
+  `expenses--baseline.json`) and 75 inbound restarts at `integrity` (for example, a
+  `source` verdict per contributor before any integrity check in
+  `cohort-count--baseline.json`). CORE-C-1d says a run ends with its one decision, or with
+  none only while it waits for the record, and a new evaluation has a new identifier.
+- **66 runs with checks and no decision** (`no-decision`), the same pattern seen from the
+  other side.
+- **36 outcome conflicts**: 22 runs that end in go with an `ask-principal` verdict in the
+  same gate run (CORE-C-2 says such a run does not meet the clause), 11 that admit with a
+  blocking verdict, two that stop where only step-up rules match and one that ends in ask
+  for more where the rules give stop.
 - **One outbound `ask-more` from the accountability check** (`verdict-check`,
   `incident-notice--branch-1--baseline.json`): CORE-OUT-15 allows outbound `ask-more` only
   from the support part, and CORE-OUT-9a calls ask for more for a wait a defect.
-- 39 further `missing-check`, 10 `unexplained-outcome` (interaction refusals with no deciding
-  check), 42 `context-reason`, 3 `reason-group` and one decision without checks, as before.
-  Three of the `missing-check` findings are the new decision on a statement that a better
-  source replaces, which runs the fitness check alone.
+- 44 `missing-check`, 10 `unexplained-outcome` (interaction refusals with no deciding
+  check), 3 `reason-group` and one decision without checks, as before.
 
-No rule is unreachable, no clause is missing or drifted, no two rules give different outcomes
-for one set of verdicts, and no concept or registry code is undefined. The report gives the
-first example of each kind with a zero-based event index.
+No rule is unreachable, no clause is missing or drifted, and no concept or registry code is
+undefined. The report gives the first example of each kind
+with a zero-based event index.
 
 ```text
 SHACL: 0 findings
-Model: 121 clauses, 16 decision rules, 98 reason codes
-Traces: 336 files, 8370 gate runs, 8302 gate decisions, 83 files with findings
-  check-order: 130  age-check--baseline.json[45] owner-agent outbound-gate mandate after evidence
-  context-reason: 42  mortgage-fee-refusals--receipt-differs--baseline.json[147] sams-agent inbound-gate check receipt-mismatch -> evidence-invalid
+Model: 120 clauses, 16 decision rules, 98 reason codes
+  overlap: 11   https://answerableagents.org/ns/rule/hold-objection / https://answerableagents.org/ns/rule/replace at 1 (integrity=pass source=fail(curable=true) authority=ask-principal)
+  reason-order: 2   https://answerableagents.org/ns/rule/public-request puts wrong-audience before expired; https://answerableagents.org/ns/rule/public-request-integrity the reverse
+Traces: 336 files, 8329 gate runs, 8281 gate decisions, 183 files with findings
+  check-order: 311  age-check--baseline.json[45] owner-agent outbound-gate mandate after evidence
+  context-reason: 42  mortgage-fee-refusals--receipt-differs--baseline.json[160] sams-agent inbound-gate check receipt-mismatch -> evidence-invalid
   missing-check: 44  cohort-count--branch-1--baseline.json[941] computer-agent outbound-gate mandate, recipient, limits-approval
   no-checks: 1  mortgage-income-answer--query-about-second-person--baseline.json[8] paywell inbound-gate decision without checks
-  no-decision: 46  cohort-count--baseline.json[805] contributor-1-agent inbound-gate 1 pending checks
-  outcome-conflict: 12  expenses--baseline.json[32] business-agent inbound-gate admit, rules give ask-more or refuse
+  no-decision: 66  cohort-count--baseline.json[805] contributor-1-agent inbound-gate 1 pending checks
+  outcome-conflict: 36  contract-wording--baseline.json[55] owner-agent outbound-gate go, rules give ask-principal
   reason-group: 3  credit-file-dispute--baseline.json[14] owner-agent inbound-gate fitness pass / superseded-by-better-source
   unexplained-outcome: 10  incident-notice--branch-1--baseline.json[176] provider-agent outbound-gate ask-more / result-uncertain
   verdict-check: 1  incident-notice--branch-1--baseline.json[175] provider-agent outbound-gate evidence ask-more
-check-order disclosure after evidence (6), integrity after source (50), mandate after evidence (74)
+check-order authority after fitness (12), disclosure after evidence (8), integrity after fitness (2), integrity after source (73), limits-approval after data-terms (68), limits-approval after disclosure (2), mandate after data-terms (1), mandate after disclosure (61), mandate after evidence (74), mandate after limits-approval (7), recipient after disclosure (3)
+verdict-direction 
 verdict-check evidence ask-more (1)
-outcome-conflict admit, rules give ask-more or refuse (11), ask-more, rules give stop (1)
+outcome-direction 
+outcome-conflict admit, rules give ask-more or refuse (11), ask-more, rules give stop (1), go, rules give ask-principal (22), stop, rules give ask-principal (2)
 context-reason check amount-differs -> no-agreement (12), check payee-differs -> no-agreement (8), check receipt-mismatch -> evidence-invalid (1), decision amount-differs -> no-agreement (12), decision payee-differs -> no-agreement (8), decision receipt-mismatch -> evidence-invalid (1)
 ```

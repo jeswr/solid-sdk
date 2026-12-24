@@ -76,9 +76,9 @@
     }
   ],
   "generated": {
-    "commit": "94b3737166ee124f8f4ff32207d9725f3e2e4dd2",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
-    "statement": "sha-256:f0d48d5ef8fb840ee01799bb334aed12c1467c88b697c800de1e2e5352a7422d"
+    "statement": "sha-256:46a04dcbbfba2460f8be1f46db57f8c96217561dc1530a16948fae85a0174672"
   },
   "standIns": [
     {
@@ -354,7 +354,7 @@
       "caption": "The invoke message goes to The receiving agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:5c6ea99066d0d681ceec6bb827b41fc785e3033a9eb11efd0806958c134c482c"
+        "sha-256:545b6d6441726fadce3b3f451b5f29b09a6143b4d13852127a4fa7f4e6d2b65d"
       ]
     },
     {
@@ -750,12 +750,35 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
+      "verdict": "fail",
+      "refs": [
+        {
+          "layer": "authority",
+          "suite": "mandate-credential",
+          "clause": "CORE-IN-7"
+        }
+      ],
+      "reason": "approval-required",
+      "rule": {
+        "id": "urn:op:consent-for-a-child",
+        "text": "A representation statement signed with A child's pinned key must name this agent, this operation and a current validity period."
+      },
+      "caption": "The sender has not shown that it acts for A child here.",
+      "gateRun": 1
+    },
+    {
+      "seq": 15,
+      "step": 2,
+      "agent": "receiver-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "authority",
       "verdict": "ask-principal",
       "refs": [
         {
           "layer": "authority",
           "suite": "mandate-credential",
-          "clause": "CORE-IN-22"
+          "clause": "CORE-IN-7"
         },
         {
           "layer": "meaning",
@@ -768,7 +791,7 @@
       "gateRun": 1
     },
     {
-      "seq": 15,
+      "seq": 16,
       "step": 2,
       "agent": "receiver-agent",
       "part": "inbound-gate",
@@ -786,7 +809,7 @@
         }
       ],
       "linked": [
-        "sha-256:1f6726993f21ad0436f80a9b85339b73985b933e1b9a45a5a40ba00f3522097d"
+        "sha-256:ca5d644faa4b5e446e16980c87c15b0436931f767cd543ba17e873bd68743f91"
       ]
     }
   ],

@@ -82,9 +82,9 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
     "core": "scripted",
-    "statement": "sha-256:73222acbc806974d0ec961fc5af3ea4e51edcc6afd98cb4798a5b22e431d2967"
+    "statement": "sha-256:6786974e648f4ec02a512c9954692056783774a7d4a673354d6ee3e71ff5a113"
   },
   "standIns": [
     {
@@ -258,7 +258,7 @@
       "caption": "The supplier’s bank's payee account statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:498adefe2eab8cbd92ba4d012c451b7d96b572dcd3a317aaf68820d8b550676b"
+        "sha-256:8872ed3861acc92c69060e3ad36270f07699d20faff6bcb2503cb1a7e6eaea8f"
       ]
     },
     {
@@ -445,7 +445,7 @@
       "caption": "The supplier's invoice statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:63ecce4c850e5eb7df3c5c57ef3ac40d6acdff4c4972e59db2088475b4b69f6d"
+        "sha-256:cccdd2da602611a4218f2b8ed7cc0c015c605ec2ee499f60a0c1c1133c3b9eb1"
       ]
     },
     {
@@ -879,7 +879,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:43f6c7eb0cf437173e13f6a1ff298f5a4011f13f98312c2aee3735fbb47f0fbd"
+        "sha-256:de7277899477afdf18a17b38369fd1da0272fd75e61d52c2bf6e6d80cc0c032b"
       ]
     },
     {
@@ -1937,7 +1937,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:2000248757eed1a221568c4f5648aed969ce5a75de442a3265cbb885f710885d"
+        "sha-256:eba50f8f83cfc8e5cd064f08f704ca4c41d9349cf1bec2f9e695bdaea5ec55f7"
       ]
     },
     {
@@ -2185,7 +2185,7 @@
       "caption": "The accept message goes to The supplier’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:63a794d202b352d76d631557ad10b4a29fb3a9bbb6c41242259848d40c228848"
+        "sha-256:6ecb346b995eab78a40d5981f5931161b70a519844829f1e86633f805257eadf"
       ]
     },
     {
@@ -2607,7 +2607,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:2424a8eec7fabedbd6050dd70c4a6005219f247d62aebcec7172f5cce0e90c15"
+        "sha-256:5735826d36db50dcbf0e0ee543108101bbdd02b73f8be52bfdcbdcaa5bdf9aee"
       ]
     },
     {
@@ -2840,7 +2840,7 @@
       "caption": "The receipt message goes to The business’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:2721f2ddee4828c1f3f68739a4adc6332d4c7ffa3dff68f880d1fdbbc51c4f0b"
+        "sha-256:0dc7ba3daba861b10073e0acb984c256f29b68e6ac554e4e290e51ed311fdd1a"
       ]
     },
     {
@@ -3192,7 +3192,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 4,
       "linked": [
-        "sha-256:a858dadc5983ec6d61ab3576c502d2083e4a1e294ac6f3bb07e9c2342aa43b38"
+        "sha-256:04ae3d9e211e1de80661e468ca9a32c1a39793b47eec12113f404b437843bf34"
       ]
     },
     {
@@ -3569,7 +3569,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:1bbb9f5b4227f625f008ad8ad4994b5afcb7ea3b2ca547a4fa325a9206c20686"
+        "sha-256:0d53da9899af01455d66fc8eb7b19a346a9b4bb7f5a5e5e57aba50bb55b3b1d3"
       ]
     },
     {
@@ -4289,7 +4289,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:02c695c7adcbabaa741666f505e04ef4b0a74140a3cd120c497615f70638fea9"
+        "sha-256:2641149e28386d800218b57d76cb45bd655be6dcca0109e874ee88f140e5211b"
       ]
     },
     {
@@ -5228,7 +5228,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:51563768793212bd7fbd8f52aa0c5771d3f98e195ff18a90159af86101ce30b5"
+        "sha-256:339fe18eb8e8f0464908aed760ba8106f64cfc11161073b0cc3d5962b9ea05b2"
       ]
     },
     {

@@ -57,12 +57,9 @@ it("files the fee claim with the ombudsman the admitted register answer names an
     );
 
   // The forum decides on the lender-signed fee statement against the agreed terms.
-  // It first admits the filing and asks for the records, each in a gate run of its own.
-  const decisions = main.trace.events.filter(
+  const decision = main.trace.events.find(
     (event) => event.agent === "forum" && event.kind === "decision",
   );
-  expect(decisions[0]).toMatchObject({ outcome: "admit", reason: "authority-valid" });
-  const decision = decisions.at(-1);
   expect(decision?.reason).toBe("not-authorised");
   expect(decision?.caption).toContain("fee-not-in-terms");
   // Both agents admit the forum's signed decision.
@@ -79,8 +76,7 @@ it("files the fee claim with the ombudsman the admitted register answer names an
     reason: "record-unavailable",
     check: "fitness",
   });
-  // The forum's last word: its earlier runs admit the filing and ask for the records.
-  const refusal = withheld.trace.events.findLast(
+  const refusal = withheld.trace.events.find(
     (event) => event.agent === "forum" && event.kind === "decision",
   );
   expect(refusal).toMatchObject({

@@ -31,7 +31,7 @@
     {
       "id": "register",
       "identity": "urn:fictional:agent-handoff:register",
-      "name": "The customer’s signed grant",
+      "name": "The customer\u2019s signed grant",
       "role": "source",
       "runs": "issuer-only"
     },
@@ -46,7 +46,7 @@
       "id": "owner-agent",
       "identity": "urn:fictional:agent-handoff:owner-agent",
       "actor": "urn:fictional:agent-handoff:owner-agent:actor",
-      "name": "The delivery partner’s agent",
+      "name": "The delivery partner\u2019s agent",
       "role": "agent",
       "runs": "agent",
       "actsFor": "subject"
@@ -269,7 +269,7 @@
           {
             "id": "owner-agent",
             "identity": "urn:fictional:agent-handoff:owner-agent",
-            "name": "The retailer’s agent",
+            "name": "The retailer\u2019s agent",
             "role": "agent",
             "runs": "agent",
             "actor": "urn:fictional:agent-handoff:owner-agent:actor",
@@ -278,7 +278,7 @@
           {
             "id": "receiver-agent",
             "identity": "urn:fictional:agent-handoff:receiver-agent",
-            "name": "The delivery partner’s agent",
+            "name": "The delivery partner\u2019s agent",
             "role": "agent",
             "runs": "agent",
             "actor": "urn:fictional:agent-handoff:receiver-agent:actor",
@@ -473,10 +473,10 @@
           }
         ],
         "traceSteps": {
-          "1": "The retailer’s agent checks the signed statements.",
-          "2": "The delivery partner’s agent sends the signed request.",
-          "3": "The retailer’s agent checks the message and prepares a response.",
-          "4": "The retailer’s agent sends the signed request."
+          "1": "The retailer\u2019s agent checks the signed statements.",
+          "2": "The delivery partner\u2019s agent sends the signed request.",
+          "3": "The retailer\u2019s agent checks the message and prepares a response.",
+          "4": "The retailer\u2019s agent sends the signed request."
         },
         "suites": {
           "authority": "mandate-signed",
