@@ -3,6 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { type Locator, type Page, test } from "@playwright/test";
 import { encodeRef } from "../../src/lib/refs";
+import { markKnownGap } from "./known-gaps";
 import { POD_ORIGIN, podUrl } from "./origins";
 import {
   expect,
@@ -17,6 +18,7 @@ import {
   signIn,
 } from "./people";
 
+test.beforeEach(() => markKnownGap(test.info()));
 /** No page in a journey may throw. Refusals are not failures here: a shared link starts with one. */
 test.afterEach(() => expect(pageErrors.splice(0)).toEqual([]));
 
@@ -101,8 +103,8 @@ test.describe("two people", () => {
     [alice, bob] = await Promise.all([signedIn(browser, "Alice"), signedIn(browser, "Bob")]);
   });
   test.afterAll(async () => {
-    await alice?.context.close();
-    await bob?.context.close();
+    await alice?.close();
+    await bob?.close();
   });
 
   /** Give Bob a role in an open share dialog, where he then appears by name. */

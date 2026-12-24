@@ -65,7 +65,7 @@ it("records nested Playwright cases, fixmes and dynamic skips without raw login 
 });
 
 it("rejects a partially skipped PR smoke set", () => {
-  for (const name of ["suite-smoke", "suite-live"])
+  for (const name of ["suite-smoke", "suite-live", "suite-live-acp"])
     expect(report(name, browser(passed, skipped))).toMatchObject({
       status: 1,
       executed: 1,
@@ -85,6 +85,16 @@ it("records failed runs, interruptions and retries as failures", () => {
   expect(result).toMatchObject({ status: 1, executed: 4, failed: 3, skipped: 1 });
   expect(result.summary).toContain("scenario 2");
   expect(result.summary).toContain("flaky");
+});
+
+it("lists a known gap apart from passes, and fails when the gap is gone", () => {
+  const annotations = [{ type: "fail", description: "WAC only" }];
+  const gap = { status: "expected", results: [{ status: "failed" }], annotations };
+  const result = report("suite-live-acp", browser(passed, gap));
+  expect(result).toMatchObject({ status: 0, executed: 2, failed: 0 });
+  expect(result.summary).toContain("WAC only");
+  const closed = { status: "unexpected", results: [{ status: "passed" }], annotations };
+  expect(report("suite-live-acp", browser(passed, closed))).toMatchObject({ status: 1, failed: 1 });
 });
 
 it("rejects missing evidence, global setup errors and wholly skipped runs", () => {

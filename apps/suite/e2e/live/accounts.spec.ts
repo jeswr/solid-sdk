@@ -3,6 +3,7 @@
 // only pod, whose profile names that pod as its storage.
 import { randomUUID } from "node:crypto";
 import { type Browser, type Page, test } from "@playwright/test";
+import { markKnownGap } from "./known-gaps";
 import { ID_ORIGIN, POD_ORIGIN, podUrl } from "./origins";
 import {
   expect,
@@ -15,6 +16,7 @@ import {
   signIn,
 } from "./people";
 
+test.beforeEach(() => markKnownGap(test.info()));
 test.afterEach(() => expect(pageErrors.splice(0)).toEqual([]));
 
 type Account = Awaited<ReturnType<typeof register>>;

@@ -4,7 +4,10 @@
 // these are the tests that say an app works for a person with their own pod.
 
 import type { Page } from "@playwright/test";
+import { markKnownGap } from "./known-gaps";
 import { expect, settled, sheetCsv, test } from "./people";
+
+test.beforeEach(() => markKnownGap(test.info()));
 
 const main = (page: Page) => page.getByRole("main");
 const button = (page: Page, name: string | RegExp) =>
