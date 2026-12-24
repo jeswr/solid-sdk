@@ -27,6 +27,7 @@ export {
   parseRecipe,
   RECIPE_CLASS,
   type RecipeData,
+  RecipeInputError,
   recipeSubject,
   serializeMealPlan,
   serializeRecipe,

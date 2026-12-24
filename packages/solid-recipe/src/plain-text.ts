@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Turning copied pages and typed notes into a recipe. Nothing here runs or renders the input. */
 import { durationFromMinutes } from "./format.js";
-import { type RecipeData, validateRecipe } from "./model.js";
+import { type RecipeData, RecipeInputError, validateRecipe } from "./model.js";
 import { readMeasures } from "./quantity.js";
 import { findTimers } from "./timers.js";
 
@@ -186,7 +186,7 @@ export function recipeFromText(source: string): RecipeData {
     steps = method;
   }
   if (start < 0 && method < 0)
-    throw new TypeError(
+    throw new RecipeInputError(
       "Couldn't find the ingredients or the method. Put “Ingredients” and “Method” on their own lines above each part.",
     );
   const section = (first: number, last: number) => {

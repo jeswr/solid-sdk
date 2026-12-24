@@ -377,3 +377,46 @@ describe("schema.org collections", () => {
     expect(recipes[1]?.data.rating).toBeUndefined();
   });
 });
+
+describe("text that is made to be slow", () => {
+  const long = (part: string, length = 400_000) => part.repeat(Math.ceil(length / part.length));
+  const mela = (row: object) =>
+    recipesFromJson({ title: "Bread", ingredients: "1 egg", instructions: "Bake", ...row });
+  it.each([
+    ["photos that never close", { instructions: long("[photo:") }],
+    ["links that never close", { instructions: long("[recipe:") }],
+    ["stars", { instructions: long("*") }],
+    ["open bold text", { instructions: long("** a") }],
+    ["a heading of spaces", { instructions: `# a${long(" ")}b` }],
+    ["a long number", { nutrition: long("1") }],
+    ["numbers apart", { nutrition: `1${long(" ")}` }],
+    ["tags that never close", { notes: long("<b") }],
+  ])("takes %s in its stride, and says that the end is left out", (_name, row) => {
+    const start = performance.now();
+    const { recipes, unread } = mela(row);
+    // Without limits each of these takes many seconds.
+    expect(performance.now() - start).toBeLessThan(1_500);
+    expect(recipes[0]?.problems ?? unread[0]?.problem).toBeTruthy();
+  });
+  it("says so for a long line in a list too, and never for a photo", () => {
+    const text = (row: object) => mela(row).recipes[0]?.problems;
+    const cut = "It is very long, so the end is left out.";
+    expect(text({ text: long("a ") })).toEqual([cut]);
+    expect(text({ ingredients: ["1 egg", long("a ")] })).toEqual([cut]);
+    expect(text({ images: [long("a")] })).toEqual([]);
+    const own = {
+      "@type": "Recipe",
+      name: "Bread",
+      recipeIngredient: ["1 egg"],
+      recipeInstructions: [{ text: long("b ") }],
+      image: `data:image/png;base64,${long("a")}`,
+    };
+    const [recipe] = recipesFromJson(own).recipes;
+    expect(recipe?.problems).toEqual([cut]);
+    expect(recipe?.picture).toEqual({ base64: long("a") });
+  });
+});
+it("says in plain words when a recipe can't be read at all", () => {
+  const odd = { title: "Old", ingredients: "1 egg", instructions: "Bake", date: -1e300 };
+  expect(recipesFromJson(odd).unread).toEqual([{ name: "Old", problem: "It couldn't be read." }]);
+});

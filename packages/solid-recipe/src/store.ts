@@ -570,6 +570,14 @@ export function recipeStore(
           throw new StorageError("scope", { method: "PUT", url });
       }
       let reservation = reservations.get(key);
+      // An earlier try may have taken its file away again without hearing so.
+      if (
+        reservation &&
+        (await storage.head(reservation.url, { revalidate: true }).then(() => false, missing))
+      ) {
+        reservations.delete(key);
+        reservation = undefined;
+      }
       if (!reservation) {
         const created = await storage.create(container, null, {
           contentType: "text/turtle",

@@ -221,6 +221,20 @@ it("leaves no empty file behind when a new recipe can't be written", async () =>
   const saved = await store.create(recipe);
   expect((await store.list()).recipes.map(({ url }) => url)).toEqual([saved.url]);
 });
+it("starts again after the file of an earlier try was taken away without an answer", async () => {
+  // Every later try asked for that file, so the recipe could never be saved or put back.
+  const { store, storage, container } = await setup();
+  vi.spyOn(storage, "write").mockRejectedValueOnce(new Error("busy"));
+  const remove = storage.delete.bind(storage);
+  vi.spyOn(storage, "delete").mockImplementationOnce(async (...args) => {
+    await remove(...args);
+    throw new StorageError("network", { method: "DELETE", url: args[0] });
+  });
+  await expect(store.create(recipe, "soup.ttl")).rejects.toThrow("busy");
+  expect((await storage.list(container)).items).toEqual([]);
+  const saved = await store.create(recipe, "soup.ttl");
+  expect((await store.list()).recipes.map(({ url }) => url)).toEqual([saved.url]);
+});
 // Many servers send no version with a save. An edited recipe then couldn't be changed again.
 it("changes and deletes a recipe again after a save whose response has no version", async () => {
   const { store, storage } = await setup();

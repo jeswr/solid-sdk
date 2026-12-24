@@ -16,8 +16,9 @@ import {
   recipes,
   strings,
   text,
+  tooLong,
 } from "./import.js";
-import { MAX_NOTE_LENGTH, type RecipeData, validateRecipe } from "./model.js";
+import { MAX_NOTE_LENGTH, type RecipeData, RecipeInputError, validateRecipe } from "./model.js";
 
 /** A picture that came with a recipe: inside it, or in a file beside it. */
 export type FoundPicture = { base64: string } | { path: string };
@@ -111,7 +112,10 @@ function readSource(address: unknown, name: unknown): Pick<RecipeData, "url" | "
   );
   return { url, author: person };
 }
-/** One line per item. Headings, written "# Sauce" or "## Sauce" by some apps, become "Sauce:". */
+/**
+ * One line per item. Headings, written "# Sauce" or "## Sauce" by some apps, become "Sauce:".
+ * Every pattern has a limit, so that a long line costs no more than its length.
+ */
 function lines(value: unknown): string[] {
   return (Array.isArray(value) ? value : [value])
     .map(prose)
@@ -119,12 +123,14 @@ function lines(value: unknown): string[] {
     .split(/\r?\n/)
     .map((line) =>
       line
-        .replace(/\[photo:[^\]]*\]/gi, "")
-        .replace(/\[(?:recipe|url):([^\]]*)\]/gi, "$1")
-        .replace(/\*\*(.+?)\*\*/g, "$1")
-        .replace(/^\s*#{1,6}\s*(.+?):?\s*$/, "$1:")
+        .replace(/\[photo:[^\]]{0,300}\]/gi, "")
+        .replace(/\[(?:recipe|url):([^\]]{0,2000})\]/gi, "$1")
+        .replace(/\*\*([^*]{1,2000})\*\*/g, "$1")
         .replace(/\s+/g, " ")
         .trim(),
+    )
+    .map((line) =>
+      /^#{1,6} ?[^# ]/.test(line) ? `${line.replace(/^#{1,6} ?/, "").replace(/ ?:$/, "")}:` : line,
     )
     .filter(Boolean);
 }
@@ -148,8 +154,8 @@ function date(value: unknown): Date | undefined {
   return read.getTime() > 0 && read.getTime() < 8.64e15 / 1000 ? read : undefined;
 }
 const calories = (value: unknown) =>
-  /(\d[\d.,]*)\s*(?:k?cal\b|calories)/i.exec(prose(value) ?? "")?.[0] ??
-  /calories\W{0,3}(\d[\d.,]*)/i.exec(prose(value) ?? "")?.[1];
+  /\d[\d.,]{0,15}\s{0,5}(?:k?cal\b|calories)/i.exec(prose(value) ?? "")?.[0] ??
+  /calories\W{0,3}(\d[\d.,]{0,15})/i.exec(prose(value) ?? "")?.[1];
 
 interface Fields
   extends Partial<Omit<RecipeData, "ingredients" | "instructions">>,
@@ -365,6 +371,16 @@ function fromSchemaOrg(row: JsonObject, own: boolean): FoundRecipe {
   });
 }
 
+/** Whether some of a recipe's text was longer than what is read of one field. */
+function hasLongText({ photo_data, photos, images, ...row }: JsonObject): boolean {
+  return Object.values(row).some(
+    (value) =>
+      tooLong(value) ||
+      list(value).some(
+        (entry) => tooLong(entry) || Object.values(object(entry) ?? {}).some(tooLong),
+      ),
+  );
+}
 function readOne(row: JsonObject): FoundRecipe {
   if (typeof row.directions === "string" || typeof row.photo_data === "string")
     return fromPaprika(row);
@@ -378,20 +394,22 @@ function readOne(row: JsonObject): FoundRecipe {
  */
 export function recipesFromJson(json: unknown): FoundRecipes {
   const result: FoundRecipes = { recipes: [], unread: [] };
-  const read = (name: unknown, one: () => FoundRecipe) => {
+  const read = (row: JsonObject, name: unknown, one: () => FoundRecipe) => {
     try {
-      result.recipes.push(one());
+      const recipe = one();
+      if (hasLongText(row)) recipe.problems.push("It is very long, so the end is left out.");
+      result.recipes.push(recipe);
     } catch (error) {
       result.unread.push({
         name: text(name) ?? UNTITLED,
-        problem: (error as Error).message,
+        problem: error instanceof RecipeInputError ? error.message : "It couldn't be read.",
       });
     }
   };
   let known = 0;
   for (const row of recipes(json)) {
     known++;
-    read(row.name, () => fromSchemaOrg(row, OWN in row));
+    read(row, row.name, () => fromSchemaOrg(row, OWN in row));
   }
   if (known) return result;
   for (const entry of list(json)) {
@@ -408,7 +426,7 @@ export function recipesFromJson(json: unknown): FoundRecipes {
         "recipe_ingredient",
       ].some((key) => key in row)
     )
-      read(row.name ?? row.title, () => readOne(row));
+      read(row, row.name ?? row.title, () => readOne(row));
   }
   return result;
 }
