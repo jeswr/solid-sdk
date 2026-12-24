@@ -37,6 +37,7 @@ export default function CommentsPanel({
   slide,
   comments,
   linked,
+  onLinked,
   writing,
   setWriting,
   onSelect,
@@ -50,6 +51,8 @@ export default function CommentsPanel({
   comments: SlideComments;
   /** The conversation the page's address points to. */
   linked: string | undefined;
+  /** It has been shown, and needn't be again when the panel is next opened. */
+  onLinked: () => void;
   /** The slide a comment is being written about. */
   writing: string | undefined;
   setWriting: (slide: string | undefined) => void;
@@ -87,18 +90,17 @@ export default function CommentsPanel({
     [about],
   );
 
-  const shown = useRef<string>(undefined);
   useEffect(() => {
-    if (!linked || shown.current === linked) return;
+    if (!linked) return;
     const thread = threads.find(({ root }) => commentId(root.url) === linked);
     if (!thread) return;
-    shown.current = linked;
+    onLinked();
     setFilter((now) => (filterThreads([thread], now).length ? now : "all"));
     setActive(thread.root.url);
     setFocusRequest({ url: thread.root.url });
     const target = commentedSlide(deck, thread.root);
     if (target) onSelect(target.id);
-  }, [linked, threads, deck, onSelect]);
+  }, [linked, onLinked, threads, deck, onSelect]);
 
   const search = useCallback<MentionSearch>(
     async (query, signal) => {
@@ -155,7 +157,7 @@ export default function CommentsPanel({
         authorName={authorName}
         active={active}
         focusRequest={focusRequest}
-        composer={anchor}
+        composer={denied ? undefined : anchor}
         reason={reason}
         error={
           error ??

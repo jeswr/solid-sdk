@@ -14,6 +14,8 @@ const commentRole = (role: string | null): CommentRole | undefined =>
 export class CommentSharingAdapter implements SharingAdapter {
   readonly supportsCommenter = true;
   readonly supportsGeneralCommenter = false;
+  /** Removed from the presentation while the comments' access couldn't be read. */
+  private readonly unsure = new Set<string>();
   constructor(
     private readonly deck: SharingAdapter,
     private readonly comments: Pick<CommentAccess, "read" | "write">,
@@ -32,8 +34,16 @@ export class CommentSharingAdapter implements SharingAdapter {
       const grantDisabledReason =
         state.grantDisabledReason ??
         "Access to the comments couldn't be checked. You can still remove people.";
-      return { known: false, state: { ...state, grantDisabledReason } };
+      const { unsure } = this;
+      const updateWarning = unsure.size
+        ? `${[...unsure].join(", ")} may still see the comments. Open Share again later to check.`
+        : undefined;
+      return {
+        known: false,
+        state: { ...state, grantDisabledReason, ...(updateWarning ? { updateWarning } : {}) },
+      };
     }
+    this.unsure.clear();
     const people = state.people.map((person) =>
       person.role === "viewer" && roles.get(person.webId) === "commenter"
         ? { ...person, role: "commenter" as const }
@@ -61,7 +71,9 @@ export class CommentSharingAdapter implements SharingAdapter {
       this.deck.setPerson(url, webId, role === "commenter" ? "viewer" : role, opts);
     if (!known) {
       if (role !== null) throw new ShareError("dependents-unavailable");
-      return deck();
+      await deck();
+      this.unsure.add(webId);
+      return;
     }
     const before = state.people.find((person) => person.webId === webId)?.role;
     const wanted = new Map<string, CommentRole>();

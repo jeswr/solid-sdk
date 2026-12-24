@@ -14,6 +14,8 @@ export const VERSION_INTERVAL_MS = 10 * 60 * 1000;
  * file, readable by the owner alone, in the layout Drive uses for its files' versions.
  */
 export class DeckVersions {
+  /** Set while the page is going away, when there is time for one request only. */
+  leaving = false;
   /** When each presentation last had a version kept, by this window. */
   private readonly kept = new Map<string, number>();
   private readonly waiting = new Set<Promise<unknown>>();
@@ -42,10 +44,13 @@ export class DeckVersions {
   }
   /**
    * Keeps what the pod holds now, unless that was done a moment ago. Resolves once the content has
-   * been read, so the caller may replace the file; storing the copy goes on behind it. `now` waits
-   * for the copy too, and fails if it couldn't be made.
+   * been read, so the caller may replace the file; storing the copy goes on behind it, once
+   * `after` has settled. `now` waits for the copy too, and fails if it couldn't be made.
    */
-  async keep(url: string, { now = false }: { now?: boolean } = {}): Promise<void> {
+  async keep(
+    url: string,
+    { now = false, after }: { now?: boolean; after?: Promise<unknown> } = {},
+  ): Promise<void> {
     if (!this.covers(url)) return;
     const time = this.now();
     const before = this.kept.get(url);
@@ -64,7 +69,7 @@ export class DeckVersions {
     try {
       const save = await store();
       if (now) await save();
-      else this.behind(url, save());
+      else this.behind(url, Promise.resolve(after).then(save, save));
     } catch (error) {
       this.kept.delete(url);
       // Saving what someone wrote matters more than keeping the version before it.
@@ -73,8 +78,11 @@ export class DeckVersions {
   }
   private behind(url: string, work: Promise<unknown>) {
     const settled = work
-      // The next save tries again.
-      .catch(() => this.kept.delete(url))
+      .catch((error: unknown) => {
+        console.warn("Slides couldn't keep an earlier version", url, error);
+        // The next save tries again.
+        this.kept.delete(url);
+      })
       .finally(() => this.waiting.delete(settled));
     this.waiting.add(settled);
   }
@@ -118,9 +126,20 @@ export function keepingVersions(
     },
     save: {
       value: async (current: StoredDeck, deck: Deck, keepalive = false) => {
-        // The page is going away: there is time for one request.
-        if (!keepalive) await versions.keep(current.url);
-        return repository.save(current, deck, keepalive);
+        // A tab that is only hidden lives on, and what it saves is often the visit's first change.
+        if (keepalive && versions.leaving) return repository.save(current, deck, keepalive);
+        // A server may count the save as a change to the folder that the copy is being put in, so
+        // the copy waits its turn.
+        let saved!: () => void;
+        const after = new Promise<void>((resolve) => {
+          saved = resolve;
+        });
+        await versions.keep(current.url, { after });
+        try {
+          return await repository.save(current, deck, keepalive);
+        } finally {
+          saved();
+        }
       },
     },
   });

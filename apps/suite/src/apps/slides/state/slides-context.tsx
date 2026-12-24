@@ -147,7 +147,14 @@ export function SlidesProvider({
   useEffect(() => {
     if (!connection) return;
     // Leaving the page may cancel ordinary requests, so teardown sends its own keepalive save.
+    let staying: ReturnType<typeof setTimeout> | undefined;
     const flush = () => {
+      connection.versions.leaving = true;
+      clearTimeout(staying);
+      // The person may decide to stay, or come back to the page as it was.
+      staying = setTimeout(() => {
+        connection.versions.leaving = false;
+      }, 5000);
       void connection.store.flush(true, true);
     };
     // A hidden tab stays alive: its keepalive save queues behind any save in flight.

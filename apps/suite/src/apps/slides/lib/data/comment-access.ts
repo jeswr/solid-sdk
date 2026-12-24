@@ -58,6 +58,8 @@ export class CommentAccess {
     this.folder = commentsFolder(deck);
     this.fetch = refuseRedirects(wacView(session.fetch, session.storageUrl));
   }
+  /** The rules `read` found, until they are changed. */
+  private seen: string | null | undefined;
   private modes(url: string) {
     const { webId, storageUrl } = this.session;
     return readAccessModes(url, {
@@ -78,8 +80,18 @@ export class CommentAccess {
     if (!response.ok) throw new ShareError(response.status === 403 ? "forbidden" : "network");
     return true;
   }
+  /** Which rules the folder has now, to change exactly those; null when it has none of its own. */
+  private async rules(): Promise<string | null> {
+    const current = await this.fetch(`${this.folder}.acl`, { cache: "no-store" });
+    if (current.status === 404) return null;
+    const etag = current.headers.get("etag");
+    if (!current.ok || !etag) throw new ShareError("unsupported");
+    return etag;
+  }
   async read(): Promise<CommentRoles> {
+    this.seen = undefined;
     if (!(await this.exists())) return new Map();
+    this.seen = await this.rules();
     const { others, governedBy } = await this.modes(this.folder);
     if (governedBy !== this.folder) return new Map();
     const roles = new Map<string, CommentRole>();
@@ -88,7 +100,10 @@ export class CommentAccess {
       else if (modes.includes("append")) roles.set(webId, "commenter");
     return roles;
   }
-  /** Gives exactly these people access, and makes the folder first if there is none yet. */
+  /**
+   * Gives exactly these people access, and makes the folder first if there is none yet. Refused if
+   * someone changed the rules since `read`, so a person removed elsewhere is never let back in.
+   */
   async write(roles: CommentRoles): Promise<void> {
     if (!(await this.exists())) {
       if (!roles.size) return;
@@ -115,15 +130,13 @@ export class CommentAccess {
         scope === "accessTo" ? ["Read", "Append"] : ["Read"],
       );
     }
-    const address = `${folder}.acl`;
-    const current = await this.fetch(address, { cache: "no-store" });
-    const etag = current.headers.get("etag");
-    if (!(current.ok ? etag : current.status === 404)) throw new ShareError("unsupported");
-    const written = await this.fetch(address, {
+    const etag = this.seen === undefined ? await this.rules() : this.seen;
+    this.seen = undefined;
+    const written = await this.fetch(`${folder}.acl`, {
       method: "PUT",
       headers: {
         "content-type": "text/turtle",
-        ...(current.ok ? { "if-match": etag as string } : { "if-none-match": "*" }),
+        ...(etag === null ? { "if-none-match": "*" } : { "if-match": etag }),
       },
       body: await serializeTurtle(dataset),
     });
@@ -132,10 +145,11 @@ export class CommentAccess {
   }
   /**
    * Before the owner's first comment on a presentation shared earlier: its editors get to see
-   * the comments too. Afterwards the folder exists, and sharing keeps it up to date.
+   * the comments too. Afterwards the folder has rules of its own, and sharing keeps them up to date.
    */
   async start(): Promise<void> {
-    if (await this.exists()) return;
+    // A folder without its own rules is left from an attempt that failed halfway.
+    if ((await this.exists()) && (await this.rules()) !== null) return;
     const { others } = await this.modes(this.deck);
     await this.write(
       new Map(

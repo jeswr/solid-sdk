@@ -3,7 +3,7 @@
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import type { Deck, Slide } from "@jeswr/solid-slides";
+import type { Slide } from "@jeswr/solid-slides";
 import { type CSSProperties, type MouseEvent, memo, type ReactNode } from "react";
 import {
   BODY_SIZE,

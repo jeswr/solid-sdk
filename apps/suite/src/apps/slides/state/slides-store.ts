@@ -340,6 +340,13 @@ export class SlidesStore {
     for (let round = 0; round < 2 && !this.isSaved(url); round++) await this.flush();
     return this.isSaved(url) ? this.resolveUrl(url) : undefined;
   }
+  /** Saves everything done to a presentation so far; false if the pod doesn't have it all. */
+  async settle(url: string): Promise<boolean> {
+    const left = () => this.dirty.has(this.resolveUrl(url));
+    // The first round may join a save that started before the latest edit.
+    for (let round = 0; round < 2 && left(); round++) await this.flush();
+    return !left();
+  }
   /** Points slides at copies of the same pictures. Nothing changes to look at, so no undo step. */
   replacePictures(url: string, copies: ReadonlyMap<string, string>) {
     url = this.resolveUrl(url);

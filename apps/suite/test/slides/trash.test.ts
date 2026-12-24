@@ -8,8 +8,10 @@ import {
   restoreItems,
 } from "../../src/apps/drive/lib/operations/operations";
 import { closePictures } from "../../src/apps/slides/lib/data/close-pictures";
+import { CommentAccess, commentsFolder } from "../../src/apps/slides/lib/data/comment-access";
 import { connectSlides } from "../../src/apps/slides/lib/data/connect";
 import { deletingToTrash } from "../../src/apps/slides/lib/data/trash";
+import { DeckVersions, keepingVersions } from "../../src/apps/slides/lib/data/versions";
 import { DeckSharingAdapter } from "../../src/apps/slides/lib/sharing";
 import { createDemoPod } from "../../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../../src/lib/demo-pod/seed";
@@ -155,11 +157,15 @@ it("says how many pictures others may still open, and tries again when asked", a
   );
   await repository.remove(await opened.read(item.url));
   expect(await audience(picture)).toEqual(["link", FRIEND]);
-  expect(stillOpen).toHaveBeenCalledExactlyOnceWith("Board figures", 1, expect.any(Function));
-  const retry = stillOpen.mock.calls[0]?.[2] as () => Promise<number>;
-  expect(await retry()).toBe(1);
+  expect(stillOpen).toHaveBeenCalledExactlyOnceWith(
+    "Board figures",
+    { pictures: 1, comments: false },
+    expect.any(Function),
+  );
+  const retry = stillOpen.mock.calls[0]?.[2] as () => Promise<unknown>;
+  expect(await retry()).toEqual({ pictures: 1, comments: false });
   refusing = false;
-  expect(await retry()).toBe(0);
+  expect(await retry()).toBeUndefined();
   expect(await audience(picture)).toEqual(["restricted"]);
 });
 it("counts a presentation whose pictures can't be listed, and a picture a group can open", async () => {
@@ -167,7 +173,11 @@ it("counts a presentation whose pictures can't be listed, and a picture a group 
   const item = await repository.create({ ...newDeck(), name: "" });
   vi.spyOn(opened, "pictures").mockRejectedValue(new Error("offline"));
   await repository.remove(item);
-  expect(stillOpen).toHaveBeenCalledExactlyOnceWith(expect.any(String), 1, expect.any(Function));
+  expect(stillOpen).toHaveBeenCalledExactlyOnceWith(
+    expect.any(String),
+    { pictures: 1, comments: false },
+    expect.any(Function),
+  );
   const grouped = {
     load: async () => ({
       people: [{ webId: session.webId, role: "manager" as const }],
@@ -182,4 +192,47 @@ it("counts a presentation whose pictures can't be listed, and a picture a group 
     1,
   );
   expect(grouped.setPerson).not.toHaveBeenCalled();
+});
+it("closes the comments of a deleted presentation, or says that others may still read them", async () => {
+  let refusing = false;
+  const { opened, session, repository, stillOpen } = await setup(
+    (method, url) => refusing && method === "PUT" && url.includes("/slides/comments/"),
+  );
+  for (refusing of [false, true]) {
+    const item = await opened.create({ ...newDeck(), name: "Talk" });
+    const access = new CommentAccess(session, item.url);
+    await access.write(new Map([[FRIEND, "editor"]]));
+    await repository.remove(item);
+    // They used to stay open to everyone the presentation had been shared with.
+    expect([...(await access.read()).keys()]).toEqual(refusing ? [FRIEND] : []);
+    if (refusing) {
+      expect(stillOpen).toHaveBeenCalledExactlyOnceWith(
+        "Talk",
+        { pictures: 0, comments: true },
+        expect.any(Function),
+      );
+      refusing = false;
+      const retry = stillOpen.mock.calls[0]?.[2] as () => Promise<unknown>;
+      expect(await retry()).toBeUndefined();
+      expect([...(await access.read()).keys()]).toEqual([]);
+    } else expect(stillOpen).not.toHaveBeenCalled();
+  }
+});
+it("removes the comments and earlier versions with a presentation deleted forever, and no others", async () => {
+  const { opened, session, repository, client, drive, pod } = await setup();
+  const versions = new DeckVersions(session, opened.container);
+  const made = [];
+  for (const name of ["Gone", "Kept"]) {
+    const item = await opened.create({ ...newDeck(), name });
+    await new CommentAccess(session, item.url).write(new Map([[FRIEND, "commenter"]]));
+    made.push(await keepingVersions(opened, versions).save(item, { ...item.deck, name: "Later" }));
+    expect(await versions.list(item.url)).toHaveLength(1);
+  }
+  const [gone, kept] = made as [(typeof made)[0], (typeof made)[0]];
+  await repository.remove(gone);
+  expect((await deleteForever(client, drive, await listTrash(client, drive))).failed).toEqual([]);
+  expect((await pod.fetch(commentsFolder(gone.url))).status).toBe(404);
+  expect((await pod.fetch(commentsFolder(kept.url))).status).toBe(200);
+  expect(await versions.list(gone.url)).toEqual([]);
+  expect(await versions.list(kept.url)).toHaveLength(1);
 });

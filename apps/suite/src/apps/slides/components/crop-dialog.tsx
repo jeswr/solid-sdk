@@ -148,6 +148,11 @@ export function CropDialog({
           !problem && <p role="status">Loading picture…</p>
         )}
         {picture && (
+          <p className="sld-crop-note">
+            Cropping doesn’t delete the rest. Whoever could open the whole picture still can.
+          </p>
+        )}
+        {picture && (
           <p role="status" className="sr-only">
             {cropSize(crop)}
           </p>

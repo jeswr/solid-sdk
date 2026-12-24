@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 /** The menus and toolbar buttons for what is chosen on the slide. */
-import { type Deck, EXTRA_ACCENTS, PALETTES, type SlideObject } from "@jeswr/solid-slides";
+import { EXTRA_ACCENTS, type Palette, type SlideObject } from "@jeswr/solid-slides";
 import {
   Button,
   ContextMenu,
@@ -184,7 +184,7 @@ function ColourTool({
   icon: Icon,
   value,
   none,
-  theme,
+  palette,
   onChoose,
 }: {
   label: string;
@@ -192,18 +192,17 @@ function ColourTool({
   value: string | undefined;
   /** What leaving the colour out is called, where that is a choice. */
   none?: string;
-  theme: Deck["theme"];
+  palette: Palette;
   onChoose: (colour: string | undefined) => void;
 }) {
   const id = useId();
   const [open, setOpen] = useState(false);
   const known = knownColour(value);
-  const shades = PALETTES[theme];
   const colours: [value: string, name: string, shade: string][] = [
     ...(Object.keys(THEME_COLOURS) as ThemeColour[]).map((name): [string, string, string] => [
       name,
       THEME_COLOURS[name],
-      shades[name],
+      palette[name],
     ]),
     ...EXTRA_ACCENTS.map((shade, at): [string, string, string] => [
       shade,
@@ -211,7 +210,7 @@ function ColourTool({
       shade,
     ]),
   ];
-  const shade = known?.startsWith("#") ? known : known && shades[known as ThemeColour];
+  const shade = known?.startsWith("#") ? known : known && palette[known as ThemeColour];
   const choose = (colour: string | undefined) => {
     onChoose(colour);
     setOpen(false);
@@ -251,7 +250,7 @@ function ColourTool({
           <input
             id={id}
             type="color"
-            value={shade ?? shades.ink}
+            value={shade ?? palette.ink}
             onChange={(event) => onChoose(event.target.value)}
           />
         </div>
@@ -295,14 +294,14 @@ const WIDTHS = [1, 2, 3, 5, 8, 12] as const;
 /** Toolbar buttons for the chosen objects, or for the box someone is writing in. */
 export function ObjectTools({
   editing,
-  theme,
+  palette,
   describing,
   setDescribing,
   onReplace,
   onCrop,
 }: {
   editing: ObjectEditing;
-  theme: Deck["theme"];
+  palette: Palette;
   describing: boolean;
   setDescribing: (open: boolean) => void;
   onReplace: () => void;
@@ -332,7 +331,7 @@ export function ObjectTools({
           icon={PaintBucket}
           value={shapes[0]?.fill}
           none="No fill"
-          theme={theme}
+          palette={palette}
           onChoose={(fill) => patch({ fill })}
         />
       )}
@@ -343,7 +342,7 @@ export function ObjectTools({
             icon={PenLine}
             value={drawn[0]?.stroke ?? (drawn.every(isLine) ? "ink" : undefined)}
             {...(drawn.every(isLine) ? {} : { none: "No border" })}
-            theme={theme}
+            palette={palette}
             onChoose={(stroke) => patch({ stroke })}
           />
           {drawn.some((object) => object.stroke || isLine(object)) && (
@@ -377,7 +376,7 @@ export function ObjectTools({
             label="Text colour"
             icon={Baseline}
             value={text.textColour ?? "ink"}
-            theme={theme}
+            palette={palette}
             onChoose={(textColour) => patch({ textColour })}
           />
           <DropdownMenu>

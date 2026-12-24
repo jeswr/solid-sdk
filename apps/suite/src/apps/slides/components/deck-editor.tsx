@@ -297,11 +297,18 @@ export function DeckEditor({
   const notesId = useId();
   const altId = useId();
   const [consented, setConsented] = useState(0);
-  const comments = useSlideComments(store.resolveUrl(url), deck, store.isSaved(url), consented);
   const [commentsOpen, setCommentsOpen] = useState(false);
+  const comments = useSlideComments(
+    store.resolveUrl(url),
+    deck,
+    store.isSaved(url),
+    consented,
+    commentsOpen,
+  );
   /** The slide a comment is being written about. */
   const [commenting, setCommenting] = useState<string>();
   const [linkedComment, setLinkedComment] = useState<string>();
+  const shownLinked = useCallback(() => setLinkedComment(undefined), []);
   useEffect(() => {
     // A link to a comment opens on it.
     const read = () => {
@@ -350,13 +357,6 @@ export function DeckEditor({
     if (now && !readOnly)
       store.edit(url, restyled(now, change), "accent" in change ? "accent" : undefined);
   };
-  const changeSlide = (id: string, patch: Partial<Slide>, typing?: string) =>
-    edit(
-      ({ slides }) => ({
-        slides: slides.map((entry) => (entry.id === id ? { ...entry, ...patch } : entry)),
-      }),
-      typing && `${id}:${typing}`,
-    );
   /** The same for one slide, from what it is by then; giving back the same slide changes nothing. */
   const editSlide = (id: string, change: (slide: Slide) => Slide, typing?: string) => {
     const now = latest()?.deck.slides.find((entry) => entry.id === id);
@@ -1193,6 +1193,7 @@ export function DeckEditor({
               slide={slide}
               comments={comments}
               linked={linkedComment}
+              onLinked={shownLinked}
               writing={commenting}
               setWriting={setCommenting}
               onSelect={setSelected}

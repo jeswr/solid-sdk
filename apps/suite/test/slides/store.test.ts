@@ -1194,3 +1194,16 @@ describe("presentations outside the collection", () => {
     expect(report).toHaveBeenCalledTimes(1);
   });
 });
+it("says whether the pod has every edit, before an earlier version replaces them", async () => {
+  const { store, repo } = setup([item()]);
+  const { url } = item();
+  await expect(store.settle(url)).resolves.toBe(true);
+  expect(repo.save).not.toHaveBeenCalled();
+  store.edit(url, newDeck("Edited"));
+  // Going back used to continue after a failed save, and what was on screen was kept nowhere.
+  vi.mocked(repo.save).mockRejectedValue(new Error("offline"));
+  await expect(store.settle(url)).resolves.toBe(false);
+  vi.mocked(repo.save).mockImplementation(async (current, deck) => ({ ...current, deck }));
+  await expect(store.settle(url)).resolves.toBe(true);
+  await store.dispose();
+});

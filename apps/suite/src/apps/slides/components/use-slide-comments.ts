@@ -17,7 +17,13 @@ export interface CommentPermissions {
 }
 
 /** The comments on a presentation: looked for when it opens, and kept up to date after that. */
-export function useSlideComments(url: string, deck: Deck, saved: boolean, consented: number) {
+export function useSlideComments(
+  url: string,
+  deck: Deck,
+  saved: boolean,
+  consented: number,
+  open: boolean,
+) {
   const { session, repository } = useSlides();
   const own = repository.isOwn(url);
   const [threads, setThreads] = useState<CommentThread[]>([]);
@@ -72,7 +78,9 @@ export function useSlideComments(url: string, deck: Deck, saved: boolean, consen
     const look = () => {
       if (document.visibilityState === "visible") void refresh();
     };
-    const timer = setInterval(look, REFRESH_MS);
+    // With the panel closed only the counts on the slides show them; the pod's own notices and
+    // coming back to the tab keep those right.
+    const timer = open ? setInterval(look, REFRESH_MS) : undefined;
     addEventListener("focus", look);
     const folder = `${url.slice(0, url.lastIndexOf("/") + 1)}comments/`;
     const stop = reloadOnChange(session, refresh, (changed) => changed.startsWith(folder));
@@ -82,7 +90,7 @@ export function useSlideComments(url: string, deck: Deck, saved: boolean, consen
       removeEventListener("focus", look);
       stop();
     };
-  }, [refresh, session, url, consented]);
+  }, [refresh, session, url, consented, open]);
   const counts = useMemo(() => openComments(threads), [threads]);
   return {
     store,

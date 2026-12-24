@@ -117,7 +117,8 @@ function FilmstripItem({
       if (!event.altKey)
         actions.pick((deck.slides[to] as Slide).id, event.shiftKey && !readOnly ? "range" : "only");
       else if (!readOnly) {
-        moving.current = true;
+        // At either end nothing moves, and nothing should take the focus later.
+        moving.current = to !== slide.position && to >= 0 && to <= last;
         if (step) actions.nudge(slide.id, step as -1 | 1);
         else actions.move(slide.id, to);
       }

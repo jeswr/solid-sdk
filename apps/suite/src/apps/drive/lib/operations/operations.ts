@@ -1670,24 +1670,38 @@ export async function deleteForever(
     (scoped) => deleteForeverUnlocked(scoped, driveRoot, entries),
   );
   for (const { original } of result.done)
-    result.failed.push(...(await removePresentationPictures(client, original)));
+    result.failed.push(...(await removePresentationParts(client, original)));
   return result;
 }
 
-/** The pictures uploaded to a presentation lie beside it, and are of no use once it is gone. */
-async function removePresentationPictures(
+/**
+ * The pictures uploaded to a presentation, its comments and its earlier versions lie beside it, and
+ * are of no use once it is gone.
+ */
+async function removePresentationParts(
   client: DriveClient,
   original: string,
 ): Promise<{ url: string; error: unknown }[]> {
   const folder = new URL("slides/", client.storageUrl).href;
   if (!original.startsWith(folder)) return [];
   try {
-    const { isUploadedTo } = await import("@jeswr/solid-slides");
+    const [{ isUploadedTo }, { commentsFolder }, { purgeHistory }] = await Promise.all([
+      import("@jeswr/solid-slides"),
+      import("../../../slides/lib/data/comment-access"),
+      import("../versions/lifecycle"),
+    ]);
     if (await exists(client, original)) return [];
     const failed: { url: string; error: unknown }[] = [];
     for (const { url } of await client.list(folder))
       if (isUploadedTo(original, url))
         await removeTrashItem(client, url).catch((error: unknown) => failed.push({ url, error }));
+    const comments = commentsFolder(original);
+    await removeTrashItem(client, comments).catch((error: unknown) =>
+      failed.push({ url: comments, error }),
+    );
+    await purgeHistory(client, folder, original).catch((error: unknown) =>
+      failed.push({ url: original, error }),
+    );
     return failed;
   } catch (error) {
     return [{ url: original, error }];

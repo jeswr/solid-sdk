@@ -65,15 +65,21 @@ it("lists the versions apart from the presentations", async () => {
   expect(broken).toEqual([]);
 });
 
-it("doesn't keep the blank start of a new presentation, or anything as the page closes", async () => {
+it("doesn't keep the blank start of a new presentation, or anything as the page goes away", async () => {
   const { opened, versions, repository, state } = await setup();
   const fresh = await repository.create(named(""));
   await repository.save(fresh, named("Written"));
   expect(await versions.list(fresh.url)).toEqual([]);
   const item = await opened.create(named("Old"));
   state.time += VERSION_INTERVAL_MS;
-  await repository.save(item, named("New"), true);
+  versions.leaving = true;
+  const saved = await repository.save(item, named("New"), true);
   expect(await versions.list(item.url)).toEqual([]);
+  // A tab that is only hidden lives on: its first save used to lose the state before the visit.
+  versions.leaving = false;
+  await repository.save(saved, named("Newer"), true);
+  const [version] = await versions.list(item.url);
+  expect((await versions.open(item.url, version as never)).name).toBe("New");
 });
 
 it("saves the work even when a version can't be kept, and tries again next time", async () => {

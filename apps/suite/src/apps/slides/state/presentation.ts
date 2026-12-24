@@ -97,6 +97,19 @@ export function keepsKey(key: string, target: EventTarget | null): boolean {
   if (typeof Element === "undefined" || !(target instanceof Element)) return false;
   return Boolean(target.closest(key === " " || key === "Enter" ? ACTIVATES : EDITS));
 }
+/**
+ * What a key pressed while presenting means, or nothing if it is for the control in use. `numbered`
+ * is from `slideNumberKeys`: a number and Enter goes to that slide even when a button, such as the
+ * one for the next slide, was pressed before.
+ */
+export function presentingKey(
+  numbered: (key: string) => string | undefined,
+  { key, target }: Pick<KeyboardEvent, "key" | "target">,
+): string | undefined {
+  if (keepsKey("1", target)) return;
+  const meant = numbered(key);
+  return meant === key && keepsKey(key, target) ? undefined : meant;
+}
 /** The presenter window's channel, from its `?presenter=` query; null in a normal window. */
 export function presenterChannel(search: string): string | null {
   return new URLSearchParams(search).get("presenter") || null;

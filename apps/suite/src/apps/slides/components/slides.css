@@ -1665,6 +1665,10 @@
   width: min(48rem, calc(100vw - 1.5rem));
   max-width: none;
 }
+.sld-crop-note {
+  color: var(--muted-foreground);
+  font-size: 0.875rem;
+}
 .sld-crop-area {
   display: grid;
   place-items: center;

@@ -30,10 +30,10 @@ import { SLIDE_WIDTH, slideHeight } from "../lib/design";
 import {
   elapsedTime,
   isPresenterCommand,
-  keepsKey,
   type LaserPoint,
   laserAt,
   presentationStep,
+  presentingKey,
   readLaser,
   slideNumberKeys,
   startingSlide,
@@ -235,17 +235,22 @@ export function Presenter({
   useEffect(() => {
     const numbered = slideNumberKeys();
     const keyboard = (event: KeyboardEvent) => {
-      if (event.ctrlKey || event.metaKey || event.altKey || keepsKey(event.key, event.target))
-        return;
-      const key = numbered(event.key);
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      const key = presentingKey(numbered, event);
       if (key === undefined) return;
       if (key === "f" || key === "F") toggleFull();
       else if (key === "l" || key === "L") toggleLaser();
       else if (!press(key)) return;
       event.preventDefault();
     };
+    // Pressing something else forgets a number typed before.
+    const forget = () => void numbered("");
     addEventListener("keydown", keyboard);
-    return () => removeEventListener("keydown", keyboard);
+    addEventListener("pointerdown", forget);
+    return () => {
+      removeEventListener("keydown", keyboard);
+      removeEventListener("pointerdown", forget);
+    };
   }, [press, toggleFull, toggleLaser]);
   useEffect(() => {
     let entered = Boolean(document.fullscreenElement);
@@ -484,17 +489,20 @@ export function PresenterWindow({ channelId }: { channelId: string }) {
     transport.postMessage("ready");
     const numbered = slideNumberKeys();
     const keyboard = (event: KeyboardEvent) => {
-      if (event.ctrlKey || event.metaKey || event.altKey || keepsKey(event.key, event.target))
-        return;
-      const key = numbered(event.key);
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      const key = presentingKey(numbered, event);
       if (key === "l" || key === "L") toggleLaser();
       else if (isPresenterCommand({ key })) transport.postMessage({ key });
       else return;
       event.preventDefault();
     };
+    // Pressing something else forgets a number typed before.
+    const forget = () => void numbered("");
     addEventListener("keydown", keyboard);
+    addEventListener("pointerdown", forget);
     return () => {
       removeEventListener("keydown", keyboard);
+      removeEventListener("pointerdown", forget);
       transport.close();
       channel.current = null;
     };

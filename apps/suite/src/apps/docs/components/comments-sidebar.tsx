@@ -199,6 +199,7 @@ function CommentMessage({
   reason: string | undefined;
   actions: CommentActions;
 }) {
+  const changes = (own || actions.owner) && actions.change !== false;
   const [menu, setMenu] = useState(false);
   const [editing, setEditing] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -213,7 +214,7 @@ function CommentMessage({
           {authorName(comment.creator)}
         </span>
         <ModifiedTime value={comment.created} />
-        {(own || actions.owner || root) && (
+        {(changes || root) && (
           <div
             className="docs-comment-menu"
             role="toolbar"
@@ -251,7 +252,7 @@ function CommentMessage({
                     Copy link
                   </Button>
                 )}
-                {(own || actions.owner) && (
+                {changes && (
                   <>
                     {own && (
                       <Button

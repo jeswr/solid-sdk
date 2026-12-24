@@ -89,7 +89,7 @@ export function DeckHistory({
     setRestoring(true);
     try {
       // What is on screen becomes a version of its own first, so going back loses nothing.
-      await store.flush();
+      if (!(await store.settle(url))) throw new Error("The presentation isn't saved yet");
       await versions.keep(address, { now: true });
       store.edit(url, { ...version, created: deck.created });
       toast.success(
@@ -105,7 +105,7 @@ export function DeckHistory({
   };
 
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
+    <Dialog open onOpenChange={(open) => !open && !restoring && onClose()}>
       <DialogContent className="sld-history" aria-describedby={`${headingId}-about`}>
         <DialogHeader>
           <DialogTitle>Version history</DialogTitle>

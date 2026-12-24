@@ -10,6 +10,7 @@ import {
   laserAt,
   presentationStep,
   presenterChannel,
+  presentingKey,
   readLaser,
   slideNumberKeys,
   startingSlide,
@@ -91,6 +92,24 @@ it("goes to a slide by its number, and stays within the presentation", () => {
   // Enter alone still moves on, and any other key forgets the number.
   expect(numbered("Enter")).toBe("Enter");
   expect(["4", "ArrowRight", "Enter"].map(numbered)).toEqual([undefined, "ArrowRight", "Enter"]);
+});
+it("goes to a typed slide number even when a button has the focus", () => {
+  document.body.innerHTML = '<button id="b">Next</button><input id="i">';
+  const target = document.getElementById("b");
+  const numbered = slideNumberKeys();
+  const press = (key: string, at: Element | null) => presentingKey(numbered, { key, target: at });
+  // The button's own Enter used to win, so "3, Enter" went to the next slide.
+  expect(["3", "Enter"].map((key) => press(key, target))).toEqual([undefined, "#3"]);
+  // Without a number, Enter and Space press the button.
+  expect(["Enter", " ", "ArrowRight"].map((key) => press(key, target))).toEqual([
+    undefined,
+    undefined,
+    "ArrowRight",
+  ]);
+  // What is typed into a field is not a slide's number.
+  press("7", document.getElementById("i"));
+  expect(press("Enter", null)).toBe("Enter");
+  document.body.innerHTML = "";
 });
 it("follows the pointer on the slide, and hides the laser beside it", () => {
   const slide = { left: 100, top: 50, width: 400, height: 200 };

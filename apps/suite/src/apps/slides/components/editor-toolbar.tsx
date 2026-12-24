@@ -43,6 +43,7 @@ import {
   Undo2,
 } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { deckPalette } from "../lib/design";
 import type { Shape } from "../lib/objects";
 import {
   insertTable,
@@ -581,7 +582,7 @@ export function EditorToolbar({
         <div className="sld-object-tools">
           <ObjectTools
             editing={editing}
-            theme={deck.theme}
+            palette={deckPalette(deck)}
             describing={describing}
             setDescribing={setDescribing}
             onReplace={onReplacePicture}

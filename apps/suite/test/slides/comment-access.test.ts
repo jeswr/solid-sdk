@@ -160,6 +160,8 @@ it("only removes people while access to the comments can't be checked, and says 
     code: "dependents-unavailable",
   });
   await sharing.setPerson(DECK, BOB, null);
+  // Named at once, not only when the comments can be read again.
+  expect((await sharing.load(DECK, signal)).updateWarning).toContain(BOB);
   answer.fail = undefined;
   expect((await sharing.load(DECK, signal)).updateWarning).toContain(BOB);
   await sharing.setPerson(DECK, CAROL, "viewer");
@@ -229,4 +231,28 @@ it("adds to what the presentation's own sharing already warns about", async () =
   expect((await sharing.load(DECK, signal)).updateWarning).toMatch(/^Pictures too\. Some people/);
   read.mockRejectedValue(new ShareError("network"));
   expect((await sharing.load(DECK, signal)).grantDisabledReason).toBe("Not now.");
+});
+
+it("finishes a comments folder that an earlier attempt left without rules of its own", async () => {
+  const { access, deck, answer, comments, status } = await setup();
+  await deck.load(DECK, signal);
+  await deck.setPerson(DECK, BOB, "editor");
+  answer.fail = (method, url) => (method === "PUT" && url.endsWith(".acl") ? 500 : undefined);
+  await expect(access.start()).rejects.toThrow();
+  answer.fail = undefined;
+  // The folder is there by now, which used to count as done and left the editor without access.
+  await access.start();
+  expect([...(await access.read())]).toEqual([[BOB, "editor"]]);
+  await comments(BOB).create("Now I can", BOB, ANCHOR);
+  expect(await status(CAROL, FOLDER)).toBe(403);
+});
+it("doesn't let someone back in who was removed from the comments meanwhile", async () => {
+  const { access, pod } = await setup();
+  await access.write(new Map([[BOB, "commenter"]]));
+  const roles = new Map(await access.read());
+  await new CommentAccess(pod.session() as PodSession, DECK).write(new Map());
+  await expect(access.write(roles.set(CAROL, "commenter"))).rejects.toMatchObject({
+    code: "conflict",
+  });
+  expect([...(await access.read()).keys()]).toEqual([]);
 });
