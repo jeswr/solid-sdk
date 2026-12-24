@@ -31,7 +31,7 @@ export function validateHttpUrl(value: string): URL {
 }
 
 /** The most a picture kept inside an event may take: every reader of the event downloads it. */
-export const MAX_PICTURE_BYTES = 60 * 1024;
+export const MAX_PICTURE_BYTES = 120 * 1024;
 const PICTURE = /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
 
 /**

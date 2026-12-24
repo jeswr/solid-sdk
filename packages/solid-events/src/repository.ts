@@ -59,6 +59,7 @@ import {
   type EventData,
   entities,
   eventDocumentUrl,
+  guestListAvailable,
   type InviteeData,
   RDF,
   type RsvpData,
@@ -222,6 +223,15 @@ export class AddressTakenError extends Error {
       "There is already an event at this address that was saved or changed somewhere else, so this wasn't saved. Open it from your list of events to see it.",
     );
     this.name = "AddressTakenError";
+  }
+}
+/** Guests may only see each other's replies if everyone who replied knew that they would. */
+export class EarlierRepliesError extends Error {
+  constructor() {
+    super(
+      "Some people replied when only you could see their replies, so guests can't be shown each other's. Untick that, or duplicate the event to start with no replies.",
+    );
+    this.name = "EarlierRepliesError";
   }
 }
 /** Changing who is invited failed. `accessWithdrawn` is false when a guest who should have no
@@ -960,7 +970,7 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
     const missing = invitees.filter((guest) => !listed.has(guestKey(guest)));
     if (missing.length) await repository.addInvitees(found, missing);
     let saved = found;
-    if (!sameEvent(found, data)) saved = await change(found, data, true);
+    if (!sameEvent(found, data)) saved = await change(found, data);
     else if (found.publication === "draft") await clearDraft(storage, url, found.etag as string);
     // It says published, but nobody knows how far letting the guests in got.
     if (found.publication === "published") saved = await repository.reshare(saved);
@@ -1020,12 +1030,8 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
       throw new TypeError(`Only the organiser can ${action} this invitation`);
     return { ...client, stored };
   }
-  /** `resettle`: a draft that nobody else has seen may still change who can open it. */
-  async function change(
-    existing: Invitation,
-    data: EventData,
-    resettle = false,
-  ): Promise<Invitation> {
+  /** A draft, which only the organiser can open, may still change who it is for. */
+  async function change(existing: Invitation, data: EventData): Promise<Invitation> {
     data = { ...data };
     existing = { ...existing };
     validateEvent(data);
@@ -1033,19 +1039,23 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
     if (data.organizer !== owner || existing.organizer !== owner)
       throw new TypeError("Only the organiser can edit this invitation");
     if (
-      (!(resettle && existing.publication === "draft") &&
+      (existing.publication !== "draft" &&
         (data.visibility !== existing.visibility ||
-          (data.guestListVisible !== existing.guestListVisible &&
-            !(existing.publication === "draft" && existing.visibility === "link")))) ||
+          data.guestListVisible !== existing.guestListVisible)) ||
       (existing.publication === "published" && data.publication !== "published")
     )
-      throw new Error("Sharing settings are fixed after creation in this first cut");
+      throw new Error("Sharing settings are fixed while an invitation is published");
     if (!existing.etag) throw new Error("A version is required to edit");
     const { storage } = await getClient();
     // Reject a stale edit before applying any access side effects.
     const current = await storage.head(existing.url);
     if (current.etag !== existing.etag) throw changed(existing.url);
     const { body, graph } = await prepared(existing.url, data);
+    if (guestListAvailable(data) && !guestListAvailable(existing)) {
+      const replies = new URL("rsvps/", existing.url).href;
+      const sent = (await readContainerMembers(fresh, replies, { scope: base })) ?? [];
+      if (sent.some(({ url }) => !isAuxiliaryResource(url))) throw new EarlierRepliesError();
+    }
     const publishing = existing.publication === "draft" && data.publication === "published";
     const invitees = publishing ? await readInvitees(existing.url, storage) : [];
     // Nobody keeps access to a draft, whether a failed publication gave it to them or somebody
@@ -1279,6 +1289,34 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
       return readInvitation(fresh, assertWithinPodScope(base, url));
     },
     update: (existing: Invitation, data: EventData): Promise<Invitation> => change(existing, data),
+    /** Let anyone with the link open an invitation that was for named guests. It is withdrawn from
+     * everyone and made a private draft first, then published to the public: a failure part way
+     * leaves it more private, never less. The guests keep their places on the list, but no longer
+     * read each other's replies, which link holders never do. Who is coming stays hidden until
+     * `showGuestList`, because those who answered so far agreed to tell the guests only. */
+    async openToLink(existing: Invitation): Promise<Invitation> {
+      const { stored } = await judged(existing, "share");
+      if (
+        stored.publication !== "published" ||
+        stored.visibility === "link" ||
+        stored.eventStatus !== EVENT_STATUS.scheduled
+      )
+        throw new Error("Only a published invitation for named guests can be opened to its link");
+      const draft = await repository.unshare(stored);
+      const { url: _url, etag: _etag, ...data } = draft;
+      try {
+        return await change(draft, {
+          ...data,
+          visibility: "link",
+          guestListVisible: false,
+          publication: "published",
+          modified: new Date(),
+        });
+      } catch (cause) {
+        if (cause instanceof PublicationError || cause instanceof UnshareError) throw cause;
+        throw new PublicationError(true, cause);
+      }
+    },
     /** Share a published invitation again, e.g. after a failed publication could not restore its
      * private draft state. Explicit and organiser-only: an edit never widens a published invitation. */
     async reshare(existing: Invitation): Promise<Invitation> {
