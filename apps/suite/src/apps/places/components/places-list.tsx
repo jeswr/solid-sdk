@@ -302,7 +302,10 @@ export function MapView(props: ViewProps & { webId: string }) {
   const [locating, setLocating] = useState(false);
   const [problem, setProblem] = useState("");
   // biome-ignore lint/correctness/useExhaustiveDependencies: opening a place is what ends the pin
-  useEffect(() => setPin(null), [selected]);
+  useEffect(() => {
+    setPin(null);
+    setProblem("");
+  }, [selected]);
   const locate = async () => {
     setLocating(true);
     setProblem("");
@@ -324,6 +327,11 @@ export function MapView(props: ViewProps & { webId: string }) {
           <FilterRow {...props} change={(next) => setFilter({ ...filter, ...next })} />
           <div className="pl-map-view">
             <div className="pl-map-stage">
+              {problem && (
+                <p role="alert" className="pl-problem">
+                  {problem}
+                </p>
+              )}
               <PlaceMap
                 webId={webId}
                 label={`Map of ${plural(rows.length, "place")}`}
@@ -366,11 +374,6 @@ export function MapView(props: ViewProps & { webId: string }) {
                     <X size={16} aria-hidden="true" />
                   </IconButton>
                 </div>
-              )}
-              {problem && (
-                <p role="alert" className="pl-problem">
-                  {problem}
-                </p>
               )}
             </div>
             <div className="pl-map-list">

@@ -3,13 +3,16 @@
 
 import type { Page } from "@playwright/test";
 import { markKnownGap } from "./known-gaps";
-import { expect, settled, test } from "./people";
+import { expect, settled, signedIn, test } from "./people";
 
 test.beforeEach(() => markKnownGap(test.info()));
 
 const rows = (page: Page) => page.getByRole("list", { name: "Places", exact: true });
 
-test("a new account logs its first visit, and is warned about nothing", async ({ page }) => {
+test("a new account logs its first visit, and is warned about nothing", async ({ browser }) => {
+  // One of its own: the other tests share a person, who may have places by now.
+  const me = await signedIn(browser);
+  const page = await me.context.newPage();
   await page.goto("/places");
   await expect(page.getByRole("heading", { name: "Nothing recorded today" })).toBeVisible({
     timeout: 20_000,
@@ -35,6 +38,7 @@ test("a new account logs its first visit, and is warned about nothing", async ({
   await expect(events).toContainText("The orchard");
   await expect(events).toContainText("First one");
   await expect(page.getByText(/Type Index/)).toHaveCount(0);
+  await me.close();
 });
 
 test("a renamed place stays one place when its file is imported again", async ({ page }) => {
@@ -60,5 +64,6 @@ test("a renamed place stays one place when its file is imported again", async ({
   await expect(page.getByRole("heading", { level: 2, name: "Our bothy" }).first()).toBeVisible();
   await settled(page);
   await bring();
-  await expect(rows(page).getByRole("heading")).toHaveText(["Our bothy"]);
+  await expect(rows(page).getByRole("button", { name: "Our bothy" })).toHaveCount(1);
+  await expect(rows(page).getByRole("button", { name: "Heath bothy" })).toHaveCount(0);
 });
