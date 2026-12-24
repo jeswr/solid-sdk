@@ -45,6 +45,7 @@ import { setDocumentTitle } from "@/shell/lib/document-title";
 import { useOptionalPreferences } from "@/shell/settings/preferences";
 import { REMOVE_LOCATION_HELP } from "../lib/model/location-copy";
 import { PhotosProvider, usePhotos } from "../state/photos-context";
+import { usePhotosSearchItems } from "../state/use-search-items";
 import { usePageAddress, ViewingProvider } from "./address";
 import { AlbumDialog } from "./album-dialogs";
 import { LightboxScreen } from "./lightbox";
@@ -99,6 +100,7 @@ function Chrome({ children }: { children: ReactNode }) {
   const photos = usePhotos();
   const { pathname } = usePageAddress();
   usePageName(photos);
+  usePhotosSearchItems(photos);
   const picker = useRef<HTMLInputElement>(null);
   const folderPicker = useRef<HTMLInputElement>(null);
   const [strip, setStrip] = useState(true);
@@ -210,6 +212,7 @@ function Chrome({ children }: { children: ReactNode }) {
           placeholder: "Search in Photos",
           action: "/photos/search",
           scopeLabel: "in Photos",
+          suggest: true,
         }}
         actions={uploadMenu("pho-upload-mobile", true)}
       >
