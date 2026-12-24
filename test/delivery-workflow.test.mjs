@@ -126,16 +126,23 @@ describe("delivery plan", () => {
     expect(gate.jobs.delivery.container).toContain(`'${render.container}'`);
   });
 
-  it("runs every live journey nightly on each kind of server", () => {
+  it("runs every live journey nightly on each kind of server and in each browser", () => {
     const rows = plan({ full: true }).filter(({ name }) => name.startsWith("suite-live"));
     expect(
-      rows.map(({ css = "7", access = "wac", pods = "suffix" }) => [css, access, pods]),
+      rows.map(({ css = "7", access = "wac", pods = "suffix", browser = "chromium" }) => [
+        css,
+        access,
+        pods,
+        browser,
+      ]),
     ).toEqual([
-      ["7", "wac", "suffix"],
-      ["7", "acp", "suffix"],
-      ["7", "wac", "subdomain"],
-      ["8", "wac", "suffix"],
-      ["8", "acp", "suffix"],
+      ["7", "wac", "suffix", "chromium"],
+      ["7", "acp", "suffix", "chromium"],
+      ["7", "wac", "subdomain", "chromium"],
+      ["8", "wac", "suffix", "chromium"],
+      ["8", "acp", "suffix", "chromium"],
+      ["7", "wac", "suffix", "firefox"],
+      ["7", "wac", "suffix", "webkit"],
     ]);
     for (const row of rows) expect(row.specs).toBeUndefined();
     const browser = gate.jobs.delivery.steps.find(({ run }) => run?.includes("playwright test"));
@@ -143,6 +150,7 @@ describe("delivery plan", () => {
       ["SUITE_CSS_VERSION", "css"],
       ["SUITE_CSS_ACCESS", "access"],
       ["SUITE_CSS_PODS", "pods"],
+      ["SUITE_LIVE_BROWSER", "browser"],
     ])
       expect(browser.env[variable]).toBe(`\${{ matrix.${key} }}`);
   });
@@ -286,7 +294,7 @@ describe("delivery gating", () => {
     const steps = delivery.steps;
     const commands = steps.map(({ run }) => run).join("\n");
     expect(commands).toContain("pnpm install --frozen-lockfile");
-    expect(commands).toContain("playwright install --with-deps chromium");
+    expect(commands).toContain('playwright install --with-deps "$BROWSER"');
     expect(commands).toContain("--retries=0");
     expect(commands).toContain("--update-snapshots=none");
     expect(commands).toContain("--reporter=list,json");

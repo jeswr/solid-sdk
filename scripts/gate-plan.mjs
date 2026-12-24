@@ -142,6 +142,9 @@ export function deliveryJobs({ full, suite, relay, changed, browser }) {
       { name: "suite-live-subdomain", config: live, pods: "subdomain" },
       { name: "suite-live-css8", config: live, css: "8" },
       { name: "suite-live-css8-acp", config: live, css: "8", access: "acp" },
+      // And in the other browsers people have. Safari is WebKit.
+      { name: "suite-live-firefox", config: live, browser: "firefox" },
+      { name: "suite-live-webkit", config: live, browser: "webkit" },
     );
     rows.push(visual);
     // The default matrix exercises Home with requests unavailable. These two builds

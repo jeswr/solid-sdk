@@ -90,7 +90,8 @@ pnpm run test:e2e:live   # starts the servers, runs the journeys, stops them
 
 A page fails its test on an uncaught error, or when its owner's own pod answers 401 or 403.
 `SUITE_LIVE_REUSE=1` uses a stack already started with `node e2e/live/stack.mjs`;
-`SUITE_E2E_CHROMIUM` names another Chromium. Run them with `--trace off`: a trace would hold the
+`SUITE_E2E_CHROMIUM` names another Chromium, and `SUITE_LIVE_BROWSER` is `firefox` or `webkit` for
+those browsers. Run them with `--trace off`: a trace would hold the
 throwaway accounts' sign-in.
 
 `accounts.spec.ts` repeats signing in and saving over the ways an account can be set up: several
@@ -106,7 +107,7 @@ set-ups with ACP; the nightly gate runs every journey on all five combinations b
 | `SUITE_CSS_ACCESS` | WAC by default. `acp` with the server's root passing nothing on, as in its ready-made `file-acp.json`; `acp-open` as `default.json` comes when ACP is switched on in it, where everyone can read every pod and the suite refuses to save |
 | `SUITE_CSS_PODS` | `subdomain` gives each pod its own hostname |
 
-Nightly: 7, 7 with ACP, 7 with subdomains, 8, and 8 with ACP. `e2e/live/known-gaps.ts` lists what is
+Nightly: 7, 7 with ACP, 7 with subdomains, 8, and 8 with ACP, and 7 in Firefox and in WebKit. `e2e/live/known-gaps.ts` lists what is
 expected to fail where. Such a journey still runs, and fails the run once it passes, so remove its
 entry with the fix. Node Solid Server is not in the list: no suite app can sign in there
 (`scripts/sign-in-live/README.md` says why).

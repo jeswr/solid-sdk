@@ -12,7 +12,7 @@ import {
   type Request,
 } from "@playwright/test";
 import { deleteCreated, HOST, hostedPerson, recordCreated } from "./hosted";
-import { POD_ORIGIN, podUrl, SUITE_ORIGIN } from "./origins";
+import { LIVE_BROWSER, POD_ORIGIN, podUrl, SUITE_ORIGIN } from "./origins";
 
 export interface Person {
   name: string;
@@ -45,7 +45,8 @@ const track = (page: Page) => {
 export async function newContext(browser: Browser, options: { width?: number } = {}) {
   const context = await browser.newContext({
     baseURL: HOST?.suite ?? SUITE_ORIGIN,
-    permissions: ["clipboard-read", "clipboard-write"],
+    // Only Chromium asks before a page may use the clipboard, and only it has these names.
+    ...(LIVE_BROWSER === "chromium" ? { permissions: ["clipboard-read", "clipboard-write"] } : {}),
     // This machine's own certificate is self-signed.
     ignoreHTTPSErrors: (HOST?.suite ?? SUITE_ORIGIN) === SUITE_ORIGIN,
     reducedMotion: "reduce",

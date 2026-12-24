@@ -311,9 +311,11 @@ jobs:
       - name: Tasks integration with a fresh writable CSS root
         if: matrix.name == 'tasks-css'
         run: node scripts/test-tasks-css.mjs "$RUNNER_TEMP/results.json"
-      - name: Install the Suite's pinned Chromium
+      - name: Install the Suite's pinned browser
         if: matrix.config && matrix.name != 'suite-visual'
-        run: pnpm --filter @jeswr/app-suite exec playwright install --with-deps chromium
+        env:
+          BROWSER: ${{ matrix.browser || 'chromium' }}
+        run: pnpm --filter @jeswr/app-suite exec playwright install --with-deps "$BROWSER"
       - name: Run Suite browser scenarios
         if: matrix.config
         shell: bash
@@ -331,6 +333,7 @@ jobs:
           SUITE_CSS_VERSION: ${{ matrix.css }}
           SUITE_CSS_ACCESS: ${{ matrix.access }}
           SUITE_CSS_PODS: ${{ matrix.pods }}
+          SUITE_LIVE_BROWSER: ${{ matrix.browser }}
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/results.json
         run: |
           args=()
