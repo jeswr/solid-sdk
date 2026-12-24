@@ -46,6 +46,8 @@ export interface CalendarInfo {
   colour: string;
   etag: string | null;
   container: string;
+  /** Written by an import, which replaces it when it next runs: shown, never changed here. */
+  imported?: true;
 }
 export interface Occurrence extends StoredItem<CalendarEvent> {
   id: string;
