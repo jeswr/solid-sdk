@@ -108,7 +108,10 @@ node packages/agent-audit/bin/audit.mjs https://pod.example/alice/agent/proposal
 
 The installed binary is `audit`. It derives the storage root from
 `/agent/proposals/`, prints the authority chain and named breaches, and exits 0
-only for a complete, independently verified walk (otherwise 1). Requests present
+only for a complete, independently verified walk (otherwise 1).
+`approval-text-unstated` means that the approval is genuine but doesn't say which text the owner
+was shown (`shownDigest`); approvals written before that was added report it too. The executor
+refuses to act on one. Requests present
 no credentials and never fall back to login. The default uses DNS-pinned guarded
 fetch; redirects, wrong media types and resources over 1 MiB are refused.
 The owner must grant public read to the audit, mandate, approval, status and
