@@ -175,3 +175,17 @@ it("still says so when nothing is there", async () => {
   await vi.waitFor(() => expect(view.host.textContent).toContain("Nothing here yet"));
   await view.unmount();
 });
+
+it("neither lists nor asks for an app that the build leaves out", async () => {
+  vi.stubEnv("NEXT_PUBLIC_SUITE_WITHOUT", "chat");
+  try {
+    const { fetch, summaries } = read({
+      "contacts/people/": folder("1.ttl"),
+      "chat/rooms/": folder("a/"),
+    });
+    expect((await summaries).map(({ app }) => app)).toEqual(["Contacts"]);
+    expect(fetch.mock.calls.map(([url]) => String(url))).not.toContain(`${STORAGE}chat/rooms/`);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

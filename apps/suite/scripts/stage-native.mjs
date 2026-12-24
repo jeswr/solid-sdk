@@ -76,6 +76,30 @@ export default function Page() {
   );
 }
 
+/**
+ * Leaves Chat out: its addresses stay, because links and notifications can name a conversation,
+ * but every one shows a page that opens the web suite, and Chat's screens are not in the bundle.
+ */
+export async function stageWithoutChat(sourceRoot) {
+  const chat = join(sourceRoot, "app/(suite)/chat");
+  await writeFile(
+    join(chat, "layout.tsx"),
+    `// AUTHORED-BY Claude Opus 5.6
+import { ChatOnTheWeb } from "@/shell/phone/chat-on-the-web";
+export const metadata = { title: "Chat · Solid Suite" };
+export default function ChatLayout() {
+  return <ChatOnTheWeb />;
+}
+`,
+  );
+  for (const page of ["page.tsx", "new/page.tsx", "search/page.tsx"])
+    await writeFile(join(chat, page), "export default function Page() {\n  return null;\n}\n");
+  await rm(join(chat, "r/[ref]/layout.tsx"));
+  for (const path of await filesUnder(chat))
+    if ((await readFile(path, "utf8")).includes("@/apps/chat/"))
+      throw new Error(`A Chat route would still bring Chat's screens: ${path}`);
+}
+
 const inlineBoot = "const LOCALE_BOOT = { __html: LOCALE_BOOT_SCRIPT };";
 const inlineBootElement = "<script dangerouslySetInnerHTML={LOCALE_BOOT} />";
 

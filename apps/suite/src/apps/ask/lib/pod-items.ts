@@ -7,6 +7,7 @@ import {
   type PageCursor,
   type StorageClient,
 } from "@jeswr/storage-client";
+import { inLeftOutApp } from "@/lib/left-out-apps";
 import type { PodSession } from "@/lib/session/pod-session";
 import { inInbox, profileInboxes } from "./inbox";
 import { type PodDocument, podItems } from "./items";
@@ -148,7 +149,7 @@ async function readDocuments(
     seen.add(entry.url);
     const path = entry.url.slice(storage.root.length);
     const folder = path.split("/", 1).join();
-    if (SKIPPED.has(folder) && path !== folder) return;
+    if (inLeftOutApp(path) || (SKIPPED.has(folder) && path !== folder)) return;
     if (SKIPPED_PATHS.test(path) || inInbox(entry.url, inboxes)) return;
     const kind = entry.kind === "container" ? "container" : readable(entry);
     if (!kind) return;

@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 import type { SearchResult } from "@jeswr/suite-sdk/search";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { encodeRef } from "../src/lib/refs";
 import { defaultSearchFilters, filterSearchResults } from "../src/shell/lib/search-filters";
 import {
@@ -330,4 +330,27 @@ describe("results in the account's own storage", () => {
     );
     expect(at("contacts/people/bram.ttl#this", { types }).href).toMatch(/^\/contacts\/c\//u);
   });
+});
+
+it("drops what a pod's own search finds in the folder of an app that the build leaves out", () => {
+  const storageUrl = "https://pod.example/alice/";
+  const found = (path: string) => ({
+    url: `${storageUrl}${path}`,
+    parent: storageUrl,
+    title: path,
+    snippet: "Lunch on Sunday?",
+  });
+  const page = {
+    source: "server" as const,
+    results: [found("chat/rooms/a/2026/12/24.ttl#m1"), found("notes/a.ttl#it")] as SearchResult[],
+  };
+  const titles = () =>
+    podSearchResponse(page, undefined, { storageUrl }).results.map(({ title }) => title);
+  expect(titles()).toHaveLength(2);
+  vi.stubEnv("NEXT_PUBLIC_SUITE_WITHOUT", "chat");
+  try {
+    expect(titles()).toEqual(["notes/a.ttl#it"]);
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

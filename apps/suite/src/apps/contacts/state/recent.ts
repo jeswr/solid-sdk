@@ -6,6 +6,7 @@ import { ChatClient } from "@/apps/chat/lib/client";
 import { loadRooms } from "@/apps/chat/lib/model";
 import { loadBlockedWebIds } from "@/apps/chat/state/blocked-list";
 import { MailClient } from "@/apps/mail/lib/client";
+import { hasApp } from "@/lib/left-out-apps";
 import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/types";
 
@@ -209,7 +210,7 @@ export async function recentActivity(
     });
   };
   const chat = async () => {
-    if (!person.webId) return undefined;
+    if (!person.webId || !hasApp("chat")) return undefined;
     if (!cache.chat) {
       const client = new ChatClient(fetch, storageUrl, webId);
       const rooms = loadRooms(fetch, storageUrl).then((joined) =>

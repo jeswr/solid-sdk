@@ -5,16 +5,17 @@
  * Global search results (02-suite-shell §5). The query and scope come from the
  * URL; results come from the same source the TopBar search uses.
  */
-import { type AppSlug, EmptyState, suiteApps } from "@jeswr/suite-ui";
+import { type AppSlug, EmptyState } from "@jeswr/suite-ui";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense } from "react";
+import { appRegistry } from "@/shell/registry";
 import { SearchResultsView } from "@/shell/search/results-view";
 import { useSearch } from "@/shell/search/use-search";
 import { useAccounts } from "@/shell/session/accounts-provider";
 import { SuiteShell } from "@/shell/suite-shell";
 
 function scopeOf(value: string | null): AppSlug | undefined {
-  return suiteApps.find((app) => app.slug === value)?.slug;
+  return appRegistry.find((app) => app.slug === value)?.slug;
 }
 
 function SearchPage() {

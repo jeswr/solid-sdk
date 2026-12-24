@@ -17,11 +17,11 @@ import {
   DialogTitle,
   Kbd,
   type NavigationApp,
-  suiteApps,
   visibleNavigationApps,
 } from "@jeswr/suite-ui";
 import { type MouseEvent, useEffect, useRef, useState } from "react";
 import { useShellNavigate } from "@/shell/shell-link";
+import { appRegistry } from "../lib/registry";
 import { type SearchResult, type SearchSource, searchCoverageNote } from "../lib/search-results";
 import { runSearch, type SearchOutcome } from "../lib/search-run";
 import { useShortcutSettings } from "../shortcuts/provider";
@@ -118,7 +118,7 @@ export function CommandPalette({
   source,
   onOpenHelp,
   onOpenApps,
-  apps = suiteApps,
+  apps = appRegistry,
   showBacklog = process.env.NEXT_PUBLIC_SHOW_BACKLOG_APPS === "1",
 }: CommandPaletteProps) {
   const navigate = useShellNavigate();
