@@ -30,6 +30,7 @@ import {
   DialogTitle,
   Input,
   Label,
+  toast,
 } from "@jeswr/suite-ui";
 import { ChevronRight, Folder, HardDrive } from "lucide-react";
 import {
@@ -51,6 +52,7 @@ import type { TrashEntry } from "../lib/operations/trash-index";
 import { formatModified, formatSize, friendlyType } from "../lib/view/view";
 import { useAccessLabel } from "../state/access";
 import { useDrive } from "../state/drive-context";
+import { useDriveRules } from "../state/rules";
 import { captureDriveFocusRemoval, hrefFor, useDriveActions, useDriveUi } from "../state/ui";
 
 import { DriveShareDialog } from "./drive-share";
@@ -58,6 +60,17 @@ import { DriveShareDialog } from "./drive-share";
 export function DriveDialogs() {
   const { dialog, closeDialog, restoreDialogFocus } = useDriveUi();
   const { session, invalidate } = useDrive();
+  const rules = useDriveRules();
+  // However Share was asked for, an app's own files are not shared from here.
+  const refused =
+    dialog?.kind === "share" && !rules.canShare(dialog.item)
+      ? rules.whyNotShare(dialog.item)
+      : undefined;
+  useEffect(() => {
+    if (!refused) return;
+    toast(refused);
+    closeDialog();
+  }, [refused, closeDialog]);
   const onOpenChange = (open: boolean) => {
     if (!open) closeDialog();
   };
@@ -82,7 +95,7 @@ export function DriveDialogs() {
         }
         onOpenChange={onOpenChange}
       />
-      {dialog?.kind === "share" && (
+      {dialog?.kind === "share" && !refused && (
         <DriveShareDialog
           key={dialog.id}
           item={dialog.item}

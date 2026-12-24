@@ -408,7 +408,7 @@ it("returns partial results promptly on timeout even when a resource ignores abo
     timeout.mockRestore();
   }
 });
-it("reads with at most twelve concurrent requests and includes records beyond 1,000", async () => {
+it("reads with at most 32 concurrent requests and includes records beyond 1,000", async () => {
   const storage = createMemoryStorage({ root, protocol: "lws" });
   const repo = mediaRepository(storage, typeIndex(), verifiedFixture);
   await repo.load();
@@ -448,7 +448,7 @@ it("reads with at most twelve concurrent requests and includes records beyond 1,
   const listing = await repo.load({ complete: true });
   expect(listing.records).toHaveLength(1002);
   expect(listing.incomplete).toBe(false);
-  expect(maximum).toBe(12);
+  expect(maximum).toBe(32);
 }, 15000);
 it("retains a committed new or edited item as unconfirmed if read-back fails", async () => {
   const storage = createMemoryStorage({ root, protocol: "solid" });
@@ -1123,4 +1123,50 @@ it("lists the media container first, then up to four other sources side by side"
   expect(records).toHaveLength(6);
   expect(order).toHaveLength(6);
   expect(most).toBe(4);
+});
+
+it("deletes only the version that was read and puts it back at the same address", async () => {
+  const storage = createMemoryStorage({ root, protocol: "solid" });
+  const repo = mediaRepository(storage, typeIndex(), verifiedFixture);
+  const first = await repo.save({ ...entry, rating: 4 });
+  const saved = await repo.save({ ...first.data, rating: 5 }, first);
+  await expect(repo.remove(first)).rejects.toMatchObject({ code: "precondition-failed" });
+  expect((await repo.load()).records).toHaveLength(1);
+  await repo.remove(saved);
+  expect((await repo.load()).records).toEqual([]);
+
+  const restored = await repo.save(saved.data, undefined, { restoreUrl: saved.url as string });
+  expect(restored).toMatchObject({ url: saved.url, data: saved.data });
+  // Something else at the address is never overwritten.
+  await expect(
+    repo.save({ ...entry, title: "Another" }, undefined, { restoreUrl: saved.url as string }),
+  ).rejects.toThrow(/reserve/);
+  expect((await repo.load()).records).toMatchObject([{ data: { rating: 5 } }]);
+});
+
+it("restores to a server-chosen address where clients cannot choose one", async () => {
+  const storage = createMemoryStorage({ root, protocol: "lws" });
+  const repo = mediaRepository(storage, typeIndex(), verifiedFixture);
+  const saved = await repo.save(entry);
+  await repo.remove(saved);
+  const restored = await repo.save(entry, undefined, { restoreUrl: saved.url as string });
+  expect(restored.data).toMatchObject(entry);
+  expect((await repo.load()).records).toHaveLength(1);
+});
+
+it("refuses to delete imported originals, other folders' files and documents that are not media", async () => {
+  const storage = createMemoryStorage({ root, protocol: "solid" });
+  const repo = mediaRepository(storage, typeIndex(), verifiedFixture);
+  const saved = await repo.save(entry);
+  const remove = vi.spyOn(storage, "delete");
+  await expect(repo.remove({ ...saved, url: null })).rejects.toThrow(/can't be deleted/);
+  await expect(repo.remove({ ...saved, etag: "*" })).rejects.toThrow(/can't be deleted/);
+  await expect(repo.remove({ ...saved, url: `${root}elsewhere` })).rejects.toThrow(/container/);
+  const other = await storage.create(`${root}media/`, "<#a> <#b> <#c> .", {
+    contentType: "text/turtle",
+  });
+  await expect(repo.remove({ ...saved, url: other.url, etag: other.etag })).rejects.toThrow(
+    /not a verified/,
+  );
+  expect(remove).not.toHaveBeenCalled();
 });

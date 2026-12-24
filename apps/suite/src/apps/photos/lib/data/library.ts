@@ -4,7 +4,6 @@
 import { buildPhoto, type Photo } from "@jeswr/solid-photos";
 import { isomorphic } from "rdf-isomorphic";
 import { groupPhotos, PhotoIoError, type PhotoStorage } from "../model";
-import type { StoredAlbum } from "./albums";
 import type { googlePhotosStorage } from "./google-photos";
 import { confirmedRevisions } from "./revisions";
 import { children, collect, requireEtag } from "./shared";
@@ -17,18 +16,7 @@ export interface LibraryPhoto extends Photo {
   source?: "google-photos";
 }
 export function dayGroups(photos: readonly LibraryPhoto[]) {
-  return [...groupPhotos(photos, "day")].map(([key, items]) => ({
-    key,
-    photos: items,
-    monthLabel:
-      key === "undated"
-        ? "Undated"
-        : new Intl.DateTimeFormat(undefined, {
-            month: "long",
-            year: "numeric",
-            timeZone: "UTC",
-          }).format(new Date(`${key}T12:00:00Z`)),
-  }));
+  return [...groupPhotos(photos, "day")].map(([key, items]) => ({ key, photos: items }));
 }
 export async function listLibrary(
   io: PhotoStorage & { googlePhotos?: ReturnType<typeof googlePhotosStorage> },
@@ -54,63 +42,42 @@ export async function listLibrary(
   const groups = dayGroups(result.items);
   return { ...result, items: groups.flatMap((group) => group.photos), groups };
 }
-export function searchPhotos(
-  photos: readonly LibraryPhoto[],
-  albums: readonly StoredAlbum[],
-  query: string,
-): LibraryPhoto[] {
-  const terms = query.trim().toLocaleLowerCase().split(/\s+/);
-  return photos.filter((photo) => {
-    const date = photo.exif.dateTimeOriginal ?? photo.created;
-    const dateText = date
-      ? new Intl.DateTimeFormat("en", {
-          month: "long",
-          year: "numeric",
-          day: "numeric",
-          timeZone: "UTC",
-        }).format(new Date(date))
-      : "undated";
-    const albumNames = albums
-      .filter((album) => album.members.includes(photo.ref))
-      .map((album) => album.name);
-    const text = [
-      photo.kind === "video" ? "video" : "photo",
-      photo.name,
-      photo.description,
-      ...photo.keywords,
-      date,
-      dateText,
-      ...albumNames,
-    ]
-      .join(" ")
-      .toLocaleLowerCase();
-    return terms.every((term) => text.includes(term));
-  });
+/** What a person can change about a photo in the library. */
+export type PhotoChanges = Partial<Pick<Photo, "description" | "keywords" | "exif">>;
+export function changePhoto<T extends Photo>(photo: T, changes: PhotoChanges): T {
+  const { description, keywords } = { ...photo, ...changes };
+  const next = { ...photo, ...changes, keywords: [...new Set(keywords)] };
+  const caption = description?.trim();
+  if (caption) next.description = caption;
+  else delete next.description;
+  return next;
 }
-export async function saveKeywords(io: PhotoStorage, photo: LibraryPhoto, keywords: string[]) {
+export async function savePhotoChanges(
+  io: PhotoStorage,
+  photo: LibraryPhoto,
+  changes: PhotoChanges,
+) {
   if (photo.readOnly || photo.ref !== `${photo.url}#it`)
     throw new TypeError("Imported multi-photo documents are read-only");
-  return io.savePhoto(photo.url, { ...photo, keywords }, { etag: requireEtag(photo.etag) });
+  return io.savePhoto(photo.url, changePhoto(photo, changes), { etag: requireEtag(photo.etag) });
 }
 /** Follow only this client's successful revisions; external changes still fail If-Match. */
-export function createKeywordWriter(io: PhotoStorage) {
+export function createPhotoWriter(io: PhotoStorage) {
   const revisions = confirmedRevisions<LibraryPhoto>();
-  return async (photo: LibraryPhoto, keywords: string[]): Promise<LibraryPhoto> => {
+  return async (photo: LibraryPhoto, changes: PhotoChanges): Promise<LibraryPhoto> => {
     const source = revisions.latest(photo);
-    const result = await saveKeywords(io, source, keywords);
+    const changed = changePhoto(source, changes);
+    const result = await savePhotoChanges(io, source, changes);
     let etag = result.etag;
     if (!etag) {
       const loaded = await io.loadPhoto(photo.url);
       if (
         !loaded.photo ||
-        !isomorphic(
-          [...buildPhoto(photo.url, { ...source, keywords })],
-          [...buildPhoto(photo.url, loaded.photo)],
-        )
+        !isomorphic([...buildPhoto(photo.url, changed)], [...buildPhoto(photo.url, loaded.photo)])
       )
         throw new PhotoIoError(photo.url, 412);
       etag = loaded.etag;
     }
-    return revisions.confirm(source, { ...source, keywords: [...new Set(keywords)], etag });
+    return revisions.confirm(source, { ...changed, etag });
   };
 }

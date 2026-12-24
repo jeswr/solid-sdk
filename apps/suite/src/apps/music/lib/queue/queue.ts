@@ -25,31 +25,31 @@ export type QueueAction<T extends QueueEntry = QueueEntry> =
 function repeatMode(value: unknown): value is RepeatMode {
   return value === "off" || value === "all" || value === "one";
 }
-function entryIds(entries: readonly QueueEntry[]): string[] {
+function entryIds(entries: readonly QueueEntry[]): Set<string> {
   if (!Array.isArray(entries)) throw new MusicQueueError("invalid-entry");
-  const ids: string[] = [];
+  const ids = new Set<string>();
   for (const entry of entries) {
     if (!entry || typeof entry.id !== "string" || entry.id.trim() === "") {
       throw new MusicQueueError("invalid-entry");
     }
-    ids.push(entry.id);
+    ids.add(entry.id);
   }
-  if (new Set(ids).size !== ids.length) throw new MusicQueueError("invalid-entry");
+  if (ids.size !== entries.length) throw new MusicQueueError("invalid-entry");
   return ids;
 }
 function validate<T extends QueueEntry>(state: PlayQueue<T>): void {
   if (!state || typeof state !== "object") throw new MusicQueueError("invalid-queue");
   const ids = entryIds(state.entries);
-  if (!repeatMode(state.repeat) || (state.currentId !== null && !ids.includes(state.currentId))) {
+  if (!repeatMode(state.repeat) || (state.currentId !== null && !ids.has(state.currentId))) {
     throw new MusicQueueError("invalid-queue");
   }
   const order = state.unshuffledOrder;
   if (
     order !== null &&
     (!Array.isArray(order) ||
-      order.length !== ids.length ||
-      new Set(order).size !== ids.length ||
-      Array.from(order).some((id) => !ids.includes(id)))
+      order.length !== ids.size ||
+      new Set(order).size !== ids.size ||
+      Array.from(order).some((id) => !ids.has(id)))
   ) {
     throw new MusicQueueError("invalid-queue");
   }
@@ -61,6 +61,32 @@ export function createPlayQueue<T extends QueueEntry>(entries: readonly T[]): Pl
     currentId: entries[0]?.id ?? null,
     repeat: "off",
     unshuffledOrder: null,
+  };
+}
+
+/** Whether nothing follows the current entry. */
+export function atQueueEnd({ entries, currentId, repeat }: PlayQueue): boolean {
+  return repeat !== "all" && entries.at(-1)?.id === currentId;
+}
+
+/** Take entries out. A removed current entry gives way to the next one left, or else the last. */
+export function withoutEntries<T extends QueueEntry>(
+  state: PlayQueue<T>,
+  ids: ReadonlySet<string>,
+): PlayQueue<T> {
+  const kept = (entry: T) => !ids.has(entry.id);
+  let { currentId } = state;
+  if (currentId !== null && ids.has(currentId)) {
+    const from = state.entries.findIndex((entry) => entry.id === currentId);
+    currentId =
+      (state.entries.slice(from).find(kept) ?? state.entries.slice(0, from).findLast(kept))?.id ??
+      null;
+  }
+  return {
+    ...state,
+    entries: state.entries.filter(kept),
+    currentId,
+    unshuffledOrder: state.unshuffledOrder?.filter((id) => !ids.has(id)) ?? null,
   };
 }
 
@@ -77,7 +103,7 @@ export function reducePlayQueue<T extends QueueEntry>(
     case "play-next":
     case "add-to-end": {
       const added = entryIds(action.entries);
-      if (added.some((id) => entries.some((entry) => entry.id === id))) {
+      if (entries.some((entry) => added.has(entry.id))) {
         throw new MusicQueueError("invalid-entry");
       }
       const next = action.type === "play-next";
@@ -94,27 +120,17 @@ export function reducePlayQueue<T extends QueueEntry>(
     case "move": {
       const from = entries.findIndex((entry) => entry.id === action.id);
       if (from < 0) throw new MusicQueueError("invalid-action");
+      if (action.type === "remove") return withoutEntries(state, new Set([action.id]));
       const [entry] = entries.splice(from, 1) as [T];
-      if (action.type === "move") {
-        if (
-          !Number.isInteger(action.toIndex) ||
-          action.toIndex < 0 ||
-          action.toIndex > entries.length
-        ) {
-          throw new MusicQueueError("invalid-action");
-        }
-        entries.splice(action.toIndex, 0, entry);
-        return { ...state, entries };
+      if (
+        !Number.isInteger(action.toIndex) ||
+        action.toIndex < 0 ||
+        action.toIndex > entries.length
+      ) {
+        throw new MusicQueueError("invalid-action");
       }
-      return {
-        ...state,
-        entries,
-        currentId:
-          action.id === state.currentId
-            ? (entries[from]?.id ?? entries[from - 1]?.id ?? null)
-            : state.currentId,
-        unshuffledOrder: state.unshuffledOrder?.filter((id) => id !== action.id) ?? null,
-      };
+      entries.splice(action.toIndex, 0, entry);
+      return { ...state, entries };
     }
     case "repeat":
       if (!repeatMode(action.mode)) throw new MusicQueueError("invalid-action");
@@ -148,9 +164,10 @@ export function reducePlayQueue<T extends QueueEntry>(
       if (!action.enabled) {
         // Validated permutation; the idempotence guard proves a saved order exists.
         const order = state.unshuffledOrder as readonly string[];
+        const byId = new Map(entries.map((entry) => [entry.id, entry]));
         return {
           ...state,
-          entries: entries.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id)),
+          entries: order.map((id) => byId.get(id) as T),
           unshuffledOrder: null,
         };
       }

@@ -1,592 +1,469 @@
 // AUTHORED-BY Codex GPT-6
-// AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
-  Badge,
   Button,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
   EmptyState,
-  ErrorState,
-  LoadingSkeleton,
-  Toolbar,
+  IconButton,
+  ToggleGroup,
+  ToggleGroupItem,
+  toast,
 } from "@jeswr/suite-ui";
-import { Album, Heart, Images, Plus, Trash2 } from "lucide-react";
+import {
+  Album,
+  CheckCircle2,
+  Grid3x3,
+  Heart,
+  HeartOff,
+  Images,
+  LayoutGrid,
+  ListMinus,
+  MoreHorizontal,
+  Play,
+  Plus,
+  Share2,
+  Trash2,
+} from "lucide-react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { decodeRef, encodeRef } from "@/lib/refs";
-import { normalizePathname, useRoutePathname } from "@/lib/route-params";
+import { useRoutePathname } from "@/lib/route-params";
+import { AppHeading } from "@/shell/app-frame";
+import { sharedWith } from "../lib/data/access";
 import { changeMembers, type StoredAlbum } from "../lib/data/albums";
-import { type LibraryPhoto, searchPhotos } from "../lib/data/library";
+import { collectionPhotos, countItems, dateRange } from "../lib/data/collections";
+import type { LibraryPhoto } from "../lib/data/library";
+import { isSharedLink } from "../lib/data/shared-link";
 import { usePhotos } from "../state/photos-context";
-import { AlbumDialog, ConfirmDialog, RenameAlbumDialog } from "./album-dialogs";
-import { useDialogFocus } from "./dialog-focus";
-import { PhotoGrid } from "./photo-grid";
-import { PhotoImage } from "./photo-image";
+import { AlbumDetailsDialog, AlbumDialog, ConfirmDialog, PickPhotosDialog } from "./album-dialogs";
+import { LibraryState } from "./library-state";
+import { OnThisDay } from "./on-this-day";
+import { type Density, PhotoGrid, photoHref } from "./photo-grid";
 import { useRequestUpload } from "./photos-app";
-import { VideoBadge } from "./video-badge";
+import { type SelectionAction, SelectionBar, useSelection } from "./selection";
+import { SharePhotos, type ShareTarget, sharedText, useSharedCount } from "./share-photos";
+import { SharedAlbumScreen } from "./shared-screens";
 
-export function collectionPhotos(
-  photos: LibraryPhoto[],
-  albums: StoredAlbum[],
-  favourites: string[],
-  from: string,
-): LibraryPhoto[] {
-  const url = new URL(from, "https://suite.invalid");
-  url.pathname = normalizePathname(url.pathname);
-  if (url.pathname === "/photos/favourites")
-    return photos.filter((photo) => favourites.includes(photo.ref));
-  if (url.pathname === "/photos/search")
-    return searchPhotos(photos, albums, url.searchParams.get("q") ?? "");
-  if (url.pathname.startsWith("/photos/a/")) {
+const DENSITY = "photos-density";
+/** How large photos are drawn, remembered on this device. */
+export function useDensity() {
+  const [density, setDensity] = useState<Density>("comfortable");
+  useEffect(() => {
     try {
-      const album = albums.find(
-        (item) => item.url === decodeRef(url.pathname.slice("/photos/a/".length)),
-      );
-      return album?.members.flatMap((ref) => photos.filter((photo) => photo.ref === ref)) ?? [];
+      if (localStorage.getItem(DENSITY) === "compact") setDensity("compact");
     } catch {
-      return [];
+      /* Storage may be disabled. */
     }
-  }
-  return photos;
+  }, []);
+  return [
+    density,
+    (value: Density) => {
+      setDensity(value);
+      try {
+        localStorage.setItem(DENSITY, value);
+      } catch {
+        /* Storage may be disabled. */
+      }
+    },
+  ] as const;
 }
-export function CollectionScreen({
-  kind = "timeline",
-  collectionPath,
+export function DensityControl({
+  density,
+  onChange,
 }: {
-  collectionPath?: string;
-  kind?: "timeline" | "favourites" | "trash" | "search" | "album";
+  density: Density;
+  onChange: (density: Density) => void;
+}) {
+  return (
+    <ToggleGroup
+      type="single"
+      variant="outline"
+      value={density}
+      aria-label="Photo size"
+      onValueChange={(value) => {
+        if (value) onChange(value as Density);
+      }}
+    >
+      <ToggleGroupItem value="comfortable" aria-label="Large photos" title="Large photos">
+        <LayoutGrid size={18} aria-hidden="true" />
+      </ToggleGroupItem>
+      <ToggleGroupItem value="compact" aria-label="Small photos" title="Small photos">
+        <Grid3x3 size={18} aria-hidden="true" />
+      </ToggleGroupItem>
+    </ToggleGroup>
+  );
+}
+
+/**
+ * A page of photos to browse, choose from and act on. `head` replaces the title row, which makes
+ * way for the actions while photos are chosen.
+ */
+export function PhotoCollection({
+  photos,
+  from,
+  title,
+  meta,
+  actions,
+  before,
+  empty,
+  grouped = true,
+  album,
+}: {
+  photos: LibraryPhoto[];
+  from: string;
+  title: string;
+  meta?: ReactNode;
+  actions?: ReactNode;
+  before?: ReactNode;
+  empty: ReactNode;
+  grouped?: boolean;
+  album?: StoredAlbum | undefined;
 }) {
   const state = usePhotos();
-  const requestUpload = useRequestUpload();
-  const currentPath = useRoutePathname();
-  const pathname = collectionPath?.split("?")[0] ?? currentPath;
-  const search = useSearchParams();
-  const [selecting, setSelecting] = useState(false);
-  const [selected, setSelected] = useState(new Set<string>());
-  const [add, setAdd] = useState(false);
-  const [picker, setPicker] = useState(false);
-  const [renaming, setRenaming] = useState(false);
-  const pickerFocus = useDialogFocus();
-  const [picked, setPicked] = useState(new Set<string>());
-  const [confirmation, setConfirmation] = useState<"album" | "empty" | "purge" | null>(null);
-  const [purgeUrls, setPurgeUrls] = useState<string[]>([]);
-  let album: StoredAlbum | undefined;
-  if (kind === "album") {
-    try {
-      album = state.albums.find((item) => item.url === decodeRef(pathname.split("/").at(-1) ?? ""));
-    } catch {
-      /* Invalid route has the same unavailable state. */
-    }
-  }
-  const query =
-    (collectionPath
-      ? new URLSearchParams(collectionPath.split("?")[1]).get("q")
-      : search.get("q")) ?? "";
-  const from = kind === "search" ? `${pathname}?q=${encodeURIComponent(query)}` : pathname;
-  const photos: LibraryPhoto[] =
-    kind === "trash"
-      ? state.trash.map((item) => ({
-          ...item.photo,
-          url: item.url,
-          ref: item.url,
-          etag: item.etag,
-          readOnly: true,
-        }))
-      : collectionPhotos(state.photos, state.albums, state.favourites, from);
-  const title =
-    kind === "favourites"
-      ? "Favourites"
-      : kind === "trash"
-        ? "Trash"
-        : kind === "search"
-          ? `Results for “${query}”`
-          : kind === "album"
-            ? (album?.name ?? "Album unavailable")
-            : "Photos";
-  const selectedPhotos = photos.filter((photo) => selected.has(photo.ref));
-  const recoveryUrls = new Set(
-    state.trash.filter((item) => item.status === "needs-recovery").map((item) => item.url),
-  );
-  const selectedTrash = selectedPhotos
-    .filter((photo) => !recoveryUrls.has(photo.url))
-    .map((photo) => photo.url);
-  const selectedRecovery = selectedPhotos
-    .filter((photo) => recoveryUrls.has(photo.url))
-    .map((photo) => photo.url);
-  const focusRef = search.get("focus");
+  const [density, setDensity] = useDensity();
+  const { selecting, selected, setSelected, start, clear } = useSelection(from);
+  const [adding, setAdding] = useState(false);
+  const [sharing, setSharing] = useState<ShareTarget>();
+  const chosen = photos.filter((photo) => selected.has(photo.ref));
+  const refs = chosen.map(({ ref }) => ref);
+  const marked = new Set(state.favourites);
+  const unmark = chosen.length > 0 && refs.every((ref) => marked.has(ref));
+  const only = chosen.length === 1 ? chosen[0] : undefined;
+  /** The photo that takes the focus once the actions have gone. */
+  const [landing, setLanding] = useState<{ ref: string | undefined }>();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const shown = useRef(photos);
+  shown.current = photos;
+  const first = photos.findIndex((photo) => selected.has(photo.ref));
+  const around = [
+    ...photos.slice(Math.max(0, first)),
+    ...photos.slice(0, Math.max(0, first)).reverse(),
+  ];
+  const finish = (ok: boolean) => {
+    if (!ok) return;
+    const left = new Set(shown.current.map(({ ref }) => ref));
+    setLanding({ ref: around.find(({ ref }) => left.has(ref))?.ref });
+    clear();
+  };
   useEffect(() => {
-    if (!focusRef || state.status === "loading") return;
-    try {
-      const ref = decodeRef(focusRef);
-      const node = Array.from(
-        document.querySelectorAll<HTMLAnchorElement>("a[data-photo-ref]"),
-      ).find((link) => link.dataset.photoRef === ref);
-      node?.focus();
-    } catch {
-      /* Ignore a stale or invalid focus hint. */
-    }
-  }, [focusRef, state.status]);
-  // Collection navigation starts a fresh selection.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: pathname is the navigation event
-  useEffect(() => {
-    setSelected(new Set());
-    setSelecting(false);
-  }, [pathname, query]);
-  useEffect(() => {
-    const clear = (event: KeyboardEvent) => {
-      if (
-        event.key !== "Escape" ||
-        event.defaultPrevented ||
-        (event.target as HTMLElement)?.closest('[role="dialog"]')
-      )
-        return;
-      setSelected(new Set());
-      setSelecting(false);
-    };
-    window.addEventListener("keydown", clear);
-    return () => window.removeEventListener("keydown", clear);
-  }, []);
-  const activeAlbum = album;
+    if (landing && !landing.ref) heading.current?.focus();
+  }, [landing]);
+  const bulk: SelectionAction[] = [
+    ...(only && !only.readOnly
+      ? [
+          {
+            id: "share",
+            label: "Share",
+            icon: <Share2 size={18} />,
+            onSelect: () => setSharing({ kind: "photo" as const, photo: only }),
+          },
+        ]
+      : []),
+    {
+      id: "album",
+      label: "Add to album",
+      icon: <Plus size={18} />,
+      onSelect: () => setAdding(true),
+    },
+    {
+      id: "favourite",
+      label: unmark ? "Remove favourite" : "Favourite",
+      icon: unmark ? <HeartOff size={18} /> : <Heart size={18} />,
+      onSelect: () => {
+        void state.favourite(refs, !unmark).then(finish);
+      },
+    },
+    ...(album
+      ? [
+          {
+            id: "remove",
+            label: "Remove from album",
+            icon: <ListMinus size={18} />,
+            onSelect: () => {
+              void state
+                .editAlbum(
+                  album.url,
+                  (value) => changeMembers(value, refs, false),
+                  "Removed from album",
+                )
+                .then(finish);
+            },
+          },
+        ]
+      : []),
+    {
+      id: "trash",
+      label: "Delete",
+      icon: <Trash2 size={18} />,
+      disabled: chosen.some((photo) => photo.readOnly),
+      onSelect: () => {
+        void state.moveToTrash(chosen).then(finish);
+      },
+    },
+  ];
   return (
-    <div className="pho-page">
+    <div className="pho-page" data-selecting={selecting}>
       <header className="pho-page-header">
         <div className="pho-header-text">
-          {kind !== "trash" && kind !== "favourites" && (
-            <p className="pho-eyebrow">
-              {kind === "album" ? "Your collection" : "Your memories, in your hands"}
-            </p>
-          )}
-          <h1>{title}</h1>
-          <p>
-            {kind === "trash"
-              ? "Photos and videos in Trash stay in your pod until you delete them forever."
-              : kind === "album"
-                ? `${photos.length} items · Use Alt + ↑ / ↓ to reorder`
-                : `${photos.length} item${photos.length === 1 ? "" : "s"}`}
-          </p>
+          <AppHeading ref={heading} tabIndex={-1}>
+            {title}
+          </AppHeading>
+          {meta}
         </div>
         <div className="pho-header-actions">
-          <Button
-            variant="outline"
-            aria-pressed={selecting}
-            onClick={() => {
-              setSelecting(!selecting);
-              setSelected(new Set());
-            }}
-          >
-            {selecting ? "Done selecting" : "Select photos"}
-          </Button>
-          {kind === "album" && album && (
-            <Button
-              onClick={() => {
-                setPicked(new Set());
-                setPicker(true);
-              }}
-            >
-              <Plus size={16} />
-              Add photos
-            </Button>
-          )}
-          {kind === "trash" && (
-            <Button
-              variant="outline"
-              disabled={!state.trash.some((item) => item.status !== "needs-recovery")}
-              onClick={() => setConfirmation("empty")}
-            >
-              Empty trash
-            </Button>
+          {actions}
+          {photos.length > 0 && !album && (
+            <>
+              <DensityControl density={density} onChange={setDensity} />
+              <Button
+                variant="outline"
+                aria-label="Select photos"
+                className="pho-select-photos"
+                onClick={start}
+              >
+                <CheckCircle2 size={18} />
+                <span>Select</span>
+              </Button>
+            </>
           )}
         </div>
       </header>
-      {kind === "trash" && recoveryUrls.size > 0 && (
-        <div className="pho-warning" role="status">
-          {recoveryUrls.size} photo{recoveryUrls.size === 1 ? " needs" : "s need"} recovery and
-          {recoveryUrls.size === 1 ? " is" : " are"} still in your library. Resume the move to trash
-          before restoring or deleting.
-        </div>
-      )}
-      {album && (
-        <div className="pho-album-settings">
-          <Button variant="outline" onClick={() => setRenaming(true)}>
-            Rename
-          </Button>
-          <Button variant="ghost" onClick={() => setConfirmation("album")}>
-            Delete album
-          </Button>
-          <span title="Sharing arrives with the suite share dialog">
-            <Button disabled variant="outline">
-              Share album
-            </Button>
-          </span>
-        </div>
-      )}
-      {state.warnings > 0 && (
-        <div className="pho-warning" role="status">
-          {state.warnings} item{state.warnings === 1 ? "" : "s"} couldn't be read. Your other photos
-          are available.{" "}
-          <Button
-            variant="ghost"
-            onClick={() => {
-              void state.refresh();
-            }}
-          >
-            Retry
-          </Button>
-        </div>
-      )}
-      {selectedPhotos.length > 0 && (
-        <div className="pho-selection">
-          <p role="status">{selectedPhotos.length} selected</p>
-          <Toolbar
-            label="Photo selection"
-            actions={
-              kind === "trash"
-                ? [
-                    ...(selectedRecovery.length
-                      ? [
-                          {
-                            id: "resume",
-                            label: "Resume",
-                            onSelect: () => {
-                              void state.resume(selectedRecovery).then((ok) => {
-                                if (ok) setSelected(new Set());
-                              });
-                            },
-                          },
-                        ]
-                      : []),
-                    ...(selectedTrash.length
-                      ? [
-                          {
-                            id: "restore",
-                            label: "Restore",
-                            onSelect: () => {
-                              void state.restore(selectedTrash).then((ok) => {
-                                if (ok) setSelected(new Set());
-                              });
-                            },
-                          },
-                          {
-                            id: "purge",
-                            label: "Delete forever",
-                            onSelect: () => {
-                              setPurgeUrls(selectedTrash);
-                              setConfirmation("purge");
-                            },
-                          },
-                        ]
-                      : []),
-                    {
-                      id: "clear",
-                      label: "Clear selection",
-                      onSelect: () => setSelected(new Set()),
-                    },
-                  ]
-                : [
-                    {
-                      id: "album",
-                      label: "Add to album",
-                      icon: <Album size={16} />,
-                      onSelect: () => setAdd(true),
-                    },
-                    {
-                      id: "favourite",
-                      label: kind === "favourites" ? "Remove favourite" : "Favourite",
-                      icon: <Heart size={16} />,
-                      onSelect: () => {
-                        void state.favourite(
-                          selectedPhotos.map((photo) => photo.ref),
-                          kind !== "favourites",
-                        );
-                      },
-                    },
-                    {
-                      id: "trash",
-                      label: "Move to trash",
-                      icon: <Trash2 size={16} />,
-                      disabled: selectedPhotos.some((photo) => photo.readOnly),
-                      onSelect: () => {
-                        void state.moveToTrash(selectedPhotos).then((ok) => {
-                          if (ok) setSelected(new Set());
-                        });
-                      },
-                    },
-                    {
-                      id: "clear",
-                      label: "Clear selection",
-                      onSelect: () => setSelected(new Set()),
-                    },
-                  ]
-            }
+      {selecting && <SelectionBar count={chosen.length} actions={bulk} onClear={clear} />}
+      <LibraryState>
+        {before}
+        {photos.length ? (
+          <PhotoGrid
+            photos={photos}
+            from={from}
+            grouped={grouped}
+            selecting={selecting}
+            selected={selected}
+            onSelection={setSelected}
+            album={album}
+            density={density}
+            landing={landing}
           />
-        </div>
-      )}
-      {state.status === "loading" ? (
-        <LoadingSkeleton preset="grid" label="Loading photos…" />
-      ) : state.status === "error" ? (
-        <ErrorState
-          error="unreachable"
-          actions={{
-            retry: () => {
-              void state.refresh();
-            },
-          }}
-        />
-      ) : kind === "album" && !album ? (
-        <EmptyState
-          title="Album unavailable"
-          body="This album may have been deleted."
-          primaryAction={<Link href="/photos/albums">Back to albums</Link>}
-        />
-      ) : !photos.length ? (
-        <EmptyState
-          icon={<Images size={24} />}
-          title={
-            kind === "trash"
-              ? "Trash is empty"
-              : kind === "favourites"
-                ? "Keep your favourites close"
-                : kind === "search"
-                  ? "No matching photos or videos"
-                  : kind === "album"
-                    ? "Make this album yours"
-                    : "Your story starts here"
-          }
-          body={
-            kind === "trash"
-              ? "Photos and videos you move to trash will appear here."
-              : kind === "favourites"
-                ? "Mark a photo or video with a heart to find it here."
-                : kind === "search"
-                  ? "Try a date, month, keyword or album name."
-                  : "Add a few photos and videos to get started."
-          }
-          primaryAction={
-            kind === "album" ? (
-              <Button onClick={() => setPicker(true)}>Choose photos</Button>
-            ) : kind === "timeline" ? (
-              <Button onClick={requestUpload}>Upload photos and videos</Button>
-            ) : (
-              <Link href="/photos">Browse photos</Link>
-            )
-          }
-        />
-      ) : (
-        <PhotoGrid
-          photos={photos}
-          from={from}
-          grouped={kind !== "album" && kind !== "trash"}
-          selecting={selecting || selected.size > 0 || kind === "trash"}
-          selected={selected}
-          onSelection={setSelected}
-          album={album}
-          itemActions={
-            kind === "trash"
-              ? (photo) =>
-                  recoveryUrls.has(photo.url) ? (
-                    <>
-                      <Badge>Needs recovery</Badge>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => {
-                          void state.resume([photo.url]);
-                        }}
-                      >
-                        Resume
-                      </Button>
-                    </>
-                  ) : (
-                    <>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => {
-                          void state.restore([photo.url]);
-                        }}
-                      >
-                        Restore
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => {
-                          setPurgeUrls([photo.url]);
-                          setConfirmation("purge");
-                        }}
-                      >
-                        Delete forever
-                      </Button>
-                    </>
-                  )
-              : undefined
-          }
-        />
-      )}
-      <AlbumDialog
-        open={add}
-        refs={selectedPhotos.map((photo) => photo.ref)}
-        onClose={() => setAdd(false)}
-      />
-      {renaming && album && <RenameAlbumDialog album={album} onClose={() => setRenaming(false)} />}
-      <Dialog open={picker} onOpenChange={setPicker}>
-        <DialogContent className="pho-picker" {...pickerFocus}>
-          <DialogHeader>
-            <DialogTitle>Add photos to {album?.name}</DialogTitle>
-            <DialogDescription>
-              Choose photos from your library, then add them to this album.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="pho-picker-body">
-            <PhotoGrid
-              photos={state.photos}
-              from="/photos"
-              selecting
-              selected={picked}
-              onSelection={setPicked}
-            />
-          </div>
-          <Button
-            disabled={!picked.size}
-            onClick={() => {
-              if (activeAlbum)
-                void state
-                  .editAlbum(
-                    activeAlbum.url,
-                    (value) => changeMembers(value, [...picked], true),
-                    "Photos added to album",
-                  )
-                  .then((ok) => {
-                    if (ok) setPicker(false);
-                  });
-            }}
-          >
-            Add {picked.size || "selected"} photos
-          </Button>
-        </DialogContent>
-      </Dialog>
-      <ConfirmDialog
-        open={confirmation !== null}
-        onClose={() => setConfirmation(null)}
-        title={
-          confirmation === "album"
-            ? "Delete this album?"
-            : confirmation === "empty"
-              ? "Empty trash?"
-              : "Delete photos forever?"
-        }
-        description={
-          confirmation === "album"
-            ? "The album will be removed. Your photos will be kept."
-            : confirmation === "empty" && recoveryUrls.size
-              ? "Completed trash moves will be permanently deleted. Photos needing recovery will be kept. This can't be undone."
-              : "The originals and their previews will be permanently deleted. This can't be undone."
-        }
-        action={
-          confirmation === "album"
-            ? "Delete album"
-            : confirmation === "empty"
-              ? "Empty trash"
-              : "Delete forever"
-        }
-        onConfirm={async () => {
-          if (confirmation === "album" && activeAlbum) {
-            const ok = await state.removeAlbum(activeAlbum);
-            return ok;
-          }
-          const ok = await state.purge(confirmation === "empty" ? undefined : purgeUrls);
-          if (ok) setSelected(new Set());
-          return ok;
-        }}
-      />
+        ) : (
+          empty
+        )}
+      </LibraryState>
+      <AlbumDialog open={adding} refs={refs} onClose={() => setAdding(false)} onDone={clear} />
+      <SharePhotos target={sharing} onClose={() => setSharing(undefined)} />
     </div>
   );
 }
-export function AlbumsScreen() {
+
+export function CollectionScreen({
+  kind = "timeline",
+}: {
+  kind?: "timeline" | "favourites" | "album";
+}) {
+  const pathname = useRoutePathname();
+  if (kind === "album") return <AlbumRoute pathname={pathname} />;
+  return kind === "favourites" ? <Favourites /> : <Timeline />;
+}
+function Timeline() {
   const state = usePhotos();
-  const [create, setCreate] = useState(false);
-  const albumFailureMessage = `${state.albumFailures.length} album${state.albumFailures.length === 1 ? "" : "s"} couldn't be read.`;
+  const requestUpload = useRequestUpload();
+  return (
+    <PhotoCollection
+      photos={state.photos}
+      from="/photos"
+      title="Photos"
+      before={<OnThisDay photos={state.photos} />}
+      empty={
+        <EmptyState
+          icon={<Images size={24} />}
+          title="No photos yet"
+          body="Upload photos and videos, or drop them anywhere on this page."
+          primaryAction={<Button onClick={requestUpload}>Upload photos and videos</Button>}
+        />
+      }
+    />
+  );
+}
+function Favourites() {
+  const state = usePhotos();
+  const from = "/photos/favourites";
+  return (
+    <PhotoCollection
+      photos={collectionPhotos(state.photos, state.albums, state.favourites, from)}
+      from={from}
+      title="Favourites"
+      empty={
+        <EmptyState
+          icon={<Heart size={24} />}
+          title="No favourites yet"
+          body="Select the heart on a photo or video to keep it here."
+          primaryAction={
+            <Button asChild>
+              <Link href="/photos">Go to Photos</Link>
+            </Button>
+          }
+        />
+      }
+    />
+  );
+}
+function AlbumRoute({ pathname }: { pathname: string }) {
+  const state = usePhotos();
+  let url: string | undefined;
+  try {
+    url = decodeRef(pathname.split("/").at(-1) ?? "");
+  } catch {
+    /* An invalid address shows the same page as a missing album. */
+  }
+  const album = state.albums.find((item) => item.url === url);
+  if (album) return <AlbumPage album={album} from={pathname} />;
+  if (url && isSharedLink(url, "albums", state.session.storageUrl))
+    return <SharedAlbumScreen key={url} url={url} />;
   return (
     <div className="pho-page">
-      <header className="pho-page-header">
-        <div className="pho-header-text">
-          <p className="pho-eyebrow">Stories worth keeping together</p>
-          <h1>Albums</h1>
-          <p>{state.albums.length} collections</p>
-        </div>
-        <Button onClick={() => setCreate(true)}>
-          <Plus size={18} />
-          New album
-        </Button>
-      </header>
-      {state.albumFailures.length > 0 && state.albums.length > 0 && (
-        <div className="pho-warning" role="status">
-          {albumFailureMessage} Your other albums are available.{" "}
-          <Button variant="ghost" onClick={() => void state.refresh()}>
-            Retry
-          </Button>
-        </div>
-      )}
-      {state.status === "loading" ? (
-        <LoadingSkeleton preset="grid" />
-      ) : state.status === "error" || (state.albumFailures.length > 0 && !state.albums.length) ? (
-        <ErrorState
-          error="unreachable"
-          actions={{
-            retry: () => {
-              void state.refresh();
-            },
-          }}
-        >
-          {state.albumFailures.length > 0 && <p>{albumFailureMessage}</p>}
-        </ErrorState>
-      ) : !state.albums.length ? (
+      <LibraryState>
         <EmptyState
-          title="A home for every story"
-          body="Collect a trip, a season or a small everyday moment."
-          primaryAction={<Button onClick={() => setCreate(true)}>New album</Button>}
+          icon={<Album size={24} />}
+          title="Album not found"
+          body="It may have been deleted."
+          primaryAction={
+            <Button asChild>
+              <Link href="/photos/albums">Go to Albums</Link>
+            </Button>
+          }
         />
-      ) : (
-        <ul className="pho-albums">
-          {state.albums.map((album) => {
-            const cover = state.photos.find(
-              (photo) => photo.ref === (album.coverUrl ?? album.members[0]),
-            );
-            return (
-              <li key={album.url}>
-                <Link href={`/photos/a/${encodeRef(album.url)}`} className="pho-album-card">
-                  <div className="pho-album-cover" aria-hidden="true">
-                    {cover ? (
-                      <>
-                        <PhotoImage
-                          url={
-                            cover.thumbnailUrl ??
-                            (cover.kind === "video" ? undefined : cover.contentUrl)
-                          }
-                          name=""
-                        />
-                        <VideoBadge photo={cover} />
-                      </>
-                    ) : (
-                      <Album size={32} aria-hidden="true" />
-                    )}
-                  </div>
-                  <h2>{album.name}</h2>
-                  <p>
-                    {album.members.length} photo{album.members.length === 1 ? "" : "s"}
-                  </p>
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      <AlbumDialog open={create} refs={[]} createOnly onClose={() => setCreate(false)} />
+      </LibraryState>
     </div>
+  );
+}
+function AlbumPage({ album, from }: { album: StoredAlbum; from: string }) {
+  const state = usePhotos();
+  const router = useRouter();
+  const optionsButton = useRef<HTMLButtonElement>(null);
+  const [dialog, setDialog] = useState<"details" | "delete" | "pick" | "share">();
+  const close = () => setDialog(undefined);
+  const photos = collectionPhotos(
+    state.photos,
+    state.albums,
+    state.favourites,
+    `/photos/a/${encodeRef(album.url)}`,
+  );
+  const range = dateRange(photos);
+  const shared = useSharedCount(album.url, dialog === "share");
+  const first = photos[0];
+  /** Who loses access when a shared album goes, which can't be undone; a private one just goes. */
+  const [losing, setLosing] = useState<string>();
+  async function remove(undo: boolean) {
+    const ok = await state.removeAlbum(album);
+    if (ok) {
+      toast(`Deleted “${album.name}”`, {
+        duration: 10_000,
+        ...(undo
+          ? { action: { label: "Undo", onClick: () => void state.restoreAlbum(album) } }
+          : {}),
+      });
+      router.push("/photos/albums");
+    }
+    return ok;
+  }
+  async function askOrDelete() {
+    try {
+      const text = sharedText(await sharedWith(state.session, album.url));
+      setLosing(text);
+      if (text) setDialog("delete");
+      else await remove(true);
+    } catch {
+      toast.error("Couldn't check who this album is shared with, so it wasn't deleted. Try again.");
+    }
+  }
+  return (
+    <>
+      <PhotoCollection
+        photos={photos}
+        from={from}
+        grouped={false}
+        album={album}
+        title={album.name}
+        meta={
+          <>
+            {album.description && <p className="pho-description">{album.description}</p>}
+            <p className="pho-meta">
+              {[countItems(photos), range].filter(Boolean).join(" · ")}
+              {shared && ` · ${shared}`}
+            </p>
+          </>
+        }
+        actions={
+          <>
+            <Button onClick={() => setDialog("share")} aria-label="Share album">
+              <Share2 size={18} />
+              <span>Share</span>
+            </Button>
+            <Button variant="outline" onClick={() => setDialog("pick")} aria-label="Add photos">
+              <Plus size={18} />
+              <span>Add photos</span>
+            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <IconButton ref={optionsButton} label="Album options" variant="outline">
+                  <MoreHorizontal size={20} />
+                </IconButton>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {first && (
+                  <DropdownMenuItem
+                    onSelect={() => router.push(`${photoHref(first.ref, from)}&play=1`)}
+                  >
+                    <Play size={16} aria-hidden="true" /> Slideshow
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuItem onSelect={() => setDialog("details")}>
+                  Edit name and description
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => void askOrDelete()}>
+                  Delete album
+                </DropdownMenuItem>
+                {photos.length > 1 && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuLabel className="max-w-64 whitespace-normal text-xs font-normal">
+                      To change the order, drag a photo. With the keyboard, move to a photo and
+                      press Alt with the up or down arrow.
+                    </DropdownMenuLabel>
+                  </>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </>
+        }
+        empty={
+          <EmptyState
+            icon={<Album size={24} />}
+            title="This album is empty"
+            primaryAction={<Button onClick={() => setDialog("pick")}>Add photos</Button>}
+          />
+        }
+      />
+      {dialog === "details" && <AlbumDetailsDialog album={album} onClose={close} />}
+      <PickPhotosDialog album={album} open={dialog === "pick"} onClose={close} />
+      <SharePhotos
+        target={dialog === "share" ? { kind: "album", album } : undefined}
+        onClose={close}
+      />
+      <ConfirmDialog
+        open={dialog === "delete"}
+        onClose={close}
+        title={`Delete “${album.name}”?`}
+        description={`${losing}. They lose the album and its photos, unless a photo is also in another album you share with them. Your photos stay in your library.`}
+        action="Delete album"
+        returnTo={optionsButton}
+        onConfirm={() => remove(false)}
+      />
+    </>
   );
 }
