@@ -29,6 +29,7 @@ describe("writing back what was read", () => {
       "a website that is the WebID in another spelling",
       `vcard:url [ a vcard:WebId ; vcard:value <https://a.example/> ], <https://a.example>`,
     ],
+    ["direct links", "vcard:hasTelephone <tel:+441> ; vcard:hasEmail <mailto:a@x.example>"],
     ["a birthday with a time", 'vcard:bday "1990-04-21T00:00:00Z"^^xsd:dateTime'],
     ["a birthday that can't be read", 'vcard:bday "1990"^^xsd:gYear'],
     [

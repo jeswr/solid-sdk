@@ -346,7 +346,7 @@ interface PointRules {
   key: (value: string) => string;
   /** Add a value that isn't stored. */
   add: (edit: PointEdit) => void;
-  /** Leave directly linked addresses as they are instead of giving each a node. */
+  /** Never give a directly linked address a node, which others get to hold types or be moved. */
   direct?: boolean;
   ignore?: (point: Point) => boolean;
 }
@@ -385,7 +385,7 @@ export function editPoints(
     if (!values.length || rules.ignore?.(point)) continue;
     const matches = values.filter(editOf);
     const types = readTypes(contact, edge.object);
-    if (!node && rules.direct && matches.length) {
+    if (!node && matches.length && (rules.direct || !matches.some((quad) => editOf(quad)?.types))) {
       for (const quad of matches) missing.delete(rules.key(quad.object.value));
       continue;
     }
@@ -417,13 +417,14 @@ export function editPoints(
 /**
  * Put the values in the caller's order, as some apps take the first one for the main one. A
  * dataset lists nodes in the order they came in, so a node that is too early is given a new label
- * and added again, with all of its statements. A named node can't be, and stays where it is.
+ * and added again, with all of its statements, and a direct link is given a node. A named node can't
+ * be moved, and stays where it is.
  */
 function order(
   contact: TermWrapper,
   predicates: readonly string[],
   wanted: readonly string[],
-  { accept, key }: PointRules,
+  { accept, key, add }: PointRules,
 ): void {
   const { dataset, factory } = contact;
   const points = readPoints(contact, predicates, accept).filter(({ values }) => values.length);
@@ -432,8 +433,15 @@ function order(
   const sorted = [...points].sort((a, b) => position(a) - position(b));
   const first = sorted.findIndex((point, index) => point !== points[index]);
   if (first === -1) return;
-  for (const { edge, node } of sorted.slice(first)) {
-    if (node?.termType !== "BlankNode" || dataset.match(null, null, node).size > 1) continue;
+  for (const point of sorted.slice(first)) {
+    const { edge, node } = point;
+    if (!node) {
+      const types = readTypes(contact, edge.object);
+      detachPoint(contact, point);
+      add({ value: edge.object.value, types: types.length ? types : undefined });
+      continue;
+    }
+    if (node.termType !== "BlankNode" || dataset.match(null, null, node).size > 1) continue;
     const copy = newBlankNode(contact);
     dataset.delete(edge);
     dataset.add(factory.quad(edge.subject, edge.predicate, copy, edge.graph));
