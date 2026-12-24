@@ -28,6 +28,7 @@ import {
   type EventWrite,
   eventContainer,
   eventMutations,
+  isPrivateCalendar,
   loadRange,
 } from "../src/apps/calendar/state/repository";
 import {
@@ -1250,4 +1251,14 @@ it("seeds both registrations through the model without removing another app's re
       .sort(),
   ).toEqual([`${root}calendar/personal/`, `${root}calendar/work/`]);
   expect(entries.some((r) => r.forClass === "https://schema.org/TextDigitalDocument")).toBe(true);
+});
+
+it("takes a calendar whose privacy can't be checked as not private", async () => {
+  const account: CalendarAccount = {
+    webId: DEMO_WEBID,
+    storageUrl: DEMO_ROOT,
+    fetch: vi.fn<typeof fetch>(),
+    mode: "demo",
+  };
+  expect(await isPrivateCalendar(account, { container: "not an address" })).toBe(false);
 });
