@@ -753,6 +753,11 @@ describe("parts of one file that go to the same account", () => {
       { file: 0, target: newAccount(part) },
       { file: 1, target: newAccount(part) },
       { file: 0, target: newAccount(part, { key: "second" }) },
+      // A stored account whose id happens to equal a new one's key is still another account.
+      {
+        file: 0,
+        target: { ...newAccount(part), account: { kind: "existing" as const, id: "second" } },
+      },
     ];
     expect(joinTargets(placed)).toEqual(placed.map(({ target }) => target));
   });
