@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { parseQuickAdd as compose } from "../../src/apps/tasks/lib/compose/quick-add";
 import { parseQuickAdd } from "../../src/apps/tasks/lib/quickadd";
+import { reminderPhrase } from "../../src/apps/tasks/lib/quickadd/parse";
 
 // Wednesday, 18:20.
 const ctx = { now: new Date("2026-12-23T18:20:00Z"), tz: "Europe/London" };
@@ -85,5 +86,9 @@ describe("a month before its day, in British English", () => {
     ["Call Sam Dec 27-29", "Call Sam Dec 27-29", undefined],
   ])("reads %s", (text, title, due) => {
     expect(read(text)).toEqual([title, due]);
+  });
+  it("takes repeated exclamation marks as emphasis, not a reminder", () => {
+    expect(reminderPhrase("!!", ctx)).toBeUndefined();
+    expect(reminderPhrase("30 minutes before", ctx)).toBe("30 minutes before");
   });
 });
