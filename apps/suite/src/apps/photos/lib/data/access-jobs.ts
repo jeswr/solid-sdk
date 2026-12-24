@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { addGrant } from "@jeswr/pod-access/roles";
 import type { PodSession } from "@/lib/session/pod-session";
+import { wacView } from "@/lib/wac-view";
 import { groupDirectory } from "../../../../shell/groups/client";
 import type { PhotoStorage } from "../model";
 import { endAccess, has, type Principal, sharedWith, union } from "./access";
@@ -268,7 +269,7 @@ async function grant(
         [...files],
         { agent, role: "viewer", inherited: false, source: "" },
         {
-          fetch: session.fetch,
+          fetch: wacView(session.fetch, session.storageUrl),
           root: session.storageUrl,
           webId: session.webId,
           model: "wac",

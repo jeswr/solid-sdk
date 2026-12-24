@@ -224,13 +224,17 @@ export function commitHttp<T>(
  * version: the caller MUST compare the ETag that comes back before it acts on it.
  */
 export async function askVersion(
-  read: (headers: Headers) => Promise<Response>,
-  headers: Headers,
+  read: (headers: HeadersInit) => Promise<Response>,
+  headers: HeadersInit,
 ): Promise<Response> {
   const response = await read(headers);
-  if (response.status !== 304 || !headers.has("if-match") || headers.has("if-none-match"))
-    return response;
   const unconditional = new Headers(headers);
+  if (
+    response.status !== 304 ||
+    !unconditional.has("if-match") ||
+    unconditional.has("if-none-match")
+  )
+    return response;
   unconditional.delete("if-match");
   return read(unconditional);
 }
@@ -246,7 +250,7 @@ export async function checkIdentity(
 ): Promise<void> {
   const response = await askVersion(
     (headers) => http(url, { method: "HEAD", cache: "no-store", headers }),
-    new Headers(etag === null ? { "if-none-match": "*" } : { "if-match": etag }),
+    etag === null ? { "if-none-match": "*" } : { "if-match": etag },
   );
   if (etag === null) {
     if (response.status === 404 || response.status === 410) return;

@@ -36,6 +36,7 @@ test("two people write in one document at once, and settle a comment in its marg
     await body(theirs).press("Control+End");
     await body(theirs).pressSequentially(" Prizes at three.");
     await expect(body(page)).toContainText("Prizes at three.", { timeout: 45_000 });
+    await settled(page);
     await body(page).press("Control+Home");
     await body(page).pressSequentially("Gates at ten. ");
     await expect(body(theirs)).toContainText("Gates at ten.", { timeout: 45_000 });
@@ -143,13 +144,13 @@ test("an album shared from Photos opens for that person, who keeps a picture of 
   const link = await copiedLink(page, dialog);
   await settled(page);
 
-  const theirs = await people.openAsBob(link, "Open album");
+  const theirs = await people.openAsBob(link);
   await expect(theirs.getByRole("heading", { level: 1, name: "Flower show" })).toBeVisible();
   await theirs.getByRole("link", { name: /^Open marrow/ }).click();
   const viewer = theirs.getByRole("dialog", { name: /^marrow/ });
   await viewer.getByRole("button", { name: "Save to my photos", exact: true }).click();
   await viewer.getByRole("button", { name: "Close photo", exact: true }).click();
-  await expect(theirs.getByText("1 of 1 uploaded")).toBeVisible({ timeout: 45_000 });
+  await expect(theirs.getByText(/^1 (of 1 )?uploaded$/).first()).toBeVisible({ timeout: 45_000 });
   await settled(theirs);
 
   await test.step("taken out, he keeps his copy and loses the album", async () => {
@@ -159,7 +160,7 @@ test("an album shared from Photos opens for that person, who keeps a picture of 
     await expect(people.bobIn(dialog)).toHaveCount(0);
     await settled(page);
     await theirs.goto(link);
-    await theirs.getByRole("button", { name: "Open album", exact: true }).click();
+    await theirs.getByRole("button", { name: "Open with your account", exact: true }).click();
     await expect(theirs.getByRole("heading", { name: "You can't open this album" })).toBeVisible();
     await theirs.goto("/photos");
     await expect(theirs.getByRole("link", { name: /^Open marrow/ })).toBeVisible({

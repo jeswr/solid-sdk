@@ -43,7 +43,7 @@ export function importTransaction(session: { storageUrl: string; fetch: typeof f
           const received = new Headers(response.headers);
           received.set("etag", stored);
           const { status, statusText } = response;
-          return new Response(response.body, { status, statusText, headers: received });
+          return new Response(null, { status, statusText, headers: received });
         }
       }
     }

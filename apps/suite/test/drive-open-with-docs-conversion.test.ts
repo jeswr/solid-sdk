@@ -160,7 +160,9 @@ describe("Drive conversion through Docs' real create and import path", () => {
       if (init?.method !== "PUT") return response;
       const headers = new Headers(response.headers);
       headers.delete("etag");
-      return new Response(response.body, { status: response.status, headers });
+      // It answers a replaced file with 205, which may not have a body.
+      const status = new Headers(init.headers).has("if-match") ? 205 : response.status;
+      return new Response(null, { status, headers });
     };
     const opened = openWithDocs(source, { ...session, fetch: versionless }, vi.fn());
     const documents = ({ resources }: typeof before) =>

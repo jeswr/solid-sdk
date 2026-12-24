@@ -61,7 +61,7 @@ export async function moveWithValidator(
           throw new Error("No validator for rollback");
         headers.set("if-match", createdEtag);
       }
-      const send = (headers: Headers) => options.fetch(input, { ...init, headers });
+      const send = (headers: HeadersInit) => options.fetch(input, { ...init, headers });
       const response = await (method === "GET" || method === "HEAD"
         ? askVersion(send, headers)
         : send(headers));

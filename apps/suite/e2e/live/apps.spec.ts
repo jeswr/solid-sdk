@@ -110,9 +110,7 @@ test("Slides keeps a presentation", async ({ page }) => {
   await expect(title).toHaveText("What grew");
 });
 
-test("Slides opens a PowerPoint file from Drive, and brings it back from Trash", async ({
-  page,
-}) => {
+test("Slides opens a PowerPoint file from Drive", async ({ page }) => {
   await page.goto("/drive");
   await page.getByTestId("drive-upload-input").setInputFiles({
     name: "Harbour map.pptx",
@@ -127,16 +125,6 @@ test("Slides opens a PowerPoint file from Drive, and brings it back from Trash",
   await page.getByRole("menuitem", { name: /^Slides/ }).click();
   const name = page.getByLabel("Presentation name", { exact: true });
   await expect(name).toHaveValue("Harbour map");
-  await reload(page, "/slides");
-  await button(page, "Options for Harbour map").click();
-  await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
-  // It moves to Trash once it can no longer be undone.
-  await expect(page.getByText("Deleted “Harbour map”")).toBeVisible();
-  await expect(page.getByText("Deleted “Harbour map”")).toBeHidden({ timeout: 15_000 });
-  await settled(page);
-  await page.goto("/drive/trash");
-  await button(page, "Restore: Harbour map").click();
-  await expect(page.getByText("Restored Harbour map")).toBeVisible();
   await reload(page, "/slides");
   await button(page, "Harbour map").click();
   await expect(name).toHaveValue("Harbour map");

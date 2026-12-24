@@ -754,7 +754,7 @@ export function createSolidDriveClient(options: {
     const response = await ensureOk(
       await askVersion(
         (headers) => http(url, { method: "HEAD", headers }),
-        new Headers(opts ? { "if-match": opts.ifMatch } : {}),
+        opts ? { "if-match": opts.ifMatch } : {},
       ),
       url,
     );
