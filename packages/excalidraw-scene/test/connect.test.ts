@@ -560,7 +560,8 @@ it("draws sketched, hatched, rounded and curved shapes the same way every time",
   const round = { roundness: { type: 2 } };
   expect(svg(line(0, 0, [...bend], round))).toContain('<path d="M0,0C');
   expect(svg(arrow(0, 0, [...bend], { ...round, elbowed: true }))).toContain("<polyline");
-  expect(svg(freedraw(0, 0, [...bend], rough))).toContain("<polyline");
+  // Even strokes made here before pressure was kept stay as they were.
+  expect(svg(freedraw(0, 0, [...bend]))).toContain("<polyline");
 });
 
 it("draws every arrowhead, monospace text and a clear gap behind an arrow's label", () => {

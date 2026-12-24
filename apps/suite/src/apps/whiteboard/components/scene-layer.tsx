@@ -2,69 +2,101 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
-  elementCentre,
-  elementToSvg,
+  elementParts,
+  elementTransform,
+  frameName,
   imageSource,
   isRenderable,
+  looksSame,
   pictureView,
   type Scene,
   type SceneElement,
   writtenIn,
 } from "@jeswr/excalidraw-scene";
-import { memo } from "react";
+import { memo, useDeferredValue, useRef } from "react";
+import { type DrawnArea, isInArea, isTooSmallToRead } from "../lib/cull";
 import { kindOf } from "../state/style";
 
+/** Words too small to read, as one bar for each row. */
+function TextBars({ element }: { element: SceneElement }) {
+  const rows = (element.text as string).split("\n");
+  const longest = Math.max(1, ...rows.map((row) => row.length));
+  const height = element.height / rows.length;
+  const share = element.textAlign === "center" ? 0.5 : element.textAlign === "right" ? 1 : 0;
+  const path = rows.map((row, i) => {
+    const width = (element.width * row.trim().length) / longest;
+    return `M${(element.width - width) * share} ${height * (i + 0.25)}h${width}v${height / 2}h${-width}z`;
+  });
+  return <path d={path.join("")} fill={element.strokeColor} fillOpacity={0.5} />;
+}
 const SceneShape = memo(function SceneShape({
   element,
   source,
   halo,
+  tiny,
 }: {
   element: SceneElement;
   source: string | null;
   halo: string | undefined;
+  tiny: boolean;
 }) {
+  // Kept while the shape only moves, which then changes one attribute.
+  const drawn = useRef<{ element: SceneElement; halo: string | undefined; body: string } | null>(
+    null,
+  );
+  const place = { opacity: element.opacity / 100, transform: elementTransform(element) };
   // A picture is passed as an attribute, so moving it never parses its data again.
   if (source) {
-    const [x, y] = elementCentre(element);
     const { crop, flip } = pictureView(element);
     const { width, height } = element;
-    const turned = `rotate(${(element.angle * 180) / Math.PI} ${x} ${y})`;
     return (
-      <g
-        opacity={element.opacity / 100}
-        transform={`${turned} translate(${element.x} ${element.y})${flip ? ` ${flip}` : ""}`}
-      >
-        {crop ? (
-          <svg
-            aria-hidden="true"
-            width={width}
-            height={height}
-            viewBox={`${crop.x} ${crop.y} ${crop.width} ${crop.height}`}
-            preserveAspectRatio="none"
-            overflow="hidden"
-          >
-            <image
-              href={source}
-              width={crop.naturalWidth}
-              height={crop.naturalHeight}
+      <g {...place}>
+        <g transform={flip ?? undefined}>
+          {crop ? (
+            <svg
+              aria-hidden="true"
+              width={width}
+              height={height}
+              viewBox={`${crop.x} ${crop.y} ${crop.width} ${crop.height}`}
               preserveAspectRatio="none"
-            />
-          </svg>
-        ) : (
-          <image href={source} width={width} height={height} preserveAspectRatio="none" />
-        )}
+              overflow="hidden"
+            >
+              <image
+                href={source}
+                width={crop.naturalWidth}
+                height={crop.naturalHeight}
+                preserveAspectRatio="none"
+              />
+            </svg>
+          ) : (
+            <image href={source} width={width} height={height} preserveAspectRatio="none" />
+          )}
+        </g>
       </g>
     );
   }
-  // Each changed element crosses the sanitiser; unchanged immutable elements keep their SVG.
-  let markup = "";
-  try {
-    markup = elementToSvg(element, halo);
-  } catch {
-    // Invalid transient geometry stays out of markup; commit reports the validation error.
+  if (tiny)
+    return (
+      <g {...place}>
+        <TextBars element={element} />
+      </g>
+    );
+  let kept = drawn.current;
+  if (!kept || kept.halo !== halo || !looksSame(kept.element, element)) {
+    let body = "";
+    try {
+      // Each changed element crosses the sanitiser.
+      body = elementParts(element, halo)?.body ?? "";
+    } catch {
+      // Invalid transient geometry stays out of markup; commit reports the validation error.
+    }
+    kept = { element, halo, body };
+    drawn.current = kept;
   }
-  // biome-ignore lint/security/noDangerouslySetInnerHtml lint/style/useNamingConvention: escaped SDK SVG only.
-  return <g dangerouslySetInnerHTML={{ __html: markup }} />;
+  return (
+    // biome-ignore lint/security/noDangerouslySetInnerHtml lint/style/useNamingConvention: escaped SDK SVG only.
+    <g {...place} dangerouslySetInnerHTML={{ __html: kept.body }} />
+  );
 });
 /** The drawing itself. `hidden` is the text being typed, which the text box shows instead. */
 export const SceneLayer = memo(function SceneLayer({
@@ -72,34 +104,70 @@ export const SceneLayer = memo(function SceneLayer({
   files,
   background,
   hidden,
+  area,
 }: {
   elements: Scene["elements"];
   files: Scene["files"];
   background: string;
   hidden: string | null;
+  /** Shapes outside it are not drawn. */
+  area: DrawnArea | null;
 }) {
-  const arrows = new Set(elements.filter((e) => e.type === "arrow").map((e) => e.id));
-  return elements
-    .filter((e) => isRenderable(e) && e.id !== hidden)
-    .map((element) => (
-      <SceneShape
-        key={element.id}
-        element={element}
-        source={imageSource(files, element)}
-        halo={arrows.has(element.containerId as string) ? background : undefined}
-      />
-    ));
+  const shown = elements.filter((e) => isRenderable(e) && e.id !== hidden && isInArea(e, area));
+  const arrows = new Set(shown.filter((e) => e.type === "arrow").map((e) => e.id));
+  return shown.map((element) => (
+    <SceneShape
+      key={element.id}
+      element={element}
+      source={imageSource(files, element)}
+      halo={arrows.has(element.containerId as string) ? background : undefined}
+      tiny={isTooSmallToRead(element, area)}
+    />
+  ));
 });
 
-const NAMES: Record<string, string> = { note: "sticky note", freedraw: "pen stroke" };
+const NAMES: Record<string, string> = {
+  note: "sticky note",
+  freedraw: "pen stroke",
+  highlighter: "highlighter stroke",
+  frame: "section",
+  embeddable: "web page",
+};
+const ShapeButton = memo(function ShapeButton({
+  element: e,
+  label,
+  place,
+  onSelect,
+}: {
+  element: SceneElement;
+  label: SceneElement | undefined;
+  place: number;
+  onSelect: (id: string) => void;
+}) {
+  const words = e.type === "frame" ? frameName(e) : label && writtenIn(label);
+  return (
+    <li>
+      <button type="button" onClick={() => onSelect(e.id)}>
+        {place}.{" "}
+        {e.type === "text"
+          ? writtenIn(e)
+          : `${NAMES[kindOf(e)] ?? e.type}${words === undefined ? "" : ` “${words}”`}`}{" "}
+        at {Math.round(e.x)}, {Math.round(e.y)}
+        {e.locked ? ", locked" : ""}
+      </button>
+    </li>
+  );
+});
 /** Every shape as a button, for people who can't use the canvas by sight or pointer. */
 export const ShapeList = memo(function ShapeList({
-  elements,
+  elements: latest,
   onSelect,
 }: {
   elements: Scene["elements"];
   onSelect: (id: string) => void;
 }) {
+  // The canvas comes first: on a large board this follows when there is time.
+  const elements = useDeferredValue(latest);
   const labels = new Map(
     elements
       .filter((e) => e.type === "text" && !e.isDeleted && e.containerId)
@@ -114,16 +182,13 @@ export const ShapeList = memo(function ShapeList({
         {elements
           .filter((e) => isRenderable(e) && !(inside.has(e.id) && ids.has(e.containerId as string)))
           .map((e, index) => (
-            <li key={e.id}>
-              <button type="button" onClick={() => onSelect(e.id)}>
-                {index + 1}.{" "}
-                {e.type === "text"
-                  ? writtenIn(e)
-                  : `${NAMES[kindOf(e)] ?? e.type}${labels.has(e.id) ? ` “${writtenIn(labels.get(e.id) as SceneElement)}”` : ""}`}{" "}
-                at {Math.round(e.x)}, {Math.round(e.y)}
-                {e.locked ? ", locked" : ""}
-              </button>
-            </li>
+            <ShapeButton
+              key={e.id}
+              element={e}
+              label={labels.get(e.id)}
+              place={index + 1}
+              onSelect={onSelect}
+            />
           ))}
       </ul>
     </div>

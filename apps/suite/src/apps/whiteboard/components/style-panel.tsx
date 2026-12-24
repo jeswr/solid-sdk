@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import type { Alignment, SceneElement } from "@jeswr/excalidraw-scene";
+import { type Alignment, frameName, type SceneElement } from "@jeswr/excalidraw-scene";
 import {
   Button,
   IconButton,
@@ -24,18 +24,24 @@ import {
   ArrowDownToLine,
   ArrowUpToLine,
   Copy,
+  CornerDownRight,
   Group,
+  LayoutGrid,
   Lock,
   LockOpen,
   type LucideIcon,
+  Minus,
+  Paintbrush,
+  PaintRoller,
   Spline,
   TextCursorInput,
   Trash2,
   Ungroup,
 } from "lucide-react";
-import { type ReactNode, useState } from "react";
-import { BLACK, FILLS, STROKES } from "../lib/palette";
-import type { DrawStyle, StyleKey } from "../state/style";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { typedLink } from "../lib/links";
+import { BLACK, FILLS, HIGHLIGHTS, STROKES } from "../lib/palette";
+import { type DrawStyle, isPen, type StyleKey } from "../state/style";
 import { usePhone } from "./use-phone";
 
 export interface PanelActions {
@@ -50,11 +56,19 @@ export interface PanelActions {
   write: () => void;
   align: (to: Alignment) => void;
   distribute: (axis: "x" | "y") => void;
+  tidy: () => void;
+  copyStyle: () => void;
+  /** Absent until a style has been copied. */
+  pasteStyle: (() => void) | undefined;
+  link: (link: string | null) => void;
+  name: (name: string) => void;
   resize: (width: number, height: number) => void;
   turn: (degrees: number) => void;
 }
 interface PanelProps {
   style: DrawStyle;
+  /** The kind of shape or tool this is for, or "" for several shapes. */
+  kind: string;
   keys: ReadonlySet<StyleKey>;
   selected: SceneElement[];
   canConnect: boolean;
@@ -141,6 +155,55 @@ function Choices<T extends string | number | boolean>({
     </fieldset>
   );
 }
+/** A field kept when a person leaves it or presses Enter, so half a word is never saved. */
+function TypedField({
+  label,
+  value,
+  placeholder,
+  onSave,
+}: {
+  label: string;
+  value: string;
+  placeholder?: string;
+  /** False when it can't be used, and stays for the person to put right. */
+  onSave: (value: string) => boolean;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const [wrong, setWrong] = useState(false);
+  const save = () => {
+    if (draft === null || draft === value) return setDraft(null);
+    const good = onSave(draft);
+    setWrong(!good);
+    if (good) setDraft(null);
+  };
+  // Choosing another shape takes the field away before it has lost the focus.
+  const last = useRef(save);
+  last.current = save;
+  useEffect(() => () => last.current(), []);
+  return (
+    <label className="wb-field">
+      <span>{label}</span>
+      <input
+        className="wb-link-field"
+        value={draft ?? value}
+        placeholder={placeholder}
+        aria-invalid={wrong || undefined}
+        maxLength={2000}
+        onChange={(event) => {
+          setWrong(false);
+          setDraft(event.target.value);
+        }}
+        onBlur={save}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing || event.key !== "Enter") return;
+          event.preventDefault();
+          save();
+        }}
+      />
+      {wrong && <span role="alert">That isn’t a web address.</span>}
+    </label>
+  );
+}
 const stroke = (width: number, dash?: string) => (
   <svg viewBox="0 0 24 12" width="24" height="12" aria-hidden="true">
     <line
@@ -155,6 +218,19 @@ const stroke = (width: number, dash?: string) => (
     />
   </svg>
 );
+const NAMES = ["Thin", "Medium", "Thick", "Extra thick"];
+const widths = (values: readonly number[]) =>
+  values.map((value, i) => ({
+    value,
+    name: NAMES[i] as string,
+    show: stroke([1, 2, 4, 7][i] as number),
+  }));
+/** Ink is drawn several times wider than a line of the same number, as in Excalidraw. */
+const WIDTHS = {
+  shape: widths([1, 2, 4, 8]),
+  freedraw: widths([0.5, 1, 2, 4]),
+  highlighter: widths([2, 4, 6, 10]),
+};
 const ALIGNMENTS: readonly { to: Alignment; label: string; icon: LucideIcon }[] = [
   { to: "left", label: "Align left edges", icon: AlignStartVertical },
   { to: "centre", label: "Align centres", icon: AlignCenterVertical },
@@ -221,6 +297,9 @@ function Actions({ selected, canConnect, actions }: PanelProps) {
         {button("Bring to front", ArrowUpToLine, actions.front)}
         {button("Send to back", ArrowDownToLine, actions.back)}
         {button("Lock", Lock, () => actions.lock(true))}
+        {button("Copy style", Paintbrush, actions.copyStyle)}
+        {actions.pasteStyle && button("Paste style", PaintRoller, actions.pasteStyle)}
+        {several && button("Tidy up", LayoutGrid, actions.tidy)}
         {several &&
           ALIGNMENTS.map(({ to, label, icon }) => button(label, icon, () => actions.align(to)))}
         {selected.length > 2 && (
@@ -241,7 +320,7 @@ function QuickActions({ selected, actions }: PanelProps) {
   const only = selected.length === 1 ? selected[0] : undefined;
   return (
     <>
-      {only && !["line", "freedraw", "image"].includes(only.type) && (
+      {only && !["line", "freedraw", "image", "frame", "embeddable"].includes(only.type) && (
         <IconButton
           label={only.type === "text" ? "Edit text" : "Edit label"}
           variant="ghost"
@@ -260,7 +339,7 @@ function QuickActions({ selected, actions }: PanelProps) {
   );
 }
 function Fields(props: PanelProps) {
-  const { style, keys, selected, onStyle, actions } = props;
+  const { style, kind, keys, selected, onStyle, actions } = props;
   const only = selected.length === 1 ? selected[0] : undefined;
   const has = (key: StyleKey) => keys.has(key);
   if (selected.some((e) => e.locked)) return <Actions {...props} />;
@@ -270,7 +349,7 @@ function Fields(props: PanelProps) {
         <Swatches
           label={has("strokeWidth") ? "Line colour" : "Text colour"}
           value={style.strokeColor}
-          colours={STROKES}
+          colours={kind === "highlighter" ? HIGHLIGHTS : STROKES}
           onChange={(strokeColor) => onStyle({ strokeColor })}
         />
       )}
@@ -299,12 +378,7 @@ function Fields(props: PanelProps) {
         <Choices
           label="Line width"
           value={style.strokeWidth}
-          options={[
-            { value: 1, name: "Thin", show: stroke(1) },
-            { value: 2, name: "Medium", show: stroke(2) },
-            { value: 4, name: "Thick", show: stroke(4) },
-            { value: 8, name: "Extra thick", show: stroke(7) },
-          ]}
+          options={WIDTHS[isPen(kind) ? kind : "shape"]}
           onChange={(strokeWidth) => onStyle({ strokeWidth })}
         />
       )}
@@ -329,6 +403,20 @@ function Fields(props: PanelProps) {
             { value: 1, name: "By hand" },
           ]}
           onChange={(roughness) => onStyle({ roughness })}
+        />
+      )}
+      {has("path") && (
+        <Choices
+          label={kind === "line" ? "Line shape" : "Arrow shape"}
+          value={style.path}
+          options={[
+            { value: "straight", name: "Straight", show: <Minus size={16} /> },
+            { value: "curved", name: "Curved", show: <Spline size={16} /> },
+            ...(kind === "line"
+              ? []
+              : [{ value: "elbow", name: "Elbow", show: <CornerDownRight size={16} /> } as const]),
+          ]}
+          onChange={(path) => onStyle({ path })}
         />
       )}
       {has("rounded") && (
@@ -396,6 +484,31 @@ function Fields(props: PanelProps) {
             onChange={(event) => onStyle({ opacity: Number(event.target.value) })}
           />
         </label>
+      )}
+      {only?.type === "frame" && (
+        <TypedField
+          key={`${only.id}-name`}
+          label="Section name"
+          value={frameName(only)}
+          onSave={(name) => {
+            if (name.trim()) actions.name(name.trim().slice(0, 200));
+            return true;
+          }}
+        />
+      )}
+      {only && (
+        <TypedField
+          key={`${only.id}-link`}
+          label="Link"
+          placeholder="example.org/page"
+          value={typeof only.link === "string" ? only.link : ""}
+          onSave={(value) => {
+            const link = value.trim() ? typedLink(value) : null;
+            if (value.trim() && !link) return false;
+            actions.link(link);
+            return true;
+          }}
+        />
       )}
       {only && (
         <fieldset className="wb-field">

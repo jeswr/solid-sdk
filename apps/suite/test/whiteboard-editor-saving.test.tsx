@@ -1,10 +1,18 @@
 // AUTHORED-BY Claude Opus 5.6
 import { createRequire } from "node:module";
-import { addElement, emptyScene, imageReference, rectangle } from "@jeswr/excalidraw-scene";
+import {
+  addElement,
+  emptyScene,
+  imageReference,
+  rectangle,
+  serializeScene,
+} from "@jeswr/excalidraw-scene";
+import { serializeScene as describeScene } from "@jeswr/solid-drawing";
 import { StorageError } from "@jeswr/storage-client";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import "./drive-ui-dom";
 import { BoardEditor } from "../src/apps/whiteboard/components/editor";
+import { SharedBoardView } from "../src/apps/whiteboard/components/shared-board";
 import { WhiteboardApp } from "../src/apps/whiteboard/components/whiteboard-app";
 import { activateDraftOwner, BoardDrafts, PICTURE_ROOM } from "../src/apps/whiteboard/lib/drafts";
 import { BoardCanvasError } from "../src/apps/whiteboard/lib/drawing-io";
@@ -13,6 +21,7 @@ import { leavingNeedsWarning } from "../src/shell/lib/leave-warning";
 
 const session = vi.hoisted(() => ({
   webId: "https://pod.example/me",
+  subscribe: () => () => {},
   storageUrl: "https://pod.example/",
   mode: "solid",
 }));
@@ -200,6 +209,52 @@ it("keeps an open board open while other boards kept in this browser are still b
   expect(shapes()).toBe(0);
 });
 
+it("joins what another tab saved for the same new board, instead of making a second one", async () => {
+  // Each tab used to make its own copy of a board that had not reached the pod yet.
+  const id = "ef7bfa01-b3e3-41a7-88b0-3d444432258d";
+  const at = (scene: Board["scene"]) => ({ ...stored(id, scene), title: "Offline" });
+  const here = addElement(emptyScene(), rectangle(0, 0, 10, 10, { id: "here" }));
+  const there = addElement(emptyScene(), rectangle(50, 0, 10, 10, { id: "there" }));
+  activateDraftOwner(localStorage, session.webId);
+  new BoardDrafts(localStorage, session.webId, session.storageUrl).write({
+    ...at(here),
+    id: `local:${id}`,
+    descriptor: "",
+  });
+  pod.create.mockReset().mockResolvedValue(at(there));
+  pod.save.mockClear();
+  history.replaceState(null, "", `/?board=local%3A${id}`);
+  render(<WhiteboardApp />);
+  await act(async () => {});
+  await vi.waitFor(() => expect(shapes()).toBe(2));
+  expect(pod.create).toHaveBeenCalledTimes(1);
+  expect(pod.create.mock.calls[0]?.[2]).toBe(id);
+  await vi.waitFor(
+    () =>
+      expect(
+        (pod.save.mock.lastCall?.[1] as Board["scene"] | undefined)?.elements
+          .map((e) => e.id)
+          .sort(),
+      ).toEqual(["here", "there"]),
+    { timeout: 3000 },
+  );
+});
+
+it("opens a new board from the address it had before it was saved", async () => {
+  const id = "ef7bfa01-b3e3-41a7-88b0-3d444432258d";
+  onTestFinished(() => void pod.read.mockReset());
+  pod.list.mockResolvedValueOnce([stored(id, emptyScene())]);
+  pod.read.mockResolvedValueOnce(stored(id, emptyScene()));
+  history.replaceState(null, "", `/?board=local%3A${id}`);
+  render(<WhiteboardApp />);
+  await act(async () => {});
+  await act(async () => {});
+  expect(canvas()).toBeTruthy();
+  expect(new URLSearchParams(location.search).get("board")).toBe(
+    `https://pod.example/whiteboards/${id}.ttl`,
+  );
+});
+
 it("offers a new board when the canvas a board names can't be saved to", async () => {
   const onCopy = vi.fn();
   const onChange = vi.fn();
@@ -279,10 +334,15 @@ it("renames twice in a row without the second meeting the first as someone else'
 });
 
 it("opens the board in the address, follows Back, and says when a board is gone", async () => {
-  pod.list.mockResolvedValue([stored("Plan", emptyScene())]);
+  // It is read by itself, so it opens without waiting for a long list.
+  let listed = (_boards: object[]) => {};
+  pod.list.mockReturnValue(new Promise((resolve) => (listed = resolve)));
+  pod.read.mockResolvedValueOnce(stored("Plan", emptyScene()));
   history.replaceState(null, "", "/?board=https%3A%2F%2Fpod.example%2Fwhiteboards%2FPlan.ttl");
   render(<WhiteboardApp />);
   await act(async () => {});
+  expect(canvas()).toBeTruthy();
+  await act(async () => listed([stored("Plan", emptyScene())]));
   expect(canvas()).toBeTruthy();
   history.replaceState(null, "", "/");
   await act(async () => void fireEvent.popState(window));
@@ -291,7 +351,7 @@ it("opens the board in the address, follows Back, and says when a board is gone"
   await act(async () => void fireEvent.popState(window));
   expect(location.search).toBe("");
   expect(screen.getByText("That board isn't in your pod any more.")).toBeTruthy();
-  expect(pod.read).not.toHaveBeenCalled();
+  expect(pod.read).toHaveBeenCalledTimes(1);
 });
 
 it("opens another board, or the list, when a link is followed while a board is open", async () => {
@@ -618,4 +678,94 @@ it("deletes at once, names the board and can undo", async () => {
   expect(screen.getByText("Deleted “Plan”")).toBeTruthy();
   await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Undo" })));
   expect(screen.getByRole("article", { name: "Plan" })).toBeTruthy();
+});
+
+it("sends the last edit to someone else's board before letting go of their pod", async () => {
+  const id = "https://bob.example/whiteboards/b1.ttl";
+  const files = [id, id.replace(".ttl", ".excalidraw")] as const;
+  const description = describeScene(id, { sceneDocument: files[1], title: "Bob’s plan" } as never);
+  const order: string[] = [];
+  const signedIn = (async (url: RequestInfo | URL, init: RequestInit = {}) => {
+    if (init.method === "PUT") {
+      order.push("saved");
+      return new Response(null, { status: 204, headers: { etag: '"2"' } });
+    }
+    return String(url) === id
+      ? new Response(await description, { headers: { "content-type": "text/turtle" } })
+      : new Response(serializeScene(board.scene), {
+          headers: { etag: '"1"', "wac-allow": 'user="read write"' },
+        });
+  }) as typeof fetch;
+  // Bob has shared it with this person alone.
+  vi.stubGlobal("fetch", async () => new Response("no", { status: 401 }));
+  const other = {
+    ...session,
+    fetch: signedIn,
+    grantResource: async () => ({ revoke: () => order.push("let go") }),
+  } as unknown as Parameters<typeof SharedBoardView>[0]["session"];
+  const { unmount } = render(
+    <SharedBoardView
+      files={files}
+      session={other}
+      headerSlot={null}
+      onBack={() => {}}
+      onCopy={() => {}}
+    />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: /with (my|your) account/i }));
+  await screen.findByRole("application", { name: "Whiteboard canvas" });
+  expect(shapes()).toBe(1);
+  draw();
+  expect(shapes()).toBe(2);
+  unmount();
+  await vi.waitFor(() => expect(order).toContain("let go"));
+  expect(order).toEqual(["saved", "let go", "let go"]);
+});
+
+it("can only be looked at when its owner lets anyone read it, and is never saved", async () => {
+  const id = "https://bob.example/whiteboards/b1.ttl";
+  const files = [id, id.replace(".ttl", ".excalidraw")] as const;
+  const description = describeScene(id, { sceneDocument: files[1], title: "Bob’s plan" } as never);
+  const http = vi.fn(async (url: RequestInfo | URL, _init?: RequestInit) =>
+    String(url) === id
+      ? new Response(await description, { headers: { "content-type": "text/turtle" } })
+      : new Response(serializeScene(board.scene), {
+          headers: { etag: '"1"', "wac-allow": 'user="read", public="read"' },
+        }),
+  );
+  vi.stubGlobal("fetch", http);
+  render(
+    <SharedBoardView
+      files={files}
+      session={{ ...session, fetch: vi.fn() } as never}
+      headerSlot={null}
+      onBack={() => {}}
+      onCopy={() => {}}
+    />,
+  );
+  await screen.findByRole("application", { name: "Whiteboard canvas" });
+  draw();
+  expect(shapes()).toBe(1);
+  expect(screen.queryByRole("button", { name: "Rectangle" })).toBeNull();
+  expect(http.mock.calls.every(([, init]) => (init?.method ?? "GET") !== "PUT")).toBe(true);
+});
+
+it("styles what a tool will draw, not what was chosen before it", () => {
+  // The pen's colour used to go to the shape that was still selected.
+  render(
+    <BoardEditor
+      board={board}
+      repository={{ save: vi.fn() } as unknown as BoardAccess}
+      onBack={() => {}}
+      onChange={() => {}}
+      retain={() => {}}
+      onCopy={() => {}}
+      hasDraft={false}
+    />,
+  );
+  draw();
+  expect(screen.getByLabelText("Shape height")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Pen (P)" }));
+  expect(screen.queryByLabelText("Shape height")).toBeNull();
+  expect(screen.queryByRole("group", { name: "Fill colour" })).toBeNull();
 });

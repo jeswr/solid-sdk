@@ -280,6 +280,8 @@
   [data-tool="line"],
   [data-tool="arrow"],
   [data-tool="freedraw"],
+  [data-tool="highlighter"],
+  [data-tool="frame"],
   [data-tool="note"],
   [data-tool="eraser"]
 ) {
@@ -297,7 +299,9 @@
 .wb-selection {
   pointer-events: none;
 }
-.wb-canvas[data-tool="select"] .wb-selection :is([data-resize], [data-point], [data-rotate]) {
+.wb-canvas[data-tool="select"]
+  .wb-selection
+  :is([data-resize], [data-point], [data-rotate], [data-middle], [data-grow]) {
   pointer-events: all;
 }
 .wb-selection [data-resize] {
@@ -311,6 +315,35 @@
 }
 .wb-selection [data-rotate] {
   cursor: grab;
+}
+.wb-selection [data-middle] {
+  cursor: move;
+  opacity: 0.7;
+}
+.wb-selection [data-grow] {
+  cursor: pointer;
+}
+.wb-grow {
+  fill: var(--wb-handle);
+  stroke: var(--wb-accent);
+}
+.wb-selection [data-grow]:hover .wb-grow {
+  fill: color-mix(in srgb, var(--wb-accent) 25%, var(--wb-handle));
+}
+.wb-marks text {
+  fill: color-mix(in srgb, var(--wb-ink) 75%, var(--wb-handle));
+}
+.wb-marks a rect {
+  fill: var(--wb-handle);
+  stroke: var(--wb-accent);
+}
+.wb-marks a path {
+  fill: none;
+  stroke: var(--wb-accent);
+  stroke-width: 2;
+}
+.wb-marks a:focus-visible {
+  outline: 2px solid var(--wb-accent);
 }
 .wb-guide {
   stroke: var(--wb-guide);
@@ -530,6 +563,183 @@
 .wb-measure input::-webkit-inner-spin-button {
   display: none;
 }
+.wb-find {
+  position: absolute;
+  z-index: 3;
+  top: 68px;
+  right: 12px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: min(420px, calc(100% - 24px));
+  padding: 5px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+}
+.wb-find input {
+  flex: 1;
+  min-width: 0;
+}
+.wb-find-count {
+  flex: none;
+  padding: 0 6px;
+  color: var(--foreground-muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.wb-link-field {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--foreground);
+}
+.wb-link-field:user-invalid,
+.wb-link-field[aria-invalid="true"] {
+  border-color: var(--destructive);
+}
+
+.wb-shared-note {
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 14px;
+}
+.wb-shared-note summary {
+  min-height: 28px;
+  cursor: pointer;
+}
+
+/* Showing a board: one section at a time, over everything else */
+.wb-present[data-slot] {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  transform: none;
+  translate: none;
+}
+.wb-present-page {
+  flex: 1;
+  min-height: 0;
+  padding: 16px;
+}
+.wb-page-view {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.wb-present-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 6px 12px calc(6px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--foreground);
+  font-size: 14px;
+}
+.wb-present-bar button {
+  min-width: 44px;
+  min-height: 44px;
+}
+.wb-present-bar [aria-disabled="true"] {
+  opacity: 0.4;
+}
+.wb-print {
+  display: none;
+}
+@media print {
+  body:has(> .wb-print) > *:not(.wb-print) {
+    display: none;
+  }
+  .wb-print {
+    display: block;
+  }
+  .wb-print section {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    break-after: page;
+    break-inside: avoid;
+  }
+  .wb-print section:last-child {
+    break-after: auto;
+  }
+  .wb-print h2 {
+    margin: 0 0 8px;
+    font-size: 16px;
+  }
+  .wb-print .wb-page-view {
+    flex: 1;
+    min-height: 0;
+  }
+}
+
+/* Starting a board */
+.wb-templates {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.wb-templates legend {
+  margin-bottom: 8px;
+}
+.wb-template {
+  position: relative;
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.wb-template img {
+  width: 100%;
+  height: 72px;
+  margin-bottom: 4px;
+  border-radius: 6px;
+  object-fit: contain;
+}
+.wb-template input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.wb-template:has(:checked) {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+.wb-template:has(:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.wb-template small {
+  color: var(--foreground-muted);
+  font-size: 12px;
+}
 .wb-import-note {
   position: absolute;
   z-index: 1;
@@ -545,6 +755,7 @@
   font-size: 13px;
 }
 .wb-sr-only {
+  contain: layout paint;
   position: absolute;
   width: 1px;
   height: 1px;
@@ -657,6 +868,9 @@
     text-overflow: ellipsis;
   }
   /* Tools sit within reach of a thumb, in one row that scrolls sideways. */
+  .wb-find {
+    top: 64px;
+  }
   .wb-toolbar {
     top: auto;
     bottom: 8px;
@@ -665,6 +879,16 @@
     max-width: none;
     padding: 3px;
     transform: none;
+  }
+  /* A phone is for sketching and notes: those come before the shapes, without scrolling the row. */
+  .wb-toolbar :is([data-tool="select"], [data-tool="hand"]) {
+    order: -3;
+  }
+  .wb-toolbar :is([data-tool="freedraw"], [data-tool="note"], [data-tool="text"]) {
+    order: -2;
+  }
+  .wb-toolbar [data-tool="eraser"] {
+    order: -1;
   }
   .wb-view {
     top: 8px;

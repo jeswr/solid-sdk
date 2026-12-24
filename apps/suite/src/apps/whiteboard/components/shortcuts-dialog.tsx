@@ -16,6 +16,7 @@ const GROUPS: readonly { title: string; rows: readonly (readonly [string, string
     title: "Shapes",
     rows: [
       ["Write in the shape or edit text", "Enter"],
+      ["Add the next shape, joined by an arrow", "Ctrl arrows"],
       ["Select more than one", "Shift click"],
       ["Move by a little, or by 10", "Arrows, Shift arrows"],
       ["Copy by dragging", "Alt drag"],
@@ -23,6 +24,7 @@ const GROUPS: readonly { title: string; rows: readonly (readonly [string, string
       ["Drag without lining up or attaching", "Ctrl drag"],
       ["Group, ungroup", "Ctrl G, Ctrl Shift G"],
       ["Bring to front, send to back", "Ctrl Shift ], Ctrl Shift ["],
+      ["Copy style, paste style", "Ctrl Alt C, Ctrl Alt V"],
       ["Lock or unlock", "Ctrl Shift L"],
       ["Duplicate", "Ctrl D"],
       ["Delete", "Delete"],
@@ -34,6 +36,7 @@ const GROUPS: readonly { title: string; rows: readonly (readonly [string, string
       ["Undo, redo", "Ctrl Z, Ctrl Shift Z"],
       ["Cut, copy, paste", "Ctrl X, Ctrl C, Ctrl V"],
       ["Select all", "Ctrl A"],
+      ["Find on this board", "Ctrl F"],
       ["Zoom in, zoom out", "+, −"],
       ["Actual size", "0"],
       ["Fit the drawing", "Shift 1"],

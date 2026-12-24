@@ -338,3 +338,212 @@ test("the canvas fills the page, with tools in reach on a phone", async ({ page 
   expect(Math.min(tool?.width ?? 0, tool?.height ?? 0)).toBeGreaterThanOrEqual(44);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
+
+test("a flowchart grows from its shapes' edges, one press for each step", async ({ page }) => {
+  await page.goto("/whiteboard");
+  await createBoard(page, "Orders");
+  const canvas = canvasOf(page);
+  await canvas.focus();
+  await page.keyboard.press("r");
+  // Once for the shape, and again to write in it.
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Order comes in");
+  await page.keyboard.press("Escape");
+  for (const words of ["Pack it", "Send it"]) {
+    await page.locator('[data-grow="s"]').click();
+    await page.keyboard.type(words);
+    await page.keyboard.press("Escape");
+  }
+  await expect(shape(page, /rectangle “(Order comes in|Pack it|Send it)”/)).toHaveCount(3);
+  await expect(shape(page, /^\d+\. arrow/)).toHaveCount(2);
+  await canvas.focus();
+  await page.keyboard.press("Control+f");
+  await page.keyboard.type("pack");
+  await expect(page.getByRole("search", { name: "Find on this board" })).toContainText("1 of 1");
+  await page.keyboard.press("Escape");
+});
+
+test("a retro starts from a template and is shown section by section", async ({ page }) => {
+  await page.goto("/whiteboard");
+  await page.getByRole("button", { name: "New board", exact: true }).click();
+  await page.getByRole("radio", { name: "Retro", exact: true }).check({ force: true });
+  await page.getByRole("button", { name: "Create board", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Retro");
+  await expect(shape(page, /sticky note/)).toHaveCount(6);
+  await expect(page.locator(".wb-save")).toHaveText("Saved");
+  // In the bar where there is room, and first in the board menu on a phone.
+  const showing = page.getByRole("button", { name: "Show the board, section by section" });
+  if (await showing.isVisible()) await showing.click();
+  else {
+    await page.getByRole("button", { name: "Board menu" }).click();
+    await page.getByRole("menuitem", { name: "Show the board", exact: true }).click();
+  }
+  const show = page.getByRole("dialog");
+  await expect(show.getByRole("img", { name: "Went well" })).toBeVisible();
+  await page.keyboard.press("ArrowRight");
+  await expect(show.getByRole("img", { name: "Could be better" })).toBeVisible();
+  const results = await new AxeBuilder({ page }).analyze();
+  expect(results.violations).toEqual([]);
+  await page.keyboard.press("Escape");
+  await expect(show).toBeHidden();
+});
+
+test("a new board's first address opens it in a second tab, as one board", async ({
+  page,
+  context,
+}) => {
+  // The second tab used to say the board was not in the pod any more.
+  await page.goto("/whiteboard");
+  await expect(page.getByRole("button", { name: "Import .excalidraw", exact: true })).toBeEnabled();
+  await createBoard(page, "Once only");
+  const other = await context.newPage();
+  await other.goto(page.url());
+  await expect(canvasOf(other)).toBeVisible();
+  await expect(page.locator(".wb-save")).toHaveText("Saved");
+  await expect(other.locator(".wb-save")).toHaveText("Saved");
+  await other.goto("/whiteboard");
+  await expect(other.getByRole("article", { name: "Once only", exact: true })).toHaveCount(1);
+});
+
+test("what two people draw at once on one board all stays", async ({ page, context }) => {
+  await page.goto("/whiteboard");
+  await createBoard(page, "Together");
+  await expect(page.locator(".wb-save")).toHaveText("Saved");
+  const other = await context.newPage();
+  await other.goto(page.url());
+  await expect(canvasOf(other)).toBeVisible();
+  for (const [tab, key] of [
+    [page, "n"],
+    [other, "e"],
+  ] as const) {
+    await tab.bringToFront();
+    await canvasOf(tab).focus();
+    await tab.keyboard.press(key);
+    await tab.keyboard.press("Enter");
+    await tab.keyboard.press("Escape");
+  }
+  for (const tab of [page, other]) {
+    await tab.bringToFront();
+    await expect(tab.locator(".wb-save")).toHaveText("Saved");
+  }
+  await other.reload();
+  await expect(shape(other, /sticky note/)).toHaveCount(1);
+  await expect(shape(other, /ellipse/i)).toHaveCount(1);
+});
+
+test("a file from today's Excalidraw opens whole and goes back as it was", async ({ page }) => {
+  await page.goto("/whiteboard");
+  await expect(page.getByRole("button", { name: "Import .excalidraw", exact: true })).toBeEnabled();
+  const common = { groupIds: [], frameId: "frame", index: "a1", roughness: 1 };
+  const elements = [
+    { ...rectangle(20, 20, 100, 60, { id: "a" }), ...common, groupIds: ["g"] },
+    { ...rectangle(300, 200, 100, 60, { id: "b" }), ...common, groupIds: ["g"] },
+    {
+      ...rectangle(120, 50, 180, 180, { id: "elbow", roundness: null }),
+      ...common,
+      type: "arrow",
+      elbowed: true,
+      points: [
+        [0, 0],
+        [90, 0],
+        [90, 180],
+        [180, 180],
+      ],
+      startBinding: { elementId: "a", fixedPoint: [1, 0.5], focus: 0, gap: 0 },
+      endBinding: { elementId: "b", fixedPoint: [0, 0.5], focus: 0, gap: 0 },
+      startArrowhead: null,
+      endArrowhead: "triangle",
+      fixedSegments: null,
+    },
+    {
+      ...rectangle(30, 120, 60, 20, { id: "ink" }),
+      ...common,
+      type: "freedraw",
+      points: [
+        [0, 0],
+        [30, 20],
+        [60, 0],
+      ],
+      pressures: [0.2, 0.9, 0.4],
+      simulatePressure: false,
+    },
+    {
+      ...rectangle(0, 400, 320, 180, { id: "video" }),
+      type: "embeddable",
+      link: "https://video.example/watch",
+    },
+    { ...rectangle(0, 0, 440, 300, { id: "frame" }), type: "frame", name: "First idea" },
+  ];
+  const file = { ...emptyScene(), elements };
+  const outside: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("video.example")) outside.push(request.url());
+  });
+  await page.getByLabel("Import Excalidraw file").setInputFiles({
+    name: "Today.excalidraw",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(file)),
+  });
+  await page.getByRole("button", { name: "Open Today", exact: true }).click();
+  await expect(shape(page, /section.*First idea/i)).toHaveCount(1);
+  await expect(page.locator(".wb-svg")).toContainText("video.example");
+  const download = page.waitForEvent("download");
+  await exportAs(page, "Excalidraw file");
+  const out = JSON.parse(await readFile(await (await download).path(), "utf8"));
+  expect(out.elements).toEqual(JSON.parse(JSON.stringify(elements)));
+  expect(outside).toEqual([]);
+});
+
+test("a pen draws with a palm on the screen, and two fingers move the board", async ({ page }) => {
+  await page.goto("/whiteboard");
+  await createBoard(page, "Sketch");
+  await canvasOf(page).focus();
+  await page.keyboard.press("p");
+  const send = (
+    type: string,
+    pointerType: string,
+    pointerId: number,
+    [x, y]: readonly [number, number],
+  ) =>
+    canvasOf(page).evaluate(
+      (target, at) => {
+        const box = target.getBoundingClientRect();
+        // A made-up pointer can't be captured.
+        target.setPointerCapture = () => {};
+        target.dispatchEvent(
+          new PointerEvent(at.type, {
+            bubbles: true,
+            cancelable: true,
+            pointerId: at.pointerId,
+            pointerType: at.pointerType,
+            pressure: 0.7,
+            buttons: at.type === "pointerup" ? 0 : 1,
+            clientX: box.right - 200 + at.x,
+            clientY: box.top + 150 + at.y,
+          }),
+        );
+      },
+      { type, pointerType, pointerId, x, y },
+    );
+  // The palm lands first, as it does.
+  await send("pointerdown", "touch", 5, [100, 200]);
+  await send("pointerdown", "pen", 6, [0, 0]);
+  for (let i = 1; i < 8; i++) {
+    await send("pointermove", "pen", 6, [i * 10, i * 5]);
+    await send("pointermove", "touch", 5, [100, 200 + i * 6]);
+  }
+  await send("pointerup", "pen", 6, [70, 35]);
+  await send("pointerup", "touch", 5, [100, 240]);
+  await expect(shape(page, /pen stroke/)).toHaveCount(1);
+  const zoom = page.getByRole("button", { name: /^Reset zoom/ });
+  await expect(zoom).toHaveAccessibleName(/100/);
+  // Now a finger moves the board, and two zoom it.
+  await send("pointerdown", "touch", 7, [0, 0]);
+  await send("pointerdown", "touch", 8, [40, 0]);
+  await send("pointermove", "touch", 8, [80, 0]);
+  await send("pointerup", "touch", 8, [80, 0]);
+  await send("pointerup", "touch", 7, [0, 0]);
+  await expect(zoom).toHaveAccessibleName(/200/);
+  await expect(shape(page, /pen stroke/)).toHaveCount(1);
+});

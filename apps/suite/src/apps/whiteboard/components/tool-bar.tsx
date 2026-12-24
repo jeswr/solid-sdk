@@ -31,6 +31,7 @@ export const ToolBar = memo(function ToolBar({
       {TOOLS.map(({ id, label, key, icon: Icon }) => (
         <IconButton
           key={id}
+          data-tool={id}
           label={`${label} (${key})`}
           {...(id === "image" ? {} : { "aria-pressed": tool === id })}
           variant="ghost"

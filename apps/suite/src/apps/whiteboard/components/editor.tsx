@@ -23,6 +23,7 @@ import {
   type Guide,
   groupElements,
   hitElement,
+  insertPoint,
   isColour,
   isFull,
   isRenderable,
@@ -44,10 +45,14 @@ import {
   sceneBounds,
   sceneToSvg,
   serializeScene,
+  settleFrames,
+  shapeArrow,
   snapBox,
   snapGuides,
+  tidyElements,
   updateElements,
   withLabels,
+  withMembers,
   withoutLabels,
   wrapText,
   writtenIn,
@@ -77,10 +82,13 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { PASTED_TEXT, pickShapes, shapesFromText, shapesToText } from "../lib/clipboard";
+import { type DrawnArea, drawnArea } from "../lib/cull";
 import { fillPictures } from "../lib/drafts";
 import { BoardCanvasError } from "../lib/drawing-io";
-import { downloadBoard, scenePng } from "../lib/export";
+import { copyPicture, downloadBoard, scenePng } from "../lib/export";
+import { centreOn } from "../lib/find";
 import { readImage } from "../lib/images";
+import { mergeScenes } from "../lib/merge";
 import { CANVAS_VARIABLES, INK, NOTE_FILL, WHITE } from "../lib/palette";
 import { type CanvasPreferences, readPreferences, writePreferences } from "../lib/preferences";
 import type { Board, BoardAccess } from "../lib/repository";
@@ -95,7 +103,7 @@ import {
   type Viewport,
   zoomAt,
 } from "../lib/viewport";
-import { BoardAutosave, type SaveState } from "../state/autosave";
+import { type Arrival, BoardAutosave, type SaveState } from "../state/autosave";
 import {
   applyText,
   commit,
@@ -110,17 +118,23 @@ import {
   DEFAULT_DRAW_STYLE,
   type DrawStyle,
   elementStyle,
+  HIGHLIGHTER_DATA,
   hasText,
+  isPen,
   kindOf,
   NOTE_DATA,
+  PEN_STYLES,
   restyle,
   type StyleKey,
   styleOf,
   stylesFor,
 } from "../state/style";
+import { BoardMarks } from "./board-marks";
 import { EditorHeader, type ExportFormat } from "./editor-header";
+import { FindBar } from "./find-bar";
+import { Presenter, PrintPages } from "./presenter";
 import { SceneLayer, ShapeList } from "./scene-layer";
-import { SelectionFrame } from "./selection-frame";
+import { SelectionFrame, type Side } from "./selection-frame";
 import { ShortcutsDialog } from "./shortcuts-dialog";
 import { type PanelActions, StylePanel } from "./style-panel";
 import { TextBox } from "./text-box";
@@ -128,6 +142,36 @@ import { ToolBar } from "./tool-bar";
 import { isDrawing, TOOLS, type Tool } from "./tools";
 
 const PREVIEW = { preview: true };
+/** What still works on a board a person may only look at. */
+const VIEW_KEYS = new Set([
+  "+",
+  "=",
+  "-",
+  "0",
+  "!",
+  "1",
+  "?",
+  " ",
+  "escape",
+  "arrowleft",
+  "arrowright",
+  "arrowup",
+  "arrowdown",
+]);
+const SIDE_KEYS: Record<string, Side | undefined> = {
+  arrowup: "n",
+  arrowright: "e",
+  arrowdown: "s",
+  arrowleft: "w",
+};
+/** A shape's look, with the size and colour of the words in it. */
+function styleWithLabel(scene: Scene, e: SceneElement): DrawStyle {
+  const style = styleOf(e);
+  const label = labelOf(scene, e.id);
+  if (label?.fontSize) style.fontSize = label.fontSize;
+  if (kindOf(e) === "note") style.strokeColor = label?.strokeColor ?? INK;
+  return style;
+}
 const NOTE_SIZE = 180;
 /** How far a pointer moves, on screen, before a press becomes a drag. */
 const SLOP = 4;
@@ -151,9 +195,19 @@ interface Gesture {
   bounds?: Bounds;
   guides?: Guide[];
   moved?: boolean;
+  pen?: boolean;
   copied?: boolean;
+  /** The side of the chosen shape an arrow is being drawn from. */
+  side?: Side | undefined;
+  /** How hard a pen was pressed at each point. */
+  pressures?: number[];
   /** A locked shape under the press, chosen if the press was not a drag. */
   locked?: string | undefined;
+}
+/** The shape a label is in, or the shape itself. */
+function holderOf(scene: Scene, e: SceneElement): SceneElement | undefined {
+  const [id] = withoutLabels(scene, [e.id]);
+  return scene.elements.find((other) => other.id === id);
 }
 /** Every shape in the groups these belong to, without locked ones unless asked for directly. */
 function wholeGroups(scene: Scene, ids: readonly string[]): string[] {
@@ -194,6 +248,10 @@ export function BoardEditor({
   onWriter,
   pictures,
   headerSlot,
+  readOnly = false,
+  onShare,
+  watch,
+  joined,
 }: {
   /** The editor stays open when a new board's address in the pod replaces its first id. */
   board: Board;
@@ -212,11 +270,18 @@ export function BoardEditor({
   pictures?: Scene["files"] | undefined;
   /** The app's top bar. The name and menus sit above the canvas without one. */
   headerSlot?: HTMLElement | null;
+  /** Someone else's board that this person may look at and no more. */
+  readOnly?: boolean;
+  onShare?: (() => void) | undefined;
+  /** What another tab had saved for this new board before it got here. */
+  joined?: Arrival | undefined;
+  /** Calls back when the board may have changed in the pod. */
+  watch?: ((check: () => void) => () => void) | undefined;
 }) {
   const [state, setState] = useState(() => history(board.scene)),
     [preview, setPreview] = useState<Scene | null>(null),
     [selection, setSelection] = useState<string[]>([]),
-    [tool, setTool] = useState<Tool>("select"),
+    [tool, setTool] = useState<Tool>(readOnly ? "hand" : "select"),
     [keep, setKeep] = useState(false),
     [view, setView] = useState(INITIAL_VIEW),
     [saveStatus, setSaveStatus] = useState<SaveState>("saved"),
@@ -230,9 +295,16 @@ export function BoardEditor({
     [busy, setBusy] = useState(false),
     [panning, setPanning] = useState(false),
     [help, setHelp] = useState(false),
+    [finding, setFinding] = useState(false),
+    [showing, setShowing] = useState(false),
+    [printing, setPrinting] = useState(false),
+    [onlySelected, setOnlySelected] = useState(false),
+    [penStyles, setPenStyles] = useState(PEN_STYLES),
+    [copiedStyle, setCopiedStyle] = useState<DrawStyle | null>(null),
     [preferences, setPreferences] = useState(readPreferences),
     [textEntry, setTextEntry] = useState<TextEntry | null>(null),
     [style, setStyle] = useState<DrawStyle>(DEFAULT_DRAW_STYLE);
+  const [size, setSize] = useState({ width: 0, height: 0 });
   const root = useRef<HTMLDivElement>(null),
     picker = useRef<HTMLInputElement>(null),
     gesture = useRef<Gesture | null>(null),
@@ -242,6 +314,14 @@ export function BoardEditor({
     clipboard = useRef<Scene | null>(null),
     pointers = useRef(new Map<number, Point>()),
     pinch = useRef<{ distance: number; point: Point; view: Viewport } | null>(null);
+  /** A pen has been used, so fingers and palms move the board instead of drawing on it. */
+  const penOnly = useRef(preferences.pen);
+  penOnly.current = preferences.pen;
+  /** Others' changes that the editor's own drawing does not have yet. */
+  const arrivals = useRef<Arrival[]>([]);
+  const withArrivals = (mine: Scene) =>
+    arrivals.current.reduce((now, { base, theirs }) => mergeScenes(base, now, theirs), mine);
+  const arrive = useRef(() => {});
   const typing = useRef(textEntry);
   typing.current = textEntry;
   const current = useRef(state);
@@ -280,6 +360,24 @@ export function BoardEditor({
   const opening = useRef(() => {});
   opening.current = () => fitTo(board.scene);
   useLayoutEffect(() => opening.current(), []);
+  useLayoutEffect(() => {
+    const canvas = root.current;
+    if (!canvas) return;
+    const measure = () =>
+      setSize((last) =>
+        last.width === canvas.clientWidth && last.height === canvas.clientHeight
+          ? last
+          : { width: canvas.clientWidth, height: canvas.clientHeight },
+      );
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const watcher = new ResizeObserver(measure);
+    watcher.observe(canvas);
+    return () => watcher.disconnect();
+  }, []);
+  const lastArea = useRef<DrawnArea | null>(null);
+  const area = drawnArea(view, size, lastArea.current);
+  lastArea.current = area;
   // The tool keys work from the canvas, so it takes the focus once whatever opened the board has
   // let go of it: a dialog that closes gives it back to a button that may be gone.
   useEffect(() => {
@@ -299,36 +397,49 @@ export function BoardEditor({
   const [writer] = useState(() => {
     const access: BoardAccess = {
       read: (url) => pod.current.read(url),
+      version: async (board) => (await pod.current.version?.(board)) ?? board.etag,
       save: (...args) => pod.current.save(...args),
     };
-    return new BoardAutosave(access, board, (status, saved, error) => {
-      setSaveStatus(status);
-      const pending = status !== "saved";
-      const kept = pending ? latest.current : saved.scene;
-      callbacks.current.retain({ ...saved, scene: kept }, pending);
-      callbacks.current.onChange({ ...saved, scene: kept });
-      setForeign(status === "error" && error instanceof BoardCanvasError);
-      if (status === "error")
-        toast.error(
-          error instanceof BoardCanvasError
-            ? `${error.message} Save it as a new board to go on. Your changes are kept in this browser.`
-            : "Couldn't save. Your board is kept in this browser; retry or export a copy.",
-          { id: "whiteboard-save" },
-        );
-      if (status === "conflict") {
-        setConflict(latest.current);
-        void access.read(saved.descriptor).then(setRemote, (error) => {
-          const { onDeleted } = callbacks.current;
-          if (onDeleted && error instanceof StorageError && error.code === "not-found") {
-            setConflict(null);
-            onDeleted();
-          } else toast.error("Couldn't load the other version. Your drawing is still safe here.");
-        });
-      }
-    });
+    return new BoardAutosave(
+      access,
+      board,
+      (status, saved, error) => {
+        setSaveStatus(status);
+        const pending = status !== "saved";
+        const kept = pending ? latest.current : saved.scene;
+        callbacks.current.retain({ ...saved, scene: kept }, pending);
+        callbacks.current.onChange({ ...saved, scene: kept });
+        setForeign(status === "error" && error instanceof BoardCanvasError);
+        if (status === "error")
+          toast.error(
+            error instanceof BoardCanvasError
+              ? `${error.message} Save it as a new board to go on. Your changes are kept in this browser.`
+              : "Couldn't save. Your board is kept in this browser; retry or export a copy.",
+            { id: "whiteboard-save" },
+          );
+        if (status === "conflict") {
+          setConflict(latest.current);
+          void access.read(saved.descriptor).then(setRemote, (error) => {
+            const { onDeleted } = callbacks.current;
+            if (onDeleted && error instanceof StorageError && error.code === "not-found") {
+              setConflict(null);
+              onDeleted();
+            } else toast.error("Couldn't load the other version. Your drawing is still safe here.");
+          });
+        }
+      },
+      undefined,
+      (arrival) => {
+        arrivals.current.push(arrival);
+        arrive.current();
+      },
+      !hasDraft && !!board.descriptor,
+    );
   });
   const publish = useRef<(next: Scene) => void>(() => {});
-  publish.current = (next) => {
+  publish.current = (drawn) => {
+    if (readOnly) return;
+    const next = withArrivals(drawn);
     if (board.descriptor) {
       writer.adopt(board);
       return writer.update(next);
@@ -373,6 +484,13 @@ export function BoardEditor({
     // Each save keeps a copy of the board in this browser, so typing waits for a pause.
     else pause.current = setTimeout(() => flushTyping.current(), 300);
   }, [lasting]);
+  // Another person's or tab's version of the board, when nothing here is waiting to be saved.
+  useEffect(() => watch?.(() => void writer.refresh().catch(() => {})), [watch, writer]);
+  useLayoutEffect(() => {
+    if (!joined) return;
+    arrivals.current.push(joined);
+    arrive.current();
+  }, [joined]);
   // A new board now has its address: what was drawn since it was sent goes after it.
   const settled = useRef(() => {});
   settled.current = () => {
@@ -438,8 +556,19 @@ export function BoardEditor({
   }, []);
 
   const edit = (makeScene: () => Scene) => {
+    if (readOnly) return;
     try {
-      const next = commit(current.current, makeScene());
+      const made = makeScene();
+      const before = new Set(current.current.present.elements);
+      // A shape belongs to the section it is over, wherever the edit came from.
+      const settled = made.elements.some((e) => e.type === "frame" && !e.isDeleted)
+        ? settleFrames(
+            made,
+            made.elements.filter((e) => !before.has(e)).map((e) => e.id),
+            PREVIEW,
+          )
+        : made;
+      const next = commit(current.current, settled);
       current.current = next;
       latest.current = next.present;
       setState(next);
@@ -456,6 +585,27 @@ export function BoardEditor({
     if (gesture.current) held.current.push(run);
     else run();
   };
+  arrive.current = () =>
+    whenStill(() => {
+      const waiting = arrivals.current.splice(0);
+      if (!waiting.length) return;
+      const bring = (scene: Scene) =>
+        waiting.reduce((now, { base, theirs }) => mergeScenes(base, now, theirs), scene);
+      // Undo takes back what was done here, and leaves what others did.
+      const { past, present, future } = current.current;
+      const near = present.elements.length > 1000 ? 5 : 50;
+      const next = {
+        past: past.slice(-near).map(bring),
+        present: bring(present),
+        future: future.slice(0, near).map(bring),
+      };
+      current.current = next;
+      latest.current = next.present;
+      setState(next);
+      const live = new Set(next.present.elements.map((e) => e.id));
+      setSelection((chosen) => chosen.filter((id) => live.has(id)));
+      toast("Someone else’s changes were added to this board.", { id: "whiteboard-arrived" });
+    });
   const step = (move: (state: History) => History) =>
     whenStill(() => {
       const next = move(current.current);
@@ -465,7 +615,10 @@ export function BoardEditor({
       const live = new Set(latest.current.elements.map((e) => e.id));
       setSelection((chosen) => chosen.filter((id) => live.has(id)));
     });
-  const selected = scene.elements.filter((e) => selection.includes(e.id) && !e.isDeleted),
+  const selected = useMemo(() => {
+      const chosen = new Set(selection);
+      return chosen.size ? scene.elements.filter((e) => chosen.has(e.id) && !e.isDeleted) : [];
+    }, [scene.elements, selection]),
     only = selected.length === 1 ? selected[0] : undefined;
   /** Chosen shapes that may change: a locked one only unlocks. */
   const free = () => {
@@ -474,6 +627,9 @@ export function BoardEditor({
     );
     return selection.filter((id) => open.has(id));
   };
+  /** The look of what a tool draws next. */
+  const styleFor = (kind: string): DrawStyle =>
+    isPen(kind) ? { ...style, ...penStyles[kind] } : style;
   const change = (make: (scene: Scene, ids: string[]) => Scene) => {
     const ids = free();
     if (ids.length) edit(() => make(current.current.present, ids));
@@ -543,11 +699,68 @@ export function BoardEditor({
     edit(() => addElement(current.current.present, note, PREVIEW));
     if (current.current.present.elements.includes(note)) writeIn(note);
   };
+  const addSection = (x: number, y: number) => {
+    const section = createElement("frame", x, y, 480, 360, { name: "Section" });
+    edit(() => addElement(current.current.present, section, PREVIEW));
+    setSelection([section.id]);
+    if (!keep) setTool("select");
+  };
   const addBox = (type: "rectangle" | "ellipse" | "diamond", x: number, y: number) => {
     const element = createElement(type, x, y, 140, 80, elementStyle(style, type));
     edit(() => addElement(current.current.present, element, PREVIEW));
     setSelection([element.id]);
     if (!keep) setTool("select");
+  };
+  /** Adds the next step of a diagram beside the chosen shape, joined to it, and writes in it. */
+  const grow = (side: Side) => {
+    const from = only;
+    if (!from || from.locked || !["rectangle", "ellipse", "diamond"].includes(from.type)) return;
+    const now = current.current.present;
+    const [dx, dy] = { n: [0, -1], e: [1, 0], s: [0, 1], w: [-1, 0] }[side] as [number, number];
+    let [x, y] = [from.x + dx * (from.width + 100), from.y + dy * (from.height + 80)];
+    const taken = () =>
+      now.elements.some(
+        (e) =>
+          canAttach(e) &&
+          e.x < x + from.width &&
+          e.y < y + from.height &&
+          e.x + e.width > x &&
+          e.y + e.height > y,
+      );
+    // Another branch goes beside the last one.
+    for (let i = 0; i < 50 && taken(); i++) {
+      if (dx) y += from.height + 30;
+      else x += from.width + 30;
+    }
+    const kind = kindOf(from);
+    const next = createElement(from.type as "rectangle", x, y, from.width, from.height, {
+      ...elementStyle(styleOf(from), kind),
+      ...(kind === "note" ? { strokeColor: "transparent", customData: NOTE_DATA } : {}),
+    });
+    const line = arrow(
+      from.x,
+      from.y,
+      [
+        [0, 0],
+        [1, 1],
+      ],
+      elementStyle(style, "arrow"),
+    );
+    edit(() => {
+      let made = addElement(addElement(now, next, PREVIEW), line, PREVIEW);
+      made = attachArrow(made, line.id, "startBinding", from.id, PREVIEW);
+      made = attachArrow(made, line.id, "endBinding", next.id, PREVIEW);
+      made = followArrows(made, [line.id], PREVIEW);
+      return style.path === "straight" ? made : shapeArrow(made, [line.id], style.path, PREVIEW);
+    });
+    const added = current.current.present.elements.find((e) => e.id === next.id);
+    if (!added) return;
+    const { width = 0, height = 0 } = root.current?.getBoundingClientRect() ?? {};
+    const [left, top] = [x * view.zoom + view.x, y * view.zoom + view.y];
+    const [w, h] = [from.width * view.zoom, from.height * view.zoom];
+    if (width && (left < 0 || top < 0 || left + w > width || top + h > height))
+      setView((v) => centreOn(v, next, { width, height }));
+    writeIn(added);
   };
   const connect = () => {
     const [from, to] = selected.map((e) => e.id);
@@ -565,7 +778,8 @@ export function BoardEditor({
       let next = addElement(current.current.present, line, PREVIEW);
       next = attachArrow(next, line.id, "startBinding", from, PREVIEW);
       next = attachArrow(next, line.id, "endBinding", to, PREVIEW);
-      return followArrows(next, [line.id], PREVIEW);
+      next = followArrows(next, [line.id], PREVIEW);
+      return style.path === "straight" ? next : shapeArrow(next, [line.id], style.path, PREVIEW);
     });
     setSelection([line.id]);
   };
@@ -620,7 +834,7 @@ export function BoardEditor({
     if (cut) whenStill(remove);
   };
   const pasteFrom = (event: ClipboardEvent) => {
-    if ((event.target as Element).closest("input, textarea")) return;
+    if (readOnly || (event.target as Element).closest("input, textarea")) return;
     event.preventDefault();
     const at = pointer.current ?? middle();
     const images = [...event.clipboardData.files].filter((f) => f.type.startsWith("image/"));
@@ -673,6 +887,18 @@ export function BoardEditor({
     ungroup: () => change((next, ids) => groupElements(next, ids, null, PREVIEW)),
     front: () => change((next, ids) => reorderElements(next, ids, "front", PREVIEW)),
     back: () => change((next, ids) => reorderElements(next, ids, "back", PREVIEW)),
+    tidy: () => change((next, ids) => tidyElements(next, ids, PREVIEW)),
+    copyStyle: () => {
+      const from = selected[0];
+      if (!from) return;
+      setCopiedStyle(styleWithLabel(scene, from));
+      toast("Style copied. Choose other shapes and paste it.", { id: "whiteboard-style" });
+    },
+    pasteStyle: copiedStyle
+      ? () => change((next, ids) => restyle(next, ids, copiedStyle))
+      : undefined,
+    link: (link) => change((next, ids) => updateElements(next, ids, { link }, PREVIEW)),
+    name: (name) => change((next, ids) => updateElements(next, ids, { name }, PREVIEW)),
     align: (to) => change((next, ids) => alignElements(next, ids, to, PREVIEW)),
     distribute: (axis) => change((next, ids) => distributeElements(next, ids, axis, PREVIEW)),
     resize: (width, height) =>
@@ -717,6 +943,21 @@ export function BoardEditor({
     root.current?.focus({ preventScroll: true });
     event.currentTarget.setPointerCapture(event.pointerId);
     const s = screen(event);
+    if (event.pointerType === "pen" && !penOnly.current) {
+      penOnly.current = true;
+      stable.onPreferences({ ...preferences, pen: true });
+      toast("Your pen draws, and your fingers move the board. Change this in the board menu.", {
+        id: "whiteboard-pen",
+      });
+    }
+    // A palm resting on the screen while the pen draws is no second finger.
+    if (event.pointerType === "touch" && gesture.current?.pen) return;
+    // Nor is one that was there before the pen came down.
+    if (event.pointerType === "pen") {
+      pointers.current.clear();
+      pinch.current = null;
+      drop();
+    }
     pointers.current.set(event.pointerId, s);
     if (pointers.current.size === 2) {
       const [a, b] = [...pointers.current.values()];
@@ -745,6 +986,11 @@ export function BoardEditor({
     const target = event.target as Element;
     const attribute = (name: string) => target.closest(`[${name}]`)?.getAttribute(name);
     const chosen = now.elements.find((e) => e.id === mine[0]);
+    const pen = event.pointerType === "pen";
+    if (event.pointerType === "touch" && penOnly.current && isDrawing(tool)) {
+      gesture.current = { ...base, kind: "pan" };
+      return;
+    }
     const handle = attribute("data-resize"),
       index = attribute("data-point");
     if (tool === "hand" || panning || event.button === 1) {
@@ -752,6 +998,23 @@ export function BoardEditor({
       return;
     }
     if (chosen && tool === "select") {
+      const side = attribute("data-grow") as Side | undefined;
+      if (side) {
+        const line = createElement("arrow", p[0], p[1], 1, 1, elementStyle(style, "arrow"));
+        gesture.current = { ...base, kind: "draw", side, element: line };
+        return;
+      }
+      const middle = attribute("data-middle");
+      if (middle) {
+        const after = Number(middle);
+        gesture.current = {
+          ...base,
+          kind: "point",
+          index: after + 1,
+          scene: insertPoint(now, chosen.id, after, p, PREVIEW),
+        };
+        return;
+      }
       const bounds = sceneBounds(now, mine);
       if (handle) gesture.current = { ...base, kind: "resize", handle, bounds };
       else if (index) gesture.current = { ...base, kind: "point", index: Number(index) };
@@ -763,8 +1026,11 @@ export function BoardEditor({
       gesture.current = { ...base, kind: "place" };
       return;
     }
-    const found = hitElement(now, p, 6 / view.zoom);
-    const hit = found && now.elements.find((e) => e.id === withoutLabels(now, [found.id])[0]);
+    const named = attribute("data-frame");
+    const found = named
+      ? now.elements.find((e) => e.id === named)
+      : hitElement(now, p, 6 / view.zoom);
+    const hit = found && holderOf(now, found);
     if (tool === "eraser") {
       gesture.current = { ...base, kind: "erase" };
       rub(p);
@@ -794,9 +1060,17 @@ export function BoardEditor({
       }
       return;
     }
+    const stroke = isPen(tool);
     gesture.current = {
       ...base,
-      element: createElement(tool, p[0], p[1], 1, 1, elementStyle(style, tool)),
+      pen,
+      ...(pen && tool === "freedraw" ? { pressures: [event.pressure] } : {}),
+      element: createElement(stroke ? "freedraw" : tool, p[0], p[1], 1, 1, {
+        ...elementStyle(styleFor(tool), tool),
+        // Drawn as ink, wider where the hand slows, as Excalidraw draws its own strokes.
+        ...(stroke ? { roughness: 1, simulatePressure: tool === "freedraw" && !pen } : {}),
+        ...(tool === "highlighter" ? { customData: HIGHLIGHTER_DATA } : {}),
+      }),
     };
     if (tool === "arrow") {
       const from = attachTarget(now, p, 10 / view.zoom);
@@ -828,6 +1102,8 @@ export function BoardEditor({
   };
   const motion = (event: PointerEvent<HTMLDivElement>) => {
     const s = screen(event);
+    // A palm the pen has shut out.
+    if (event.buttons && !pointers.current.has(event.pointerId)) return;
     if (pointers.current.has(event.pointerId)) pointers.current.set(event.pointerId, s);
     if (pinch.current && pointers.current.size >= 2) {
       const [a, b] = [...pointers.current.values()];
@@ -959,18 +1235,35 @@ export function BoardEditor({
     if (!g.element) return;
     const { type } = g.element;
     if (type === "freedraw") {
-      const [dx, dy] = [p[0] - g.start[0], p[1] - g.start[1]];
-      const previous = g.points.at(-1) as Point;
-      if (Math.hypot(dx - previous[0], dy - previous[1]) * g.view.zoom < 1) return;
-      if (g.points.length > 19000) return;
-      g.points = [...g.points, [dx, dy]];
+      // Browsers join moves within a frame; a quick curve needs every one of them.
+      const joined = event.nativeEvent.getCoalescedEvents?.() ?? [];
+      const before = g.points.length;
+      for (const move of joined.length ? joined : [event]) {
+        const at = canvasPoint(g.view, ...screen(move));
+        const next: Point = [
+          Math.round((at[0] - g.start[0]) * 100) / 100,
+          Math.round((at[1] - g.start[1]) * 100) / 100,
+        ];
+        const previous = g.points.at(-1) as Point;
+        if (Math.hypot(next[0] - previous[0], next[1] - previous[1]) * g.view.zoom < 1) continue;
+        if (g.points.length > 19000) break;
+        g.points.push(next);
+        g.pressures?.push(Math.round(move.pressure * 100) / 100);
+      }
+      if (g.points.length === before) return;
     }
     let e = g.element;
     if (type === "line" || type === "arrow") {
       if (event.shiftKey) p = straighten(g.start, p);
       e = { ...e, ...pathThrough([g.start, p]) };
     } else if (type === "freedraw") {
-      e = { ...e, ...pathThrough(g.points.map(([x, y]) => [g.start[0] + x, g.start[1] + y])) };
+      e = {
+        ...e,
+        ...pathThrough(g.points),
+        x: g.start[0],
+        y: g.start[1],
+        ...(g.pressures ? { pressures: [...g.pressures] } : {}),
+      };
     } else {
       const snapped = event.shiftKey
         ? { dx: 0, dy: 0 }
@@ -981,20 +1274,26 @@ export function BoardEditor({
     let next = addElement(g.scene, e, PREVIEW);
     if (type === "arrow" && !exact) {
       const reach = 10 / g.view.zoom;
+      const from = g.side ? g.ids[0] : attachTarget(g.scene, g.start, reach, p)?.id;
+      const to = attachTarget(g.scene, p, reach, g.side ? undefined : g.start)?.id;
       next = attach(next, e.id, {
-        startBinding: attachTarget(g.scene, g.start, reach, p)?.id ?? null,
-        endBinding: attachTarget(g.scene, p, reach, g.start)?.id ?? null,
+        startBinding: from ?? null,
+        endBinding: to === from ? null : (to ?? null),
       });
     } else if (type === "arrow") setTargets([]);
+    if ((type === "arrow" || type === "line") && style.path !== "straight")
+      next = shapeArrow(next, [e.id], style.path, PREVIEW);
     show(g, next);
   };
   const tap = (g: Gesture, s: Point) => {
     const p = canvasPoint(view, ...s);
+    if (g.side) return grow(g.side);
     if (g.kind === "place") return tool === "note" ? addNote(p) : textAt(p);
     if (g.kind === "draw" && g.element) {
       const { type } = g.element;
       if (type === "rectangle" || type === "ellipse" || type === "diamond")
         return addBox(type, p[0], p[1]);
+      if (type === "frame") return addSection(p[0], p[1]);
       if (type === "freedraw") {
         const dot = { ...g.element, ...pathThrough([p, [p[0] + 0.1, p[1] + 0.1]]) };
         edit(() => addElement(current.current.present, dot, PREVIEW));
@@ -1014,14 +1313,28 @@ export function BoardEditor({
     lastTap.current = null;
     // Pressed twice: write in the shape there, or on the board itself.
     const now = current.current.present;
+    // Pressed twice on a corner of a line: take the corner out.
+    const corner = g.kind === "point" && !g.next && g.index;
+    const bent = corner && now.elements.find((e) => e.id === g.ids[0]);
+    if (bent && corner < (bent.points?.length ?? 0) - 1) {
+      const points = absolutePoints(bent).filter((_, i) => i !== corner);
+      return edit(() =>
+        followArrows(
+          updateElements(now, [bent.id], pathThrough(points), PREVIEW),
+          [bent.id],
+          PREVIEW,
+        ),
+      );
+    }
     const found = hitElement(now, p, 6 / view.zoom);
-    const hit = found && now.elements.find((e) => e.id === withoutLabels(now, [found.id])[0]);
+    const hit = found && holderOf(now, found);
     const shape = hit && !canHoldLabel(hit) && hit.type !== "text" ? undefined : hit;
     const holder = shape ?? labelTarget(now, p);
     if (holder) writeIn(holder);
     else if (!hit) textAt(p);
   };
   const finish = (event: PointerEvent<HTMLDivElement>) => {
+    if (!pointers.current.has(event.pointerId) && gesture.current?.pen) return;
     pointers.current.delete(event.pointerId);
     if (pinch.current) {
       if (pointers.current.size < 2) pinch.current = null;
@@ -1053,6 +1366,25 @@ export function BoardEditor({
     };
   };
 
+  // On a phone the keyboard covers half the board: what is being typed moves up out of its way.
+  const typingId = textEntry?.id;
+  const typingRows = textEntry?.value.split("\n").length;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new row makes the box taller.
+  useEffect(() => {
+    const seen = globalThis.visualViewport;
+    if (!typingId || !seen) return;
+    const reveal = () => {
+      const box = root.current?.querySelector(".wb-text-box")?.getBoundingClientRect();
+      if (!box) return;
+      const low = box.bottom - (seen.offsetTop + seen.height - 24);
+      const high = seen.offsetTop + 64 - box.top;
+      const by = low > 0 ? -Math.min(low, Math.max(0, -high)) : 0;
+      if (by) setView((v) => ({ ...v, y: v.y + by }));
+    };
+    reveal();
+    seen.addEventListener("resize", reveal);
+    return () => seen.removeEventListener("resize", reveal);
+  }, [typingId, typingRows]);
   const zoom = (factor: number) =>
     setView((v) =>
       zoomAt(v, factor, [
@@ -1060,6 +1392,12 @@ export function BoardEditor({
         (root.current?.clientHeight ?? 500) / 2,
       ]),
     );
+  /** Colours and widths are then chosen for what will be drawn, not for what was selected. */
+  const chooseTool = (next: Tool) => {
+    setTool(next);
+    // Two shapes stay chosen for the arrow, which can join them.
+    if (isDrawing(next) && next !== "arrow") setSelection([]);
+  };
   const selectAll = () => {
     const now = current.current.present;
     setTool("select");
@@ -1087,7 +1425,13 @@ export function BoardEditor({
       if (mod) event.preventDefault();
       return;
     }
+    if (mod && key === "f" && !event.shiftKey) return does(() => setFinding(true));
+    if (readOnly && (mod || !VIEW_KEYS.has(key))) return;
     if (mod) {
+      if (event.altKey && event.code === "KeyC") return does(actions.copyStyle);
+      if (event.altKey && event.code === "KeyV") return does(() => actions.pasteStyle?.());
+      const side = SIDE_KEYS[key];
+      if (side && onCanvas) return does(() => grow(side));
       if (key === "z") return does(() => step(event.shiftKey ? redo : undo));
       if (key === "y") return does(() => step(redo));
       if (key === "a") return does(selectAll);
@@ -1103,7 +1447,7 @@ export function BoardEditor({
     if (key === "escape") {
       drop();
       setSelection([]);
-      setTool("select");
+      setTool(readOnly ? "hand" : "select");
       setKeep(false);
       return;
     }
@@ -1150,11 +1494,18 @@ export function BoardEditor({
         });
     }
     const chosen = event.shiftKey ? undefined : TOOLS.find((t) => t.key.toLowerCase() === key);
-    if (chosen && chosen.id !== "image") does(() => setTool(chosen.id));
+    if (chosen && chosen.id !== "image") does(() => chooseTool(chosen.id));
   };
   const actualSize = () => zoom(1 / view.zoom);
-  const exportFile = (format: ExportFormat) => {
+  /** The drawing to hand over: all of it, or the chosen shapes when that is asked for. */
+  const handed = () => {
     const now = latest.current;
+    if (!onlySelected || !selection.length) return now;
+    const { elements, files } = pickShapes(now, withMembers(now, selection));
+    return { ...now, elements, files };
+  };
+  const exportFile = (format: ExportFormat) => {
+    const now = handed();
     void (async () => {
       const blob =
         format === "png"
@@ -1166,8 +1517,14 @@ export function BoardEditor({
       await downloadBoard(blob, board.title, format);
     })().catch(() => toast.error("Couldn't export this board. Try another format."));
   };
+  const copyAsPicture = () =>
+    void copyPicture(scenePng(handed())).then(
+      () => toast("Picture copied. Paste it in a message or a document."),
+      () => toast.error("Couldn't copy the picture. Export it as a PNG instead."),
+    );
   const dropFiles = (event: DragEvent) => {
     event.preventDefault();
+    if (readOnly) return;
     const files = [...event.dataTransfer.files];
     const at = canvasPoint(view, ...screen(event));
     const images = files.filter((f) => f.type.startsWith("image/"));
@@ -1187,10 +1544,7 @@ export function BoardEditor({
   };
 
   const canConnect = selected.length === 2 && selected.every((e) => canAttach(e) && !e.locked);
-  const shownStyle = selected[0] ? styleOf(selected[0]) : style;
-  const label = only && labelOf(scene, only.id);
-  if (label?.fontSize) shownStyle.fontSize = label.fontSize;
-  if (label && only && kindOf(only) === "note") shownStyle.strokeColor = label.strokeColor;
+  const shownStyle = selected[0] ? styleWithLabel(scene, selected[0]) : styleFor(tool);
   const styleKeys = useMemo(() => {
     const kinds = selected.length ? selected.map(kindOf) : isDrawing(tool) ? [tool] : [];
     const all = new Set<StyleKey>(kinds.flatMap(stylesFor));
@@ -1204,7 +1558,10 @@ export function BoardEditor({
     return all;
   }, [selected, tool, scene]);
   const changeStyle = (patch: Partial<DrawStyle>) => {
-    setStyle((value) => ({ ...value, ...patch }));
+    const kind = only ? kindOf(only) : selected.length ? "" : tool;
+    // A pen's colour and width are its own, so writing in red doesn't turn the next shape red.
+    if (isPen(kind)) setPenStyles((value) => ({ ...value, [kind]: { ...value[kind], ...patch } }));
+    else setStyle((value) => ({ ...value, ...patch }));
     if (selection.length) change((next, ids) => restyle(next, ids, patch));
   };
 
@@ -1212,7 +1569,7 @@ export function BoardEditor({
   const live = useRef({} as Record<string, (...args: never[]) => void>);
   const handlers = {
     onTool: (next: Tool, byPointer: boolean) => {
-      setTool(next);
+      chooseTool(next);
       if (byPointer) root.current?.focus({ preventScroll: true });
     },
     onKeep: () => setKeep((value) => !value),
@@ -1231,6 +1588,12 @@ export function BoardEditor({
       else toast("Copy or cut some shapes first, then paste them here.");
     },
     onSelectAll: selectAll,
+    onFind: () => setFinding(true),
+    onShow: () => setShowing(true),
+    onPrint: () => setPrinting(true),
+    onCopyPicture: copyAsPicture,
+    onOnlySelected: setOnlySelected,
+    onShare: () => onShare?.(),
     onPreferences: (next: CanvasPreferences) => {
       setPreferences(next);
       writePreferences(next);
@@ -1241,6 +1604,8 @@ export function BoardEditor({
         return { ...now, appState: { ...now.appState, viewBackgroundColor } };
       }),
     onHelp: () => setHelp(true),
+    onShowEnd: () => setShowing(false),
+    onPrintEnd: () => setPrinting(false),
   };
   live.current = handlers as typeof live.current;
   const [stable] = useState(
@@ -1263,6 +1628,10 @@ export function BoardEditor({
       background={background}
       {...stable}
       onRename={onRename ? stable.onRename : undefined}
+      onShare={onShare ? stable.onShare : undefined}
+      readOnly={readOnly}
+      selected={selection.length > 0}
+      onlySelected={onlySelected}
     />
   );
   const hiddenText = textEntry?.id ?? null;
@@ -1325,7 +1694,9 @@ export function BoardEditor({
                 files={scene.files}
                 background={background}
                 hidden={hiddenText}
+                area={area}
               />
+              <BoardMarks elements={scene.elements} area={area} zoom={view.zoom} />
               <SelectionFrame
                 scene={scene}
                 selected={selected}
@@ -1337,7 +1708,7 @@ export function BoardEditor({
               />
             </g>
           </svg>
-          {!scene.elements.some(isRenderable) && !textEntry && (
+          {!readOnly && !scene.elements.some(isRenderable) && !textEntry && (
             <p className="wb-canvas-hint" aria-hidden="true">
               Choose a tool and drag to draw, or double-click to write.
             </p>
@@ -1383,16 +1754,32 @@ export function BoardEditor({
             Some shapes in this board can't be shown here. They stay in the file.
           </p>
         )}
-        <ToolBar
-          tool={tool}
-          keep={keep}
-          onTool={stable.onTool}
-          onKeep={stable.onKeep}
-          onImage={stable.onImage}
-        />
-        {(selected.length > 0 || isDrawing(tool)) && !busy && !textEntry && (
+        {!readOnly && (
+          <ToolBar
+            tool={tool}
+            keep={keep}
+            onTool={stable.onTool}
+            onKeep={stable.onKeep}
+            onImage={stable.onImage}
+          />
+        )}
+        {finding && (
+          <FindBar
+            scene={typed}
+            onShow={(id, box) => {
+              setSelection([id]);
+              setView((v) => centreOn(v, box, size));
+            }}
+            onClose={() => {
+              setFinding(false);
+              root.current?.focus({ preventScroll: true });
+            }}
+          />
+        )}
+        {!readOnly && (selected.length > 0 || isDrawing(tool)) && !busy && !textEntry && (
           <StylePanel
             style={shownStyle}
+            kind={only ? kindOf(only) : selected.length ? "" : tool}
             keys={styleKeys}
             selected={selected}
             canConnect={canConnect}
@@ -1401,23 +1788,27 @@ export function BoardEditor({
           />
         )}
         <fieldset className="wb-view" aria-label="Undo and zoom">
-          <IconButton
-            label="Undo"
-            variant="ghost"
-            disabled={!state.past.length}
-            onClick={() => step(undo)}
-          >
-            <Undo2 size={17} aria-hidden="true" />
-          </IconButton>
-          <IconButton
-            label="Redo"
-            variant="ghost"
-            disabled={!state.future.length}
-            onClick={() => step(redo)}
-          >
-            <Redo2 size={17} aria-hidden="true" />
-          </IconButton>
-          <span className="wb-divider" />
+          {!readOnly && (
+            <>
+              <IconButton
+                label="Undo"
+                variant="ghost"
+                disabled={!state.past.length}
+                onClick={() => step(undo)}
+              >
+                <Undo2 size={17} aria-hidden="true" />
+              </IconButton>
+              <IconButton
+                label="Redo"
+                variant="ghost"
+                disabled={!state.future.length}
+                onClick={() => step(redo)}
+              >
+                <Redo2 size={17} aria-hidden="true" />
+              </IconButton>
+              <span className="wb-divider" />
+            </>
+          )}
           <span className="wb-zoom-step">
             <IconButton label="Zoom out" variant="ghost" onClick={() => zoom(1 / 1.2)}>
               <Minus size={16} aria-hidden="true" />
@@ -1462,6 +1853,8 @@ export function BoardEditor({
         }}
       />
       <ShapeList elements={typed.elements} onSelect={stable.onSelect} />
+      {showing && <Presenter scene={lasting} title={board.title} onClose={stable.onShowEnd} />}
+      {printing && <PrintPages scene={lasting} title={board.title} onDone={stable.onPrintEnd} />}
       <ShortcutsDialog open={help} onClose={() => setHelp(false)} />
       <Dialog
         open={conflict !== null}
