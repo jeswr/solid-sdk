@@ -128,7 +128,7 @@ const messages: readonly Trap[] = [
   ["What did I write to Bram?", "answers", "please print them"],
   ["What did Bram write to me?", "answers", "invoice", "!please print them"],
   ["Did I reply to Dana?", "closest", "!Yes"],
-  ["Did Bob reply?", "closest", "!Yes"],
+  ["Did Bob reply?", "answers", "Bob", "!Yes."],
   ["Did I tell Bram about the hedge?", "closest", "!Yes"],
   ["What did April say?", "answers", "tent"],
   ["What did April say on Saturday?", "answers", "tent"],

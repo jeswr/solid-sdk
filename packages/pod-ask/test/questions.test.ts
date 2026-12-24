@@ -147,7 +147,7 @@ const cases: readonly (readonly [question: string, kind: string, text: string])[
   [
     "What should I buy Maya for her birthday?",
     "not-found",
-    "I couldn't find an answer to that in your pod.",
+    "Your pod has no present ideas for Maya Quill.",
   ],
   [
     "What is my booking reference for Lisbon?",
@@ -440,7 +440,11 @@ const cases: readonly (readonly [question: string, kind: string, text: string])[
   ["What did Zed say?", "not-found", "Nothing in your pod mentions “Zed”."],
   ["What is Zed's email address?", "not-found", "Nothing in your pod mentions “Zed”."],
   ["When do I fly to Paris?", "not-found", "Nothing in your pod mentions “Paris”."],
-  ["What is the capital of France?", "not-found", "Nothing in your pod mentions “capital”."],
+  [
+    "What is the capital of France?",
+    "not-found",
+    "I can't tell: I only answer from what is in your pod, and I don't look things up online.",
+  ],
   ["What day is Christmas?", "fact", "That is Friday 25 December."],
   ["What's the date today?", "fact", "Today is Wednesday 23 December."],
   ["wen is the dentst", "not-found", "Nothing in your pod mentions “dentst”."],

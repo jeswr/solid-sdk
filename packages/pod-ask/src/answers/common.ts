@@ -18,6 +18,21 @@ export interface Context extends Question {
 }
 export type Answerer = (context: Context) => PodAnswer | undefined;
 
+/**
+ * Whether the whole question, without its time words, says this. Every word of it then counts as
+ * read, so the caller has to use whatever the pattern captures and the period, if there is one.
+ */
+export function asks({ reading, claims }: Context, pattern: RegExp): RegExpExecArray | undefined {
+  const text = reading.text
+    .replace(/\s+/gu, " ")
+    .replace(/[\s?.!,]+$/u, "")
+    .trim();
+  const match = text.length <= 200 ? pattern.exec(text) : null;
+  if (!match || match[0].length !== text.length) return undefined;
+  claims.all();
+  return match;
+}
+
 /** The words of the question behind these terms, as they were typed. */
 export const typed = ({ said }: Reading, terms: readonly string[]): string =>
   clean(

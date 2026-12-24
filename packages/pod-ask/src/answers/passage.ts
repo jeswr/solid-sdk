@@ -96,7 +96,7 @@ export function bestPassage(entry: Entry, terms: readonly string[], corpus: Corp
 }
 
 /** A sentence that ends in a quotation has a full stop, inside the quotation or after it. */
-const ended = (text: string) => (/[^.!?…]”$/u.test(text) ? `${text}.` : text);
+export const ended = (text: string) => (/[^.!?…]”$/u.test(text) ? `${text}.` : text);
 
 export function excerptOf(entry: Entry, terms: readonly string[], corpus: Corpus): string {
   const { item } = entry;

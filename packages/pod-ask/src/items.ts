@@ -80,7 +80,10 @@ export interface PodCheck {
  * Labels that `answerQuestion` knows more about than their name: "email", "phone", "address",
  * "birthday", "organisation", "expires", "number", "issued by", "booking reference",
  * "flight number", "type" ("flight", "train", "stay" and so on for a booking), "from", "to",
- * "assigned to", "status" ("unread") and "part of" (a parent category). Any other label can be
+ * "assigned to", "status" ("unread"), "category" (of a place: "food", "home", "work") and "part of"
+ * (a parent category, for a payment or a budget). A type can also be "profile" (the owner's own
+ * details, with "role", "website" and "webid"), "account" and "budget", "planned meal" (`date` is its
+ * day) and "food diary" (`group` is the meal). Any other label can be
  * asked for by its own words, for example "balance" or "servings".
  *
  * An item of the kind "health" has the type "medication", "condition", "immunisation", "reading"
@@ -198,6 +201,8 @@ export interface PodAnswer {
   unchecked?: readonly string[];
   /** The whole question that was answered, when the one asked leaned on the one before it. */
   asked?: string;
+  /** The app in which something can be done that was asked of Ask, which only reads. */
+  open?: string;
   /** Questions that would follow naturally and that this pod can answer. */
   followUps?: readonly string[];
 }

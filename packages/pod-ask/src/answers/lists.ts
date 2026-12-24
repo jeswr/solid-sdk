@@ -136,6 +136,31 @@ export const tasks: Answerer = ({ corpus, reading, claims }) => {
   const understood = `${capital(state)} ${kind}tasks${whose}${topic}${overdue ? ", due before now" : ""}${notLate ? ", not overdue" : ""}${undated ? ", with no date" : ""}${!overdue && period ? `, ${done ? "" : "due "}${period.label}` : ""}`;
   if (!found.length) {
     if (!related.length && subject.length) return undefined;
+    // "What have I finished this week?", when only somebody else has.
+    const others =
+      done && personal && !forThem && !/\bhow many\b/u.test(full)
+        ? (filed.length ? filed : related)
+            .filter(
+              (entry) =>
+                entry.item.done &&
+                !!assignee(entry.item, corpus) &&
+                (!period || inPeriod(entry.date, period)),
+            )
+            .sort((a, b) => (b.date?.at ?? 0) - (a.date?.at ?? 0))
+        : [];
+    if (others.length)
+      return result(
+        "list",
+        `No finished tasks of your own${topic}${period ? ` ${period.label}` : ""}. Others finished ${listed(
+          others.map(
+            (entry) =>
+              `${quote(titleOf(entry.item), 100)} (${assignee(entry.item, corpus)}${entry.date ? `, ${longDay(entry.date.day, today)}` : ""})`,
+          ),
+          5,
+        )}.`,
+        others,
+        understood,
+      );
     return result(
       "not-found",
       overdue

@@ -143,7 +143,11 @@ const conversations: [items: readonly PodItem[], turns: Turn[]][] = [
         undefined,
         "You spent £190.00 on groceries in November, in two payments.",
       ],
-      ["What is the weather on the moon?", undefined, "Nothing in your pod mentions “weather”."],
+      [
+        "What is the weather on the moon?",
+        undefined,
+        "I can't tell: I only read your pod, and it doesn't have the weather.",
+      ],
       [
         "And the month before?",
         "How much did I spend on groceries in October?",

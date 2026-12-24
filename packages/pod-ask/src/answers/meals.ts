@@ -1,0 +1,239 @@
+// AUTHORED-BY Claude Opus 5.6
+/** What there is to eat: the plan for the week, the recipes, the food diary and where it was. */
+import { onDay } from "../calendar.js";
+import { type Entry, fact } from "../corpus.js";
+import { amountOf, capital, clean, happening, listed, quote, result, titleOf } from "../phrases.js";
+import { type Answerer, asks, during, having, inPeriod, overlaps } from "./common.js";
+import { totals, value, written } from "./money.js";
+
+const isPlanned = ({ item }: Entry) => fact(item, "type")?.value === "planned meal";
+const isEaten = ({ item }: Entry) => fact(item, "type")?.value === "food diary";
+const MEAL = "breakfast|lunch|dinner|supper|tea|brunch|a snack|snacks";
+
+/** "What's for dinner tonight?" */
+export const planned: Answerer = (context) => {
+  const { corpus, reading } = context;
+  const match = asks(
+    context,
+    new RegExp(
+      `^(?:what (?:is|are) (?:we having |i having |there )?for|what (?:am|are) (?:i|we) (?:having|eating|cooking|making)(?: for)?|what is (?:planned )?for) (${MEAL}|to eat)$|^what is (?:on )?(?:my|the|our) (?:meal|dinner|menu) ?(?:plan|planned)?$|^(?:what is on )?(?:my |the )?(?:meal plan|menu)$|^what (?:am|are) (?:i|we) (?:cooking|eating|having to eat)$`,
+      "u",
+    ),
+  );
+  if (!match || reading.past) return undefined;
+  const { today } = corpus.calendar;
+  const meal = match[1] === "to eat" ? undefined : match[1];
+  const isPlan = /\b(?:plan|menu)\b/u.test(reading.full);
+  const period = reading.period ?? {
+    from: today,
+    ...(isPlan ? {} : { to: today }),
+    label: isPlan ? "from today" : onDay(today, today),
+  };
+  // The plan has one list of recipes for each day, not a time.
+  const days = {
+    ...(period.from ? { from: period.from } : {}),
+    ...(period.to ? { to: period.to } : {}),
+    label: period.label,
+  };
+  const plan = corpus.entries
+    .filter((entry) => isPlanned(entry) && inPeriod(entry.date, days))
+    .sort((a, b) => (a.date?.at ?? 0) - (b.date?.at ?? 0));
+  const events = meal
+    ? having(corpus, corpus.stemsOf(meal), ["event"]).flatMap(({ entry }) =>
+        entry.spans.filter((span) => overlaps(span, period)).map((span) => ({ entry, span })),
+      )
+    : [];
+  const understood = `The meal plan${during(period)}`;
+  if (!plan.length && !events.length) {
+    const any = corpus.entries.some(isPlanned);
+    return result(
+      "not-found",
+      `${any ? "Your meal plan has nothing" : "Your pod has no meal plan"} ${any ? period.label : ""}`.trim() +
+        (corpus.entries.some(({ item }) => item.kind === "recipe")
+          ? `. You have ${amountOf(corpus.entries.filter(({ item }) => item.kind === "recipe").length, "recipe")} to choose from.`
+          : "."),
+      [],
+      understood,
+    );
+  }
+  const single = days.from === days.to;
+  return result(
+    plan.length > 1 ? "list" : "fact",
+    [
+      ...events.map(({ entry, span }) => happening(entry, span, corpus)),
+      plan.length
+        ? `Your meal plan ${single ? `${period.label} has` : "has"} ${listed(
+            plan.map(
+              (entry) =>
+                `${quote(titleOf(entry.item), 80)}${single ? "" : ` ${onDay(entry.date?.day ?? "", today)}`}`,
+            ),
+            7,
+          )}.`
+        : "",
+    ]
+      .filter(Boolean)
+      .join(" "),
+    [...events.map(({ entry }) => entry), ...plan],
+    understood,
+    events,
+  );
+};
+
+/** "What can I cook tonight?" */
+export const cookable: Answerer = (context) => {
+  const { corpus, reading } = context;
+  const match = asks(
+    context,
+    new RegExp(
+      `^what (?:can|could|should|shall) (?:i|we) (?:cook|make|eat|have)(?: for (${MEAL}))?$|^(?:any )?ideas for (${MEAL})$`,
+      "u",
+    ),
+  );
+  if (!match || reading.past) return undefined;
+  // "What can I make?" could be about anything.
+  const meal = match[1] ?? match[2];
+  if (!meal && !/\b(?:cook|eat)\b/u.test(reading.full)) return undefined;
+  const recipes = corpus.entries.filter(({ item }) => item.kind === "recipe");
+  if (!recipes.length) return result("not-found", "Your pod has no recipes.", [], "Recipes");
+  const wanted = meal === "supper" || meal === "tea" ? "dinner" : meal;
+  const suits = wanted
+    ? recipes.filter(({ item }) => (item.group ?? "").toLowerCase() === wanted)
+    : recipes;
+  const shown = (suits.length ? suits : recipes).sort((a, b) =>
+    a.item.title.localeCompare(b.item.title),
+  );
+  return result(
+    "list",
+    `${wanted && !suits.length ? `None of your recipes is filed under ${wanted}. You have` : wanted ? `Your recipes for ${wanted}:` : "You have recipes for"} ${listed(
+      shown.map(({ item }) => {
+        const time = fact(item, "total time")?.value;
+        return `${quote(titleOf(item), 80)}${time ? ` (${clean(time, 40)})` : ""}`;
+      }),
+      8,
+    )}. I can't tell what you have in the kitchen.`,
+    shown,
+    `Recipes${wanted ? ` for ${wanted}` : ""}`,
+  );
+};
+
+/** "What did I have for lunch yesterday?" */
+export const eaten: Answerer = (context) => {
+  const { corpus, reading } = context;
+  const match = asks(
+    context,
+    new RegExp(
+      `^what (?:did|have) (?:i|we) (?:have|had|eat|eaten|ate)(?: (?:for|at) (${MEAL}))?$`,
+      "u",
+    ),
+  );
+  if (!match) return undefined;
+  const meal =
+    match[1] === "supper" || match[1] === "tea" ? "dinner" : match[1]?.replace(/^a /u, "");
+  if (!meal && !/\b(?:eat|eaten|ate)\b/u.test(reading.full)) return undefined;
+  const diary = corpus.entries.filter(isEaten);
+  if (!diary.length) return undefined;
+  const { today } = corpus.calendar;
+  const period = reading.period ?? { from: today, to: today, label: onDay(today, today) };
+  const { fromTime: _from, toTime: _to, ...days } = period;
+  const found = diary.filter(
+    (entry) =>
+      inPeriod(entry.date, days) &&
+      (!meal || (entry.item.group ?? "").toLowerCase().startsWith(meal.replace(/s$/u, ""))),
+  );
+  const what = meal ? ` for ${meal}` : "";
+  const understood = `Your food diary${what}${during(period)}`;
+  if (!found.length)
+    return result(
+      "not-found",
+      `Your food diary has nothing${what} ${period.label}.`,
+      [],
+      understood,
+    );
+  const meals = new Map<string, Entry[]>();
+  const single = period.from === period.to;
+  for (const entry of [...found].sort((a, b) => (a.date?.at ?? 0) - (b.date?.at ?? 0))) {
+    const key = `${single ? "" : `${onDay(entry.date?.day ?? "", today)}, `}${meal ? "" : (entry.item.group ?? "other").toLowerCase()}`;
+    meals.set(key, [...(meals.get(key) ?? []), entry]);
+  }
+  const parts = [...meals].map(([key, entries]) => {
+    const food = listed(
+      entries.map(({ item }) => clean(item.title, 60).toLowerCase()),
+      8,
+    );
+    return key.replace(/, $/u, "") ? `${key.replace(/, $/u, "")}: ${food}` : food;
+  });
+  return result(
+    "list",
+    `Your food diary${what} ${period.label} has ${parts.length > 1 ? `${parts.slice(0, 9).join("; ")}` : (parts[0] ?? "")}.`,
+    found,
+    understood,
+  );
+};
+
+/** "Where did we eat in Ghent?" */
+export const eatenAt: Answerer = (context) => {
+  const { corpus, reading } = context;
+  const match = asks(
+    context,
+    new RegExp(
+      `^where (?:did|have) (?:i|we) (?:eat|eaten|ate|(?:have|had|go for|gone for|get|got) (?:${MEAL}|coffee|food))(?: (?:in|at|near|with) .+)?$`,
+      "u",
+    ),
+  );
+  if (!match) return undefined;
+  const drop = new Set(
+    corpus.stemsOf(
+      "eat eaten ate have lunch dinner breakfast supper tea brunch coffee food get got",
+    ),
+  );
+  const terms = reading.subject.filter((term) => !drop.has(term));
+  const { period } = reading;
+  const places = having(corpus, terms, ["place"])
+    .map(({ entry }) => entry)
+    .filter(
+      ({ item, spans }) =>
+        /food|restaurant|caf[eé]|bar/iu.test(fact(item, "category")?.value ?? "") &&
+        (!period || spans.some((span) => overlaps(span, period))),
+    );
+  // During a trip there, or paid with its name.
+  const trips = terms.length
+    ? having(corpus, terms, ["trip"]).flatMap(({ entry }) => entry.spans)
+    : [];
+  const paid = corpus.entries.filter(
+    (entry) =>
+      entry.item.kind === "transaction" &&
+      value(entry) < 0 &&
+      /^(?:eating out|restaurants?|dining|coffee|cafes?)$/iu.test(entry.item.group ?? "") &&
+      (!period || inPeriod(entry.date, period)) &&
+      (!terms.length ||
+        corpus.relevance(entry, terms).all ||
+        trips.some(
+          (span) =>
+            (entry.date?.day ?? "") >= span.start.day && (entry.date?.day ?? "") <= span.lastDay,
+        )),
+  );
+  if (!terms.length && !period) return undefined;
+  if (!places.length && !paid.length) return undefined;
+  const { today } = corpus.calendar;
+  return result(
+    "list",
+    [
+      places.length
+        ? `Places you went to eat: ${listed(places.map(({ item, spans }) => `${quote(titleOf(item), 80)} ${onDay(spans[0]?.start.day ?? today, today)}`))}.`
+        : "",
+      paid.length
+        ? `${places.length ? "You also paid" : "You paid"} for eating out at ${listed(
+            paid.map(
+              (entry) =>
+                `${quote(titleOf(entry.item), 80)} (${written(totals([entry]))}, ${onDay(entry.date?.day ?? "", today).replace(/^on /u, "")})`,
+            ),
+            6,
+          )}.`
+        : "",
+    ]
+      .filter(Boolean)
+      .join(" "),
+    [...places, ...paid],
+    `${capital("where you ate")}${during(period)}`,
+  );
+};

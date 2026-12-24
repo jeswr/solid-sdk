@@ -4,16 +4,31 @@
  * network, no clock but the one it is given. Whatever a sentence states comes from its sources.
  */
 
+import {
+  affording,
+  cardOwed,
+  groupBudget,
+  outAndIn,
+  paidTo,
+  refund,
+  upcomingBills,
+} from "./answers/bills.js";
 import { type Answerer, about, having, occurrence, type Question } from "./answers/common.js";
 import { compared, comparison, difference, versus, without } from "./answers/compare.js";
+import { awaited, lastContact, replied } from "./answers/contact.js";
 import { busiest, lastTime } from "./answers/days.js";
-import { mood } from "./answers/diary.js";
+import { bestDay, mood } from "./answers/diary.js";
 import { attribute, covered, missingAttribute, owned, reachable, who } from "./answers/facts.js";
+import { clashes, companions, gaps, leaving, whereabouts } from "./answers/gaps.js";
 import { conditions, jabs, medicines, overview, readings, workouts } from "./answers/health.js";
 import { done, list, tasks, topic } from "./answers/lists.js";
+import { cookable, eaten, eatenAt, planned } from "./answers/meals.js";
 import { messages, unanswered } from "./answers/messages.js";
 import { balances, MONEY_WORDS, payer, spending } from "./answers/money.js";
+import { bringing, gifts, news, priorities, shopping, whatIs, wishes } from "./answers/plan.js";
 import { averages, billDay, moved, owing, regulars, topDay, topPayees } from "./answers/rates.js";
+import { newestOne, whereIs, worked } from "./answers/recent.js";
+import { aboutAsk, command, myself, shared } from "./answers/self.js";
 import { cells, namedSheet } from "./answers/sheets.js";
 import { contents, excerpt, guide } from "./answers/text.js";
 import { ticks } from "./answers/ticks.js";
@@ -33,6 +48,7 @@ import {
   whole,
 } from "./answers/times.js";
 import { trends } from "./answers/trends.js";
+import { expiring, inWallet } from "./answers/wallet.js";
 import { Calendar, daysBetween, writingIn } from "./calendar.js";
 import { Claims } from "./claims.js";
 import { Corpus, type Entry, fact } from "./corpus.js";
@@ -41,12 +57,49 @@ import type { AnswerOptions, PodAnswer, PodItem } from "./items.js";
 import { measured, measureOf } from "./measures.js";
 import { capital, clean, isOver, join, quote } from "./phrases.js";
 import { type Reading, read } from "./reading.js";
+import { inTrip, rephrased } from "./rephrase.js";
 import { fold, introduces, isStop, stem, stems, words } from "./words.js";
 
 const MAX_QUESTION = 2000;
 
 /** Most specific first. Each one leaves a question that it does not understand to the next. */
 const ANSWERERS: readonly Answerer[] = [
+  // These match a whole question, so nothing that another one answers gets to them.
+  aboutAsk,
+  myself,
+  command,
+  shared,
+  gaps,
+  clashes,
+  whereabouts,
+  leaving,
+  companions,
+  priorities,
+  news,
+  bringing,
+  shopping,
+  gifts,
+  wishes,
+  replied,
+  awaited,
+  lastContact,
+  upcomingBills,
+  affording,
+  cardOwed,
+  groupBudget,
+  outAndIn,
+  refund,
+  paidTo,
+  expiring,
+  inWallet,
+  newestOne,
+  worked,
+  whereIs,
+  bestDay,
+  planned,
+  cookable,
+  eaten,
+  eatenAt,
   medicines,
   conditions,
   jabs,
@@ -54,6 +107,7 @@ const ANSWERERS: readonly Answerer[] = [
   workouts,
   overview,
   trends,
+  whatIs,
   ticks,
   namedSheet,
   arrival,
@@ -224,7 +278,16 @@ function unnamed(question: string, corpus: Corpus): PodAnswer | undefined {
 }
 
 function solve(question: string, corpus: Corpus): PodAnswer {
-  const asked = tidied(question);
+  const asked = inTrip(tidied(question), corpus);
+  const answer = settle(asked, corpus);
+  // Only a question that got no real answer is asked again in other words.
+  const again = isFound(answer) ? undefined : rephrased(asked);
+  if (!again) return answer;
+  const other = settle(again.question, corpus);
+  if (!isClear(other) || (other.kind === "not-found" && UNKNOWN.test(other.text))) return answer;
+  return again.preface ? { ...other, text: `${again.preface} ${other.text}` } : other;
+}
+function settle(asked: string, corpus: Corpus): PodAnswer {
   const limit = comparison(asked);
   const against = limit && compared(limit, solveOne(limit.question, corpus));
   if (against) return against;
@@ -290,6 +353,7 @@ const HALVES = [
 
 const isClear = ({ kind, unchecked, understood }: PodAnswer) =>
   kind !== "excerpt" && !unchecked && !!understood;
+const isFound = (answer: PodAnswer) => isClear(answer) && answer.kind !== "not-found";
 /** "When do I fly to Lisbon and where am I staying?" is two questions, when each has an answer. */
 function both(asked: string, corpus: Corpus): PodAnswer | undefined {
   const shared = sharing(asked);
@@ -347,7 +411,7 @@ function both(asked: string, corpus: Corpus): PodAnswer | undefined {
 }
 /** Nothing has that name. "No open tasks" was looked up, and stands. */
 const UNKNOWN =
-  /^(?:I found no payment that mentions|I didn't understand|Nothing in your pod mentions|Your pod shows no money)/u;
+  /^(?:I found no payment that mentions|Your pod has no (?:meal plan|list of|shopping list)|Your meal plan has nothing|I didn't understand|Nothing in your pod mentions|Your pod shows no money)/u;
 /** What is said of a question that was not understood, and not of one that has no results. */
 const LOST = /^(?:I didn't understand|I couldn't find an answer|Nothing in your pod mentions)/u;
 /** Whether the next question can lean on this one: something was understood and looked up. */
@@ -483,7 +547,7 @@ function secondHalf(
 function solveOne(asked: string, corpus: Corpus): PodAnswer {
   if (
     !/[\p{L}\p{N}]/u.test(asked) ||
-    /^(?:ok|okay|and|great|thanks?|thank you|cheers|hi|hello|hey)\W*$/iu.test(asked)
+    /^(?:ok|okay|and|great|thanks?|thank you|cheers)\W*$/iu.test(asked)
   )
     return { kind: "not-found", text: "Ask a question about something in your pod.", sources: [] };
   if (!corpus.entries.length)

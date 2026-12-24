@@ -1,0 +1,206 @@
+// AUTHORED-BY Claude Opus 5.6
+/**
+ * Other ways to ask what an answerer already understands. Each pattern is the whole question, so
+ * nothing of it is lost, and names keep the capitals that they were typed with.
+ */
+import { addDays, daysBetween, MONTHS, WEEKDAYS, weekday } from "./calendar.js";
+import { type Corpus, fact } from "./corpus.js";
+import { stems } from "./words.js";
+
+export interface Rephrased {
+  readonly question: string;
+  /** Said before the answer, when it is only a part of what was asked. */
+  readonly preface?: string;
+}
+const DAY =
+  "(today|tomorrow|tonight|this week|next week|this weekend|this morning|this afternoon|this evening|yesterday)";
+const BILL =
+  "(rent|mortgage|council tax|electricity|electric|gas|water|energy|broadband|internet|wifi|phone|mobile|insurance|gym|membership|netflix|spotify|subscriptions?)";
+const WHO =
+  "(?!(?:i|we|you|it|my|our|the|this|that|there|he|she|they|a|an|any|all|everyone|anyone)\\b)(\\p{L}[\\p{L}'’-]*(?: \\p{Lu}[\\p{L}'’-]*)?)";
+
+/** The question with its dollar signs filled in, and a preface for some. */
+const RULES: readonly (readonly [RegExp, string, string?])[] = (
+  [
+    // The day
+    [
+      `(?:summari[sz]e|sum up|give me (?:an? |the )?(?:summary|overview|rundown|run-down) of|run me through|walk me through|talk me through|brief me on|show me) (?:my )?(?:plans for |day |schedule )?(?:for )?${DAY}`,
+      "What is on $1?",
+    ],
+    [
+      "(?:summari[sz]e|sum up|give me (?:an? |the )?(?:summary|overview|rundown|run-down) of|run me through|walk me through|talk me through|brief me on|show me) my (?:day|agenda|schedule|calendar)",
+      "What is on today?",
+    ],
+    [
+      "(?:brief me|what(?:'s| is) (?:my day|the day) (?:like|looking like)|how(?:'s| is) my day(?: looking)?|what(?:'s| is) today(?: like| looking like)?)",
+      "What is on today?",
+    ],
+    [
+      "(?:summari[sz]e|sum up|give me (?:an? |the )?(?:summary|overview) of|how(?:'s| is)|what(?:'s| is)) my (week|weekend|evening|morning|afternoon)(?: (?:like|looking|looking like))?",
+      "What is on this $1?",
+    ],
+    // Tasks
+    [
+      "how many (?:things|items|jobs) (?:are |do i have |have i got )?(?:left )?(?:on|in) my (?:to-?do|task|to do)s?(?: list)?",
+      "How many tasks do I have?",
+    ],
+    [
+      "(?:show me |read me |what(?:'s| is) on )?my (?:to-?do|to do|task) ?(?:list)?",
+      "What are my tasks?",
+    ],
+    [
+      `what(?:'s| is| does| has) ${WHO} (?:(?:supposed|meant|going|got|have|need|needs|has) to (?:be )?(?:do|doing|finish)|working on)`,
+      "Which tasks are assigned to $1?",
+    ],
+    [
+      `(?:what(?:'s| is) on|show me) ${WHO}['’]s (?:to-?do list|task list|list|plate|tasks)`,
+      "Which tasks are assigned to $1?",
+    ],
+    [
+      "(?:is|are) (?:the |my |our )?(.{2,50}?) (?:on track|going to be ready|ready to go|going well|on schedule)",
+      "What is left to do for $1?",
+      "I can't say whether it is on track.",
+    ],
+    [
+      "how(?:'s| is| are) (?:the |my |our )?(?!my\\b|i\\b)(.{2,50}?) (?:going|coming along|coming on|progressing|shaping up)",
+      "What is left to do for $1?",
+      "I can't say how it is going.",
+    ],
+    // People
+    [
+      "(?:who do i know|do i know (?:anyone|anybody|someone|somebody)) (?:called|named) (.{2,60})",
+      "Who is $1?",
+    ],
+    ["who (?:is|was) (?:that |the )?(?:person|contact|friend) called (.{2,60})", "Who is $1?"],
+    // Journeys
+    [
+      "(?:which|what) airport (?:do|am|are) (?:i|we) (?:fly|flying|leave|leaving|go|going|depart|departing)(?: (?:from|to))?",
+      "When is my flight?",
+    ],
+    [
+      "what terminal .*",
+      "When is my flight?",
+      "I can't see a terminal unless the booking says it.",
+    ],
+    // Money
+    [
+      "how much (?:has|did|will|does) (?:the|my|our) (.{2,40}?) (?:trip|holiday|weekend|visit) cost(?: me| us)?(?: (?:so far|in total|altogether|all together|overall))?",
+      "How much did I spend on $1?",
+    ],
+    [
+      "what (?:has|did) (?:the|my|our) (.{2,40}?) (?:trip|holiday|weekend|visit) cost(?: me| us)?(?: (?:so far|in total|altogether|all together|overall))?",
+      "How much did I spend on $1?",
+    ],
+    [
+      "where (?:is|does|did|has) (?:all )?(?:of )?my money (?:going|go|gone)(?: (?:each|every|this) month)?",
+      "What did I spend the most on this month?",
+    ],
+    [
+      "what (?:am i|do i) (?:spending|spend) (?:my|all my|the most) money on(?: this month)?",
+      "What did I spend the most on this month?",
+    ],
+    [
+      "how much (?:is|are) (?:all )?(?:of )?my (.{2,40}?) (?:(?:each|per|a|every) month|monthly)(?: in total)?",
+      "How much do I spend on $1 a month?",
+    ],
+    [
+      `(?:what(?:'s| is)|how much(?:'s| is)) (?:my |the |our )?(?:monthly )?${BILL}(?: bill| payment)?`,
+      "How much did I last pay for $1?",
+    ],
+    [
+      `when (?:does|is|do|are) (?:my |the |our )?${BILL}(?: bill| payment)? (?:go out|come out|get taken|leave my account|due|next due|taken)`,
+      "When is my $1 due?",
+    ],
+    [
+      "(?:how much )?(?:did|have|am|do) i (?:spend|spent|spending) (?:more )?on (.{2,40}?) (?:this month )?(?:compared (?:to|with)|versus|vs\\.?|than) last month",
+      "Did I spend more on $1 this month than last month?",
+    ],
+    // Papers
+    ["what(?:'s| is) my (?:insurance )?policy number", "What is my insurance number?"],
+    ["what(?:'s| is) my (.{2,30}?) policy number", "What is my $1 insurance number?"],
+    // Things kept
+    [
+      "what (?:have i|did i) (?:saved?|bookmark(?:ed)?) about (.{2,60})",
+      "Which bookmarks mention $1?",
+    ],
+    [
+      "(?:what|which) (?:links?|pages?|websites?|articles?) (?:have i|did i) (?:saved?|bookmark(?:ed)?)(?: (?:recently|lately))?",
+      "Which bookmarks do I have?",
+    ],
+    ["(?:show me |what are )?my (?:saved )?(?:links|bookmarks)", "Which bookmarks do I have?"],
+    // Health
+    [
+      "(?:am i|do i) (?:getting|get|having|have|sleeping|sleep) enough(?: sleep)?",
+      "How much do I sleep on average?",
+      "I can't say what is enough for you.",
+    ],
+    [
+      "(?:am i|do i) (?:walking|walk|moving|move|doing|do|getting|get) enough(?: steps| exercise)?",
+      "How many steps do I take on average?",
+      "I can't say what is enough for you.",
+    ],
+  ] as [string, string, string?][]
+).map(([pattern, ...rest]) => [new RegExp(`^${pattern}$`, "iu"), ...rest] as const);
+
+/** The same question in words that an answerer knows, if this is one of the other ways to ask it. */
+export function rephrased(asked: string): Rephrased | undefined {
+  const bare = asked
+    .replace(/^(?:(?:please|hi|hello|hey|ok|okay|so|and|also)\b[\s,]*)+/iu, "")
+    .replace(
+      /^(?:can|could|would) you (?:please )?(?:tell me )?(?=summari|sum up|give|run|walk|talk|show|brief|what|how|when|who|where|which)/iu,
+      "",
+    )
+    .replace(/[\s?.!]+$/u, "")
+    .replace(/,? (?:please|thanks|thank you)$/iu, "");
+  if (bare.length > 160) return undefined;
+  for (const [pattern, question, preface] of RULES) {
+    const match = pattern.exec(bare);
+    if (match)
+      return {
+        question: question.replace(/\$(\d)/gu, (_all, at: string) => match[Number(at)] ?? ""),
+        ...(preface ? { preface } : {}),
+      };
+  }
+  return undefined;
+}
+
+const IN_TRIP = new RegExp(
+  `\\b(on )?(?:the )?(${WEEKDAYS.join("|")})( (?:morning|afternoon|evening|night))? (in|at|of|during) (?:the |our |my )?(\\p{L}[\\p{L}'’-]*)|\\b(in|at|during) (?:the |our |my )?(\\p{L}[\\p{L}'’-]*)(?: trip)? on (?:the )?(${WEEKDAYS.join("|")})\\b`,
+  "iu",
+);
+/** "Saturday in Lisbon" is the one of that trip, and not the coming one. */
+export function inTrip(asked: string, corpus: Corpus): string {
+  const match = IN_TRIP.exec(asked);
+  if (!match) return asked;
+  const name = (match[2] ?? match[8] ?? "").toLowerCase();
+  const place = stems(match[5] ?? match[7] ?? "");
+  const wanted = WEEKDAYS.indexOf(name as (typeof WEEKDAYS)[number]);
+  const { today } = corpus.calendar;
+  const past = /\b(?:did|was|were|had|went)\b/iu.test(asked);
+  const spans = corpus.entries
+    .filter(({ item, title, side }) => {
+      const to = stems(`${item.location ?? ""} ${fact(item, "to")?.value ?? ""}`);
+      return (
+        item.kind === "trip" &&
+        place.length > 0 &&
+        place.every((term) => title.has(term) || side.has(term) || to.includes(term))
+      );
+    })
+    .flatMap((entry) => entry.spans)
+    .filter(({ start, lastDay }) => (past ? start.day <= today : lastDay >= today))
+    .sort((a, b) => (a.start.at - b.start.at) * (past ? -1 : 1));
+  const [span] = spans;
+  if (!span) return asked;
+  for (let day = span.start.day; day <= span.lastDay; day = addDays(day, 1)) {
+    if (weekday(day) !== wanted) continue;
+    if (Math.abs(daysBetween(today, day)) < 1) return asked;
+    const [year, month, date] = day.split("-");
+    const words = `on ${Number(date)} ${MONTHS[Number(month) - 1]} ${year}`;
+    const before = match[5] !== undefined;
+    return asked.replace(
+      match[0],
+      before ? `${words}${match[3] ? ` in the${match[3]}` : ""}` : words,
+    );
+  }
+  return asked;
+}
