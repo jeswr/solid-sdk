@@ -238,3 +238,35 @@ it("reports a storage that cannot be read as partial, once, and tries again next
   request.mockImplementation((input, init) => pod.fetch(input, init));
   expect(await search("tulips")).toMatchObject({ titles: ["Tulips"] });
 }, 20_000);
+
+/** A spreadsheet as Sheets keeps it: its name in one document and its cells in another. */
+async function putWorkbook(folder: string, title: string, body: string) {
+  await put(`${folder}/index.ttl`, title);
+  await pod.fetch(`${root}${folder}/workbook.json`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body,
+  });
+}
+const cells = (...values: unknown[]) =>
+  JSON.stringify({ sheets: { a: { name: "Costs", cellData: { 0: values.map((v) => ({ v })) } } } });
+
+// Search knew only the names of spreadsheets, so nothing written in one could be found.
+it("finds a spreadsheet by the words in its cells, and again after they change", async () => {
+  await putWorkbook("sheets/lisbon", "Lisbon costs", cells("Flights", 408));
+  const [found] = (await search("flights")).results;
+  expect(found).toMatchObject({ title: "Lisbon costs", app: "sheets" });
+  expect(found?.detail).toBe("Costs · Flights");
+  await putWorkbook("sheets/lisbon", "Lisbon costs", cells("Airport train"));
+  source.changed(`${root}sheets/lisbon/workbook.json`);
+  expect((await search("train")).titles).toEqual(["Lisbon costs"]);
+  expect((await search("flights")).titles).toEqual([]);
+});
+
+it("still finds a spreadsheet by name when its cells can't be read, and says so", async () => {
+  await putWorkbook("sheets/lisbon", "Lisbon costs", "not json");
+  expect(await search("lisbon")).toMatchObject({ titles: ["Lisbon costs"], partial: true });
+  await pod.fetch(`${root}sheets/lisbon/workbook.json`, { method: "DELETE" });
+  source.changed(`${root}sheets/lisbon/workbook.json`);
+  expect(await search("lisbon")).toMatchObject({ titles: ["Lisbon costs"], partial: true });
+});

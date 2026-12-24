@@ -69,7 +69,6 @@ export function DocumentList({ session }: { session: PodSession }) {
   const router = useRouter();
   const params = useSearchParams();
   const filter = params.get("filter") ?? "all";
-  const query = params.get("q") ?? "";
   const { starred, toggle } = useStarred();
   const { view, choose: chooseView, sort, chooseSort } = useListView();
   const [chosen, setChosen] = useState<readonly string[]>([]);
@@ -122,7 +121,7 @@ export function DocumentList({ session }: { session: PodSession }) {
     entries &&
     listDocuments(
       entries.filter((entry) => !leaving.includes(entry.url)),
-      { filter, query, sort, starred, now: Date.now() },
+      { filter, sort, starred, now: Date.now() },
     );
   // A document that has left the view is no longer part of the selection.
   const selected = (rows ?? []).filter((entry) => chosen.includes(entry.url));
@@ -231,12 +230,7 @@ export function DocumentList({ session }: { session: PodSession }) {
     </ActionsMenu>
   );
   return (
-    <AppFrame
-      app="docs"
-      flush
-      sidebar={<DocsSidebar filter={filter} />}
-      search={{ placeholder: "Search documents", action: "/docs", scopeLabel: "Docs" }}
-    >
+    <AppFrame app="docs" flush sidebar={<DocsSidebar filter={filter} />}>
       <div className="docs-list" ref={listRef}>
         <div className="docs-list-heading">
           <div>
@@ -371,26 +365,22 @@ export function DocumentList({ session }: { session: PodSession }) {
               decorative
             />
             <h2>
-              {query
-                ? `No documents match “${query}”`
-                : filter === "starred"
-                  ? "No starred documents"
-                  : filter === "recent"
-                    ? "Nothing changed in the last 30 days"
-                    : "No documents yet"}
+              {filter === "starred"
+                ? "No starred documents"
+                : filter === "recent"
+                  ? "Nothing changed in the last 30 days"
+                  : "No documents yet"}
             </h2>
             <p>
-              {query
-                ? "Check the spelling, or search for part of the title."
-                : filter === "starred"
-                  ? "Star a document to keep it within easy reach."
-                  : filter === "recent"
-                    ? "Older documents are under All documents."
-                    : "Create a document, or upload a Word, Markdown, HTML or text file."}
+              {filter === "starred"
+                ? "Star a document to keep it within easy reach."
+                : filter === "recent"
+                  ? "Older documents are under All documents."
+                  : "Create a document, or upload a Word, Markdown, HTML or text file."}
             </p>
             <Button asChild>
-              <Link href={query || filter !== "all" ? "/docs" : "/docs/new"}>
-                {query ? "Clear search" : filter !== "all" ? "All documents" : "New document"}
+              <Link href={filter !== "all" ? "/docs" : "/docs/new"}>
+                {filter !== "all" ? "All documents" : "New document"}
               </Link>
             </Button>
           </div>

@@ -2,7 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { type Deck, deckOutline, type StoredDeck } from "@jeswr/solid-slides";
+import type { Deck, StoredDeck } from "@jeswr/solid-slides";
 import {
   Button,
   Dialog,
@@ -33,6 +33,8 @@ import {
 import { FileDown, MoreHorizontal, Plus, Presentation } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { AppHeading } from "@/shell/app-frame";
+import { useAppSearchItems } from "@/shell/search/search-context";
+import { deckHref } from "../lib/deck-link";
 import {
   blankDeck,
   type DeckTemplate,
@@ -248,17 +250,8 @@ function SharedList({
   );
 }
 
-export function DeckLibrary({
-  query,
-  onOpen,
-  onClear,
-}: {
-  /** What the header's search asks for. */
-  query: string;
-  onOpen: (url: string) => void;
-  onClear: () => void;
-}) {
-  const { decks, broken, store, repository, sharedKey, device } = useSlides();
+export function DeckLibrary({ onOpen }: { onOpen: (url: string) => void }) {
+  const { decks, broken, store, repository, session, sharedKey, device } = useSlides();
   const now = useNow();
   const id = useId();
   const [sort, setSort] = useState<"recent" | "name">("recent");
@@ -267,17 +260,24 @@ export function DeckLibrary({
   const [shared, setShared] = useState<SharedDeck[]>([]);
   useEffect(() => setShared(readSharedDecks(device, sharedKey)), [device, sharedKey]);
   const own = decks.filter((entry) => repository.isOwn(entry.url));
-  const wanted = query.toLocaleLowerCase();
-  const found = own
-    .filter(({ deck }) =>
-      `${nameOf(deck)} ${deckOutline(deck).join(" ")}`.toLocaleLowerCase().includes(wanted),
-    )
-    .sort((a, b) =>
-      sort === "name"
-        ? nameOf(a.deck).localeCompare(nameOf(b.deck), undefined, { numeric: true })
-        : b.deck.modified.getTime() - a.deck.modified.getTime(),
-    );
-  const sharedFound = shared.filter(({ name }) => name.toLocaleLowerCase().includes(wanted));
+  const shown = [...own].sort((a, b) =>
+    sort === "name"
+      ? nameOf(a.deck).localeCompare(nameOf(b.deck), undefined, { numeric: true })
+      : b.deck.modified.getTime() - a.deck.modified.getTime(),
+  );
+  // The header's search looks in this account's storage, and these are not there.
+  useAppSearchItems(
+    session.webId,
+    "slides",
+    shared.map(({ url, name }) => ({
+      id: url,
+      title: name || UNTITLED,
+      type: "document",
+      app: "slides",
+      href: deckHref(url),
+    })),
+    true,
+  );
   const create = (template?: DeckTemplate) =>
     onOpen(store.add(template ? deckFromTemplate(template) : blankDeck()));
   const chosen = dialog && own.find((entry) => entry.url === store.resolveUrl(dialog.url));
@@ -304,9 +304,9 @@ export function DeckLibrary({
           </Select>
         </div>
       )}
-      {found.length > 0 ? (
+      {shown.length > 0 ? (
         <div className="sld-cards">
-          {found.map((item) => (
+          {shown.map((item) => (
             <DeckCard
               key={item.url}
               item={item}
@@ -317,12 +317,6 @@ export function DeckLibrary({
             />
           ))}
         </div>
-      ) : own.length ? (
-        <EmptyState
-          variant="no-results"
-          title="No matching presentations"
-          body="Try part of a presentation's name or of a slide's title."
-        />
       ) : (
         <EmptyState
           variant="first-use"
@@ -346,15 +340,7 @@ export function DeckLibrary({
           New presentation
         </Button>
       </header>
-      {query && (
-        <div className="sld-query">
-          <p role="status">Presentations matching “{query}”</p>
-          <Button variant="outline" size="sm" onClick={onClear}>
-            Clear search
-          </Button>
-        </div>
-      )}
-      <section aria-labelledby={`${id}-start`} hidden={!!query}>
+      <section aria-labelledby={`${id}-start`}>
         <h2 id={`${id}-start`}>Start a new presentation</h2>
         <ul className="sld-templates">
           <li>
@@ -390,7 +376,7 @@ export function DeckLibrary({
           <TabsContent value="yours">{mine}</TabsContent>
           <TabsContent value="shared">
             <SharedList
-              decks={sharedFound}
+              decks={shared}
               now={now}
               onOpen={onOpen}
               onForget={(url) => setShared(forgetSharedDeck(device, sharedKey, url))}

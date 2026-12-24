@@ -242,7 +242,8 @@ export class DocsStore {
               name: resource.name,
               title: doc.data.title,
               isContainer: false,
-              modified: resource.modified?.toISOString(),
+              // The document's own date: its file gets a new one when it comes back from Trash.
+              modified: doc.data.modified ?? resource.modified?.toISOString(),
               legacy: url === this.legacyContainer,
               readOnly: url === this.legacyContainer,
             });

@@ -9,7 +9,6 @@ import { expect, type Page, test } from "@playwright/test";
 import { strFromU8, unzipSync } from "fflate";
 import { powerPointFile, zip } from "../test/slides/pptx-fixtures";
 import { seedDemoSession } from "./demo-session";
-import { searchFor } from "./header-search";
 
 const PICTURE = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAoAAAAFCAIAAADzBuo/AAAAFklEQVR4nGNk+M+ABzDhkxxWuqzhPwAyBgIJ8o0QmgAAAABJRU5ErkJggg==",
@@ -369,7 +368,7 @@ test("presenter view syncs notes and navigation between windows", async ({ page,
   await expect(presenter.getByText("Presentation ended", { exact: true })).toBeVisible();
   await presenter.close();
 });
-test("Back returns to the library, which sorts, finds, renames and copies", async ({ page }) => {
+test("Back returns to the library, which sorts, renames and copies", async ({ page }) => {
   await page.goto("/slides");
   await page.getByRole("button", { name: "Project update", exact: true }).click();
   await expect(page).toHaveURL(/\/slides\?deck=/);
@@ -394,11 +393,6 @@ test("Back returns to the library, which sorts, finds, renames and copies", asyn
     "Alder road crossing",
   );
   await page.goBack();
-  await searchFor(page, "Search presentations", "alder road");
-  await expect(page.getByText("Presentations matching “alder road”")).toBeVisible();
-  await expect(cards).toHaveCount(2);
-  await page.getByRole("button", { name: "Clear search", exact: true }).click();
-  await expect(cards).not.toHaveCount(2);
 });
 test("a phone makes a presentation from the round button, with a one-row header", async ({
   page,

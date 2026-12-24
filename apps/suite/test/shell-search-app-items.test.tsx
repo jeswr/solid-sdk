@@ -56,6 +56,20 @@ it("looks only at an app's own items within that app, and puts them first elsewh
   expect(await titles(source, "open")).toEqual(["Open day", "Open day plan"]);
 });
 
+it("adds items kept outside the storage to those found in it, after them", async () => {
+  const results: SearchResult[] = [{ ...item("Open day plan"), app: "docs" }];
+  const base = {
+    search: vi.fn(async () => ({ results, source: "local" as const, serverSearch: false })),
+  };
+  const theirs = { ...item("Open day at Bea's"), app: "docs" as const };
+  const source = withAppItems(base, [
+    { webId: ALICE, app: "docs", items: [theirs], extra: true },
+    { webId: ALICE, app: "forms", items: [item("Open day")] },
+  ]);
+  expect(await titles(source, "open", "docs")).toEqual(["Open day plan", "Open day at Bea's"]);
+  expect(await titles(source, "open")).toEqual(["Open day", "Open day plan", "Open day at Bea's"]);
+});
+
 it("finds what an app has loaded, also after leaving it, but never for another account", async () => {
   let source: SearchSource | undefined;
   let changes = 0;

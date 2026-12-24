@@ -386,12 +386,11 @@ it.each([
   }
 });
 
-it("round46 renaming a row out of the active filter restores focus to the remaining list position", async () => {
-  state.params = new URLSearchParams({ q: "First" });
+it("round46 a row that has gone after its rename leaves the focus in the list", async () => {
   state.store.list.mockResolvedValue([entry("First")]);
   state.store.read.mockResolvedValue({ data: { body: "<p>Body</p>", format: "text/html" } });
   state.store.save.mockImplementation(async () => {
-    state.store.list.mockResolvedValue([entry("Renamed")]);
+    state.store.list.mockResolvedValue([]);
   });
   const { root } = await mount();
   try {

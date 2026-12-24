@@ -8,6 +8,8 @@ export interface AppItems {
   webId: string;
   app: AppSlug;
   items: readonly LocalSearchItem[];
+  /** These are kept outside the account's storage, so they add to what a search finds there. */
+  extra?: boolean;
 }
 
 const documentOf = ({ id }: { id: string }) => id.split("#")[0];
@@ -22,22 +24,34 @@ export function withoutDocument(opened: readonly AppItems[], url: string): reado
 /** Search what open apps have loaded, before what `base` knows about the rest of the storage. */
 export function withAppItems(base: SearchSource, opened: readonly AppItems[]): SearchSource {
   if (!opened.length) return base;
-  const own = new Map(opened.map(({ app, items }) => [app, createLocalSearchSource(items)]));
+  const own = opened.map(({ app, items, extra }) => ({
+    app,
+    extra,
+    source: createLocalSearchSource(items),
+  }));
   return {
     async search(query, options) {
       const { scope } = options;
-      const only = scope && own.get(scope);
-      if (only) return only.search(query, options);
-      if (scope) return base.search(query, options);
+      const asked = own.filter(({ app }) => !scope || app === scope);
+      const only = scope && asked.find(({ extra }) => !extra);
+      if (only) return only.source.search(query, options);
       const [rest, ...found] = await Promise.all([
         base.search(query, options),
-        ...[...own.values()].map((source) => source.search(query, options)),
+        ...asked.map(({ source }) => source.search(query, options)),
       ]);
-      const mine = found.flatMap(({ results }) => results);
+      const from = (extra: boolean) =>
+        found.flatMap(({ results }, position) =>
+          !!asked[position]?.extra === extra ? results : [],
+        );
+      const mine = from(false);
       const known = new Set(mine.map(documentOf));
       return {
         ...rest,
-        results: [...mine, ...rest.results.filter((result) => !known.has(documentOf(result)))],
+        results: [
+          ...mine,
+          ...rest.results.filter((result) => !known.has(documentOf(result))),
+          ...from(true),
+        ],
       };
     },
   };

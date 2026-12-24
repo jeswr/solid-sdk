@@ -153,12 +153,12 @@ audit the rendered list, editor and dialog DOM at 375, 768 and 1280 px in light 
 themes, failing on serious or critical axe violations. Automated DOM audits do not certify
 canvas cell navigation. CSV export provides a text representation of the active sheet's values.
 
-The list sorts by last change or name and searches names from the top bar (`?q=`), without
-changing stored data. "Shared with me" opens the suite's shared page filtered to Sheets.
+The list sorts by last change or name, without changing stored data. The suite's own search box
+finds spreadsheets by name and by the words in their cells (`src/shell/search/README.md`). "Shared with me" opens the suite's shared page filtered to Sheets.
 Below the person's own spreadsheets, "Opened from other people" lists those this account has
-opened on this device (`lib/opened-shared.ts`: addresses and names in local storage, at most 50). First-run, empty search,
+opened on this device (`lib/opened-shared.ts`: addresses and names in local storage, at most 50). First-run,
 load-error and missing-workbook views use the suite's shared state components. Retry repeats
-the failed read; clearing search restores the list. Offline and view-only notices explain
+the failed read. Offline and view-only notices explain
 when a connection or Write access is needed. The Playwright flows live in `e2e/sheets/`,
 use the remembered demo session and persistent demo pod, and import `e2e/fixtures/sheets-import.csv`.
 

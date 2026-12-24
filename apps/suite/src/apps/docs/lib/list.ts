@@ -15,23 +15,19 @@ const RECENT = 30 * 24 * 60 * 60 * 1000;
 
 export interface ListQuery {
   filter: string;
-  query: string;
   sort: DocumentSort;
   starred: readonly string[];
   now: number;
 }
 
-/** The documents a view shows, in the order chosen. Every word searched for must be in the title. */
+/** The documents a view shows, in the order chosen. */
 export function listDocuments(entries: readonly DocumentEntry[], options: ListQuery) {
-  const { filter, query, sort, starred, now } = options;
-  const words = query.toLocaleLowerCase().split(/\s+/).filter(Boolean);
+  const { filter, sort, starred, now } = options;
   const names = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
   return entries
     .filter((entry) => {
-      if (filter === "starred" && !starred.includes(entry.url)) return false;
-      if (filter === "recent" && !(now - Date.parse(entry.modified ?? "") < RECENT)) return false;
-      const title = (entry.title || "Untitled document").toLocaleLowerCase();
-      return words.every((word) => title.includes(word));
+      if (filter === "starred") return starred.includes(entry.url);
+      return filter !== "recent" || now - Date.parse(entry.modified ?? "") < RECENT;
     })
     .sort((a, b) => {
       if (sort === "name") return names.compare(a.title, b.title);

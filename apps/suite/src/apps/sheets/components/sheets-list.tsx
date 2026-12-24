@@ -21,8 +21,8 @@ import {
 } from "@jeswr/suite-ui";
 import { ArrowDown, ArrowUp, MoreHorizontal, Plus, Table2 } from "lucide-react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
 import { TemplateLauncher } from "@/components/templates/template-picker";
 import { AppFrame, AppHeading } from "@/shell/app-frame";
 import { setDocumentTitle } from "../../../shell/lib/document-title";
@@ -79,16 +79,7 @@ function SortHeading({
   );
 }
 
-/** The search comes from the address, so the page can be exported statically. */
 export function SheetsList() {
-  return (
-    <Suspense>
-      <SpreadsheetList />
-    </Suspense>
-  );
-}
-
-function SpreadsheetList() {
   const offline = useConnectionState() === "offline";
   const sharingConnection = useNeedsConnection();
   const service = useWorkbookService();
@@ -102,11 +93,9 @@ function SpreadsheetList() {
   }>();
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
-  const search = (useSearchParams().get("q") ?? "").trim();
   const [sort, setSort] = useState<Sort>({ by: "modified", ascending: false });
-  const visibleRows = rows
-    ?.filter((row) => row.title.toLocaleLowerCase().includes(search.toLocaleLowerCase()))
-    .sort((a, b) => (sort.ascending ? 1 : -1) * compare[sort.by](a, b));
+  const visibleRows =
+    rows && [...rows].sort((a, b) => (sort.ascending ? 1 : -1) * compare[sort.by](a, b));
   useEffect(() => {
     setDocumentTitle("Spreadsheets · Sheets · Solid Suite");
   }, []);
@@ -155,17 +144,7 @@ function SpreadsheetList() {
     }
   };
   return (
-    <AppFrame
-      app="sheets"
-      flush
-      sidebar={<SheetsSidebar />}
-      search={{
-        placeholder: "Search spreadsheets",
-        action: "/sheets",
-        scopeLabel: "Sheets",
-        query: search,
-      }}
-    >
+    <AppFrame app="sheets" flush sidebar={<SheetsSidebar />}>
       <section className="sht-list" aria-labelledby="sht-list-title">
         <div className="sht-list-heading">
           <AppHeading id="sht-list-title">Spreadsheets</AppHeading>
@@ -189,11 +168,7 @@ function SpreadsheetList() {
             <span />
           </div>
         ) : visibleRows?.length === 0 ? (
-          <SheetsEmpty
-            query={search}
-            hasRows={rows.length > 0}
-            onClear={() => router.push("/sheets")}
-          />
+          <SheetsEmpty />
         ) : (
           <table className="sht-table">
             <caption className="sr-only">Your spreadsheets</caption>
@@ -286,9 +261,7 @@ function SpreadsheetList() {
             </tbody>
           </table>
         )}
-        {service.webId && (
-          <OpenedFromOthers account={service.webId} search={search} when={formatAge} />
-        )}
+        {service.webId && <OpenedFromOthers account={service.webId} when={formatAge} />}
       </section>
       {dialog?.kind === "share" && (
         <ShareWorkbook

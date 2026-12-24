@@ -23,22 +23,8 @@ export function workbookLoadCategory(error: unknown, offline: boolean): SheetsLo
 
 export type SheetsLoadCategory = "offline" | "unreachable" | "forbidden" | "unsupported";
 
-/**
- * @param hasRows whether the pod holds any spreadsheet at all; with none, the first-use
- * state (and its New spreadsheet action) wins over a search miss.
- */
-export function SheetsEmpty({
-  query,
-  onClear,
-  hasRows = true,
-}: {
-  query: string;
-  onClear: () => void;
-  hasRows?: boolean;
-}) {
-  return query && hasRows ? (
-    <EmptyState variant="filtered-empty" query={query} onClearFilters={onClear} />
-  ) : (
+export function SheetsEmpty() {
+  return (
     <EmptyState
       title="No spreadsheets yet"
       body="Start with a blank spreadsheet, then add your data or import a CSV."

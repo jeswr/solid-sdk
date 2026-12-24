@@ -14,6 +14,9 @@ import {
   rememberWorkbook,
 } from "../src/apps/sheets/lib/opened-shared";
 
+const handOver = vi.hoisted(() => vi.fn());
+vi.mock("@/shell/search/search-context", () => ({ useAppSearchItems: handOver }));
+
 const ME = "https://bob.example/profile#me";
 const KEY = `suite.sheets.opened.v1:${ME}`;
 const book = (name: string) => `https://alice.example/sheets/${name}/`;
@@ -62,26 +65,29 @@ it("ignores damaged entries, unsafe addresses and blocked device storage", () =>
   expect(() => rememberWorkbook(ME, book("a"), "Budget")).not.toThrow();
 });
 
-it("lists them with their owner's address, filters by name, and forgets one", () => {
-  const list = (search: string) => (
-    <OpenedFromOthers account={ME} search={search} when={() => "Just now"} />
-  );
-  const { container } = render(list(""));
+it("lists them with their owner's address, lets search find them, and forgets one", () => {
+  const list = <OpenedFromOthers account={ME} when={() => "Just now"} />;
+  const { container } = render(list);
   expect(container.innerHTML).toBe("");
   cleanup();
   rememberWorkbook(ME, book("a"), "Budget");
   rememberWorkbook(ME, book("b"), "Rota");
-  const view = render(list(""));
+  render(list);
   expect(screen.getByRole("link", { name: /^Budget/ }).textContent).toBe(
     "Budgetalice.example · opened just now",
   );
-  view.rerender(list("ROTA"));
-  expect(screen.queryByRole("link", { name: /^Budget/ })).toBeNull();
-  view.rerender(list(""));
+  const searched = () => handOver.mock.lastCall as unknown as [string, string, { id: string }[]];
+  expect(searched()).toEqual([
+    ME,
+    "sheets",
+    [expect.objectContaining({ title: "Rota" }), expect.objectContaining({ id: book("a") })],
+    true,
+  ]);
   fireEvent.click(screen.getByRole("button", { name: "Remove Budget from this list" }));
   expect(screen.queryByRole("link", { name: /^Budget/ })).toBeNull();
   expect(document.activeElement).toBe(
     screen.getByRole("heading", { name: "Opened from other people" }),
   );
   expect(names()).toEqual(["Rota"]);
+  expect(searched()[2].map(({ id }) => id)).toEqual([book("b")]);
 });

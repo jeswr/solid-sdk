@@ -3,7 +3,7 @@ import { expect } from "@playwright/test";
 import { encodeRef } from "../../src/lib/refs";
 import { accessible, test, waitForEngine } from "./fixtures";
 
-test("renames, filters, opens and deletes a spreadsheet from the list", async ({ page }, info) => {
+test("renames, opens and deletes a spreadsheet from the list", async ({ page }, info) => {
   await page.goto("/sheets/new");
   await waitForEngine(page);
   await page.getByRole("link", { name: "Back to spreadsheets", exact: true }).click();
@@ -18,25 +18,6 @@ test("renames, filters, opens and deletes a spreadsheet from the list", async ({
   await expect(rename).toBeHidden();
   const row = page.getByRole("link", { name: /^Quarterly budget/ });
   await expect(row).toBeVisible();
-  const search = page.getByRole("searchbox", { name: "Search spreadsheets", exact: true });
-  const find = async (words: string) => {
-    // A phone keeps search behind a button.
-    if (!(await search.isVisible()))
-      await page.getByRole("button", { name: "Search spreadsheets", exact: true }).click();
-    await search.fill(words);
-    await search.press("Enter");
-    await expect(page).toHaveURL(`/sheets?q=${encodeURIComponent(words)}`);
-  };
-  await find("bUdGeT");
-  await expect(row).toBeVisible();
-  await find("No matching workbook");
-  await expect(
-    page.getByRole("heading", { name: "No results for 'No matching workbook'" }),
-  ).toBeVisible();
-  await expect(row).toBeHidden();
-  await accessible(page, info, "empty-search");
-  await page.getByRole("button", { name: "Clear filters", exact: true }).click();
-  await expect(page).toHaveURL("/sheets");
   await row.click();
   await waitForEngine(page);
   await expect(page.getByRole("heading", { name: "Quarterly budget", exact: true })).toBeAttached();

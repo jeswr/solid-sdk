@@ -32,6 +32,9 @@ nothing before it, builds a `PodIndex` in memory from the pod's listings and sma
 - at most 600 requests, eight at a time, with the top-level folders taking turns; apps' working
   data (`WORKING_DATA` in `pod-index.ts`) is neither read nor listed;
 - a folder of more than 1,000 entries is taken in part, never dropped;
+- the first 5,000 characters of each item's text are searched;
+- a spreadsheet's words are in `workbook.json`, not in RDF, so that file is read with the document
+  that names the spreadsheet (`workbook-text.ts`); one over 2 MB is found by its name only;
 - a search waits 400 ms, then answers with what is there and `indexing: true`; `runSearch` asks
   again until the index is ready. `partial: true` means some of the storage was not searched, and
   `emptySearchMessage` and `searchCoverageNote` word both.
@@ -63,4 +66,5 @@ As someone types, the palette lists up to six matching items from the account's 
 <!-- AUTHORED-BY Claude Opus 5.6 -->
 An app that has loaded all of its items hands them to search with `useAppSearchItems` (Forms and
 Publish do). They are kept in memory for the signed-in account only, come before other results, and
-are the whole answer to a search within that app.
+are the whole answer to a search within that app. Sheets and Slides pass `extra` instead: they hand
+over only what other people shared and this device remembers, and the storage is searched as well.

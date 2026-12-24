@@ -14,7 +14,6 @@ const state = vi.hoisted(() => ({
   list: vi.fn(),
   trash: vi.fn(),
   offline: false,
-  query: "",
   push: vi.fn(),
 }));
 const notes = vi.hoisted(() =>
@@ -34,7 +33,6 @@ vi.mock("../src/apps/sheets/state/service", () => ({
 }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: state.push }),
-  useSearchParams: () => new URLSearchParams(state.query ? { q: state.query } : {}),
 }));
 vi.mock("@/components/interim-shell/suite-frame", () => ({
   SuiteFrame: ({ children }: { children: import("react").ReactNode }) => <main>{children}</main>,
@@ -69,27 +67,12 @@ vi.stubGlobal(
 );
 beforeEach(() => {
   state.offline = false;
-  state.query = "";
   state.push.mockReset();
   state.trash.mockReset();
   vi.clearAllMocks();
   state.list.mockReset().mockResolvedValue([row]);
 });
 afterEach(cleanup);
-
-it("finds names from the address, ignoring case and spaces, and clears the search", async () => {
-  state.query = " bUdGeT ";
-  const { rerender } = render(<SheetsList />);
-  await screen.findByRole("link", { name: /^Budget/ });
-  expect(document.title).toBe("Spreadsheets · Sheets · Solid Suite");
-  state.query = "Missing";
-  rerender(<SheetsList />);
-  expect(screen.getByRole("heading", { name: "No results for 'Missing'" })).toBeTruthy();
-  expect(screen.queryByRole("table")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
-  expect(state.push).toHaveBeenCalledWith("/sheets");
-  expect(state.list).toHaveBeenCalledOnce();
-});
 
 it("shows the newest first, and sorts by name or date from the headings", async () => {
   const day = 86_400_000;

@@ -34,7 +34,7 @@ const MODIFIED = new Set([
 ]);
 const TEXT_TYPES = new Set([`${NS.XSD}string`, `${NS.RDF}langString`]);
 /** Text searched per item. Finding a match reads all of it, so it also bounds a slow search. */
-const MAX_BODY = 5000;
+export const MAX_BODY = 5000;
 /** Named items taken from a document that has no main one, such as a list of categories. */
 const MAX_ITEMS = 100;
 
@@ -54,11 +54,13 @@ const WORKING_DATA = [
   /^money\/(?:budgets|statements|transactions)\//u,
   /^photos\/(?:originals|thumbs)\//u,
   /^places\/(?:journeys|visits)\//u,
-  /^(?:pod-)?sheets\/[^/]+\/sheets\//u,
+  /^(?:pod-)?sheets\/[^/]+\/(?:collab|sheets|versions)\//u,
   /^tasks\/projects\/[^/]+\/comments\//u,
   // Signed JSON-LD whose vocabulary is on the web, which the suite does not load to read it.
   /^wallet\/credentials\//u,
 ];
+/** The two documents of a spreadsheet: its name and dates, and its cells. */
+const WORKBOOK = /^((?:pod-)?sheets\/[^/]+\/)(?:index\.ttl|workbook\.json)$/u;
 /** In these apps' folders people browse real files; in the others the names are the app's own. */
 const FILE_APPS = new Set<string>(["drive", "music", "photos"]);
 /** Written when mail is imported, so the file's own date says nothing about the message. */
@@ -154,6 +156,14 @@ export class PodIndex {
     return !path || WORKING_DATA.some((rule) => rule.test(path));
   }
 
+  /** For either document of a spreadsheet, the addresses of both. */
+  workbook(url: string): { index: string; cells: string } | undefined {
+    const folder = url.startsWith(this.#root) && WORKBOOK.exec(url.slice(this.#root.length))?.[1];
+    if (!folder) return undefined;
+    const container = this.#root + folder;
+    return { index: `${container}index.ttl`, cells: `${container}workbook.json` };
+  }
+
   /** The same version is in the index already, so it need not be read again. */
   isCurrent({ url, modified }: Entry): boolean {
     const known = this.#documents.get(url)?.modified;
@@ -204,8 +214,12 @@ export class PodIndex {
     );
   }
 
-  describe(entry: Entry, dataset: DatasetCore): void {
+  /** `text` is what the item says in a file of its own, such as the cells of a spreadsheet. */
+  describe(entry: Entry, dataset: DatasetCore, text = ""): void {
     const items = describeDocument(entry.url, dataset);
+    if (text)
+      for (const item of items.values())
+        item.body = [item.body, text].filter(Boolean).join(" · ").slice(0, MAX_BODY);
     if (items.size) this.#set(entry, items);
     else this.name(entry);
   }

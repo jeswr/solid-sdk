@@ -23,21 +23,11 @@ vi.mock("@/shell/app-frame", () => ({
     children,
     context,
     actions,
-    search,
   }: {
     children: ReactNode;
     context?: ReactNode;
     actions?: ReactNode;
-    search?: { placeholder: string };
-  }) =>
-    h(
-      "div",
-      null,
-      h("input", { type: "search", placeholder: search?.placeholder }),
-      context,
-      actions,
-      children,
-    ),
+  }) => h("div", null, h("input", { type: "search" }), context, actions, children),
   AppHeading: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("next/navigation", async () => {
