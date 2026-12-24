@@ -284,6 +284,8 @@ test("formats, freezes and totals the selection from the menus, and keeps them",
 });
 
 test("every command in the menus does something", async ({ page }) => {
+  // Some thirty commands, each through the menus.
+  test.slow();
   await page.goto("/sheets/new");
   await waitForEngine(page);
   const canvas = page.locator('canvas[id^="univer-sheet-main-canvas"]');
