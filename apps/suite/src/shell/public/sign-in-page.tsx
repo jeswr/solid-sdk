@@ -182,6 +182,9 @@ function SignIn() {
               {registration.available && <a href="/signup">{t("signin.create")}</a>}
             </>
           }
+          // /signup says where to get an account: a second list of providers here, above the
+          // buttons of the same names, left people unsure which to press.
+          signUpLinks={!registration.available}
           footer={
             <div className="shell-public-actions">
               {useExtension && (

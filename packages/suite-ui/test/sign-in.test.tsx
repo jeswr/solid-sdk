@@ -699,6 +699,13 @@ describe("people without an account", () => {
     expect(screen.queryByRole("link", { name: "Get a pod" })).toBeNull();
   });
 
+  it("leaves the list of providers out for a host that has its own way to an account", () => {
+    render(<SignInCard {...props({ newcomer: "Demo", signUpLinks: false })} />);
+    const section = screen.getByRole("region", { name: "New here?" });
+    expect(within(section).queryByRole("link")).toBeNull();
+    expect(section.textContent).toBe("New here?Demo");
+  });
+
   it("stays below remembered accounts, is inert while signing in, and needs no providers", () => {
     const { rerender } = render(
       <SignInCard {...props({ newcomer: null, recentAccounts: accounts })} />,

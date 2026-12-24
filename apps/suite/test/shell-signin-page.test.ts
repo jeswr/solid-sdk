@@ -7,6 +7,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { act, h, mount } from "./drive-ui-dom";
 
 const fixture = vi.hoisted(() => ({
+  canSignUp: false,
   status: "loading",
   signingOut: false,
   active: null as { name: string } | null,
@@ -28,7 +29,7 @@ const environment = vi.hoisted(() => ({ NEXT_PUBLIC_SUITE_KNOWN_PROVIDERS: [] as
 vi.mock("../src/shell/environment", () => ({ useSuiteEnvironment: () => environment }));
 vi.mock("../src/shell/app-frame-loaders", () => ({ preloadAppFrame: async () => {} }));
 vi.mock("../src/shell/registration/use-registration", () => ({
-  useRegistration: () => ({ available: false }),
+  useRegistration: () => ({ available: fixture.canSignUp }),
 }));
 vi.mock("../src/shell/public/demo-button", () => ({ DemoButton: () => "demo button" }));
 vi.mock("../src/shell/public/pod-explainer", () => ({ PodExplainer: () => null }));
@@ -131,6 +132,18 @@ it("greets someone without an account first: the demo, then the providers' own w
     // Inrupt signs people up on another site; the other's own website leads to its sign-up page.
     ["https://solidcommunity.net/", "https://start.inrupt.com/"],
   );
+});
+
+it("has one way to an account where /signup offers one, not a second list of providers", async () => {
+  // The same names stand on the sign-in buttons below, which left people unsure which to press.
+  fixture.status = "signed-out";
+  fixture.canSignUp = true;
+  environment.NEXT_PUBLIC_SUITE_KNOWN_PROVIDERS = ["https://solidcommunity.net/"];
+  const view = await mount(h(SignInPage));
+  environment.NEXT_PUBLIC_SUITE_KNOWN_PROVIDERS = [];
+  fixture.canSignUp = false;
+  expect(view.host.querySelector('a[href="/signup"]')?.textContent).toBe("Create an account");
+  expect(view.host.querySelector("a[target=_blank]")).toBeNull();
 });
 
 it.each([

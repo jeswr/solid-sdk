@@ -50,5 +50,7 @@ export interface SignInCardProps {
    * a "New here?" part leads the sign-in step and lists every provider's own website.
    */
   newcomer?: ReactNode;
+  /** False when `newcomer` has its own way to an account, so that the list is left out. */
+  signUpLinks?: boolean;
   webIdHelpHref?: string;
 }
