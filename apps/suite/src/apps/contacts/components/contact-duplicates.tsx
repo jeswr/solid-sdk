@@ -52,6 +52,7 @@ import {
   mergeFailureMessage,
   mergeLosses,
 } from "../state/merge";
+import { useHoldsPhoto } from "../state/use-photo";
 import { useUsage } from "../state/use-usage";
 import { ContactAvatar } from "./contacts-list";
 
@@ -126,6 +127,7 @@ function MergeReview({
     others.map((person) => person.data),
     selection,
   );
+  const holdsPhoto = useHoldsPhoto(merged.photo);
   const labels = [
     ...new Set(
       people.flatMap((person) => contactLabels(contactId(person), groups).map((g) => g.data.name)),
@@ -145,7 +147,7 @@ function MergeReview({
     },
     { term: "Birthday", values: merged.birthday ? [displayBirthday(merged.birthday)] : [] },
     { term: FIELD_LABELS.webId, values: merged.webId ? [merged.webId] : [] },
-    { term: "Photo", values: merged.photo ? [merged.photo] : [] },
+    { term: "Photo", values: merged.photo ? [holdsPhoto ? "A saved photo" : merged.photo] : [] },
     { term: "Note", values: merged.note ? [merged.note] : [] },
     { term: "Labels", values: labels },
   ].filter(({ values }) => values.length > 0);

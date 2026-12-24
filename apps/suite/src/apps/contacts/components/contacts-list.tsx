@@ -33,6 +33,7 @@ import {
 import { useContacts, useStarred } from "../state/contacts-context";
 import { decodeContactRef, encodeContactRef, filterContacts, homeCountry } from "../state/data";
 import { frequentContacts } from "../state/usage";
+import { useStoredPhoto } from "../state/use-photo";
 import { useUsage } from "../state/use-usage";
 import { ContactLoadError } from "./contact-load-error";
 import { SelectionBar } from "./contacts-selection";
@@ -53,10 +54,15 @@ export function ContactAvatar({
 }: {
   contact: ListContact;
   large?: boolean;
-  /** An http(s) image of the contact; the initials show until it loads, or if it fails. */
+  /**
+   * An http(s) image of the contact on another host, once the person asked for it. A photo in
+   * their own storage shows by itself. The initials show until it loads, or if it fails.
+   */
   photo?: string | undefined;
   onPhotoError?(): void;
 }) {
+  const stored = useStoredPhoto(contact.photo);
+  const shown = photo ?? stored;
   const avatar = contactAvatar(contact);
   const hue = CONTACT_HUES[avatar.colourIndex];
   const hueApps: Record<number, string> = {
@@ -79,9 +85,9 @@ export function ContactAvatar({
   const app = hueApps[hue as number];
   return (
     <Avatar className={large ? "con-avatar con-avatar-large" : "con-avatar"} aria-hidden="true">
-      {photo && (
+      {shown && (
         <AvatarImage
-          src={photo}
+          src={shown}
           alt=""
           referrerPolicy="no-referrer"
           onLoadingStatusChange={(status) => {

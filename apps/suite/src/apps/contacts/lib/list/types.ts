@@ -17,6 +17,8 @@ export interface ListContact {
   /** The birthday as it is shown, with its month in words. */
   readonly birthday?: string;
   readonly note?: string;
+  /** The address of the contact's picture. Not searched. */
+  readonly photo?: string;
 }
 
 export interface ListOptions {

@@ -211,6 +211,8 @@ export function projectContact(person: Snapshot<ContactData>): ListContact {
     ...(emails.length ? { emails } : {}),
     ...(phones.length ? { phones } : {}),
     ...(organization ? { organization } : {}),
+    // Written out in full, so that no unusual character in it stops the list.
+    ...(data.photo && URL.canParse(data.photo) ? { photo: new URL(data.photo).href } : {}),
   };
 }
 

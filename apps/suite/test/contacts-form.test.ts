@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { createElement, type ReactNode } from "react";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, click, h, mount } from "./drive-ui-dom";
 
 const env = vi.hoisted(() => ({
@@ -12,7 +12,13 @@ const env = vi.hoisted(() => ({
   status: "ready",
 }));
 const push = vi.hoisted(() => vi.fn());
-const mutations = vi.hoisted(() => ({ create: vi.fn(), update: vi.fn(), setLabel: vi.fn() }));
+const mutations = vi.hoisted(() => ({
+  create: vi.fn(),
+  update: vi.fn(),
+  setLabel: vi.fn(),
+  savePhoto: vi.fn(),
+  discardPhoto: vi.fn(async () => {}),
+}));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push }),
   useSearchParams: () => new URLSearchParams(env.params),
@@ -478,4 +484,116 @@ it("renames a contact that holds an unusual number and email", async () => {
   mutations.update.mockResolvedValue(undefined);
   await submit(view.form);
   expect(mutations.update).toHaveBeenCalledWith(mira, { name: "Mira Vance" }, env.contact?.data);
+});
+
+describe("the photo", () => {
+  const Old = `${BOOK}photos/11111111-2222-3333-4444-555555555555.jpg`;
+  const New = `${BOOK}photos/66666666-7777-8888-9999-000000000000.jpg`;
+  const file = (start = "\xff\xd8\xff\xe0", name = "me.jpg") =>
+    new File([Uint8Array.from(start, (char) => char.charCodeAt(0))], name, { type: "image/jpeg" });
+  const drawn: number[][] = [];
+  const bitmap = { width: 400, height: 200, close: vi.fn() };
+  beforeEach(() => {
+    drawn.length = 0;
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:photo");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    vi.stubGlobal(
+      "createImageBitmap",
+      vi.fn(async () => bitmap),
+    );
+    const canvas = window.HTMLCanvasElement.prototype;
+    vi.spyOn(canvas, "getContext").mockReturnValue({
+      fillRect() {},
+      drawImage: (_image: unknown, ...area: number[]) => void drawn.push(area),
+    } as unknown as RenderingContext);
+    vi.spyOn(canvas, "toBlob").mockImplementation((done) => done(file()));
+  });
+  afterEach(() => vi.restoreAllMocks());
+  const pick = async (view: Awaited<ReturnType<typeof editor>>, picture = file()) => {
+    const input = view.form.querySelector<HTMLInputElement>('input[type="file"]:not([capture])');
+    Object.defineProperty(input, "files", { configurable: true, value: [picture] });
+    await act(async () => {
+      input?.dispatchEvent(new Event("change", { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+  };
+  const dialogButton = (text: string) =>
+    [...document.querySelectorAll<HTMLButtonElement>(".con-crop button")].find(
+      (button) => button.textContent === text,
+    ) as HTMLButtonElement;
+  const text = (view: Awaited<ReturnType<typeof editor>>) =>
+    view.form.querySelector(".con-photo")?.textContent ?? "";
+
+  it("is chosen, placed in a square and stored only when the contact is saved", async () => {
+    env.contact = person("mira", { name: "Mira", photo: Old });
+    const view = await editor(375, "mira");
+    // A photo kept here has no address worth showing.
+    expect(view.field("photo")).toBeNull();
+    expect(text(view)).toContain("Change photo");
+    expect(view.form.querySelector("input[capture]")).not.toBeNull();
+    await pick(view);
+    expect(drawn.at(-1)?.slice(0, 4)).toEqual([100, 0, 200, 200]);
+    const square = document.querySelector(".con-crop-square") as HTMLCanvasElement;
+    await act(async () => {
+      square.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    });
+    expect(drawn.at(-1)?.slice(0, 4)).toEqual([110, 0, 200, 200]);
+    await click(dialogButton("Use photo"));
+    expect(document.querySelector(".con-crop")).toBeNull();
+    expect(bitmap.close).toHaveBeenCalled();
+    expect(mutations.savePhoto).not.toHaveBeenCalled();
+    mutations.savePhoto.mockResolvedValue(New);
+    mutations.update.mockRejectedValueOnce(new Error("no")).mockResolvedValue(undefined);
+    await submit(view.form);
+    // Trying again uses the photo that is already stored.
+    await submit(view.form);
+    expect(mutations.savePhoto).toHaveBeenCalledTimes(1);
+    expect(mutations.update).toHaveBeenLastCalledWith(mira, { photo: New }, env.contact?.data);
+    expect(push).toHaveBeenCalledTimes(1);
+    await view.unmount();
+    expect(mutations.discardPhoto).not.toHaveBeenCalled();
+  });
+  it("goes with a new contact, and is deleted when the contact isn't saved after all", async () => {
+    const view = await editor(375);
+    await fill(view.field("name"), "Mira");
+    await pick(view);
+    await click(dialogButton("Use photo"));
+    mutations.savePhoto.mockResolvedValue(New);
+    mutations.create.mockRejectedValue(new Error("no"));
+    await submit(view.form);
+    expect(mutations.create).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "Mira", photo: New }),
+      expect.any(String),
+    );
+    await view.unmount();
+    expect(mutations.discardPhoto).toHaveBeenCalledWith(New);
+  });
+  it("is removed on its own, and the address of one elsewhere can be typed instead", async () => {
+    env.contact = person("mira", { name: "Mira", photo: Old });
+    const view = await editor(375, "mira");
+    await click(view.button("Remove photo"));
+    expect((document.activeElement as HTMLInputElement).type).toBe("file");
+    expect(text(view)).toContain("Choose a photo");
+    expect(view.field("photo").value).toBe("");
+    mutations.update.mockResolvedValue(undefined);
+    await submit(view.form);
+    expect(mutations.update).toHaveBeenCalledWith(mira, { photo: undefined }, env.contact?.data);
+  });
+  it("says why a file can't be used, and changes nothing when placing it is cancelled", async () => {
+    const view = await editor(375);
+    vi.stubGlobal(
+      "createImageBitmap",
+      vi.fn(async () => Promise.reject(new Error("not a picture"))),
+    );
+    await pick(view, file("hello"));
+    expect(text(view)).toContain("That file can't be used as a photo.");
+    vi.stubGlobal(
+      "createImageBitmap",
+      vi.fn(async () => bitmap),
+    );
+    await pick(view);
+    expect(text(view)).not.toContain("can't be used");
+    await click(dialogButton("Cancel"));
+    expect(text(view)).toContain("Choose a photo");
+  });
 });

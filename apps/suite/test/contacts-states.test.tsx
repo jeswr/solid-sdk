@@ -31,6 +31,7 @@ vi.mock("../src/apps/contacts/state/contacts-context", () => ({
     createAddressBook: env.createAddressBook,
   }),
   useStarred: () => ({ stars: new Set(), toggle: vi.fn() }),
+  useContactMutations: () => ({}),
 }));
 
 import { ContactsList } from "../src/apps/contacts/components/contacts-list";

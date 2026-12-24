@@ -41,6 +41,7 @@ import {
 } from "../lib/form-schema";
 import { duplicateContacts } from "../lib/import-export";
 import type { ContactData, Snapshot } from "../lib/model";
+import { isStoredPhoto } from "../lib/model/photo";
 import type { PhoneRegion } from "../lib/phone";
 import { useContact, useContactMutations } from "../state/contacts-context";
 import { EditConflictError } from "../state/controller";
@@ -54,6 +55,7 @@ import {
   homeCountry,
 } from "../state/data";
 import { ContactLoadError } from "./contact-load-error";
+import { ContactPhotoField } from "./contact-photo-field";
 
 export function ContactEditor({ contactRef }: { contactRef?: string }) {
   const state = useContact(contactRef ?? "");
@@ -132,10 +134,11 @@ const FIELD_NAMES: Record<(typeof EDITED)[number], string> = {
   webId: "Solid account",
   note: "Note",
   birthday: "Birthday",
-  photo: "Photo address",
+  photo: "Photo",
 };
 /** One field's value as a line to compare. */
-function fieldText(data: ContactPatch, field: (typeof EDITED)[number]): string {
+function fieldText(data: ContactPatch, field: (typeof EDITED)[number], bookUrl: string): string {
+  if (field === "photo" && isStoredPhoto(bookUrl, data.photo)) return "a saved photo";
   if (field === "emails")
     return (data.emails ?? []).map((v) => v.replace(/^mailto:/i, "")).join(", ");
   if (field === "phones") return (data.phones ?? []).map(displayPhone).join(", ");
@@ -254,6 +257,22 @@ function ContactDraft({
   const [wide, setWide] = useState(false);
   const [discard, setDiscard] = useState(false);
   const [conflict, setConflict] = useState<{ error: EditConflictError; mine: ContactPatch }>();
+  // A picture chosen here is stored only when the form is saved.
+  const [picture, setPicture] = useState<Blob>();
+  const latestPicture = useRef<Blob>(undefined);
+  const choosePicture = (next: Blob | undefined) => {
+    latestPicture.current = next;
+    setPicture(next);
+  };
+  // Photos stored by this form. The contact keeps at most one of them.
+  const uploaded = useRef(new Set<string>());
+  const tidyPhotos = () => {
+    for (const stored of uploaded.current)
+      if (stored !== base.current.photo) void mutations.discardPhoto(stored).catch(() => {});
+    uploaded.current.clear();
+  };
+  const latestTidy = useRef(tidyPhotos);
+  latestTidy.current = tidyPhotos;
   const submitted = useRef(false);
   const submitting = useRef(false);
   const mounted = useRef(false);
@@ -261,6 +280,8 @@ function ContactDraft({
     mounted.current = true;
     return () => {
       mounted.current = false;
+      // A save still going needs its photo; it tidies up after itself.
+      if (!submitting.current) latestTidy.current();
     };
   }, []);
   // The same document on every try, so saving again finishes an add that stopped part-way.
@@ -269,7 +290,7 @@ function ContactDraft({
   );
   const title = person ? "Edit contact" : "New contact";
   const destination = person ? `/contacts/c/${encodeContactRef(bookUrl, person.url)}` : "/contacts";
-  const dirty = form.formState.isDirty;
+  const dirty = form.formState.isDirty || picture !== undefined;
   const errors = form.formState.errors;
   const values = form.watch();
   const validation = schema.safeParse(values);
@@ -294,14 +315,27 @@ function ContactDraft({
   const save = async (values: ContactFormValues) => {
     if (submitting.current) return;
     submitting.current = true;
-    const typed = JSON.stringify(form.getValues());
-    const data = contactFormData(values, schema, phoneOptions);
+    let typed = JSON.stringify(form.getValues());
+    const chosen = latestPicture.current;
+    const data = contactFormData(chosen ? { ...values, photo: "" } : values, schema, phoneOptions);
     const contactId = `${url}#this`;
     const patch: ContactPatch = {};
     let problem = "";
     // The controller shows the change at once. The form stays until it is saved (offline: kept on
     // this device), so a save that fails loses nothing.
     try {
+      if (chosen) {
+        const stored = await mutations.savePhoto(chosen);
+        uploaded.current.add(stored);
+        const unchanged = JSON.stringify(form.getValues()) === typed;
+        data.photo = stored;
+        // Saving again after a failure uses the photo that is already stored.
+        if (latestPicture.current === chosen) choosePicture(undefined);
+        moved.current.add("photo");
+        setHeld((held) => [...held, { ...(held.at(-1) ?? defaults), photo: stored }]);
+        form.setValue("photo", stored, { shouldDirty: true });
+        if (unchanged) typed = JSON.stringify(form.getValues());
+      }
       if (person || added.current) {
         for (const field of EDITED)
           if (form.formState.dirtyFields[field] || moved.current.has(field))
@@ -334,7 +368,7 @@ function ContactDraft({
         else labelled.current.delete(label);
       }
       problem = "";
-      if (JSON.stringify(form.getValues()) !== typed)
+      if (latestPicture.current || JSON.stringify(form.getValues()) !== typed)
         problem = "Saved, except for what you changed since. Save again to keep that too.";
     } catch (error) {
       if (error instanceof EditConflictError) {
@@ -344,6 +378,7 @@ function ContactDraft({
       problem ||= "Your changes aren't saved yet. They are still here, so you can try again.";
     } finally {
       submitting.current = false;
+      if (!mounted.current) tidyPhotos();
     }
     // Closed, or being left, meanwhile.
     if (!mounted.current || submitted.current) return;
@@ -429,6 +464,27 @@ function ContactDraft({
           </div>
           {input("name", "Full name")}
           {input("organization", "Organisation")}
+          <ContactPhotoField
+            picture={picture}
+            photo={values.photo}
+            onPicture={choosePicture}
+            onRemove={() => {
+              choosePicture(undefined);
+              form.setValue("photo", "", {
+                shouldDirty: true,
+                shouldValidate: form.formState.isSubmitted,
+              });
+            }}
+          >
+            {!picture &&
+              !isStoredPhoto(bookUrl, values.photo) &&
+              input(
+                "photo",
+                "Photo address",
+                "url",
+                "Or a link to a picture, starting with https://.",
+              )}
+          </ContactPhotoField>
           <fieldset>
             <legend>Emails</legend>
             {emails.fields.map((field, index) => {
@@ -621,7 +677,6 @@ function ContactDraft({
               </Link>
             </p>
           )}
-          {input("photo", "Photo address", "url", "A link to a picture, starting with https://.")}
           <div className="con-field">
             <label htmlFor="con-note">Note</label>
             <Textarea id="con-note" {...form.register("note")} />
@@ -687,8 +742,11 @@ function ContactDraft({
             {conflict?.error.fields.map((field) => (
               <div key={field} className="con-field">
                 <dt>{FIELD_NAMES[field]}</dt>
-                <dd>Yours: {fieldText(conflict.mine, field) || "(empty)"}</dd>
-                <dd>Changed elsewhere: {fieldText(conflict.error.current, field) || "(empty)"}</dd>
+                <dd>Yours: {fieldText(conflict.mine, field, bookUrl) || "(empty)"}</dd>
+                <dd>
+                  Changed elsewhere:{" "}
+                  {fieldText(conflict.error.current, field, bookUrl) || "(empty)"}
+                </dd>
               </div>
             ))}
           </dl>

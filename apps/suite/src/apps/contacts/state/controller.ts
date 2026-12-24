@@ -4,6 +4,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
 import { RdfFetchError } from "@jeswr/fetch-rdf";
+import { isWithinPodScope } from "@jeswr/guarded-fetch";
 import { Container } from "@solid/object";
 import { DataFactory, Store } from "n3";
 import { isomorphic } from "rdf-isomorphic";
@@ -26,6 +27,15 @@ import {
   saveDocument,
 } from "../lib/model/intent";
 import {
+  ContactPhotoError,
+  isStoredPhoto,
+  newPhotoUrl,
+  preparePhoto,
+  removePhoto,
+  storePhoto,
+} from "../lib/model/photo";
+import {
+  ContactsTransport,
   ContactsWriteError,
   PartialWriteError,
   replacement,
@@ -77,6 +87,7 @@ import {
   storedContact,
   withMember,
 } from "./outbox";
+import { ContactPhotos, readPicture } from "./photos";
 import { optionalDocument, pointer } from "./recovery";
 
 /**
@@ -206,6 +217,8 @@ export class EditConflictError extends Error {
 // AUTHORED-BY Claude Opus 5.5
 export const OFFLINE_MESSAGE =
   "You're offline. You can add, edit, label and delete contacts; reconnect to make other changes.";
+export const OFFLINE_PHOTO_MESSAGE =
+  "You're offline, so the photo can't be saved. Reconnect to save it, or remove the photo and save the rest.";
 export const OUTBOX_MEMORY_MESSAGE =
   "This browser can't keep changes made offline. Keep this tab open until you're back online.";
 /** A change was refused because the visible contacts are the saved copy, not the pod. */
@@ -344,6 +357,7 @@ export function writeMessage(error: unknown): string {
     error instanceof IntentConflictError ||
     error instanceof IntentRefusedError ||
     error instanceof EditConflictError ||
+    error instanceof ContactPhotoError ||
     error instanceof PendingMergeError ||
     error instanceof MergeChangedError ||
     error instanceof OfflineChangeConflict ||
@@ -395,6 +409,12 @@ type Reload = "written" | "all" | "none";
 /** Shared index writes are serial. Visible state is the confirmed baseline plus queued intentions. */
 export class ContactsController {
   readonly model: ContactsModel;
+  /** The photos that contacts keep in this storage, to show. */
+  readonly photos: ContactPhotos;
+  /** Photos don't go through the copy kept for offline use, which holds only text. */
+  private photoFetch: typeof globalThis.fetch;
+  /** Photos that a change let go of, deleted once a full read shows that nothing uses them. */
+  private released: string[] = [];
   private baseline = empty();
   private pending: Mutation[] = [];
   private listeners = new Set<() => void>();
@@ -442,6 +462,11 @@ export class ContactsController {
       undefined,
   ) {
     this.model = new ContactsModel(this.watch(cache ? cache.wrap(fetch) : fetch), storage);
+    this.photoFetch = new ContactsTransport(storage, fetch).fetch;
+    this.photos = new ContactPhotos(
+      (url, signal) => readPicture(this.photoFetch, url, signal),
+      (url) => isWithinPodScope(storage, url),
+    );
     this.indexUrl = new URL("settings/privateTypeIndex.ttl", storage).href;
     this.bookUrl = this.model.bookUrl;
     this.runner = new IntentRunner(this.model, webId, (token) => {
@@ -843,6 +868,7 @@ export class ContactsController {
       if (!item) continue;
       if (isExpired(item.data.deletedAt, now)) {
         try {
+          this.release(item.data.contact.photo);
           await ensureDeleted(this.model, item);
           continue;
         } catch {
@@ -905,6 +931,7 @@ export class ContactsController {
       if (generation !== this.generation) return;
       this.confirm(data);
       this.publish();
+      this.deleteReleased();
       if (!this.offline) this.flushOutbox();
     } catch (error) {
       if (generation !== this.generation) return;
@@ -920,6 +947,68 @@ export class ContactsController {
     this.loaded = true;
     this.loadError = undefined;
     this.touched.clear();
+  }
+  /**
+   * Note a photo that a change takes from a contact, before the change is written: if it fails,
+   * the contact still shows the photo and it stays. Only the address book's own are deleted.
+   */
+  private release(url: string | undefined) {
+    if (isStoredPhoto(this.bookUrl, url)) this.released.push(url);
+  }
+  /**
+   * Delete the released photos that nothing uses, just after everything was read. Kept, for good,
+   * while an item in Trash can't be read or a change is unfinished here: either may hold one. A
+   * photo left behind harms nothing, so a failure is not reported.
+   */
+  private deleteReleased() {
+    if (this.offline || !this.released.length) return;
+    const urls = new Set(this.released.splice(0));
+    const { people, trash, trashIncomplete } = this.pending.reduce(
+      (data, mutation) => mutation.apply(data),
+      this.baseline,
+    );
+    const journaled = [...this.journals.values()].some((journal) => journal.list().length);
+    if (trashIncomplete || journaled) return;
+    const used = [
+      ...people.map(({ data }) => data.photo),
+      ...trash.map(({ data }) => data.contact.photo),
+    ];
+    const waiting = JSON.stringify(this.outbox?.list().filter(({ saved }) => !saved) ?? []);
+    for (const url of urls)
+      if (!used.includes(url) && !waiting.includes(url))
+        void removePhoto(this.photoFetch, this.bookUrl, url).catch(() => {});
+  }
+  /**
+   * Store a picture for a contact's `photo` and resolve with its address. Give the address to
+   * `discardPhoto` when no contact is saved with it after all.
+   */
+  async savePhoto(picture: Blob): Promise<string> {
+    const offline = this.refuseOffline(OFFLINE_PHOTO_MESSAGE);
+    if (offline) throw offline;
+    try {
+      await this.checkFolder();
+      const photo = await preparePhoto(picture);
+      const url = newPhotoUrl(this.bookUrl, photo);
+      this.writing.add(url);
+      try {
+        await storePhoto(this.photoFetch, url, photo);
+      } finally {
+        this.writing.delete(url);
+      }
+      return url;
+    } catch (error) {
+      this.onError(
+        error instanceof ContactPhotoError || privacyRefusal(error)
+          ? writeMessage(error)
+          : "Could not save the photo. Please try again.",
+      );
+      throw error;
+    }
+  }
+  /** Delete a photo from `savePhoto` unless a contact has it. */
+  async discardPhoto(url: string): Promise<void> {
+    this.release(url);
+    await this.refresh(false);
   }
   setOnline(online: boolean) {
     const back = online && !this.online;
@@ -1207,14 +1296,15 @@ export class ContactsController {
           // The pod's current details (perhaps set by another app) plus this edit.
           throw new OfflineChangeConflict(person.data.name, "invalid");
         }
+        if (next.photo !== person.data.photo) this.release(person.data.photo);
         await this.model.updateContact(this.book(data), person, next);
       },
     };
   }
   /** While offline nothing is written; a refresh checks the connection again. */
-  private refuseOffline() {
+  private refuseOffline(message = OFFLINE_MESSAGE) {
     if (this.online && !this.current.offline) return undefined;
-    this.onError(OFFLINE_MESSAGE);
+    this.onError(message);
     void this.refresh();
     return new ContactsOfflineError();
   }
@@ -1240,10 +1330,14 @@ export class ContactsController {
       if (failure || reload !== "none") {
         // Partial multi-document writes must reconcile even after failure. A conflicting edit
         // wrote nothing and has already noted the document to read.
-        const written = failure ? failure.error instanceof EditConflictError : reload === "written";
+        // Everything is read before a photo is deleted, to see that no other contact uses it.
+        const written = failure
+          ? failure.error instanceof EditConflictError
+          : reload === "written" && !this.released.length;
         try {
           this.confirm(written ? await this.readWritten() : await this.load(false));
           if (failure && writing && mutation.landed?.(this.baseline)) failure = undefined;
+          if (!written) this.deleteReleased();
         } catch (error) {
           this.loadError = error;
           // It was saved, so it stays shown until the contacts can be read again.
@@ -1477,8 +1571,11 @@ export class ContactsController {
       }),
       write: async (data) => {
         const person = this.person(data, id);
-        const save = (current: Snapshot<ContactData>) =>
-          this.model.updateContact(this.book(data), current, next(current.data));
+        const save = async (current: Snapshot<ContactData>) => {
+          const changed = next(current.data);
+          if (changed.photo !== current.data.photo) this.release(current.data.photo);
+          await this.model.updateContact(this.book(data), current, changed);
+        };
         try {
           await save(person);
         } catch (error) {
@@ -1794,10 +1891,12 @@ export class ContactsController {
         // Try every item, so one conflict doesn't strand the rest; report the first failure.
         let failure: unknown;
         for (const item of data.trash)
-          if (targets.has(item.url))
+          if (targets.has(item.url)) {
+            this.release(item.data.contact.photo);
             await ensureDeleted(this.model, item).catch((error: unknown) => {
               failure ??= error;
             });
+          }
         if (failure !== undefined) throw failure;
       },
     });

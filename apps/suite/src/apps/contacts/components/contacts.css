@@ -353,6 +353,71 @@
 .con-avatar-large [data-slot="avatar-fallback"] {
   font-size: 28px;
 }
+.con-photo {
+  display: grid;
+  gap: var(--space-3);
+}
+.con-photo-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+.con-photo-row .con-avatar-large {
+  margin: 0;
+}
+.con-photo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.con-photo-pick {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--control-h);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--input);
+  border-radius: var(--radius);
+  background: var(--surface);
+  font-weight: 500;
+  cursor: pointer;
+}
+.con-photo-pick:hover {
+  background: var(--surface-2);
+}
+.con-photo-pick:focus-within {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+@media (pointer: fine) {
+  .con-photo-camera {
+    display: none;
+  }
+}
+.con-crop-square {
+  justify-self: center;
+  width: min(320px, 100%);
+  height: auto;
+  aspect-ratio: 1;
+  border-radius: var(--radius);
+  cursor: grab;
+  touch-action: none;
+}
+.con-crop-square:active {
+  cursor: grabbing;
+}
+.con-crop-square:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.con-crop-zoom {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 44px;
+}
 .con-chips {
   display: flex;
   gap: 4px;

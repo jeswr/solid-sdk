@@ -75,6 +75,7 @@ const TEXT_FIELDS = [
   "nickname",
   "birthday",
   "note",
+  "photo",
 ] as const;
 
 export function validateContacts(contacts: readonly ListContact[]): void {

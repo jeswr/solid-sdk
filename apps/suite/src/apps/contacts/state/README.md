@@ -23,6 +23,13 @@
   restores it from the trash (or, for a token journaled before trash existed, re-creates that
   confirmed RDF and its memberships). `restore(snapshot, labelIds)` re-creates its original
   document and surviving memberships.
+- Photos: `savePhoto(blob)` stores a picture in the address book's `photos/` folder and resolves
+  with the address for a contact's `photo`; `discardPhoto(url)` deletes one that no contact was
+  saved with. A photo that an edit replaces, or whose contact is deleted for good, is deleted once
+  a full read shows that no contact and nothing in Trash uses it. A merge deletes no photo.
+  `useStoredPhoto(url)` (`use-photo.tsx`, `photos.ts`) gives an `<img>` address for a photo in the
+  person's own storage: read when first shown, four at a time, and kept for the visit. A photo on
+  another host is never read by itself; the card asks first.
 - Trash: `data.trash` lists trashed contacts newest first (`data.trashIncomplete` when some could
   not be read). `restoreTrash(url)`, `purge(urls)` (delete for ever) and `emptyTrash()`.
 - Labels use `createLabel(name)`, `renameLabel(id, name)`, `deleteLabel(id)` and

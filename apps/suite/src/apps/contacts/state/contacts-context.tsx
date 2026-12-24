@@ -121,6 +121,8 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
     );
     return controller;
   }, [session, cache]);
+  // Photos shown during this visit are let go of when it ends.
+  useEffect(() => () => controller?.photos.clear(), [controller]);
   // Back online: replace the saved copy with the pod's contacts (and resume pending changes).
   // Gone offline after a load failed (before the shell noticed): try again from the saved copy.
   useEffect(() => {

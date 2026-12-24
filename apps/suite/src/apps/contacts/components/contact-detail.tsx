@@ -44,6 +44,7 @@ import {
   messageHref,
   projectContact,
 } from "../state/data";
+import { useHoldsPhoto } from "../state/use-photo";
 import { useForgetRecent } from "../state/use-recent";
 import { useUsage } from "../state/use-usage";
 import { downloadContacts } from "./contact-export";
@@ -91,6 +92,8 @@ export function ContactDetail({ contactRef, onClose }: { contactRef: string; onC
     back.current?.focus();
   }, [contactRef]);
   const person = state.contact;
+  // One in the person's own storage asks nobody else, so it shows at once.
+  const photo = useHoldsPhoto(person?.data.photo) ? undefined : person?.data.photo;
   const webId = safeHttpIri(person?.data.webId);
   const own = session.status === "ready" && session.session.webId === webId;
   const canMessage = !!webId && !own && hasApp("chat");
@@ -177,34 +180,29 @@ export function ContactDetail({ contactRef, onClose }: { contactRef: string; onC
                 <ContactAvatar
                   contact={contact}
                   large
-                  photo={shownPhoto === person.data.photo ? shownPhoto : undefined}
+                  photo={shownPhoto === photo ? shownPhoto : undefined}
                   onPhotoError={() => {
                     setFailedPhoto(shownPhoto);
                     setShownPhoto(undefined);
                   }}
                 />
                 <h2>{person.data.name}</h2>
-                {person.data.photo && (
+                {photo && (
                   // One button for both, so it keeps the focus when it is pressed.
                   <Button
                     variant="ghost"
                     size="sm"
                     onClick={() => {
                       setFailedPhoto(undefined);
-                      setShownPhoto(
-                        shownPhoto === person.data.photo ? undefined : person.data.photo,
-                      );
+                      setShownPhoto(shownPhoto === photo ? undefined : photo);
                     }}
                   >
-                    {shownPhoto === person.data.photo ? "Hide photo" : "Show photo"}
+                    {shownPhoto === photo ? "Hide photo" : "Show photo"}
                   </Button>
                 )}
-                {person.data.photo && (
-                  <p
-                    role="status"
-                    className={failedPhoto === person.data.photo ? undefined : "sr-only"}
-                  >
-                    {failedPhoto === person.data.photo ? "The photo couldn't be loaded." : ""}
+                {photo && (
+                  <p role="status" className={failedPhoto === photo ? undefined : "sr-only"}>
+                    {failedPhoto === photo ? "The photo couldn't be loaded." : ""}
                   </p>
                 )}
                 {person.data.organization && person.data.organization !== person.data.name && (
