@@ -337,7 +337,7 @@ c:CORE-E-6 a ans:Clause;
     dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
     ans:section "5.2 Before an action is taken";
     ans:level level:MUST;
-    ans:text "A message that leaves MUST carry, for each item of data in it, terms at\n  least as strict as those the sender is itself bound by, and the quality information of\n  each claim. A claim that was derived, estimated or reported by the principal MUST NOT be\n  presented as a first-hand statement from an authority. The message carries what its\n  receiver needs to check it.";
+    ans:text "A message that leaves MUST carry, for each item of data in it, terms at\n  least as strict as those the sender is itself bound by, and the quality information of\n  each claim. A claim that was derived, estimated or reported by the principal MUST NOT be\n  presented as a first-hand statement from an authority. The message carries what its\n  receiver needs to check it.\n  Content that the agent holds only because another party's agent delivered it MAY be passed\n  on under the purpose that party declared for it, or one narrower than it. Any other purpose\n  has to come from the principal or the mandate. The declared purpose counts only once the message that declared it has been admitted. The agent keeps with the content\n  that the purpose is the other party's word and not the principal's, and the record of the\n  release says so. This adds a limit and takes none away: the terms on the content and\n  CORE-E-4 apply as before. An agent's policy MAY be stricter and require a purpose that the\n  principal or the mandate gave.";
     ans:formalisation ans:ProseOnly;
     ans:proseOnlyBecause "Terms strength and claim provenance require the outgoing payload and input data.".
 
