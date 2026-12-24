@@ -119,6 +119,14 @@ describe("destinationGuard against a stubbed pod", () => {
     expect(await destinationGuard(session)(originals)).toBe(false);
     expect(writes(requests)).toEqual([]);
   });
+  it("refuses a folder just created whose own access can't be written", async () => {
+    // This pod takes no writes.
+    const { session, requests } = pod({
+      [`${root}.acl`]: wac(root, `acl:agent <${owner}>`, ownerAll),
+    });
+    expect(await destinationGuard(session)(originals, { created: true })).toBe(false);
+    expect(writes(requests).map(({ url }) => url)).toEqual([`${originals}.acl`]);
+  });
   it("refuses when no access document can be read at all", async () => {
     const { session } = pod({});
     expect(await destinationGuard(session)(originals)).toBe(false);
