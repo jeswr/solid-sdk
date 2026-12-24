@@ -323,6 +323,24 @@ export function PermissionsScreen({ history = false }: { history?: boolean }) {
         </ul>
       </Screen>
     );
+  // Ending permissions gives nobody anything, so a stranger's name must not take that away.
+  const standing =
+    !!data?.stranger &&
+    (previous.status === "error" ||
+      (previous.status === "ready" && previous.data.some(({ status }) => status === "active")));
+  const stop = (
+    <div className="agent-card-foot">
+      <Button
+        ref={stopButton}
+        variant="outline"
+        disabled={busy || !!pending}
+        onClick={() => setStopping(true)}
+      >
+        Stop using these permissions
+      </Button>
+      <p className="agent-muted">Your agent then can't do anything until you give it new ones.</p>
+    </div>
+  );
   return (
     <Screen title="Permissions" lead="What your agent may do, and what it has to ask you about.">
       {(query.status === "loading" || (outdated && !query.failed)) && (
@@ -368,36 +386,28 @@ export function PermissionsScreen({ history = false }: { history?: boolean }) {
             {data.mandate ? (
               <>
                 <MandateDescription mandate={data.mandate} accounts={data.accounts} />
-                <div className="agent-card-foot">
-                  <Button
-                    ref={stopButton}
-                    variant="outline"
-                    disabled={busy || !!pending}
-                    onClick={() => setStopping(true)}
-                  >
-                    Stop using these permissions
-                  </Button>
-                  <p className="agent-muted">
-                    Your agent then can't do anything until you give it new ones.
-                  </p>
-                </div>
+                {stop}
               </>
             ) : data.stranger ? (
-              <div className="agent-notice" data-tone="bad" role="alert">
-                <p>
-                  <strong>Something in your pod says your agent is somebody else.</strong> You can't
-                  see or change its permissions here until that is put right, because they could go
-                  to a stranger. You can still stop your agent in Settings. If you didn't write that
-                  file yourself, delete it. Then, on your agent's computer, run{" "}
-                  <code>awp setup</code> again.
-                </p>
-                <details>
-                  <summary>Technical details</summary>
+              <>
+                <div className="agent-notice" data-tone="bad" role="alert">
                   <p>
-                    The file is <code>{data.stranger}</code>
+                    <strong>Something in your pod says your agent is somebody else.</strong> You
+                    can't see or change its permissions here until that is put right, because they
+                    could go to a stranger. You can still stop your agent in Settings
+                    {standing && ", or stop its permissions below"}. If you didn't write that file
+                    yourself, delete it. Then, on your agent's computer, run <code>awp setup</code>{" "}
+                    again.
                   </p>
-                </details>
-              </div>
+                  <details>
+                    <summary>Technical details</summary>
+                    <p>
+                      The file is <code>{data.stranger}</code>
+                    </p>
+                  </details>
+                </div>
+                {standing && stop}
+              </>
             ) : (
               <p>Nothing. Your agent needs permissions from you before it can act.</p>
             )}

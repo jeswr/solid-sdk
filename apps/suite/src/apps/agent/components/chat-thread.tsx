@@ -8,7 +8,7 @@ import { Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState 
 import { type Outlook, proposalSentence } from "../lib/approval-details";
 import type { PendingTurn } from "../lib/chat-work";
 import { formatDay, formatTime, formatWhen } from "../lib/format";
-import type { StoredMemory } from "../lib/memory";
+import type { StagedMemory } from "../lib/memory";
 import { resourceSlug } from "../lib/paths";
 import type { ProposalProgress } from "../lib/proposal-state";
 import type { Lookup } from "../lib/use-requests";
@@ -27,7 +27,7 @@ export interface ThreadRequests {
   outlook: Outlook;
   /** What the owner asked the agent to remember in this message. */
   memories(turn: string): {
-    stored: StoredMemory;
+    stored: StagedMemory;
     state: InlineMemoryState;
     decide(decision: "approve" | "deny"): void;
   }[];

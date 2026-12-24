@@ -19,6 +19,8 @@ export const contents: Answerer = ({ corpus, reading }) => {
   // "Open day" is a name, not an order to open something.
   if (nameWords(corpus, reading).has("open")) return undefined;
   if (mentions.length && /\bsay\b/u.test(full)) return undefined;
+  // "Show me the photos from Ghent" wants the photos.
+  if (reading.kind?.kinds.includes("media")) return undefined;
   const drop = stemmed("read open content summary summarise summarize");
   const terms = subject.filter((term) => !drop.has(term));
   const names = new Set(mentions.flatMap(({ stems }) => stems));
@@ -138,9 +140,33 @@ export const excerpt: Answerer = ({ corpus, reading }) => {
     first.entry,
     ...ranked.filter((hit) => hit !== first && hit.score >= limit).map(({ entry }) => entry),
   ];
+  // A text that is only the name of a note stands for that note.
+  const link = first.entry.item.text?.trim();
+  const target = link
+    ? corpus.entries.find(
+        (entry) =>
+          entry !== first.entry &&
+          WRITTEN.includes(entry.item.kind) &&
+          same(link, entry.item.title),
+      )
+    : undefined;
+  if (target) sources.splice(1, 0, target);
+  const text = excerptOf(target ?? first.entry, terms, corpus);
+  // "Did Bram agree to pay for the cake?": words from different sentences are not a yes.
+  const together = (text.match(/[^.!?;]+/gu) ?? []).some((sentence) => {
+    const shown = new Set(stems(sentence));
+    return terms.every((term) => shown.has(term));
+  });
+  const indirect =
+    /^(?:is|are|am|was|were|do|does|did|have|has|had|will|can|should)\b/u.test(reading.full) &&
+    !together;
+  // Nor is a text without a name in it the answer to "who".
+  const nobody = /^who\b/u.test(reading.full) && !corpus.mentions(text).length;
   return result(
     "excerpt",
-    excerptOf(first.entry, terms, corpus),
+    indirect || nobody
+      ? `Nothing in your pod says so directly. The closest I found: ${text}`
+      : text,
     sources.slice(0, 6),
     `The closest text about ${quote(typed(reading, terms), 120)}${during(period)}`,
   );

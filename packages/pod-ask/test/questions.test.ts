@@ -144,7 +144,11 @@ const cases: readonly (readonly [question: string, kind: string, text: string])[
     "not-found",
     "Bob Meadow is in your contacts, but no birthday is saved there.",
   ],
-  ["What should I buy Maya for her birthday?", "not-found", "Nothing in your pod answers that."],
+  [
+    "What should I buy Maya for her birthday?",
+    "not-found",
+    "I couldn't find an answer to that in your pod.",
+  ],
   [
     "What is my booking reference for Lisbon?",
     "fact",
@@ -164,9 +168,9 @@ const cases: readonly (readonly [question: string, kind: string, text: string])[
   [
     "Is my travel insurance still valid?",
     "fact",
-    "“Travel insurance” expires on Friday 8 January, in 16 days.",
+    "Yes. “Travel insurance” expires on Friday 8 January, in 16 days.",
   ],
-  ["Is my library card still valid?", "fact", "“Library card” expired on Tuesday 1 December."],
+  ["Is my library card still valid?", "fact", "No. “Library card” expired on Tuesday 1 December."],
   ["What expires in January?", "list", "“Travel insurance” expires on Friday 8 January."],
   ["Do I need to renew anything soon?", "list", "“Travel insurance” expires on Friday 8 January."],
   ["Who issued my passport?", "fact", "“Alice's passport” was issued by Example Passport Office."],
@@ -401,7 +405,7 @@ const cases: readonly (readonly [question: string, kind: string, text: string])[
   [
     "Tell me about Ghent",
     "list",
-    "Six things mention “Ghent”: two payments, two bookings, one photo or album and one journal entry.",
+    "Six things mention “Ghent”: two payments, two bookings, one photo, video or song and one journal entry.",
   ],
   [
     "Tell me about the passport",

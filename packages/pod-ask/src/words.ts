@@ -33,6 +33,11 @@ const PHRASES: readonly (readonly [RegExp, string])[] = [
     "$1 not",
   ],
   [/\b([a-z]+-)ups\b/gu, "$1up"],
+  [/\bstandups?\b/gu, "stand-up"],
+  // "Up to" is only the end of a time when a day follows it alone.
+  [/\b((?:am|are|is|was|were|have|has|been) (?:i|we|you|\p{L}+)(?: been)?) up to\b/gu, "$1 doing"],
+  [/\bwhats\b/gu, "what is"],
+  [/\bwhos\b/gu, "who is"],
   [/\bwen\b/gu, "when"],
   // How people type these on a phone.
   [/\btme\b/gu, "time"],

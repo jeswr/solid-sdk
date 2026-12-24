@@ -74,11 +74,14 @@ async function readStored<T extends StoredMemory>(
   owner: string,
   container: string,
   finish: (stored: StoredMemory) => T | Promise<T>,
+  only?: ReadonlySet<string>,
 ): Promise<Collection<T>> {
   const selected = selectMembers(
     (await client.list(container)).filter(
       (member) =>
-        !member.container && /^[A-Za-z0-9._~-]+\.trig$/.test(member.url.slice(container.length)),
+        !member.container &&
+        (!only || only.has(member.url)) &&
+        /^[A-Za-z0-9._~-]+\.trig$/.test(member.url.slice(container.length)),
     ),
   );
   // Nothing to remember costs one listing.
@@ -129,9 +132,55 @@ async function readStored<T extends StoredMemory>(
   return collection(newest(rows.flat()), { ...selected, total: selected.total });
 }
 
-/** What the agent has asked to remember, whether or not it has been decided. */
-export const readMemoryRequests = (client: AgentClient, owner: string) =>
-  readStored(client, owner, client.paths.memoryPending, (stored) => stored);
+/** A request, and what declining it would also end. */
+export interface StagedMemory extends StoredMemory {
+  /**
+   * What the agent already remembers at the address where this would be kept. A refusal covers the
+   * address, so it ends that memory too. Only another app puts a request there. It is "unknown"
+   * when something is there that can't be shown to be the owner's: an app that can write to the
+   * pod can also break the check.
+   */
+  replaces?: KeptMemory | "unknown" | undefined;
+}
+/**
+ * What the agent has asked to remember, whether or not it has been decided. With a verifier, each
+ * also says what declining it would end.
+ */
+export async function readMemoryRequests(
+  client: AgentClient,
+  owner: string,
+  verifier?: AgentVerifier,
+): Promise<Collection<StagedMemory>> {
+  const requests = await readStored(
+    client,
+    owner,
+    client.paths.memoryPending,
+    (stored): StagedMemory => stored,
+  );
+  const records = requests.flatMap((row) => ("record" in row ? [row.record] : []));
+  if (!verifier || !records.length) return requests;
+  const shared = await contract();
+  const targets = new Set(records.map(({ terms }) => terms.target));
+  // What can't be read must not hide the request, and must not pass for nothing either.
+  const [kept, names] = await Promise.all([
+    readMemories(client, owner, verifier, targets),
+    client.list(client.paths.memory).then((members) => new Set(members.map(({ url }) => url))),
+  ]).catch(() => []);
+  for (const record of records) {
+    const { target } = record.terms;
+    // A signature without its memory: another app may have put the memory aside.
+    if (!names || (!names.has(target) && names.has(shared.approvalEvidenceUrl(target))))
+      record.replaces = "unknown";
+    for (const row of kept ?? []) {
+      if (row.url !== target) continue;
+      if (!("record" in row)) record.replaces = "unknown";
+      // Anyone can write a refusal with a key nobody knows, so only the owner's own settles it.
+      else if (!row.record.refusedByOwner)
+        record.replaces = row.record.approved ? row.record : "unknown";
+    }
+  }
+  return requests;
+}
 
 /** Whether something in the pod refuses a memory, and whether the owner's key signed that. */
 type Refusal = { readonly verified: boolean } | undefined;
@@ -190,34 +239,45 @@ async function refusals(
 }
 
 /** What the agent remembers, each checked as the agent checks it before it uses one. */
-export function readMemories(client: AgentClient, owner: string, verifier: AgentVerifier) {
+export function readMemories(
+  client: AgentClient,
+  owner: string,
+  verifier: AgentVerifier,
+  only?: ReadonlySet<string>,
+) {
   let refusing: ReturnType<typeof refusals> | undefined;
-  return readStored(client, owner, client.paths.memory, async (stored): Promise<KeptMemory> => {
-    refusing ??= refusals(client, verifier);
-    const refusal = await (await refusing)(stored);
-    if (refusal)
-      return { ...stored, approved: false, refused: true, refusedByOwner: refusal.verified };
-    const ignored = { ...stored, approved: false, refused: false, refusedByOwner: false };
-    const shared = await contract();
-    const file = await ifPresent(() =>
-      client.stored(shared.approvalEvidenceUrl(stored.id), JSON_TYPE),
-    );
-    const evidence = file && shared.parseMemoryEvidence(new TextDecoder().decode(file.bytes));
-    if (!evidence) return ignored;
-    const claims = await readApprovalClaims(evidence.document, evidence.id);
-    const approved =
-      claims?.decision === "approve" &&
-      (await verifier.verifyApproval(evidence.document, {
-        id: evidence.id,
-        approves: stored.terms.pending,
-        termsDigest: stored.termsDigest,
-      })) === "verified";
-    return { ...ignored, approved };
-  });
+  return readStored(
+    client,
+    owner,
+    client.paths.memory,
+    async (stored): Promise<KeptMemory> => {
+      refusing ??= refusals(client, verifier);
+      const refusal = await (await refusing)(stored);
+      if (refusal)
+        return { ...stored, approved: false, refused: true, refusedByOwner: refusal.verified };
+      const ignored = { ...stored, approved: false, refused: false, refusedByOwner: false };
+      const shared = await contract();
+      const file = await ifPresent(() =>
+        client.stored(shared.approvalEvidenceUrl(stored.id), JSON_TYPE),
+      );
+      const evidence = file && shared.parseMemoryEvidence(new TextDecoder().decode(file.bytes));
+      if (!evidence) return ignored;
+      const claims = await readApprovalClaims(evidence.document, evidence.id);
+      const approved =
+        claims?.decision === "approve" &&
+        (await verifier.verifyApproval(evidence.document, {
+          id: evidence.id,
+          approves: stored.terms.pending,
+          termsDigest: stored.termsDigest,
+        })) === "verified";
+      return { ...ignored, approved };
+    },
+    only,
+  );
 }
 
 export type MemoryDecision = "pending" | "approved" | "denied";
-export interface MemoryRequest extends StoredMemory {
+export interface MemoryRequest extends StagedMemory {
   state: MemoryDecision;
 }
 /**
@@ -226,7 +286,7 @@ export interface MemoryRequest extends StoredMemory {
  * text only. Nothing settles a request on incomplete evidence.
  */
 export function memoryRequests(
-  requests: readonly StoredMemory[],
+  requests: readonly StagedMemory[],
   approvals: readonly DisplayApproval[],
   now: number,
   complete: boolean,

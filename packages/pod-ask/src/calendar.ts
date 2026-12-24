@@ -20,7 +20,9 @@ export class Calendar {
   readonly now: Moment;
   readonly today: string;
 
+  readonly zone: string;
   constructor(now: Date, timeZone?: string) {
+    this.zone = timeZone ?? "";
     const options: Intl.DateTimeFormatOptions = {
       year: "numeric",
       month: "2-digit",
