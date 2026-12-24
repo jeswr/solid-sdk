@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope } from "@jeswr/guarded-fetch";
 import { diaryTriggers, type SafetyContext } from "@jeswr/health-insights";
@@ -35,7 +36,7 @@ import {
 import { Container } from "@solid/object";
 import { DataFactory, Store } from "n3";
 import { diaryDay } from "../diary-time";
-import { emptyHealthDocument, HealthIoError, type Range } from "../model";
+import { emptyHealthDocument, HealthIoError, type HealthStoreOptions, type Range } from "../model";
 import type { HealthPrivacyError } from "../model/privacy";
 import { sameQuadsByValue } from "./quad-value";
 import { createHealthDataStore } from "./store";
@@ -246,7 +247,12 @@ export function diaryLabel(entry: DiaryDraft): string {
 }
 
 /** Account-scoped diary operations; Health's existing store owns privacy verification. */
-export function createDiaryStore(fetch: typeof globalThis.fetch, storage: string, owner: string) {
+export function createDiaryStore(
+  fetch: typeof globalThis.fetch,
+  storage: string,
+  owner: string,
+  options: HealthStoreOptions = {},
+) {
   // Solid requires an explicit BasicContainer link on PUT-created containers.
   const transport: typeof globalThis.fetch = (input, init) => {
     if (init?.method === "PUT" && String(input).endsWith("/")) {
@@ -256,7 +262,7 @@ export function createDiaryStore(fetch: typeof globalThis.fetch, storage: string
     }
     return fetch(input, init);
   };
-  const store = createHealthDataStore(transport, storage, owner);
+  const store = createHealthDataStore(transport, storage, owner, options);
   const base = `${store.base}diary/`;
   const originals = new WeakMap<DiaryEntry, DatasetCore>();
   const scoped = (url: string) => {
@@ -527,12 +533,15 @@ export function createDiaryStore(fetch: typeof globalThis.fetch, storage: string
     ]);
     return result.sort((a, b) => b.at.getTime() - a.at.getTime() || a.url.localeCompare(b.url));
   }
+  const made = new Set<string>();
   async function container(path: string) {
+    if (made.has(path)) return;
     try {
       await store.write(path, emptyHealthDocument(), { create: true });
     } catch (error) {
       if (!conflict(error)) throw error;
     }
+    if (options.demoSample) made.add(path);
   }
   async function confirmPrivate(url: string, written: Response | undefined) {
     try {

@@ -1,8 +1,9 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { ResponseBodyLimitError, readBoundedText } from "@jeswr/guarded-fetch";
-import { createHealthStore, MAX_HEALTH_BODY_BYTES } from "../model";
+import { createHealthStore, type HealthStoreOptions, MAX_HEALTH_BODY_BYTES } from "../model";
 
 /** A lost create response is recoverable only when the stored resource matches. */
 async function createOrConfirm(
@@ -73,6 +74,7 @@ export function createHealthDataStore(
   fetch: typeof globalThis.fetch,
   storageRoot: string,
   owner: string,
+  options?: HealthStoreOptions,
 ) {
-  return createHealthStore(healthTransport(fetch), storageRoot, owner);
+  return createHealthStore(healthTransport(fetch), storageRoot, owner, options);
 }

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 // sst-sljm (Diary F16): the Health demo seed reserves its clock first and writes a completion
 // marker last, so an interrupted seed resumes on a later visit with the same data.
 import { expect, it } from "vitest";
@@ -110,4 +111,27 @@ it("refuses a clock marker that holds no clock", async () => {
   await store.initialize();
   await store.write(".sample-progress.ttl", emptyHealthDocument(), { create: true });
   await expect(ensureSample(session(), NOW)).rejects.toThrow("Couldn't check your Health storage");
+});
+
+// Each save used to set up and check every folder again: some 4,700 requests, and five seconds of
+// "Opening Health" on the first visit to the demo.
+it("sets up the diary's folders once each, and leaves every one of them private", async () => {
+  const folders: string[] = [];
+  let requests = 0;
+  const { pod, session } = demo((pod) => async (input, init) => {
+    requests++;
+    if (init?.method === "PUT" && String(input).endsWith("/")) folders.push(String(input));
+    return pod.fetch(input, init);
+  });
+  await ensureSample(session(), NOW);
+  const diary = folders.filter((folder) => folder.startsWith(`${ROOT}health/diary/`));
+  expect(diary.length).toBeGreaterThan(0);
+  expect(new Set(diary).size).toBe(diary.length);
+  expect(requests).toBeLessThan(1600);
+  // A store for a real save finds nothing to repair.
+  const store = createHealthDataStore(pod.fetch, ROOT, OWNER);
+  expect(await store.inspectFolder()).toEqual({ state: "private" });
+  await expect(
+    store.write("diary/2026-11/after.ttl", emptyHealthDocument(), { create: true }),
+  ).resolves.toBeDefined();
 });
