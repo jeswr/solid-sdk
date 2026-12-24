@@ -14,7 +14,9 @@ import { done, list, tasks, topic } from "./answers/lists.js";
 import { messages, unanswered } from "./answers/messages.js";
 import { balances, payer, spending } from "./answers/money.js";
 import { averages, billDay, moved, owing, regulars, topDay, topPayees } from "./answers/rates.js";
+import { cells, namedSheet } from "./answers/sheets.js";
 import { contents, excerpt, guide } from "./answers/text.js";
+import { ticks } from "./answers/ticks.js";
 import {
   agenda,
   around,
@@ -30,6 +32,7 @@ import {
   where,
   whole,
 } from "./answers/times.js";
+import { trends } from "./answers/trends.js";
 import { Calendar, daysBetween, writingIn } from "./calendar.js";
 import { Claims } from "./claims.js";
 import { Corpus, type Entry, fact } from "./corpus.js";
@@ -49,6 +52,9 @@ const ANSWERERS: readonly Answerer[] = [
   readings,
   workouts,
   overview,
+  trends,
+  ticks,
+  namedSheet,
   arrival,
   balances,
   covered,
@@ -83,6 +89,7 @@ const ANSWERERS: readonly Answerer[] = [
   billDay,
   where,
   missingAttribute,
+  cells,
   contents,
   guide,
   list,
@@ -162,24 +169,110 @@ function except(asked: string, corpus: Corpus): PodAnswer | undefined {
   };
 }
 
-/** "Did Maya email me or did I email Maya?" is two questions, when each has an answer. */
+/** The words that a question begins with, so that the half of a sentence is one by itself. */
+const ASKS =
+  "(?:what|when|where|who|whose|which|how|did|do|does|have|has|is|are|am|was|were|can|will)";
+const HALVES = [
+  // "Did Maya email me or did I email Maya?"
+  /^((?:did|do|does|have|has|is|are|was|were) .+?),? or ((?:did|do|does|have|has|is|are|was|were) .+)$/iu,
+  new RegExp(`^(${ASKS}(?:['’]s)? .+?),? (?:and|&) (?:also )?(${ASKS}(?:['’]s)?\\b.*)$`, "iu"),
+] as const;
+
+const isClear = ({ kind, unchecked, understood }: PodAnswer) =>
+  kind !== "excerpt" && !unchecked && !!understood;
+/** "When do I fly to Lisbon and where am I staying?" is two questions, when each has an answer. */
 function both(asked: string, corpus: Corpus): PodAnswer | undefined {
-  const [, one, two] =
-    /^((did|do|does|have|has|is|are|was|were) .+?),? or ((?:did|do|does|have|has|is|are|was|were) .+)$/iu
-      .exec(asked)
-      ?.filter((_, at) => at !== 2) ?? [];
-  if (!one || !two) return undefined;
-  const answers = [solveOne(one, corpus), solveOne(two, corpus)];
-  const plain = answers.every(
-    ({ kind, unchecked, understood }) => kind !== "excerpt" && !unchecked && understood,
-  );
-  if (!plain || answers[0]?.text === answers[1]?.text) return undefined;
-  return {
-    kind: answers.every(({ kind }) => kind === "not-found") ? "not-found" : "list",
-    text: answers.map(({ text }) => text).join(" "),
-    sources: [...new Set(answers.flatMap(({ sources }) => sources))],
-    understood: answers.map(({ understood }) => understood).join("; "),
-  };
+  for (const halves of HALVES) {
+    const [, one, two] = halves.exec(asked) ?? [];
+    if (!one || !two) continue;
+    const first = solveOne(one, corpus);
+    if (!isClear(first)) continue;
+    const second = secondHalf(one, two.replace(/[?.! ]+$/u, ""), first, corpus);
+    if (first.text === second?.text) continue;
+    if (!second) {
+      if (
+        first.kind === "not-found" ||
+        halves === HALVES[0] ||
+        !solveOne(asked, corpus).text.startsWith(first.text)
+      )
+        continue;
+      // The half that has no answer is named, or the other would seem to be all there is.
+      return {
+        ...first,
+        text: `${first.text} I couldn't find an answer to ${quote(two.replace(/[?.! ]+$/u, ""), 80)}.`,
+      };
+    }
+    // "What is on tomorrow and what is due?": the first answer can have all of the second in it.
+    const known =
+      second.kind === "list" &&
+      first.kind === "list" &&
+      second.sources.every(({ title }) => first.text.includes(clean(title, 80)));
+    if (
+      known ||
+      (/^where\b/iu.test(two) &&
+        first.text.includes(clean(second.sources[0]?.location ?? "\n", 80)))
+    )
+      return first;
+    const answers = [first, second];
+    return {
+      kind: answers.every(({ kind }) => kind === "not-found") ? "not-found" : "list",
+      text: answers.map(({ text }) => text).join(" "),
+      sources: [...new Set(answers.flatMap(({ sources }) => sources))],
+      understood: answers.map(({ understood }) => understood).join("; "),
+    };
+  }
+  return undefined;
+}
+/** The second half as it stands, or with what it takes from the first: "it", the place or the day. */
+function secondHalf(
+  one: string,
+  two: string,
+  first: PodAnswer,
+  corpus: Corpus,
+): PodAnswer | undefined {
+  const [own, before] = [read(two, corpus), read(one, corpus)];
+  const [source] = first.sources;
+  const it = /\b(?:it|that|they|them|there|this)\b/iu;
+  const title = source && `"${clean(source.title, 80).replace(/"/gu, "")}"`;
+  const day = own.period
+    ? ""
+    : before.taken.map(([start, end]) => before.full.slice(start, end).trim()).join(" ");
+  const things = before.said
+    .filter(({ term }) => before.subject.includes(term) && !own.subject.includes(term))
+    .map(({ word }) => word)
+    .join(" ");
+  const person =
+    before.mentions[0]?.people[0]?.name ?? (source?.kind === "contact" ? source.title : undefined);
+  const spent = /^how much (?:did|do|have) (?:i|we) \w+/iu.exec(one)?.[0];
+  const alone = !own.mentions.length && !own.terms.length && !own.period && !it.test(two);
+  const tries = [
+    // "How much on groceries last month and how much on eating out?"
+    ...(spent && /^how much (?:on|for|in|at)\b/iu.test(two)
+      ? [`${two.replace(/^how much/iu, spent)} ${day}`]
+      : []),
+    ...(person && /\b(?:her|his|him|he|she|their|them|they)\b/iu.test(two)
+      ? [
+          two
+            .replace(
+              /\b(?:his|their|her(?= (?:email|phone|number|address|birthday|job)\b))\b/iu,
+              `${person}'s`,
+            )
+            .replace(/\b(?:her|him|he|she|them|they)\b/iu, person),
+        ]
+      : []),
+    ...(it.test(two) && title ? [two.replace(it, title)] : []),
+    ...(/^(?:when|where)$/iu.test(two) && title ? [`${two} is ${title}`] : []),
+    ...(alone && title && /^who(?:'s|\b)/iu.test(two) ? [`${two} to ${title}`] : []),
+    ...(alone && things ? [`${two} in ${things}`, `${two} for ${things}`] : []),
+    ...(day ? [`${two} ${day}`] : []),
+    two,
+  ];
+  for (const question of tries) {
+    const answer = solveOne(`${question}?`, corpus);
+    if (isClear(answer) && answer.kind !== "not-found") return answer;
+  }
+  const answer = solveOne(`${two}?`, corpus);
+  return isClear(answer) ? answer : undefined;
 }
 
 function solveOne(asked: string, corpus: Corpus): PodAnswer {
@@ -223,6 +316,12 @@ function solveOne(asked: string, corpus: Corpus): PodAnswer {
       // Another reading may take every word into account. If none does, the first one stands.
       closest ??= caveated(found, left);
       continue;
+    }
+    // "I found no payment for photography" does not stand when a spreadsheet has it.
+    if (found.kind === "not-found" && answerer !== cells) {
+      const inSheet = new Claims(reading);
+      const cell = cells({ ...context, claims: inSheet });
+      if (cell && !inSheet.left(cell, corpus).length) return whole(cell, context);
     }
     if (closest && !["fact", "list", "total"].includes(found.kind)) continue;
     const answer = whole(found, attempt);

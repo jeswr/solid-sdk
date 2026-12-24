@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 /** What the owner wrote or saved: notes, documents, sheets, slides, journal, recipes, links. */
-import type { PodItem } from "@jeswr/pod-ask";
+import type { PodCheck, PodItem, PodTable } from "@jeswr/pod-ask";
 import { serialize } from "@jeswr/rdf-serialize";
 import { parseBookmark } from "@jeswr/solid-bookmark";
 import { parseDocument } from "@jeswr/solid-docs/document";
@@ -9,6 +9,7 @@ import { parseRecipe } from "@jeswr/solid-recipe";
 import { readWorkbookDataset } from "@jeswr/solid-sheets";
 import { parseDeck } from "@jeswr/solid-slides";
 import { noteText } from "@/apps/notes/lib/model/text";
+import { checklistItems } from "@/apps/notes/lib/ui/checklist";
 import { parseCsv, sniffDelimiter } from "@/apps/sheets/lib/csv";
 import { deckHref } from "@/apps/slides/lib/deck-link";
 import { encodeRef } from "@/lib/refs";
@@ -31,42 +32,66 @@ export const writing: ItemReader = ({ url, dataset, modified }, source) => {
       date: document.created,
       from: document.creator === source.owner.webId ? undefined : source.person(document.creator),
       facts: /\/archive\//.test(source.path(url)) ? fact("status", "archived") : [],
+      checks: checks(document.body, document.format === "text/html"),
       modified: document.modified ?? modified,
     }),
   ];
 };
 
-/** Rows read as sentences: "Paid by: Alice, Amount: 408", so that one line answers for itself. */
-export function rows(csv: string): string {
+/** The boxes to tick in a text, from Notes and Docs or from a Markdown file. */
+export function checks(body: string, html: boolean): PodCheck[] {
+  if (html)
+    return checklistItems(body)
+      .filter(({ text }) => text)
+      .map(({ text, checked }) => ({ text, done: checked }));
+  return [...body.matchAll(/^[ \t]*[-*+] \[([ xX])\][ \t]+(\S.*)$/gmu)].map(
+    ([, mark, text = ""]) => ({
+      text: text.trim(),
+      done: mark !== " ",
+    }),
+  );
+}
+
+function table(csv: string, name?: string): PodTable {
   const [header = [], ...lines] = parseCsv(csv, { delimiter: sniffDelimiter(csv) });
-  return lines
+  const trimmed = (cells: readonly string[]) => cells.map((cell) => cell.trim());
+  return {
+    ...(name ? { name } : {}),
+    columns: trimmed(header),
+    rows: lines.map(trimmed).filter((cells) => cells.some(Boolean)),
+  };
+}
+/** Rows read as sentences: "Paid by: Alice, Amount: 408", so that one line answers for itself. */
+const sentences = ({ columns, rows }: PodTable) =>
+  rows
     .map((cells) =>
       cells
         .map((cell, column) => {
-          const label = header[column]?.trim();
-          return cell.trim() && (column && label ? `${label}: ${cell.trim()}` : cell.trim());
+          const label = columns[column];
+          return cell && column && label ? `${label}: ${cell}` : cell;
         })
         .filter(Boolean)
         .join(", "),
     )
-    .filter(Boolean)
     .join("\n");
-}
-const tableText = (body: string) => {
+export const rows = (csv: string): string => sentences(table(csv));
+/** The cells of a sheet with the same as text. One that can't be read as a table is only text. */
+function sheet(body: string, name?: string): { text: string; tables: PodTable[] } {
   try {
-    return rows(body);
+    const cells = table(body, name);
+    return { text: sentences(cells), tables: [cells] };
   } catch {
-    return body;
+    return { text: body, tables: [] };
   }
-};
+}
 export const workbook: ItemReader = ({ url, dataset }, source) => {
   const container = new URL("./", url).href;
   const book = readWorkbookDataset(container, dataset);
-  const text = book.sheets.map(({ number, name }) => {
+  const sheets = book.sheets.flatMap(({ number, name }) => {
     const body = source.documents.find(
       (document) => document.url === `${container}sheets/${number}.csv`,
     )?.body;
-    return body ? `${name}\n${tableText(body)}` : "";
+    return body ? [{ name, ...sheet(body, name) }] : [];
   });
   return [
     item({
@@ -75,7 +100,8 @@ export const workbook: ItemReader = ({ url, dataset }, source) => {
       app: "sheets",
       href: `/sheets/s/${encodeRef(container)}`,
       title: book.title,
-      text: text.join("\n"),
+      text: sheets.map(({ name, text }) => `${name}\n${text}`).join("\n"),
+      tables: sheets.flatMap(({ tables }) => tables),
       modified: isoOf(book.modified),
     }),
   ];
@@ -189,21 +215,29 @@ const fileName = (url: string) => {
     return name;
   }
 };
+/** The folder that somebody put a file in, below the one that holds all of Drive. */
+const folderName = (path: string) => {
+  const folders = path.split("/").slice(1, -1);
+  return folders.length ? fileName(folders.at(-1) as string) : undefined;
+};
 /** A plain text or CSV file in Drive. A file that belongs to an app's own item is not one. */
 export function textFile(document: PodDocument, source: PodSource): PodItem[] {
   const { url, body = "", modified } = document;
   if (!body.trim() || /^sheets\/[^/]+\/sheets\//.test(source.path(url))) return [];
   const name = fileName(url);
-  const table = /\.csv$/i.test(name);
+  const cells = /\.csv$/i.test(name) ? sheet(body) : undefined;
   const heading = /^#\s+(.+)$/m.exec(body)?.[1];
   return [
     item({
       url,
-      kind: table ? "sheet" : "document",
+      kind: cells ? "sheet" : "document",
       app: "drive",
       href: driveHref(url),
       title: heading ?? name.replace(/\.[a-z0-9]{1,5}$/i, ""),
-      text: table ? tableText(body) : body,
+      group: folderName(source.path(url)),
+      text: cells?.text ?? body,
+      tables: cells?.tables,
+      checks: cells ? [] : checks(body, false),
       modified,
     }),
   ];

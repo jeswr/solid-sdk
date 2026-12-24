@@ -135,7 +135,8 @@ export function read(question: string, corpus: Corpus): Reading {
   const masked = withoutNames(full, all);
   const spokenPast = PAST.test(full) && !/\bhad better\b/u.test(full);
   // "My spending in October" is about the one that is over, though no verb says so.
-  const looksBack = spokenPast || (SPENDING.test(full) && !COMING.test(full));
+  const looksBack =
+    spokenPast || ((SPENDING.test(full) || /\bsince\b/u.test(full)) && !COMING.test(full));
   const { period, rest: left, taken, impossible } = readPeriod(masked, corpus.calendar, looksBack);
   // "In April" is the month, whoever else has that name.
   const mentions = all.filter(
