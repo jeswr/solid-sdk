@@ -247,7 +247,7 @@ function Connected({ controller, session }: { controller: PlacesController; sess
   const open = !!shown;
   const wasOpen = useRef(open);
   /** What the open place was opened with, and whether by a key. */
-  const row = useRef<Element | null>(null);
+  const row = useRef<HTMLElement | null>(null);
   const byKey = useRef(false);
   // Closing the pane, or deleting the place in it, takes the button that was pressed with it.
   useEffect(() => {
@@ -296,7 +296,7 @@ function Connected({ controller, session }: { controller: PlacesController; sess
   const goTo = (next: View) => go({ view: next, place: undefined });
   const hrefTo = (next: View) => routeHref(pathname, { ...route, view: next, place: undefined });
   const select = (url: string) => {
-    row.current = document.activeElement;
+    row.current = document.activeElement as HTMLElement | null;
     byKey.current = !!row.current?.matches(":focus-visible");
     go({ place: placeKey(url) });
   };
@@ -479,6 +479,7 @@ function Connected({ controller, session }: { controller: PlacesController; sess
         ) : undefined
       }
       onDetailsClose={() => go({ place: undefined })}
+      detailsReturnFocus={row}
     >
       <UndoKey latest={latest} />
       <div className="pl-page">

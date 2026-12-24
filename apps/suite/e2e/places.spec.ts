@@ -301,7 +301,9 @@ test("adds a place from one search, sent only when asked", async ({ page }) => {
   await found.nth(0).getByRole("button").click();
   await expect(add.getByLabel("Name", { exact: true })).toHaveValue("Fictional tearoom");
   await expect(add.getByLabel("Category")).toContainText("Food");
-  await expect(add.getByLabel("Address")).toHaveValue("1 Voldersstraat, Gent, België");
+  await expect(add.getByLabel("Address", { exact: true })).toHaveValue(
+    "1 Voldersstraat, Gent, België",
+  );
   await expect(add.getByRole("application", { name: "Chosen position" })).toBeVisible();
   // One press more, and it is saved.
   await expect(add.getByRole("button", { name: "Save place" })).toBeFocused();
@@ -601,7 +603,7 @@ test("works by keyboard: open, close, change the day, delete and undo", async ({
   await expect(summary.first()).toContainText(/^Yesterday: \d+ visits/);
   await page.getByRole("button", { name: "Previous day" }).press("Enter");
   await expect(summary.first()).not.toContainText("Yesterday");
-  await expect(summary.first()).toContainText(/^\w+day \d+ \w+: \d+ visits/);
+  await expect(summary.first()).toContainText(/^\w+day, \w+ \d+: \d+ visits/);
   if (phone) await check(page);
 });
 
@@ -617,6 +619,8 @@ test("holds hundreds of places and very long names", async ({ page }) => {
     mimeType: "application/gpx+xml",
     buffer: Buffer.from(`<gpx version="1.1">${points.join("")}</gpx>`),
   });
+  // What the file holds, and the button for it, used to be below the end of a phone's screen.
+  await expect(page.getByRole("button", { name: "Import", exact: true })).toBeInViewport();
   await page.getByRole("button", { name: "Import", exact: true }).click();
   await expect(page.getByRole("button", { name: "Imported" })).toBeVisible({ timeout: 60_000 });
   await show(page, "Places");
@@ -641,11 +645,11 @@ test("asks before a reload loses a place that is half filled in", async ({ page 
   await searchBox(add).fill("51.2, 3.5");
   await add.getByLabel("Name", { exact: true }).fill("Heron bridge");
   const asked = page.waitForEvent("dialog");
-  const reloading = page.reload().catch(() => {});
+  // Not page.reload(), which goes on waiting for a load that has been called off.
+  await page.evaluate(() => setTimeout(() => location.reload()));
   const question = await asked;
   expect(question.type()).toBe("beforeunload");
   await question.dismiss();
-  await reloading;
   await expect(add.getByLabel("Name", { exact: true })).toHaveValue("Heron bridge");
 });
 
@@ -704,6 +708,7 @@ test("filters and sorts places, and puts a deleted place back with its visits", 
   await page.getByRole("button", { name: "Clear filters" }).click();
   await expect(names).toHaveCount(all);
   await check(page);
+  const at = (await names.allTextContents()).indexOf("Fern & Finch café");
   await placeRows(page).getByRole("button", { name: "Fern & Finch café" }).click();
   const details = page.getByRole("region", REGION);
   await details.getByRole("button", { name: "Delete place" }).click();
@@ -717,7 +722,8 @@ test("filters and sorts places, and puts a deleted place back with its visits", 
   await expect(details.getByRole("heading", { name: /^\d+ visits?$/ })).toBeVisible();
   await details.getByRole("button", { name: "Delete place" }).click();
   await expect(names).toHaveCount(all - 1);
-  await expect(page.getByRole("main")).toBeFocused();
+  // On to the next place in the list, rather than back to the top of the page.
+  await expect(placeRows(page).getByRole("button").nth(at)).toBeFocused();
   await show(page, "Stats");
   await expect(page.getByRole("heading", { name: "Most visited" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Time by category" })).toBeVisible();

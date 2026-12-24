@@ -70,15 +70,6 @@ export function ImportView({
             sent nowhere else.
           </p>
         </div>
-        <h2>Files that work</h2>
-        <ul>
-          <li>Google Timeline: Timeline.json, location-history.json, or a month from Takeout</li>
-          <li>Saved places: Google Takeout’s Saved Places.json, or any GeoJSON or KML file</li>
-          <li>GPX waypoints and recorded tracks</li>
-        </ul>
-        <p className="pl-hint">
-          Extract a zip file first. Up to 32 MB and 50,000 records in each file.
-        </p>
       </div>
       <div role="status" aria-live="polite" className="pl-import-status">
         {stage === "reading"
@@ -148,6 +139,18 @@ export function ImportView({
       {offline && (
         <p className="pl-muted">You can look at a file offline. Reconnect to import it.</p>
       )}
+      {/* Below what a chosen file holds, whose Import button is then in view on a phone. */}
+      <div className="pl-import">
+        <h2>Files that work</h2>
+        <ul>
+          <li>Google Timeline: Timeline.json, location-history.json, or a month from Takeout</li>
+          <li>Saved places: Google Takeout’s Saved Places.json, or any GeoJSON or KML file</li>
+          <li>GPX waypoints and recorded tracks</li>
+        </ul>
+        <p className="pl-hint">
+          Extract a zip file first. Up to 32 MB and 50,000 records in each file.
+        </p>
+      </div>
     </section>
   );
 }

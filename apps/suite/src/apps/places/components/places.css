@@ -1079,6 +1079,12 @@
 .pl-import-status {
   margin: var(--space-4) 0 var(--space-2);
 }
+.pl-import-status:empty {
+  margin-bottom: 0;
+}
+.pl-import-status ~ .pl-import {
+  margin-top: var(--space-6);
+}
 .pl-preview {
   display: grid;
   justify-items: start;

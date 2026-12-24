@@ -236,14 +236,19 @@ function Empty({
             : "Try another search, or clear the filters."
         }
         onClearFilters={clear}
-        secondaryAction={
-          elsewhere && (
+        {...(elsewhere && {
+          primaryAction: (
             <Button onClick={() => newPlace(query)}>
               <Search size={16} aria-hidden="true" />
               <span className="pl-one-line">Look for “{words}” on OpenStreetMap</span>
             </Button>
-          )
-        }
+          ),
+          secondaryAction: (
+            <Button variant="outline" onClick={clear}>
+              Clear filters
+            </Button>
+          ),
+        })}
       />
     );
   }

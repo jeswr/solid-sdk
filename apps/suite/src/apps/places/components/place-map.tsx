@@ -131,14 +131,19 @@ export function PlaceMap({
 
   const chosen = markers.find(({ id }) => id === selected);
   const picking = !!onPick;
+  // A journey whose place has no marker is still in view from end to end.
+  const ends = useMemo(
+    () => [...markers, ...lines.flatMap(({ from, to }) => [from, to])],
+    [markers, lines],
+  );
   const fitted = useMemo(
     // The markers start clear of the invitation along the top, and of a phone's buttons on the left.
     () =>
-      fitView(picking && chosen ? [chosen] : markers, size, {
+      fitView(picking && chosen ? [chosen] : ends, size, {
         down: inviting ? 76 : 48,
         across: size.width < 480 ? 80 : 64,
       }),
-    [markers, chosen, picking, size, inviting],
+    [ends, chosen, picking, size, inviting],
   );
   const view = moved ?? fitted;
   const current = useRef(view);
