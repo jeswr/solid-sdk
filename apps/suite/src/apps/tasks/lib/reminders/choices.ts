@@ -37,7 +37,7 @@ export function reminderLabel(reminder: Reminder, task: Due, locale = readerLoca
     );
   const offset = reminder.offset as string;
   if (!task.allDay) return TIMED[offset] ?? durationLabel(offset);
-  const start = reminderDue({ ...task, url: "", title: "", reminders: [], state: "open" }) as Date;
+  const start = reminderDue({ allDay: task.allDay }) as Date;
   const at = new Date(start.getTime() + offsetMilliseconds(offset));
   const day = (date: Date) => Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
   const days = (day(start) - day(at)) / 86400000;
@@ -69,7 +69,7 @@ export function reminderChoices(task: Due, locale = readerLocale()): ReminderCho
 export function fitReminders(reminders: readonly Reminder[], allDay: boolean): Reminder[] {
   const names = allDay ? TO_ALL_DAY : TO_TIMED;
   const seen = new Set<string>();
-  return reminders.flatMap((reminder) => {
+  return reminders.flatMap((reminder): Reminder[] => {
     if (reminder.time) return [reminder];
     const offset = names[reminder.offset as string];
     const next = offset ? { offset } : reminder;

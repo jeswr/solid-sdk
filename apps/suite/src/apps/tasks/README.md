@@ -64,7 +64,7 @@ final counted occurrence ends the series and closes the task, but records no
 completion time: nothing was completed.
 
 
-## Long lists
+# Long lists
 
 Documents the pod has too are saved on the device in IndexedDB (`state/saved-documents.ts`), one
 record each, with the time of change their folder's listing gave. A task whose time is unchanged is
