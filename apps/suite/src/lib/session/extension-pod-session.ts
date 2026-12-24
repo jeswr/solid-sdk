@@ -84,6 +84,13 @@ function requestAddress(input: RequestInfo | URL): URL {
   return new URL(input instanceof Request ? input.url : new Request(input).url);
 }
 
+/** One spelling of a path: servers differ in which characters they escape, and in which case. */
+const spelling = (path: string) =>
+  path.replace(/%[\da-f]{2}/gi, (escape) => {
+    const character = String.fromCharCode(Number.parseInt(escape.slice(1), 16));
+    return /[\w.~-]/.test(character) ? character : escape.toUpperCase();
+  });
+
 /**
  * Whether an address is one of the grant's targets or inside one. URL parsing has already
  * resolved dot segments, plain or encoded. An encoded slash stays encoded: it never makes an
@@ -94,8 +101,9 @@ function underTarget(address: URL, targets: SolidExtensionGrant["targets"]): boo
     if (!URL.canParse(url)) return false;
     const target = new URL(url);
     if (address.origin !== target.origin) return false;
-    if (kind === "instance") return address.pathname === target.pathname;
-    return address.pathname.startsWith(target.pathname.replace(/\/?$/, "/"));
+    const [asked, shared] = [spelling(address.pathname), spelling(target.pathname)];
+    if (kind === "instance") return asked === shared;
+    return asked.startsWith(shared.replace(/\/?$/, "/"));
   });
 }
 

@@ -757,10 +757,8 @@ page, so its address is stable, and a history that was already stored as one
 longer document stays there, with new records on the next page. Each page is a document of its own, with its own checks and conditional write.
 
 The pages are found by reading the list's folder, which costs one request for each folder and import.
-Neither the size of page one nor a missing page says anything about the pages after it. A record that is on two pages (stored so
-by an earlier version, or by two devices at once) goes from the later one on the next import: the first
-keeps it and gains what only the other said, and links follow. Where the server sends no strong ETag
-for that page the copy stays, because removing it could undo a change made meanwhile. `onReplace` is
+Neither the size of page one nor a missing page says anything about the pages after it.
+Two devices that import at once can each store a record; a later import changes the first and leaves the other. `onReplace` is
 asked once for a whole list.
 
 ## Mail (Gmail and the shared MailWriter)

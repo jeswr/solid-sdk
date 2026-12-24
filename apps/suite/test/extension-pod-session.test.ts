@@ -367,6 +367,7 @@ describe("which requests the extension carries", () => {
       ...f.grant.targets,
       { url: "https://pods.example/shared/list.ttl", kind: "instance" },
       { url: "https://pods.example/team", kind: "container" },
+      { url: "https://pods.example/caf%C3%A9/", kind: "container" },
       { url: "not a url", kind: "container" },
     ];
     const session = await openExtensionSession(f.api, {
@@ -388,6 +389,11 @@ describe("which requests the extension carries", () => {
     `${podRoot}..%2Fbob/note`,
     "https://pods.example/shared/list.ttl",
     "https://pods.example/team/plan.ttl",
+    // One address can be written in several ways.
+    "https://pods.example/%61lice/note",
+    "https://pods.example/caf%c3%a9/note",
+    "https://pods.example/café/note",
+    "https://pods.example/shared/l%69st.ttl",
   ])("sends %s through the extension", async (address) => {
     const f = await open();
     for (const input of [address, new URL(address), new Request(address)])

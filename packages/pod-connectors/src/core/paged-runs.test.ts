@@ -141,51 +141,6 @@ describe("ChatGPT", () => {
       "small",
     ]);
   });
-
-  /** Page two again as an earlier version left it: "long" is on both pages, with a note on one. */
-  async function doubled() {
-    const pod = createMemoryPod();
-    await add("chatgpt", pod, JSON.stringify(first));
-    const [one, two] = ["", "-page-2"].map(
-      (page) => `${TEST_POD_ROOT}integrations/${inPod}${page}.ttl`,
-    ) as [string, string];
-    const body = (pod.get(two) as string).replaceAll("-page-2.ttl", ".ttl");
-    const note = `${[...pod.dataset(two)].find(({ subject }) => subject.value.includes("#"))?.subject.value}`;
-    await pod.fetch(one, { method: "PUT", body: `${pod.get(one)}\n${body}` });
-    await pod.fetch(two, {
-      method: "PUT",
-      body: `${pod.get(two)}\n<${note}> <http://schema.org/comment> "Mine" .`,
-    });
-    return { pod, one, two };
-  }
-
-  it("heals a list that already has a conversation twice, and keeps the note on it", async () => {
-    const { pod, one } = await doubled();
-    const { report } = await add("chatgpt", pod, JSON.stringify(first));
-    expect(report.records).toMatchObject({ added: 0 });
-    expect(pages(pod, inPod)).toEqual({
-      "chatgpt-conversations.ttl": ["small", "long"],
-      "chatgpt-conversations-page-2.ttl": [],
-    });
-    expect(pod.get(one)).toContain('"Mine"');
-    const again = await add("chatgpt", pod, JSON.stringify(first));
-    expect(again.report.records).toEqual({ added: 0, updated: 0, unchanged: 2 });
-    expect(pod.get(one)).toContain('"Mine"');
-  });
-
-  it("removes no copy where the pod sends no ETag", async () => {
-    const { pod } = await doubled();
-    const bare: typeof pod.fetch = async (input, init) => {
-      const response = await pod.fetch(input, init);
-      const headers = new Headers(response.headers);
-      headers.delete("etag");
-      return new Response(response.body, { status: response.status, headers });
-    };
-    const before = pages(pod, inPod);
-    const { requests } = await add("chatgpt", pod, JSON.stringify(first), { fetch: bare });
-    expect(requests).not.toContain("PUT documents/chatgpt-conversations-page-2.ttl");
-    expect(pages(pod, inPod)).toEqual(before);
-  });
 });
 
 describe("Netflix", () => {

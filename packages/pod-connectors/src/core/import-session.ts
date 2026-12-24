@@ -351,7 +351,6 @@ export function createImportSession(
   const settled = new Set<string>();
   /** For lists in several documents (see `paged.ts`). */
   const pages: PageSession = {
-    versioned: (slug) => isStrongEtag(reads.get(writer.resolve(slug))?.etag),
     async settle(input, stored, slugs) {
       if (!options.onReplace || attribution || keepAll || input.recomputed) return;
       const url = writer.resolve(input.slug);

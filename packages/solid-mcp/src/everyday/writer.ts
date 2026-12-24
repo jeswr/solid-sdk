@@ -262,6 +262,13 @@ export function relocated(dataset: Store, from: string, to: string): Store {
   return copy;
 }
 
+/** These say that something else is worth a look, not that it is part of the item. */
+const MENTIONS: ReadonlySet<string> = new Set([
+  "http://www.w3.org/2000/01/rdf-schema#seeAlso",
+  "http://purl.org/dc/terms/relation",
+  "http://purl.org/dc/terms/references",
+]);
+
 /**
  * Removing an item removes its whole file, so everything in the file must be about it: the item
  * itself and what it leads to. `others` are the items it names that stand on their own.
@@ -275,8 +282,11 @@ export function requireNothingElse(
   const own = new Set([item]);
   // A set that grows while it is walked is walked to its end.
   for (const id of own)
-    for (const { object } of dataset.getQuads(id, null, null, null))
-      if (object.termType !== "Literal" && !apart.has(termToId(object))) own.add(termToId(object));
+    for (const { predicate, object } of dataset.getQuads(id, null, null, null)) {
+      if (object.termType === "Literal" || apart.has(termToId(object))) continue;
+      if (object.termType === "BlankNode" || !MENTIONS.has(predicate.value))
+        own.add(termToId(object));
+    }
   if (dataset.getSubjects(null, null, null).every((subject) => own.has(termToId(subject)))) return;
   throw new EverydayToolError(
     `The file that holds this ${what} also holds something else, which would be lost, so nothing was removed. Tell the person, or ${instead} instead.`,

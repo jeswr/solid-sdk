@@ -323,113 +323,15 @@ describe("a list that outgrows one document", () => {
     ]);
   });
 
-  describe("with records on two pages", () => {
-    const at = (page: number, id: string) => `${url(page)}#msg-${id}`;
-    /** What an earlier version left: 2 is on page 2 since the first import and on 1 since. */
-    function doubled() {
-      const made = pod();
-      const { documents } = made;
-      const put = (page: number, what: Record<string, { text: string; reply?: string }>) => {
-        const store = new Store();
-        for (const [id, { text, reply }] of Object.entries(what)) {
-          const message = new Message(at(page, id), store, DataFactory).mark();
-          message.text = text;
-          if (reply) message.inReplyTo = reply;
-        }
-        documents.set(pageSlug(SLUG, page), store);
-        return store;
-      };
-      put(1, { 1: { text: "one", reply: at(2, "2") }, 2: { text: "newer" } });
-      const second = put(2, { 2: { text: "older" }, 3: { text: "three", reply: at(2, "2") } });
-      new Message(at(2, "2"), second, DataFactory).name = "My note";
-      put(3, { 4: { text: "four", reply: at(2, "2") }, 5: { text: "five", reply: at(2, "3") } });
-      return made;
-    }
-    const message = (documents: Map<string, Store>, page: number, id: string) =>
-      new Message(at(page, id), documents.get(pageSlug(SLUG, page)) as Store, DataFactory);
-
-    it("reads each once: the first copy, and what only the other says", async () => {
-      const whole = (await pagedContext(doubled().ctx).read(SLUG)) as Store;
-      const two = new Message(named("2"), whole, DataFactory);
-      expect([two.text, two.name]).toEqual(["newer", "My note"]);
-      for (const id of ["1", "3", "4"])
-        expect(new Message(named(id), whole, DataFactory).inReplyTo).toBe(named("2"));
-    });
-
-    it("leaves the first copy, with what only the other said, and moves the links", async () => {
-      const { ctx, documents, writes } = doubled();
-      await pagedContext(ctx).write(doc(list({ 6: { text: "six" } })));
-      expect(ids(documents)).toEqual({
-        "social/list.ttl": ["2", "1"],
-        "social/list-page-2.ttl": ["3"],
-        "social/list-page-3.ttl": ["5", "6", "4"],
-      });
-      const two = message(documents, 1, "2");
-      expect([two.text, two.name]).toEqual(["newer", "My note"]);
-      expect(message(documents, 1, "1").inReplyTo).toBe(at(1, "2"));
-      expect(message(documents, 2, "3").inReplyTo).toBe(at(1, "2"));
-      expect(message(documents, 3, "4").inReplyTo).toBe(at(1, "2"));
-      expect(message(documents, 3, "5").inReplyTo).toBe(at(2, "3"));
-      // Not one of them came with this file.
-      expect(writes.flatMap(({ carriedForward }) => carriedForward ?? [])).toEqual(
-        expect.arrayContaining([at(1, "1"), at(1, "2"), at(2, "3"), at(3, "4")]),
-      );
-      // Page one has the note before page two loses it.
-      expect(writes.map(({ slug }) => slug)).toEqual([1, 2, 3].map((n) => pageSlug(SLUG, n)));
-      writes.length = 0;
-      await pagedContext(ctx).write(doc(list({ 6: { text: "six" } })));
-      expect(writes.map(({ slug }) => slug)).toEqual([pageSlug(SLUG, 3)]);
-    });
-
-    it("keeps the note when the record itself comes again", async () => {
-      const { ctx, documents } = doubled();
-      await pagedContext(ctx).write(doc(list({ 2: { text: "newest" } })));
-      const two = message(documents, 1, "2");
-      expect([two.text, two.name]).toEqual(["newest", "My note"]);
-      expect(ids(documents)["social/list-page-2.ttl"]).toEqual(["3"]);
-    });
-
-    it("loses nothing when it is interrupted, and finishes the next time", async () => {
-      const { ctx, documents, mocks } = doubled();
-      const write = mocks.write.getMockImplementation() as typeof mocks.write;
-      mocks.write.mockImplementation(async (one) => {
-        if (one.slug !== SLUG) throw new Error("offline");
-        return write(one);
-      });
-      const again = () => pagedContext(ctx).write(doc(list({ 6: { text: "six" } })));
-      await expect(again()).rejects.toThrow("offline");
-      expect(message(documents, 1, "2").name).toBe("My note");
-      expect(message(documents, 2, "2").name).toBe("My note");
-      mocks.write.mockImplementation(write);
-      await again();
-      const two = message(documents, 1, "2");
-      expect([two.text, two.name]).toEqual(["newer", "My note"]);
-      expect(ids(documents)["social/list-page-2.ttl"]).toEqual(["3"]);
-    });
-
-    it("touches no copy on a page without a version", async () => {
-      const { ctx, documents, writes } = doubled();
-      const settle = vi.fn(async () => {});
-      const pages = { versioned: () => false, settle };
-      await pagedContext({ ...ctx, pages }).write(doc(list({ 6: { text: "six" } })));
-      expect(writes.map(({ slug }) => slug)).toEqual([pageSlug(SLUG, 3)]);
-      expect(ids(documents)["social/list-page-2.ttl"]).toEqual(["2", "3"]);
-      expect(settle).not.toHaveBeenCalled();
-    });
-
-    it("takes the copy of a record off when the whole list is replaced", async () => {
-      const { ctx, documents, writes } = doubled();
-      const paged = pagedContext(ctx);
-      const whole = (await paged.read(SLUG)) as Store;
-      await paged.write(doc(new Store([...whole]), { writeMode: "replace" }));
-      expect(Object.values(ids(documents)).flat().sort()).toEqual(["1", "2", "3", "4", "5"]);
-      expect(message(documents, 1, "2").name).toBe("My note");
-      expect(writes[1]?.superseded).toEqual([at(2, "2")]);
-      // One that leaves the list is not explained away: the person is asked about it.
-      const other = doubled();
-      await pagedContext(other.ctx).write(doc(list({ 1: { text: "" } }), { writeMode: "replace" }));
-      expect(other.writes[1]?.superseded).toBeUndefined();
-    });
+  it("changes a record that is on two pages where it is first, and leaves the other", async () => {
+    const { ctx, documents } = pod();
+    documents.set(SLUG, list(messages(0, 2)));
+    const other = new Store();
+    new Message(`${url(2)}#msg-1`, other, DataFactory).mark().text = "from another device";
+    documents.set(pageSlug(SLUG, 2), other);
+    await pagedContext(ctx).write(doc(list({ 1: { text: "newer" } })));
+    expect(text(documents.get(SLUG), named("1"))).toBe("newer");
+    expect(text(documents.get(pageSlug(SLUG, 2)), `${url(2)}#msg-1`)).toBe("from another device");
   });
 
   it("writes the empty document that was asked for", async () => {
@@ -438,17 +340,24 @@ describe("a list that outgrows one document", () => {
     expect(writes.map(({ slug }) => slug)).toEqual([SLUG]);
   });
 
+  it("passes over a number that is too high, and uses a free one when the last is taken", async () => {
+    const { ctx, documents } = pod();
+    documents.set(pageSlug(SLUG, MAX_PAGES + 1), new Store());
+    documents.set(pageSlug(SLUG, 2), list(messages(0, 1)));
+    documents.set(pageSlug(SLUG, MAX_PAGES), list(messages(1, 2)));
+    await pagedContext(ctx, 1).write(doc(list(messages(5, 6))));
+    expect([...documents.keys()]).toContain(pageSlug(SLUG, 3));
+  });
+
   it("refuses a list without end, and things without a name", async () => {
     const { ctx, documents, mocks } = pod();
-    const full = `social/list-page-${MAX_PAGES}.ttl`;
-    documents.set(full, list(messages(0, 1)));
+    for (let page = 1; page <= MAX_PAGES; page++)
+      documents.set(pageSlug(SLUG, page), list(messages(page, page + 1)));
     // One page more would be stored, and then never read again.
-    await expect(pagedContext(ctx, 1).write(doc(list(messages(1, 3))))).rejects.toThrow(
+    await expect(pagedContext(ctx, 1).write(doc(list(messages(0, 1))))).rejects.toThrow(
       "too many documents",
     );
     expect(mocks.write).not.toHaveBeenCalled();
-    documents.set(`social/list-page-${MAX_PAGES + 1}.ttl`, new Store());
-    await expect(pagedContext(ctx).read(SLUG)).rejects.toThrow("too many documents");
     const { blankNode, literal, namedNode, quad } = DataFactory;
     const nameless = new Store([quad(blankNode(), namedNode("https://x.example/p"), literal(""))]);
     await expect(pagedContext(pod().ctx).write(doc(nameless))).rejects.toThrow("needs a name");

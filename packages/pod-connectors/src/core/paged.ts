@@ -39,29 +39,10 @@ interface List {
   /** Where each stored thing is: its fragment, and the index of the page that has it. */
   readonly places: Map<string, number>;
   /** What is stored, until this run writes. */
-  stored?: {
-    readonly whole: DatasetCore | undefined;
-    readonly doubled?: Doubled;
-    /** Without versions, putting one page right could undo a change to it made meanwhile. */
-    readonly versioned: boolean;
-  };
-}
-/**
- * Things that are on two pages. The first page keeps them: when an earlier version did not see a
- * later page, it stored the newer copy before it.
- */
-interface Doubled {
-  /** For each fragment, the indexes of the later pages that have it as well. */
-  readonly names: ReadonlyMap<string, readonly number[]>;
-  /** By name in the list: what only a later copy says, such as a note that somebody added. */
-  readonly extras: ReadonlyMap<string, readonly Quad[]>;
-  /** Everything about what gains a detail, or links to a copy that goes. */
-  readonly again: ReadonlyMap<string, readonly Quad[]>;
+  stored?: { readonly whole: DatasetCore | undefined };
 }
 /** What a list in several documents needs from the import that stores them. */
 export interface PageSession {
-  /** Whether what was last read has a version, so that changing it cannot undo another change. */
-  versioned(slug: string): boolean;
   /** Ask once whether the stored list may lose records, for all of its documents together. */
   settle(doc: NormalisedDoc, stored: DatasetCore, slugs: readonly string[]): Promise<void>;
 }
@@ -120,6 +101,14 @@ export function pagedContext(
     if (number > MAX_PAGES) throw new Error("This list has too many documents.");
     return { number, url: ctx.resolve(pageSlug(slug, number)), bytes: 0 };
   };
+  /** After the last page, so that a missing one can come back; at the end, a number nobody has. */
+  function nextNumber(pages: readonly Page[]): number {
+    const next = (pages.at(-1)?.number ?? 0) + 1;
+    if (next <= MAX_PAGES) return next;
+    const taken = new Set(pages.map(({ number }) => number));
+    for (let free = 2; free < next; free++) if (!taken.has(free)) return free;
+    return next;
+  }
   /** The numbers of the pages after the first, in order. */
   async function laterPages(slug: string): Promise<number[]> {
     const folder = slug.slice(0, slug.lastIndexOf("/") + 1);
@@ -132,7 +121,8 @@ export function pagedContext(
       if (listing)
         for (const { value } of new Container(url, listing, DataFactory).contains) {
           const [, name, number] = /^(.+)-page-([1-9]\d*)\.ttl$/.exec(fileName(value)) ?? [];
-          if (name && Number(number) > 1) append(pages, name, Number(number));
+          if (name && Number(number) > 1 && Number(number) <= MAX_PAGES)
+            append(pages, name, Number(number));
         }
       folders.set(folder, pages);
     }
@@ -169,74 +159,24 @@ export function pagedContext(
       );
     // Most lists are one document, which is read as it is.
     const whole = found.length > 1 ? new Store() : first;
-    const names = new Map<string, number[]>();
-    const copies: Quad[][] = [];
     for (const [at, { page, dataset }] of found.entries()) {
       const seen = new Set<string>();
-      const again = new Set<string>();
-      const copy: Quad[] = [];
       for (const quad of dataset) {
         const subject = quad.subject.value;
         if (!seen.has(subject)) {
           seen.add(subject);
           page.bytes += subject.length + 4;
-          if (subject.startsWith(`${page.url}#`)) {
-            const name = subject.slice(page.url.length);
-            if (list.places.has(name)) {
-              again.add(subject);
-              append(names, name, at);
-            } else list.places.set(name, at);
-          }
+          // Two devices that import at once can each store a record; it is changed where it is first.
+          const name = subject.startsWith(`${page.url}#`) && subject.slice(page.url.length);
+          if (name && !list.places.has(name)) list.places.set(name, at);
         }
         page.bytes += quadBytes(quad);
-        if (again.has(subject)) copy.push(logical(quad));
         // A later page's own description is about that document, not about the list.
-        else if (found.length > 1 && (!at || subject !== page.url)) whole?.add(logical(quad));
+        if (found.length > 1 && (!at || subject !== page.url)) whole?.add(logical(quad));
       }
-      copies.push(copy);
     }
-    list.stored = {
-      whole,
-      versioned: later.every((page) => ctx.pages?.versioned(pageSlug(slug, page)) ?? true),
-      ...(whole && names.size && { doubled: doubles(base, whole, names, copies, found) }),
-    };
+    list.stored = { whole };
     return list;
-  }
-
-  /** What to put right about things on two pages; `whole` gains what only a later copy says. */
-  function doubles(
-    base: string,
-    whole: DatasetCore,
-    names: ReadonlyMap<string, readonly number[]>,
-    copies: readonly (readonly Quad[])[],
-    found: readonly { page: Page; dataset: DatasetCore }[],
-  ): Doubled {
-    const said = new Map<string, Set<string>>();
-    for (const name of names.keys()) said.set(`${base}${name}`, new Set());
-    for (const { subject, predicate } of whole) said.get(subject.value)?.add(predicate.value);
-    const extras = new Map<string, Quad[]>();
-    for (const copy of copies) {
-      const more = copy.filter(
-        ({ subject, predicate }) =>
-          !predicate.value.startsWith(PROV) &&
-          said.get(subject.value)?.has(predicate.value) === false,
-      );
-      for (const quad of more) {
-        append(extras, quad.subject.value, quad);
-        whole.add(quad);
-      }
-      for (const { subject, predicate } of more) said.get(subject.value)?.add(predicate.value);
-    }
-    const gone = new Set<string>();
-    for (const [name, ats] of names)
-      for (const at of ats) gone.add(`${(found[at] as { page: Page }).page.url}${name}`);
-    const again = new Map<string, Quad[]>([...extras.keys()].map((subject) => [subject, []]));
-    for (const { page, dataset } of found)
-      for (const { subject, object } of dataset)
-        if (gone.has(object.value) && subject.value.startsWith(`${page.url}#`))
-          again.set(`${base}${subject.value.slice(page.url.length)}`, []);
-    for (const quad of whole) again.get(quad.subject.value)?.push(quad);
-    return { names, extras, again };
   }
 
   /** Records with everything that only they describe, in the order they came. */
@@ -297,7 +237,7 @@ export function pagedContext(
         at = pages.length - 1;
         const last = pages[at];
         if (!last || (last.bytes > 0 && last.bytes + bytes > maxPageBytes)) {
-          at = pages.push(newPage(slug, (last?.number ?? 0) + 1)) - 1;
+          at = pages.push(newPage(slug, nextNumber(pages))) - 1;
           shares.push([]);
         }
         (pages[at] as Page).bytes += bytes;
@@ -307,36 +247,6 @@ export function pagedContext(
         if (own !== undefined && !places.has(own)) places.set(own, at);
       }
       (shares[at] as Quad[]).push(...quads);
-    }
-    /** Copies to take off each page, now that an earlier page has them. */
-    const gone = pages.map((): string[] => []);
-    const carried = [...(doc.carriedForward ?? [])];
-    if (stored?.doubled && (stored.versioned || !merge)) {
-      const { names, extras, again } = stored.doubled;
-      const supplied = new Set<string>();
-      const incoming = new Set<string>();
-      for (const { subject, predicate } of doc.dataset) {
-        incoming.add(subject.value);
-        supplied.add(predicate.value);
-      }
-      const add = (subject: string, quads: readonly Quad[]) =>
-        shares[places.get(subject.slice(base.length)) as number]?.push(...quads);
-      // What a replacement leaves out is for the question about losses.
-      for (const [name, ats] of names)
-        if (merge || incoming.has(`${base}${name}`))
-          for (const at of ats) gone[at]?.push(`${(pages[at] as Page).url}${name}`);
-      for (const [subject, quads] of extras)
-        if (incoming.has(subject))
-          add(
-            subject,
-            quads.filter(({ predicate }) => !supplied.has(predicate.value)),
-          );
-      if (merge)
-        for (const [subject, quads] of again)
-          if (!incoming.has(subject)) {
-            add(subject, quads);
-            carried.push(subject);
-          }
     }
     if (!merge && stored?.whole && shares.length > 1)
       await ctx.pages?.settle(
@@ -362,16 +272,15 @@ export function pagedContext(
         );
       if (!at) for (const quad of doc.dataset) if (quad.subject.value === base) dataset.add(quad);
       // An addition leaves the pages it does not touch alone; a replacement speaks for them all.
-      const superseded = [...(doc.superseded ?? []).map(rename), ...(gone[at] as string[])];
-      if (!dataset.size && !gone[at]?.length && merge) continue;
+      if (!dataset.size && merge) continue;
       if (shares.length > 1)
         ctx.progress({ label: "Saving to your pod…", done: at, total: shares.length });
       const result = await ctx.write({
         ...doc,
         slug: pageSlug(slug, (pages[at] as Page).number),
         dataset,
-        ...(superseded.length && { superseded }),
-        ...(carried.length && { carriedForward: carried.map(rename) }),
+        ...(doc.superseded && { superseded: doc.superseded.map(rename) }),
+        ...(doc.carriedForward && { carriedForward: doc.carriedForward.map(rename) }),
       });
       written ??= result;
     }
