@@ -29,10 +29,11 @@ vi.mock("@jeswr/solid-bookmark/pod", async (original) => ({
 }));
 vi.mock("../src/apps/bookmarks/demo/sample", () => ({ ensureSample: vi.fn(async () => {}) }));
 const notify = vi.hoisted(() => vi.fn());
+const dismiss = vi.hoisted(() => vi.fn());
 vi.mock("@jeswr/suite-ui", async () => {
   const React = await import("react");
   return {
-    toast: { error: notify },
+    toast: { error: notify, dismiss },
     ErrorState: ({
       children,
       actions,
@@ -341,10 +342,13 @@ it("keeps a bookmark on screen when its newer version cannot be read", async () 
 });
 it("says when an edit fails after leaving Bookmarks, unless the account changed", async () => {
   // The failure went unreported, so the typed words were gone without a sign.
-  const writeText = vi.fn();
+  const writeText = vi.fn(async (_text: string) => {});
   vi.stubGlobal("navigator", { clipboard: { writeText } });
-  const isActiveAccount = vi.fn(() => true);
-  const accounts = { active: { id: "alice" }, sessionVersion: 4, isActiveAccount };
+  const alice = { webId: "https://pod.example/profile#me", storageUrl: "https://pod.example/" };
+  const getActiveAccount = vi.fn((): typeof alice | undefined => alice);
+  // Expired: this is when saves fail, and the message used not to appear or to copy nothing.
+  const isActiveAccount = () => false;
+  const accounts = { active: alice, sessionVersion: 4, isActiveAccount, getActiveAccount };
   const leaveMidSave = async (typed: string, shell: unknown) => {
     const f = fixture();
     let refuse!: (error: Error) => void;
@@ -369,23 +373,37 @@ it("says when an edit fails after leaving Bookmarks, unless the account changed"
     await act(async () => refuse(new Error("offline")));
   };
   await leaveMidSave("Read chapter two", accounts);
-  expect(isActiveAccount).toHaveBeenCalledWith("alice", 4);
   const [message, options] = notify.mock.lastCall ?? [];
   expect(message).toBe("Bookmarks: Couldn't save your change. Try again.");
   expect(options.id).toMatch(/^bookmarks\.unsaved:https:\/\/pod\.example\/profile#me:./);
-  options.action.onClick();
-  expect(writeText).toHaveBeenCalledExactlyOnceWith("Read chapter two");
+  const press = async () => {
+    const event = { preventDefault: vi.fn() };
+    await act(async () => options.action.onClick(event));
+    // Sonner closes the message on a press unless this is called.
+    expect(event.preventDefault).toHaveBeenCalledOnce();
+  };
+  // The message holds the only copy, so it stays when the browser refuses the clipboard.
+  writeText.mockRejectedValueOnce(new Error("denied"));
+  await press();
+  expect(notify).toHaveBeenLastCalledWith(expect.stringContaining("Couldn't copy"));
+  expect(dismiss).not.toHaveBeenCalled();
+  await press();
+  expect(writeText).toHaveBeenLastCalledWith("Read chapter two");
+  expect(dismiss).toHaveBeenLastCalledWith(options.id);
   // Someone else may be at this browser by the time the button is pressed.
-  isActiveAccount.mockReturnValueOnce(false);
-  options.action.onClick();
-  expect(writeText).toHaveBeenCalledOnce();
+  writeText.mockClear();
+  getActiveAccount.mockReturnValueOnce({ ...alice, webId: "https://bob.example/#me" });
+  await press();
+  getActiveAccount.mockReturnValueOnce(undefined);
+  await press();
+  expect(writeText).not.toHaveBeenCalled();
   await leaveMidSave("", null);
   expect(notify.mock.lastCall?.[1]).toEqual({
     id: expect.any(String),
     duration: Number.POSITIVE_INFINITY,
   });
   notify.mockClear();
-  isActiveAccount.mockReturnValue(false);
+  getActiveAccount.mockReturnValue(undefined);
   await leaveMidSave("Private", accounts);
   expect(notify).not.toHaveBeenCalled();
 });
