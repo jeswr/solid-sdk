@@ -1,7 +1,18 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
-import { Forward, Reply, ReplyAll } from "lucide-react";
+import {
+  Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  IconButton,
+} from "@jeswr/suite-ui";
+import { Ellipsis, Forward, Reply, ReplyAll } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { type ReactNode, useState } from "react";
 import { encodeRef } from "@/lib/refs";
 import type { ReplyMode } from "../lib/client";
 
@@ -10,24 +21,88 @@ export function replyHref(iri: string, mode: ReplyMode): string {
   return `/mail/compose?reply=${encodeRef(iri)}&mode=${mode}`;
 }
 
-/** Reply, Reply all and Forward for one message; each opens a prefilled draft. */
-export function ReplyActions({ iri, others }: { iri: string; others: number }) {
+/**
+ * Reply, Reply all and Forward for one message, each opening a prefilled draft, and a menu with
+ * what is needed less often. The menu navigates on choice only: a prefetched link would carry the
+ * sender's address to the app's own host.
+ */
+export function ReplyActions({
+  iri,
+  others,
+  sender,
+  details,
+}: {
+  iri: string;
+  others: number;
+  sender?: { name: string; address?: string } | undefined;
+  details: ReactNode;
+}) {
+  const router = useRouter();
+  const [shown, setShown] = useState(false);
+  const email = sender?.address ?? sender?.name;
+  const known = email?.includes("@") ? email : undefined;
   return (
-    <nav className="mail-reply-actions" aria-label="Answer this message">
-      <Link className="mail-action-link" href={replyHref(iri, "reply")}>
-        <Reply size={16} className="suite-rtl-mirror" aria-hidden="true" />
-        Reply
-      </Link>
-      {others > 1 && (
-        <Link className="mail-action-link" href={replyHref(iri, "all")}>
-          <ReplyAll size={16} className="suite-rtl-mirror" aria-hidden="true" />
-          Reply all
-        </Link>
-      )}
-      <Link className="mail-action-link" href={replyHref(iri, "forward")}>
-        <Forward size={16} className="suite-rtl-mirror" aria-hidden="true" />
-        Forward
-      </Link>
-    </nav>
+    <>
+      {shown && details}
+      <div className="mail-reply-actions">
+        <nav className="mail-reply-actions" aria-label="Answer this message">
+          <Button asChild>
+            <Link href={replyHref(iri, "reply")}>
+              <Reply size={16} className="suite-rtl-mirror" aria-hidden="true" />
+              Reply
+            </Link>
+          </Button>
+          {others > 1 && (
+            <Button asChild variant="outline">
+              <Link href={replyHref(iri, "all")}>
+                <ReplyAll size={16} className="suite-rtl-mirror" aria-hidden="true" />
+                Reply all
+              </Link>
+            </Button>
+          )}
+          <Button asChild variant="outline">
+            <Link href={replyHref(iri, "forward")}>
+              <Forward size={16} className="suite-rtl-mirror" aria-hidden="true" />
+              Forward
+            </Link>
+          </Button>
+        </nav>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <IconButton label="More about this message" variant="ghost">
+              <Ellipsis size={18} aria-hidden="true" />
+            </IconButton>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent>
+            <DropdownMenuItem onSelect={() => setShown(!shown)}>
+              {shown ? "Hide details" : "Show details"}
+            </DropdownMenuItem>
+            {known && (
+              <>
+                <DropdownMenuItem
+                  onSelect={() =>
+                    router.push(
+                      `/contacts/new?${new URLSearchParams({
+                        ...(sender?.address ? { name: sender.name } : {}),
+                        email: known,
+                      })}`,
+                    )
+                  }
+                >
+                  Add sender to Contacts
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onSelect={() =>
+                    router.push(`/mail/search?q=${encodeURIComponent(`from:"${known}"`)}`)
+                  }
+                >
+                  Find mail from this person
+                </DropdownMenuItem>
+              </>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    </>
   );
 }

@@ -8,6 +8,8 @@ import {
   contactFormSchema,
   contactFormSchemaFor,
   emptyAddress,
+  phoneRegion,
+  phoneToStore,
   secureContactUrl,
 } from "../src/apps/contacts/lib/form-schema";
 
@@ -238,5 +240,102 @@ describe("contact form validation and normalization", () => {
       }).success,
     ).toBe(false);
     expect(() => contactFormData(contactFormDefaults())).toThrow();
+  });
+});
+
+// AUTHORED-BY Claude Opus 5.6
+describe("Phone numbers as people type them", () => {
+  it.each([
+    // The library's own plans.
+    ["020 7946 0018", "GB", "+442079460018"],
+    ["(202) 555-0123", "US", "+12025550123"],
+    ["tel:+1 202 555 0123", undefined, "+12025550123"],
+    // United Kingdom areas it does not have.
+    ["0161 496 0000", "GB", "+441614960000"],
+    ["+44 1382 200000", undefined, "+441382200000"],
+    // Any other country, once it has its code.
+    ["+32 470 12 34 56", undefined, "+32470123456"],
+    ["0032 470 12 34 56", "GB", "+32470123456"],
+    ["+44 (0)20 7946 0018", "US", "+442079460018"],
+  ] as const)("reads %s in %s as %s", (input, region, stored) =>
+    expect(phoneToStore(input, { region })).toBe(stored));
+  it.each([
+    ["020 7946 0018", undefined],
+    ["912 345 678", "GB"],
+    ["+1 202 555 012", "US"],
+    ["+44 12", "GB"],
+    ["+32 12", "GB"],
+    ["+12025550123 ext. 4", "US"],
+    ["call me", "GB"],
+  ] as const)("refuses %s in %s", (input, region) =>
+    expect(phoneToStore(input, { region })).toBeUndefined());
+  it("keeps a stored number another app wrote while it is unchanged", () => {
+    const phone = { region: undefined, stored: ["0123 456"] };
+    const schema = contactFormSchemaFor(undefined, undefined, phone);
+    const values = { ...contactFormDefaults({ name: "Mira", phones: ["tel:0123 456"] }) };
+    expect(contactFormData(values, schema, phone).phones).toEqual(["tel:0123 456"]);
+    expect(schema.safeParse({ ...values, phones: [{ value: "0123 457" }] }).success).toBe(false);
+  });
+  it("says what is needed for the reader's country", () => {
+    const message = (region?: "GB") =>
+      contactFormSchemaFor(undefined, undefined, { region }).safeParse({
+        ...contactFormDefaults({ name: "Mira" }),
+        phones: [{ value: "12" }],
+      }).error?.issues[0]?.message;
+    expect(message("GB")).toMatch(/^Enter a full phone number/);
+    expect(message()).toMatch(/^Start with \+/);
+    expect(phoneRegion("GB")).toBe("GB");
+    expect(phoneRegion("PT")).toBeUndefined();
+  });
+  // US English is the default language of many browsers outside the US.
+  it.each([
+    ["US", "America/Chicago", "US"],
+    ["US", "Europe/Berlin", undefined],
+    ["GB", "Europe/London", "GB"],
+    ["GB", "UTC", "GB"],
+  ])("reads local numbers in %s with clocks in %s as %s", (country, zone, region) =>
+    expect(phoneRegion(country, zone)).toBe(region));
+  it("goes by the language where the browser can't list a country's time zones", () => {
+    const list = Object.getOwnPropertyDescriptor(Intl.Locale.prototype, "getTimeZones");
+    Object.defineProperty(Intl.Locale.prototype, "getTimeZones", {
+      configurable: true,
+      value: undefined,
+    });
+    try {
+      expect(phoneRegion("US", "Europe/Berlin")).toBe("US");
+    } finally {
+      Object.defineProperty(Intl.Locale.prototype, "getTimeZones", list as PropertyDescriptor);
+    }
+  });
+  it("omits empty rows on request", () => {
+    expect(contactFormDefaults({ name: "Mira" }, [], false)).toMatchObject({
+      emails: [],
+      phones: [],
+    });
+  });
+});
+
+describe("values the contact already has", () => {
+  const stored = { emails: ["alice@intranet"], webId: "http://alice.example/#me" };
+  const values = {
+    ...contactFormDefaults({ name: "Alice" }),
+    emails: [{ value: "alice@intranet" }],
+    webId: "http://alice.example/#me",
+  };
+  it("accepts an unusual email or account address while it is unchanged", () => {
+    const schema = contactFormSchemaFor([], "", undefined, stored);
+    expect(schema.safeParse(values).success).toBe(true);
+    expect(contactFormData(values, schema)).toMatchObject({
+      emails: ["mailto:alice@intranet"],
+      webId: "http://alice.example/#me",
+    });
+  });
+  it("still refuses a different one, or the same one on a new contact", () => {
+    const schema = contactFormSchemaFor([], "", undefined, stored);
+    expect(schema.safeParse({ ...values, webId: "http://bob.example/#me" }).success).toBe(false);
+    expect(schema.safeParse({ ...values, emails: [{ value: "bob@intranet" }] }).success).toBe(
+      false,
+    );
+    expect(contactFormSchema.safeParse(values).success).toBe(false);
   });
 });

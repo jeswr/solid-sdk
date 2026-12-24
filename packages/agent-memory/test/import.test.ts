@@ -179,3 +179,23 @@ it("keeps imported nanopub identifiers distinct across owners and import agents"
     ]).size,
   ).toBe(6);
 });
+it("gives an import after a refused one an address of its own", async () => {
+  const refused = new Set<string>();
+  const h = await harness({ loadRefused: async () => refused });
+  const first = await h.memory.importCommunicationRules(input);
+  await h.memory.approveRemember(first.id, await h.sign(first));
+  refused.add(first.id);
+  expect(await h.memory.recall(QUERY)).toEqual([]);
+  const second = await h.memory.importCommunicationRules(input);
+  expect(second.id).not.toBe(first.id);
+  await h.memory.approveRemember(second.id, await h.sign(second));
+  expect((await h.memory.recall(QUERY)).map(({ resource }) => resource)).toEqual([
+    second.target,
+    second.target,
+  ]);
+  // Still once per owner, and another refusal moves it on again.
+  expect((await h.memory.importCommunicationRules(input)).id).toBe(second.id);
+  refused.add(second.id);
+  const third = await h.memory.importCommunicationRules(input);
+  expect([first.id, second.id]).not.toContain(third.id);
+});

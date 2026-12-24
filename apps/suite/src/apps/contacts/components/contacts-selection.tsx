@@ -1,0 +1,189 @@
+// AUTHORED-BY Claude Opus 5.6
+"use client";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogTitle,
+  Button,
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+  IconButton,
+  toast,
+} from "@jeswr/suite-ui";
+import { Download, Tag, Trash2, X } from "lucide-react";
+import { useRef, useState } from "react";
+import type { ContactData, ContactGroupData, Snapshot } from "../lib/model";
+import { useContactMutations } from "../state/contacts-context";
+import { downloadContacts } from "./contact-export";
+import { LabelDialog } from "./label-dialog";
+
+const ignoreFailure = () => {}; // The controller reports and reconciles write errors.
+const countText = (count: number) => (count === 1 ? "1 contact" : `${count} contacts`);
+const UNDO = 8000;
+
+/** What can be done to all the selected contacts at once. Labelling and deleting can be undone. */
+export function SelectionBar({
+  people,
+  groups,
+  total,
+  onSelectAll,
+  onClear,
+}: {
+  people: readonly Snapshot<ContactData>[];
+  groups: readonly Snapshot<ContactGroupData>[];
+  /** How many contacts the list shows. */
+  total: number;
+  onSelectAll(): void;
+  /** Leaves selection; the caller moves focus back to the list. */
+  onClear(): void;
+}) {
+  const mutations = useContactMutations();
+  const [confirm, setConfirm] = useState(false);
+  const [naming, setNaming] = useState(false);
+  const labels = useRef<HTMLButtonElement>(null);
+  const remove = useRef<HTMLButtonElement>(null);
+  const ids = people.map((person) => `${person.url}#this`);
+  const setLabel = async (label: string, name: string, add: boolean) => {
+    const changed = await mutations.setLabels(ids, label, add);
+    if (!changed.length) return;
+    toast(
+      `${add ? "Added" : "Removed"} ${name} ${add ? "to" : "from"} ${countText(changed.length)}`,
+      {
+        duration: UNDO,
+        action: {
+          label: "Undo",
+          onClick: () => void mutations.setLabels(changed, label, !add).catch(ignoreFailure),
+        },
+      },
+    );
+  };
+  return (
+    // biome-ignore lint/a11y/useSemanticElements: A fieldset is for form fields; these are actions.
+    <div className="con-selection" role="group" aria-label="Selected contacts">
+      <IconButton label="Clear selection" size="icon-sm" variant="ghost" onClick={onClear}>
+        <X size={18} aria-hidden="true" />
+      </IconButton>
+      <span role="status" className="con-selection-count">
+        {people.length} selected
+      </span>
+      {people.length < total && (
+        <Button size="sm" variant="ghost" onClick={onSelectAll}>
+          Select all {total}
+        </Button>
+      )}
+      <div className="con-selection-actions">
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button ref={labels} size="sm" variant="outline" disabled={!people.length}>
+              <Tag size={16} aria-hidden="true" />
+              Label
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            {groups.map((group) => {
+              const having = ids.filter((id) => group.data.members?.includes(id)).length;
+              const all = having === ids.length;
+              return (
+                <DropdownMenuCheckboxItem
+                  key={group.url}
+                  checked={all ? true : having ? "indeterminate" : false}
+                  onCheckedChange={() =>
+                    void setLabel(`${group.url}#this`, group.data.name, !all).catch(ignoreFailure)
+                  }
+                >
+                  {group.data.name}
+                </DropdownMenuCheckboxItem>
+              );
+            })}
+            {groups.length > 0 && <DropdownMenuSeparator />}
+            <DropdownMenuItem onSelect={() => setNaming(true)}>New label…</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={!people.length}
+          onClick={() => downloadContacts(people, groups)}
+        >
+          <Download size={16} aria-hidden="true" />
+          Export
+        </Button>
+        <Button
+          ref={remove}
+          size="sm"
+          variant="outline"
+          disabled={!people.length}
+          onClick={() => setConfirm(true)}
+        >
+          <Trash2 size={16} aria-hidden="true" />
+          Delete
+        </Button>
+      </div>
+      {naming && (
+        <LabelDialog
+          title="New label"
+          onClose={() => setNaming(false)}
+          onCloseAutoFocus={(event) => {
+            // It was opened from the menu, whose items are gone.
+            event.preventDefault();
+            labels.current?.focus();
+          }}
+          onSave={(name) => {
+            const known = groups.find(
+              (group) => group.data.name.toLocaleLowerCase() === name.toLocaleLowerCase(),
+            );
+            void (known ? Promise.resolve(`${known.url}#this`) : mutations.createLabel(name))
+              .then((label) => setLabel(label, known?.data.name ?? name, true))
+              .catch(ignoreFailure);
+          }}
+        />
+      )}
+      <AlertDialog open={confirm} onOpenChange={setConfirm}>
+        <AlertDialogContent>
+          <AlertDialogTitle>Delete {countText(people.length)}?</AlertDialogTitle>
+          <AlertDialogDescription>
+            {people.length === 1 ? "It moves" : "They move"} to Trash, where you can restore{" "}
+            {people.length === 1 ? "it" : "them"} for 30 days.
+          </AlertDialogDescription>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={() => {
+                onClear();
+                void mutations
+                  .deleteMany(ids)
+                  .then((tokens) => {
+                    const queued = tokens.some((token) => "queued" in token);
+                    toast(
+                      queued
+                        ? `${countText(tokens.length)} will move to Trash once your changes are saved`
+                        : `${countText(tokens.length)} moved to Trash`,
+                      {
+                        duration: UNDO,
+                        action: {
+                          label: "Undo",
+                          onClick: () => void mutations.undoMany(tokens).catch(ignoreFailure),
+                        },
+                      },
+                    );
+                  })
+                  .catch(ignoreFailure);
+              }}
+            >
+              Delete {countText(people.length)}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  );
+}

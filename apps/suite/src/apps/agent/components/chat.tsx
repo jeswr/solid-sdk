@@ -1,417 +1,592 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 "use client";
-import type { Account, ActionProposal } from "@jeswr/agent-model";
-import { Badge, Button, toast } from "@jeswr/suite-ui";
+import type { ActionProposal, ConversationTurn } from "@jeswr/agent-model";
+import {
+  Button,
+  ErrorState,
+  LoadingSkeleton,
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetTitle,
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+  toast,
+} from "@jeswr/suite-ui";
+import { ArrowLeft, MoreHorizontal } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
-import { approvedLabel } from "../lib/approval-details";
+import { usePathname, useSearchParams } from "next/navigation";
+import {
+  type ReactNode,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { proposalSentence } from "../lib/approval-details";
+import {
+  asChange,
+  backInBox,
+  chatWork,
+  openChatWork,
+  type PendingTurn,
+  turnTime,
+  withoutChange,
+} from "../lib/chat-work";
+import { isLoaded } from "../lib/client";
 import { collection } from "../lib/collections";
 import {
   appendOwnerTurn,
-  isConversationUnread,
+  conversationTitle,
+  isSameMessage,
+  knownThread,
   newConversation,
+  readConversationList,
+  readThread,
   TURN_TEXT_LIMIT,
 } from "../lib/conversation";
 import { deviceState, readMarkerKey, saveDeviceState } from "../lib/device-state";
-import { useAgentClock, useAgentQuery, useAgentWorkspace } from "../lib/hooks";
-import { guardSlug, resourceSlug } from "../lib/paths";
+import { formatWhen } from "../lib/format";
 import {
-  DECIDABLE_STATES,
-  PROPOSAL_STATE_LABELS,
-  type ProposalCardState,
-  proposalCardState,
-} from "../lib/proposal-state";
-import {
-  loadedRecords,
-  readAccounts,
-  readApprovals,
-  readConversations,
-  readOutbox,
-  readProposals,
-  readTurns,
-} from "../lib/readers";
+  useAgentClock,
+  useAgentInvalidate,
+  useAgentQuery,
+  useAgentWorkspace,
+  useBackoffPoll,
+  useSteady,
+} from "../lib/hooks";
+import { replyRequest } from "../lib/inbox";
+import { type KeptMemory, memoryRequests, readMemories, readMemoryRequests } from "../lib/memory";
+import { resourceSlug } from "../lib/paths";
+import { loadedRecords, readAccounts, readInboxes } from "../lib/readers";
+import { RESTART_STEPS, SETUP_STEPS } from "../lib/setup-steps";
 import { createAgentSigner } from "../lib/sign";
+import { useRequestRecords } from "../lib/use-requests";
 import { createAgentVerifier } from "../lib/verify";
 import { AgentControl } from "./agent-control";
 import { useApprovalDevice } from "./approval-key-setup-sheet";
-import { QueryRows, Screen } from "./states";
-import { OfflineBanner, useDaemonStatus } from "./status-pill";
+import { useOutlook } from "./approved-note";
+import { Composer } from "./chat-composer";
+import { ConversationList } from "./chat-list";
+import { Thread, type ThreadRequests } from "./chat-thread";
+import { useMemoryDecisions } from "./memories";
+import { SetupSteps } from "./setup-steps";
+import { useDaemonStatus } from "./status-pill";
+import "./chat.css";
 
-function ProposalCard({
-  proposal,
-  accounts,
-  state,
-  busy,
-  decide,
-  change,
-}: {
-  proposal: ActionProposal;
-  accounts: Account[];
-  state: ProposalCardState;
-  busy: boolean;
-  decide(decision: "approve" | "deny"): void;
-  change(): void;
-}) {
-  const recipient = accounts.find((a) => a.channelHandleHash === proposal.intent.recipientHash);
-  const forbidden = proposal.intent.parameters.prohibited === true;
-  const slug = resourceSlug(proposal.id);
+const STARTERS = [
+  "What's on this week?",
+  "What needs my attention?",
+  "Sum up my inbox",
+  "What can you do?",
+];
+function Offline({ lastSeen, address }: { lastSeen: string | undefined; address: string }) {
+  const [open, setOpen] = useState(false);
   return (
-    <article className="agent-card agent-inline-proposal">
-      <h3>{String(proposal.intent.parameters.summary ?? "Review this proposal")}</h3>
-      <dl>
-        <dt>To</dt>
-        <dd>
-          {recipient?.label ?? "Someone else"}{" "}
-          <Badge variant="outline" title={proposal.intent.recipientHash}>
-            {proposal.intent.recipientHash.slice(-8)}
-          </Badge>
-        </dd>
-        <dt>Channel</dt>
-        <dd>
-          {proposal.intent.binding === "gmail" || proposal.intent.binding === "graph-mail"
-            ? "Email"
-            : "Messages"}
-        </dd>
-        <dt>Cost</dt>
-        <dd>
-          {proposal.intent.amount.value} {proposal.intent.amount.currency}
-        </dd>
-      </dl>
-      <pre>{proposal.renderedPreview}</pre>
-      {forbidden && <p>Your permissions never allow this</p>}
-      <p role="status">
-        {state === "approved"
-          ? approvedLabel(proposal.intent.action)
-          : PROPOSAL_STATE_LABELS[state]}
+    <div className="agent-chat-notice" role="status">
+      <p>
+        <strong>{lastSeen ? "Your agent isn't running" : "Your agent isn't set up yet"}</strong>
+        {lastSeen
+          ? `It last checked in ${formatWhen(lastSeen)}. Your messages are saved, and it will answer them when it is back.`
+          : "It runs on a computer of yours. Your messages are saved, and it will answer them once it has started."}
       </p>
-      <div className="agent-row">
-        <Button
-          disabled={busy || forbidden || !DECIDABLE_STATES.includes(state)}
-          onClick={() => decide("approve")}
-        >
-          Approve
-        </Button>
-        <Button variant="outline" disabled={busy} onClick={change}>
-          Change
-        </Button>
-        <Button
-          variant="outline"
-          disabled={busy || !DECIDABLE_STATES.includes(state)}
-          onClick={() => decide("deny")}
-        >
-          Deny
-        </Button>
-      </div>
-      {slug ? (
-        <Link className="agent-proposal-link" href={`/agent/approvals/${encodeURIComponent(slug)}`}>
-          Review proposal details
-        </Link>
-      ) : (
-        <span>{proposal.id}</span>
-      )}
-    </article>
+      <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
+        {lastSeen ? "How to start it" : "How to set it up"}
+      </Button>
+      <Sheet open={open} onOpenChange={setOpen}>
+        <SheetContent side="bottom" className="agent-app agent-detail-sheet">
+          <SheetTitle>{lastSeen ? "Start your agent" : "Set up your agent"}</SheetTitle>
+          <SheetDescription>Do this at the computer it runs on.</SheetDescription>
+          <SetupSteps steps={lastSeen ? RESTART_STEPS : SETUP_STEPS} address={address} />
+        </SheetContent>
+      </Sheet>
+    </div>
   );
 }
-export function ChatScreen({ id }: { id?: string }) {
+
+/**
+ * `move` gives a new conversation its own address once its first message has made one. The screen
+ * stays as it is meanwhile, so nothing typed in between is lost.
+ */
+function Chat({ id, move }: { id?: string | undefined; move(slug: string): void }) {
   const { client, session } = useAgentWorkspace();
   const now = useAgentClock();
-  const router = useRouter();
+  const params = useSearchParams();
   const device = useApprovalDevice();
   const status = useDaemonStatus();
-  const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(false);
-  const [commands, setCommands] = useState(false);
+  const invalidate = useAgentInvalidate();
+  // A link can start a message, but only the owner sends it.
+  const question = params.get("q");
+  const message = params.get("about");
+  const link = message ? `about ${message}` : question ? `q ${question}` : undefined;
+  // What is typed or not saved yet outlives this screen, so it is held outside it.
+  const [work] = useState(() => chatWork(session, id, link));
+  const { text, about, pending, saved } = useSyncExternalStore(work.subscribe, work.get, work.get);
+  const setText = (words: string) => work.set({ text: words });
   const [stopRequest, setStopRequest] = useState(0);
   const [markers, setMarkers] = useState<Record<string, number>>({});
-  const [deciding, setDeciding] = useState<string>();
+  const [deciding, setDeciding] = useState(false);
   const composer = useRef<HTMLTextAreaElement>(null);
-  const conversations = useAgentQuery(client.paths.conversations, readConversations, 300);
-  const turns = useAgentQuery(
-    id ? `${client.paths.conversations}${id}/` : `${client.paths.conversations}#none`,
-    (c) => (id ? readTurns(c, id) : Promise.resolve(collection<never>([]))),
+  const conversationsKey = client.paths.conversations;
+  const conversations = useSteady(
+    useAgentQuery(conversationsKey, readConversationList, 300),
+    conversationsKey,
+  );
+  const threadKey = id
+    ? client.paths.resolveSlug("conversations", id)
+    : `${client.paths.conversations}#none`;
+  const threadQuery = useAgentQuery(
+    threadKey,
+    (c) => (id ? readThread(c, id) : Promise.resolve(collection<ConversationTurn>([]))),
     300,
   );
-  const proposals = useAgentQuery(client.paths.proposals, readProposals, 300);
-  const approvals = useAgentQuery(
-    client.paths.approvals,
-    (c) => readApprovals(c, createAgentVerifier(session)),
-    300,
+  const thread = useSteady(threadQuery, threadKey);
+  const accounts = useSteady(
+    useAgentQuery(client.paths.accounts, readAccounts, 300),
+    client.paths.accounts,
   );
-  const outbox = useAgentQuery(client.paths.outbox, readOutbox, 300);
-  const accounts = useAgentQuery(client.paths.accounts, readAccounts, 300);
+  const staged = useSteady(
+    useAgentQuery(client.paths.memoryPending, (c) => readMemoryRequests(c, session.webId), 300),
+    client.paths.memoryPending,
+  );
+
   useEffect(() => {
-    const about = new URLSearchParams(location.search).get("about");
-    if (about) {
-      try {
-        setText(`Please help me reply to message ${guardSlug(about)}. `);
-        composer.current?.focus();
-      } catch {
-        setError(true);
-      }
+    if (!link || work.link === link) return;
+    // Words already in the box are the person's own, and stay.
+    const fill = (words: string) => {
+      work.link = link;
+      work.set((current) => (current.text.trim() ? {} : { text: words }));
+    };
+    composer.current?.focus();
+    if (!message) {
+      fill(question?.slice(0, TURN_TEXT_LIMIT) ?? "");
+      return;
     }
+    // The link holds only the message's id, which means nothing to a person.
+    let active = true;
+    void (async () => {
+      const known = loadedRecords(await readAccounts(client));
+      const inbox = await readInboxes(client, [...new Set(known.map((a) => a.provider))]);
+      const found = loadedRecords(inbox).find(({ id }) => resourceSlug(id) === message);
+      if (!active) return;
+      if (found) fill(replyRequest(found, known));
+      else {
+        work.link = link;
+        toast.error("That link doesn't point to a message.");
+      }
+    })().catch(() => {
+      if (active) fill("Please help me reply to ");
+    });
+    return () => {
+      active = false;
+    };
+  }, [link, question, message, work, client]);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
   }, []);
+
+  useEffect(() => {
+    if (!id && work.slug && saved.length) move(work.slug);
+  }, [id, saved, work, move]);
+
+  const loaded = thread.status === "ready" ? thread.data : undefined;
+  const turns = useMemo(() => {
+    const rows = loaded ? loadedRecords(loaded) : id ? knownThread(client, id) : [];
+    const known = new Set(rows.map((turn) => turn.id));
+    return [...rows, ...saved.filter((turn) => !known.has(turn.id))];
+  }, [loaded, id, client, saved]);
+  const unreadable = loaded ? loaded.filter((row) => !isLoaded(row)).length : 0;
+  // A message whose answer from the pod was lost may have been saved all the same.
+  const unsent = useMemo(
+    () => pending.filter((turn) => !turns.some((row) => isSameMessage(row, turn))),
+    [pending, turns],
+  );
+  useEffect(() => {
+    const landed = pending.filter((turn) => turn.failed && !unsent.includes(turn));
+    if (landed.length)
+      work.set((current) => ({
+        pending: current.pending.filter((turn) => !landed.includes(turn)),
+      }));
+  }, [unsent, pending, work]);
+  const latest = turns.at(-1);
+  const refs = useMemo(
+    () => [
+      ...new Set(turns.flatMap((turn) => (turn.role === "agent" ? turn.refersToProposal : []))),
+    ],
+    [turns],
+  );
+  const records = useRequestRecords({ refs });
+  const { proposals, approvals, progress, lookup, hold } = records;
+  // Every memory is checked when it is read, so read them only for a conversation that made one.
+  const remembers = turns.some((turn) => turn.role === "owner" && /\bremember\b/i.test(turn.text));
+  const memoryKey = remembers ? client.paths.memory : `${client.paths.memory}#none`;
+  const kept = useSteady(
+    useAgentQuery(
+      memoryKey,
+      (c) =>
+        remembers
+          ? readMemories(c, session.webId, createAgentVerifier(session))
+          : Promise.resolve(collection<KeptMemory>([])),
+      300,
+    ),
+    memoryKey,
+  );
+
+  // What has been read on this device.
   useEffect(() => {
     if (conversations.status !== "ready") return;
     const next: Record<string, number> = {};
-    for (const c of loadedRecords(conversations.data))
-      next[c.id] = Number(deviceState(readMarkerKey(session.webId, c.id))) || 0;
+    for (const row of loadedRecords(conversations.data))
+      next[row.id] = Number(deviceState(readMarkerKey(session.webId, row.id))) || 0;
     setMarkers(next);
   }, [conversations, session.webId]);
   useEffect(() => {
-    if (!id || turns.status !== "ready") return;
-    const url = client.paths.resolveSlug("conversations", id);
-    const latest = loadedRecords(turns.data)[0];
+    if (!id || !latest) return;
     const mark = () => {
-      if (document.visibilityState !== "visible" || !latest) return;
-      const at = Date.parse(latest.createdAt);
-      const key = readMarkerKey(session.webId, url);
-      const value = Math.max(Number(deviceState(key)) || 0, at);
+      if (document.visibilityState !== "visible") return;
+      const key = readMarkerKey(session.webId, threadKey);
+      const value = Math.max(Number(deviceState(key)) || 0, Date.parse(latest.createdAt));
       saveDeviceState(key, String(value));
-      setMarkers((current) => ({ ...current, [url]: value }));
+      setMarkers((current) => ({ ...current, [threadKey]: value }));
     };
     mark();
     document.addEventListener("visibilitychange", mark);
     return () => document.removeEventListener("visibilitychange", mark);
-  }, [turns, id, client, session.webId]);
-  const create = async () => {
-    setBusy(true);
-    setError(false);
-    try {
-      const next = await newConversation(client);
-      router.push(`/agent/chat/c/${next}`);
+  }, [latest, id, threadKey, session.webId]);
+
+  // Many pods never announce a change made elsewhere, so ask while an answer is due.
+  const reload = threadQuery.reload;
+  useBackoffPoll(latest?.role === "owner" ? latest.id : undefined, () =>
+    invalidate(threadKey, true),
+  );
+  // An answer to "remember" may come with something to approve.
+  const answer = remembers && latest?.role === "agent" ? latest.id : undefined;
+  const pushed = session.mode === "demo";
+  useEffect(() => {
+    if (answer && !pushed) invalidate(client.paths.memoryPending, true);
+  }, [answer, pushed, invalidate, client]);
+
+  const save = (turn: PendingTurn) =>
+    work.queue(async () => {
+      // One record of the attempts, so a retry knows what the earlier ones wrote.
+      const tried = { from: turn.from };
+      try {
+        const slug = work.slug ?? (await newConversation(client));
+        work.slug = slug;
+        const record = await appendOwnerTurn(
+          client,
+          slug,
+          session.webId,
+          turn.text,
+          () => new Date(turn.at),
+          turn.about ? [turn.about.id] : [],
+          tried,
+        );
+        if (!id) openChatWork(session, work, slug);
+        work.set((current) => ({
+          saved: [...current.saved, record],
+          pending: current.pending.filter(({ key }) => key !== turn.key),
+        }));
+      } catch {
+        work.set((current) => ({
+          pending: current.pending.map((row) =>
+            row.key === turn.key ? { ...row, ...tried, failed: true } : row,
+          ),
+        }));
+        // It may have been saved although no answer came back.
+        if (id && mounted.current) reload();
+      }
+    });
+  const send = (words = text) => {
+    if (!words.trim() || words.length > TURN_TEXT_LIMIT) return;
+    // A suggestion is sent as it is. Anything typed stays in the box.
+    const typed = words === text;
+    if (words.trim().toLowerCase() === "/stop") {
       setText("");
-    } catch {
-      setError(true);
-    } finally {
-      setBusy(false);
-    }
-  };
-  const send = async () => {
-    if (busy || !text.trim()) return;
-    if (text.trim() === "/stop") {
-      setStopRequest((n) => n + 1);
-      setText("");
-      setCommands(false);
+      setStopRequest((count) => count + 1);
       return;
     }
-    setBusy(true);
-    setError(false);
-    try {
-      const target = id ?? (await newConversation(client));
-      await appendOwnerTurn(client, target, session.webId, text);
-      // Move focus before the cleared text disables Send, so keyboard users keep their place,
-      // unless they have already moved on to something else during a slow save.
-      const active = document.activeElement;
-      if (!active || active === document.body || composer.current?.form?.contains(active))
-        composer.current?.focus();
-      setText("");
-      setCommands(false);
-      if (!id) router.push(`/agent/chat/c/${target}`);
-    } catch {
-      setError(true);
-    } finally {
-      setBusy(false);
-    }
+    const turn: PendingTurn = {
+      key: crypto.randomUUID(),
+      text: words,
+      at: turnTime(work.get()),
+      failed: false,
+      about: typed ? about : undefined,
+    };
+    work.set((current) => ({
+      pending: [...current.pending, turn],
+      ...(typed ? { text: "", about: undefined } : {}),
+    }));
+    composer.current?.focus();
+    void save(turn);
   };
-  const decide = (proposal: ActionProposal, decision: "approve" | "deny") =>
-    void device.requireKey(() => {
-      setDeciding(proposal.id);
-      void createAgentSigner(session, client)
-        .signApproval(proposal, decision)
-        .then(
-          () => approvals.reload(),
-          () => toast.error("Couldn't save your decision. Try again."),
+
+  const decide = useCallback(
+    (proposal: ActionProposal, decision: "approve" | "deny") =>
+      void device.requireKey(() => {
+        setDeciding(true);
+        void createAgentSigner(session, client)
+          .signApproval(proposal, decision)
+          .then(hold, () => toast.error("Your decision wasn't saved. Try again."))
+          .finally(() => setDeciding(false));
+      }),
+    [device, session, client, hold],
+  );
+  const remember = useMemoryDecisions(
+    staged.status === "ready" && approvals.status === "ready"
+      ? memoryRequests(
+          loadedRecords(staged.data),
+          loadedRecords(approvals.data),
+          now,
+          approvals.data.complete,
         )
-        .finally(() => setDeciding(undefined));
-    });
-  const latest = turns.status === "ready" ? loadedRecords(turns.data)[0] : undefined;
-  return (
-    <Screen title="Chat">
-      <OfflineBanner status={status} />
-      <div className="agent-chat">
-        <aside aria-label="Conversations">
-          <h2>Conversations</h2>
-          <Button variant="outline" disabled={busy} onClick={() => void create()}>
-            New conversation
-          </Button>
-          <QueryRows query={conversations} empty="Say hello to your agent">
-            {(rows) => (
-              <ul className="agent-list">
-                {rows.map((row) => {
-                  const slug = resourceSlug(row.id);
-                  const title = row.updatedAt ? row.title : "New conversation";
-                  return (
-                    <li key={row.id}>
-                      {slug ? (
-                        <Link
-                          href={`/agent/chat/c/${encodeURIComponent(slug)}`}
-                          aria-current={slug === id ? "page" : undefined}
-                        >
-                          {title}
-                        </Link>
-                      ) : (
-                        <span>{title}</span>
-                      )}
-                      {isConversationUnread(
-                        { role: row.unread ? "agent" : "owner", createdAt: row.updatedAt },
-                        markers[row.id] ?? 0,
-                      ) && (
-                        <span className="agent-unread" role="img" aria-label="Unread conversation">
-                          ●
-                        </span>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </QueryRows>
-        </aside>
-        <div>
-          <h2>{id ? "Conversation" : "Your conversations"}</h2>
-          <QueryRows query={turns} empty="Say hello to your agent">
-            {(rows) => (
-              <ol className="agent-list agent-turns">
-                {rows.toReversed().map((turn) => (
-                  <li key={turn.id} data-role={turn.role}>
-                    <strong>{turn.role === "owner" ? "You" : "Agent"}</strong>
-                    <p className="agent-plaintext">{turn.text}</p>
-                    {[...new Set(turn.refersToProposal)].map((ref) => {
-                      const slug = resourceSlug(ref);
-                      if (!slug) return <span key={ref}>{ref}</span>;
-                      if (turn.role !== "agent")
-                        return (
-                          <Link key={ref} href={`/agent/approvals/${encodeURIComponent(slug)}`}>
-                            Review proposal · {slug}
-                          </Link>
-                        );
-                      const proposal =
-                        proposals.status === "ready"
-                          ? loadedRecords(proposals.data).find((p) => p.id === ref)
-                          : undefined;
-                      if (!proposal || approvals.status !== "ready" || outbox.status !== "ready")
-                        return <p key={ref}>Proposal details are unavailable.</p>;
-                      const state = proposalCardState(
-                        proposal,
-                        loadedRecords(approvals.data),
-                        loadedRecords(outbox.data),
-                        now,
-                      );
-                      return (
-                        <ProposalCard
-                          key={ref}
-                          proposal={proposal}
-                          accounts={accounts.status === "ready" ? loadedRecords(accounts.data) : []}
-                          state={state}
-                          busy={busy || deciding !== undefined}
-                          decide={(decision) => decide(proposal, decision)}
-                          change={() => {
-                            setText("Change: ");
-                            composer.current?.focus();
-                          }}
-                        />
-                      );
-                    })}
-                  </li>
-                ))}
-              </ol>
-            )}
-          </QueryRows>
-          {latest?.role === "owner" && status.state === "running" && (
-            <p role="status" aria-label="Agent is typing" className="agent-typing">
-              Agent is thinking<span aria-hidden="true">…</span>
-            </p>
-          )}
-          <form
-            className="agent-composer"
-            aria-busy={busy}
-            onSubmit={(event) => {
-              event.preventDefault();
-              void send();
-            }}
-          >
-            <label htmlFor="agent-message">Message your agent</label>
-            <textarea
-              ref={composer}
-              id="agent-message"
-              value={text}
-              // Read-only rather than disabled while saving: disabling the focused
-              // control would drop focus to the page.
-              readOnly={busy}
-              aria-disabled={busy}
-              maxLength={TURN_TEXT_LIMIT}
-              aria-describedby={
-                text.length >= TURN_TEXT_LIMIT - 1000 ? "agent-message-count" : undefined
-              }
-              onChange={(event) => {
-                setText(event.target.value);
-                setCommands(event.target.value.startsWith("/"));
-              }}
-              placeholder="Message your agent"
-              onKeyDown={(event) => {
-                if (event.key === "Escape") setCommands(false);
-              }}
-            />
-            {text.length >= TURN_TEXT_LIMIT - 1000 && (
-              <small id="agent-message-count" role="status">
-                {text.length.toLocaleString()} / {TURN_TEXT_LIMIT.toLocaleString()} characters
-              </small>
-            )}
-            {commands && (
-              <section className="agent-command-menu" aria-label="Agent commands">
-                <Button
-                  type="button"
-                  disabled={busy}
-                  variant="ghost"
-                  onClick={() => {
-                    setText("/propose ");
-                    setCommands(false);
-                    composer.current?.focus();
-                  }}
-                >
-                  /propose
-                </Button>
-                <Button
-                  type="button"
-                  disabled={busy}
-                  variant="ghost"
-                  onClick={() => {
-                    setText("/remember ");
-                    setCommands(false);
-                    composer.current?.focus();
-                  }}
-                >
-                  /remember
-                </Button>
-                <Button
-                  type="button"
-                  disabled={busy}
-                  variant="ghost"
-                  onClick={() => {
-                    setText("");
-                    setCommands(false);
-                    setStopRequest((n) => n + 1);
-                  }}
-                >
-                  /stop
-                </Button>
-              </section>
-            )}
-            {error && (
-              <p role="alert">Couldn't save this message. Check your connection and try again.</p>
-            )}
-            <Button type="submit" disabled={!text.trim()} aria-disabled={busy}>
-              {busy ? "Saving…" : "Send message"}
-            </Button>
-          </form>
-          <div className="agent-command-control">
-            <AgentControl stopped={false} request={stopRequest} />
-          </div>
-        </div>
+      : [],
+  );
+  const remembered = kept.status === "ready" ? loadedRecords(kept.data) : [];
+  const saving = remember.requests
+    .filter(
+      ({ state, terms }) =>
+        state === "approved" && !remembered.some((stored) => stored.terms.target === terms.target),
+    )
+    .map(({ id: request }) => request)
+    .join(" ");
+  useBackoffPoll(saving || undefined, () => {
+    invalidate(client.paths.memoryPending, true);
+    invalidate(memoryKey, true);
+  });
+  /** Read again on every render: a decision changes it, and there are never many. */
+  const memories: ThreadRequests["memories"] = (turn) => [
+    ...remembered
+      .filter(({ memory }) => memory?.source === turn)
+      .map((stored) => ({ stored, state: "remembered" as const, decide: () => {} })),
+    ...remember.requests
+      .filter(
+        ({ memory, terms }) =>
+          memory?.source === turn &&
+          !remembered.some((stored) => stored.terms.target === terms.target),
+      )
+      .map((stored) => ({
+        stored,
+        state: stored.state,
+        decide: (decision: "approve" | "deny") => remember.decide(stored, decision),
+      })),
+  ];
+  useEffect(() => {
+    if (remember.failed) toast.error("Your decision wasn't saved. Try again.");
+  }, [remember.failed]);
+  const outlook = useOutlook(status, accounts);
+  const requests = useMemo((): Omit<ThreadRequests, "memories"> => {
+    const all = proposals.status === "ready" ? loadedRecords(proposals.data) : [];
+    const newer = new Set(all.map(({ intent }) => intent.parameters.replaces));
+    return {
+      find: (ref) => {
+        const proposal = lookup(ref) === "found" && all.find((row) => row.id === ref);
+        return proposal ? { proposal, progress: progress(proposal) } : undefined;
+      },
+      lookup,
+      reload: records.reload,
+      replaced: (ref) => newer.has(ref) && all.find((row) => row.id === ref)?.state === "expired",
+      outlook,
+      accounts: accounts.status === "ready" ? loadedRecords(accounts.data) : [],
+      busy: deciding,
+      decide,
+      change: (proposal) => {
+        work.set((current) => ({ about: proposal, text: asChange(current.text) }));
+        composer.current?.focus();
+      },
+    };
+  }, [proposals, progress, lookup, records.reload, outlook, accounts, deciding, decide, work]);
+
+  const waiting = latest?.role === "owner" && unsent.length === 0;
+  const stopped = status.state === "stopped";
+  const quiet = stopped || status.state === "paused";
+  let notice: ReactNode = null;
+  if (status.state === "offline" && status.query.status === "ready")
+    notice = <Offline lastSeen={status.lastSeen} address={session.webId} />;
+  else if (quiet)
+    notice = (
+      <div className="agent-chat-notice" role="status">
+        <p>
+          <strong>{stopped ? "Your agent is stopped" : "Your agent is paused"}</strong>
+          Your messages are saved. It will answer them when you resume it.
+        </p>
+        <AgentControl
+          stopped={status.ownerHalted === true}
+          localStop={status.ownerHalted !== true}
+        />
       </div>
-    </Screen>
+    );
+  const started = turns.length > 0 || unsent.length > 0;
+  const composing = id !== undefined || ["new", "q", "about"].some((name) => params.has(name));
+  const title = id ? conversationTitle(turns[0]?.text ?? unsent[0]?.text) : "New conversation";
+  const subtitle = {
+    running: status.demo ? "Demo agent: fixed rules, not AI" : "Running",
+    paused: "Paused",
+    stopped: "Stopped",
+    offline: "Offline",
+    unknown: "Checking your agent",
+  }[status.state];
+  return (
+    <section className="agent-chat" data-view={composing ? "thread" : "list"}>
+      <h1 className="sr-only">Chat</h1>
+      <ConversationList query={conversations} current={id} markers={markers} now={now} />
+      <div className="agent-chat-main">
+        <header className="agent-chat-header">
+          <TooltipProvider>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  asChild
+                  size="icon"
+                  variant="ghost"
+                  className="agent-chat-back"
+                  aria-label="All conversations"
+                >
+                  <Link href="/agent/chat">
+                    <ArrowLeft size={20} aria-hidden="true" />
+                  </Link>
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>All conversations</TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
+          <div>
+            <h2>{title}</h2>
+            <p>{subtitle}</p>
+          </div>
+          <AgentControl
+            stopped={status.ownerHalted === true}
+            localStop={stopped && status.ownerHalted !== true}
+            unknown={status.controlLimit === true}
+            request={stopRequest}
+            triggerLabel="Agent options"
+            trigger={<MoreHorizontal size={20} aria-hidden="true" />}
+          />
+        </header>
+        {thread.status === "ready" && thread.failed && (
+          <p className="agent-chat-strip" role="status">
+            Your pod can't be reached, so newer messages may be missing.{" "}
+            <Button size="sm" variant="link" onClick={reload}>
+              Try again
+            </Button>
+          </p>
+        )}
+        {unreadable > 0 && (
+          <p className="agent-chat-strip" role="alert">
+            {unreadable === 1
+              ? "One message couldn't be read."
+              : `${unreadable} messages couldn't be read.`}{" "}
+            <Button size="sm" variant="link" onClick={reload}>
+              Try again
+            </Button>
+          </p>
+        )}
+        {thread.status === "error" ? (
+          <div className="agent-chat-scroller">
+            <ErrorState error="unreachable" actions={{ retry: thread.reload }} />
+          </div>
+        ) : id && thread.status === "loading" && !started ? (
+          <div className="agent-chat-scroller">
+            <LoadingSkeleton label="Opening the conversation" />
+          </div>
+        ) : started ? (
+          <Thread
+            key={threadKey}
+            turns={turns}
+            pending={unsent}
+            requests={{ ...requests, memories, busy: deciding || remember.busy }}
+            storage={session.storageUrl}
+            now={now}
+            waiting={waiting && status.state === "running"}
+            notice={notice}
+            retry={(turn) => {
+              work.set((current) => ({
+                pending: current.pending.map((row) =>
+                  row.key === turn.key ? { ...row, failed: false } : row,
+                ),
+              }));
+              void save(turn);
+            }}
+            discard={(turn) => {
+              work.set((current) => ({
+                pending: current.pending.filter(({ key }) => key !== turn.key),
+                text: backInBox(turn.text, current.text),
+                about: current.about ?? turn.about,
+              }));
+              composer.current?.focus();
+            }}
+          />
+        ) : (
+          <div className="agent-chat-scroller agent-chat-welcome">
+            <h3>What can I help with?</h3>
+            <p>
+              Your agent can look things up in your pod, plan your days and draft messages. It asks
+              you before it sends anything.
+            </p>
+            <ul aria-label="Suggestions">
+              {STARTERS.map((starter) => (
+                <li key={starter}>
+                  <Button variant="outline" onClick={() => send(starter)}>
+                    {starter}
+                  </Button>
+                </li>
+              ))}
+            </ul>
+            {notice}
+          </div>
+        )}
+        <Composer
+          text={text}
+          setText={setText}
+          input={composer}
+          about={about && proposalSentence(about, requests.accounts).title}
+          clearAbout={() => {
+            work.set((current) => ({ about: undefined, text: withoutChange(current.text) }));
+            composer.current?.focus();
+          }}
+          send={() => send()}
+          stop={() => setStopRequest((count) => count + 1)}
+        />
+      </div>
+    </section>
+  );
+}
+const CONVERSATION = /^\/agent\/chat\/c\/([^/]+)$/;
+/** The conversation in the address. A new one gets there without a new page being opened. */
+function CurrentChat({ id }: { id?: string | undefined }) {
+  const path = usePathname();
+  const slug = id ?? CONVERSATION.exec(path)?.[1];
+  const [moved, setMoved] = useState<string>();
+  const [screen, setScreen] = useState({ slug, key: 0 });
+  if (screen.slug !== slug) {
+    // Only its own first message takes a conversation along. Any other address is another screen.
+    const same = screen.slug === undefined && slug === moved;
+    setScreen({ slug, key: screen.key + (same ? 0 : 1) });
+    setMoved(undefined);
+  }
+  const move = useCallback((to: string) => {
+    setMoved(to);
+    // Next.js follows the address, but opens no page, which would drop what is typed meanwhile.
+    history.pushState(null, "", `/agent/chat/c/${to}`);
+  }, []);
+  return <Chat key={screen.key} id={slug} move={move} />;
+}
+/** The address decides what a new conversation starts with, so it is read under a boundary. */
+export function ChatScreen({ id }: { id?: string }) {
+  return (
+    <Suspense>
+      <CurrentChat key={id ?? "new"} id={id} />
+    </Suspense>
   );
 }

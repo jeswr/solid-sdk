@@ -6,7 +6,7 @@ import { DataFactory } from "n3";
 import { Attachment } from "./attachment.js";
 import { attachmentViews } from "./client-support.js";
 import { hasStoredValue } from "./helpers.js";
-import { MailError, type MailStore } from "./io.js";
+import { type LoadedMail, MailError, type MailStore } from "./io.js";
 import type { Message } from "./message.js";
 import { documentOf } from "./operations.js";
 import { attachmentUrl, mailDocument, systemFolderDocument } from "./paths.js";
@@ -43,6 +43,14 @@ export interface SavedDraft {
   iri: string;
   etag: string | null;
 }
+/** One form's first save. Kept by the form, so that a repeat after a failure finishes that draft. */
+export interface DraftCreation {
+  id: string;
+  /** The version the last attempt wrote before it failed. */
+  etag?: string | null;
+  /** The last attempt got no clear answer, so it may have written the draft. */
+  unsure?: boolean;
+}
 export interface SentDemoDraft {
   iri: string;
   thread: string;
@@ -52,6 +60,13 @@ const MAX_TEXT = 1024 * 1024;
 const MAX_RECIPIENTS = 100;
 const EMAIL = /^[^\s@<>()",;:\\[\]]+@[^\s@<>()",;:\\[\]]+\.[^\s@<>()",;:\\[\]]+$/;
 
+/** Whether a draft can hold this address; one still being typed can't be stored. */
+export function isDraftAddress(value: string): boolean {
+  return value.length <= 254 && EMAIL.test(value);
+}
+/** The conversation a draft starts. A reply is in another one, which may also have begun as a draft. */
+const ownThread = (root: string, iri: string) =>
+  `${root}threads/${iri.slice(`${root}messages/`.length)}`;
 /** Validates and normalises draft fields; a draft may be incomplete but never malformed. */
 export function draftFields(input: DraftInput): DraftInput {
   const list = (values: readonly string[]) => {
@@ -59,8 +74,7 @@ export function draftFields(input: DraftInput): DraftInput {
       throw new TypeError("Too many recipients");
     return [...new Set(values.map((value) => String(value).trim()).filter(Boolean))].map(
       (value) => {
-        if (value.length > 254 || !EMAIL.test(value))
-          throw new TypeError(`Not an email address: ${value}`);
+        if (!isDraftAddress(value)) throw new TypeError(`Not an email address: ${value}`);
         return value;
       },
     );
@@ -73,6 +87,12 @@ export function draftFields(input: DraftInput): DraftInput {
   if (input.inReplyTo !== undefined) fields.inReplyTo = String(input.inReplyTo);
   return fields;
 }
+/**
+ * Whether a document is still the version last seen. One saved on a server that didn't say its
+ * version, and couldn't be read back, is known by what it holds.
+ */
+const unchanged = (store: MailStore, loaded: LoadedMail, etag: string | null | undefined) =>
+  etag === null ? store.isLastWritten(loaded) : etag === loaded.etag;
 const DRAFT_ID = "draft-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 /** True only for drafts this app created: a UUID draft document under the account's messages. */
 export function isAppDraft(root: string, iri: string, kind: "messages" | "threads" = "messages") {
@@ -148,16 +168,18 @@ async function fileUnderFolder(
 
 /**
  * Creates a draft: its own message and thread documents (If-None-Match) and a Drafts folder
- * membership. The message is written first so the folder never lists a missing document.
+ * membership. The message is written first so the folder never lists a missing document. A repeat
+ * with the same `creation` rewrites and finishes the draft that a failed attempt left behind.
  */
 export async function createDraft(
   store: MailStore,
   root: string,
   sender: string,
   input: DraftInput,
-  id: string,
+  creation: DraftCreation,
   at: Date,
 ): Promise<SavedDraft> {
+  const { id } = creation;
   const fields = draftFields(input);
   const url = mailDocument(root, "messages", `draft-${id}`);
   const threadUrl = mailDocument(root, "threads", `draft-${id}`);
@@ -169,7 +191,8 @@ export async function createDraft(
       : await answeredThread(store, root, fields.inReplyTo);
   const thread = joined ?? `${threadUrl}#it`;
   const loaded = await store.load(url, true);
-  if (loaded.exists) throw new MailError("conflict", 412);
+  if (loaded.exists && !creation.unsure && !unchanged(store, loaded, creation.etag))
+    throw new MailError("conflict", 412);
   const message = loaded.mailbox.createMessage(iri);
   message.identifier = `draft-${id}`;
   message.sender = sender;
@@ -178,11 +201,20 @@ export async function createDraft(
   message.folderIris.add(draftsFolder(root));
   if (fields.inReplyTo !== undefined) message.inReplyTo = fields.inReplyTo;
   write(message, fields, at);
-  await store.save(loaded);
+  const resuming = loaded.exists;
+  try {
+    await store.saveVersion(loaded);
+  } catch (error) {
+    // Stays set through a later conflict: the lost request may have arrived in between.
+    if (!(error instanceof MailError && error.code === "conflict")) creation.unsure = true;
+    throw error;
+  }
+  creation.etag = loaded.etag;
+  creation.unsure = false;
   if (joined) await joinThread(store, joined, iri, true);
   else {
     const threadDoc = await store.load(threadUrl, true);
-    if (threadDoc.exists) throw new MailError("conflict", 412);
+    if (threadDoc.exists && !resuming) throw new MailError("conflict", 412);
     const created = threadDoc.mailbox.createThread(thread);
     created.title = fields.subject || "(No subject)";
     created.addMessage(iri);
@@ -214,7 +246,7 @@ async function loadDraft(store: MailStore, root: string, iri: string, etag?: str
   // Only messages still filed under Drafts are editable; a sent or imported mail never is.
   if (!message.folderIris.has(draftsFolder(root))) throw new MailError("not-found", 404);
   // The caller's validator covers the version the person was editing, not just this read.
-  if (etag !== undefined && etag !== loaded.etag) throw new MailError("conflict", 412);
+  if (etag !== undefined && !unchanged(store, loaded, etag)) throw new MailError("conflict", 412);
   return { loaded, message };
 }
 export async function readDraft(store: MailStore, root: string, iri: string): Promise<Draft> {
@@ -232,7 +264,11 @@ export async function readDraft(store: MailStore, root: string, iri: string): Pr
     etag: loaded.etag,
   };
 }
-/** Rewrites the draft's fields under the caller's ETag, refiles it, then retitles its thread. */
+/**
+ * Rewrites the draft's fields under the caller's ETag, refiles it, then retitles its thread. The
+ * new version is returned even when one of the last two fails: without it every later save would
+ * look like a conflict, and the next save repeats both.
+ */
 export async function updateDraft(
   store: MailStore,
   root: string,
@@ -243,15 +279,17 @@ export async function updateDraft(
   const fields = draftFields(input);
   const { loaded, message } = await loadDraft(store, root, draft.iri, draft.etag);
   write(message, fields, at);
-  await store.save(loaded);
+  await store.saveVersion(loaded);
   // Repairs a Drafts entry lost to an earlier partial create.
-  await fileUnderFolder(store, root, "drafts", draft.iri, true);
+  await fileUnderFolder(store, root, "drafts", draft.iri, true).catch(() => undefined);
   const thread = message.partOfThread;
-  if (thread && isAppDraft(root, thread, "threads"))
-    await store.mutate(documentOf(thread), (mailbox) => {
-      const found = mailbox.findThread(thread);
-      if (found) found.title = fields.subject || "(No subject)";
-    });
+  if (thread === ownThread(root, draft.iri))
+    await store
+      .mutate(documentOf(thread), (mailbox) => {
+        const found = mailbox.findThread(thread);
+        if (found) found.title = fields.subject || "(No subject)";
+      })
+      .catch(() => undefined);
   return { iri: draft.iri, etag: loaded.etag };
 }
 /**
@@ -274,7 +312,10 @@ export async function sendDemoDraft(
     const folderDoc = await store.load(documentOf(draftsFolder(root)), true);
     if (!folderDoc.mailbox.findFolder(draftsFolder(root))?.messageIris.has(draft.iri))
       throw new MailError("not-found", 404);
-  } else if (draft.etag !== loaded.etag) throw new MailError("conflict", 412);
+  }
+  // A server that gives no versions at all is refused by the save itself, and says why.
+  else if (loaded.etag !== null && !unchanged(store, loaded, draft.etag))
+    throw new MailError("conflict", 412);
   const fields = draftFields({
     to: [...message.to].map(address),
     cc: [...message.cc].map(address),
@@ -282,9 +323,8 @@ export async function sendDemoDraft(
     text: message.body ?? "",
   });
   if (fields.to.length + fields.cc.length === 0) throw new TypeError("Add at least one recipient");
-  const threadIri =
-    message.partOfThread ?? `${root}threads/${draft.iri.slice(`${root}messages/`.length)}`;
-  const own = isAppDraft(root, threadIri, "threads");
+  const threadIri = message.partOfThread ?? ownThread(root, draft.iri);
+  const own = threadIri === ownThread(root, draft.iri);
   // A reply joined the answered conversation, which keeps its own title.
   if (!own && !(message.inReplyTo !== undefined && inThreads(root, threadIri)))
     throw new TypeError("Invalid draft thread");
@@ -324,7 +364,8 @@ export async function discardDraft(
   await fileUnderFolder(store, root, "drafts", draft.iri, false);
   const thread = message.partOfThread;
   // A reply leaves the shared conversation before its document goes.
-  if (thread && !isAppDraft(root, thread, "threads") && inThreads(root, thread))
+  const own = ownThread(root, draft.iri);
+  if (thread && thread !== own && inThreads(root, thread))
     await joinThread(store, thread, draft.iri, false);
   // Only files stored for this draft are deleted; any other listed URL is left alone.
   const prefix = draftAttachmentPrefix(root, draft.iri);
@@ -342,7 +383,22 @@ export async function discardDraft(
   for (let index = 0; index <= highest + LEFTOVER_PROBE; index++)
     if (!listed.has(`${prefix}${index}`))
       await remove(`${prefix}${index}`, null).catch(() => undefined);
-  if (thread && isAppDraft(root, thread, "threads")) await remove(documentOf(thread), null);
+  if (thread === own) await remove(documentOf(own), null);
+}
+/** Removes what a first save that never finished may have left, unless it changed since. */
+export async function discardCreation(
+  store: MailStore,
+  root: string,
+  creation: DraftCreation,
+  remove: (url: string, etag: string | null) => Promise<void>,
+): Promise<void> {
+  if (creation.etag === undefined && !creation.unsure) return;
+  const url = mailDocument(root, "messages", `draft-${creation.id}`);
+  const loaded = await store.load(url, true);
+  if (!loaded.exists) return;
+  if (!creation.unsure && !unchanged(store, loaded, creation.etag))
+    throw new MailError("conflict", 412);
+  await discardDraft(store, root, { iri: `${url}#it`, etag: loaded.etag }, remove);
 }
 /** Names past the highest listed file that discarding a draft also clears. */
 const LEFTOVER_PROBE = 2;
@@ -418,7 +474,7 @@ export async function attachToDraft(
   metadata.contentType = contentType;
   metadata.size = file.data.size;
   try {
-    await store.save(loaded);
+    await store.saveVersion(loaded);
   } catch (error) {
     await remove(url, null).catch(() => undefined);
     throw error;
@@ -446,7 +502,7 @@ export async function detachFromDraft(
   metadata.name = undefined;
   metadata.contentType = undefined;
   metadata.size = undefined;
-  await store.save(loaded);
+  await store.saveVersion(loaded);
   const saved = { iri: draft.iri, etag: loaded.etag };
   if (!url.startsWith(draftAttachmentPrefix(root, draft.iri))) return { ...saved, leftover: false };
   for (let attempt = 0; attempt < 2; attempt++) {

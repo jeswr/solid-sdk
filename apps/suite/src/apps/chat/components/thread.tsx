@@ -4,7 +4,7 @@
 import { Button, IconButton, LoadingSkeleton } from "@jeswr/suite-ui";
 import { X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
-import type { Message } from "../lib/client";
+import type { Message, Room } from "../lib/client";
 import { threadMessages } from "../lib/timeline";
 import { type Outgoing, useChat } from "../state/chat-context";
 import { Composer } from "./composer";
@@ -30,11 +30,13 @@ export function ThreadPane({
   disabledReason,
   send,
   attach,
+  detach,
   onDelete,
   onTask,
   retry,
   discard,
   onClose,
+  room,
 }: {
   url: string;
   root: string;
@@ -53,11 +55,13 @@ export function ThreadPane({
   disabledReason: string | undefined;
   send: (text: string, inReplyTo: string) => void;
   attach?: ((file: File) => Promise<string>) | undefined;
+  detach?: ((address: string) => Promise<void>) | undefined;
   onDelete: (message: Message) => void;
   onTask: (message: Message) => void;
   retry: (id: string) => void;
   discard: (id: string) => void;
   onClose: () => void;
+  room?: Room | undefined;
 }) {
   const { session } = useChat();
   const [editing, setEditing] = useState<Message>();
@@ -144,6 +148,7 @@ export function ThreadPane({
             onTask={onTask}
             retry={retry}
             discard={discard}
+            room={room}
           />
           {!replies.length && <p className="chat-hint chat-thread-empty">No replies yet.</p>}
           <Composer
@@ -152,6 +157,7 @@ export function ThreadPane({
             label="Reply"
             send={(text) => send(text, root)}
             attach={attach}
+            detach={detach}
             editing={editing}
             onEdit={setEditing}
             lastOwn={lastOwn}

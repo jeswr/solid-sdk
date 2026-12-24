@@ -134,18 +134,24 @@ export function requireName(name: string): void {
   if (!name.trim()) throw new TypeError("A name is required.");
 }
 
-/** Validate before writing rather than letting a serializer silently drop user fields. */
-export function validateContact(data: ContactData): void {
+/**
+ * Validate before writing rather than letting a serializer silently drop user fields. Emails,
+ * phones and the account address that the contact already holds (`stored`) are written back as
+ * they are: another app's unusual value never blocks an unrelated edit.
+ */
+export function validateContact(data: ContactData, stored?: ContactData): void {
   requireName(data.name);
   for (const email of data.emails ?? []) {
+    if (stored?.emails?.includes(email)) continue;
     if (!/^(?:mailto:)?[^\s@<>]+@[^\s@<>]+$/.test(email)) {
       throw new TypeError("Invalid email.");
     }
   }
   for (const phone of data.phones ?? []) {
+    if (stored?.phones?.includes(phone)) continue;
     if (!/^(?:tel:)?\+?\d[\d(). -]*$/.test(phone)) throw new TypeError("Invalid phone.");
   }
-  if (data.webId !== undefined) contactIdentifier(data.webId);
+  if (data.webId !== undefined && data.webId !== stored?.webId) contactIdentifier(data.webId);
   if (data.birthday !== undefined && birthdayOrUndefined(data.birthday) !== data.birthday)
     throw new TypeError("Invalid birthday.");
   if (data.photo !== undefined && !isHttpIri(data.photo)) throw new TypeError("Invalid photo.");
@@ -322,7 +328,7 @@ function reconcileAddresses(contact: Contact, addresses: readonly ContactAddress
 }
 
 export function applyContact(contact: Contact, data: ContactData): void {
-  validateContact(data);
+  validateContact(data, contactData(contact));
   const desired = new Contact(contact.id, new Store(), contactFactory);
   desired.setEmails(data.emails ?? []);
   desired.setPhones((data.phones ?? []).map((phone) => phone.replace(/[(). -]/g, "")));

@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import type { Mandate } from "@jeswr/agent-mandate";
 import { issueMandate, mandateCredential, mandateToTurtle } from "@jeswr/agent-mandate/issue";
 import { createVcMandateVerifier, parseMandateCredential } from "@jeswr/agent-mandate/verify";
@@ -35,21 +36,37 @@ export {
   allowSimilar,
   buildEditorMandate,
   canAllowSimilar,
-  describeMandate,
   editorDefaults,
   editorSchema,
+  editorValues,
   mandateNamesBinding,
   proposalBadge,
   proposalIntent,
-  replyTemplate,
   testsTemplate,
 } from "./mandate-rules";
 
 /** Private reads use the credentialed fetch; the owner's public profile uses {@link profileReader}. */
 type Session = ProfileSession;
 
-/** The agent's own introduction (descriptors/agent.ttl), never inferred from the owner's identity. */
-export async function readAgentIdentity(client: AgentClient): Promise<string | undefined> {
+/** The introduction names somebody other than an agent that `awp setup` would have made here. */
+export class AgentIdentityError extends Error {
+  constructor(
+    /** The file that says so. */
+    readonly url: string,
+    message = "The agent's introduction names somebody else.",
+  ) {
+    super(message);
+  }
+}
+/**
+ * The agent's own introduction (descriptors/agent.ttl), never inferred from the owner's identity.
+ * Any app can write that file, and permissions are signed for whoever it names, so it may only
+ * name an agent of this workspace, as in setup.
+ */
+export async function agentIdentity(
+  client: AgentClient,
+  ownerWebId?: string,
+): Promise<string | undefined> {
   const identities = new Set<string>();
   let dataset: Awaited<ReturnType<AgentClient["graph"]>>["dataset"];
   try {
@@ -72,9 +89,18 @@ export async function readAgentIdentity(client: AgentClient): Promise<string | u
       throw new Error("The agent's introduction could not be read.");
     identities.add(describes[0] as string);
   }
-  if (identities.size > 1) throw new Error("The agent's introductions disagree. Check its setup.");
-  return [...identities][0];
+  const url = client.paths.agentIntroduction;
+  if (identities.size > 1)
+    throw new AgentIdentityError(url, "The agent's introductions disagree. Check its setup.");
+  const [identity] = identities;
+  if (!identity) return undefined;
+  const { agentIdentities } = await import("@jeswr/agent-memory/contract");
+  if (!agentIdentities(client.workspace, ownerWebId).includes(identity))
+    throw new AgentIdentityError(url);
+  return identity;
 }
+/** The same for a caller that only asks whether there is an agent. */
+export const readAgentIdentity = (client: AgentClient) => agentIdentity(client);
 function resolverOptions(client: AgentClient, session: Session, now: Date) {
   const scopedIo = createPodScopedFetch(client.workspace, {
     fetch: session.fetch,
@@ -110,7 +136,7 @@ export async function loadVerifiedMandate(
   session: Session,
   now = new Date(),
 ): Promise<Mandate | undefined> {
-  const agent = await readAgentIdentity(client);
+  const agent = await agentIdentity(client, session.webId);
   if (!agent) return undefined;
   const current = await currentCredential(client);
   if (!current) return undefined;
@@ -134,7 +160,7 @@ export async function lastSignedMandate(
   client: AgentClient,
   session: Session,
 ): Promise<Mandate | undefined> {
-  const agent = await readAgentIdentity(client);
+  const agent = await agentIdentity(client, session.webId);
   if (!agent) return undefined;
   const keys = createWebIdKeyResolver({ fetch: profileReader(session) });
   for (const vc of loadedRecords(await readMandateCredentials(client)).slice(0, 32)) {
@@ -243,7 +269,7 @@ export async function activateMandate(
   now = new Date(),
   expectedCurrent?: Mandate,
 ) {
-  const agent = await readAgentIdentity(client);
+  const agent = await agentIdentity(client, session.webId);
   if (
     !m.id.startsWith(client.paths.mandates) ||
     [client.paths.mandatesCurrent, client.paths.mandatesStatus].includes(m.id) ||

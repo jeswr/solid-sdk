@@ -7,6 +7,15 @@ interface Property extends VCardField<string> {
   name: string;
 }
 
+/** Whether a content line's header declares quoted-printable. A malformed header does not. */
+function isQuotedPrintable(header: string): boolean {
+  try {
+    return property(header).parameters.ENCODING?.[0]?.toUpperCase() === "QUOTED-PRINTABLE";
+  } catch {
+    return false;
+  }
+}
+
 /** Find only the header separator: quotes in a TEXT value have no header meaning. */
 function headerEnd(line: string): number {
   let quoted = false;
@@ -57,10 +66,7 @@ function logicalLines(text: string): string[] {
     let soft = false;
     if (previous?.endsWith("=")) {
       const header = previous.match(/^(?:[^":]|"[^"]*")*:/)?.[0];
-      if (
-        header !== undefined &&
-        property(header).parameters.ENCODING?.[0]?.toUpperCase() === "QUOTED-PRINTABLE"
-      ) {
+      if (header !== undefined && isQuotedPrintable(header)) {
         // Consume folds only until two hex digits can be classified. Empty folds
         // advance the same index, so no remaining suffix is copied or rescanned.
         while (
@@ -211,24 +217,63 @@ function cardFrom(properties: Property[]): VCard {
   return card;
 }
 
-/** Parse one or more v3/v4 cards into plain objects; reject malformed envelopes and encodings. */
-export function parseVCards(text: string): VCard[] {
-  const cards: VCard[] = [];
-  let properties: Property[] | undefined;
+export interface VCardFile {
+  cards: VCard[];
+  /** Cards left out because they are malformed, or in another version such as 2.1. */
+  skipped: number;
+  /** The first problem met, which `parseVCards` throws. */
+  error?: SyntaxError;
+}
+
+/** Read every v3/v4 card that can be read: one that can't is counted and never stops the rest. */
+export function readVCards(text: string): VCardFile {
+  const file: VCardFile = { cards: [], skipped: 0 };
+  const attempt = (work: () => void): boolean => {
+    try {
+      work();
+      return true;
+    } catch (error) {
+      file.error ??= error as SyntaxError;
+      return false;
+    }
+  };
+  const problem = (message: string) =>
+    attempt(() => {
+      throw new SyntaxError(message);
+    });
+  let card: { properties: Property[]; sound: boolean } | undefined;
   for (const line of logicalLines(text)) {
     if (line === "") continue;
     if (/^BEGIN:VCARD$/i.test(line)) {
-      if (properties) throw new SyntaxError("Nested vCard");
-      properties = [];
+      if (card) {
+        problem("Nested vCard");
+        file.skipped++;
+      }
+      card = { properties: [], sound: true };
     } else if (/^END:VCARD$/i.test(line)) {
-      if (!properties) throw new SyntaxError("Unexpected vCard END");
-      cards.push(cardFrom(properties));
-      properties = undefined;
-    } else {
-      if (!properties) throw new SyntaxError("Content outside vCard");
-      properties.push(property(line));
+      if (!card) {
+        problem("Unexpected vCard END");
+        continue;
+      }
+      const { properties, sound } = card;
+      if (!sound || !attempt(() => file.cards.push(cardFrom(properties)))) file.skipped++;
+      card = undefined;
+    } else if (!card) problem("Content outside vCard");
+    else {
+      const { properties } = card;
+      if (!attempt(() => properties.push(property(line)))) card.sound = false;
     }
   }
-  if (properties) throw new SyntaxError("Unclosed vCard");
+  if (card) {
+    problem("Unclosed vCard");
+    file.skipped++;
+  }
+  return file;
+}
+
+/** Parse one or more v3/v4 cards into plain objects; reject malformed envelopes and encodings. */
+export function parseVCards(text: string): VCard[] {
+  const { cards, error } = readVCards(text);
+  if (error) throw error;
   return cards;
 }

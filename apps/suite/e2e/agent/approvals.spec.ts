@@ -1,11 +1,14 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import AxeBuilder from "@axe-core/playwright";
 import { evaluateIntent } from "@jeswr/agent-mandate/verify";
+import type { ActionProposal } from "@jeswr/agent-model";
 import { expect, type Locator, type Page, type TestInfo, test } from "@playwright/test";
 import { loadVerifiedMandate, proposalIntent } from "../../src/apps/agent/lib/mandates";
+import { readMemoryRequests } from "../../src/apps/agent/lib/memory";
 import {
   loadedRecords,
   readApprovals,
@@ -42,8 +45,25 @@ async function setup(page: Page) {
     .getByRole("button", { name: "Set up this device", exact: true })
     .click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(page.getByText("Key ready", { exact: true })).toBeVisible();
+  await expect(page.getByText("This device can approve", { exact: true })).toBeVisible();
 }
+/** A request as the agent would write it, with its own subject line to tell it apart. */
+function about(template: ActionProposal, subject: string): ActionProposal {
+  return {
+    ...template,
+    renderedPreview: template.renderedPreview.replace(/^Subject: .*$/m, `Subject: ${subject}`),
+    intent: {
+      ...template.intent,
+      parameters: { ...template.intent.parameters, summary: subject },
+    },
+  };
+}
+/** The card of the request that mentions `text`. */
+const request = (page: Page, text: string) =>
+  page
+    .getByRole("list", { name: "Approval requests" })
+    .getByRole("listitem")
+    .filter({ hasText: text });
 async function tabTo(page: Page, target: Locator) {
   await expect(target).toBeVisible();
   for (let n = 0; n < 60; n++) {
@@ -74,7 +94,7 @@ test("1: first approval sets up this device and publishes assertionMethod", asyn
   await page.getByRole("button", { name: "Approve", exact: true }).click();
   await sheet.getByRole("button", { name: "Set up this device", exact: true }).click();
   await expect(page.getByText("This device can now approve", { exact: true })).toBeVisible();
-  await expect(page.getByText("Approved — the agent will send within a minute")).toBeVisible();
+  await expect(page.getByText("Approved. Your agent will send it within a minute.")).toBeVisible();
   expect(
     await (await daemonDouble(page).fetch("https://alice.demo.pod/profile/card")).text(),
   ).toContain("assertionMethod");
@@ -105,42 +125,29 @@ test("2: live queue proposal verifies, sends and appears in Activity", async ({ 
   await setup(page);
   await open(page);
   const { daemon, proposal: template } = await proposalOnPod(page);
-  const proposal = await daemon.propose("live-send", {
-    ...template,
-    intent: {
-      ...template.intent,
-      parameters: { ...template.intent.parameters, summary: "A live approval" },
-    },
-  });
-  await expect(page.getByRole("link", { name: "Review A live approval", exact: true })).toBeVisible(
-    { timeout: 10000 },
-  );
-  const row = page
-    .getByRole("list", { name: "Approval requests" })
-    .locator("li")
-    .filter({ has: page.getByRole("link", { name: "Review A live approval", exact: true }) });
-  await expect(row.locator("svg")).toBeVisible();
-  await expect(row).toContainText("send");
-  await expect(row).toContainText(proposal.intent.binding);
-  await expect(row).toContainText(proposal.intent.recipientHash.slice(0, 8));
-  await expect(row).toContainText(
-    `${proposal.intent.amount.value} ${proposal.intent.amount.currency}`,
-  );
-  await expect(row).toContainText("Expires");
-  await expect(row).toContainText("Ask first");
-  await expect(row).toContainText("Your permissions require approval for this action");
+  const proposal = await daemon.propose("live-send", about(template, "A live approval"));
+  const row = request(page, "A live approval");
+  await expect(row).toBeVisible({ timeout: 10000 });
+  await expect(
+    row.getByRole("heading", { name: "Send an email to Dana Finch", exact: true }),
+  ).toBeVisible();
+  await expect(row).toContainText("A live approval · From Gmail");
+  await expect(row).toContainText("I will bring the posters with me.");
+  await expect(row).toContainText("You asked to approve this kind of thing first.");
+  await expect(row).toContainText("Lapses in");
+  // Nothing about money when it costs nothing, and no fingerprints.
+  await expect(row).not.toContainText(/Costs|£|sha-?256/);
   await accessible(page, info, "queue");
-  await page.getByRole("link", { name: "Review A live approval", exact: true }).click();
-  await expect(page.getByRole("region", { name: "Preview prepared by the agent" })).toHaveText(
-    proposal.renderedPreview,
-  );
+  await row.getByRole("link", { name: /^Details:/ }).click();
+  await expect(page).toHaveURL(/\/approvals\/live-send$/);
+  await expect(page.getByRole("heading", { name: "Approval request", exact: true })).toBeVisible();
+  const prepared = page.getByRole("region", { name: "What your agent prepared" });
+  await expect(prepared).toContainText("Dana Finch <");
+  await expect(prepared).toContainText("I will bring the posters with me.");
   await accessible(page, info, "detail");
   await page.getByRole("button", { name: "Approve", exact: true }).click();
   await expect(
-    page.getByText("Approved — the agent will send within a minute", { exact: true }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Stop the agent", exact: true }).last(),
+    page.getByText("Approved. Your agent will send it within a minute.", { exact: true }),
   ).toBeVisible();
   // The signed approval verifies against the owner's published key before the agent acts on it.
   await expect
@@ -169,7 +176,9 @@ test("2: live queue proposal verifies, sends and appears in Activity", async ({ 
   await expect(page.getByText("Sent", { exact: true })).toBeVisible();
   await accessible(page, info, "sent");
   await open(page, "activity");
-  await expect(page.getByText(/Sent email to/).first()).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: /^Sent an email to Dana Finch, which you approved/ }),
+  ).toBeVisible();
   await accessible(page, info, "activity-approval");
   await page.locator('.agent-timeline-row[data-seq="13"]').click();
   await page.getByText("Technical details", { exact: true }).click();
@@ -180,8 +189,13 @@ test("2: live queue proposal verifies, sends and appears in Activity", async ({ 
 });
 test("2 keyboard: review and approve without a pointer", async ({ page }, info) => {
   await open(page);
-  const links = page.getByRole("list", { name: "Approval requests" }).getByRole("link");
-  await expect(links).toHaveCount(3);
+  const links = page
+    .getByRole("list", { name: "Approval requests" })
+    .getByRole("link", { name: /^Details: / });
+  await expect(links).toHaveCount(2);
+  // The one the permissions rule out is kept apart, but the arrow keys still reach it.
+  const never = page.getByRole("list", { name: "Requests that aren't allowed" }).getByRole("link");
+  await expect(never.first()).toHaveAccessibleName(/^Details: .*Merewick Courier/);
   await tabTo(page, links.nth(0));
   await expect(links.nth(0)).toBeFocused();
   expect(await links.nth(0).evaluate((element) => getComputedStyle(element).outlineStyle)).toBe(
@@ -192,10 +206,12 @@ test("2 keyboard: review and approve without a pointer", async ({ page }, info) 
   await page.keyboard.press("ArrowUp");
   await expect(links.nth(0)).toBeFocused();
   await page.keyboard.press("ArrowUp");
-  await expect(links.nth(2)).toBeFocused();
-  await expect(
-    page.getByRole("link", { name: "Review Project catch-up", exact: true }),
-  ).toBeFocused();
+  await expect(never.first()).toBeFocused();
+  const dana = page.getByRole("link", { name: /^Details: Send an email to Dana Finch/ });
+  await page.keyboard.press("ArrowDown");
+  if (!(await dana.evaluate((element) => element === document.activeElement)))
+    await page.keyboard.press("ArrowDown");
+  await expect(dana).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("button", { name: "Approve", exact: true })).toBeVisible();
   await page.keyboard.press("a");
@@ -206,7 +222,7 @@ test("2 keyboard: review and approve without a pointer", async ({ page }, info) 
     page.getByRole("dialog").getByRole("button", { name: "Set up this device", exact: true }),
   ).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(page.getByText("Approved — the agent will send within a minute")).toBeVisible();
+  await expect(page.getByText("Approved. Your agent will send it within a minute.")).toBeVisible();
   const { daemon, proposal } = await proposalOnPod(page);
   await expect.poll(() => daemon.tick(proposal)).toBe("sent");
   await expect(page.getByText("Sent", { exact: true })).toBeVisible();
@@ -218,11 +234,11 @@ test("seeded approvals are readable and a malformed file still shows the warning
 }) => {
   await open(page, "approvals/send-reply");
   await expect(page.getByRole("button", { name: "Approve", exact: true })).toBeVisible();
-  await expect(page.getByText(/record.*couldn't be read/)).toHaveCount(0);
+  await expect(page.getByText(/couldn't be read/)).toHaveCount(0);
   const daemon = daemonDouble(page);
   await daemon.client.create(`${daemon.client.paths.approvals}bad.trig`, "bad", "application/trig");
   await expect(page.getByRole("alert").filter({ hasText: "couldn't be read" })).toContainText(
-    "1 record couldn't be read.",
+    "1 item couldn't be read",
   );
 });
 test("3: changed terms refuse the old approval and enable a new approval", async ({
@@ -231,20 +247,24 @@ test("3: changed terms refuse the old approval and enable a new approval", async
   await setup(page);
   await open(page, "approvals/send-reply");
   await page.getByRole("button", { name: "Approve", exact: true }).click();
-  await expect(page.getByText("Approved — the agent will send within a minute")).toBeVisible();
+  await expect(page.getByText("Approved. Your agent will send it within a minute.")).toBeVisible();
   const { daemon, proposal } = await proposalOnPod(page);
   const changed = await daemon.edit(proposal);
   await expect.poll(() => daemon.tick(changed)).toBe("terms-digest-mismatch");
-  await expect(page.getByText("Needs a new approval", { exact: true }).first()).toBeVisible();
+  await expect(
+    page.getByText("This changed after you decided, so it needs a new decision."),
+  ).toBeVisible();
   await expect(page.getByRole("button", { name: "Approve", exact: true })).toBeEnabled();
   await accessible(page, info, "needs-new-approval");
 });
 test("4: deny records refusal without an external send", async ({ page }, info) => {
   await setup(page);
   await open(page, "approvals/send-reply");
-  await expect(page.getByRole("button", { name: "Deny", exact: true })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Decline", exact: true })).toBeEnabled();
   await page.keyboard.press("d");
-  await expect(page.getByText("Denied", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("Declined. Your agent won't do this.", { exact: true }),
+  ).toBeVisible();
   const { daemon, proposal } = await proposalOnPod(page);
   await expect.poll(() => daemon.tick(proposal)).toBe("denied");
   const tx = await daemon.client.read(
@@ -255,7 +275,7 @@ test("4: deny records refusal without an external send", async ({ page }, info) 
   expect(tx.record.externalId).toBeUndefined();
   await accessible(page, info, "denied");
 });
-test("7: Halt stops sending and Resume requires typing RESUME", async ({ page }, info) => {
+test("7: Halt stops sending and Resume asks first", async ({ page }, info) => {
   await setup(page);
   await page.getByRole("button", { name: "Stop the agent", exact: true }).click();
   const dialog = page.getByRole("alertdialog");
@@ -264,21 +284,15 @@ test("7: Halt stops sending and Resume requires typing RESUME", async ({ page },
   );
   await accessible(page, info, "halt-confirmation");
   await dialog.getByRole("button", { name: "Stop the agent", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Agent status: Stopped" }).first()).toBeVisible();
+  await expect(page.getByText(/^You stopped your agent\./)).toBeVisible();
   const { daemon, proposal } = await proposalOnPod(page);
   expect(await daemon.tick(proposal)).toBe("halted");
   await accessible(page, info, "stopped-pill");
   await page.getByRole("button", { name: "Resume", exact: true }).click();
   await expect(dialog).toContainText("awp resume");
-  await expect(dialog.getByRole("button", { name: "Resume", exact: true })).toBeDisabled();
-  await dialog.getByRole("textbox", { name: "Type RESUME to confirm" }).fill("resume");
-  await expect(dialog.getByRole("button", { name: "Resume", exact: true })).toBeDisabled();
   await accessible(page, info, "resume-confirmation");
-  await dialog.getByRole("textbox", { name: "Type RESUME to confirm" }).fill("RESUME");
   await dialog.getByRole("button", { name: "Resume", exact: true }).click();
-  await expect(
-    page.getByRole("button", { name: "Agent status: Agent running" }).first(),
-  ).toBeVisible();
+  await expect(page.getByText(/^Your agent is running\./)).toBeVisible();
   expect(await daemon.tick(proposal)).toBe("awaiting-approval");
   await accessible(page, info, "resumed");
 });
@@ -307,7 +321,7 @@ test("setup failure can retry, and a restored device appends a replacement audit
   await expect(sheet.getByRole("alert")).toContainText("Couldn't set up this device");
   await accessible(page, info, "setup-error");
   await sheet.getByRole("button", { name: "Retry", exact: true }).click();
-  await expect(page.getByText("Key ready", { exact: true })).toBeVisible();
+  await expect(page.getByText("This device can approve", { exact: true })).toBeVisible();
   const old = await page.evaluate(async () => {
     const id = localStorage.getItem("agent.approvalKey");
     const db = await new Promise<IDBDatabase>((resolve) => {
@@ -342,28 +356,44 @@ test("prohibitions stay disabled, and bulk approval requires matching kinds and 
 }, info) => {
   await setup(page);
   await open(page, "approvals/prohibited-send");
-  await expect(page.getByText("Your permissions never allow this", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Approve", exact: true })).toBeDisabled();
+  await expect(page.getByText(/^Your permissions never allow this\./)).toBeVisible();
+  await expect(
+    page.getByText(/Your agent can't do this, and approving isn't possible/),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Approve", exact: true })).toHaveCount(0);
+  await page.keyboard.press("a");
+  await expect(page.getByRole("dialog").filter({ hasText: "Set up approvals" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Decline", exact: true })).toBeEnabled();
   await accessible(page, info, "prohibited-detail");
   await open(page);
   const { daemon, proposal: template } = await proposalOnPod(page);
-  const first = await daemon.propose("bulk-first", {
-    ...template,
-    intent: { ...template.intent, parameters: { summary: "Bulk first" } },
+  const first = await daemon.propose("bulk-first", about(template, "Bulk first"));
+  const second = await daemon.propose("bulk-second", about(template, "Bulk second"));
+  const other = about(template, "Bulk other");
+  await daemon.propose("bulk-other", {
+    ...other,
+    intent: { ...other.intent, action: "https://jeswr.org/ns/agent#BookAppointment" },
   });
-  const second = await daemon.propose("bulk-second", {
-    ...template,
-    intent: { ...template.intent, parameters: { summary: "Bulk second" } },
-  });
-  await page.getByRole("checkbox", { name: "Select Bulk first", exact: true }).check();
-  await page.getByRole("checkbox", { name: "Select Calendar invitation", exact: true }).check();
+  await expect(request(page, "Bulk second")).toBeVisible();
+  await expect(request(page, "Bulk other")).toBeVisible();
+  await expect(page.getByRole("checkbox")).toHaveCount(0);
+  await page.getByRole("button", { name: "Select several", exact: true }).click();
+  // What can't be approved can't be selected either.
+  await expect(page.getByRole("checkbox", { name: /Merewick Courier/ })).toHaveCount(0);
+  // Each memory is its own words, so it is read and approved by itself.
+  await expect(page.getByRole("checkbox", { name: /Remember that/ })).toHaveCount(0);
+  await expect(page.getByText(/Things to remember are approved one at a time/)).toBeVisible();
+  const pick = (name: RegExp) => page.getByRole("checkbox", { name });
+  await pick(/^Select .*Bulk first/).check();
+  await pick(/^Select .*Bulk other/).check();
+  await expect(page.getByText(/^These differ in what they do or who they are for/)).toBeVisible();
   await expect(page.getByRole("button", { name: "Approve all", exact: true })).toBeDisabled();
-  await page.getByRole("checkbox", { name: "Select Calendar invitation", exact: true }).uncheck();
-  await page.getByRole("checkbox", { name: "Select Bulk second", exact: true }).check();
+  await pick(/^Select .*Bulk other/).uncheck();
+  await pick(/^Select .*Bulk second/).check();
   await expect(page.getByRole("button", { name: "Approve all", exact: true })).toBeEnabled();
   await accessible(page, info, "bulk-selected");
   await page.getByRole("button", { name: "Approve all", exact: true }).click();
-  await expect(page.getByText("Approved — the agent will send within a minute")).toHaveCount(2);
+  await expect(page.getByText("Approved. Your agent will send it within a minute.")).toHaveCount(2);
   await expect.poll(() => daemon.tick(first)).toBe("sent");
   await expect.poll(() => daemon.tick(second)).toBe("sent");
   const approvals = loadedRecords(
@@ -383,16 +413,12 @@ test("bulk approval removes a changed selection and signs only the other reviewe
   await setup(page);
   await open(page);
   const { daemon, proposal: template } = await proposalOnPod(page);
-  const first = await daemon.propose("bulk-changing", {
-    ...template,
-    intent: { ...template.intent, parameters: { summary: "Changing request" } },
-  });
-  const second = await daemon.propose("bulk-stable", {
-    ...template,
-    intent: { ...template.intent, parameters: { summary: "Stable request" } },
-  });
-  const changing = page.getByRole("checkbox", { name: "Select Changing request", exact: true });
-  const stable = page.getByRole("checkbox", { name: "Select Stable request", exact: true });
+  const first = await daemon.propose("bulk-changing", about(template, "Changing request"));
+  const second = await daemon.propose("bulk-stable", about(template, "Stable request"));
+  await expect(request(page, "Stable request")).toBeVisible();
+  await page.getByRole("button", { name: "Select several", exact: true }).click();
+  const changing = page.getByRole("checkbox", { name: /^Select .*Changing request/ });
+  const stable = page.getByRole("checkbox", { name: /^Select .*Stable request/ });
   // A selection covers the text it was made on: this used to stay ticked while the terms matched.
   await changing.check();
   await daemon.reword(first);
@@ -425,13 +451,15 @@ test("bulk approval removes a changed selection and signs only the other reviewe
   ]);
 });
 
-test("a denied request remains refused in Activity after its approval expires, without a daemon tick", async ({
+test("a declined request stays declined under Earlier after its approval expires, without a daemon tick", async ({
   page,
 }) => {
   await setup(page);
   await open(page, "approvals/send-reply");
-  await page.getByRole("button", { name: "Deny", exact: true }).click();
-  await expect(page.getByText("Denied", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Decline", exact: true }).click();
+  await expect(
+    page.getByText("Declined. Your agent won't do this.", { exact: true }),
+  ).toBeVisible();
   const { daemon, proposal } = await proposalOnPod(page);
   await expect
     .poll(async () =>
@@ -450,13 +478,13 @@ test("a denied request remains refused in Activity after its approval expires, w
     .toBe(true);
   await page.clock.install();
   await page.clock.setFixedTime(new Date(Date.parse(proposal.validUntil) + 1000));
-  await open(page, "activity");
-  const refused = page.getByRole("region", { name: "Refused approvals" });
-  await expect(refused).toContainText("Project catch-up");
-  await expect(refused).toContainText("You denied this request.");
-  await expect(page.getByRole("region", { name: "Expired approvals" })).not.toContainText(
-    "Project catch-up",
-  );
+  await open(page);
+  const earlier = page
+    .getByRole("list", { name: "Earlier requests" })
+    .getByRole("listitem")
+    .filter({ hasText: "Dana Finch" });
+  await expect(earlier).toContainText("You declined");
+  await expect(earlier).not.toContainText("Lapsed");
   expect(
     loadedRecords(await readOutbox(daemon.client)).some((tx) => tx.proposal === proposal.id),
   ).toBe(false);
@@ -469,43 +497,41 @@ test("agent-prepared email preview preserves headers, the stored plain body and 
   const { daemon, proposal: template } = await proposalOnPod(page);
   const footer =
     "— Sent by an agent · https://jeswr.org/agent · spec: https://jeswr.org/agentic-web";
-  const preview = `Subject: Complete preview\nTo: Alice <alice@example.test>\n\nFirst line\n\n  Indented line <script>literal text</script>\nLast line\n\n${footer}`;
+  const preview = `To: Alice <alice@example.test>\nSubject: Complete preview\n\nFirst line\n\n  Indented line <script>literal text</script>\nLast line\n\n${footer}`;
   const proposal = await daemon.propose("prepared-email", {
     ...template,
     renderedPreview: preview,
   });
   await open(page, "approvals/prepared-email");
-  await expect(
-    page.getByRole("heading", { name: "Preview prepared by the agent", exact: true }),
-  ).toBeVisible();
-  expect(
-    await page.getByRole("region", { name: "Preview prepared by the agent" }).textContent(),
-  ).toBe(preview);
-  await expect(
-    page.getByRole("region", { name: "Preview prepared by the agent" }).locator("script"),
-  ).toHaveCount(0);
+  const prepared = page.getByRole("region", { name: "What your agent prepared" });
+  await expect(prepared).toContainText("Alice <alice@example.test>");
+  await expect(page.getByText(/^Complete preview · From/)).toBeVisible();
+  expect(await prepared.locator(".agent-plaintext").first().textContent()).toBe(
+    "First line\n\n  Indented line <script>literal text</script>\nLast line\n\n",
+  );
+  await expect(prepared.locator("script")).toHaveCount(0);
   await expect(page.locator(".agent-preview-footer")).toHaveText(footer);
   expect(
     await page.locator(".agent-preview-footer").evaluate((el) => getComputedStyle(el).color),
   ).not.toBe(
-    await page
-      .getByRole("region", { name: "Preview prepared by the agent" })
+    await prepared
+      .locator(".agent-plaintext")
+      .first()
       .evaluate((el) => getComputedStyle(el).color),
   );
-  await expect(page.getByText(/Rule requiring approval:/)).toBeVisible();
   await expect(page.getByText(proposal.intent.termsDigest, { exact: true })).toBeHidden();
-  await page.getByText("Advanced", { exact: true }).click();
+  await page.getByText("Technical details", { exact: true }).click();
   await expect(
-    page.getByText("Your approval is tied to these terms and to the text shown above.", {
-      exact: true,
+    page.getByText("Your approval only counts for these exact terms and the text shown above.", {
+      exact: false,
     }),
   ).toBeVisible();
   await expect(
     page.getByRole("region", { name: "Permission rule" }).locator("pre code"),
   ).toContainText('"policy":');
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-  await page.getByRole("button", { name: "Copy digest", exact: true }).click();
-  await expect(page.getByText("Digest copied", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Copy the fingerprint", exact: true }).click();
+  await expect(page.getByText("Copied", { exact: true })).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
     proposal.intent.termsDigest,
   );
@@ -524,18 +550,24 @@ test("chat and remember requests preserve their stored text and canonical kind",
     renderedPreview: preview,
   });
   await open(page, "approvals/chat-preview");
-  expect(
-    await page.getByRole("region", { name: "Preview prepared by the agent" }).textContent(),
-  ).toBe(preview);
+  const prepared = page.getByRole("region", { name: "What your agent prepared" });
+  expect(await prepared.locator(".agent-plaintext").textContent()).toBe(preview);
+  await expect(prepared.locator("b")).toHaveCount(0);
+  await open(page);
+  await page
+    .getByRole("link", { name: "Details: Remember that you prefer afternoon meetings" })
+    .click();
   await expect(
-    page.getByRole("region", { name: "Preview prepared by the agent" }).locator("b"),
-  ).toHaveCount(0);
-  await open(page, "approvals/remember-preference");
-  await expect(page.locator(".agent-card .agent-row").first()).toContainText("remember");
-  await expect(page.locator(".lucide-brain")).toBeVisible();
-  await expect(page.getByRole("region", { name: "Preview prepared by the agent" })).toHaveText(
-    "Remember: I prefer afternoon meetings.",
+    page.getByRole("heading", { name: "Remember that you prefer afternoon meetings", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole("region", { name: "What your agent will remember" })).toHaveText(
+    "I prefer afternoon meetings",
   );
+  await expect(
+    page.locator("main .lucide-brain, [role=dialog] .lucide-brain").last(),
+  ).toBeVisible();
+  // The title of a page reached by a link arrives a moment after its content.
+  await expect(page).toHaveTitle(/\S/);
   await accessible(page, info, "remember-preview");
 });
 
@@ -549,7 +581,7 @@ test("allow similar signs a separate approval and a rule bounded to seven days",
   await page
     .getByRole("button", { name: "Approve and allow similar for 7 days", exact: true })
     .click();
-  await expect(page.getByText("Approved — the agent will send within a minute")).toBeVisible();
+  await expect(page.getByText("Approved. Your agent will send it within a minute.")).toBeVisible();
   await expect
     .poll(async () => {
       const current = await loadVerifiedMandate(daemon.client, session);
@@ -592,7 +624,7 @@ test("allow similar signs a separate approval and a rule bounded to seven days",
   await accessible(page, info, "allow-similar");
 });
 
-test("expired requests leave an empty queue and appear in Activity with reason expired", async ({
+test("expired requests leave an empty queue and move to Earlier as lapsed", async ({
   page,
 }, info) => {
   await open(page);
@@ -600,12 +632,16 @@ test("expired requests leave an empty queue and appear in Activity with reason e
   for (const proposal of loadedRecords(await readProposals(daemon.client))) {
     await daemon.write({ ...proposal, validUntil: new Date(Date.now() - 1).toISOString() });
   }
+  // Something to remember doesn't lapse, so it still waits when the messages no longer do.
+  const waiting = page.getByRole("list", { name: "Approval requests" }).getByRole("listitem");
+  await expect(waiting).toHaveCount(1);
+  await expect(waiting).toContainText("Remember that you prefer afternoon meetings");
+  for (const { id, etag } of loadedRecords(await readMemoryRequests(daemon.client, DEMO_WEBID)))
+    await daemon.client.remove(id, etag);
   await expect(page.getByText("Nothing waiting for you", { exact: true })).toBeVisible();
-  await accessible(page, info, "approvals-empty");
-  await open(page, "activity");
-  const expired = page.getByRole("region", { name: "Expired approvals" });
-  await expect(expired).toBeVisible();
-  await expect(expired.getByText("Reason: expired", { exact: true })).toHaveCount(3);
+  const earlier = page.getByRole("list", { name: "Earlier requests" });
+  await expect(earlier.getByText("Lapsed without an answer", { exact: true })).toHaveCount(2);
+  await expect(earlier.getByText("Done", { exact: true })).toHaveCount(1);
   await accessible(page, info, "expired-approvals");
 });
 
@@ -613,12 +649,13 @@ test("6: revoking permissions after approval refuses the queued item", async ({ 
   await setup(page);
   await open(page, "approvals/send-reply");
   await page.getByRole("button", { name: "Approve", exact: true }).click();
-  await expect(page.getByText("Approved — the agent will send within a minute")).toBeVisible();
+  await expect(page.getByText("Approved. Your agent will send it within a minute.")).toBeVisible();
   const { daemon, proposal } = await proposalOnPod(page);
   await open(page, "permissions");
   await page.getByRole("button", { name: "Stop using these permissions", exact: true }).click();
+  await page.getByRole("button", { name: "Stop using them", exact: true }).click();
   await expect(
-    page.getByText("No verified permissions are active.", { exact: false }),
+    page.getByText("Nothing. Your agent needs permissions from you before it can act."),
   ).toBeVisible();
   await expect.poll(() => daemon.tick(proposal)).toBe("mandate-invalid");
   const tx = loadedRecords(await readOutbox(daemon.client)).find((t) => t.proposal === proposal.id);
@@ -629,8 +666,8 @@ test("6: revoking permissions after approval refuses the queued item", async ({ 
 
 test("returning from approval details restores focus to the reviewed row", async ({ page }) => {
   await open(page);
-  await page.getByRole("link", { name: "Review Calendar invitation", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Approval details", exact: true })).toBeVisible();
+  await page.getByRole("link", { name: /^Details: Remember that you prefer/ }).click();
+  await expect(page.getByRole("heading", { name: "Approval request", exact: true })).toBeVisible();
   const viewport = page.viewportSize() ?? { width: 1280, height: 800 };
   if (viewport.width < 768) {
     // On small screens the detail is a bottom sheet: full width, anchored to the bottom edge.
@@ -652,6 +689,6 @@ test("returning from approval details restores focus to the reviewed row", async
     await page.goBack();
   }
   await expect(
-    page.getByRole("link", { name: "Review Calendar invitation", exact: true }),
+    page.getByRole("link", { name: /^Details: Remember that you prefer/ }),
   ).toBeFocused();
 });

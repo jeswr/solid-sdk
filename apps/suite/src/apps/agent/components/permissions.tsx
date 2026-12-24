@@ -1,83 +1,130 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { zodResolver } from "@hookform/resolvers/zod";
 import type { Mandate } from "@jeswr/agent-mandate";
-import type { Account } from "@jeswr/agent-model";
-import { Badge, Button, Input, Label, LoadingSkeleton, toast } from "@jeswr/suite-ui";
-import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useForm } from "react-hook-form";
-import { dateLocale } from "../../../lib/dates";
-import { accountBinding } from "../lib/accounts";
-import { useAgentQuery, useAgentWorkspace } from "../lib/hooks";
-import { MEMORY_CATEGORIES, mandateBoundaries } from "../lib/mandate-rules";
 import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogTitle,
+  Badge,
+  Button,
+  EmptyState,
+  ErrorState,
+  LoadingSkeleton,
+  toast,
+} from "@jeswr/suite-ui";
+import { CalendarCheck, FlaskConical, SlidersHorizontal } from "lucide-react";
+import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
+import { useForm } from "react-hook-form";
+import { accountBinding } from "../lib/accounts";
+import { formatDate, formatWhen } from "../lib/format";
+import { useAgentQuery, useAgentWorkspace, useSteady } from "../lib/hooks";
+import { signedRecipients } from "../lib/mandate-rules";
+import {
+  AgentIdentityError,
   activateMandate,
+  agentIdentity,
   buildEditorMandate,
-  describeMandate,
   type EditorValues,
   editorDefaults,
   editorSchema,
+  editorValues,
   lastSignedMandate,
   loadVerifiedMandate,
+  type MandateHistory,
   mandateHistory,
   PendingRevocation,
   previewMandate,
-  readAgentIdentity,
-  replyTemplate,
   revokeMandate,
   testsTemplate,
 } from "../lib/mandates";
-import { loadedRecords, readAccounts, readOutbox, readProposals } from "../lib/readers";
+import { loadedRecords, readAccounts } from "../lib/readers";
 import { useApprovalDevice } from "./approval-key-setup-sheet";
-import { Screen } from "./states";
-import { useAgentClock } from "./use-agent-clock";
+import { PermissionEditor } from "./permission-editor";
+import { MandateDescription } from "./permission-summary";
+import { DisabledAction, Screen, StaleNotice } from "./states";
+
+export { MandateDescription } from "./permission-summary";
+
+const STARTERS = [
+  {
+    id: "tests",
+    title: "Try it out",
+    body: "It writes replies and suggests bookings, and asks you before every one. It can't spend money or sign anything.",
+    Icon: FlaskConical,
+  },
+  {
+    id: "meetings",
+    title: "Book free meetings for me",
+    body: "It books appointments that cost nothing by itself, and asks about the rest.",
+    Icon: CalendarCheck,
+  },
+  {
+    id: "custom",
+    title: "Choose for myself",
+    body: "Go through each choice, starting from what you have now.",
+    Icon: SlidersHorizontal,
+  },
+] as const;
+type Starter = (typeof STARTERS)[number]["id"];
+interface Editing {
+  starter: Starter;
+  note: string;
+}
+const HISTORY: Record<MandateHistory["status"], string> = {
+  active: "In use now",
+  replaced: "Replaced",
+  revoked: "Stopped",
+  expired: "Ended",
+  unchecked: "Couldn't be checked",
+  unreadable: "Couldn't be read",
+};
+
+const SAVED = "Your permissions have been saved.";
 
 export function PermissionsScreen({ history = false }: { history?: boolean }) {
   const { client, session } = useAgentWorkspace();
   const device = useApprovalDevice();
-  const query = useAgentQuery(client.workspace, async (c) => {
-    const [accounts, agent, mandate, outbox, proposals] = await Promise.all([
+  const latest = useAgentQuery(client.workspace, async (c) => {
+    // Permissions are signed for whoever the introduction names, so a stranger's ends here.
+    let stranger: string | undefined;
+    const agent = await agentIdentity(c, session.webId).catch((error) => {
+      if (!(error instanceof AgentIdentityError)) throw error;
+      stranger = error.url;
+      return undefined;
+    });
+    const [accounts, mandate] = await Promise.all([
       readAccounts(c),
-      readAgentIdentity(c),
-      loadVerifiedMandate(c, session),
-      readOutbox(c),
-      readProposals(c),
+      stranger ? undefined : loadVerifiedMandate(c, session),
     ]);
     if (accounts.some((a) => "error" in a)) throw new Error("An account could not be read");
     // With no current permission, keep the owner's last signed memory choice (e.g. OFF).
     const remembered = mandate ?? (await lastSignedMandate(c, session).catch(() => undefined));
-    const emailBindings = [
-      ...new Set(
-        loadedRecords(accounts)
-          .filter((a) => a.channel === "email")
-          .map(accountBinding),
-      ),
-    ];
-    const sent = new Set(
-      loadedRecords(outbox)
-        .filter((t) => t.status === "sent")
-        .map((t) => t.proposal),
-    );
     return {
       accounts: loadedRecords(accounts),
       agent,
       mandate,
       remembered,
-      emailBindings,
-      sentHashes: loadedRecords(proposals)
-        .filter(
-          (p) =>
-            sent.has(p.id) &&
-            p.intent.action === "https://jeswr.org/ns/agent#SendMessage" &&
-            emailBindings.includes(p.intent.binding),
-        )
-        .map((p) => p.intent.recipientHash),
+      stranger,
     };
   });
-  const previous = useAgentQuery(client.paths.mandates, (c) => mandateHistory(c, session));
-  const data = query.status === "ready" ? query.data : undefined;
+  const previous = useSteady(
+    useAgentQuery(client.paths.mandates, (c) => mandateHistory(c, session)),
+    client.paths.mandates,
+  );
+  // What is on screen, and anything half filled in, stays while it is read again. The exception
+  // is what was read before new permissions were signed, which must never pass for the new ones.
+  const query = useSteady(latest, client.workspace);
+  const [replaced, setReplaced] = useState<object>();
+  const outdated = query.status === "ready" && query.data === replaced;
+  const data = query.status === "ready" && !outdated ? query.data : undefined;
+  const shown = useRef<object>(undefined);
+  shown.current = data;
   const form = useForm<EditorValues>({
     resolver: zodResolver(editorSchema),
     defaultValues: editorDefaults(new Date(), data?.remembered),
@@ -89,79 +136,115 @@ export function PermissionsScreen({ history = false }: { history?: boolean }) {
         defaultValue: editorDefaults(new Date(), data.remembered).memoryScope,
       });
   }, [data, resetField, getFieldState]);
-  const [template, setTemplate] = useState("custom");
+  const [editing, setEditing] = useState<Editing | undefined>();
+  const workspace = useRef<HTMLDivElement>(null);
   const [preview, setPreview] = useState<{ mandate: Mandate; turtle: string } | undefined>();
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   const [error, setError] = useState("");
-  const [saved, setSaved] = useState(false);
+  /** What was just changed, in place of the buttons that changed it. */
+  const [saved, setSaved] = useState("");
+  const savedNotice = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (saved) savedNotice.current?.focus();
+  }, [saved]);
+  const [stopping, setStopping] = useState(false);
+  const stopButton = useRef<HTMLButtonElement>(null);
   const [pending, setPending] = useState<PendingRevocation | undefined>();
   const accountHashes =
     data?.accounts.flatMap((a) => (a.channelHandleHash ? [a.channelHandleHash] : [])) ?? [];
+  // Any app can save an account in the pod, so only those the owner has signed for are ticked.
+  const signedFor = signedRecipients(data?.remembered);
+  const chosenBefore = accountHashes.filter((hash) => signedFor.has(hash));
   const bindings = [...new Set(data?.accounts.map(accountBinding) ?? [])];
-  const transfer = form.watch("transfer");
-  const confirm =
-    transfer ||
-    (form.watch("spend") > 0 &&
-      [form.watch("SendMessage"), form.watch("BookAppointment"), form.watch("Remember")].includes(
-        "auto",
-      ));
-  const chooseTemplate = (name: string) => {
-    form.reset({
-      ...editorDefaults(new Date(), data?.remembered),
-      bindings: name === "tests" ? ["gmail"] : bindings,
-      recipients: accountHashes,
-      BookAppointment: name === "meetings" ? "auto" : "ask",
+  const focusWorkspace = () => requestAnimationFrame(() => workspace.current?.focus());
+  const show = (next: Editing | undefined, review?: typeof preview) => {
+    setEditing(next);
+    setPreview(review);
+    setSaved("");
+    setError("");
+    // What was asked for opens below the choices, so take the person there.
+    focusWorkspace();
+  };
+  const describe = async (mandate: Mandate) => {
+    // Templates keep the person's last memory choice; the form shows it and can change it.
+    const next =
+      data?.remembered?.memoryScope === undefined || mandate.memoryScope !== undefined
+        ? mandate
+        : { ...mandate, memoryScope: editorDefaults(new Date(), data.remembered).memoryScope };
+    return { mandate: next, turtle: await previewMandate(next, client) };
+  };
+  const options = (agent: string, recipientHashes: string[]) => ({
+    id: `${client.paths.mandates}${crypto.randomUUID()}.trig`,
+    ownerWebId: session.webId,
+    agentWebId: agent,
+    recipientHashes,
+    now: new Date(),
+  });
+  const failed = () => setError("Couldn't prepare your permissions. Try again.");
+  const start = (starter: Starter) => {
+    if (!data?.agent) return;
+    setError("");
+    if (starter === "tests") {
+      // It asks before every message, so naming an account here lets nothing through by itself.
+      const recipients = chosenBefore.length ? chosenBefore : accountHashes;
+      if (!recipients.length) {
+        setError("Connect one of your accounts first, so your agent has somewhere to write to.");
+        return;
+      }
+      void describe(testsTemplate(options(data.agent, recipients))).then(
+        (review) => show(undefined, review),
+        failed,
+      );
+      return;
+    }
+    const current = starter === "custom" && data.mandate && editorValues(data.mandate);
+    form.reset(
+      current || {
+        ...editorDefaults(new Date(), data.remembered),
+        bindings,
+        recipients: chosenBefore,
+        BookAppointment: starter === "meetings" ? "auto" : "ask",
+      },
+    );
+    show({
+      starter,
+      note:
+        starter === "custom" && data.mandate && !current
+          ? "Some of your current permissions can't be shown in this form, so it starts from the usual choices. Signing replaces everything you have now."
+          : "",
     });
-    setTemplate(name);
-    setPreview(undefined);
-    setSaved(false);
   };
   const makePreview = form.handleSubmit(async (values) => {
     if (!data?.agent) return;
     setError("");
-    setSaved(false);
+    setSaved("");
     try {
-      const options = {
-        id: `${client.paths.mandates}${crypto.randomUUID()}.trig`,
-        ownerWebId: session.webId,
-        agentWebId: data.agent,
-        recipientHashes: values.recipients,
-        now: new Date(),
-      };
-      let mandate: Mandate;
-      if (template === "tests") mandate = testsTemplate(options);
-      else if (template === "reply") {
-        if (!data.sentHashes.length)
-          throw new Error(
-            "No earlier email recipients are recorded yet. Choose accounts below to make your own permissions.",
-          );
-        mandate = replyTemplate(
-          { ...options, recipientHashes: data.sentHashes },
-          data.emailBindings,
-        );
-      } else mandate = buildEditorMandate(values, options);
-      if (data.remembered?.memoryScope !== undefined)
-        mandate = { ...mandate, memoryScope: values.memoryScope };
-      setPreview({ mandate, turtle: await previewMandate(mandate, client) });
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Couldn't preview your permissions. Try again.");
+      const review = await describe(
+        buildEditorMandate(values, options(data.agent, values.recipients)),
+      );
+      setPreview(review);
+      focusWorkspace();
+    } catch {
+      failed();
     }
   });
-  const run = (action: () => Promise<unknown>, message: string) => {
+  const run = (action: () => Promise<unknown>, message: string, notice = SAVED) => {
     if (inFlight.current) return;
     void device.requireKey(() => {
       if (inFlight.current) return;
       inFlight.current = true;
       setBusy(true);
       setError("");
-      setSaved(false);
+      setSaved("");
       setPending(undefined);
       void action()
         .then(
           () => {
-            setSaved(true);
+            setSaved(notice);
             setPreview(undefined);
+            setEditing(undefined);
+            setReplaced(shown.current);
             query.reload();
             previous.reload();
             toast.success(message);
@@ -175,7 +258,7 @@ export function PermissionsScreen({ history = false }: { history?: boolean }) {
               setError(error.message);
             } else {
               setError(
-                "Couldn't save your permissions. Your previous permissions are still current. Preview and sign again.",
+                "Couldn't save your permissions. The previous ones still apply. Review and sign again.",
               );
             }
           },
@@ -186,316 +269,260 @@ export function PermissionsScreen({ history = false }: { history?: boolean }) {
         });
     });
   };
+  if (history)
+    return (
+      <Screen
+        title="Earlier permissions"
+        lead="Every set of permissions you have signed for your agent."
+        back={{ href: "/agent/permissions", label: "Permissions" }}
+      >
+        {previous.status === "loading" && <LoadingSkeleton label="Loading earlier permissions" />}
+        {previous.status === "error" && (
+          <ErrorState error="unreachable" actions={{ retry: previous.reload }} />
+        )}
+        <StaleNotice query={previous} />
+        {previous.status === "ready" && !previous.data.length && (
+          <EmptyState
+            title="No permissions yet"
+            body="Each set you sign is kept here, so you can see what your agent was allowed to do and when."
+          />
+        )}
+        <ul className="agent-list">
+          {(previous.status === "ready" ? previous.data : []).map((row) => (
+            <li className="agent-card" key={row.id}>
+              <div className="agent-card-head">
+                <h2>
+                  {row.validFrom && row.validUntil
+                    ? `${formatDate(row.validFrom)} to ${formatDate(row.validUntil)}`
+                    : "Dates unknown"}
+                </h2>
+                <Badge variant={row.status === "active" ? "secondary" : "outline"}>
+                  {HISTORY[row.status]}
+                </Badge>
+              </div>
+              {row.signedAt && (
+                <p className="agent-muted">
+                  Signed <time dateTime={row.signedAt}>{formatWhen(row.signedAt)}</time>
+                </p>
+              )}
+              <details>
+                <summary>Details</summary>
+                <dl className="agent-facts">
+                  <dt>Signed with key</dt>
+                  <dd>{row.key}</dd>
+                  {row.signedBy && (
+                    <>
+                      <dt>Signed by</dt>
+                      <dd>{row.signedBy}</dd>
+                    </>
+                  )}
+                </dl>
+              </details>
+            </li>
+          ))}
+        </ul>
+      </Screen>
+    );
   return (
-    <Screen title={history ? "Permission history" : "Permissions"}>
-      <Link href={history ? "/agent/permissions" : "/agent/permissions/history"}>
-        {history ? "Current permissions" : "View permission history"}
-      </Link>
-      {query.status === "loading" && <LoadingSkeleton label="Loading permissions" />}
-      {query.status === "error" && (
-        <div role="alert">
+    <Screen title="Permissions" lead="What your agent may do, and what it has to ask you about.">
+      {(query.status === "loading" || (outdated && !query.failed)) && (
+        <LoadingSkeleton label="Loading permissions" />
+      )}
+      {!outdated && <StaleNotice query={query} />}
+      {(query.status === "error" || (outdated && query.failed)) && (
+        <div role="alert" className="agent-notice">
           <p>Couldn't read your permissions.</p>
-          <Button onClick={query.reload}>Retry</Button>
+          <Button variant="outline" onClick={query.reload}>
+            Try again
+          </Button>
         </div>
       )}
-      {error && <p role="alert">{error}</p>}
-      {pending && (
-        <Button disabled={busy} onClick={() => run(pending.retry, "Permissions updated")}>
-          Try again
-        </Button>
-      )}
-      {saved && <p role="status">Your permissions have been saved.</p>}
-      {history ? (
-        <>
-          {previous.status === "loading" && <LoadingSkeleton label="Loading permission history" />}
-          {previous.status === "error" && <p role="alert">Couldn't read permission history.</p>}
-          {previous.status === "ready" && !previous.data.length && (
-            <p>No previous permissions yet.</p>
+      {error && (
+        <div role="alert" className="agent-notice" data-tone="bad">
+          <p>{error}</p>
+          {pending && (
+            <Button disabled={busy} onClick={() => run(pending.retry, "Permissions updated")}>
+              Try again
+            </Button>
           )}
-          {(previous.status === "ready" ? previous.data : []).map((row) => (
-            <article className="agent-card" key={row.id}>
-              <h2>Previous permission record</h2>
-              <Badge variant={row.status === "active" ? "secondary" : "outline"}>
-                {
-                  {
-                    active: "Active",
-                    replaced: "Replaced",
-                    revoked: "Revoked",
-                    expired: "Expired",
-                    unchecked: "Couldn't be checked",
-                    unreadable: "Couldn't be read",
-                  }[row.status]
-                }
-              </Badge>
-              {row.validFrom && row.validUntil && (
-                <p>
-                  Valid from {new Date(row.validFrom).toLocaleDateString(dateLocale())} until{" "}
-                  {new Date(row.validUntil).toLocaleDateString(dateLocale())}
-                </p>
-              )}
-              <p>Signed by approval key: {row.key}</p>
-              {row.signedBy && (
-                <p>
-                  Signed by Account ID: <code>{row.signedBy}</code>
-                </p>
-              )}
-              {row.signedAt && (
-                <p>
-                  Signed{" "}
-                  <time dateTime={row.signedAt}>
-                    {new Date(row.signedAt).toLocaleString(dateLocale())}
-                  </time>
-                </p>
-              )}
-            </article>
-          ))}
-        </>
-      ) : data ? (
+        </div>
+      )}
+      {saved && (
+        <p
+          ref={savedNotice}
+          role="status"
+          tabIndex={-1}
+          className="agent-notice agent-focus-target"
+          data-tone="good"
+        >
+          {saved}
+        </p>
+      )}
+      {data && (
         <>
-          <article className="agent-card">
-            <h2>Current permission</h2>
+          <section className="agent-card" aria-labelledby="agent-current-permissions">
+            <div className="agent-card-head">
+              <h2 id="agent-current-permissions">What it may do now</h2>
+              <Link href="/agent/permissions/history">Earlier permissions</Link>
+            </div>
             {data.mandate ? (
               <>
                 <MandateDescription mandate={data.mandate} accounts={data.accounts} />
-                <Button
-                  variant="outline"
-                  disabled={busy || !!pending}
-                  onClick={() => run(() => revokeMandate(client, session), "Permissions stopped")}
-                >
-                  Stop using these permissions
-                </Button>
-                <p>Your agent won't be able to do anything until you give it new permissions.</p>
+                <div className="agent-card-foot">
+                  <Button
+                    ref={stopButton}
+                    variant="outline"
+                    disabled={busy || !!pending}
+                    onClick={() => setStopping(true)}
+                  >
+                    Stop using these permissions
+                  </Button>
+                  <p className="agent-muted">
+                    Your agent then can't do anything until you give it new ones.
+                  </p>
+                </div>
               </>
+            ) : data.stranger ? (
+              <div className="agent-notice" data-tone="bad" role="alert">
+                <p>
+                  <strong>Something in your pod says your agent is somebody else.</strong> You can't
+                  see or change its permissions here until that is put right, because they could go
+                  to a stranger. You can still stop your agent in Settings. If you didn't write that
+                  file yourself, delete it. Then, on your agent's computer, run{" "}
+                  <code>awp setup</code> again.
+                </p>
+                <details>
+                  <summary>Technical details</summary>
+                  <p>
+                    The file is <code>{data.stranger}</code>
+                  </p>
+                </details>
+              </div>
             ) : (
-              <p>
-                No verified permissions are active. Your agent needs new permissions before it can
-                act.
+              <p>Nothing. Your agent needs permissions from you before it can act.</p>
+            )}
+          </section>
+          <section className="agent-section" aria-labelledby="agent-change-permissions">
+            <div>
+              <h2 id="agent-change-permissions">
+                {data.mandate ? "Change what it may do" : "Give it permissions"}
+              </h2>
+              <p className="agent-muted">
+                Pick a starting point. You see exactly what it means before you sign anything.
+              </p>
+            </div>
+            {!data.agent && !data.stranger && (
+              <p role="status" className="agent-notice">
+                Your agent hasn't checked in yet. Start it once, then come back to give it
+                permissions.
               </p>
             )}
-          </article>
-          {!data.agent && (
-            <div>
-              <p role="status">
-                Your agent hasn't introduced itself yet. Start it once, then come back.
-              </p>
-              <Button disabled>Sign and activate</Button>
+            <div className="agent-starters">
+              {STARTERS.map(({ id, title, body, Icon }) => (
+                <div key={id} className="agent-starter">
+                  <Icon size={20} aria-hidden="true" />
+                  <button
+                    type="button"
+                    aria-describedby={`agent-starter-${id}`}
+                    disabled={!data.agent || busy || !!pending}
+                    onClick={() => start(id)}
+                  >
+                    {title}
+                  </button>
+                  <p id={`agent-starter-${id}`}>{body}</p>
+                </div>
+              ))}
+            </div>
+          </section>
+          {(preview || editing) && (
+            <div ref={workspace} tabIndex={-1} className="agent-focus-target">
+              {preview ? (
+                <section className="agent-card" aria-labelledby="agent-review-permissions">
+                  <div>
+                    <h2 id="agent-review-permissions">Review your permissions</h2>
+                    <p className="agent-muted">
+                      Nothing changes until you sign. Signing replaces what your agent may do now.
+                    </p>
+                  </div>
+                  <MandateDescription mandate={preview.mandate} accounts={data.accounts} />
+                  <details>
+                    <summary>Technical details</summary>
+                    <pre>{preview.turtle}</pre>
+                  </details>
+                  <div className="agent-card-foot">
+                    {data.agent ? (
+                      <Button
+                        disabled={busy || !!pending}
+                        onClick={() =>
+                          run(
+                            () => activateMandate(client, session, preview.mandate),
+                            "Permissions saved",
+                          )
+                        }
+                      >
+                        {busy ? "Signing…" : "Sign and start using"}
+                      </Button>
+                    ) : (
+                      <DisabledAction tip="Start your agent once first">
+                        Sign and start using
+                      </DisabledAction>
+                    )}
+                    <Button
+                      variant="outline"
+                      disabled={busy || !!pending}
+                      onClick={() => setPreview(undefined)}
+                    >
+                      {editing ? "Back to edit" : "Cancel"}
+                    </Button>
+                  </div>
+                </section>
+              ) : (
+                <PermissionEditor
+                  key={editing?.starter}
+                  form={form}
+                  accounts={data.accounts}
+                  bindings={bindings}
+                  note={editing?.note ?? ""}
+                  disabled={!data.agent || busy || !!pending}
+                  onSubmit={makePreview}
+                  onCancel={() => setEditing(undefined)}
+                />
+              )}
             </div>
           )}
-          <h2>Give your agent permissions</h2>
+        </>
+      )}
+      <AlertDialog open={stopping} onOpenChange={setStopping}>
+        <AlertDialogContent
+          className="agent-app"
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            stopButton.current?.focus();
+          }}
+        >
+          <AlertDialogTitle>Stop using these permissions?</AlertDialogTitle>
+          <AlertDialogDescription>
+            Your agent then can't do anything for you, including what you have already approved. To
+            start again you choose and sign new permissions.
+          </AlertDialogDescription>
           <div className="agent-row">
-            <Button variant="outline" onClick={() => chooseTemplate("tests")}>
-              Tests between my accounts
-            </Button>
-            <Button variant="outline" onClick={() => chooseTemplate("reply")}>
-              Reply to people I've emailed before (ask first)
-            </Button>
-            <Button variant="outline" onClick={() => chooseTemplate("meetings")}>
-              Schedule meetings autonomously under £0
-            </Button>
-          </div>
-          {preview ? (
-            <article className="agent-card">
-              <h2>Review your permissions</h2>
-              <MandateDescription
-                mandate={preview.mandate}
-                accounts={data.accounts}
-                currency={form.getValues("currency")}
-              />
-              <details>
-                <summary>Technical details</summary>
-                <pre>{preview.turtle}</pre>
-              </details>
-              <div className="agent-row">
-                <Button
-                  disabled={busy || !!pending || !data.agent}
-                  onClick={() =>
-                    run(
-                      () => activateMandate(client, session, preview.mandate),
-                      "Permissions activated",
-                    )
-                  }
-                >
-                  {busy ? "Signing…" : "Sign and activate"}
-                </Button>
-                <Button
-                  variant="outline"
-                  disabled={busy || !!pending}
-                  onClick={() => setPreview(undefined)}
-                >
-                  Back to edit
-                </Button>
-              </div>
-            </article>
-          ) : (
-            <form
-              className="agent-card agent-permissions-form"
-              onSubmit={makePreview}
-              onChange={() => {
-                setTemplate("custom");
-                setSaved(false);
+            <AlertDialogCancel>Keep them</AlertDialogCancel>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                setStopping(false);
+                run(
+                  () => revokeMandate(client, session),
+                  "Permissions stopped",
+                  "Your agent has no permissions now, so it can't do anything until you give it new ones.",
+                );
               }}
             >
-              <fieldset>
-                <legend>Channels allowed</legend>
-                {bindings.map((binding) => (
-                  <label className="agent-row" key={binding}>
-                    <input type="checkbox" value={binding} {...form.register("bindings")} />
-                    {binding === "gmail"
-                      ? "Gmail"
-                      : binding === "graph-mail"
-                        ? "Work email"
-                        : binding}
-                  </label>
-                ))}
-              </fieldset>
-              <fieldset>
-                <legend>Recipients: my own accounts</legend>
-                {data.accounts
-                  .filter((a) => a.channelHandleHash)
-                  .map((a) => (
-                    <label className="agent-row" key={a.id}>
-                      <input
-                        type="checkbox"
-                        value={a.channelHandleHash}
-                        {...form.register("recipients")}
-                      />
-                      {a.label ?? "Account"}
-                      <Badge variant="outline">{a.channelHandleHash?.slice(0, 12)}</Badge>
-                    </label>
-                  ))}
-              </fieldset>
-              {(
-                [
-                  ["SendMessage", "Send messages"],
-                  ["BookAppointment", "Book appointments"],
-                  ["Remember", "Remember information"],
-                ] as const
-              ).map(([action, label]) => (
-                <fieldset key={action}>
-                  <legend>{label}</legend>
-                  <label className="agent-row">
-                    <input type="radio" value="ask" {...form.register(action)} />
-                    Ask me first
-                  </label>
-                  <label className="agent-row">
-                    <input type="radio" value="auto" {...form.register(action)} />
-                    Do it without asking
-                  </label>
-                </fieldset>
-              ))}
-              <label className="agent-row">
-                <input type="checkbox" {...form.register("transfer")} />
-                Allow moving money (ask me first)
-              </label>
-              <Label htmlFor="daily-sends">Daily send limit</Label>
-              <Input
-                id="daily-sends"
-                type="number"
-                min={0}
-                {...form.register("sends", { valueAsNumber: true })}
-              />
-              <Label htmlFor="recipient-limit">
-                Contact the same person at most this many times a day
-              </Label>
-              <Input
-                id="recipient-limit"
-                type="number"
-                min={0}
-                {...form.register("perRecipient", { valueAsNumber: true })}
-              />
-              <Label htmlFor="spend-cap">Daily spend cap</Label>
-              <Input
-                id="spend-cap"
-                type="number"
-                min={0}
-                step="0.01"
-                {...form.register("spend", { valueAsNumber: true })}
-              />
-              <Label htmlFor="spend-currency">Currency</Label>
-              <Input id="spend-currency" readOnly {...form.register("currency")} />
-              <p>Spending limits on this agent are in GBP.</p>
-              <Label htmlFor="valid-until">Valid until</Label>
-              <Input
-                id="valid-until"
-                type="date"
-                required
-                min={new Date().toISOString().slice(0, 10)}
-                max={new Date(Date.now() + 364 * 86400000).toISOString().slice(0, 10)}
-                {...form.register("until")}
-              />
-              <fieldset>
-                <legend>Memory it may use</legend>
-                <p>
-                  Choose saved information your agent may use to personalise. Choose none to turn it
-                  off.
-                </p>
-                {MEMORY_CATEGORIES.map((category) => (
-                  <label className="agent-row" key={category.id}>
-                    <input type="checkbox" value={category.id} {...form.register("memoryScope")} />
-                    {category.label}
-                  </label>
-                ))}
-              </fieldset>
-              {confirm && (
-                <>
-                  <Label htmlFor="permission-confirm">Type CONFIRM to allow this</Label>
-                  <Input id="permission-confirm" autoComplete="off" {...form.register("confirm")} />
-                </>
-              )}
-              {Object.entries(form.formState.errors).map(([name, value]) => (
-                <p role="alert" key={name}>
-                  {value.message}
-                </p>
-              ))}
-              <Button type="submit" disabled={!data.agent || busy || !!pending}>
-                Preview permissions
-              </Button>
-            </form>
-          )}
-        </>
-      ) : null}
+              Stop using them
+            </Button>
+          </div>
+        </AlertDialogContent>
+      </AlertDialog>
     </Screen>
-  );
-}
-
-/** Refresh permission claims whenever the shared clock crosses a policy boundary. */
-export function MandateDescription({
-  mandate,
-  accounts,
-  currency = "GBP",
-}: {
-  mandate: Mandate;
-  accounts: Account[];
-  currency?: string;
-}) {
-  const boundaries = useMemo(() => mandateBoundaries(mandate), [mandate]);
-  const now = useAgentClock(boundaries);
-  const [result, setResult] = useState<{
-    mandate: Mandate;
-    accounts: Account[];
-    currency: string;
-    now: number;
-    lines: string[];
-  }>();
-  useEffect(() => {
-    let active = true;
-    void describeMandate(mandate, accounts, currency, new Date(now)).then((lines) => {
-      if (active) setResult({ mandate, accounts, currency, now, lines });
-    });
-    return () => {
-      active = false;
-    };
-  }, [mandate, accounts, currency, now]);
-  return result?.mandate === mandate &&
-    result.accounts === accounts &&
-    result.currency === currency &&
-    result.now === now ? (
-    <ul>
-      {result.lines.map((line) => (
-        <li key={line}>{line}</li>
-      ))}
-    </ul>
-  ) : (
-    <p>Checking permissions…</p>
   );
 }

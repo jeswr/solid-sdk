@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
 import { expect, type Page } from "@playwright/test";
 import { contactRow, navigateContacts, openContacts, test } from "./helpers";
 
@@ -8,11 +9,11 @@ const detail = (page: Page) => page.getByRole("region", { name: "Contact details
 const frequent = (page: Page) =>
   page.getByRole("region", { name: "Frequently contacted", exact: true });
 
-/** Opens a contact and follows its email link; the mail client itself is not opened. */
+/** Opens a contact and presses Email; Mail itself is not opened. */
 async function email(page: Page, name: string) {
   await contactRow(page, name).press("Enter");
-  const link = detail(page).getByRole("link", { name: new RegExp(`^Email ${name}: `) });
-  // Cancel only the browser's mailto: hand-off; the app's own click handler still runs.
+  const link = detail(page).getByRole("link", { name: `Email ${name}`, exact: true });
+  // Cancel only the visit to Mail; the app's own click handler still runs.
   await link.evaluate((anchor) =>
     anchor.addEventListener("click", (event) => event.preventDefault(), { once: true }),
   );
@@ -97,22 +98,22 @@ test("emailing contacts lists them under Frequently contacted, most contacted fi
   ]);
 });
 
-test("a profile on another site is not read until Look up public profile is pressed", async ({
+test("a profile on another site is not read until Show profile details is pressed", async ({
   page,
 }) => {
   const requests = await serveBobProfile(page, null);
   await openContactsWithBobElsewhere(page);
   await contactRow(page, "Bob Meadow").press("Enter");
   await expect(
-    detail(page).getByRole("link", { name: "Open Solid profile", exact: true }),
+    detail(page).getByRole("link", { name: /^Open Bob Meadow's public profile/ }),
   ).toHaveAttribute("href", `${BOB_PROFILE}#me`);
-  await expect(detail(page).getByRole("status").filter({ hasText: "This reads" })).toHaveText(
-    "This reads the profile from bob.example.",
+  await expect(detail(page).getByRole("status").filter({ hasText: "Asks" })).toHaveText(
+    "Asks bob.example for their role, email and phone.",
   );
   expect(requests).toEqual([]);
 });
 
-test("Look up public profile shows what the profile states, read without credentials", async ({
+test("Show profile details shows what the profile states, read without credentials", async ({
   page,
 }) => {
   const requests = await serveBobProfile(
@@ -128,7 +129,7 @@ test("Look up public profile shows what the profile states, read without credent
   await openContactsWithBobElsewhere(page);
   await contactRow(page, "Bob Meadow").press("Enter");
   await detail(page)
-    .getByRole("button", { name: "Look up Bob Meadow's public profile", exact: true })
+    .getByRole("button", { name: "Show Bob Meadow's profile details", exact: true })
     .click();
   const card = detail(page).getByRole("region", {
     name: "Public profile of Bob Meadow",
@@ -138,7 +139,7 @@ test("Look up public profile shows what the profile states, read without credent
   await expect(card).toContainText("Fictional Lighthouse Trust");
   await expect(card).toContainText("Keeper");
   await expect(
-    detail(page).getByRole("button", { name: "Look up Bob Meadow's public profile", exact: true }),
+    detail(page).getByRole("button", { name: "Show Bob Meadow's profile details", exact: true }),
   ).toHaveCount(0);
   expect(requests.length).toBeGreaterThan(0);
   for (const request of requests)
@@ -150,7 +151,7 @@ test("a lookup that finds nothing says so and can be tried again", async ({ page
   await openContactsWithBobElsewhere(page);
   await contactRow(page, "Bob Meadow").press("Enter");
   const lookUp = detail(page).getByRole("button", {
-    name: "Look up Bob Meadow's public profile",
+    name: "Show Bob Meadow's profile details",
     exact: true,
   });
   await lookUp.click();

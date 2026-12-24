@@ -11,6 +11,7 @@ export type UsageMap = ReadonlyMap<string, ContactUsage>;
 
 /** The most contacts remembered; the least used are forgotten first. */
 export const MAX_USAGE_ENTRIES = 200;
+const MAX_COUNT = 1_000_000;
 /** The most contacts the Frequently contacted view lists. */
 export const FREQUENT_LIMIT = 20;
 
@@ -57,12 +58,37 @@ export function recordUsage(
   id: string,
   now: number,
 ): Map<string, ContactUsage> {
-  const previous = usage.get(id);
+  const count = Math.min((usage.get(id)?.count ?? 0) + 1, MAX_COUNT);
+  return saveUsage(storage, webId, usage, id, { count, last: now });
+}
+
+/** Sets one contact's count, or forgets it, and saves the bounded result. */
+export function saveUsage(
+  storage: StarStorage,
+  webId: string,
+  usage: UsageMap,
+  id: string,
+  value: ContactUsage | undefined,
+): Map<string, ContactUsage> {
   const next = new Map(usage);
-  next.set(id, { count: Math.min((previous?.count ?? 0) + 1, 1_000_000), last: now });
+  if (value) next.set(id, value);
+  else next.delete(id);
   const kept = [...next].sort(rank).slice(0, MAX_USAGE_ENTRIES);
   storage.setItem(usageKey(webId), JSON.stringify(kept));
   return new Map(kept);
+}
+
+/** What a merged contact's count becomes: every email, call and visit to any of these contacts. */
+export function combinedUsage(usage: UsageMap, ids: readonly string[]): ContactUsage | undefined {
+  const found = ids.flatMap((id) => usage.get(id) ?? []);
+  if (!found.length) return undefined;
+  return {
+    count: Math.min(
+      found.reduce((sum, { count }) => sum + count, 0),
+      MAX_COUNT,
+    ),
+    last: Math.max(...found.map(({ last }) => last)),
+  };
 }
 
 /** Contacts the user reached at least once, most used first, then most recent. */

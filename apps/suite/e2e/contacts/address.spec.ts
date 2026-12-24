@@ -1,16 +1,13 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { expect, type Page } from "@playwright/test";
-import { accessible, test } from "./helpers";
+import { accessible, openSidebar, test } from "./helpers";
 
 async function newContact(page: Page) {
   await page.goto("/contacts");
   await expect(page.locator(".con-list-heading").getByRole("status")).toHaveText("40 contacts");
-  const narrow = (page.viewportSize()?.width ?? 1280) < 1024;
-  if (narrow) await page.getByRole("button", { name: "Open navigation", exact: true }).click();
-  const host = narrow
-    ? page.getByRole("dialog", { name: "Navigation", exact: true })
-    : page.getByRole("navigation", { name: "Contacts navigation", exact: true });
+  const host = await openSidebar(page);
   const link = host.getByRole("link", { name: "New contact", exact: true });
   if (await link.count()) await link.click();
   else await host.getByRole("button", { name: "New contact", exact: true }).click();

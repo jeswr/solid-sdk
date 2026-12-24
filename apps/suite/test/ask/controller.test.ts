@@ -1,259 +1,227 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
-// AUTHORED-BY Claude Opus 5.5
-
-import type { GroundedPrompt } from "@jeswr/pod-ask";
+// AUTHORED-BY Claude Opus 5.6
+import type { AnswerModel, GroundedPrompt, PodItem } from "@jeswr/pod-ask";
 import { describe, expect, it, vi } from "vitest";
 import { AskModelError } from "../../src/apps/ask/lib/model";
-import type { AskPassage, AskRetrieval } from "../../src/apps/ask/lib/retrieval";
-import { AskController } from "../../src/apps/ask/state/controller";
+import type { PodReading } from "../../src/apps/ask/lib/pod-items";
+import { AskController, type AskOptions } from "../../src/apps/ask/state/controller";
 
-const passage: AskPassage = {
-  url: "https://pod.example/passport#it",
+const passport: PodItem = {
+  url: "https://pod.example/wallet/passport#it",
+  kind: "other",
+  app: "wallet",
   title: "Passport",
-  app: "notes",
-  text: "My passport expires in September 2028.",
-  href: "/notes/n/passport",
+  facts: [{ label: "expires", value: "2028-08-14", kind: "date" }],
 };
-function retrieval(): AskRetrieval {
-  return {
-    scopes: ["notes"],
-    count: 1,
-    limited: false,
-    inboxUnidentified: false,
-    retrieve: vi.fn((): AskPassage[] => [passage]),
-    dispose: vi.fn(),
-  };
+const renew: PodItem = {
+  url: "https://pod.example/notes/passport#it",
+  kind: "note",
+  app: "notes",
+  title: "Passport photos",
+  text: "The booth by the station takes good passport photos.",
+};
+const read = (items: PodItem[] = [passport, renew]): PodReading => ({
+  items,
+  limited: false,
+  inboxUnidentified: false,
+});
+const create = (options: AskOptions = {}) =>
+  new AskController({ now: () => new Date("2026-12-23T12:00:00Z"), timeZone: "UTC", ...options });
+const question = "When does my passport expire?";
+async function ready(options?: AskOptions, reading = read()) {
+  const controller = create(options);
+  await controller.ready(reading);
+  return controller;
 }
-/** A fake model keeps the AnswerModel seam covered; the app configures none today. */
-function setup(demo = false) {
-  const sources = retrieval();
-  const model = {
-    answer: vi.fn(
-      async (_prompt: GroundedPrompt, _signal: AbortSignal) => "It expires in September 2028 [1].",
-    ),
-  };
-  return { retrieval: sources, model, controller: new AskController(sources, model, demo) };
-}
-describe("without a model (the shipped configuration)", () => {
-  it("always answers with extracts and never enters consent or answering", async () => {
-    const sources = retrieval();
-    const controller = new AskController(sources, undefined, false);
-    const statuses: string[] = [];
-    controller.subscribe(() => statuses.push(controller.getSnapshot().status));
-    for (const noAi of [false, true]) {
-      await controller.ask("passport", undefined, noAi, true);
-      expect(controller.getSnapshot()).toMatchObject({ status: "answered", method: "extractive" });
-    }
-    await controller.consent();
-    expect(statuses).not.toContain("consent");
-    expect(statuses).not.toContain("answering");
-    expect(controller.getSnapshot().answer?.citations[0]?.url).toBe(passage.url);
-  });
-  it("flags unmatched passages as not found rather than as an unsupported sentence", async () => {
-    const sources = retrieval();
-    vi.mocked(sources.retrieve).mockReturnValue([{ ...passage, text: "Nothing relevant here." }]);
-    const controller = new AskController(sources, undefined, false);
-    await controller.ask("passport", undefined, false, true);
-    expect(controller.getSnapshot().answer).toMatchObject({ notFound: true, sentences: [] });
-  });
-});
-describe("re-asking", () => {
-  it("re-runs the current question with a new scope once something has been asked", async () => {
-    const sources = retrieval();
-    const controller = new AskController(sources, undefined, false);
-    await controller.reask("notes", false, true);
-    expect(sources.retrieve).not.toHaveBeenCalled();
-    await controller.ask("passport", undefined, false, true);
-    await controller.reask("notes", false, true);
-    expect(sources.retrieve).toHaveBeenLastCalledWith("passport", "notes");
-    vi.mocked(sources.retrieve).mockReturnValue([]);
-    await controller.reask("docs", false, true);
-    expect(controller.getSnapshot().status).toBe("empty");
-    vi.mocked(sources.retrieve).mockReturnValue([passage]);
-    await controller.reask(undefined, false, true);
-    expect(sources.retrieve).toHaveBeenLastCalledWith("passport", undefined);
-    expect(controller.getSnapshot().status).toBe("answered");
-    expect(controller.getSnapshot().recent).toEqual(["passport"]);
-  });
-  it("does not re-ask behind the consent dialog", async () => {
-    const { controller, retrieval: sources } = setup();
-    await controller.ask("passport", undefined, false, true);
-    expect(controller.getSnapshot().status).toBe("consent");
-    await controller.reask("notes", false, true);
-    expect(sources.retrieve).toHaveBeenCalledOnce();
-  });
-});
-describe("with an injected model", () => {
-  it("sends the built prompt and maps citations against the sources the prompt kept", async () => {
-    const { controller, model, retrieval: sources } = setup();
-    const kept = { ...passage, url: "https://pod.example/kept#it", title: "Kept" };
-    vi.mocked(sources.retrieve).mockReturnValue([
-      { ...passage, url: "https://pod.example/has space#it", title: "Dropped" },
-      kept,
-    ]);
-    await controller.ask("passport", undefined, false, true);
-    // Only the source that will be sent is listed and numbered.
-    expect(controller.getSnapshot().passages).toEqual([kept]);
-    await controller.consent();
-    const [prompt] = model.answer.mock.calls[0] as [GroundedPrompt, AbortSignal];
-    expect(prompt.passages.map((p) => p.url)).toEqual([kept.url]);
-    expect(prompt.user).toContain("passport");
-    expect(controller.getSnapshot().answer?.citations).toEqual([
-      { number: 1, url: kept.url, title: "Kept" },
-    ]);
-  });
-  it("falls back to extracts when the prompt can keep no source", async () => {
-    const { controller, model, retrieval: sources } = setup();
-    vi.mocked(sources.retrieve).mockReturnValue([{ ...passage, url: "javascript:alert(1)" }]);
-    await controller.ask("passport", undefined, false, true);
-    expect(controller.getSnapshot()).toMatchObject({ status: "answered", method: "extractive" });
-    await controller.consent();
-    expect(model.answer).not.toHaveBeenCalled();
-  });
-  it("treats a model's refusal as not found", async () => {
-    const { controller, model } = setup();
-    model.answer.mockResolvedValue("I couldn't find that in your pod.");
-    await controller.ask("passport", undefined, false, true);
-    await controller.consent();
-    expect(controller.getSnapshot().answer).toMatchObject({ notFound: true, sentences: [] });
-  });
-});
-describe("single-question state and consent", () => {
-  it("uses local extracts in no-AI, demo and offline modes, without calling the model", async () => {
-    for (const [demo, noAi, online] of [
-      [false, true, true],
-      [true, false, true],
-      [false, false, false],
-    ]) {
-      const { controller, model } = setup(demo);
-      await controller.ask("passport", undefined, noAi as boolean, online as boolean);
-      expect(controller.getSnapshot().status).toBe("answered");
-      expect(controller.getSnapshot().method).toBe("extractive");
-      expect(controller.getSnapshot().answer?.citations[0]?.url).toBe(passage.url);
-      expect(model.answer).not.toHaveBeenCalled();
-    }
-  });
-  it("requires consent before the first call and retains it only in this controller", async () => {
-    const { controller, model, retrieval } = setup();
+const model = (answer: AnswerModel["answer"]) => ({ answer: vi.fn(answer) });
+
+describe("answers made in the browser", () => {
+  it("answers from the items, with the question, its sources and other questions", async () => {
+    const controller = await ready({ owner: "Alice Wilder" });
     const listener = vi.fn();
-    const off = controller.subscribe(listener);
-    await controller.ask("passport", "notes", false, true);
-    expect(retrieval.retrieve).toHaveBeenCalledWith("passport", "notes");
-    expect(controller.getSnapshot().status).toBe("consent");
-    expect(model.answer).not.toHaveBeenCalled();
-    await controller.consent();
-    expect(controller.getSnapshot().status).toBe("answered");
-    expect(controller.getSnapshot().answer?.sentences[0]?.unsupported).toBe(false);
-    await controller.ask("passport expiry", undefined, false, true);
-    expect(model.answer).toHaveBeenCalledTimes(2);
-    await controller.consent();
-    expect(model.answer).toHaveBeenCalledTimes(2);
-    expect(listener).toHaveBeenCalled();
-    off();
-    const count = listener.mock.calls.length;
-    await controller.ask("passport", undefined, true, true);
-    expect(listener).toHaveBeenCalledTimes(count);
-    expect(controller.getSnapshot().recent).toEqual(["passport", "passport expiry"]);
-    const other = setup();
-    await other.controller.ask("passport", undefined, false, true);
-    expect(other.controller.getSnapshot().status).toBe("consent");
-  });
-  it("lets refusal use extracts, still asking for consent next time", async () => {
-    const { controller, model } = setup();
-    await controller.ask("passport", undefined, false, true);
-    controller.showExtracts();
-    expect(controller.getSnapshot().method).toBe("extractive");
-    await controller.ask("passport", undefined, false, true);
-    expect(controller.getSnapshot().status).toBe("consent");
-    expect(model.answer).not.toHaveBeenCalled();
-  });
-  it("handles no matches, invalid questions and bounded recent questions", async () => {
-    const { controller, retrieval } = setup();
-    controller.showExtracts();
-    await controller.consent();
-    await controller.ask(" ", undefined, false, true);
-    await controller.ask("x".repeat(2001), undefined, false, true);
-    expect(retrieval.retrieve).not.toHaveBeenCalled();
-    vi.mocked(retrieval.retrieve).mockReturnValue([]);
-    for (let i = 0; i < 12; i++) await controller.ask(`question ${i}`, undefined, true, true);
-    expect(controller.getSnapshot().status).toBe("empty");
-    expect(controller.getSnapshot().recent).toHaveLength(8);
-    expect(controller.getSnapshot().answer).toBeNull();
-  });
-  it.each([
-    new AskModelError("not-configured"),
-    new AskModelError("rate-limited"),
-    new Error("private data"),
-  ])("shows sanitised errors and supports a local recovery: %s", async (error) => {
-    const { controller, model } = setup();
-    model.answer.mockRejectedValue(error);
-    await controller.ask("passport", undefined, false, true);
-    await controller.consent();
-    expect(controller.getSnapshot().status).toBe("error");
-    expect(controller.getSnapshot().error).toBe(
-      error instanceof AskModelError ? error.code : "network",
-    );
-    controller.showExtracts();
-    expect(controller.getSnapshot().status).toBe("answered");
-  });
-  it("fences delayed success and failure after supersession or session disposal", async () => {
-    for (const fails of [true, false]) {
-      const { controller, model, retrieval } = setup();
-      let settle: (text: string) => void = () => {};
-      let reject: (error: Error) => void = () => {};
-      model.answer.mockImplementation(
-        () =>
-          new Promise<string>((resolve, fail) => {
-            settle = resolve;
-            reject = fail;
-          }),
-      );
-      await controller.ask("passport", undefined, false, true);
-      const old = controller.consent();
-      expect(controller.getSnapshot().status).toBe("answering");
-      await controller.ask("passport again", undefined, true, true);
-      if (fails) reject(new Error("private"));
-      else settle("Late claim [1].");
-      await old;
-      expect(controller.getSnapshot().question).toBe("passport again");
-      const pending = controller.ask("another passport", undefined, false, true);
-      controller.dispose();
-      if (fails) reject(new Error("late"));
-      else settle("Later [1].");
-      await pending;
-      const snapshot = controller.getSnapshot();
-      await controller.ask("passport", undefined, false, true);
-      await controller.consent();
-      controller.showExtracts();
-      expect(controller.getSnapshot()).toBe(snapshot);
-      expect(retrieval.dispose).toHaveBeenCalledOnce();
-    }
-  });
-});
-describe("while the pod is still being read", () => {
-  it("keeps the question and answers it, with the latest filter, once the index is ready", async () => {
-    const sources = retrieval();
-    const controller = new AskController(undefined, undefined, false);
-    await controller.ask("passport", undefined, true, true);
-    expect(controller.getSnapshot()).toMatchObject({ status: "preparing", recent: ["passport"] });
-    await controller.reask("notes", true, true);
-    await controller.ready(sources);
-    expect(sources.retrieve).toHaveBeenCalledExactlyOnceWith("passport", "notes");
+    const stop = controller.subscribe(listener);
+    await controller.ask(`  ${question} `, true, true);
     expect(controller.getSnapshot()).toMatchObject({
       status: "answered",
-      recent: ["passport"],
-      retrieval: sources,
+      question,
+      recent: [question],
+      written: null,
+      sent: [],
+      apps: ["wallet"],
+      answer: { kind: "fact", text: "“Passport” expires on Monday 14 August 2028." },
+    });
+    expect(controller.getSnapshot().examples).toContain("When does “Passport” expire?");
+    expect(listener).toHaveBeenCalled();
+    stop();
+    listener.mockClear();
+    await controller.ask("passport", true, true);
+    expect(listener).not.toHaveBeenCalled();
+  });
+  it("keeps eight recent questions, the latest first and each once", async () => {
+    const controller = await ready();
+    for (const word of ["a1", "b2", "c3", "d4", "e5", "f6", "g7", "h8", "i9", "e5"])
+      await controller.ask(word, true, true);
+    expect(controller.getSnapshot().recent).toEqual([
+      "e5",
+      "i9",
+      "h8",
+      "g7",
+      "f6",
+      "d4",
+      "c3",
+      "b2",
+    ]);
+  });
+  it("limits an answer to one app and remembers which apps there were", async () => {
+    const controller = await ready();
+    await controller.ask("Tell me about passport photos", true, true);
+    await controller.ask("passport", true, true);
+    const { apps } = controller.getSnapshot();
+    expect([...apps].sort()).toEqual(["notes", "wallet"]);
+    await controller.ask("passport", true, true, "notes");
+    expect(controller.getSnapshot()).toMatchObject({ scope: "notes", apps });
+    expect(controller.getSnapshot().answer?.sources).toEqual([renew]);
+  });
+  it("ignores blank and oversized questions", async () => {
+    const controller = await ready();
+    await controller.ask("  ", true, true);
+    await controller.ask("x".repeat(2001), true, true);
+    expect(controller.getSnapshot().status).toBe("idle");
+  });
+  it("holds a question until the pod is read, then answers it", async () => {
+    const controller = create();
+    controller.progress({ read: 25, found: 80 });
+    expect(controller.getSnapshot().progress).toEqual({ read: 25, found: 80 });
+    await controller.ask(question, true, true, "wallet");
+    expect(controller.getSnapshot()).toMatchObject({
+      status: "preparing",
+      question,
+      scope: "wallet",
+    });
+    await controller.ready(read());
+    expect(controller.getSnapshot()).toMatchObject({
+      status: "answered",
+      scope: "wallet",
+      answer: { kind: "fact" },
+      progress: undefined,
     });
   });
-  it("answers nothing by itself, and releases an index that arrives after closing", async () => {
-    const idle = new AskController(undefined, undefined, false);
-    await idle.ready(retrieval());
-    expect(idle.getSnapshot().status).toBe("idle");
-    const closed = new AskController(undefined, undefined, false);
-    closed.dispose();
-    const late = retrieval();
-    await closed.ready(late);
-    expect(late.dispose).toHaveBeenCalledOnce();
-    expect(closed.getSnapshot().retrieval).toBeUndefined();
+  it("answers again from what is there now when the pod is read again", async () => {
+    const controller = await ready();
+    await controller.ask(question, true, true);
+    await controller.ready(
+      read([{ ...passport, facts: [{ label: "expires", value: "2030-01-02", kind: "date" }] }]),
+    );
+    expect(controller.getSnapshot().answer?.text).toContain("2 January 2030");
+  });
+  it("uses the clock and zone of the browser unless it is given others", () => {
+    const { now, ...rest } = new AskController().clock();
+    expect(Math.abs(now.getTime() - Date.now())).toBeLessThan(5000);
+    expect(rest).toEqual({});
+  });
+  it("does nothing once it is disposed", async () => {
+    const controller = await ready();
+    await controller.ask(question, true, true);
+    const last = controller.getSnapshot();
+    controller.dispose();
+    await controller.ask("passport", true, true);
+    await controller.ready(read([]));
+    controller.progress({ read: 1, found: 1 });
+    controller.withoutModel();
+    expect(controller.getSnapshot()).toBe(last);
+  });
+});
+
+describe("a model that writes the answer", () => {
+  it("sends nothing before consent, then only what was listed", async () => {
+    let prompt: GroundedPrompt | undefined;
+    const writer = model(async (value) => {
+      prompt = value;
+      return "It expires in August 2028 [1].";
+    });
+    const controller = await ready({ model: writer });
+    await controller.ask(question, false, true);
+    expect(writer.answer).not.toHaveBeenCalled();
+    // The answer made in the browser is there meanwhile.
+    expect(controller.getSnapshot()).toMatchObject({ status: "consent", answer: { kind: "fact" } });
+    const { sent } = controller.getSnapshot();
+    expect(sent.map(({ url }) => url)).toContain(passport.url);
+    await controller.consent();
+    expect(prompt?.passages.map(({ url }) => url)).toEqual(sent.map(({ url }) => url));
+    expect(prompt?.passages[0]?.text).toContain("expires: 2028-08-14");
+    expect(controller.getSnapshot()).toMatchObject({
+      status: "answered",
+      written: { sentences: [{ text: "It expires in August 2028.", unsupported: false }] },
+    });
+    // Consent lasts for the session.
+    await controller.ask("passport photos", false, true);
+    expect(writer.answer).toHaveBeenCalledTimes(2);
+    expect(controller.getSnapshot().status).toBe("answered");
+  });
+  it("is not used for the demo, offline, without a source, or when it is turned off", async () => {
+    const writer = model(async () => "x");
+    for (const [options, noAi, online, asked] of [
+      [{ demo: true }, false, true, question],
+      [{}, false, false, question],
+      [{}, true, true, question],
+      [{}, false, true, "unicorn astrophysics"],
+    ] as const) {
+      const controller = await ready({ ...options, model: writer });
+      await controller.ask(asked, noAi, online);
+      await controller.consent();
+      expect(controller.getSnapshot()).toMatchObject({ status: "answered", sent: [] });
+    }
+    expect(writer.answer).not.toHaveBeenCalled();
+  });
+  it("keeps the browser's answer when consent is refused or the model is turned off", async () => {
+    const writer = model(async () => "x");
+    const controller = await ready({ model: writer });
+    controller.withoutModel();
+    expect(controller.getSnapshot().status).toBe("idle");
+    await controller.ask(question, false, true);
+    controller.withoutModel();
+    expect(controller.getSnapshot()).toMatchObject({ status: "answered", sent: [], written: null });
+    await controller.consent();
+    expect(writer.answer).not.toHaveBeenCalled();
+  });
+  it("says what went wrong, and keeps the browser's answer", async () => {
+    for (const [error, code] of [
+      [new AskModelError("rate-limited"), "rate-limited"],
+      [new TypeError("fetch failed"), "network"],
+    ] as const) {
+      const controller = await ready({
+        model: model(async () => {
+          throw error;
+        }),
+      });
+      await controller.ask(question, false, true);
+      await controller.consent();
+      expect(controller.getSnapshot()).toMatchObject({
+        status: "error",
+        error: code,
+        answer: { kind: "fact" },
+      });
+    }
+  });
+  it("drops a late reply to a question that was replaced or abandoned", async () => {
+    for (const fails of [false, true]) {
+      const replies: (() => void)[] = [];
+      const writer = model(
+        () =>
+          new Promise<string>((resolve, reject) => {
+            replies.push(() => (fails ? reject(new Error("late")) : resolve("Late [1].")));
+          }),
+      );
+      const controller = await ready({ model: writer });
+      await controller.ask(question, false, true);
+      const first = controller.consent();
+      expect(controller.getSnapshot().status).toBe("answering");
+      await controller.ask("passport photos", true, true);
+      const kept = controller.getSnapshot();
+      replies[0]?.();
+      await first;
+      expect(controller.getSnapshot()).toBe(kept);
+      expect(kept.written).toBeNull();
+    }
   });
 });

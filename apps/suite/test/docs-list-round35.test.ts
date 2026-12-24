@@ -97,7 +97,6 @@ it("round52 Rename retries preserve another tab's latest pod body, format and wo
         .find((node) => node.textContent === "Rename")
         ?.click(),
     );
-    await vi.waitFor(() => expect(document.querySelector("#rename-title")).not.toBeNull());
     const input = document.querySelector<HTMLInputElement>("#rename-title") as HTMLInputElement;
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
@@ -158,7 +157,6 @@ it.each([
       await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
       await rename(target === "same document" ? "First" : "Second");
     }
-    await vi.waitFor(() => expect(document.querySelector("#rename-title")).not.toBeNull());
     const input = document.querySelector<HTMLInputElement>("#rename-title") as HTMLInputElement;
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
@@ -310,7 +308,7 @@ it.each([
     ) as HTMLElement;
     expect(rename).toBeDefined();
     await act(async () => rename.click());
-    // The dialog opens once the menu has closed, which takes a moment on a busy machine.
+    // The dialog opens after the menu has closed, which a busy machine does later.
     await vi.waitFor(() => expect(document.querySelector("#rename-title")).not.toBeNull());
     const input = document.querySelector("#rename-title") as HTMLInputElement;
     await act(async () => {
@@ -404,7 +402,6 @@ it("round46 renaming a row out of the active filter restores focus to the remain
       rename.focus();
       rename.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     });
-    await vi.waitFor(() => expect(document.querySelector("#rename-title")).not.toBeNull());
     const input = document.querySelector<HTMLInputElement>("#rename-title") as HTMLInputElement;
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(

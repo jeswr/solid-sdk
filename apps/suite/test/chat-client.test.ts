@@ -19,7 +19,7 @@ import {
   removeJoinedRoom,
   saveChat,
 } from "../src/apps/chat/lib/model";
-import { copyMessageTask, loadProfileName, loadRoomFiles } from "../src/apps/chat/lib/model/extras";
+import { copyMessageTask, loadProfile, loadRoomFiles } from "../src/apps/chat/lib/model/extras";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 
 const ROOT = "https://alice.demo.pod/";
@@ -357,10 +357,11 @@ it("encodes share links and caches parsed profile names, including vcard and the
   new ChatNode(vcard, dataset, DataFactory).setText(`${NS.FOAF}name`, "   ");
   new ChatNode(vcard, dataset, DataFactory).setText(`${NS.VCARD}fn`, "Other");
   await saveChat(pod.fetch, ROOT, vcard.split("#")[0] as string, dataset, { ifNoneMatch: "*" });
-  expect(await loadProfileName(pod.fetch, pod.fetch, ROOT, vcard)).toBe("Other");
-  expect(await loadProfileName(pod.fetch, pod.fetch, ROOT, `${room.url}index.ttl`)).toBe(
-    "chat (alice.demo.pod)",
-  );
+  expect(await loadProfile(pod.fetch, pod.fetch, ROOT, vcard)).toEqual({
+    name: "Other",
+    storages: [],
+  });
+  expect(await cached.profile(`${room.url}index.ttl`)).toBe("chat (alice.demo.pod)");
 });
 it("lists only safe room files for Drive without fetching link previews", async () => {
   const room = await client.createRoom({ name: "Files", members: [] });

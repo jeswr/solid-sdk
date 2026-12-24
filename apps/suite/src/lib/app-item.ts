@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
-import { type AppSlug, suiteApps } from "@jeswr/suite-ui";
+import type { AppSlug } from "@jeswr/suite-ui";
 import { deckHref } from "@/apps/slides/lib/deck-link";
 import { bookingHref, tripHref } from "@/apps/trips/lib/address";
 import { boardHref } from "@/apps/whiteboard/lib/address";
@@ -14,8 +14,44 @@ export interface AppItemPage {
   readonly id?: string;
 }
 
+/**
+ * Every app. Written out rather than taken from the UI library, which small helpers and the agent
+ * would otherwise load with this file; the type fails to compile when an app is missing.
+ */
+const APPS: Record<AppSlug, true> = {
+  home: true,
+  drive: true,
+  docs: true,
+  tasks: true,
+  permissions: true,
+  sheets: true,
+  notes: true,
+  calendar: true,
+  contacts: true,
+  photos: true,
+  chat: true,
+  mail: true,
+  music: true,
+  money: true,
+  health: true,
+  bookmarks: true,
+  insights: true,
+  forms: true,
+  recipes: true,
+  media: true,
+  journal: true,
+  events: true,
+  whiteboard: true,
+  wallet: true,
+  places: true,
+  slides: true,
+  publish: true,
+  trips: true,
+  ask: true,
+  agent: true,
+};
 const appByFolder = new Map<string, AppSlug>([
-  ...suiteApps.map(({ slug }) => [slug, slug] as const),
+  ...(Object.keys(APPS) as AppSlug[]).map((slug) => [slug, slug] as const),
   ["whiteboards", "whiteboard"],
 ]);
 const query = (path: string, name: string, value: string) =>

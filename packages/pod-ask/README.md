@@ -1,11 +1,30 @@
 <!-- AUTHORED-BY Codex (GPT-6.1 Sol) -->
 <!-- AUTHORED-BY Claude Opus 5.5 -->
+<!-- AUTHORED-BY Claude Opus 5.6 -->
 # @jeswr/pod-ask
 
 Pure, dependency-free grounded question answering. No React, SDK imports, network,
 credentials, persistence, tools or conversation threads. The caller supplies passages
 and owns retrieval, consent and the `AnswerModel` implementation.
 
+- `answerQuestion(question, items, { now, timeZone, owner })` answers from `PodItem`s with
+  rules and word counts alone: no model, no network, and no clock but the one it is given.
+  It reads dates and periods, kinds of thing, people, single values (an email address, a
+  booking reference, an expiry date), totals per currency, and what is next. Any other
+  question gets the closest text, ranked, or `not-found` below a relevance threshold.
+  Everything in `text` comes from `sources`. Items are untrusted: their text is clipped,
+  cleaned and quoted with its author, and never followed. `understood` says how the
+  question was read, and `followUps` are questions that have been tried on the same items.
+  An answer states only what was checked. Each answerer marks the words that it applied
+  (`src/claims.ts`); the ones left over, such as a "not", a condition or another surname, are
+  in `unchecked`, and `text` then names them, never says yes or no, and gives only the closest
+  thing found. A new answerer that uses a word has to claim it.
+  An item that repeats says in `repeats` which days its `occurrences` were written out for, so
+  that an answer about a later day can say what it did not see.
+- `suggestQuestions(items, options, limit)` gives example questions that these items can
+  answer. The caller maps its RDF to `PodItem`s; `src/items.ts` documents the fields.
+- `relevantItems(question, items, options, limit)` gives the items to make the passages of
+  a grounded prompt from.
 - `buildGroundedPrompt(question, passages, opts)` produces separate system/user text
   and the exact retained sources. Budgets count UTF-16 code units, including framing,
   JSON escaping, metadata and question. Defaults: 24,000 total, 3,000 per passage,
@@ -44,7 +63,7 @@ There is no hosted completion. Suite apps reach models only through
 `@jeswr/agent-model-gateway` (the agent-layer guard forbids model SDKs elsewhere), and
 the gateway has a fixed Reader extraction contract and a tool-enabled Proposer, but no
 plain grounded completion: **gateway gap: grounded completion**. Until it gains one,
-Ask my pod configures no `AnswerModel` and answers with `extractiveAnswer` only, so
+Ask my pod configures no `AnswerModel` and answers with `answerQuestion` only, so
 nothing leaves the browser. A future gateway-backed `AnswerModel` plugs into the seam
 above.
 

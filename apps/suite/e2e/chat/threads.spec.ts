@@ -107,7 +107,7 @@ test("a search result for a reply opens the thread it belongs to", async ({ page
   ).toBeVisible();
 });
 
-test("an attached file is linked in the draft and the sent message links to it in Drive", async ({
+test("an attached file waits under the draft and the sent message links to it in Drive", async ({
   page,
 }) => {
   await createRoom(page, "Files room");
@@ -118,7 +118,11 @@ test("an attached file is linked in the draft and the sent message links to it i
     mimeType: "text/plain",
     buffer: Buffer.from("Fictional meeting minutes"),
   });
-  await expect(composer).toHaveValue(/^Minutes attached\nhttps:\/\/\S+minutes\.txt$/);
+  // The file sits under the message box; its address is never put in the text.
+  await expect(
+    page.getByRole("list", { name: "Attached files", exact: true }).getByRole("listitem"),
+  ).toContainText("minutes.txt");
+  await expect(composer).toHaveValue("Minutes attached");
   await composer.press("Enter");
   const sent = page.getByRole("article").filter({ hasText: "Minutes attached" });
   await expect(sent).toBeVisible();
@@ -179,4 +183,33 @@ test("a room whose access was never confirmed offers Check access before Add peo
   await page.getByRole("button", { name: "Add people", exact: true }).click();
   await expect(dialog.getByRole("combobox", { name: "Add people", exact: true })).toBeEnabled();
   await expect(dialog.getByRole("button", { name: "Check access", exact: true })).toHaveCount(0);
+});
+
+test("the thread takes the room's place when the details leave no space for both", async ({
+  page,
+}) => {
+  test.skip((page.viewportSize()?.width ?? 0) < 1280, "Details cover the page on narrow screens");
+  await createRoom(page, "Thread room");
+  await send(page, "Lunch on Friday?");
+  const pane = await openThread(page, "Lunch on Friday?");
+  await expect(roomLog(page)).toBeVisible();
+  await page.getByRole("button", { name: "Toggle details pane", exact: true }).click();
+  await expect(roomLog(page)).toBeHidden();
+  await expect(pane).toBeVisible();
+  await page.getByRole("button", { name: "Close details", exact: true }).click();
+  await expect(roomLog(page)).toBeVisible();
+});
+
+test("opening and closing a thread keeps the place someone was reading at", async ({ page }) => {
+  await createRoom(page, "Long room");
+  for (let number = 1; number <= 24; number += 1) await send(page, `Note ${number}`);
+  const log = roomLog(page);
+  const note = log.getByRole("article").filter({ hasText: /Note 3(?!\d)/ });
+  await note.scrollIntoViewIfNeeded();
+  const pane = await openThread(page, "Note 3");
+  await pane.getByRole("button", { name: "Close thread", exact: true }).click();
+  await expect(pane).toBeHidden();
+  // The room used to be mounted again, which went back to the latest message.
+  await expect(note).toBeInViewport();
+  await expect(page.getByRole("button", { name: "Jump to latest", exact: true })).toBeVisible();
 });

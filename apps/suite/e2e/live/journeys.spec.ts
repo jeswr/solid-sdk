@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 // The whole life of an account on a real server, and two people working together.
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { type Locator, type Page, test } from "@playwright/test";
 import { encodeRef } from "../../src/lib/refs";
 import { markKnownGap } from "./known-gaps";
@@ -240,6 +241,105 @@ test.describe("two people", () => {
     await shareWithBob(page, dialog, "Viewer");
     const theirs = await openShared(`/drive/f/${encodeRef(url)}`);
     await expect(theirs.locator("tr[data-url]").filter({ hasText: "beds.txt" })).toBeVisible();
+    await theirs.close();
+    await page.close();
+  });
+
+  test("a room in Alice's pod takes messages from both, once Bob agrees to open it", async () => {
+    const page = await alice.context.newPage();
+    await page.goto("/chat/new");
+    const form = page.getByRole("dialog");
+    await form.getByLabel("Room name").fill("Allotment");
+    const people = form.getByRole("combobox");
+    await people.fill(bob.person.webId);
+    await form.getByRole("button", { name: "Add person" }).click();
+    await form.getByRole("button", { name: "Create room" }).click();
+    // Told through his inbox where that works here; the link is what Alice can always send.
+    await page.getByRole("button", { name: "Open conversation" }).click();
+    await page.waitForURL(/\/chat\/r\//);
+    const link = page.url();
+    const message = page.getByRole("textbox", { name: "Message", exact: true });
+    await message.fill("Alice: the shed key is under the pot");
+    await message.press("Enter");
+    const log = page.getByRole("log", { name: "Messages" });
+    await expect(log).toContainText("the shed key is under the pot");
+    await settled(page);
+
+    const theirs = await bob.context.newPage();
+    const asked: string[] = [];
+    theirs.on("request", (request) => {
+      if (request.url().startsWith(alice.person.storage)) asked.push(request.url());
+    });
+    await theirs.goto(link);
+    const open = theirs.getByRole("button", { name: "Open with your account", exact: true });
+    await expect(open).toBeVisible();
+    await settled(theirs);
+    // Not one request to Alice's pod before Bob agreed to it.
+    expect(asked).toEqual([]);
+    await open.click();
+    const theirLog = theirs.getByRole("log", { name: "Messages" });
+    await expect(theirLog).toContainText("the shed key is under the pot");
+    await theirs.getByRole("button", { name: "Join room" }).click();
+    const reply = theirs.getByRole("textbox", { name: "Message", exact: true });
+    await reply.fill("Bob: thanks, watering tonight");
+    await reply.press("Enter");
+    await expect(theirLog).toContainText("watering tonight");
+    await theirs
+      .getByRole("article")
+      .filter({ hasText: "shed key" })
+      .getByRole("button", { name: "Add reaction" })
+      .click();
+    await theirs.getByRole("menuitem", { name: "React with 👍" }).click();
+    await expect(theirs.getByRole("button", { name: /1 reaction, including you/ })).toBeVisible();
+    // Alice's open page finds the reply by itself.
+    await expect(log).toContainText("watering tonight", { timeout: 25_000 });
+    await message.fill("Alice: lovely");
+    await message.press("Enter");
+    await expect(theirLog).toContainText("lovely", { timeout: 25_000 });
+    await theirs.locator('.chat-composer input[type="file"]').setInputFiles({
+      name: "rota.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("Bob: Tuesdays"),
+    });
+    await expect(theirs.locator(".chat-draft-files")).toContainText("rota.txt");
+    await reply.press("Enter");
+    await expect(theirLog.getByRole("button", { name: "Download rota.txt" })).toBeVisible();
+    await settled(theirs);
+    await settled(page);
+
+    await page.reload();
+    await expect(log).toContainText("the shed key is under the pot");
+    await expect(log).toContainText("watering tonight");
+    await log.getByRole("link", { name: "rota.txt" }).click();
+    await expect(page.getByText("Bob: Tuesdays")).toBeVisible();
+
+    // The permission is not kept: Bob is asked again, and the room waits for him under its name.
+    asked.length = 0;
+    await theirs.goto("/chat");
+    const waiting = theirs.getByRole("navigation", { name: "Conversations" });
+    await expect(waiting.getByRole("link", { name: /Allotment/ })).toBeVisible();
+    await settled(theirs);
+    expect(asked).toEqual([]);
+    await waiting.getByRole("link", { name: /Allotment/ }).click();
+    await open.click();
+    await expect(theirLog).toContainText("the shed key is under the pot");
+    await expect(theirLog).toContainText("watering tonight");
+    await expect(theirLog).toContainText("lovely");
+
+    // A file kept there is saved under the same permission.
+    const [download] = await Promise.all([
+      theirs.waitForEvent("download"),
+      theirLog.getByRole("button", { name: "Download rota.txt" }).click(),
+    ]);
+    expect(await readFile(await download.path(), "utf8")).toBe("Bob: Tuesdays");
+    await theirs.getByRole("button", { name: "Conversation options" }).click();
+    await theirs.getByRole("menuitem", { name: "Leave room" }).click();
+    await expect(waiting.getByRole("link", { name: /Allotment/ })).toHaveCount(0);
+    await settled(theirs);
+    asked.length = 0;
+    // Left, with the permission given back: his page is quiet towards Alice's pod.
+    await theirs.waitForTimeout(12_000);
+    expect(asked).toEqual([]);
     await theirs.close();
     await page.close();
   });

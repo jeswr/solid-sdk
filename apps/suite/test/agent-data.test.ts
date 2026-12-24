@@ -760,6 +760,8 @@ describe("agent demo seed", () => {
         !file.path.includes(".triage.") &&
         !file.path.endsWith(".trig") &&
         file.contentType !== "application/trig" &&
+        // Memories are signed text, not records. test/agent-memory.test.ts reads them.
+        !file.path.startsWith("agent/memory/") &&
         !file.path.endsWith("descriptors/agent.ttl"),
     )) {
       if (file.path.includes("approvals/")) {
@@ -781,9 +783,10 @@ describe("agent demo seed", () => {
     }
     expect(await readers.readAccounts(client)).toHaveLength(4);
     expect(await readers.readDescriptors(client)).toHaveLength(2);
-    expect(await readers.readConversations(client)).toHaveLength(2);
+    expect(await readers.readConversations(client)).toHaveLength(3);
     expect(await readers.readTurns(client, "welcome")).toHaveLength(4);
     expect(await readers.readTurns(client, "preferences")).toHaveLength(2);
+    expect(await readers.readTurns(client, "map-labels")).toHaveLength(3);
     expect(await readers.readProposals(client)).toHaveLength(3);
     expect(await readers.readMandateCurrent(client)).toHaveLength(1);
     expect(await readers.readMandates(client)).toHaveLength(1);
@@ -801,9 +804,9 @@ describe("agent demo seed", () => {
       new Date(NOW - 30_000).toISOString(),
     );
     const inbox = readers.loadedRecords(await readers.readInbox(client, "gmail"));
-    expect(inbox).toHaveLength(3);
-    expect(inbox[1]?.triage?.primary).toBe("meeting");
-    expect(inbox[1]?.structuredPart).toEqual(
+    expect(inbox).toHaveLength(6);
+    expect(inbox[0]?.triage?.primary).toBe("meeting");
+    expect(inbox[0]?.structuredPart).toEqual(
       expect.arrayContaining([expect.objectContaining({ type: "text/calendar" })]),
     );
     expect(await readers.readInbox(client, "graph-mail")).toHaveLength(1);

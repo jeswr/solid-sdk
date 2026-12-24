@@ -305,12 +305,18 @@ function importFailures(ctx, target, typeOnly = false, manifest = false, specifi
           "@jeswr/solid-vc",
         ])
           uiAllowed.add(dependency);
-      if (
-        (name.startsWith("@jeswr/") &&
-          !uiAllowed.has(name) &&
-          target !== "@jeswr/suite-sdk/react") ||
-        send
-      )
+      // Exact targets only: the pure chip parser for item names in messages, the terms of a
+      // memory that the owner signs (no store and no network of its own), and the
+      // dependency-free answerer the demo agent uses. Neither can fetch or send.
+      const uiTargets = new Set(["@jeswr/suite-sdk/react"]);
+      if (ctx.uiData)
+        for (const allowedTarget of [
+          "@jeswr/agent-memory/contract",
+          "@jeswr/pod-ask",
+          "@jeswr/suite-sdk/chips/core",
+        ])
+          uiTargets.add(allowedTarget);
+      if ((name.startsWith("@jeswr/") && !uiAllowed.has(name) && !uiTargets.has(target)) || send)
         failures.push("agent UI dependency is outside DESIGN §2.2");
       if (
         name === agent("mandate") &&

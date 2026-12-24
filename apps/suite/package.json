@@ -36,6 +36,7 @@
     "@hookform/resolvers": "5.4.0",
     "@jeswr/agent-audit": "workspace:*",
     "@jeswr/agent-mandate": "workspace:*",
+    "@jeswr/agent-memory": "workspace:*",
     "@jeswr/agent-model": "workspace:*",
     "@jeswr/excalidraw-scene": "workspace:*",
     "@jeswr/fetch-rdf": "workspace:*",

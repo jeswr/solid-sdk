@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import type { Mandate } from "@jeswr/agent-mandate";
 import { defaultMandate } from "@jeswr/agent-mandate/issue";
 import { AGENT } from "@jeswr/agent-mandate/verify";
@@ -11,6 +12,8 @@ import { collection } from "../src/apps/agent/lib/collections";
 import * as hooks from "../src/apps/agent/lib/hooks";
 import { act, h, mount } from "./drive-ui-dom";
 
+// A real link schedules its own idle work, which would hide a clock left running here.
+vi.mock("next/link", () => ({ default: "a" }));
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -86,7 +89,8 @@ it.each([
   vi.stubGlobal("matchMedia", window.matchMedia);
   vi.stubGlobal("HTMLFormElement", window.HTMLFormElement);
   const view = await mount(h(AccountsScreen));
-  const send = () => view.host.querySelector<HTMLButtonElement>('[aria-label="Send for My email"]');
+  const send = () =>
+    view.host.querySelector<HTMLButtonElement>('[aria-label="Send messages for My email"]');
   expect(send()?.disabled).toBe(false);
   await act(() => vi.advanceTimersByTime(5000));
   expect(send()?.disabled).toBe(false);

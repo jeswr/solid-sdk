@@ -48,6 +48,17 @@ function failure(status: number): MailError {
     status,
   );
 }
+/** Whether two versions of a message say the same. Its triples have no blank nodes to match up. */
+function sameTriples(one: DatasetCore, other: DatasetCore): boolean {
+  return one.size === other.size && [...one].every((triple) => other.has(triple));
+}
+/** Says that the storage can't be reached, instead of the browser's own "Failed to fetch". */
+export function reportingLostConnection(fetch: typeof globalThis.fetch): typeof globalThis.fetch {
+  return (input, init) =>
+    fetch(input, init).catch((error: unknown) => {
+      throw error instanceof TypeError ? new MailError("http", 0) : error;
+    });
+}
 /** fetch-rdf cannot inject its transport into JSON-LD's context loader. */
 function assertLocalContexts(value: unknown, context = false): void {
   if (context && typeof value === "string")
@@ -65,6 +76,8 @@ export class MailStore {
   private readonly writeFetch: typeof globalThis.fetch;
   /** System folders stored under the older spelling, alone or beside the current one. */
   private readonly olderFolders = new Map<string, Map<string, { url: string; both: boolean }>>();
+  /** What was last written to a document whose new version could not be learnt. */
+  private readonly unconfirmed = new Map<string, DatasetCore>();
   constructor(
     fetch: typeof globalThis.fetch,
     private readonly storage: string,
@@ -90,7 +103,9 @@ export class MailStore {
       }
       return response;
     };
-    this.writeFetch = createPodScopedFetch(storage, { fetch, maxRedirects: 0 });
+    this.writeFetch = reportingLostConnection(
+      createPodScopedFetch(storage, { fetch, maxRedirects: 0 }),
+    );
   }
   async load(url: string, create = false): Promise<LoadedMail> {
     const container = new URL(".", url).href;
@@ -205,6 +220,27 @@ export class MailStore {
         throw failure(response.status);
       delete loaded.older;
     }
+  }
+  /**
+   * Saves a document whose version is needed for a later save. Community Solid Server answers a
+   * PUT without an ETag, so the document is read back, and its ETag taken only while it still
+   * holds what was written: another client's version must stay a conflict.
+   */
+  async saveVersion(loaded: LoadedMail): Promise<void> {
+    await this.save(loaded);
+    this.unconfirmed.delete(loaded.url);
+    for (let attempt = 1; loaded.etag === null && attempt <= 2; attempt++) {
+      const stored = await this.read(loaded.url).catch(() => undefined);
+      if (!stored) continue;
+      if (sameTriples(stored.mailbox, loaded.mailbox)) loaded.etag = stored.etag;
+      return;
+    }
+    if (loaded.etag === null) this.unconfirmed.set(loaded.url, loaded.mailbox);
+  }
+  /** Whether a document still holds what `saveVersion` wrote but could not read back. */
+  isLastWritten({ url, mailbox }: LoadedMail): boolean {
+    const written = this.unconfirmed.get(url);
+    return written !== undefined && sameTriples(mailbox, written);
   }
   async list(url: string): Promise<string[]> {
     const { dataset } = await fetchRdf(url, { fetch: this.fetch });

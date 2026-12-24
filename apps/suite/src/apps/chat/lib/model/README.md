@@ -74,6 +74,13 @@ for AS2 and LongChat messages. No hooks, React, shell or suite-sdk imports.
 Callers explicitly select the room/storage and inject the authenticated fetch.
 All requests refuse redirects and stay in that scope. The server remains the permission authority.
 
+## Latest message of a quiet room
+
+`loadLatestMessage(fetch, room, { reader, map })` opens the newest year, month and day folder of
+each member (or of the room itself in v1 and SolidOS chats) and returns the newest message with
+text. It reads the index and at most four documents per member, and nothing for a room with more
+than `MAX_LATEST_FOLDERS` members. A newest day holding only deleted messages is not looked past.
+
 ## Room layout v2 (sst-l5s6, sst-tgk5)
 
 New rooms and direct messages use `<room>/members/<key>/yyyy/mm/dd.ttl`, where
@@ -170,3 +177,14 @@ pointing someone's message at your own, or merging two of their real messages, f
 message that claims to be replaced by someone's message cannot hide it. SolidOS authorship cannot be verified, though:
 anyone who can append to a SolidOS chat can write a `foaf:maker` naming someone else. Other rooms
 ignore `dct:isReplacedBy`.
+
+## Blocked people
+
+`settings/chat-blocked/people.ttl`, in a folder of its own:
+`<#it> a as:Collection; as:items <#block-…>`, each `a as:Block; as:actor <owner>; as:object
+<person>; as:published`. Only Blocks whose actor is the owner count. `saveBlocked` calls `secure` on
+the folder before each write, which seals or checks it and throws `PrivateContainerError` when
+others can read it: nothing is then written, except that unblocking is done in place. It writes
+under If-Match (or If-None-Match for the first), once more on a 412; unblocking removes every record
+of that person. A list at the old address, `settings/chat-blocked.ttl`, is still read, and moved and
+deleted by the next write (`former` says it is still there).

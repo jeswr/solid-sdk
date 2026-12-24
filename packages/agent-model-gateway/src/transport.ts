@@ -1,7 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import { guardedFetch } from "@jeswr/guarded-fetch";
 import { z } from "zod";
-import { GatewayError, type GatewayOptions, type ModelCall } from "./types.js";
+import { GatewayError, type GatewayFailure, type GatewayOptions, type ModelCall } from "./types.js";
 
 const origins = {
   anthropic: "https://api.anthropic.com",
@@ -31,6 +32,7 @@ export const limitsSchema = z.object({
   maxRetries: z.number().int().min(0).max(3).default(0),
   maxTurns: z.number().int().min(1).max(32).default(8),
   timeoutMs: z.number().int().min(1).max(300000).default(60000),
+  effort: z.enum(["low", "medium", "high"]).optional(),
 });
 export function configuration(options: GatewayOptions) {
   const limits = limitsSchema.parse(options);
@@ -57,6 +59,7 @@ export function record(
   latencyMs: number,
   retries: number,
   failed = false,
+  refused = false,
 ): ModelCall {
   const call = {
     id: `urn:uuid:${crypto.randomUUID()}`,
@@ -67,6 +70,7 @@ export function record(
     latencyMs: Math.max(0, latencyMs),
     retries,
     ...(failed ? { failed: true as const } : {}),
+    ...(refused ? { refused: true as const } : {}),
   };
   if (!usage) return call;
   const input = config.provider === "anthropic" ? anthropicInputTokens(usage) : usage.input_tokens;
@@ -77,6 +81,25 @@ export function record(
     outputTokens: usage.output_tokens,
   };
 }
+
+/** The reason an inner gateway failure already carries; anything else is `unavailable`. */
+export function failureOf(error: unknown): GatewayFailure {
+  return error instanceof GatewayError ? error.reason : "unavailable";
+}
+/** Only the status is used: provider error text can echo prompts or credentials. */
+function failure(status: number): GatewayFailure {
+  if (status === 401 || status === 403) return "key-refused";
+  if (status === 402) return "billing";
+  if (status === 404) return "model-not-found";
+  return status === 429 ? "rate-limited" : "unavailable";
+}
+
+/**
+ * Claude Opus 5.6 refuses every request from an account without 30-day retention, with a 400 like
+ * any other. Only this yes or no leaves the provider's text; the text itself is dropped.
+ */
+export const needsRetention = (text: string): boolean =>
+  /must have data retention enabled/i.test(text);
 
 export function transport(options: GatewayOptions, config: Configuration) {
   const fetcher =
@@ -93,6 +116,8 @@ export function transport(options: GatewayOptions, config: Configuration) {
     let usage: Usage | undefined;
     let toolCalls = 0;
     let failed = false;
+    // Nothing is charged before a request is sent, or for one the provider turned down.
+    let refused = true;
     try {
       const key = await options.tokens.read(config.account);
       if (!key || /\s/.test(key)) throw new GatewayError();
@@ -105,6 +130,8 @@ export function transport(options: GatewayOptions, config: Configuration) {
               "content-type": "application/json",
             };
       while (true) {
+        // Unless the provider says no, an attempt may be charged: a lost answer was still written.
+        refused = false;
         const response = await fetcher(
           `${config.origin}/v1/${config.provider === "openai" ? "responses" : "messages"}`,
           {
@@ -116,9 +143,15 @@ export function transport(options: GatewayOptions, config: Configuration) {
           },
         );
         if (!response.ok) {
-          await response.body?.cancel();
+          refused = true;
+          const retention =
+            response.status === 400 &&
+            config.provider === "anthropic" &&
+            needsRetention(await response.text());
+          if (retention) throw new GatewayError([], "data-retention");
+          if (!response.bodyUsed) await response.body?.cancel();
           if (retries >= config.maxRetries || (response.status !== 429 && response.status < 500))
-            throw new GatewayError();
+            throw new GatewayError([], failure(response.status));
           retries++;
           continue;
         }
@@ -134,11 +167,22 @@ export function transport(options: GatewayOptions, config: Configuration) {
           .filter((block) => block.type === "function_call" || block.type === "tool_use").length;
         return value;
       }
-    } catch {
+    } catch (error) {
       failed = true;
-      throw new GatewayError(calls);
+      throw new GatewayError(calls, failureOf(error));
     } finally {
-      calls.push(record(config, context, usage, toolCalls, now() - start, retries, failed));
+      calls.push(
+        record(
+          config,
+          context,
+          usage,
+          toolCalls,
+          now() - start,
+          retries,
+          failed,
+          failed && refused,
+        ),
+      );
     }
   };
 }

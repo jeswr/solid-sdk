@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import { type DatasetCore, parseRdf } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, createPodScopedFetch, normalizePodBase } from "@jeswr/guarded-fetch";
 import {
@@ -87,6 +88,8 @@ export function agentPaths(workspace: string) {
     audit: at("audit/"),
     auditChain: at("audit/chain.ttl"),
     memory: at("memory/"),
+    // Beside the memories, what the owner has not decided on yet.
+    memoryPending: at("memory/pending/"),
   };
   return {
     ...paths,

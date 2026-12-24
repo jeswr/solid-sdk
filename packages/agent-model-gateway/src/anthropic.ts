@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare builtin specifiers
 import { mkdtemp, rm } from "fs/promises";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare builtin specifiers
@@ -10,11 +11,23 @@ import type { Tool } from "./tools.js";
 import {
   anthropicInputTokens,
   type Configuration,
+  needsRetention,
   record,
   type Usage,
   usageSchema,
 } from "./transport.js";
-import type { GatewayOptions, ModelCall } from "./types.js";
+import { GatewayError, type GatewayFailure, type GatewayOptions, type ModelCall } from "./types.js";
+
+/** SDK error categories the owner can act on; every other one is `unavailable`. */
+const failures = new Map<unknown, GatewayFailure>([
+  ["authentication_failed", "key-refused"],
+  ["oauth_org_not_allowed", "key-refused"],
+  ["account_on_hold", "billing"],
+  ["billing_error", "billing"],
+  ["model_not_found", "model-not-found"],
+  ["rate_limit", "rate-limited"],
+]);
+const providerFailure = (error: unknown) => new GatewayError([], failures.get(error));
 
 const assistant = z.object({
   id: z.string(),
@@ -69,6 +82,7 @@ export async function anthropicPropose(
     let succeeded = false;
     let retries = 0;
     let unrecordedAssistant = false;
+    let turnedDown = false;
     let callStart = start;
     type Entry = {
       index: number;
@@ -148,6 +162,7 @@ export async function anthropicPropose(
           cwd: directory,
           mcpServers: { gateway: server },
           maxTurns: config.maxTurns,
+          ...(config.effort && { effort: config.effort }),
           abortController: controller,
           env: {
             PATH: process.env.PATH,
@@ -172,8 +187,9 @@ export async function anthropicPropose(
         if (event.type === "system" && event.subtype === "api_retry") {
           retries++;
           if (retries > config.maxRetries) {
+            turnedDown = true;
             controller.abort();
-            throw new Error("Provider retry budget exceeded");
+            throw providerFailure(event.error);
           }
         }
         if (event.type === "stream_event") {
@@ -197,7 +213,11 @@ export async function anthropicPropose(
         }
         if (event.type === "assistant") {
           unrecordedAssistant = true;
-          if (event.error) throw new Error("Provider failed");
+          turnedDown = !!event.error;
+          if (event.error)
+            throw needsRetention(JSON.stringify(event.message))
+              ? new GatewayError([], "data-retention")
+              : providerFailure(event.error);
           const message = assistant.parse(event.message);
           const entry = entryFor(message.id, message.usage);
           unrecordedAssistant = false;
@@ -240,16 +260,24 @@ export async function anthropicPropose(
     } catch (error) {
       for (const entry of seen.values()) {
         if (entry.outputFinal) continue;
-        const {
-          tokens: _tokens,
-          inputTokens: _input,
-          outputTokens: _output,
-          ...call
-        } = calls[entry.index] as ModelCall;
+        // The output is only a placeholder, but the input was counted when the response began.
+        const { tokens: _tokens, outputTokens: _output, ...call } = calls[entry.index] as ModelCall;
         calls[entry.index] = { ...call, failed: true };
       }
       if (seen.size === 0 || retries > 0 || unrecordedAssistant)
-        calls.push(record(config, "proposer", undefined, 0, now() - callStart, retries, true));
+        calls.push(
+          record(
+            config,
+            "proposer",
+            undefined,
+            0,
+            now() - callStart,
+            retries,
+            true,
+            // Otherwise an answer may have been on its way when the run was cut off.
+            turnedDown,
+          ),
+        );
       throw error;
     } finally {
       clearTimeout(timer);
