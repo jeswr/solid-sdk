@@ -189,8 +189,13 @@ export function rangeTitle(
     if (view === "day") return text(date, { ...dayMonth, weekday: "short" });
     const range = visibleRange(view, date, weekStart);
     const last = addDays(range.to, -1);
-    const sameMonth = range.from.slice(0, 7) === last.slice(0, 7);
-    return `${text(range.from, sameMonth ? { day: "numeric" } : dayMonth)} – ${text(last, dayMonth)}`;
+    // Within a month the language decides which part comes first: "Dec 20 – 26", "20 – 26 Dec".
+    if (range.from.slice(0, 7) === last.slice(0, 7))
+      return new Intl.DateTimeFormat(dateLocale(), dayMonth).formatRange(
+        localDate(range.from),
+        localDate(last),
+      );
+    return `${text(range.from, dayMonth)} – ${text(last, dayMonth)}`;
   }
   if (view === "day")
     return new Intl.DateTimeFormat(dateLocale(), {

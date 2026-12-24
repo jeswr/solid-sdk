@@ -6,7 +6,7 @@ import { useCallback } from "react";
 import type { CalendarDate, CalendarEvent, StoredItem } from "../lib/model";
 import { CalendarHttpError } from "../lib/model";
 import { useCalendarState, useEventMutations } from "../state/calendar-context";
-import { deleteEvent } from "../state/deletion";
+import { deletedText, deleteEvent } from "../state/deletion";
 import { newEventHref, occurrenceSource, type SeriesMode } from "../state/editing";
 import { localZone } from "../state/time-zone";
 import type { Occurrence } from "../state/view";
@@ -19,8 +19,7 @@ export function useDeleteEvent() {
   return useCallback(
     async (source: StoredItem<CalendarEvent>, at: CalendarDate, mode: SeriesMode) => {
       const undo = await deleteEvent(session, mutations, source, at, mode, localZone());
-      const series = source.data.recurrence && mode !== "this";
-      toast(`${series ? "Events" : "Event"} deleted: ${source.data.name}`, {
+      toast(deletedText(source.data, mode), {
         duration: 10_000,
         action: {
           label: "Undo",
