@@ -112,6 +112,8 @@ export interface TaskMoveMapping {
 }
 /** Shared projects read per background poll; the rest wait for later polls. */
 const SHARED_POLL_LIMIT = 4;
+/** Projects whose tasks are read at the same time, when none of them is on screen. */
+const PROJECTS_AT_ONCE = 4;
 const replaceProject = (state: TasksSnapshot, project: StoredProject): TasksSnapshot => ({
   ...state,
   projects: [...state.projects.filter((item) => item.url !== project.url), project],
@@ -509,6 +511,34 @@ export class TasksCache {
     this.reads.set(project.url, request);
     return request;
   }
+  private loadingEvery = false;
+  /**
+   * Load what no view has asked for yet, a few projects at a time. All at once, no project was
+   * complete, and Today showed nothing, until the last task of the last project had arrived.
+   */
+  async loadEveryProject(): Promise<void> {
+    if (this.loadingEvery) return;
+    this.loadingEvery = true;
+    const tried = new Set<string>();
+    // The projects can change meanwhile, so each turn looks again.
+    const next = () =>
+      this.snapshot.projects.find(
+        ({ url }) =>
+          !tried.has(url) &&
+          (!this.baseline.tasks[url] || this.baseline.tasks[url].status === "loading"),
+      );
+    const work = async () => {
+      for (let project = next(); project; project = next()) {
+        tried.add(project.url);
+        await this.loadTasks(project);
+      }
+    };
+    try {
+      await Promise.all(Array.from({ length: PROJECTS_AT_ONCE }, work));
+    } finally {
+      this.loadingEvery = false;
+    }
+  }
   private async readTasks(project: StoredProject, strict = false) {
     const epoch = this.epoch;
     const generation = this.taskReadGenerations.get(project.url);
@@ -534,7 +564,7 @@ export class TasksCache {
     };
     this.emit();
     try {
-      const items = await this.store.listTasks(stateStore, { strict });
+      const items = await this.store.listTasks(stateStore, { strict, reuse: !strict });
       if (!isCurrent()) return;
       if (epoch !== this.epoch) {
         this.dirtyReads.add(project.url);
