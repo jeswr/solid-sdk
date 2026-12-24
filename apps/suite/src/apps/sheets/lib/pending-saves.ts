@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
+import type { Unsaved } from "@/shell/lib/unsaved";
 import { createAutosave } from "./autosave";
 import type { MergedSnapshot } from "./collaboration/merge";
 import {
@@ -69,7 +70,39 @@ export function createPendingSaves() {
     const listeners = new Set<() => void>();
     const publish = () => {
       for (const listener of listeners) listener();
+      tell();
     };
+    /** What to say of edits that no screen shows, with the way to try again. */
+    const lost = (): Unsaved | undefined => {
+      if (!queue.dirty) return undefined;
+      const unsaved = { app: "Sheets", what: `spreadsheet ${title}` };
+      if (queue.status === "conflict")
+        return {
+          ...unsaved,
+          changed: true,
+          detail: "Open it in Sheets to choose which version to keep.",
+        };
+      if (opened.readOnly)
+        return {
+          ...unsaved,
+          detail: "You can only view it now. Open it in Sheets to copy your changes.",
+        };
+      return {
+        ...unsaved,
+        async retry() {
+          await queue.retry().then(releaseIdle);
+          return lost();
+        },
+      };
+    };
+    let told = false;
+    function tell() {
+      if (told || dropped || listeners.size) return;
+      if (queue.status !== "error" && queue.status !== "conflict") return;
+      told = true;
+      // What couldn't be saved stays queued, so there is something to tell.
+      service.onUnsaved?.(lost() as Unsaved);
+    }
     const releaseIdle = () => {
       if (!dropped && listeners.size === 0 && !queue.dirty) {
         entries.delete(keyOf(initial.container, initialService.webId));
@@ -240,11 +273,12 @@ export function createPendingSaves() {
       },
       subscribe(listener: () => void) {
         listeners.add(listener);
+        told = false;
         return () => {
           // Capture now, while the engine still exists. The writer outlives its subscriber.
           listeners.delete(listener);
           capture();
-          void flush();
+          void flush().then(tell);
           read = () => local;
         };
       },

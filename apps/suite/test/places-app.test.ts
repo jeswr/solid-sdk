@@ -15,7 +15,9 @@ import { StorageError } from "@jeswr/storage-client";
 import { toast } from "@jeswr/suite-ui";
 import { type ReactNode, useSyncExternalStore } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
+import { ownUnsaved } from "../src/shell/lib/unsaved";
 import { act, click, h, key, mount } from "./drive-ui-dom";
+import { clearMessages, messages, tryAgain } from "./unsaved-toasts";
 
 const mocks = vi.hoisted(() => ({ repo: undefined as unknown, notify: (_url: string) => {} }));
 const moved = new Set<() => void>();
@@ -306,4 +308,31 @@ it("offers to put back the visits of a place that could not be deleted", async (
   await act(async () => options.action.onClick());
   expect(repo.restore).toHaveBeenCalledWith([gone], expect.any(Function));
   expect(shown).toHaveBeenLastCalledWith("1 visit to 'Park' is back");
+});
+
+it("says that a place wasn't saved after leaving Places, until it is or the account ends", async () => {
+  const repo = setup();
+  const lose = async () => {
+    const answer = Promise.withResolvers<Awaited<ReturnType<typeof repo.savePlace>>>();
+    repo.savePlace.mockReturnValueOnce(answer.promise);
+    const app = await mount(h(PlacesApp));
+    await act(async () => {
+      await vi.waitFor(() => expect(text()).toContain("Park"));
+    });
+    await click(named("Add to saved places"));
+    await app.unmount();
+    answer.reject(new Error("offline"));
+    await vi.waitFor(() => expect(messages()).toEqual(["We couldn't save your place Park."]));
+  };
+  clearMessages();
+  ownUnsaved(() => session);
+  await lose();
+  tryAgain("place Park");
+  await vi.waitFor(() => expect(messages()).toEqual(["Saved your place Park"]));
+  expect(repo.savePlace).toHaveBeenLastCalledWith(place, { saved: true });
+  clearMessages();
+  const signOut = ownUnsaved(() => session);
+  await lose();
+  signOut();
+  expect(messages()).toEqual([]);
 });
