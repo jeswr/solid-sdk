@@ -14,7 +14,6 @@ import {
   ErrorState,
   LoadingSkeleton,
   Toaster,
-  UploadDock,
 } from "@jeswr/suite-ui";
 import {
   Album,
@@ -37,12 +36,14 @@ import {
   useRef,
   useState,
 } from "react";
-import { useRoutePathname } from "@/lib/route-params";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
 import { REMOVE_LOCATION_HELP } from "../lib/model/location-copy";
 import { PhotosProvider, usePhotos } from "../state/photos-context";
+import { usePageAddress, ViewingProvider } from "./address";
 import { AlbumDialog } from "./album-dialogs";
+import { LightboxScreen } from "./lightbox";
+import { UploadPanel } from "./upload-panel";
 
 const UploadContext = createContext<{ request: () => void; stripLocation: boolean }>({
   request: () => {},
@@ -62,7 +63,7 @@ function active(pathname: string) {
 }
 function Chrome({ children }: { children: ReactNode }) {
   const photos = usePhotos();
-  const pathname = useRoutePathname();
+  const { pathname } = usePageAddress();
   const picker = useRef<HTMLInputElement>(null);
   const folderPicker = useRef<HTMLInputElement>(null);
   const [strip, setStrip] = useState(true);
@@ -121,7 +122,7 @@ function Chrome({ children }: { children: ReactNode }) {
     </div>
   );
   /** What has just been uploaded and is in the library, to put in an album together. */
-  const uploaded = photos.uploads
+  const uploaded = photos.uploads.items
     .filter(({ status }) => status === "done")
     .map(({ id }) => `${photos.io.root}items/${id}.ttl#it`)
     .filter((ref) => photos.photos.some((photo) => photo.ref === ref));
@@ -217,32 +218,19 @@ function Chrome({ children }: { children: ReactNode }) {
               ? photos.counted || "Saving…"
               : photos.announcement}
         </div>
-        {photos.uploads.length > 0 && (
+        {photos.uploads.items.length > 0 && (
           <div className="pho-dock">
-            <UploadDock
-              inline
-              items={photos.uploads}
-              canPause={false}
-              onPause={() => {}}
-              onResume={() => {}}
-              onCancel={photos.cancelUpload}
-              onRetry={photos.retryUpload}
+            <UploadPanel
+              uploads={photos.uploads}
+              onPause={photos.pauseUploads}
+              onResume={photos.resumeUploads}
+              onStop={photos.stopUploads}
+              onRetry={() => photos.retryUploads(strip)}
+              onDuplicates={photos.uploadDuplicates}
+              onChoose={request}
+              onDismiss={photos.dismissUploads}
+              onAddToAlbum={uploaded.length ? () => setFiling(uploaded) : undefined}
             />
-            {photos.uploads.every((item) =>
-              ["done", "skipped", "failed"].includes(item.status),
-            ) && (
-              <div className="pho-dock-actions">
-                {uploaded.length > 0 && (
-                  <Button onClick={() => setFiling(uploaded)}>
-                    <Plus size={18} aria-hidden="true" />
-                    Add to album
-                  </Button>
-                )}
-                <Button variant="outline" onClick={photos.dismissUploads}>
-                  Dismiss
-                </Button>
-              </div>
-            )}
           </div>
         )}
         <AlbumDialog
@@ -283,7 +271,9 @@ function SessionGate({ children }: { children: ReactNode }) {
       ])}
       session={session.session}
     >
-      <Chrome>{children}</Chrome>
+      <ViewingProvider viewer={<LightboxScreen />}>
+        <Chrome>{children}</Chrome>
+      </ViewingProvider>
     </PhotosProvider>
   );
 }

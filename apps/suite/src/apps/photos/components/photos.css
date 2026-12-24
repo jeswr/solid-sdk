@@ -771,19 +771,105 @@
   right: var(--space-4);
   bottom: var(--space-4);
   z-index: 30;
-  width: min(360px, calc(100% - var(--space-8)));
-  max-height: calc(100dvh - var(--space-16));
-  overflow-y: auto;
-  display: grid;
-  justify-items: end;
-  gap: var(--space-2);
-  border-radius: var(--radius-lg);
+  width: min(380px, calc(100% - var(--space-8)));
 }
-.pho-dock-actions {
-  position: sticky;
-  bottom: 0;
+.pho-uploads {
   display: flex;
+  flex-direction: column;
+  max-height: min(70dvh, 520px);
+  overflow: hidden;
+  color: var(--foreground);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-2);
+}
+.dark .pho-uploads {
+  background: var(--surface-3);
+}
+.pho-uploads-line {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 56px;
+  padding-left: var(--space-3);
+}
+.pho-uploads-line > svg {
+  flex: none;
+}
+.pho-uploads-line > svg[data-problem="true"] {
+  color: var(--destructive);
+}
+.pho-uploads-text {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-2);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+.pho-uploads-text span,
+.pho-uploads-note,
+.pho-uploads small {
+  margin: 0;
+  color: var(--foreground-muted);
+  font-size: var(--text-xs);
+}
+.pho-uploads-bar {
+  flex: none;
+  width: 100%;
+  height: 4px;
+  border: 0;
+  background: var(--surface-2);
+  accent-color: var(--primary);
+  appearance: none;
+}
+.pho-uploads-bar::-webkit-progress-bar {
+  background: var(--surface-2);
+}
+.pho-uploads-bar::-webkit-progress-value {
+  background: var(--primary);
+}
+.pho-uploads-bar::-moz-progress-bar {
+  background: var(--primary);
+}
+.pho-uploads-details {
+  overflow-y: auto;
+  padding: 0 var(--space-3);
+}
+.pho-uploads-details section,
+.pho-uploads-details > p {
+  padding: var(--space-3) 0;
+}
+.pho-uploads-details header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: var(--space-2);
+}
+.pho-uploads-details h3 {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.pho-uploads-details ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: var(--text-sm);
+}
+.pho-uploads-details li {
+  display: grid;
+  padding: var(--space-1) 0;
+  overflow-wrap: anywhere;
+}
+.pho-uploads-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: 0 var(--space-3) var(--space-3);
 }
 .pho-share-notice {
   margin: 0;
@@ -1336,7 +1422,14 @@ form.pho-date {
   .pho-dock {
     bottom: calc(72px + env(safe-area-inset-bottom));
   }
+  /* More can be added while an upload goes on. */
   :root:has(.pho-dock) .pho-upload-mobile {
+    bottom: calc(72px + 88px + env(safe-area-inset-bottom));
+  }
+  /* The details of an upload, and photos being chosen, need the room. */
+  :root:has(.pho-dock [aria-expanded="true"]) .pho-upload-mobile,
+  :root:has(.pho-uploads-actions) .pho-upload-mobile,
+  :root:has(.pho-selection) .pho-upload-mobile {
     display: none;
   }
   .pho-upload-mobile > button {

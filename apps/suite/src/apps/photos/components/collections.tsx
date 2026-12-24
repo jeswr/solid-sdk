@@ -34,14 +34,15 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { decodeRef, encodeRef } from "@/lib/refs";
-import { useRoutePathname } from "@/lib/route-params";
 import { AppHeading } from "@/shell/app-frame";
+import { photoOpened } from "../lib/browser/last-viewed";
 import { sharedWith } from "../lib/data/access";
 import { changeMembers, type StoredAlbum } from "../lib/data/albums";
 import { collectionPhotos, countItems, dateRange } from "../lib/data/collections";
 import type { LibraryPhoto } from "../lib/data/library";
 import { isSharedLink } from "../lib/data/shared-link";
 import { usePhotos } from "../state/photos-context";
+import { openOver, usePageAddress } from "./address";
 import { AlbumDetailsDialog, AlbumDialog, ConfirmDialog, PickPhotosDialog } from "./album-dialogs";
 import { LibraryState } from "./library-state";
 import { OnThisDay } from "./on-this-day";
@@ -265,7 +266,7 @@ export function CollectionScreen({
 }: {
   kind?: "timeline" | "favourites" | "album";
 }) {
-  const pathname = useRoutePathname();
+  const { pathname } = usePageAddress();
   if (kind === "album") return <AlbumRoute pathname={pathname} />;
   return kind === "favourites" ? <Favourites /> : <Timeline />;
 }
@@ -417,7 +418,10 @@ function AlbumPage({ album, from }: { album: StoredAlbum; from: string }) {
               <DropdownMenuContent align="end">
                 {first && (
                   <DropdownMenuItem
-                    onSelect={() => router.push(`${photoHref(first.ref, from)}&play=1`)}
+                    onSelect={() => {
+                      photoOpened(from, first.ref, 0);
+                      openOver(`${photoHref(first.ref, from)}&play=1`);
+                    }}
                   >
                     <Play size={16} aria-hidden="true" /> Slideshow
                   </DropdownMenuItem>

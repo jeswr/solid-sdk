@@ -1,0 +1,517 @@
+// AUTHORED-BY Claude Opus 5.6
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
+import { statusOf } from "../lib/data/shared";
+import type { UploadResult } from "../lib/data/upload";
+import type { KeptUpload, UploadStore } from "./upload-store";
+
+export type UploadStatus =
+  | "queued"
+  | "uploading"
+  | "done"
+  /** Already in the library, so it was left out. */
+  | "duplicate"
+  | "failed"
+  /** The page closed before it was uploaded, and this device kept no copy. */
+  | "missing";
+export interface QueuedUpload {
+  readonly id: string;
+  readonly name: string;
+  readonly size: number;
+  readonly status: UploadStatus;
+  /** Bytes, roughly: a file counts in steps. */
+  readonly sent: number;
+  readonly reason?: string;
+}
+export interface UploadState {
+  readonly items: readonly QueuedUpload[];
+  readonly paused: boolean;
+  /** No connection, or the pod doesn't answer: it goes on by itself. */
+  readonly waiting: boolean;
+  /** Closing the page loses nothing: what is left is on this device. */
+  readonly kept: boolean;
+  /** How long the rest takes at the pace so far; undefined while that isn't known. */
+  readonly msLeft: number | undefined;
+}
+export interface UploadWork {
+  upload(
+    file: { id: string; name: string; original: Blob; stripLocation: boolean },
+    progress: (percent: number) => void,
+  ): Promise<UploadResult>;
+  /** Whether the library already has this file. */
+  duplicate(file: File): Promise<boolean>;
+  /** Whether an upload that an earlier visit began did get through; removes its rest if not. */
+  recover(id: string): Promise<boolean>;
+  /** A photo is in the pod: show it. */
+  uploaded(url: string): Promise<void>;
+  /** Nothing is left to do for now. */
+  idle(): void;
+  /** Why a file can't be uploaded, for the person. */
+  explain(error: unknown, type: string, stripLocation: boolean): string;
+  store?: UploadStore | undefined;
+  /** How many files at once. */
+  parallel: number;
+}
+
+interface Entry extends QueuedUpload {
+  file?: File;
+  at: number;
+  stripLocation: boolean;
+  /** Upload it although the library has it. */
+  anyway?: true;
+  /** An earlier visit may have sent part of it. */
+  begun?: true;
+  /** A copy is on this device. */
+  kept?: true;
+  tries: number;
+}
+const RETRY_MS = 5_000;
+const TRIES = 4;
+const SHOW_MS = 200;
+const EMPTY: UploadState = {
+  items: [],
+  paused: false,
+  waiting: false,
+  kept: true,
+  msLeft: undefined,
+};
+
+/** The pod wasn't reached or was busy; the file itself is fine. */
+export function isTransient(error: unknown): boolean {
+  const status = statusOf(error);
+  if (status !== undefined && !Number.isNaN(status) && status !== 0)
+    return (status >= 500 && status !== 507) || status === 408 || status === 429;
+  return (
+    (error instanceof TypeError &&
+      /fetch|network|load failed|offline|connection/iu.test(error.message)) ||
+    (error as { name?: unknown } | null)?.name === "TimeoutError"
+  );
+}
+/** The next files would fail for the same reason, so the person is asked first. */
+const stopsAll = (error: unknown) => [401, 403, 507].includes(statusOf(error) ?? 0);
+
+/**
+ * Uploads files a few at a time, beside everything else that Photos saves. Files stay on this
+ * device until they are in the pod, so that a closed page loses nothing.
+ */
+export class UploadQueue {
+  private entries: Entry[] = [];
+  private paused = false;
+  private waiting = false;
+  private started = false;
+  private closed = false;
+  private active = 0;
+  /** The first upload may have to create the private folders, which must not happen twice. */
+  private proven = false;
+  private shown = EMPTY;
+  private readonly listeners = new Set<() => void>();
+  private readonly batch = crypto.randomUUID();
+  private readonly releases: (() => void)[] = [];
+  private retry: ReturnType<typeof setTimeout> | undefined;
+  private showing: ReturnType<typeof setTimeout> | undefined;
+  private keeping: Promise<unknown> = Promise.resolve();
+  private pace = { bytes: 0, ms: 0, since: 0 };
+  private screen: WakeLockSentinel | undefined;
+  private leave: (() => void) | undefined;
+  constructor(
+    private readonly work: UploadWork,
+    private readonly lock: string,
+  ) {
+    this.hold(this.batch);
+    window.addEventListener("online", this.online);
+  }
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+  snapshot = () => this.shown;
+  /** Whether files are on their way, so that the library is not read again for each one. */
+  get busy() {
+    return this.active > 0 || (!this.paused && !this.waiting && this.left().length > 0);
+  }
+  private left = () => this.entries.filter(({ status }) => status === "queued");
+
+  /** The library was read: what is already there is known, so uploads may begin. */
+  start() {
+    if (this.started || this.closed) return;
+    this.started = true;
+    this.pump();
+    void this.takeUp().catch(() => {});
+  }
+  add(files: readonly File[], stripLocation: boolean) {
+    const key = (file: Pick<Entry, "name" | "size">) => `${file.size} ${file.name}`;
+    const missing = new Map(
+      this.entries.filter(({ status }) => status === "missing").map((entry) => [key(entry), entry]),
+    );
+    const here = new Set(
+      this.entries
+        .filter(({ status }) => status === "queued" || status === "uploading")
+        .map((entry) => key(entry)),
+    );
+    const added: Entry[] = [];
+    for (const file of files) {
+      const found = missing.get(key(file));
+      if (found) {
+        missing.delete(key(file));
+        found.file = file;
+        this.set(found, "queued");
+        added.push(found);
+        continue;
+      }
+      const again = here.has(key(file));
+      here.add(key(file));
+      const entry: Entry = {
+        id: crypto.randomUUID(),
+        name: file.name,
+        size: file.size,
+        status: again ? "duplicate" : "queued",
+        sent: 0,
+        file,
+        at: Date.now() * 1000 + this.entries.length,
+        stripLocation,
+        tries: 0,
+      };
+      this.entries.push(entry);
+      if (!again) added.push(entry);
+    }
+    this.keep(added);
+    this.show(true);
+    this.pump();
+  }
+  pause() {
+    this.paused = true;
+    this.show(true);
+  }
+  resume() {
+    this.paused = false;
+    this.go();
+  }
+  /** Stops what has not begun; a file that is being saved is finished. */
+  stop() {
+    this.drop(["queued", "missing"]);
+    this.paused = false;
+    this.waiting = false;
+    clearTimeout(this.retry);
+    if (!this.active) this.settle();
+  }
+  tryAgain(stripLocation: boolean) {
+    for (const entry of this.entries)
+      if (entry.status === "failed") {
+        entry.stripLocation = stripLocation;
+        entry.tries = 0;
+        this.set(entry, "queued");
+      }
+    this.paused = false;
+    this.go();
+  }
+  uploadDuplicates() {
+    const again: Entry[] = [];
+    for (const entry of this.entries)
+      if (entry.status === "duplicate") {
+        entry.anyway = true;
+        this.set(entry, "queued");
+        again.push(entry);
+      }
+    this.keep(again);
+    this.go();
+  }
+  /** Forgets what is settled; files that are still to go stay. */
+  dismiss() {
+    this.drop(["done", "duplicate", "failed", "missing"]);
+  }
+  /**
+   * Photos closes. A file on its way may still arrive; the others go on at the next visit.
+   * Returns how many are left.
+   */
+  close(): number {
+    this.closed = true;
+    window.removeEventListener("online", this.online);
+    clearTimeout(this.retry);
+    clearTimeout(this.showing);
+    this.leave?.();
+    this.sleep();
+    if (!this.active) this.finish();
+    return this.left().length + this.active;
+  }
+  private finish() {
+    for (const release of this.releases) release();
+    void this.keeping.finally(() => this.work.store?.close());
+  }
+  private online = () => {
+    this.waiting = false;
+    this.go();
+  };
+  private go() {
+    this.waiting = false;
+    clearTimeout(this.retry);
+    this.show(true);
+    this.pump();
+  }
+  private set(entry: Entry, status: UploadStatus, reason?: string) {
+    const index = this.entries.indexOf(entry);
+    if (index < 0) return;
+    Object.assign(entry, { status, reason });
+    if (status === "queued") Object.assign(entry, { sent: 0 });
+  }
+  private drop(statuses: readonly UploadStatus[]) {
+    const gone = this.entries.filter(({ status }) => statuses.includes(status));
+    this.entries = this.entries.filter((entry) => !gone.includes(entry));
+    this.forget(gone);
+    this.show(true);
+  }
+  private forget(entries: readonly Entry[]) {
+    const { store } = this.work;
+    if (!store || !entries.length) return;
+    this.keeping = this.keeping
+      .then(() => store.forget(entries.map(({ id }) => id)))
+      .catch(() => {});
+  }
+  private keep(entries: readonly Entry[]) {
+    const { store } = this.work;
+    if (!store || !entries.length) return;
+    this.keeping = this.keeping.then(async () => {
+      let room = true;
+      for (const entry of entries) {
+        if (!this.entries.includes(entry) || entry.status === "done" || !entry.file) continue;
+        const kept: KeptUpload = {
+          id: entry.id,
+          batch: this.batch,
+          at: entry.at,
+          name: entry.name,
+          size: entry.size,
+          type: entry.file.type,
+          stripLocation: entry.stripLocation,
+        };
+        room &&= await hasRoom(entry.size);
+        const saved =
+          room &&
+          (await store.keep({ ...kept, file: entry.file }).then(
+            () => true,
+            () => false,
+          ));
+        if (saved) entry.kept = true;
+        else {
+          // Its name is kept at least, so that it can be asked for.
+          room = false;
+          await store.keep(kept).catch(() => {});
+        }
+      }
+      this.show();
+    });
+  }
+  /** What a closed page left. A page that is still open holds a lock on its own files. */
+  private async takeUp() {
+    const { store } = this.work;
+    if (!store) return;
+    const { kept } = await store.all();
+    for (const batch of new Set(kept.map((upload) => upload.batch)))
+      if (batch !== this.batch) void this.inherit(batch, store);
+  }
+  private async inherit(batch: string, store: UploadStore) {
+    await this.hold(batch);
+    if (this.closed) return;
+    // Read again: the page that had them may have finished some.
+    const { kept, started } = await store.all();
+    for (const { file, ...upload } of kept) {
+      if (upload.batch !== batch || this.entries.some(({ id }) => id === upload.id)) continue;
+      this.entries.push({
+        ...upload,
+        status: file ? "queued" : "missing",
+        sent: 0,
+        tries: 0,
+        ...(file ? { kept: true, file: new File([file], upload.name, { type: upload.type }) } : {}),
+        ...(started.has(upload.id) ? { begun: true } : {}),
+      });
+    }
+    this.show(true);
+    this.pump();
+  }
+  /** Marks a batch as this page's for as long as the page lives, however it closes. */
+  private hold(batch: string): Promise<void> {
+    const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
+    if (!locks) return Promise.resolve();
+    return new Promise((held) => {
+      void locks
+        .request(
+          `${this.lock}:${batch}`,
+          () =>
+            new Promise<void>((release) => {
+              if (this.closed && !this.active) release();
+              else this.releases.push(release);
+              held();
+            }),
+        )
+        .catch(() => {});
+    });
+  }
+  private pump() {
+    if (!this.started || this.closed || this.paused || this.waiting) return;
+    const limit = this.proven ? this.work.parallel : 1;
+    for (const entry of this.left()) {
+      if (this.active >= limit) return;
+      this.active += 1;
+      if (this.active === 1) this.pace.since = Date.now();
+      void this.awake();
+      this.set(entry, "uploading");
+      void this.send(entry).finally(() => {
+        this.active -= 1;
+        if (!this.active) this.pace.ms += Date.now() - this.pace.since;
+        if (this.closed) {
+          if (!this.active) this.finish();
+          return;
+        }
+        this.show();
+        this.pump();
+        if (!this.active) this.settle();
+      });
+    }
+    this.show();
+  }
+  private settle() {
+    this.sleep();
+    this.show(true);
+    if (!this.left().length) {
+      this.pace = { bytes: 0, ms: 0, since: 0 };
+      this.work.idle();
+    }
+  }
+  private async send(entry: Entry) {
+    const file = entry.file as File;
+    try {
+      if (entry.begun && (await this.work.recover(entry.id))) {
+        this.done(entry);
+        return;
+      }
+      delete entry.begun;
+      if (!entry.anyway && (await this.work.duplicate(file))) {
+        this.forget([entry]);
+        this.set(entry, "duplicate");
+        return;
+      }
+      const { store } = this.work;
+      if (store) this.keeping = this.keeping.then(() => store.start(entry.id)).catch(() => {});
+      const { id, name, stripLocation } = entry;
+      const result = await this.work.upload(
+        { id, name, original: file, stripLocation },
+        (percent) => {
+          Object.assign(entry, { sent: (entry.size * percent) / 100 });
+          this.show();
+        },
+      );
+      if (!result.ok) throw result.error;
+      this.proven = true;
+      this.pace.bytes += entry.size;
+      this.done(entry);
+      await this.work.uploaded(result.url).catch(() => {});
+    } catch (error) {
+      this.failed(entry, error);
+    }
+  }
+  private done(entry: Entry) {
+    // The file is no longer needed: a few hundred would fill a phone's memory.
+    delete entry.file;
+    this.forget([entry]);
+    this.set(entry, "done");
+  }
+  private failed(entry: Entry, error: unknown) {
+    const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+    if (offline || (isTransient(error) && entry.tries < TRIES)) {
+      if (!offline) entry.tries += 1;
+      this.set(entry, "queued");
+      this.waiting = true;
+      clearTimeout(this.retry);
+      // Offline, the browser says when the connection is back.
+      if (!offline && !this.closed)
+        this.retry = setTimeout(() => this.online(), RETRY_MS * 2 ** (entry.tries - 1));
+      return;
+    }
+    if (stopsAll(error)) this.paused = true;
+    this.set(
+      entry,
+      "failed",
+      this.work.explain(error, entry.file?.type ?? "", entry.stripLocation),
+    );
+  }
+  private show(now = false) {
+    if (this.closed) return;
+    const update = () => {
+      clearTimeout(this.showing);
+      this.showing = undefined;
+      this.shown = {
+        items: this.entries.map(({ id, name, size, status, sent, reason }) => ({
+          id,
+          name,
+          size,
+          status,
+          sent,
+          ...(reason ? { reason } : {}),
+        })),
+        paused: this.paused,
+        waiting: this.waiting,
+        kept: !this.lost(),
+        msLeft: this.msLeft(),
+      };
+      this.warn();
+      for (const listener of this.listeners) listener();
+    };
+    if (now) update();
+    else this.showing ??= setTimeout(update, SHOW_MS);
+  }
+  private msLeft(): number | undefined {
+    const ms = this.pace.ms + (this.active ? Date.now() - this.pace.since : 0);
+    if (!this.pace.bytes || ms < 5_000) return undefined;
+    const bytes = this.entries.reduce(
+      (sum, { status, size, sent }) =>
+        status === "queued" || status === "uploading" ? sum + size - sent : sum,
+      0,
+    );
+    return (bytes * ms) / this.pace.bytes;
+  }
+  private lost() {
+    return this.entries.some(
+      ({ status, kept }) => (status === "queued" || status === "uploading") && !kept,
+    );
+  }
+  /** Closing the page asks first only while a file would be lost by it. */
+  private warn() {
+    if (!this.closed && this.lost())
+      this.leave ??= warnBeforeLeaving(() => this.lost(), { within: "/photos" });
+    else {
+      this.leave?.();
+      this.leave = undefined;
+    }
+  }
+  /** A phone that locks its screen stops the upload. */
+  private async awake() {
+    if (this.screen || !("wakeLock" in navigator) || document.hidden) return;
+    try {
+      const screen = await navigator.wakeLock.request("screen");
+      if (!this.active || this.closed || this.screen) {
+        void screen.release();
+        return;
+      }
+      this.screen = screen;
+      // The browser takes it back when the page is hidden; the next file asks again.
+      screen.addEventListener("release", () => {
+        if (this.screen === screen) this.screen = undefined;
+      });
+    } catch {
+      /* Refused, for example to save the battery. */
+    }
+  }
+  private sleep() {
+    void this.screen?.release().catch(() => {});
+    this.screen = undefined;
+  }
+}
+/** Leaves as much again for the pod's own work and other apps. */
+async function hasRoom(size: number): Promise<boolean> {
+  try {
+    const { quota = 0, usage = 0 } = await navigator.storage.estimate();
+    return quota - usage > size * 2 + 100 * 2 ** 20;
+  } catch {
+    // Older browsers don't say; a refused write is noticed.
+    return true;
+  }
+}

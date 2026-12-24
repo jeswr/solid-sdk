@@ -94,20 +94,20 @@ async function setup(count = 1) {
 }
 it("explains how to keep animation when an animated PNG cannot be stripped", async () => {
   const s = await setup();
-  const reported = deferred<void>();
-  messages.error.mockImplementation(() => reported.resolve());
   const dimensions = vi
     .spyOn(browserEncoder, "dimensions")
     .mockResolvedValue({ width: 1, height: 1 });
   try {
     await act(async () => {
       s.state.upload([new File([animatedPng()], "animation.png", { type: "image/png" })], true);
-      await reported.promise;
+      await vi.waitFor(() => expect(s.state.uploads.items[0]?.status).toBe("failed"));
     });
-    expect(messages.error).toHaveBeenCalledWith(
-      expect.stringContaining("Turn off Remove location from uploads to keep all frames"),
-    );
-    expect(s.state.uploads).toMatchObject([{ name: "animation.png", status: "failed" }]);
+    expect(s.state.uploads.items).toMatchObject([
+      {
+        name: "animation.png",
+        reason: expect.stringContaining("Turn off Remove location from uploads to keep all frames"),
+      },
+    ]);
     expect(s.state.photos).toHaveLength(1);
     expect(await s.io.list(`${s.io.root}originals/`)).toHaveLength(1);
   } finally {

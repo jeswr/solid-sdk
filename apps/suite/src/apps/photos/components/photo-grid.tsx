@@ -22,7 +22,7 @@ import {
   useState,
 } from "react";
 import { encodeRef } from "@/lib/refs";
-import { photoOpened, returnTo } from "../lib/browser/last-viewed";
+import { returnTo } from "../lib/browser/last-viewed";
 import type { StoredAlbum } from "../lib/data/albums";
 import { changeMembers, coverAlbum, orderAlbum } from "../lib/data/albums";
 import type { LibraryPhoto } from "../lib/data/library";
@@ -38,6 +38,7 @@ import {
 } from "../lib/library/flow";
 import { getOrientationTransform } from "../lib/library/orientation";
 import { usePhotos } from "../state/photos-context";
+import { openPhoto, useViewing } from "./address";
 import { DateScrubber } from "./date-scrubber";
 import { PhotoImage } from "./photo-image";
 import { useDateLabels } from "./use-date-labels";
@@ -150,9 +151,11 @@ export function PhotoGrid({
   }
   // Closing the viewer returns to the photo that was open, at the place that was on the screen.
   const returned = useRef(false);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once, when the layout is known
+  const viewing = useViewing();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once the layout is known, and when the viewer over this page closes
   useLayoutEffect(() => {
-    if (!flow || returned.current || !photos.length) return;
+    if (viewing) returned.current = false;
+    if (viewing || !flow || returned.current || !photos.length) return;
     returned.current = true;
     const visit = returnTo(from);
     const index = visit && places.get(visit.ref);
@@ -172,7 +175,7 @@ export function PhotoGrid({
     if (top < 0 || top + box.height > scroller.current.clientHeight) scrollTo(index, "center");
     claim.current = visit.ref;
     setFocused(visit.ref);
-  }, [flow]);
+  }, [flow, viewing]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: only another landing moves the focus
   useEffect(() => {
     const ref = landing?.ref;
@@ -348,7 +351,11 @@ export function PhotoGrid({
               onOpen(photo.ref);
               return;
             }
-            photoOpened(from, photo.ref, scroller.current?.scrollTop ?? 0);
+            openPhoto(event, {
+              from,
+              ref: photo.ref,
+              scrollTop: scroller.current?.scrollTop ?? 0,
+            });
           }}
         >
           <PhotoImage

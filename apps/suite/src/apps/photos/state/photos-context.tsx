@@ -2,7 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { toast, type UploadItem } from "@jeswr/suite-ui";
+import { toast } from "@jeswr/suite-ui";
 import {
   createContext,
   type ReactNode,
@@ -32,6 +32,8 @@ import {
   createPhotoWriter,
   type LibraryPhoto,
   listLibrary,
+  loadLibraryPhotos,
+  orderLibrary,
   type PhotoChanges,
 } from "../lib/data/library";
 import {
@@ -60,9 +62,11 @@ import {
 } from "../lib/data/trash";
 import { type UploadResult, uploadFiles } from "../lib/data/upload";
 import { quarterTurn } from "../lib/library/turn";
-import { type CaptureMetadata, PrivateDestinationError, thumbnailPlan } from "../lib/model";
-import { VideoLocationError } from "../lib/model/mp4";
+import { PrivateDestinationError, thumbnailPlan } from "../lib/model";
 import { accessRunner } from "./access-runner";
+import { UploadQueue, type UploadState } from "./upload-queue";
+import { uploadStore } from "./upload-store";
+import { uploadWork } from "./upload-work";
 
 interface Snapshot {
   photos: LibraryPhoto[];
@@ -81,6 +85,15 @@ const empty: Snapshot = {
   warnings: 0,
   albumFailures: [],
 };
+const NO_UPLOADS: UploadState = {
+  items: [],
+  paused: false,
+  waiting: false,
+  kept: true,
+  msLeft: undefined,
+};
+const noUploads = () => NO_UPLOADS;
+const neverChanges = () => () => {};
 /** How long restoring photos waits for changes to who can open them. */
 const CLOSING_WAIT_MS = 3_000;
 const Context = createContext<ReturnType<typeof usePhotosState> | null>(null);
@@ -164,21 +177,21 @@ function usePhotosState(session: PodSession) {
   const generation = useRef(0);
   const alive = useRef(true);
   const queue = useRef(Promise.resolve());
-  const [uploads, setUploads] = useState<UploadItem[]>([]);
-  const uploadInputs = useRef(
-    new Map<
-      string,
-      { file: Blob; name: string; stripLocation: boolean; metadata?: CaptureMetadata | undefined }
-    >(),
+  const [uploadQueue, setUploadQueue] = useState<UploadQueue>();
+  const uploading = useRef<UploadQueue | undefined>(undefined);
+  const uploads = useSyncExternalStore(
+    uploadQueue?.subscribe ?? neverChanges,
+    uploadQueue?.snapshot ?? noUploads,
+    noUploads,
   );
-  const cancelled = useRef(new Set<string>());
   const redraw = useCallback(() => {
     if (alive.current)
       setSnapshot(pending.current.reduce((value, item) => item.patch(value), baseline.current));
   }, []);
   const refreshAgain = useRef<() => Promise<void>>(async () => {});
   const refresh = useCallback(async () => {
-    if (pending.current.length) return;
+    // Uploads show each photo themselves, and read the library again at their end.
+    if (pending.current.length || (loaded.current && uploading.current?.busy)) return;
     const request = ++generation.current;
     try {
       const [library, albums, trash, prefs] = await Promise.all([
@@ -653,97 +666,64 @@ function usePhotosState(session: PodSession) {
     },
     [editPhoto, io, session],
   );
-  /** Resolves with the saved photo's document URL, or undefined when it didn't save. */
-  const startUpload = useCallback(
-    (id: string): Promise<string | undefined> => {
-      const input = uploadInputs.current.get(id);
-      if (!input) return Promise.resolve(undefined);
-      let saved: string | undefined;
-      cancelled.current.delete(id);
-      setUploads((items) =>
-        items.map((item) => (item.id === id ? { ...item, status: "queued", sent: 0 } : item)),
-      );
-      return run(
-        (s) => s,
-        async () => {
-          if (cancelled.current.has(id)) return (s) => s;
-          setUploads((items) =>
-            items.map((item) =>
-              item.id === id ? { ...item, status: "uploading", attempt: item.attempt + 1 } : item,
-            ),
-          );
-          const result = (
-            await uploadFiles(
-              io,
-              [{ name: input.name, original: input.file, metadata: input.metadata }],
-              {
-                encoder: browserEncoder,
-                stripLocation: input.stripLocation,
-                verifyDestination,
-                confirmWrite,
-                now: new Date().toISOString(),
-                id: () => id,
-                onProgress: (_index, percent) =>
-                  setUploads((items) =>
-                    items.map((item) =>
-                      item.id === id ? { ...item, sent: (input.file.size * percent) / 100 } : item,
-                    ),
-                  ),
-              },
-            )
-          )[0];
-          setUploads((items) =>
-            items.map((item) =>
-              item.id === id
-                ? {
-                    ...item,
-                    status: result?.ok ? "done" : "failed",
-                    ...(result?.ok ? {} : { error: "unknown" as const }),
-                  }
-                : item,
-            ),
-          );
-          if (!result?.ok)
-            toast.error(
-              result && !result.ok && statusOf(result.error) === 412
-                ? "This upload already exists or changed elsewhere. Your library has been refreshed. Check Photos before retrying."
-                : result &&
-                    !result.ok &&
-                    (result.error instanceof LocationStripError ||
-                      result.error instanceof VideoLocationError ||
-                      result.error instanceof PrivateDestinationError)
-                  ? result.error.message
-                  : `Couldn't upload ${input.name}. Retry in the upload panel.`,
-            );
-          else {
-            saved = result.url;
-            announce(`${input.name} uploaded`);
-          }
-          return (s) => s;
+  useEffect(() => {
+    const store = uploadStore(session.webId, session.storageUrl);
+    const work = uploadWork({
+      session,
+      options: { verifyDestination, verifyNewDocument },
+      verifyDestination,
+      confirmWrite,
+      photos: () => baseline.current.photos,
+    });
+    let landed: LibraryPhoto[] = [];
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const show = () => {
+      timer = undefined;
+      const photos = landed;
+      landed = [];
+      if (!alive.current || !photos.length) return;
+      // A listing that is on its way was made before these arrived.
+      ++generation.current;
+      baseline.current = {
+        ...baseline.current,
+        photos: orderLibrary([...baseline.current.photos, ...photos]),
+      };
+      setStatus("ready");
+      redraw();
+    };
+    const opened = new UploadQueue(
+      {
+        ...work,
+        store,
+        // Phones hold a few large pictures in memory at most.
+        parallel: window.matchMedia?.("(pointer: coarse)").matches ? 2 : 4,
+        uploaded: async (url) => {
+          landed.push(...(await loadLibraryPhotos(io, url)));
+          timer ??= setTimeout(show, 300);
         },
-      ).then(() => saved);
-    },
-    [io, run, verifyDestination, confirmWrite],
-  );
-  const upload = useCallback(
-    (files: File[], stripLocation: boolean) => {
-      const added = files.map((file) => {
-        const id = crypto.randomUUID();
-        uploadInputs.current.set(id, { file, name: file.name, stripLocation });
-        return {
-          id,
-          name: file.name,
-          total: file.size,
-          sent: 0,
-          status: "queued" as const,
-          attempt: 0,
-        };
-      });
-      setUploads((items) => [...items, ...added]);
-      for (const item of added) void startUpload(item.id);
-    },
-    [startUpload],
-  );
+        idle: () => {
+          clearTimeout(timer);
+          show();
+          if (alive.current) void refreshAgain.current();
+        },
+      },
+      `photos-upload:${session.storageUrl}`,
+    );
+    uploading.current = opened;
+    setUploadQueue(opened);
+    return () => {
+      clearTimeout(timer);
+      const left = opened.close();
+      uploading.current = undefined;
+      if (left)
+        toast(`${plural(left, "photo")} still to upload. Open Photos to go on.`, {
+          id: "photos-upload-left",
+        });
+    };
+  }, [session, io, verifyDestination, verifyNewDocument, confirmWrite, redraw]);
+  useEffect(() => {
+    if (status === "ready" || status === "empty") uploadQueue?.start();
+  }, [uploadQueue, status]);
   /** Takeout upload IDs per item, so a retry reuses the prepared upload. */
   const takeoutIds = useRef(new WeakMap<TakeoutItem, string>());
   /** Frees the prepared copies kept for retrying these items. */
@@ -828,29 +808,6 @@ function usePhotosState(session: PodSession) {
     },
     [io, run, editAlbum, newAlbum, refresh, verifyDestination, confirmWrite],
   );
-  const cancelUpload = (id: string) => {
-    // The model's atomic file pipeline cannot be interrupted safely. Queued files
-    // can be cancelled; active files finish and remain visible in the library.
-    const item = uploads.find((value) => value.id === id);
-    if (item?.status === "uploading") {
-      toast("This photo is already saving. You can delete it after the upload.");
-      return;
-    }
-    cancelled.current.add(id);
-    setUploads((items) =>
-      items.map((value) => (value.id === id ? { ...value, status: "skipped" } : value)),
-    );
-  };
-  const dismissUploads = () => {
-    for (const item of uploads)
-      if (["done", "failed", "skipped"].includes(item.status)) {
-        uploadInputs.current.delete(item.id);
-        io.uploads.delete(item.id);
-      }
-    setUploads((items) =>
-      items.filter((item) => !["done", "failed", "skipped"].includes(item.status)),
-    );
-  };
   return {
     ...snapshot,
     status,
@@ -875,12 +832,17 @@ function usePhotosState(session: PodSession) {
     access,
     accessProgress,
     uploads,
-    upload,
+    upload: (files: readonly File[], stripLocation: boolean) => {
+      if (files.length) uploading.current?.add(files, stripLocation);
+    },
+    pauseUploads: () => uploading.current?.pause(),
+    resumeUploads: () => uploading.current?.resume(),
+    stopUploads: () => uploading.current?.stop(),
+    retryUploads: (stripLocation: boolean) => uploading.current?.tryAgain(stripLocation),
+    uploadDuplicates: () => uploading.current?.uploadDuplicates(),
+    dismissUploads: () => uploading.current?.dismiss(),
     importTakeout,
     discardTakeout,
-    dismissUploads,
-    retryUpload: startUpload,
-    cancelUpload,
   };
 }
 export function PhotosProvider({

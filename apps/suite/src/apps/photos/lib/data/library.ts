@@ -18,6 +18,20 @@ export interface LibraryPhoto extends Photo {
 export function dayGroups(photos: readonly LibraryPhoto[]) {
   return [...groupPhotos(photos, "day")].map(([key, items]) => ({ key, photos: items }));
 }
+/** Newest day first, as the library shows them. */
+export const orderLibrary = (photos: readonly LibraryPhoto[]): LibraryPhoto[] =>
+  dayGroups(photos).flatMap((group) => group.photos);
+/** The photos of one document. */
+export async function loadLibraryPhotos(io: PhotoStorage, url: string): Promise<LibraryPhoto[]> {
+  const { photos, etag } = await io.loadPhotos(url);
+  return photos.map(({ subject, photo }) => ({
+    ...photo,
+    url,
+    ref: subject,
+    etag,
+    readOnly: photos.length !== 1 || subject !== `${url}#it`,
+  }));
+}
 export async function listLibrary(
   io: PhotoStorage & { googlePhotos?: ReturnType<typeof googlePhotosStorage> },
 ) {
@@ -25,14 +39,7 @@ export async function listLibrary(
   const importing = io.googlePhotos?.listPhotos();
   importing?.catch(() => {});
   const result = await collect(await children(io, "items/"), async (url) => {
-    const { photos, etag } = await io.loadPhotos(url);
-    return photos.map(({ subject, photo }) => ({
-      ...photo,
-      url,
-      ref: subject,
-      etag,
-      readOnly: photos.length !== 1 || subject !== `${url}#it`,
-    }));
+    return loadLibraryPhotos(io, url);
   });
   const imported = await importing;
   if (imported) {
