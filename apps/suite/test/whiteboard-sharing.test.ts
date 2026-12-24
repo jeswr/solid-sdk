@@ -222,6 +222,10 @@ it("takes the leftover access back when that person, or the link, is next made a
   expect(await warning()).toBeUndefined();
   expect(access.state(CANVAS).people.at(-1)).toEqual({ webId: BOB, role: "viewer" });
   expect(access.state(CANVAS).general.role).toBe("viewer");
+  // With nothing left over, making someone a viewer leaves the canvas to the shell.
+  access.calls.length = 0;
+  await adapter.setPerson(BOARD, BOB, "viewer");
+  expect(access.calls.filter(([, url]) => url === CANVAS)).toEqual([]);
 });
 
 it("leaves the canvas alone when the board was shared after all, though the answer was lost", async () => {
