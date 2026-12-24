@@ -71,7 +71,7 @@ async function visit(pod: Pod, values = new Map<string, string>(), archived = tr
       ensurePrivateTasksAccess: pod.ensurePrivateIndexAccess,
     },
     () => online,
-    offline.together,
+    offline.ordered,
     offline,
   );
   const cache = new TasksCache(store, vi.fn(), webId);

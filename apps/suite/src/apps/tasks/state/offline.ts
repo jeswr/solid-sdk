@@ -172,15 +172,16 @@ export class TasksOffline {
   };
   // Writes inside one scope (a project move) replay in order across resources: a source
   // delete never replays before the destination create it depends on has succeeded.
-  private scope: string[] | undefined;
-  readonly together = async <T>(run: () => Promise<T>): Promise<T> => {
-    const outer = this.scope;
-    this.scope = outer ?? [];
-    try {
-      return await run();
-    } finally {
-      this.scope = outer;
-    }
+  // The scope belongs to the requests, not to the time: an unrelated edit made while a move runs
+  // neither waits for the move nor fails with it (sst-s5i9 F10).
+  readonly ordered = (): { fetch: typeof globalThis.fetch; start: () => void } => {
+    let scope: string[] = [];
+    return {
+      fetch: (input, init) => this.send(input, init, scope),
+      start: () => {
+        scope = [];
+      },
+    };
   };
   // A later queued delete must compare the server generation of its own earlier
   // write, including when the app reloads between deliveries.
@@ -562,7 +563,12 @@ export class TasksOffline {
     }
     return serialize(dataset);
   }
-  readonly fetch: typeof fetch = async (input, init) => {
+  readonly fetch: typeof fetch = (input, init) => this.send(input, init);
+  private async send(
+    input: Parameters<typeof fetch>[0],
+    init: Parameters<typeof fetch>[1],
+    scope?: string[],
+  ): Promise<Response> {
     if (this.cleared) throw new Error("The Tasks account is no longer active");
     const url = String(input);
     const method = init?.method ?? "GET";
@@ -639,7 +645,7 @@ export class TasksOffline {
     // entry that would fail permanently (sst-l9od, int10 591-F8).
     if (!this.ownStorage(url)) {
       // A move whose earlier step queued must not run this step ahead of it.
-      if (this.options.online() && !this.scope?.length)
+      if (this.options.online() && !scope?.length)
         return this.passThrough(input, init, url, method);
       throw new OfflineRefusal("Reconnect to edit a project shared from another pod");
     }
@@ -652,7 +658,7 @@ export class TasksOffline {
     const headers = new Headers(init?.headers);
     const creating = headers.get("If-None-Match") === "*";
     // Once a write in this scope is queued, later writes in it queue behind it.
-    if (this.options.online() && !this.waiting(url) && !this.scope?.length) {
+    if (this.options.online() && !this.waiting(url) && !scope?.length) {
       try {
         // A view may still hold the synthetic validator of a change that has since replayed;
         // send the pod's ETag it was confirmed as, not a guaranteed 412 (int10 591-F13).
@@ -694,8 +700,8 @@ export class TasksOffline {
         .filter((item) => item.guard?.tag === TASKS_REPLAY && item.url === url)
         .slice(-1)
         .map((item) => item.id)
-        .concat(this.scope ?? []),
-      requires: [...(this.scope ?? [])],
+        .concat(scope ?? []),
+      requires: [...(scope ?? [])],
     };
     const queued = await outbox.enqueue({
       op: creating ? "create" : method === "DELETE" ? "delete" : "write",
@@ -718,10 +724,10 @@ export class TasksOffline {
     });
     const etag = `"tasks-offline-${intent.revision}"`;
     await this.remember(url, after, etag, true);
-    this.scope?.push(queued.id);
+    scope?.push(queued.id);
     this.options.onEnqueue?.();
     return new Response(null, { status: 204, headers: { ETag: etag } });
-  };
+  }
 
   async conflictSummary(id: string): Promise<string> {
     const body = await this.options.outbox()?.localBody(id);
@@ -1006,7 +1012,7 @@ export class OfflineTaskStore extends IssuesTaskStore {
   constructor(
     options: ConstructorParameters<typeof IssuesTaskStore>[0],
     private readonly online: () => boolean,
-    private readonly together: <T>(run: () => Promise<T>) => Promise<T> = (run) => run(),
+    private readonly inOrder?: TasksOffline["ordered"],
     private readonly saved?: Pick<TasksOffline, "savedMember" | "keepMember">,
   ) {
     super(options);
@@ -1018,11 +1024,8 @@ export class OfflineTaskStore extends IssuesTaskStore {
     this.saved?.keepMember(url, modified);
   }
   /** A move's writes stay ordered across resources if any of them has to queue. */
-  override prepareTaskMove(...args: Parameters<TaskStore["prepareTaskMove"]>) {
-    const move = super.prepareTaskMove(...args);
-    const run = move.run.bind(move);
-    move.run = () => this.together(run);
-    return move;
+  protected override ordered() {
+    return this.inOrder?.() ?? super.ordered();
   }
   /** A half-queued delete replays task DELETEs after the UI rolled back; refuse before any write. */
   override async deleteProject(...args: Parameters<TaskStore["deleteProject"]>) {

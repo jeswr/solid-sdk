@@ -56,7 +56,7 @@ function useTasksValue(session: PodSession) {
         ensurePrivateIndexAccess: (...target) => ensurePrivateIndexAccess(session, ...target),
       },
       offline.online,
-      offline.together,
+      offline.ordered,
       offline,
     );
     return new TasksCache(

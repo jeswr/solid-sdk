@@ -693,6 +693,39 @@ it("keeps a queued move's source until its destination create has replayed", asy
   expect((await f.remote.readTask(moved.url)).task.title).toBe("Travelling");
 });
 
+// The whole session was in the move's scope while it ran, so an edit made meanwhile was queued
+// behind it and failed with it (sst-s5i9 F10).
+it("leaves an unrelated edit made during a move out of the move", async () => {
+  const f = await setup();
+  const target = await f.cache.createProject("Home");
+  const task = await f.cache.createTask(f.inbox, { title: "Travelling" });
+  const other = await f.cache.createTask(f.inbox, { title: "Unrelated" });
+  if (!target || !task || !other) throw new Error("Missing tasks");
+  const move = f.store.prepareTaskMove(task, f.inbox, target);
+  f.connect(false);
+  let edited = false;
+  const enqueue = f.outbox.enqueue.bind(f.outbox);
+  vi.spyOn(f.outbox, "enqueue").mockImplementation(async (entry) => {
+    const queued = await enqueue(entry);
+    // The move's first write is queued; somebody ticks another task now.
+    if (edited) return queued;
+    edited = true;
+    await f.store.updateTask(other, (value) => {
+      value.title = "Edited meanwhile";
+    });
+    return queued;
+  });
+  const moved = await move.run();
+  f.connect(true);
+  f.pod.intercept = (request) =>
+    request.url === moved.url && request.method === "PUT"
+      ? new Response(null, { status: 403 })
+      : undefined;
+  await f.adapter.reconnected();
+  expect(f.pod.files.has(task.url)).toBe(true);
+  expect((await f.remote.readTask(other.url)).task.title).toBe("Edited meanwhile");
+});
+
 it("keeps a queued move's source when Keep both leaves a child pointing at it", async () => {
   const f = await setup();
   const target = await f.cache.createProject("Home");
