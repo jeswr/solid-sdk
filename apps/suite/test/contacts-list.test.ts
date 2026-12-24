@@ -1,12 +1,15 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it } from "vitest";
 import {
   CONTACT_HUES,
   ContactListError,
   type ContactListErrorCode,
   contactAvatar,
+  homeCallingCode,
   type ListContact,
   type ListOptions,
+  matchReason,
   searchContacts,
   sectionContacts,
 } from "../src/apps/contacts/lib/list";
@@ -137,7 +140,7 @@ describe("contact avatar", () => {
 });
 
 describe("contact search", () => {
-  it("ranks token prefix > email > phone digits > org > name substring > name typo", () => {
+  it("ranks token prefix > email > phone digits > org > name substring > name typo, a guess", () => {
     const input: ListContact[] = [
       { id: "typo", displayName: "525" },
       { id: "substring", displayName: "A555B" },
@@ -148,8 +151,8 @@ describe("contact search", () => {
       { id: "none", displayName: "Zora" },
     ];
     const results = searchContacts(input, "555");
-    expect(ids(results)).toEqual(["prefix", "email", "phone", "org", "substring", "typo"]);
-    expect(results.map(({ score }) => score)).toEqual([500, 400, 300, 200, 100, 50]);
+    expect(ids(results)).toEqual(["prefix", "email", "phone", "org", "substring"]);
+    expect(results.map(({ score }) => score)).toEqual([500, 400, 300, 200, 100]);
     expect(results[0]?.highlights).toEqual([{ field: "displayName", index: 0, start: 5, end: 8 }]);
     expect(results[1]?.highlights).toEqual([{ field: "emails", index: 0, start: 0, end: 3 }]);
     expect(results[2]?.highlights).toEqual([{ field: "phones", index: 0, start: 9, end: 12 }]);
@@ -157,7 +160,11 @@ describe("contact search", () => {
       { field: "organization", index: 0, start: 10, end: 13 },
     ]);
     expect(results[4]?.highlights).toEqual([{ field: "displayName", index: 0, start: 1, end: 4 }]);
-    expect(results[5]?.highlights).toEqual([{ field: "displayName", index: 0, start: 0, end: 3 }]);
+    // A guess is listed only when little else matches.
+    const few = searchContacts(input.slice(0, 2), "555");
+    expect(ids(few)).toEqual(["substring", "typo"]);
+    expect(few[1]?.score).toBe(50);
+    expect(few[1]?.highlights).toEqual([{ field: "displayName", index: 0, start: 0, end: 3 }]);
   });
 
   it("matches each name token and each array entry, retaining the original field offsets", () => {
@@ -284,6 +291,143 @@ describe("contact search", () => {
   });
 });
 
+describe("finding a number the way it was typed", () => {
+  const home = { callingCode: "44" };
+  const people: ListContact[] = [
+    { id: "mobile", phones: ["+44 7700 900123"] },
+    { id: "london", phones: ["+44 20 7946 0000"] },
+    { id: "kept", phones: ["020 7946 0999"] },
+    { id: "france", phones: ["+33 7700 123456"] },
+  ];
+  const find = (query: string, options: ListOptions = home) =>
+    ids(searchContacts(people, query, options));
+
+  it("reads a leading 0 as the home country's code, and 00 as +", () => {
+    // Used to compare the typed digits with the stored +44 form, and find nothing.
+    for (const query of [
+      "07700900123",
+      "07700 900123",
+      "(07700) 900",
+      "+44 (0)7700 900",
+      "00447700",
+    ])
+      expect(find(query), query).toEqual(["mobile"]);
+    expect(find("020 7946").sort()).toEqual(["kept", "london"]);
+    expect(find("0207946").sort()).toEqual(["kept", "london"]);
+    // A number stored as it is dialled at home is found by its international form too.
+    expect(find("+44 20 7946 0999")).toEqual(["kept"]);
+    expect(find("+44")).toEqual(["london", "mobile"]);
+    expect(find("+440").sort()).toEqual(["london", "mobile"]);
+    expect(
+      searchContacts(people, "07700 9", home)[0]?.highlights,
+      "marks the part that was typed",
+    ).toEqual([{ field: "phones", index: 0, start: 1, end: 10 }]);
+  });
+
+  it("guesses another country's number last, or first when the home country isn't known", () => {
+    expect(find("07700")).toEqual(["mobile", "france"]);
+    expect(searchContacts(people, "07700", home).map(({ score }) => score)).toEqual([300, 40]);
+    expect(find("07700", {}).sort()).toEqual(["france", "mobile"]);
+    // Only what follows a country's code is a whole number without its 0.
+    expect(find("0456")).toEqual([]);
+  });
+
+  it("takes a number that is half typed, or beside a name", () => {
+    expect(find("(020").sort()).toEqual(["kept", "london"]);
+    expect(find("0").length).toBeGreaterThan(0);
+    const named = [{ ...(people[0] as ListContact), displayName: "Bob Meadow" }];
+    expect(ids(searchContacts(named, "bob 07700", home))).toEqual(["mobile"]);
+    expect(ids(searchContacts(named, "ann 07700", home))).toEqual([]);
+  });
+});
+
+describe("search results in order", () => {
+  it("puts the person whose name was typed first, before names one letter away", () => {
+    // Used to list Dara, Yara, Zara.
+    const names = ["Dara Reed", "Yara Finch", "Zara Moss"].map((displayName) => ({
+      id: displayName,
+      displayName,
+    }));
+    expect(ids(searchContacts(names, "zara"))).toEqual(["Zara Moss", "Dara Reed", "Yara Finch"]);
+  });
+
+  it("prefers the whole name, then a whole word, then the start of the name", () => {
+    const names = ["Ada Sam", "Eve Samson", "Sam", "Sam Vale", "Samira Orr"].map((displayName) => ({
+      id: displayName,
+      displayName,
+    }));
+    expect(ids(searchContacts(names, "sam"))).toEqual([
+      "Sam",
+      "Sam Vale",
+      "Ada Sam",
+      "Samira Orr",
+      "Eve Samson",
+    ]);
+  });
+});
+
+describe("search beyond names", () => {
+  const rich: ListContact = {
+    id: "rich",
+    displayName: "Robert Ash",
+    nickname: "Bobby",
+    organization: "Acme Roofing",
+    labels: ["Family", "Book club"],
+    addresses: ["12 High Street, Leeds"],
+    birthday: "21 April 1990",
+    note: "Met on the ferry to Oban last spring, with a dog called Biscuit who ate the picnic and slept through the whole crossing back to the mainland",
+  };
+  const why = (query: string) => {
+    const hit = searchContacts([rich], query)[0];
+    return hit && matchReason(rich, hit.highlights);
+  };
+
+  it("finds a nickname, label, address, birthday month and note, and says which it was", () => {
+    expect(why("bobb")).toEqual({
+      field: "nickname",
+      text: "Bobby",
+      ranges: [{ start: 0, end: 4 }],
+    });
+    expect(why("book")).toEqual({
+      field: "labels",
+      text: "Book club",
+      ranges: [{ start: 0, end: 4 }],
+    });
+    expect(why("leeds")?.field).toBe("addresses");
+    expect(why("april")?.field).toBe("birthday");
+    expect(why("roof")?.field).toBe("organization");
+    const note = why("biscuit");
+    expect(note?.field).toBe("note");
+    expect(note?.text).toMatch(/^…with a dog called Biscuit who .*…$/);
+    expect(note?.ranges.map(({ start, end }) => note.text.slice(start, end))).toEqual(["Biscuit"]);
+    expect(why("robert")).toBeUndefined();
+  });
+
+  it("matches the start of a word there, never a single letter or the middle of one", () => {
+    expect(why("icnic")).toBeUndefined();
+    expect(searchContacts([rich], "eeds")).toEqual([]);
+    expect(searchContacts([{ id: "a", note: "Zebra" }], "z")).toEqual([]);
+    expect(searchContacts([{ id: "a", note: "party art" }], "art")[0]?.highlights).toEqual([
+      { field: "note", index: 0, start: 6, end: 9 },
+    ]);
+    expect(searchContacts([{ id: "a", addresses: ["東京都"] }], "東")).toHaveLength(1);
+  });
+
+  it("starts at the match when one long word stands before it", () => {
+    const contact = { id: "a", note: `${"x".repeat(40)}/zebra` };
+    const [hit] = searchContacts([contact], "zebra");
+    expect(matchReason(contact, hit?.highlights ?? [])?.text).toBe("…zebra");
+  });
+});
+
+describe("the home country's calling code", () => {
+  it("is known only for a country whose numbers are, on a device that is there", () => {
+    expect(homeCallingCode("GB", "Europe/London")).toBe("44");
+    expect(homeCallingCode("US", "Europe/London")).toBeUndefined();
+    expect(homeCallingCode("FR")).toBeUndefined();
+  });
+});
+
 describe("fail-closed validation", () => {
   it("rejects malformed projections, duplicate IDs and unusable text through typed errors", () => {
     for (const value of [
@@ -357,6 +501,7 @@ describe("fail-closed validation", () => {
       { locale: "en-u-kn-true" },
       { nameOrder: "reverse" },
       { nameOrder: null },
+      { callingCode: "0" },
       { extra: true },
     ]) {
       fails(() => sectionContacts([], options as ListOptions), "invalid-options");
@@ -376,10 +521,6 @@ describe("fail-closed validation", () => {
       "mira\nquill",
       "x".repeat(257),
       Array.from({ length: 17 }, (_, index) => `q${index}`).join(" "),
-      "(555",
-      "+0",
-      "555)",
-      "(0)555",
     ]) {
       fails(() => searchContacts([], query as string), "invalid-query");
     }

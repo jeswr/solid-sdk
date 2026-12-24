@@ -76,7 +76,10 @@ describe("delivery plan", () => {
     expect(live).toEqual({ name: "suite-live", config: "playwright.live.config.ts" });
     expect(plan({ full: true })).toContainEqual(live);
     // The other access-control system runs the account set-ups only.
-    expect(acp).toMatchObject({ access: "acp", specs: "e2e/live/accounts.spec.ts" });
+    expect(acp).toMatchObject({
+      access: "acp",
+      specs: "e2e/live/accounts.spec.ts e2e/live/chat-access.spec.ts",
+    });
     expect(existsSync(new URL(`../apps/suite/${acp.specs}`, import.meta.url))).toBe(true);
   });
 

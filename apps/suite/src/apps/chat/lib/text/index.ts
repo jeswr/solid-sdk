@@ -9,6 +9,7 @@ export {
   splitAttachments,
 } from "./attachments";
 export { AVATAR_TONES, avatarTone, initials } from "./avatar";
+export { draftQuery, editDraft, shownDraft } from "./draft";
 export { EMOJI_SHORTCODES } from "./emoji";
 export { DEFAULT_GROUP_GAP_MS, groupMessages } from "./grouping";
 export { parseInline } from "./inline";

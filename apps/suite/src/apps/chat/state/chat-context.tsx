@@ -40,6 +40,7 @@ import { type Blocked, useBlockedPeople } from "./blocked";
 import { isContact } from "./contact-people";
 import { liveQueueFactory } from "./discard-unsent";
 import {
+  type AccessMark,
   ChatLocalState,
   dismissRoomInvitations,
   INVITATIONS_JOINED,
@@ -51,6 +52,7 @@ import {
   formerChatOutboxNamespace,
   type Outgoing,
 } from "./outbox";
+import { unreachable, useRemembered } from "./remembered";
 import { RemoteRooms, roomGrantsFor } from "./remote-rooms";
 
 export type { Outgoing } from "./outbox";
@@ -154,6 +156,7 @@ export function ChatProvider({ session, children }: { session: ChatSession; chil
       session.storageUrl,
     ]),
   );
+  const local = useMemo(() => new ChatLocalState(session.webId), [session.webId]);
   const client = useMemo(() => {
     const made = new ChatClient(
       folderFetch,
@@ -166,6 +169,13 @@ export function ChatProvider({ session, children }: { session: ChatSession; chil
       session.mode,
     );
     made.inContacts = (person) => isContact(made, person);
+    made.mendingNotes = {
+      done: (room) => local.roomMended(room),
+      finished: (room) => local.setRoomMended(room),
+      unsure: (room) => {
+        if (!local.accessMark(room)) local.setAccessMark(room, "unchecked");
+      },
+    };
     return made;
   }, [
     folderFetch,
@@ -176,9 +186,9 @@ export function ChatProvider({ session, children }: { session: ChatSession; chil
     notify,
     grants,
     session.mode,
+    local,
   ]);
   const [revision, setRevision] = useState(0);
-  const local = useMemo(() => new ChatLocalState(session.webId), [session.webId]);
   const remote = useMemo(() => new RemoteRooms(client, local), [client, local]);
   const grantRevision = useSyncExternalStore(grants.subscribe, grants.snapshot, grants.snapshot);
   const blocked = useBlockedPeople(client, local);
@@ -251,6 +261,13 @@ export function ChatProvider({ session, children }: { session: ChatSession; chil
   useEffect(() => {
     remote.refresh(tracked);
   }, [remote, tracked, revision, grantRevision]);
+  // Once the list is on screen, so that nothing the person waits for waits for this.
+  useEffect(() => {
+    if (!tracked.length) return;
+    const left = new AbortController();
+    void client.mendRooms(left.signal);
+    return () => left.abort();
+  }, [client, tracked]);
   const [details, setDetails] = useState(false);
   const [currentRoom, setCurrentRoom] = useState<string>();
   const invalidate = useCallback(() => setRevision((value) => value + 1), []);
@@ -293,7 +310,13 @@ export function ChatProvider({ session, children }: { session: ChatSession; chil
         ? undefined
         : setInterval(
             () => {
-              if (!session.subscribe || document.visibilityState === "visible") invalidate();
+              if (
+                !session.subscribe ||
+                document.visibilityState === "visible" ||
+                // Out of sight is when somebody who asked for alerts needs them.
+                client.preferences.snapshot()?.settings.alerts
+              )
+                invalidate();
             },
             session.subscribe ? LIST_POLL_MS : 30_000,
           );
@@ -302,7 +325,7 @@ export function ChatProvider({ session, children }: { session: ChatSession; chil
       clearTimeout(timer);
       clearInterval(poll);
     };
-  }, [session, invalidate, rereadBlocked]);
+  }, [client, session, invalidate, rereadBlocked]);
   useEffect(() => {
     const disconnect = queue.connect();
     const online = () => {
@@ -428,7 +451,7 @@ export function useAsync<T>(
 export function useRooms() {
   const { client, trackRooms, remote, grantRevision } = useChat();
   const load = useCallback(() => client.joinedRooms(), [client]);
-  const result = useAsync(load);
+  const result = useRemembered(client, "rooms", useAsync(load), true);
   useEffect(() => {
     if (result.data) trackRooms(result.data);
   }, [result.data, trackRooms]);
@@ -516,14 +539,17 @@ export function useSolidOsChats() {
 }
 export function useRoom(url: string) {
   const { client } = useChat();
-  return useAsync(useCallback(() => client.room(url), [client, url]));
+  const room = useAsync(useCallback(() => client.room(url), [client, url]));
+  // The conversation list has usually read it already; a pod that says no is believed.
+  const known = room.status === "loading" || unreachable(room) ? client.knownRoom(url) : undefined;
+  return { ...room, data: room.data ?? known };
 }
 export function useMessages(url: string, since?: string) {
   const { client, acknowledge } = useChat();
   const resource = useMemo(() => ({ client, url }), [client, url]);
   const [paging, setPaging] = useState({ url, pages: 1 });
   const pages = paging.url === url ? paging.pages : 1;
-  const result = useAsync(
+  const read = useAsync(
     useCallback(
       async (signal: AbortSignal) => {
         let before = new Date();
@@ -578,6 +604,7 @@ export function useMessages(url: string, since?: string) {
     true,
     resource,
   );
+  const result = useRemembered(client, `messages ${url}`, read);
   useEffect(() => {
     if (result.data)
       acknowledge(new Set(result.data.messages.map((message) => message.id)), result.data.messages);
@@ -595,15 +622,20 @@ export function useDraft(url: string) {
   return [draft, (text: string) => local.setDraft(url, text)] as const;
 }
 export function useSend(url: string) {
-  const chat = useChat();
-  return {
-    status: "ready" as const,
-    data: chat.outbox.filter((item) => item.room === url),
-    error: undefined,
-    retry: chat.retrySend,
-    discard: chat.discard,
-    send: (text: string, inReplyTo?: string) => chat.send(url, text, inReplyTo),
-  };
+  const { outbox, send, retrySend, discard } = useChat();
+  // One list until the queue changes: the timeline works out its rows again for a new one.
+  const data = useMemo(() => outbox.filter((item) => item.room === url), [outbox, url]);
+  return useMemo(
+    () => ({
+      status: "ready" as const,
+      data,
+      error: undefined,
+      retry: retrySend,
+      discard,
+      send: (text: string, inReplyTo?: string) => send(url, text, inReplyTo),
+    }),
+    [data, url, send, retrySend, discard],
+  );
 }
 /**
  * Unread counts and latest messages for the conversation list. One read of each room's last seven
@@ -620,7 +652,7 @@ export function useRoomSummaries(
       "error" in room || room.remote ? [] : [[room.url, room.created ?? null]],
     ),
   );
-  const result = useAsync(
+  const answer = useAsync(
     useCallback(
       (signal: AbortSignal) =>
         client.roomSummaries(
@@ -635,6 +667,7 @@ export function useRoomSummaries(
     true,
     client,
   );
+  const result = useRemembered(client, "summaries", answer, true);
   const read = useSyncExternalStore(remote.subscribe, remote.snapshot, remote.snapshot);
   // biome-ignore lint/correctness/useExhaustiveDependencies: the store's own changes are the trigger
   const elsewhere = useMemo(() => remote.summaries(), [remote, read]);
@@ -689,36 +722,44 @@ export function useReadPreferences() {
     ),
   );
 }
-/** Whether this room's access still has to be checked against its member list (see local state). */
-export function useAccessUnchecked(url: string): boolean {
+/** What still has to be settled about who can open this room (see local state). */
+export function useAccessMark(url: string): AccessMark | undefined {
   const { local } = useChat();
   return useSyncExternalStore(
     local.subscribe,
-    () => local.accessUnchecked(url),
-    () => false,
+    () => local.accessMark(url),
+    () => undefined,
   );
 }
+/** Whether this room's access still has to be checked against its member list. */
+export const useAccessUnchecked = (url: string): boolean => useAccessMark(url) === "unchecked";
+/** What a failed change to a room's access leaves to be settled. */
+const markAfter = (error: unknown): AccessMark | undefined =>
+  error instanceof ChatModelError
+    ? { "access-unverified": "unchecked" as const, "access-elsewhere": "elsewhere" as const }[
+        error.code as string
+      ]
+    : undefined;
 export function useChatActions() {
   const { client, local, invalidate } = useChat();
   return useMemo(() => {
     /**
      * A change to who is in a room. The room is marked before the first write and kept marked
      * until the outcome is known to be confirmed, so a cancelled dialog or a tab that closes
-     * part-way still leaves a prompt to check access.
+     * part-way still leaves a prompt to check access. Someone who still gets in by a folder's
+     * rules leaves a mark of its own, which doesn't stand in the way of adding people.
      */
     async function membership<T>(url: string, change: () => Promise<T>): Promise<T> {
-      const marked = local.accessUnchecked(url);
-      local.setAccessUnchecked(url, true);
-      let confirmed = !marked;
+      let mark = local.accessMark(url);
+      local.setAccessMark(url, "unchecked");
       try {
         return await change();
       } catch (error) {
-        if (error instanceof ChatModelError && error.code === "access-unverified")
-          confirmed = false;
+        mark = markAfter(error) ?? mark;
         throw error;
       } finally {
         // A room already marked stays marked: only a recheck that confirms clears it.
-        if (confirmed) local.setAccessUnchecked(url, false);
+        local.setAccessMark(url, mark);
         // Also after a failure: the member list on the pod may have changed.
         invalidate();
       }
@@ -742,11 +783,18 @@ export function useChatActions() {
       removeMembers: (url: string, people: readonly string[]) =>
         membership(url, () => client.removeMembers(url, people)),
       async repairAccess(url: string) {
-        local.setAccessUnchecked(url, true);
+        const mark = local.accessMark(url);
+        if (!mark) local.setAccessMark(url, "unchecked");
         try {
           const room = await client.repairAccess(url);
-          local.setAccessUnchecked(url, false);
+          local.setAccessMark(url, undefined);
           return room;
+        } catch (error) {
+          local.setAccessMark(
+            url,
+            markAfter(error) === "elsewhere" ? "elsewhere" : (mark ?? "unchecked"),
+          );
+          throw error;
         } finally {
           invalidate();
         }

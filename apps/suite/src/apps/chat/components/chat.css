@@ -35,6 +35,20 @@
   overflow-y: auto;
   overflow-wrap: anywhere;
 }
+.chat-search-form,
+.chat-search-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+}
+.chat-search-form {
+  flex-wrap: nowrap;
+  gap: var(--space-2);
+  max-width: 32rem;
+}
+.chat-search-older {
+  align-self: flex-start;
+}
 .chat-search-results {
   list-style: none;
   margin: 0;
@@ -170,6 +184,39 @@
   color: var(--foreground);
   font-weight: var(--weight-lg);
 }
+.chat-room-mark {
+  flex-shrink: 0;
+  color: var(--foreground-muted);
+}
+.chat-archived summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--control-h);
+  padding-inline: var(--space-2);
+  border-radius: var(--radius-md);
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+.chat-archived[open] summary svg {
+  rotate: 90deg;
+}
+.chat-archived summary:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.chat-alerts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  padding-inline: var(--space-2);
+}
+.chat-alerts .chat-hint {
+  grid-column: 1 / -1;
+  margin: 0;
+}
 /* The conversation list as a page, where there is no sidebar (below the shell's 1024px). */
 .chat-list-page {
   height: 100%;
@@ -178,6 +225,15 @@
 .chat-list-page .chat-sidebar {
   max-width: 44rem;
   margin-inline: auto;
+}
+@media (max-width: 767px) {
+  .chat-sidebar a.chat-new-room-page {
+    display: none;
+  }
+  /* The last row can be read and tapped beside the round button. */
+  .chat-list-page .chat-sidebar {
+    padding-bottom: 88px;
+  }
 }
 .chat-room-link:hover {
   background: var(--surface-2);
@@ -374,6 +430,27 @@
   color: var(--foreground-muted);
   min-width: 0;
   align-items: center;
+}
+/* One's own avatar is not a button: without this it sits on the line of text, lower than the rest. */
+.chat-members li {
+  display: flex;
+}
+/* What is known stays on screen; this says it may not be the latest. */
+.chat-away {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-1) var(--space-6);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--foreground-muted);
+  font-size: var(--text-xs);
+}
+.chat-away button {
+  height: auto;
+  padding: 0;
 }
 .chat-timeline-frame {
   position: relative;
@@ -573,6 +650,13 @@
   margin-block: var(--space-1);
   white-space: normal;
 }
+/* The page's reset takes the markers off every list. */
+.chat-message-text ul {
+  list-style: disc;
+}
+.chat-message-text ol {
+  list-style: decimal;
+}
 .chat-deleted {
   color: var(--foreground-muted);
   font-style: italic;
@@ -678,6 +762,21 @@
   font-size: var(--text-lg);
   font-weight: var(--weight-lg);
   pointer-events: none;
+}
+.chat-mention-field {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+/* Above the line being written, in the conversation rather than the corner of the page. */
+.suite-chip-picker-anchor.chat-mention-picker {
+  position: absolute;
+  z-index: 3;
+  width: min(22rem, 100%);
+}
+.chat-mention-picker > .suite-chip-picker {
+  width: 100%;
 }
 .chat-compose-row textarea {
   flex: 1;
@@ -892,6 +991,9 @@
   }
   .chat-composer {
     padding: var(--space-3);
+  }
+  .chat-away {
+    padding-inline: var(--space-3);
   }
   .chat-message {
     padding-inline: var(--space-3);

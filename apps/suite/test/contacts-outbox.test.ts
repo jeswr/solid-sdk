@@ -430,15 +430,21 @@ describe("Contacts offline outbox", () => {
     expect(errors).toHaveBeenCalledWith("Invalid email.");
   });
 
-  it("refuses an add offline before an address book exists", async () => {
-    const { controller, pod, goOffline } = await outboxSetup();
-    pod.files.delete(BOOK);
+  // Used to be refused with "Create an address book first."
+  it("keeps an add made offline before an address book exists, and makes the book on reconnect", async () => {
+    const { controller, pod, link, outbox, errors } = await outboxSetup();
+    for (const url of [BOOK, PEOPLE, GROUPS]) pod.files.delete(url);
     await controller.refresh();
-    await goOffline().catch(() => {});
+    link.offline = true;
     controller.setOnline(false);
-    await expect(controller.create({ name: "Nobook" })).rejects.toThrow(
-      "Create an address book first.",
-    );
+    await controller.create({ name: "Nobook" });
+    expect(outbox.list()).toHaveLength(1);
+    link.offline = false;
+    controller.setOnline(true);
+    await vi.waitFor(() => expect(outbox.list()).toEqual([]));
+    expect(podText(pod, PEOPLE)).toContain("Nobook");
+    expect(podText(pod, BOOK)).toContain("AddressBook");
+    expect(errors).not.toHaveBeenCalled();
   });
 
   it("keeps the queue in this tab when storage refuses it, and warns", async () => {

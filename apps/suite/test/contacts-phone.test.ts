@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   formatPhoneNumber,
+  keepPhone,
   normalisePhoneNumber,
   PhoneNumberError,
   type PhoneNumberErrorCode,
@@ -233,4 +234,46 @@ describe("fail-closed parsing and verbatim preservation", () => {
       spy.mockRestore();
     }
   });
+});
+
+// AUTHORED-BY Claude Opus 5.6
+describe("Phone numbers a contact keeps", () => {
+  it.each([
+    // Short codes and emergency numbers used to be refused, and dropped from imports.
+    ["87121", "GB", "87121"],
+    ["999", undefined, "999"],
+    ["0207/9460000", "GB", "+442079460000"],
+    ["0207/9460000", undefined, "02079460000"],
+    ["(0113) 496-0000", "GB", "+441134960000"],
+    ["+44 (0)20 7946 0000", undefined, "+442079460000"],
+    ["(+44) 20 7946 0000", undefined, "+442079460000"],
+    ["0044 7700 900123", "GB", "+447700900123"],
+    ["011 44 7700 900123", "US", "+447700900123"],
+    ["0011 44 7700 900123", "AU", "+447700900123"],
+    ["(202) 555-0123", "US", "+12025550123"],
+    ["555-0123", "US", "5550123"],
+    ["+1 202 555 012", "US", "+1202555012"],
+    ["tel:+33-6-12-34-56-78", "GB", "+33612345678"],
+    ["\u202a+44\u00a07700\u2011900123\u202c", undefined, "+447700900123"],
+    ["000", "AU", "000"],
+  ] as const)("keeps %j read in %s as %s", (input, region, number) =>
+    expect(keepPhone(input, region)).toEqual({ number }));
+  it.each([
+    ["+44 20 7946 0000 ext 5", "5"],
+    ["020 7946 0000 x0042", "0042"],
+    ["020 7946 0000 (ext. 12)", "12"],
+    ["tel:+44-20-7946-0000;ext=7", "7"],
+    // What phones write for a pause before dialling on.
+    ["+442079460000,,123#", "123"],
+  ])("gives the extension of %j apart", (input, extension) =>
+    expect(keepPhone(input, "GB")).toEqual({ number: "+442079460000", extension }));
+  it.each([
+    "*100#",
+    "1-800-FLOWERS",
+    "call me",
+    "",
+    "+",
+    "1".repeat(21),
+    "1".repeat(300),
+  ])("does not take %j as a number", (input) => expect(keepPhone(input, "GB")).toBeUndefined());
 });

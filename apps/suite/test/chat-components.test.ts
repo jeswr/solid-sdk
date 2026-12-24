@@ -824,10 +824,16 @@ it("keeps the editor and room drafts through transient refresh errors, recovery 
     await act(() => chat.invalidate());
     expect(view.host.querySelector("textarea")).toBe(field);
     expect(field.value).toBe("My unsent draft");
-    expect(view.host.querySelector('[role="alert"]')).not.toBeNull();
+    // One line says so; the conversation and its field stay.
+    expect(view.host.querySelector(".chat-away")?.textContent).toContain(
+      "Can't reach your storage. Messages you write are kept and sent later.",
+    );
+    expect(view.host.querySelector('[role="alert"]')).toBeNull();
+    expect(field.disabled).toBe(false);
   }
   fail = undefined;
   await act(() => chat.invalidate());
+  expect(view.host.querySelector(".chat-away")).toBeNull();
   expect(view.host.querySelector("textarea")).toBe(field);
   await view.unmount();
   const reopened = await mount(h(ChatProvider, { session: activeSession, children: h(Probe) }));

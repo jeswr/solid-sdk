@@ -328,19 +328,17 @@ export function Invitations() {
   );
   // Static text only: nothing from the inbox reaches a notice (counts are computed here).
   const notices = [
-    result.data?.listingCut && (
+    result.data?.truncated && (
       <p key="scan" className="chat-hint" role="status">
-        Your inbox is too large to read in full, so some invitations can't be shown. Clearing out
-        old inbox items lets the rest show.
-      </p>
-    ),
-    result.data?.truncated && !result.data.listingCut && (
-      <p key="scan" className="chat-hint" role="status">
-        The inbox scan was cut off, so some invitations may not be shown yet. Each scan reads
-        further.{" "}
+        Not everything in your inbox has been read yet, so there may be more invitations.{" "}
         <Button variant="ghost" size="sm" onClick={result.retry}>
           Read more
         </Button>
+      </p>
+    ),
+    result.data?.listingCut && (
+      <p key="listing" className="chat-hint" role="status">
+        Your inbox is also too full to list to its end. Clear out old items in it to see the rest.
       </p>
     ),
     result.data?.ownUnchecked && (

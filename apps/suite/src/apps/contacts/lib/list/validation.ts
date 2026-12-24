@@ -67,22 +67,33 @@ function array(value: unknown): void {
   }
 }
 
+const TEXT_FIELDS = [
+  "displayName",
+  "givenName",
+  "familyName",
+  "organization",
+  "nickname",
+  "birthday",
+  "note",
+  "photo",
+] as const;
+
 export function validateContacts(contacts: readonly ListContact[]): void {
   array(contacts);
   const ids = new Set<string>();
   for (const contact of contacts) {
     record(
       contact,
-      ["id", "displayName", "givenName", "familyName", "emails", "phones", "organization"],
+      ["id", ...TEXT_FIELDS, "emails", "phones", "labels", "addresses"],
       "invalid-contact",
     );
     nonblank(contact.id);
     if (ids.has(contact.id)) throw new ContactListError("duplicate-id");
     ids.add(contact.id);
-    for (const field of ["displayName", "givenName", "familyName", "organization"] as const) {
+    for (const field of TEXT_FIELDS) {
       if (Object.hasOwn(contact, field)) nonblank(contact[field]);
     }
-    for (const field of ["emails", "phones"] as const) {
+    for (const field of ["emails", "phones", "labels", "addresses"] as const) {
       if (!Object.hasOwn(contact, field)) continue;
       const values = contact[field];
       array(values);
@@ -90,7 +101,7 @@ export function validateContacts(contacts: readonly ListContact[]): void {
         nonblank(value);
         try {
           if (field === "emails") normaliseEmail(value);
-          else normalisePhone(value);
+          else if (field === "phones") normalisePhone(value);
         } catch {
           throw new ContactListError("invalid-contact");
         }
@@ -100,13 +111,15 @@ export function validateContacts(contacts: readonly ListContact[]): void {
 }
 
 export function context(options: ListOptions) {
-  record(options, ["locale", "nameOrder"], "invalid-options");
+  record(options, ["locale", "nameOrder", "callingCode"], "invalid-options");
   const locale = options.locale === undefined ? "en" : options.locale;
   const nameOrder = options.nameOrder === undefined ? "given-family" : options.nameOrder;
+  const { callingCode } = options;
   if (
     typeof locale !== "string" ||
     !locale ||
-    !["given-family", "family-given"].includes(nameOrder)
+    !["given-family", "family-given"].includes(nameOrder) ||
+    (callingCode !== undefined && !/^[1-9][0-9]{0,2}$/.test(callingCode))
   ) {
     throw new ContactListError("invalid-options");
   }
@@ -123,6 +136,7 @@ export function context(options: ListOptions) {
     return {
       locale,
       nameOrder,
+      callingCode,
       collator: new Intl.Collator(locale, { usage: "sort", sensitivity: "base" }),
       graphemes: new Intl.Segmenter(locale, { granularity: "grapheme" }),
       words: new Intl.Segmenter(locale, { granularity: "word" }),

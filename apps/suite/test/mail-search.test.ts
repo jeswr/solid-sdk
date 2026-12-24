@@ -1,8 +1,13 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
+  asksForPutAway,
+  dateRange,
   evaluateQuery,
+  excerpt,
+  hasFilter,
   type MessageSummary,
   parseQuery,
   type SearchQuery,
@@ -10,15 +15,20 @@ import {
   type SearchQueryErrorCode,
   type SearchTerm,
   serialiseQuery,
+  wantedWords,
+  withDateRange,
+  withFilter,
 } from "../src/apps/mail/lib/search";
 
 const message: MessageSummary = Object.freeze({
   from: "Mira Vale <mira@example.org>",
   to: Object.freeze(["noel@example.org", "Kit Fen <kit@example.org>"]),
   subject: "Fictional garden club: spring plans",
-  snippet: 'Meet by the café. Bring the "blue folder" and C:\\maps.',
+  body: 'Meet by the café. Bring the "blue folder" and C:\\maps.',
+  folders: Object.freeze(["inbox", "Inbox", "label:Garden%20club", "Garden club"]),
   hasAttachment: true,
   unread: true,
+  starred: false,
   dateSent: Date.parse("2026-04-03T12:00:00Z"),
 });
 
@@ -28,10 +38,10 @@ const term = (field: SearchTerm["field"], value: string): SearchTerm => ({
   value,
 });
 
-function fails(action: () => unknown, code: SearchQueryErrorCode, position: number): void {
+function fails(action: () => unknown, code: SearchQueryErrorCode): void {
   expect(action).toThrow(SearchQueryError);
-  expect(action).toThrow(expect.objectContaining({ code, position, name: "SearchQueryError" }));
-  expect(action).toThrow(`Mail search: ${code} at ${position}`);
+  expect(action).toThrow(expect.objectContaining({ code, name: "SearchQueryError" }));
+  expect(action).toThrow(`Mail search: ${code}`);
 }
 
 function matches(query: string, summary: MessageSummary = message): boolean {
@@ -118,68 +128,83 @@ describe("mail query grammar", () => {
     expect(parseQuery("or and not").clauses[0]?.terms).toHaveLength(3);
   });
 
-  it.each<[string, SearchQueryErrorCode, number]>([
-    ["OR foo", "missing-term", 0],
-    ["foo OR", "missing-term", 6],
-    ["foo OR   ", "missing-term", 9],
-    ["foo OR OR bar", "missing-term", 7],
-    ["-", "missing-term", 1],
-    ["- foo", "missing-term", 1],
-    ["--foo", "unsupported-syntax", 1],
-    ["+foo", "unsupported-syntax", 0],
-    ["-OR", "unsupported-syntax", 1],
-    ["AND", "unsupported-syntax", 0],
-    ["foo NOT bar", "unsupported-syntax", 4],
-    ["from:", "missing-value", 5],
-    ["to: \t", "missing-value", 5],
-    ['subject:""', "missing-value", 8],
-    ['"  "', "missing-value", 0],
-    ['"unfinished', "unterminated-quote", 0],
-    ['from:"unfinished', "unterminated-quote", 5],
-    ['"bad\\q"', "invalid-escape", 4],
-    ['"bad\\', "invalid-escape", 4],
-    ['"x"y', "unsupported-syntax", 3],
-    ['subject:"x"to:y', "unsupported-syntax", 11],
-    ['a"b"', "unsupported-syntax", 1],
-    ["a\\b", "unsupported-syntax", 1],
-    ["(foo)", "unsupported-syntax", 0],
-    ["{foo}", "unsupported-syntax", 0],
-    ["foo | bar", "unsupported-syntax", 4],
-    ["foo*", "unsupported-syntax", 3],
-    ["[foo]", "unsupported-syntax", 0],
-    ["cc:kit@example.org", "unsupported-syntax", 3],
-    ["FROM:mira", "unsupported-syntax", 5],
-    ["text:foo", "unsupported-syntax", 0],
-    ["has:drive", "unsupported-syntax", 4],
-    ["has:Attachment", "unsupported-syntax", 4],
-    ["is:read", "unsupported-syntax", 3],
-    ["is:Unread", "unsupported-syntax", 3],
-    ["from:to:kit", "unsupported-syntax", 7],
-    ["x\u0000y", "unsupported-syntax", 1],
-    ['"x\u007fy"', "unsupported-syntax", 2],
-    ["😀 \u0001", "unsupported-syntax", 3],
-    ["before:2026-02-29", "invalid-date", 7],
-    ["after:1900-02-29", "invalid-date", 6],
-    ["before:2026-04-31", "invalid-date", 7],
-    ["before:2026-13-01", "invalid-date", 7],
-    ["after:2026-00-01", "invalid-date", 6],
-    ["after:2026-01-00", "invalid-date", 6],
-    ["after:0000-01-01", "invalid-date", 6],
-    ["after:10000-01-01", "invalid-date", 6],
-    ["after:2026-1-01", "invalid-date", 6],
-    ["after:2026/01/01", "invalid-date", 6],
-    ["after:2026-01-01T00:00:00Z", "unsupported-syntax", 19],
-  ])("rejects %j with a typed source position", (query, code, position) => {
-    fails(() => parseQuery(query), code, position);
+  // Each of these used to end in "Mail search: unsupported-syntax at 3" in place of results.
+  it.each<[string, SearchTerm[]]>([
+    ["(launch)", [term("text", "launch")]],
+    ["meeting: 10:30", [term("text", "meeting"), term("text", "10:30")]],
+    ["https://example.org/a?b=1&c=(2)", [term("text", "https://example.org/a?b=1&c=(2")]],
+    ["foo* [bar] {baz} | qux", ["foo", "bar", "baz", "|", "qux"].map((w) => term("text", w))],
+    ["+foo a\\b", [term("text", "+foo"), term("text", "a\\b")]],
+    ['a"b" "x"y', [term("text", 'a"b'), term("text", "x"), term("text", "y")]],
+    ['"unfinished phrase', [term("text", "unfinished phrase")]],
+    ['from:"unfinished phrase', [term("from", "unfinished phrase")]],
+    ['"odd\\q" "end\\', [term("text", "odd\\q"), term("text", "end")]],
+    ["“garden club”", [term("text", "garden club")]],
+    ["x\u0000y", [term("text", "x"), term("text", "y")]],
+    ["OR foo OR", [term("text", "foo")]],
+    ["foo AND bar", [term("text", "foo"), term("text", "bar")]],
+    ["foo - bar --", [term("text", "foo"), term("text", "bar")]],
+    ['"" foo "  "', [term("text", "foo")]],
+    ["text:foo unknown:bad", [term("text", "text:foo"), term("text", "unknown:bad")]],
+    ["from: ", [term("text", "from")]],
+    ["has:drive is:Lost", [term("text", "has:drive"), term("text", "is:Lost")]],
+    ["in: total label: it", ["in", "total", "label", "it"].map((w) => term("text", w))],
+    [
+      "before:2026-02-29 after:10000-01-01 before:noon after:0000-01-01",
+      ["before:2026-02-29", "after:10000-01-01", "before:noon", "after:0000-01-01"].map((w) =>
+        term("text", w),
+      ),
+    ],
+    // Punctuation alone looks for exactly that, not for all mail.
+    ["?!", [term("text", "?!")]],
+    ["OR", [term("text", "OR")]],
+    ["-", [term("text", "-")]],
+  ])("reads %j as words, never as an error", (query, terms) => {
+    expect(parseQuery(query)).toEqual({ type: "or", clauses: [{ type: "and", terms }] });
+    expect(() => evaluateQuery(parseQuery(query), message)).not.toThrow();
+  });
+
+  it("reads operators in any case, NOT, cc: and other ways to write a day", () => {
+    expect(
+      parseQuery(
+        "FROM:Mira Is:READ IS:starred in:Sent label:Travel cc:kit after:2026/1/2 before:2026-3-04",
+      ).clauses[0]?.terms,
+    ).toEqual([
+      term("from", "Mira"),
+      term("is", "read"),
+      term("is", "starred"),
+      term("in", "Sent"),
+      term("label", "Travel"),
+      term("to", "kit"),
+      term("after", "2026-01-02"),
+      term("before", "2026-03-04"),
+    ]);
+    expect(parseQuery("foo NOT bar NOT from:x NOT OR baz").clauses).toEqual([
+      {
+        type: "and",
+        terms: [
+          term("text", "foo"),
+          { type: "not", term: term("text", "bar") },
+          { type: "not", term: term("from", "x") },
+        ],
+      },
+      { type: "and", terms: [term("text", "baz")] },
+    ]);
+  });
+
+  it("reads anything at all without an error", () => {
+    fc.assert(
+      fc.property(fc.string({ unit: "binary", maxLength: 60 }), (query) => {
+        evaluateQuery(parseQuery(query), message);
+      }),
+      { numRuns: 500, seed: 261224 },
+    );
   });
 
   it("rejects non-string queries without coercion or input disclosure", () => {
     for (const query of [null, undefined, 12, {}, ["from:mira"]]) {
-      fails(() => parseQuery(query as string), "invalid-query", 0);
+      fails(() => parseQuery(query as string), "invalid-query");
     }
-    expect(() => parseQuery("secretOperator:private-content")).toThrow(
-      "Mail search: unsupported-syntax at 15",
-    );
   });
 });
 
@@ -200,7 +225,16 @@ describe("mail summary evaluation", () => {
     ["noel", true],
     ["spring", true],
     ["café", true],
-    ["cafe", false],
+    ["cafe", true],
+    ["subject:CLÚB", true],
+    ["is:read", false],
+    ["-is:read", true],
+    ["is:starred", false],
+    ["in:inbox", true],
+    ["in:sent", false],
+    ["label:garden-club", true],
+    ['label:"GARDEN club"', true],
+    ["label:garden", false],
     ['"plans Meet"', false],
     ["absent", false],
   ])("evaluates %j as %j", (query, result) => {
@@ -213,7 +247,8 @@ describe("mail summary evaluation", () => {
       from: "",
       to: Object.freeze([]),
       subject: "",
-      snippet: "",
+      body: "",
+      folders: Object.freeze([]),
       hasAttachment: false,
       unread: false,
     });
@@ -268,7 +303,10 @@ describe("mail summary evaluation", () => {
       { ...message, to: Array(1) },
       { ...message, to: [1] },
       { ...message, subject: null },
-      { ...message, snippet: undefined },
+      { ...message, body: undefined },
+      { ...message, folders: null },
+      { ...message, folders: [1] },
+      { ...message, starred: 1 },
       { ...message, hasAttachment: 1 },
       { ...message, unread: "false" },
     ];
@@ -284,8 +322,67 @@ describe("mail summary evaluation", () => {
       invalid.push({ ...message, dateSent });
     }
     for (const summary of invalid) {
-      fails(() => evaluateQuery(parseQuery(""), summary as MessageSummary), "invalid-message", 0);
+      fails(() => evaluateQuery(parseQuery(""), summary as MessageSummary), "invalid-message");
     }
+  });
+});
+
+describe("what a search shows", () => {
+  it("shows the text around the first match, whatever its accents and spaces", () => {
+    const long = `${"Straße naïve words. ".repeat(20)}The boiler\n  code is 4417, says Muñoz. ${"More. ".repeat(50)}`;
+    const found = excerpt(long, ["absent", "BOILER code"]) as string;
+    expect(found).toMatch(/^…\S.*The boiler code is 4417, says Muñoz\. More\./);
+    expect(found.indexOf("boiler")).toBeLessThan(60);
+    expect(found.length).toBeLessThanOrEqual(141);
+    expect(excerpt(long, ["munoz"])).toContain("says Muñoz");
+    expect(excerpt("Short and sweet", ["sweet"])).toBe("Short and sweet");
+    expect(excerpt(long, ["absent"])).toBeUndefined();
+    expect(excerpt(long, [])).toBeUndefined();
+    // One long word has no space to start at.
+    expect(excerpt(`${"x".repeat(200)}needle`, ["needle"])).toBe(`…${"x".repeat(40)}needle`);
+  });
+  it("says which words to look for, and whether Trash or Spam is asked for", () => {
+    expect(wantedWords(parseQuery('rota -draft from:mira OR "blue folder"'))).toEqual([
+      "rota",
+      "blue folder",
+    ]);
+    expect(asksForPutAway(parseQuery("in:Trash rota"))).toBe(true);
+    expect(asksForPutAway(parseQuery("rota OR in:spam"))).toBe(true);
+    expect(asksForPutAway(parseQuery("-in:trash in:inbox trash"))).toBe(false);
+  });
+});
+
+describe("search filters", () => {
+  it("adds and removes a filter without touching the rest of the query", () => {
+    expect(withFilter('rota "is:unread soon"', "is:unread", true)).toBe(
+      'rota "is:unread soon" is:unread',
+    );
+    expect(hasFilter('rota "is:unread soon"', "is:unread")).toBe(false);
+    expect(hasFilter("rota Is: Unread", "is:unread")).toBe(true);
+    expect(withFilter("rota IS:unread from:mira", "is:unread", false)).toBe("rota from:mira");
+    expect(withFilter("is:unread", "is:unread", true)).toBe("is:unread");
+    expect(withFilter("", "is:unread", false)).toBe("");
+  });
+  it("filters every side of an OR", () => {
+    const query = withFilter("rota OR from:mira", "is:unread", true);
+    expect(query).toBe("rota is:unread OR from:mira is:unread");
+    expect(withFilter(query, "is:unread", false)).toBe("rota OR from:mira");
+    // The side that asked only for the filter goes with it.
+    expect(withFilter("rota OR is:unread", "is:unread", false)).toBe("rota");
+    expect(withDateRange("a OR b", { first: "2026-02-01" })).toBe(
+      "a after:2026-02-01 OR b after:2026-02-01",
+    );
+  });
+  it("reads and writes a range of days, with the last day included", () => {
+    expect(dateRange("rota")).toEqual({});
+    const query = withDateRange("rota before: 2020-01-01", {
+      first: "2026-02-01",
+      last: "2026-02-28",
+    });
+    expect(query).toBe("rota after:2026-02-01 before:2026-03-01");
+    expect(dateRange(query)).toEqual({ first: "2026-02-01", last: "2026-02-28" });
+    expect(dateRange("after:noon before:2026-99-99")).toEqual({});
+    expect(withDateRange(query, {})).toBe("rota");
   });
 });
 
@@ -366,8 +463,8 @@ describe("mail query serialisation", () => {
       });
     }
     for (const ast of invalid) {
-      fails(() => serialiseQuery(ast as SearchQuery), "invalid-ast", 0);
-      fails(() => evaluateQuery(ast as SearchQuery, message), "invalid-ast", 0);
+      fails(() => serialiseQuery(ast as SearchQuery), "invalid-ast");
+      fails(() => evaluateQuery(ast as SearchQuery, message), "invalid-ast");
     }
     for (const [node, code] of [
       [{ type: "term", field: "cc", value: "kit" }, "unsupported-syntax"],
@@ -376,8 +473,8 @@ describe("mail query serialisation", () => {
       [term("before", "2026-02-29"), "invalid-date"],
     ] as const) {
       const ast = { type: "or", clauses: [{ type: "and", terms: [node] }] } as SearchQuery;
-      fails(() => serialiseQuery(ast), code, 0);
-      fails(() => evaluateQuery(ast, message), code, 0);
+      fails(() => serialiseQuery(ast), code);
+      fails(() => evaluateQuery(ast, message), code);
     }
   });
 });
