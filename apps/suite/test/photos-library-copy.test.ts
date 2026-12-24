@@ -1,7 +1,12 @@
 // AUTHORED-BY Claude Opus 5.6
 import { createRequire } from "node:module";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { type LibraryPhoto, listLibrary, orderLibrary } from "../src/apps/photos/lib/data/library";
+import {
+  type LibraryPart,
+  type LibraryPhoto,
+  listLibrary,
+  orderLibrary,
+} from "../src/apps/photos/lib/data/library";
 import {
   type KnownLibrary,
   type LibraryCopy,
@@ -60,11 +65,12 @@ it("reads only the photos that changed since the last time", async () => {
   } as unknown as PhotoStorage;
   const known: KnownLibrary = new Map();
   expect((await listLibrary(io, known)).items).toHaveLength(3);
-  expect(read.splice(0)).toEqual(["a", "b", "new"]);
+  // The one that changed last is read first.
+  expect(read.splice(0)).toEqual(["new", "a", "b"]);
   names.set(`${ROOT}items/b.ttl`, "Second");
   folder.set("b", { modified: ago(50_000), size: 2 });
   const again = await listLibrary(io, known);
-  expect(read.splice(0)).toEqual(["b", "new"]);
+  expect(read.splice(0)).toEqual(["new", "b"]);
   expect(again.items.map(({ name }) => name).sort()).toEqual(["First", "First", "Second"]);
   folder.delete("a");
   expect((await listLibrary(io, known)).items).toHaveLength(2);
@@ -73,7 +79,48 @@ it("reads only the photos that changed since the last time", async () => {
   // Without anything known, everything is read.
   read.length = 0;
   await listLibrary(io);
-  expect(read).toEqual(["b", "new"]);
+  expect(read).toEqual(["new", "b"]);
+});
+
+it("tells what a large library has so far, newest first, and nothing for a small one", async () => {
+  vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
+  try {
+    const library = (count: number) =>
+      ({
+        root: ROOT,
+        entries: async () =>
+          Array.from({ length: count }, (_, index) => ({
+            url: `${ROOT}items/${index}.ttl`,
+            modified: index % 11 ? ago(1_000_000 - index * 1000) : undefined,
+          })),
+        loadPhotos: async (url: string) => {
+          vi.advanceTimersByTime(10);
+          const index = Number(url.slice(`${ROOT}items/`.length, -4));
+          const exif = { dateTimeOriginal: new Date(NOW + index * 86_400_000).toISOString() };
+          const photo = { name: String(index), contentUrl: url, keywords: [], exif };
+          return { etag: '"1"', photos: [{ subject: `${url}#it`, photo }] };
+        },
+      }) as unknown as PhotoStorage;
+    const parts: LibraryPart[] = [];
+    const known: KnownLibrary = new Map();
+    const { items } = await listLibrary(library(400), known, (part) => parts.push(part));
+    expect(items).toHaveLength(400);
+    // Once a screen is full, and then every 1.5 s; the whole library is the answer itself.
+    expect(parts.map(({ total }) => total)).toEqual([400, 400, 400]);
+    expect(parts[0]?.read).toBe(60);
+    expect(parts[1]?.read).toBeGreaterThan(150);
+    expect(parts[0]?.photos).toHaveLength(60);
+    expect(parts[0]?.photos[0]?.name).toBe("399");
+    // What was read before counts too.
+    parts.length = 0;
+    await listLibrary(library(400), known, (part) => parts.push(part));
+    expect(parts[0]?.read).toBe(60);
+    parts.length = 0;
+    await listLibrary(library(149), new Map(), (part) => parts.push(part));
+    expect(parts).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("takes the times and sizes from the folder, and nothing from values it can't read", async () => {

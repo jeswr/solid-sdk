@@ -262,7 +262,7 @@ export function PhotoCollection({
         </div>
       </header>
       {selecting && <SelectionBar count={chosen.length} actions={bulk} onClear={clear} />}
-      <LibraryState>
+      <LibraryState parts={from === "/photos"}>
         {before}
         {photos.length ? (
           <PhotoGrid

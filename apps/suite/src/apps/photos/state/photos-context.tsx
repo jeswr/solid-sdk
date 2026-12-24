@@ -30,6 +30,7 @@ import { preferenceStore, setFavourites } from "../lib/data/favourites";
 import {
   changePhoto,
   createPhotoWriter,
+  type LibraryPart,
   type LibraryPhoto,
   listLibrary,
   loadLibraryPhotos,
@@ -149,6 +150,8 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
   const offerUndo = useOfferUndo();
   const [snapshot, setSnapshot] = useState<Snapshot>(empty);
   const [status, setStatus] = useState<"loading" | "ready" | "empty" | "error">("loading");
+  /** How far the first reading of a large library is; its photos so far are shown meanwhile. */
+  const [reading, setReading] = useState<{ read: number; total: number }>();
   const [saving, setSaving] = useState(false);
   const [announcement, announce] = useState("");
   /** "Deleting 12 of 80", while many photos are changed one by one. */
@@ -222,11 +225,32 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
     if (pending.current.length || (fresh.current && uploading.current?.busy)) return;
     const request = ++generation.current;
     try {
-      const [library, albums, trash, prefs] = await Promise.all([
-        listLibrary(io, known.current),
-        listAlbums(io),
-        listTrash(io),
-        preferences.read(),
+      // These are small, and a part of the library is shown only together with them.
+      const beside = Promise.all([listAlbums(io), listTrash(io), preferences.read()]);
+      let arrived: Awaited<typeof beside> | undefined;
+      beside.then(
+        (value) => {
+          arrived = value;
+        },
+        () => {},
+      );
+      const showPart = ({ photos, read, total }: LibraryPart) => {
+        if (!alive.current || request !== generation.current || pending.current.length) return;
+        if (loaded.current || !arrived || photos.length < baseline.current.photos.length) return;
+        const [albums, trash, { favourites }] = arrived;
+        baseline.current = {
+          ...empty,
+          photos,
+          albums: albums.items,
+          trash: trash.items,
+          favourites,
+        };
+        redraw();
+        setReading({ read, total });
+      };
+      const [library, [albums, trash, prefs]] = await Promise.all([
+        listLibrary(io, known.current, loaded.current ? undefined : showPart),
+        beside,
       ]);
       if (!alive.current || request !== generation.current || pending.current.length) return;
       baseline.current = {
@@ -240,6 +264,7 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
       loaded.current = true;
       fresh.current = true;
       redraw();
+      setReading(undefined);
       setStatus(library.items.length ? "ready" : "empty");
       keepCopy();
     } catch {
@@ -253,6 +278,7 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
       else {
         baseline.current = empty;
         redraw();
+        setReading(undefined);
         setStatus("error");
       }
     } finally {
@@ -912,6 +938,7 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
   return {
     ...snapshot,
     status,
+    reading,
     saving,
     counted,
     announcement,

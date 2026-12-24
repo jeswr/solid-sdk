@@ -5,9 +5,32 @@ import type { ReactNode } from "react";
 import { usePhotos } from "../state/photos-context";
 
 /** Loading and failure, the same on every page of the library. */
-export function LibraryState({ children }: { children: ReactNode }) {
+export function LibraryState({
+  children,
+  parts = false,
+}: {
+  children: ReactNode;
+  /** This page is worth showing while a large library is still being read. */
+  parts?: boolean;
+}) {
   const state = usePhotos();
-  if (state.status === "loading") return <LoadingSkeleton preset="grid" label="Loading photos…" />;
+  if (state.status === "loading") {
+    const { reading } = state;
+    const progress =
+      reading &&
+      `Reading your library: ${reading.read.toLocaleString()} of ${reading.total.toLocaleString()}`;
+    if (!progress || !parts)
+      return <LoadingSkeleton preset="grid" label={progress ?? "Loading photos…"} />;
+    return (
+      <>
+        <div className="pho-reading">
+          <span>{progress}</span>
+          <progress value={reading.read} max={reading.total} aria-label="Reading your library" />
+        </div>
+        {children}
+      </>
+    );
+  }
   if (state.status === "error")
     return (
       <ErrorState

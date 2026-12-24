@@ -152,6 +152,24 @@ export function PhotoGrid({
     else if (top + box.height + 24 > parent.scrollTop + height)
       parent.scrollTop = top + box.height + 24 - height;
   }
+  // Photos that arrive above the window don't move those in it.
+  const drawn = useRef<{ photos: LibraryPhoto[]; boxes: FlowTile[]; width: number | undefined }>(
+    undefined,
+  );
+  useLayoutEffect(() => {
+    const before = drawn.current;
+    drawn.current = { photos, boxes, width };
+    const parent = scroller.current;
+    if (!before || !parent || !root.current) return;
+    if (before.width !== width || before.photos.length >= photos.length) return;
+    const top =
+      (parent === document.scrollingElement ? 0 : parent.getBoundingClientRect().top) -
+      root.current.getBoundingClientRect().top;
+    if (top <= 0) return;
+    const index = before.boxes.findIndex((box) => box.top + box.height > top);
+    const now = boxes[places.get(before.photos[index]?.ref ?? "") ?? -1];
+    if (now) parent.scrollTop += now.top - (before.boxes[index] as FlowTile).top;
+  }, [photos, boxes, places, width, scroller]);
   // Closing the viewer returns to the photo that was open, at the place that was on the screen.
   const returned = useRef(false);
   const viewing = useViewing();
@@ -162,6 +180,8 @@ export function PhotoGrid({
     returned.current = true;
     const visit = returnTo(from);
     const index = visit && places.get(visit.ref);
+    // It may still be on its way, in a large library.
+    if (visit && index === undefined && state.reading) returned.current = false;
     if (!visit || index === undefined || !scroller.current) return;
     scroller.current.scrollTop = visit.scrollTop;
     if (visit.memory === visit.ref) {
