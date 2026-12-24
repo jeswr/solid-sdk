@@ -20,6 +20,7 @@
  * Deps: jose (dev dependency). Ctrl-C kills what THIS process started.
  */
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { generateKeyPair, exportJWK, SignJWT } from "jose";
 import { randomUUID, createHash } from "node:crypto";
 
@@ -32,8 +33,8 @@ const ACCOUNTS = [
 ];
 
 const children = [];
-const start = (cmd, args) => {
-  const c = spawn(cmd, args, { stdio: ["ignore", "ignore", "inherit"], shell: process.platform === "win32" });
+const start = (cmd, args, env = process.env) => {
+  const c = spawn(cmd, args, { env, stdio: ["ignore", "ignore", "inherit"], shell: process.platform === "win32" });
   children.push(c);
   return c;
 };
@@ -167,7 +168,13 @@ if (!process.argv.includes("--no-app")) {
   // e.g. APP_CMD="npx vite --port 3200" node scripts/dev.mjs
   const appCmd = process.env.APP_CMD ?? `npx next dev -p ${APP_PORT}`;
   const [cmd, ...args] = appCmd.split(" ");
-  start(cmd, args);
+  // Without these two the app refuses to log in to the plain-HTTP pod started above.
+  // They are the values of .env.example; your own .env.local or shell settings win.
+  const local = existsSync(".env.local") ? {} : {
+    NEXT_PUBLIC_DEV_POD: BASE,
+    NEXT_PUBLIC_ALLOW_INSECURE_LOOPBACK: "true",
+  };
+  start(cmd, args, { ...local, ...process.env });
 } else {
   console.log("(--no-app: CSS only — press Ctrl-C to stop)");
 }
