@@ -78,7 +78,11 @@ interface Pending {
 const Context = createContext<
   | {
       active: ActiveDrag | undefined;
-      source: (occurrence: Occurrence, surface: DragSurface, origin: DragOrigin) => DragSourceProps;
+      source: (
+        occurrence: Occurrence,
+        surface: DragSurface,
+        origin: DragOrigin,
+      ) => DragSourceProps | undefined;
     }
   | undefined
 >(undefined);
@@ -230,7 +234,9 @@ export function CalendarDragProvider({ children }: { children: ReactNode }) {
     occurrence: Occurrence,
     surface: DragSurface,
     origin: DragOrigin,
-  ): DragSourceProps {
+  ): DragSourceProps | undefined {
+    // An import replaces its events when it next runs, so moving one would not last.
+    if (occurrence.calendar.imported) return undefined;
     return {
       "data-draggable": "",
       "data-dragging":
