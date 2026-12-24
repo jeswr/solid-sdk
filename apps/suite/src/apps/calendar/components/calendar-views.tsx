@@ -46,6 +46,7 @@ import {
   calendarHref,
   dateKey,
   eventTime,
+  isReadOnly,
   localDate,
   type Occurrence,
   occursOn,
@@ -122,7 +123,7 @@ export function EventButton({
           {note && ` · ${note}`}
         </span>
       )}
-      {resizable && !event.calendar.imported && (
+      {resizable && !isReadOnly(event.calendar) && (
         <span className="cal-resize-handle" aria-hidden="true" />
       )}
     </button>
@@ -1054,7 +1055,7 @@ function TimeView({
     </div>
   );
 }
-function Agenda({
+export function Agenda({
   events,
   tasks,
   from,
@@ -1100,6 +1101,7 @@ export function CalendarScreen({ view }: { view: CalendarView }) {
   useEffect(() => setAgendaDays(30), [date]);
   const range = visibleRange(view, date, weekStart, agendaDays);
   const calendars = useCalendars();
+  const { shared } = useCalendarState();
   const state = useEventsInRange(range.from, range.to);
   const due = useDueTasks(range.from, range.to);
   const tasks = due.status === "ready" ? due.tasks : NO_TASKS;
@@ -1123,6 +1125,7 @@ export function CalendarScreen({ view }: { view: CalendarView }) {
             calendars.status === "ready" &&
             calendars.calendars.length === 0 &&
             calendars.imported.length === 0 &&
+            shared.rows.length === 0 &&
             !calendars.warnings.length ? (
               <CalendarFirstRun date={date} view={view} />
             ) : undefined,

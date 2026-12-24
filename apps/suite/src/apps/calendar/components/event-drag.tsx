@@ -31,7 +31,8 @@ import {
   type SeriesMode,
   type SeriesReplacement,
 } from "../state/editing";
-import type { Occurrence } from "../state/view";
+import { SharedSaveError } from "../state/shared";
+import { isReadOnly, type Occurrence } from "../state/view";
 import { SeriesScopeDialog } from "./series-scope-dialog";
 
 /** Where a chip is dragged: the timed grid, the week/day all-day row, or the month grid. */
@@ -95,7 +96,7 @@ export function useEventDrag() {
  * the Edit dialog (WCAG 2.5.7). Saves go through the editor's series planning and mutations.
  */
 export function CalendarDragProvider({ children }: { children: ReactNode }) {
-  const { calendars, session, writes } = useCalendarState();
+  const { known, session, writes } = useCalendarState();
   const mutations = useEventMutations();
   const [active, setActiveState] = useState<ActiveDrag>();
   const [pending, setPending] = useState<Pending>();
@@ -151,8 +152,7 @@ export function CalendarDragProvider({ children }: { children: ReactNode }) {
   }, [dragging, setActive]);
 
   function sourceFor(occurrence: Occurrence): Promise<StoredItem<CalendarEvent>> {
-    const list = calendars.status === "ready" ? calendars.calendars : [];
-    const source = occurrenceSource(session, list, writes, occurrence);
+    const source = occurrenceSource(session, known, writes, occurrence);
     // Awaited only once a scope is chosen; until then a failure is not an unhandled one.
     source.catch(() => undefined);
     return source;
@@ -191,7 +191,8 @@ export function CalendarDragProvider({ children }: { children: ReactNode }) {
         leftover.current.current = replacement.current;
         message =
           "Couldn't finish moving the event, so a copy of it may remain. Your next move removes it, or delete it yourself.";
-      } else if (!(failure instanceof CalendarHttpError))
+      } else if (failure instanceof SharedSaveError) message = failure.message;
+      else if (!(failure instanceof CalendarHttpError))
         // The save path already reported (and reverted) a failed pod write.
         message =
           failure instanceof Error && failure.message.startsWith("Reconnect")
@@ -235,8 +236,9 @@ export function CalendarDragProvider({ children }: { children: ReactNode }) {
     surface: DragSurface,
     origin: DragOrigin,
   ): DragSourceProps | undefined {
-    // An import replaces its events when it next runs, so moving one would not last.
-    if (occurrence.calendar.imported) return undefined;
+    // An import replaces its events when it next runs, and someone else's calendar may only be
+    // for looking at: moving one would not last.
+    if (isReadOnly(occurrence.calendar)) return undefined;
     return {
       "data-draggable": "",
       "data-dragging":

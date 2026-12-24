@@ -28,6 +28,7 @@ import {
   toRRule,
   type RecurrenceRule as UiRule,
 } from "@jeswr/suite-ui/date-time";
+import { Users } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { dateLocale } from "@/lib/dates";
@@ -43,10 +44,12 @@ import {
   type StoredItem,
   validateEvent,
 } from "../lib/model";
-import { useCalendarState, useEventMutations } from "../state/calendar-context";
+import { useAudience, useCalendarState, useEventMutations } from "../state/calendar-context";
 import { useDefaultReminder, withDefaultReminder } from "../state/default-reminder";
 import {
+  accountHolding,
   applySeriesPlan,
+  calendarHolding,
   decodeEventRef,
   editorRecurrence,
   localEventItem,
@@ -58,6 +61,9 @@ import {
   storedEvent,
   withSourceCalendar,
 } from "../state/editing";
+import { sharedRow } from "../state/selection";
+import { sharedProblem } from "../state/shared";
+import { audienceText } from "../state/sharing";
 import { editedInstant, fieldDay, localZone, zoneFieldDate } from "../state/time-zone";
 import {
   addDays,
@@ -65,6 +71,7 @@ import {
   calendarHref,
   dateKey,
   eventDateRange,
+  isReadOnly,
   newEventTimes,
   recurrenceSummary,
   reminderSummary,
@@ -72,6 +79,7 @@ import {
 import { moveStart, optionsSummary, readWhen, type When, whenFields } from "../state/when";
 import { CreateCalendar, useCalendarNavigation } from "./calendar-app";
 import { CalendarScreen } from "./calendar-views";
+import { DeleteSharedEvent, NO_UNDO } from "./delete-shared-event";
 import { useDeleteEvent } from "./event-actions";
 import { ReminderFields } from "./event-reminders";
 import { EventTimeZoneField } from "./event-time-zone";
@@ -172,11 +180,13 @@ export function CalendarSelect({
   onAutoSelect?: (value: string) => void;
   label?: string;
 }) {
-  const { calendars, prefs } = useCalendarState();
-  const list = calendars.status === "ready" ? calendars.calendars : [];
+  const { prefs, calendars, writable: list } = useCalendarState();
+  const own = list.filter(({ shared }) => !shared);
+  const others = list.filter(({ shared }) => shared);
   const selected = list.find((c) => `${c.url}#it` === value);
   // Never pick a hidden calendar unasked: what is saved there would be out of sight (#616 F5).
-  const first = list.find((c) => !prefs.hidden.includes(c.url))?.url;
+  // Nor someone else's: they and everyone they share it with would see the event.
+  const first = own.find((c) => !prefs.hidden.includes(c.url))?.url;
   const choose = onAutoSelect ?? onChange;
   useEffect(() => {
     if (!value && first) choose(`${first}#it`);
@@ -205,17 +215,40 @@ export function CalendarSelect({
             onChange={(e) => onChange(e.target.value)}
           >
             {placeholder && <option value="">{placeholder}</option>}
-            {list.map((c) => (
+            {own.map((c) => (
               <option key={c.url} value={`${c.url}#it`}>
                 {c.title}
               </option>
             ))}
+            {others.length > 0 && (
+              <optgroup label="Shared with me">
+                {others.map((c) => (
+                  <option key={c.url} value={`${c.url}#it`}>
+                    {`${c.title} · ${c.shared?.owner ?? c.shared?.host}`}
+                  </option>
+                ))}
+              </optgroup>
+            )}
           </select>
         </span>
       </label>
-      {calendars.status === "ready" && !list.length && <CreateCalendar />}
+      {calendars.status === "ready" && !own.length && <CreateCalendar />}
+      {selected && <WhoElse calendar={selected} />}
     </div>
   );
+}
+/** Says beside the calendar that an event saved there is not the person's alone. */
+function WhoElse({ calendar }: { calendar: CalendarInfo }) {
+  const audience = useAudience(calendar);
+  const text = calendar.shared
+    ? `${calendar.shared.owner ?? calendar.shared.host} keeps this calendar. Everyone who can open it sees the event.`
+    : audience && audienceText(audience);
+  return text ? (
+    <p className="cal-who-else">
+      <Users size={14} aria-hidden="true" />
+      <span>{text}</span>
+    </p>
+  ) : null;
 }
 function QuickCreate({
   quick,
@@ -230,7 +263,8 @@ function QuickCreate({
   const [calendar, setCalendar] = useState(quick.data.inCalendar ?? "");
   const [parsed, setParsed] = useState<CalendarEvent>();
   const [error, setError] = useState("");
-  const { calendars, session } = useCalendarState();
+  const [saving, setSaving] = useState(false);
+  const { writable, session } = useCalendarState();
   const [defaultReminder] = useDefaultReminder(session.webId);
   const editing = useCalendarEditing();
   const mutations = useEventMutations();
@@ -275,16 +309,22 @@ function QuickCreate({
             setError("");
             try {
               const data = parse();
-              const target =
-                calendars.status === "ready" &&
-                calendars.calendars.find((c) => `${c.url}#it` === calendar);
+              const target = writable.find((c) => `${c.url}#it` === calendar);
               if (!target) throw new Error("Choose a calendar");
+              const url = new URL(`${crypto.randomUUID()}.ttl`, target.container).href;
+              const uid = crypto.randomUUID();
+              if (target.shared) {
+                // Not kept on this device, so what was typed stays here until it is saved.
+                setSaving(true);
+                mutations.create(url, { ...data, uid }).then(close, (failure: Error) => {
+                  setSaving(false);
+                  setError(failure.message);
+                });
+                return;
+              }
               editing?.remember(target.url);
               void mutations
-                .create(new URL(`${crypto.randomUUID()}.ttl`, target.container).href, {
-                  ...withDefaultReminder(data, defaultReminder),
-                  uid: crypto.randomUUID(),
-                })
+                .create(url, { ...withDefaultReminder(data, defaultReminder), uid })
                 .catch(() => {});
               close();
             } catch {
@@ -323,10 +363,13 @@ function QuickCreate({
           <CalendarSelect value={calendar} onChange={setCalendar} />
           {error && <p role="alert">{error}</p>}
           <div className="cal-actions">
-            <Button type="submit">Save</Button>
+            <Button type="submit" disabled={saving}>
+              {saving ? "Saving…" : "Save"}
+            </Button>
             <Button
               variant="outline"
               type="button"
+              disabled={saving}
               onClick={() => {
                 try {
                   const data = title.trim() ? parse() : { ...quick.data, inCalendar: calendar };
@@ -411,7 +454,10 @@ function modelRule(value: UiRule | null, data: CalendarEvent) {
   return { ...result.events[0].recurrence, exceptDate: data.recurrence?.exceptDate };
 }
 export function CalendarEditorRoute({ eventRef }: { eventRef: string }) {
-  const { session, calendars, writes, prefs } = useCalendarState();
+  const { session, calendars, known, shared, writes, prefs } = useCalendarState();
+  const elsewhere = sharedRow(shared.rows, eventRef);
+  // Someone else's calendar opens in its own time, after the person's.
+  const opening = Boolean(elsewhere && !elsewhere.calendar && elsewhere.error === undefined);
   const [defaultReminder] = useDefaultReminder(session.webId);
   const editing = useCalendarEditing();
   const { view: backgroundView } = useCalendarNavigation();
@@ -428,7 +474,7 @@ export function CalendarEditorRoute({ eventRef }: { eventRef: string }) {
     dateKey(new Date());
   // biome-ignore lint/correctness/useExhaustiveDependencies: a loaded editor owns a stable snapshot until save or reload
   useEffect(() => {
-    if (calendars.status !== "ready") return;
+    if (calendars.status !== "ready" || opening) return;
     let live = true;
     setError("");
     setLoaded(undefined);
@@ -456,13 +502,20 @@ export function CalendarEditorRoute({ eventRef }: { eventRef: string }) {
         setLoaded({ url: "", etag: null, data: withDefaultReminder(data, defaultReminder) });
         editing?.consumeDraft();
       } else {
-        const url = decodeEventRef(eventRef, session.storageUrl, calendars.calendars);
-        const prepare = (item: StoredItem<CalendarEvent>) =>
-          withSourceCalendar(item, calendars.calendars);
+        if (elsewhere && (!elsewhere.calendar || isReadOnly(elsewhere.calendar))) {
+          setError(
+            elsewhere.calendar
+              ? `You can view ${elsewhere.title}, not change it.`
+              : `Couldn't open ${elsewhere.title}. ${sharedProblem(elsewhere.error)}.`,
+          );
+          return;
+        }
+        const url = decodeEventRef(eventRef, session.storageUrl, known);
+        const prepare = (item: StoredItem<CalendarEvent>) => withSourceCalendar(item, known);
         const local = localEventItem(url, writes);
         if (local) setLoaded(prepare(local));
         else
-          void storedEvent(session, url).then(
+          void storedEvent(accountHolding(session, known, url), url).then(
             (item) => {
               if (!live) return;
               if (item) setLoaded(prepare(item));
@@ -477,7 +530,7 @@ export function CalendarEditorRoute({ eventRef }: { eventRef: string }) {
     return () => {
       live = false;
     };
-  }, [eventRef, session, calendars.status, start, end, cal, date]);
+  }, [eventRef, session, calendars.status, opening, start, end, cal, date]);
   return (
     <>
       <div className="cal-editor-background">
@@ -500,7 +553,7 @@ function EventEditor({
   item: StoredItem<CalendarEvent>;
   occurrence: string | null;
 }) {
-  const { calendars, closeEvent, session } = useCalendarState();
+  const { calendars, known, writable, closeEvent, session } = useCalendarState();
   const confirmed = useRef(item);
   const replacement = useRef<SeriesReplacement["current"]>(undefined);
   const editing = useCalendarEditing();
@@ -575,10 +628,25 @@ function EventEditor({
   const cancel = () => {
     if (!busy) dirty ? setDiscard(true) : close();
   };
-  const calendar =
-    calendars.status === "ready"
-      ? calendars.calendars.find((c) => `${c.url}#it` === data.inCalendar)
-      : undefined;
+  const calendar = writable.find((c) => `${c.url}#it` === data.inCalendar);
+  /** The person whose calendar an existing event is in, when it isn't theirs. */
+  const holder = item.url ? calendarHolding(known, item.url)?.shared : undefined;
+  const [asking, setAsking] = useState(false);
+  const chooseCalendar = (inCalendar: string) => {
+    const reminders = (into: string) =>
+      writable.find((c) => `${c.url}#it` === into)?.shared ? undefined : initial.reminders;
+    setData((current) => {
+      // The person's usual reminder is theirs: it isn't put in a calendar that others keep.
+      const usual =
+        !item.url &&
+        JSON.stringify(current.reminders) === JSON.stringify(reminders(current.inCalendar ?? ""));
+      const { reminders: _, ...rest } = current;
+      const next = reminders(inCalendar);
+      return usual
+        ? { ...rest, inCalendar, ...(next ? { reminders: next } : {}) }
+        : { ...current, inCalendar };
+    });
+  };
   function assembled(): CalendarEvent {
     if (snapshot.error) throw new Error(snapshot.error);
     const read = (
@@ -640,7 +708,8 @@ function EventEditor({
       setError("");
       const target = calendar as CalendarInfo;
       await applySeriesPlan({ plan, source, mode, target, mutations, replacement });
-      if (target) editing?.remember(target.url);
+      // A new event never starts in someone else's calendar by itself.
+      if (!target.shared) editing?.remember(target.url);
       close();
     } catch (failure) {
       let message =
@@ -649,7 +718,8 @@ function EventEditor({
       if (replacement.current)
         message = "Couldn't finish saving. Save again to retry cleanup; your draft is still here.";
       if (failure instanceof Error && "status" in failure && failure.status === 412) {
-        const latest = await calendarIO(session.fetch, session.storageUrl)
+        const { fetch, storageUrl } = accountHolding(session, known, item.url);
+        const latest = await calendarIO(fetch, storageUrl)
           .loadEvent(item.url)
           .catch(() => null);
         if (latest) confirmed.current = latest;
@@ -672,6 +742,7 @@ function EventEditor({
       return;
     }
     if (item.data.recurrence) setScope(action);
+    else if (action === "delete" && holder) setAsking(true);
     else void persist(action, "all");
   }
   const form = (
@@ -696,7 +767,7 @@ function EventEditor({
         <WhenFields when={when} onChange={setWhen} />
         <CalendarSelect
           value={data.inCalendar ?? ""}
-          onChange={(inCalendar) => setData({ ...data, inCalendar })}
+          onChange={chooseCalendar}
           onAutoSelect={(inCalendar) => {
             autoCalendar.current = inCalendar;
             setData({ ...data, inCalendar });
@@ -830,6 +901,17 @@ function EventEditor({
           if (scope) void persist(scope, mode);
         }}
         onCancel={() => setScope(undefined)}
+        note={scope === "delete" && holder ? NO_UNDO : undefined}
+      />
+      <DeleteSharedEvent
+        open={asking}
+        name={initial.name}
+        calendar={calendarHolding(known, item.url)?.title ?? ""}
+        onDelete={() => {
+          setAsking(false);
+          void persist("delete", "all");
+        }}
+        onCancel={() => setAsking(false)}
       />
     </>
   );

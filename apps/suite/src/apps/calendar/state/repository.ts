@@ -18,7 +18,14 @@ import {
   ProfileTypeIndexAnchor,
   TypeIndexDataset,
 } from "../../docs/lib/model/type-index";
-import { CALENDAR_CLASS, type CalendarEvent, CalendarHttpError, calendarIO } from "../lib/model";
+import {
+  CALENDAR_CLASS,
+  type CalendarEvent,
+  CalendarHttpError,
+  calendarIO,
+  type EventLimits,
+} from "../lib/model";
+import { type AddedCalendar, mergeAdded, readAdded } from "./added";
 import { IMPORTED_EVENT_CLASS, importedEventsInRange, isImportFolder } from "./imported";
 import { type CalendarInfo, calendarColour, type Occurrence } from "./view";
 
@@ -100,6 +107,8 @@ export interface CalendarWarning {
   calendarUrl: string;
   title: string;
   error: unknown;
+  /** None of the calendar's events could be loaded. */
+  whole?: true;
 }
 export function calendarDocument(url: string): string {
   const parsed = new URL(url);
@@ -120,7 +129,7 @@ export function calendarSlug(title: string): string {
   return slug;
 }
 /** Public profile GETs are the only requests allowed outside storage. */
-function calendarFetch(account: CalendarAccount): typeof globalThis.fetch {
+export function calendarFetch(account: CalendarAccount): typeof globalThis.fetch {
   const fetch = createPodScopedFetch(account.storageUrl, { fetch: account.fetch });
   const profileUrl = calendarDocument(account.webId);
   const profileFetch = refuseRedirects((input, init) =>
@@ -146,6 +155,8 @@ export async function discoverCalendars(account: CalendarAccount): Promise<{
   calendars: CalendarInfo[];
   /** Folders that hold imported events (`discoverImports` reads them); no request is made here. */
   importFolders: string[];
+  /** Other people's calendars on this person's list; none of them has been asked for anything. */
+  added: AddedCalendar[];
   warnings: CalendarWarning[];
 }> {
   const fetch = createPodScopedFetch(account.storageUrl, { fetch: account.fetch });
@@ -167,9 +178,13 @@ export async function discoverCalendars(account: CalendarAccount): Promise<{
   }
   const urls = new Set<string>();
   const importFolders = new Set<string>();
-  for (const read of [...indexes].map((index) => begin(fetchRdf(index, { fetch })))) {
+  const added: AddedCalendar[] = [];
+  for (const [index, read] of [...indexes].map(
+    (index) => [index, begin(fetchRdf(index, { fetch }))] as const,
+  )) {
     try {
       const { dataset: graph } = await read;
+      added.push(...readAdded(graph, account.storageUrl, calendarDocument(index)));
       const registered = new TypeIndexDataset(graph, DataFactory).all();
       for (const { forClass, container } of registered)
         if (
@@ -242,7 +257,7 @@ export async function discoverCalendars(account: CalendarAccount): Promise<{
         container: eventContainer(item.url),
       });
   }
-  return { calendars, importFolders: [...importFolders], warnings };
+  return { calendars, importFolders: [...importFolders], added: mergeAdded(added), warnings };
 }
 /** What an incomplete attempt created: the document's ETag, and the events folder's if it made one. */
 interface Creation {
@@ -415,6 +430,9 @@ export async function createCalendar(
 export function compareOccurrences(a: Occurrence, b: Occurrence): number {
   return +new Date(a.data.start) - +new Date(b.data.start) || a.url.localeCompare(b.url);
 }
+/** What another person's calendar may ask of this device: anyone they trust can add to it. */
+const SHARED_LIMITS: EventLimits = { maxEvents: 1_000, maxDates: 2_000, skipRefused: true };
+const MAX_SHARED_DATES = 5_000;
 export async function loadRange(
   account: CalendarAccount,
   calendars: CalendarInfo[],
@@ -422,12 +440,15 @@ export async function loadRange(
   to: Date,
   timeZone: string,
 ): Promise<{ events: Occurrence[]; warnings: CalendarWarning[] }> {
-  const io = calendarIO(account.fetch, account.storageUrl);
+  // One reader for all of the person's own calendars, so that together they stay within its limit.
+  const own = calendarIO(account.fetch, account.storageUrl);
   const events: Occurrence[] = [];
   const warnings: CalendarWarning[] = [];
   await Promise.all(
     calendars.map(async (calendar) => {
       try {
+        const { shared } = calendar;
+        const io = shared ? calendarIO(shared.reader.fetch, shared.reader.storageUrl) : own;
         const unreadable = (title: string, error: unknown) =>
           warnings.push({ calendarUrl: calendar.url, title, error });
         // Both expand each series exactly once with expandEvent, retaining source identity/ETag.
@@ -436,16 +457,31 @@ export async function loadRange(
               // One line however many there are: nobody can mend them here.
               unreadable(`Some events in ${calendar.title} could not be read`, error),
             )
-          : io.eventsInRange(calendar.container, from, to, timeZone, (url, error) =>
-              unreadable(`An event in ${calendar.title} could not be read (${url})`, error),
+          : io.eventsInRange(
+              calendar.container,
+              from,
+              to,
+              timeZone,
+              (url, error) =>
+                unreadable(`An event in ${calendar.title} could not be read (${url})`, error),
+              shared ? SHARED_LIMITS : {},
             );
-        for (const item of await items)
+        const found = await items;
+        if (shared && found.length > MAX_SHARED_DATES) {
+          unreadable(`${calendar.title} has too many events`, new RangeError("Too many events"));
+          found.length = MAX_SHARED_DATES;
+        }
+        for (const item of found)
           events.push({ ...item, id: JSON.stringify([item.url, item.data.start]), calendar });
       } catch (error) {
+        // Someone's calendar made without a folder has no events yet.
+        const { status } = error as { status?: number };
+        if (calendar.shared && (status === 404 || status === 410)) return;
         warnings.push({
           calendarUrl: calendar.url,
           title: `Could not load events from ${calendar.title}`,
           error,
+          whole: true,
         });
       }
     }),
@@ -464,8 +500,13 @@ export function eventMutations(
   changed: (writes: EventWrite[]) => void,
   invalidate: () => void,
   failed: (error: unknown, conflict: boolean) => void,
+  /** The account for an address that is in another person's calendar. */
+  elsewhere: (url: string) => CalendarAccount | undefined = () => undefined,
 ) {
-  const io = calendarIO(account.fetch, account.storageUrl);
+  const at = (url: string) => {
+    const { fetch, storageUrl } = elsewhere(url) ?? account;
+    return calendarIO(fetch, storageUrl);
+  };
   const pending = new Map<number, EventWrite>();
   // A range acknowledges these by identity only after its own revalidation finishes.
   const confirmed = new Map<string, EventWrite>();
@@ -484,6 +525,7 @@ export function eventMutations(
     const task = prior.then(async () => {
       const etag = queued ? etags.get(write.url) : undefined;
       try {
+        const io = at(write.url);
         if ((conflicts.get(write.url) ?? 0) !== conflictVersion)
           throw new CalendarHttpError(412, null);
         let savedEtag: string | null = null;
@@ -495,6 +537,7 @@ export function eventMutations(
             write.url,
             write.data,
             write.kind === "create" ? { create: true } : { etag: etag ?? write.etag },
+            write.data.retainFrom === undefined ? undefined : at(write.data.retainFrom),
           );
           savedEtag = saved;
           if (saved) etags.set(write.url, saved);
@@ -509,7 +552,9 @@ export function eventMutations(
           etags.delete(write.url);
           // Fetch the changed master; never replay a stale resource after a conflict.
           conflicts.set(write.url, conflictVersion + 1);
-          await io.loadEvent(write.url).catch(() => undefined);
+          await at(write.url)
+            .loadEvent(write.url)
+            .catch(() => undefined);
         }
         failed(error, conflict);
         throw error;
