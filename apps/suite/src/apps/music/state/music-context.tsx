@@ -176,6 +176,11 @@ export interface Added extends ImportOutcome {
 }
 /** Takes a change back. It rejects when that could not be saved. */
 export type Undo = () => Promise<void>;
+/** The demo's music. Without a connection it can't be asked for, and what this device keeps is read. */
+const prepared = (session: PodSession) =>
+  ensureSample(session).catch((error: unknown) => {
+    if (!(error instanceof TypeError)) throw error;
+  });
 const Context = createContext<MusicContextValue | undefined>(undefined);
 const named = (kind: string, name: string | undefined) => (name ? `${kind} ${name}` : kind);
 export function optimisticPlaylist(
@@ -318,7 +323,7 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
     dirty.current = false;
     const request = ++generation.current;
     try {
-      await ensureSample(session);
+      await prepared(session);
       let loaded = await read();
       try {
         if (
@@ -352,7 +357,7 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
     mounted.current = true;
     let live = true;
     let timer: ReturnType<typeof setTimeout>;
-    void ensureSample(session).then(
+    void prepared(session).then(
       () => {
         if (live) void refresh();
       },

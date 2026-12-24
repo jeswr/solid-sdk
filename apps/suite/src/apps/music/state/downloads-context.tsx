@@ -13,6 +13,8 @@ import {
   useState,
 } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
+import { rememberPage } from "@/shell/sync/service-worker";
+import { DOWNLOADED } from "../lib/collections";
 import {
   type DownloadStore,
   downloadSong,
@@ -21,8 +23,13 @@ import {
   readLibraryWith,
 } from "../lib/data/downloads";
 import type { Library } from "../lib/data/library";
+import { playlistHref } from "../lib/navigation";
+import { smartId } from "../lib/smart/saved";
 import { songs } from "../lib/words";
 
+const PAGES = ["", "/tracks", "/albums", "/artists", "/playlists", "/liked", "/history"].map(
+  (path) => `/music${path}`,
+);
 type Urls = readonly string[];
 export interface Downloads {
   /** Kept on this device, with the size of each file in bytes. */
@@ -185,6 +192,14 @@ export function DownloadsProvider({
       if (work.current === mine) end();
     };
   }, [webId, storageUrl, start, deletions]);
+
+  // A page that was never opened could not be shown without a connection, so these are kept too.
+  const any = kept.size > 0;
+  useEffect(() => {
+    if (any)
+      for (const page of [...PAGES, playlistHref(smartId(storageUrl, DOWNLOADED))])
+        rememberPage(page);
+  }, [any, storageUrl]);
 
   const value = useMemo<Downloads>(
     () => ({

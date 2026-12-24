@@ -47,12 +47,14 @@ vi.stubGlobal(
 const mocks = vi.hoisted(() => ({
   toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }),
   push: vi.fn(),
+  remember: vi.fn(),
   audio: (_status: Partial<AudioStatus>) => {},
 }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: mocks.push }),
   usePathname: () => "/music",
 }));
+vi.mock("../src/shell/sync/service-worker", () => ({ rememberPage: mocks.remember }));
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<Record<string, unknown>>()),
   toast: mocks.toast,
@@ -267,9 +269,9 @@ it("stops downloads that nobody wants any more, also one that is just being save
   expect(said()).toEqual([]);
 });
 /** What a new visit to Music finds on the device. */
-async function openAgain() {
+async function openAgain({ online = true } = {}) {
   const kept = indexedDB;
-  const options = withDevice(() => true, sound);
+  const options = withDevice(() => online, sound);
   vi.stubGlobal("indexedDB", kept);
   await open(h(DeviceProbe), options);
   await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
@@ -314,6 +316,20 @@ it("goes on at the next visit with what was left, one song that never answers as
   await until(() => expect(device.kept.size).toBe(2));
   await until(() => expect(said()).toHaveLength(1));
   expect([...device.waiting]).toEqual([other.urls[0]]);
+});
+
+// The demo used to stop at its own first question, and pages that were never opened were missing.
+it("opens from nothing without a connection, with what was downloaded", async () => {
+  const { urls } = await openDevice();
+  expect(mocks.remember).not.toHaveBeenCalled();
+  await act(async () => device.download(urls.slice(0, 1)));
+  await until(() => expect(device.kept.size).toBe(1));
+  const pages = mocks.remember.mock.calls.map(([path]) => path);
+  expect(pages).toEqual(expect.arrayContaining(["/music", "/music/playlists"]));
+  await act(async () => music.refresh());
+  await openAgain({ online: false });
+  expect(music.snapshot?.offline).toBe(true);
+  expect(tracks().map(({ contentUrl }) => contentUrl)).toEqual([urls[0], undefined, undefined]);
 });
 
 it("says that the device is full once, and asks for no more songs", async () => {
