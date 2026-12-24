@@ -976,6 +976,9 @@
   font: inherit;
   text-decoration: none;
 }
+.docs-page .suite-chip[data-selected] {
+  outline: 2px solid var(--ring);
+}
 .docs-page .suite-chip:hover {
   background: color-mix(in oklab, var(--primary) 16%, transparent);
 }

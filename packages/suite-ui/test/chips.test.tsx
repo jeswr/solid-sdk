@@ -1,11 +1,19 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
 
 import type { ChipRef, ResolvedChip } from "@jeswr/suite-sdk/chips/core";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { Chip, ChipEditorTools, ChipPicker, ChipText, ChipTextarea } from "../src/chips.js";
+import {
+  Chip,
+  ChipEditorTools,
+  ChipPicker,
+  ChipPickerAnchor,
+  ChipText,
+  ChipTextarea,
+} from "../src/chips.js";
 
 const bob: ChipRef = { iri: "https://bob.example/#me", label: "Bob", kind: "person" };
 const file: ChipRef = { iri: "https://pod.example/file", label: "File", kind: "file" };
@@ -62,6 +70,89 @@ describe("Chip", () => {
   });
 });
 
+describe("Chip in an editor", () => {
+  const event: ChipRef = { iri: "https://pod.example/e", label: "Launch", kind: "event" };
+  const card = () => screen.queryByRole("link", { name: "Open Launch" });
+  function setup(editing = true) {
+    const onSelect = vi.fn(() => {
+      if (editing) screen.getByTestId("text").focus();
+      return editing;
+    });
+    const tree = (selected: boolean) => (
+      <div role="dialog" aria-label="Note">
+        <div data-testid="text" tabIndex={-1} />
+        <Chip reference={event} selected={selected} onSelect={onSelect} />
+      </div>
+    );
+    const view = render(tree(false));
+    return {
+      onSelect,
+      chip: screen.getByRole("link", { name: "Launch" }),
+      select: (selected: boolean) => view.rerender(tree(selected)),
+    };
+  }
+  it("selects on a click and shows the card, which stays until the selection moves", async () => {
+    const { chip, onSelect, select } = setup();
+    // A press focuses the link first; giving that focus to the text must not close the card.
+    act(() => chip.focus());
+    expect(fireEvent.click(chip, { detail: 1 })).toBe(false);
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    select(true);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(card()?.getAttribute("href")).toBe(event.iri);
+    expect(screen.getByRole("dialog").contains(card())).toBe(true);
+    expect(document.activeElement).toBe(screen.getByTestId("text"));
+    select(false);
+    await waitFor(() => expect(card()).toBeNull());
+  });
+  it("leaves clicks with a modifier key, and clicks while reading, to the browser", () => {
+    const editing = setup();
+    for (const key of ["ctrlKey", "metaKey", "shiftKey", "altKey"])
+      expect(fireEvent.click(editing.chip, { detail: 1, [key]: true })).toBe(true);
+    expect(editing.onSelect).not.toHaveBeenCalled();
+  });
+  it("opens the item with one click while the text is only read", () => {
+    const reading = setup(false);
+    expect(fireEvent.click(reading.chip, { detail: 1 })).toBe(true);
+    expect(reading.onSelect).toHaveBeenCalledTimes(1);
+    expect(card()).toBeNull();
+  });
+  it("takes the keyboard to the card's link and back again", async () => {
+    const { chip } = setup();
+    const text = screen.getByTestId("text");
+    for (const key of ["Escape", "Tab"]) {
+      expect(fireEvent.click(chip, { detail: 0 })).toBe(false);
+      await waitFor(() => expect(document.activeElement).toBe(card()));
+      fireEvent.keyDown(card() as Element, { key });
+      await waitFor(() => expect(card()).toBeNull());
+      expect(document.activeElement).toBe(text);
+    }
+    // The card may already be there, because the pointer rests on the item.
+    fireEvent.click(chip, { detail: 1 });
+    await waitFor(() => expect(card()).toBeTruthy());
+    fireEvent.click(chip, { detail: 0 });
+    expect(document.activeElement).toBe(card());
+    fireEvent.keyDown(card() as Element, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(card());
+  });
+  it("stays closed after Escape although the pointer has only just reached the item", async () => {
+    const { chip } = setup();
+    fireEvent.pointerEnter(chip, { pointerType: "mouse" });
+    fireEvent.click(chip, { detail: 1 });
+    fireEvent.keyDown(chip, { key: "Escape" });
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    expect(card()).toBeNull();
+    fireEvent.pointerEnter(chip, { pointerType: "mouse" });
+    await waitFor(() => expect(card()).toBeTruthy());
+  });
+  it("names the kind and leaves out an owner that isn't known", async () => {
+    render(<Chip reference={event} />);
+    fireEvent.focus(screen.getByRole("link", { name: "Launch" }));
+    expect(await screen.findByText("Event")).toBeTruthy();
+    expect(screen.queryByText(/Owner/)).toBeNull();
+  });
+});
+
 describe("ChipPicker", () => {
   it("debounces search and supports arrows, selection, Escape and Tab", async () => {
     const search = vi.fn(async () => [bob, file]);
@@ -113,6 +204,19 @@ describe("ChipPicker", () => {
     await waitFor(() => expect(pending).toHaveLength(3));
     await act(async () => pending[2]?.reject());
     expect(screen.getByText("Couldn't search. Try again.")).toBeTruthy();
+  });
+  it("stays inside the dialog whose text asked for it", () => {
+    render(
+      <div role="dialog" aria-label="Note">
+        <input aria-label="Text" />
+      </div>,
+    );
+    screen.getByLabelText("Text").focus();
+    render(<ChipPickerAnchor>Inside</ChipPickerAnchor>);
+    expect(screen.getByRole("dialog").textContent).toBe("Inside");
+    act(() => (document.activeElement as HTMLElement).blur());
+    render(<ChipPickerAnchor>Outside</ChipPickerAnchor>);
+    expect(screen.getByText("Outside").parentElement).toBe(document.body);
   });
   it("supports pointer selection and closes on focus leaving the picker", async () => {
     const choose = vi.fn();
