@@ -792,6 +792,11 @@ export async function runScenario(
           ...options,
           alternative,
           pathKind: path.kind,
+          profileChanges: [
+            scenario.profileChange,
+            ...profileChanges,
+            "profileChange" in path ? path.profileChange : undefined,
+          ].filter((change) => change !== undefined) as JsonObject[],
           judgedAgent,
           collectEffects:
             path.kind === "main"
@@ -1030,6 +1035,7 @@ async function runPath(
     alternative?: Scenario["configurations"][number];
     onlyUnder?: string;
     pathKind: PathResult["pathKind"];
+    profileChanges?: readonly JsonObject[];
     beforeSolidStep?: (fixture: SolidStepFixture) => void | Promise<void>;
     judgedAgent?: string;
     collectEffects?: boolean;
@@ -5054,6 +5060,9 @@ async function runPath(
     generated: {
       commit,
       core: "scripted",
+      ...(options.profileChanges?.length
+        ? { profile: { id: profile.id, changes: options.profileChanges } }
+        : {}),
       statement: runtimes.values().next().value?.implementationStatementDigest,
       ...(scenario.jointSession?.method === SPARQ_AGGREGATE.method &&
       verifiers.jointProtocols.get(SPARQ_AGGREGATE.method)?.kind === "real"
