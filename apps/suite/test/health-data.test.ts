@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -264,10 +265,10 @@ describe("Apple Health preview and streaming writes", () => {
     await importText(
       `<HealthData>${step.replace("Apple Health", "Watch")}${step.replace("/>", ' endDate="2026-11-01 08:05:00 +0000"/>')}${step.replace("/>", ' creationDate="2026-11-01 08:06:00 +0000"/>')}</HealthData>`,
     );
-    expect((await loadMetric(store, "steps", RANGE)).buckets[0]).toMatchObject({
-      value: 4800,
-      count: 4,
-    });
+    const total = await loadMetric(store, "steps", RANGE);
+    expect(total.entries).toHaveLength(4);
+    // The watch's are kept, but not added to what the other device counted that day.
+    expect(total).toMatchObject({ buckets: [{ value: 3600, count: 3 }], overlapping: 1 });
     const shard = await store.read("observations/2026-11.ttl");
     expect(
       [...shard.document.observations].every((entry) => /#apple-[a-f0-9]{64}$/.test(entry.value)),

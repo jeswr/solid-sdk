@@ -6,7 +6,7 @@ import { BucketTable, type ChartSeries, TrendChart } from "../src/apps/health/co
 import { trendText } from "../src/apps/health/components/dashboard";
 import { recordSchema } from "../src/apps/health/components/record-sheet";
 import { ElevationDrawing, RouteDrawing } from "../src/apps/health/components/workouts-view";
-import { fingerprintAppleRecord } from "../src/apps/health/lib/browser/chunks";
+import { fingerprint } from "../src/apps/health/lib/browser/chunks";
 import { dayLabel, momentLabel } from "../src/apps/health/lib/format";
 import { act, h, key, mount } from "./drive-ui-dom";
 
@@ -235,7 +235,7 @@ it("renders a long segmented track in linear work without spread argument limits
 });
 
 it("hashes source-record identities at the browser boundary using SHA-256", async () => {
-  expect(await fingerprintAppleRecord("abc")).toBe(
+  expect(await fingerprint("abc")).toBe(
     "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
   );
 });

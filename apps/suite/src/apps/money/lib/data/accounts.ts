@@ -1,8 +1,10 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import {
   addAmounts,
   type Balance,
+  compareAmounts,
   instant,
   MoneyDocument,
   putAccount,
@@ -124,6 +126,36 @@ export async function renameAccount(client: MoneyClient, id: string, label: stri
     async () => {
       if (!loaded.document.accounts().some((row) => row.id === id)) throw new MoneyIoError(412);
       putAccount(loaded.document, { id, label });
+      await store.write(loaded.url, loaded.document, loaded.condition);
+    },
+    read,
+  );
+}
+/**
+ * Changes the recorded balance that an account's later transactions count from, so its current
+ * balance moves by as much. `was` is that record as the person saw it: if it has changed since,
+ * nothing is written.
+ */
+export async function correctBalance(client: MoneyClient, was: Balance, amount: string) {
+  parseMoney(was.currency, amount);
+  const store = storeOf(client);
+  const read = () => store.read(was.id.slice(0, was.id.indexOf("#")));
+  const loaded = await read();
+  const holds = (value: typeof loaded, expected: string) =>
+    value.document
+      .balances()
+      .some(
+        (row) =>
+          row.id === was.id &&
+          row.currency === was.currency &&
+          compareAmounts(row.amount, expected) === 0,
+      );
+  await reconcileMutation(
+    loaded,
+    (value) => holds(value, amount),
+    async () => {
+      if (!holds(loaded, was.amount)) throw new MoneyIoError(412);
+      putBalance(loaded.document, { ...was, amount });
       await store.write(loaded.url, loaded.document, loaded.condition);
     },
     read,

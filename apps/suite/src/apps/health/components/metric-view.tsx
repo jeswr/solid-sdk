@@ -240,6 +240,12 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
               </div>
             ))}
           </dl>
+          {primaryData && primaryData.overlapping > 0 && (
+            <p className="hlt-muted hlt-small">
+              Where more than one device, app or file has the same day, the one with the highest
+              total counts. They aren't added together.
+            </p>
+          )}
           <section>
             <div className="hlt-section-heading">
               <h2 ref={heading} tabIndex={-1}>

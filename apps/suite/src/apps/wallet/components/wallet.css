@@ -33,6 +33,10 @@
   margin-bottom: var(--space-4);
 }
 
+.wallet-notice > p {
+  flex: 1 1 16rem;
+}
+
 /* Heading, search and the one action */
 .wallet-header {
   display: flex;
@@ -363,6 +367,8 @@
   white-space: pre-wrap;
 }
 .wallet-detail-foot {
+  flex: 1;
+  min-width: 0;
   border-top: 1px solid var(--border);
   padding-top: var(--space-4);
 }
@@ -588,6 +594,69 @@
   max-height: 12rem;
   font-family: var(--font-mono, monospace);
 }
+
+/* The code on a card */
+.wallet-code-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+}
+.wallet-code-field legend {
+  font-weight: 500;
+  margin-bottom: var(--space-1);
+}
+.wallet-code-field .wallet-file[data-busy] {
+  opacity: 0.6;
+}
+.wallet-code-field select {
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--foreground);
+}
+/* White in every theme, as on the card. */
+.wallet-code-preview {
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: white;
+  color: black;
+  text-align: center;
+}
+.wallet-code-preview svg {
+  max-width: 100%;
+  max-height: 11rem;
+}
+.wallet-scanner {
+  display: grid;
+  gap: var(--space-2);
+}
+.wallet-scanner video {
+  width: 100%;
+  max-height: 45dvh;
+  border-radius: var(--radius-lg);
+  background: black;
+  object-fit: contain;
+}
+.wallet-code {
+  width: 100%;
+}
+.wallet-code figcaption {
+  padding: var(--space-2) var(--space-4) 0;
+  font-size: 1.25rem;
+  letter-spacing: 0.08em;
+  overflow-wrap: anywhere;
+}
+.wallet-code-wait {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-2);
+  padding: var(--space-4);
+}
+
 .wallet-form-foot {
   justify-content: flex-end;
   position: sticky;

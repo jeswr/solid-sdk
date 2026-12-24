@@ -77,6 +77,9 @@ function ScatterPlot({
     yd = extent(points.map((p) => p.y));
   const x = linearScale(xd, [left, right]),
     y = linearScale(yd, [bottom, top]);
+  // Three round values can leave a single label on a narrow plot, which gives no scale.
+  const few = niceTicks(...xd, width < 480 ? 3 : 5);
+  const xTicks = few.length < 2 ? niceTicks(...xd, 5) : few;
   const marks: Mark[] = points.map((p) => ({
     key: p.id,
     px: x(p.x),
@@ -111,7 +114,7 @@ function ScatterPlot({
           label={withUnit(yLabel, yUnit)}
         />
         <XAxis
-          values={niceTicks(...xd, width < 480 ? 3 : 5)}
+          values={xTicks}
           scale={x}
           bottom={bottom}
           format={formatX}

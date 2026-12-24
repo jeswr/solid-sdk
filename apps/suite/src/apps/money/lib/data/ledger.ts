@@ -5,11 +5,13 @@
 import {
   addAmounts,
   type Category,
+  compareAmounts,
   DEFAULT_DESCRIPTION,
   isTransactionWritable,
   MoneyDocument,
   createTransfer as modelTransfer,
   monthKey,
+  parseAmount,
   parseMoney as parseMoneyDocument,
   putTransaction,
   type Range,
@@ -21,13 +23,21 @@ import {
 } from "@jeswr/solid-money";
 import { Container } from "@solid/object";
 import { DataFactory } from "n3";
-import { MoneyIoError, type MoneyStore, takeTransaction } from "../model";
-import { parseMoney } from "../reports";
+import { readNumber } from "@/lib/amounts";
+import {
+  carryTransactions,
+  MoneyIoError,
+  type MoneyStore,
+  missingFrom,
+  takeTransaction,
+} from "../model";
+import { minorUnits, parseMoney } from "../reports";
 import type { AccountSummary } from "./accounts";
 import { loadCategories, resolveCategory } from "./categories";
 import { type MoneyClient, storeOf } from "./container";
+import { titleOf } from "./figures";
 import { assertImportDeletionAllowed } from "./import";
-import { reconcileMutation } from "./mutations";
+import { outcomeOf, reconcileMutation } from "./mutations";
 
 /** Shown when a stored record holds links Money could not read; saving would erase them. */
 export const READ_ONLY_TRANSACTION =
@@ -79,6 +89,40 @@ export interface LedgerFilters {
   /** What each account is called, so that a transfer is found by the names its row shows. */
   accountNames?: ReadonlyMap<string, string> | undefined;
 }
+/** What a search means as an amount in each currency, kept for as long as the filters are. */
+const amountsSought = new WeakMap<LedgerFilters, Map<string, readonly string[]>>();
+function amountsIn(filters: LedgerFilters, query: string, currency: string): readonly string[] {
+  const known = amountsSought.get(filters) ?? new Map<string, readonly string[]>();
+  amountsSought.set(filters, known);
+  let found = known.get(currency);
+  if (!found) {
+    let digits: number | undefined;
+    try {
+      digits = minorUnits(currency);
+    } catch {
+      // Not a currency Money knows, but its amounts can still be looked for.
+    }
+    const read = readNumber(query, { currency, ...(digits === undefined ? {} : { digits }) });
+    found =
+      read.kind === "number"
+        ? [read.value]
+        : read.kind === "unclear"
+          ? [read.whole, read.fraction]
+          : [];
+    known.set(currency, found);
+  }
+  return found;
+}
+/** "12" finds 12.00 to 12.99, and "12.50" just that, whichever way the money went. */
+function hasAmount(row: Transaction, filters: LedgerFilters, query: string) {
+  const size = parseAmount(row.amount.replace("-", ""));
+  return amountsIn(filters, query, row.currency).some((typed) => {
+    const sought = typed.replace("-", "");
+    return sought.includes(".")
+      ? compareAmounts(sought, size) === 0
+      : size.split(".")[0] === sought;
+  });
+}
 /** Whether a row passes the filters; a category includes the ones under it. */
 export function matchesFilters(
   row: Transaction,
@@ -106,7 +150,8 @@ export function matchesFilters(
     (!filters.query ||
       `${row.payee ?? ""} ${row.description} ${names.join(" to ")}`
         .toLowerCase()
-        .includes(filters.query.toLowerCase())) &&
+        .includes(filters.query.toLowerCase()) ||
+      hasAmount(row, filters, filters.query)) &&
     (!filters.sign || (filters.sign === "out") === row.amount.startsWith("-"))
   );
 }
@@ -165,6 +210,40 @@ export async function addTransaction(
   await store.write(shard.url, shard.document, shard.condition);
   return row;
 }
+/** The same statements under labels of their own, so that they can go into another document. */
+export const relabelled = async (document: MoneyDocument, url: string) =>
+  parseMoneyDocument(await serialiseMoney(document), url);
+function copyOf(document: MoneyDocument) {
+  const copy = new MoneyDocument();
+  for (const quad of document.dataset) copy.dataset.add(quad);
+  return copy;
+}
+/**
+ * Before an old copy goes, what was said about it after it had been copied: an earlier try may
+ * have stopped in between, and another app written since. `removed` is that old copy and `put`
+ * writes the edit. Adds it to `destination`, and returns what tells whether a document has it all.
+ */
+export async function carryLater(
+  removed: MoneyDocument,
+  url: string,
+  ids: ReadonlyMap<string, string>,
+  destination: MoneyDocument,
+  put: (document: MoneyDocument) => void,
+) {
+  const copy = new MoneyDocument();
+  carryTransactions(await relabelled(removed, url), ids, copy);
+  put(copy);
+  const expected = await relabelled(copy, url);
+  const missing = missingFrom(destination, expected);
+  // Two amounts for one record would make it unreadable.
+  if (missing.some(({ predicate }) => predicate.value === V.amountNode))
+    throw new MoneyIoError(412);
+  for (const quad of missing) destination.dataset.add(quad);
+  return {
+    added: missing.length > 0,
+    isIn: (document: MoneyDocument) => missingFrom(document, expected).length === 0,
+  };
+}
 export async function updateTransaction(
   client: MoneyClient,
   original: Transaction,
@@ -200,12 +279,34 @@ export async function updateTransaction(
       throw new Error(UNREADABLE_DESCRIPTION);
     const readDestination = () => store.read(moved.id.slice(0, moved.id.indexOf("#")));
     const destination = await readDestination();
+    const isSaved = (loaded: typeof destination) =>
+      loaded.document.transactions().some((row) => sameTransaction(row, moved));
+    if (current && isSaved(destination)) {
+      const removed = new MoneyDocument();
+      takeTransaction(copyOf(source.document), current.id, removed);
+      const { added } = await carryLater(
+        removed,
+        source.url,
+        new Map([[current.id, moved.id]]),
+        destination.document,
+        (document) => putTransaction(document, moved),
+      );
+      if (added) await store.write(destination.url, destination.document, destination.condition);
+    }
     await reconcileMutation(
       destination,
-      (loaded) => loaded.document.transactions().some((row) => sameTransaction(row, moved)),
+      isSaved,
       async () => {
         if (!current || destination.document.transactions().some((row) => row.id === moved.id))
           throw new MoneyIoError(412);
+        // Everything stored about it goes along, also what other apps said, and then the edit.
+        const removed = new MoneyDocument();
+        takeTransaction(copyOf(source.document), current.id, removed);
+        carryTransactions(
+          await relabelled(removed, source.url),
+          new Map([[current.id, moved.id]]),
+          destination.document,
+        );
         putTransaction(destination.document, moved);
         await store.write(destination.url, destination.document, destination.condition);
       },
@@ -256,30 +357,27 @@ export function sameTransaction(left: Transaction, right: Transaction) {
   ).every((key) => left[key] === right[key]);
 }
 /**
- * Deletes the transaction from the document version whose record we checked. Returns what it
- * removed, also when the answer was lost and only a second look shows that it is gone: a 412
- * can't tell our own delete from someone else's, and restoring refuses if the ID was reused.
- * Nothing is returned when the transaction was already gone before.
+ * Deletes the transaction from the document version whose record we checked. A 412 whose second
+ * look shows it gone counts as done: that can't tell our own delete from someone else's, and
+ * restoring refuses if the ID was reused.
  */
 async function deleteAtVersion(
   client: MoneyClient,
   row: Transaction,
   loaded: Awaited<ReturnType<MoneyStore["read"]>>,
-): Promise<MoneyDocument | undefined> {
+): Promise<void> {
   const store = storeOf(client);
-  const removed = new MoneyDocument();
   await reconcileMutation(
     loaded,
     (value) => !value.document.transactions().some((current) => current.id === row.id),
     async () => {
       if (!loaded.document.transactions().some((value) => sameTransaction(value, row)))
         throw new MoneyIoError(412);
-      takeTransaction(loaded.document, row.id, removed);
+      takeTransaction(loaded.document, row.id, new MoneyDocument());
       await store.write(loaded.url, loaded.document, loaded.condition);
     },
     () => store.read(loaded.url),
   );
-  return removed.dataset.size ? removed : undefined;
 }
 const TRANSFERS_IN_SELECTION =
   "Transfer legs must be changed together. Exclude transfers from your selection.";
@@ -350,10 +448,31 @@ export async function bulkCategorise(
 export interface DeletedRecords {
   readonly rows: readonly Transaction[];
   readonly turtle: string;
+  /** From `copiesOf`. */
+  readonly copies?: readonly string[];
+  /** The IDs of both sides of each transfer: one never comes back without the other. */
+  readonly pairs?: readonly (readonly string[])[];
 }
 export interface DeletedTransaction {
   readonly row: Transaction;
   readonly turtle: string;
+  readonly copies?: readonly string[];
+}
+/**
+ * Other records whose address ends like that of one about to go: the second copy that a stopped
+ * move leaves, or another app's own way of naming. Undo must know that they didn't take its place.
+ */
+export async function copiesOf(client: MoneyClient, rows: readonly Transaction[]) {
+  const going = new Set(rows.map(({ id }) => id));
+  const keys = new Set(rows.map(({ id }) => transactionKey(id)));
+  try {
+    return (await allTransactions(client))
+      .map(({ id }) => id)
+      .filter((id) => keys.has(transactionKey(id)) && !going.has(id));
+  } catch {
+    // A month that can't be read stops no deletion; Undo then refuses where it isn't sure.
+    return [];
+  }
 }
 /** Deletes a transaction, and returns what `restoreTransaction` needs to bring it back. */
 export async function deleteTransaction(
@@ -365,8 +484,48 @@ export async function deleteTransaction(
   if (current?.debitAccount || current?.creditAccount) throw new Error(TRANSFER_LEGS_TOGETHER);
   if (isStoredTransfer(loaded.document, row.id)) throw new Error(TRANSFER_WITHOUT_ACCOUNTS);
   if (current) await assertStatementsImported(client, loaded.document, current.id);
-  const removed = await deleteAtVersion(client, row, loaded);
-  return current && removed ? { row: current, turtle: await serialiseMoney(removed) } : undefined;
+  if (!current) return undefined;
+  // Kept beforehand: when the answer is lost, this is what Undo needs.
+  const removed = new MoneyDocument();
+  takeTransaction(copyOf(loaded.document), row.id, removed);
+  const deleted = {
+    row: current,
+    turtle: await serialiseMoney(removed),
+    copies: await copiesOf(client, [current]),
+  };
+  const outcome = await outcomeOf(
+    () => deleteAtVersion(client, row, loaded),
+    () => storeOf(client).read(loaded.url),
+    ({ document }) => !document.transactions().some((value) => value.id === row.id),
+  );
+  if (outcome.state === "undone") throw outcome.cause;
+  if (outcome.state === "unknown")
+    throw new PartlyDeletedError(
+      [{ rows: [current], ...deleted }],
+      outcome.cause,
+      MAYBE_DELETED,
+      ...MAYBE_OFFER,
+    );
+  return deleted;
+}
+/** Shown when neither the answer to a delete nor the pod itself could be read. */
+export const MAYBE_DELETED =
+  "The connection dropped, so Money can't tell whether this was deleted.";
+export const MAYBE_OFFER = ["If it was deleted, Undo brings it back", "Undo"] as const;
+/**
+ * A deletion that stopped part-way, or may have. `deleted` brings back all that went or may have
+ * gone: restoring skips what is still there. `offer` and `action` are the words of that offer.
+ */
+export class PartlyDeletedError extends Error {
+  constructor(
+    readonly deleted: DeletedRecords[],
+    cause: unknown,
+    message: string,
+    readonly offer = "Only part of this was deleted",
+    readonly action = "Put it back",
+  ) {
+    super(message, { cause });
+  }
 }
 /**
  * An unreadable derivedFrom is left out of the listed record: check every stored value, so
@@ -386,64 +545,121 @@ export const TRANSACTION_REPLACED =
 /** Shown when a deletion that spanned two months is only half undone. */
 export const PARTLY_RESTORED =
   "One side of this transfer is back, but the other isn't yet. Try again to bring it back too.";
-/** Puts a deleted transaction back exactly as it was stored, under the same ID. */
+/** What can't be brought back at all, so trying again is of no use. */
+export class ReplacedError extends Error {}
+/** Puts a deleted transaction back with all that was stored about it, under the same ID. */
 export const restoreTransaction = (
   client: MoneyClient,
-  { row, turtle }: DeletedTransaction,
-): Promise<void> => restoreRecords(client, [{ rows: [row], turtle }]);
+  deleted: DeletedTransaction,
+): Promise<void> => restoreRecords(client, [{ rows: [deleted.row], ...deleted }]);
+/** The IDs of those of `rows` that a document holds as they were in `stored`. */
+function backIn(document: MoneyDocument, stored: MoneyDocument, rows: readonly Transaction[]) {
+  const items = new Map(document.listTransactions().items.map((item) => [item.id, item]));
+  return rows
+    .filter((row) => {
+      const now = items.get(row.id);
+      return (
+        now &&
+        sameTransaction(now, row) &&
+        [...stored.dataset.match(DataFactory.namedNode(row.id))].every(
+          (quad) => quad.object.termType === "BlankNode" || document.dataset.has(quad),
+        )
+      );
+    })
+    .map(({ id }) => id);
+}
 /**
- * Puts deleted records back, one write for each document. Nothing is written unless all of them
- * can come back, and a second try skips the documents that are done.
+ * Puts deleted records back, one write for each document. A second try skips what is back. What
+ * something else has replaced stays away, with the other side of a transfer; once the rest is
+ * back, a `ReplacedError` names it. A blank node that a record still there also points at comes
+ * back as a copy.
  */
 export async function restoreRecords(
   client: MoneyClient,
   parts: readonly DeletedRecords[],
+  partly = PARTLY_RESTORED,
 ): Promise<void> {
   const store = storeOf(client);
-  const writes: (() => Promise<void>)[] = [];
+  const months: {
+    rows: readonly Transaction[];
+    stored: MoneyDocument;
+    loaded: Awaited<ReturnType<MoneyStore["read"]>>;
+  }[] = [];
+  const back = new Set<string>();
   for (const { rows, turtle } of parts) {
     const url = documentOf((rows[0] as Transaction).id);
     // Parsing gives its blank nodes labels of their own, so they can't meet others in the month.
-    const stored = [...(await parseMoneyDocument(turtle, url)).dataset];
-    const isBack = (document: MoneyDocument) => {
-      const { items } = document.listTransactions();
-      return (
-        rows.every((row) => items.some((value) => sameTransaction(value, row))) &&
-        stored.every(
-          (quad) =>
-            quad.subject.termType === "BlankNode" ||
-            quad.object.termType === "BlankNode" ||
-            document.dataset.has(quad),
-        )
-      );
-    };
+    const stored = await parseMoneyDocument(turtle, url);
     const loaded = await store.read(url);
-    const { document } = loaded;
-    if (isBack(document)) continue;
-    const used = new Set((await allTransactions(client)).map((row) => transactionKey(row.id)));
-    // A move keeps the key, so look in every month. An older layout can leave the ID in use as
-    // another record's amount, which is no reuse of it.
-    if (
-      rows.some(
-        (row) =>
-          used.has(transactionKey(row.id)) ||
-          [...document.node(row.id).types].some((type) => type !== V.amountClass),
-      )
-    )
-      throw new Error(TRANSACTION_REPLACED);
-    for (const quad of stored) document.dataset.add(quad);
-    // Never save a mixture of this record and statements made about its ID since.
-    if (!isBack(document)) throw new Error(TRANSACTION_REPLACED);
-    writes.push(() => saveDocument(store, loaded, isBack));
+    for (const id of backIn(loaded.document, stored, rows)) back.add(id);
+    months.push({ rows, stored, loaded });
   }
-  for (const [index, write] of writes.entries()) {
+  const away = months.flatMap(({ rows }) => rows).filter(({ id }) => !back.has(id));
+  if (!away.length) return;
+  // A move keeps the key, so look in every month, but not at what was there already or is
+  // brought back here itself.
+  const known = new Set(
+    parts.flatMap(({ rows, copies = [] }) => [...rows.map(({ id }) => id), ...copies]),
+  );
+  const used = new Set(
+    (await allTransactions(client)).flatMap(({ id }) => (known.has(id) ? [] : transactionKey(id))),
+  );
+  const lost = new Set<string>();
+  for (const { rows, loaded } of months)
+    for (const { id } of rows)
+      if (
+        !back.has(id) &&
+        (used.has(transactionKey(id)) ||
+          // An older layout can leave the ID in use as another record's amount: no reuse of it.
+          [...loaded.document.node(id).types].some((type) => type !== V.amountClass))
+      )
+        lost.add(id);
+  const restored = ({ rows, stored, loaded }: (typeof months)[number]) => {
+    const rest = copyOf(stored);
+    for (const { id } of rows)
+      if (back.has(id) || lost.has(id)) takeTransaction(rest, id, new MoneyDocument());
+    const document = copyOf(loaded.document);
+    for (const quad of rest.dataset) document.dataset.add(quad);
+    return document;
+  };
+  const ready = () => {
+    for (const pair of parts.flatMap(({ pairs = [] }) => pairs))
+      if (pair.some((id) => lost.has(id)))
+        for (const { id } of away) if (pair.includes(id)) lost.add(id);
+    return months.map((month) => ({ ...month, document: restored(month) }));
+  };
+  let plan = ready();
+  for (let size = -1; size !== lost.size; ) {
+    size = lost.size;
+    // Never save a mixture of a record and statements made about its ID since.
+    for (const { rows, stored, document } of plan) {
+      const whole = new Set(backIn(document, stored, rows));
+      for (const { id } of rows) if (!whole.has(id)) lost.add(id);
+    }
+    if (lost.size > size) plan = ready();
+  }
+  const isWanted = ({ id }: Transaction) => !lost.has(id);
+  const writes = plan.filter(({ rows }) => rows.some((row) => isWanted(row) && !back.has(row.id)));
+  for (const [index, { rows, stored, loaded, document }] of writes.entries()) {
+    const wanted = rows.filter(isWanted);
     try {
-      await write();
+      await saveDocument(
+        store,
+        { ...loaded, document },
+        (now) => backIn(now, stored, wanted).length === wanted.length,
+      );
     } catch (cause) {
-      if (index || writes.length < parts.length) throw new Error(PARTLY_RESTORED, { cause });
+      if (index || back.size) throw new Error(partly, { cause });
       throw cause;
     }
   }
+  const gone = away.filter((row) => !isWanted(row));
+  if (!gone.length) return;
+  if (gone.length === away.length && !back.size) throw new ReplacedError(TRANSACTION_REPLACED);
+  const others = gone.length - 1;
+  throw new ReplacedError(
+    `“${titleOf(gone[0] as Transaction)}”${others ? ` and ${others.toLocaleString()} more` : ""} can't be brought back, because something else has been saved in ${others ? "their" : "its"} place. The rest are back.`,
+  );
 }
 /** Saves a changed document over the version it was read at; a lost answer is looked up. */
 export function saveDocument(

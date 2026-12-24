@@ -34,6 +34,8 @@ interface ObservationBase {
   readonly unit: string;
   readonly effective: string;
   readonly source: string;
+  /** Anything else a reader needs, written after the source in the note. */
+  readonly detail?: string;
 }
 
 export type ObservationInput = ObservationBase &
@@ -45,7 +47,9 @@ export type ObservationInput = ObservationBase &
           | "heartRate"
           | "steps"
           | "bodyTemperature"
-          | "oxygenSaturation";
+          | "oxygenSaturation"
+          | "sleepDuration"
+          | "exerciseDuration";
         readonly value: number;
       }
     | { readonly metric: "bloodPressure"; readonly value: BloodPressureValue }
@@ -65,6 +69,13 @@ export interface ConditionInput {
   readonly onset: string;
 }
 
+/** A vaccine that was given. */
+export interface ImmunizationInput {
+  readonly id: string;
+  readonly name: string;
+  readonly occurrence: string;
+}
+
 /** One occasion a medication was taken, or due and left out. */
 export interface AdministrationInput {
   readonly id: string;
@@ -78,6 +89,7 @@ export interface HealthRecords {
   readonly medications: readonly MedicationInput[];
   readonly conditions: readonly ConditionInput[];
   readonly administrations?: readonly AdministrationInput[];
+  readonly immunizations?: readonly ImmunizationInput[];
 }
 
 export interface FhirExportOptions {
@@ -148,11 +160,22 @@ export interface ConditionResource extends ResourceBase {
   onsetDateTime: string;
 }
 
+export interface ImmunizationResource extends ResourceBase {
+  resourceType: "Immunization";
+  status: "completed";
+  vaccineCode: { text: string };
+  /** R4 names this one `patient`, where every other kind here has `subject`. */
+  patient: Subject;
+  subject?: never;
+  occurrenceDateTime: string;
+}
+
 export type FhirResource =
   | ObservationResource
   | MedicationStatementResource
   | MedicationAdministrationResource
-  | ConditionResource;
+  | ConditionResource
+  | ImmunizationResource;
 
 export interface FhirBundle {
   resourceType: "Bundle";

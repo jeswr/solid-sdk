@@ -26,6 +26,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useDiscardQuestion } from "@/components/discard-question";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { useConnectionState } from "@/shell/sync/connection-state";
+import { type CodedItem, codeProblem, drawsNumber, parseCode } from "../lib/card-code";
 import {
   CARD_TYPES,
   type CardType,
@@ -35,10 +36,12 @@ import {
   storedTags,
 } from "../lib/card-types";
 import { claimLabel } from "../lib/claims";
+import { drawCode } from "../lib/code-engine";
 import { addYears, localDay, storedDay } from "../lib/dates";
 import { useWallet } from "../state/wallet-context";
 import { useBlobUrl } from "./attached-file";
 import { CardIcon, cardColour } from "./card-face";
+import { CodeField } from "./code-field";
 
 const FILE_TYPES = ["image/jpeg", "image/png", "image/webp", "application/pdf"];
 const MAX_FILE_BYTES = 10_485_760;
@@ -168,6 +171,7 @@ export function ItemForm({
               item={item}
               type={type}
               busy={busy}
+              hidden={step !== "fields"}
               save={save}
               changeType={() => setPicking(true)}
               onUnsaved={setUnsaved}
@@ -193,26 +197,36 @@ function useUnsaved(unsaved: boolean, onUnsaved: (unsaved: boolean) => void) {
   }, [unsaved, onUnsaved]);
 }
 
-function useOnline() {
-  const { session } = useWallet();
-  const connection = useConnectionState();
-  return session.mode === "demo" || connection === "online";
-}
+const useOnline = () => useConnectionState() === "online";
 const message = (reason: unknown) =>
   reason instanceof Error ? reason.message : "Couldn't read this. Check it and try again.";
+
+/** Why a card's own code can't be saved as it stands. */
+async function unfit(token: string): Promise<string | undefined> {
+  const code = parseCode(token);
+  if (!code) return undefined;
+  const problem = codeProblem(code);
+  if (problem) return problem;
+  // Without the drawing module there is no telling, and that is no reason not to save.
+  const drawing = await drawCode(code).catch(() => undefined);
+  return drawing?.shape === "none" ? drawing.problem : undefined;
+}
 
 function CardForm({
   item,
   type,
   busy,
+  hidden,
   save,
   changeType,
   onUnsaved,
   close,
 }: {
-  item?: WalletRecord | undefined;
+  item?: (WalletRecord & CodedItem) | undefined;
   type: CardType;
   busy: boolean;
+  /** Behind the picker of another kind. */
+  hidden: boolean;
   save: Save;
   changeType: () => void;
   onUnsaved: (unsaved: boolean) => void;
@@ -223,6 +237,7 @@ function CardForm({
   const signed = !!item?.credential;
   const [name, setName] = useState(item?.name ?? "");
   const [identifier, setIdentifier] = useState(item?.identifier ?? "");
+  const [code, setCode] = useState(item?.code ?? "");
   const [issuer, setIssuer] = useState(item?.issuerName ?? "");
   const [holder, setHolder] = useState(item?.holderName ?? "");
   const [from, setFrom] = useState(item?.validFrom ? storedDay(item.validFrom) : "");
@@ -230,9 +245,20 @@ function CardForm({
   const [notes, setNotes] = useState(item?.notes ?? "");
   const [tags, setTags] = useState((item ? ownTags(item) : []).join(", "));
   const [file, setFile] = useState<File>();
-  const typed = JSON.stringify([name, identifier, issuer, holder, from, expires, notes, tags]);
+  const typed = JSON.stringify([
+    name,
+    identifier,
+    code,
+    issuer,
+    holder,
+    from,
+    expires,
+    notes,
+    tags,
+  ]);
   const [asOpened] = useState(typed);
   useUnsaved(typed !== asOpened || !!file, onUnsaved);
+  const [reading, setReading] = useState(false);
   const [error, setError] = useState("");
   const alert = useRef<HTMLParagraphElement>(null);
   const picture = useBlobUrl(file?.type.startsWith("image/") ? file : undefined);
@@ -240,6 +266,7 @@ function CardForm({
   // saved out of sight.
   const hasFrom = !signed && (type.from || !!item?.validFrom || !!from);
   const hasHolder = !signed && (type.holder || !!item?.holderName || !!holder);
+  const hasCode = !signed && (type.scannable || !!item?.code || !!code);
   const start = from || localDay(new Date());
   function fail(text: string) {
     setError(text);
@@ -260,26 +287,27 @@ function CardForm({
     const until = signed ? item.expires : inputDate(expires);
     if (validFrom && until && validFrom > until)
       throw new Error("The expiry date is before the start date.");
+    const problem = code !== (item?.code ?? "") ? await unfit(code) : undefined;
+    if (problem) throw new Error(problem);
     const now = new Date();
-    await save(
-      {
-        created: item?.created ?? now,
-        modified: now,
-        name: name.trim() || defaultName(type, issuer),
-        kind: type.kind,
-        identifier: identifier.trim() || undefined,
-        issuerName: issuer.trim() || undefined,
-        holderName: holder.trim() || undefined,
-        validFrom,
-        expires: until,
-        notes: notes.trim() || undefined,
-        tags: storedTags(tags),
-        favourite: item?.favourite ?? false,
-        file: item?.file,
-        credential: item?.credential,
-      },
-      { file },
-    );
+    const data: CodedItem = {
+      created: item?.created ?? now,
+      modified: now,
+      name: name.trim() || defaultName(type, issuer),
+      kind: type.kind,
+      identifier: identifier.trim() || undefined,
+      code: code || undefined,
+      issuerName: issuer.trim() || undefined,
+      holderName: holder.trim() || undefined,
+      validFrom,
+      expires: until,
+      notes: notes.trim() || undefined,
+      tags: storedTags(tags),
+      favourite: item?.favourite ?? false,
+      file: item?.file,
+      credential: item?.credential,
+    };
+    await save(data, { file });
   }
   const text = (
     key: string,
@@ -321,6 +349,17 @@ function CardForm({
         </div>
       )}
       {!signed && text("identifier", type.numberLabel, identifier, setIdentifier)}
+      {hasCode && (
+        <CodeField
+          code={code}
+          setCode={setCode}
+          number={identifier}
+          setNumber={setIdentifier}
+          fromNumber={drawsNumber(type)}
+          hidden={hidden}
+          onReading={setReading}
+        />
+      )}
       {!signed && text("issuer", type.issuerLabel, issuer, setIssuer, type.issuerExample)}
       {text("name", "Name for this card", name, setName, defaultName(type, issuer))}
       {hasHolder && text("holder", "Name on the card", holder, setHolder)}
@@ -435,7 +474,7 @@ function CardForm({
         <Button variant="outline" onClick={close} disabled={busy}>
           Cancel
         </Button>
-        <Button type="submit" disabled={!online || busy}>
+        <Button type="submit" disabled={!online || busy || reading}>
           {busy ? "Saving…" : item ? "Save changes" : "Add to wallet"}
         </Button>
       </div>

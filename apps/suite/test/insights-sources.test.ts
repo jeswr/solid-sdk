@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { buildTask, Task, taskSubject } from "@jeswr/solid-task-model";
 import { DataFactory } from "n3";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -73,10 +74,25 @@ beforeEach(() => {
   mock.range.mockResolvedValue({ events: [], warnings: [] });
 });
 describe("source adapters", () => {
+  it("takes a day's steps and sleep from one source, as Health does", async () => {
+    const at = (time: string) => new Date(`2026-10-02T${time}:00Z`);
+    mock.health.mockResolvedValue(
+      [
+        { kind: "steps", value: 3000, at: at("09:00"), source: "iPhone" },
+        { kind: "steps", value: 5000, at: at("18:00"), source: "iPhone" },
+        { kind: "steps", value: 8500, at: at("12:00"), source: "Watch" },
+        { kind: "sleep", value: 25_200, at: at("07:00"), source: "a.csv" },
+        { kind: "sleep", value: 21_600, at: at("07:30"), source: "b.csv" },
+      ].map((entry, index) => ({ iri: `x#${index}`, ...entry })),
+    );
+    const [steps, sleep] = await healthSource.read(context);
+    expect(steps?.points).toEqual([{ at: "2026-10-02", value: 8500 }]);
+    expect(sleep?.points).toEqual([{ at: "2026-10-02", value: 420 }]);
+  });
   it("declares health aggregations and converts sleep seconds to minutes", async () => {
     mock.health.mockResolvedValue([
-      { kind: "steps", value: 8500, at: now },
-      { kind: "sleep", value: 25200, at: now },
+      { kind: "steps", value: 8500, at: now, source: "Watch" },
+      { kind: "sleep", value: 25200, at: now, source: "Watch" },
       { kind: "heartRate", value: 60, at: now },
     ]);
     const result = await healthSource.read(context);

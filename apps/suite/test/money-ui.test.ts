@@ -4,6 +4,7 @@
 
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
+import type { Transaction } from "@jeswr/solid-money";
 import { Fragment } from "react";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { act, click, deferred, h, key, mount } from "./drive-ui-dom";
@@ -28,9 +29,10 @@ import { ImportScreen } from "../src/apps/money/components/import";
 import { LedgerScreen, TransactionsScreen } from "../src/apps/money/components/ledger";
 import { AccountDialog, Amount, typedAmount } from "../src/apps/money/components/money-forms";
 import { OverviewScreen } from "../src/apps/money/components/overview";
+import { ReportsScreen } from "../src/apps/money/components/reports";
 import { TransactionDialog } from "../src/apps/money/components/transaction-dialog";
 import { parseMoney as budgetAmount } from "../src/apps/money/lib/budget";
-import { createAccount } from "../src/apps/money/lib/data/accounts";
+import { type AccountType, createAccount } from "../src/apps/money/lib/data/accounts";
 import { loadBudgetHistory, saveBudgetAssignments } from "../src/apps/money/lib/data/budget";
 import { saveCategories } from "../src/apps/money/lib/data/categories";
 import { provision, storeOf } from "../src/apps/money/lib/data/container";
@@ -41,6 +43,7 @@ import {
   bulkCategorise,
   categorised,
   createTransfer,
+  deleteTransaction,
 } from "../src/apps/money/lib/data/ledger";
 import { importRules, loadRules } from "../src/apps/money/lib/data/rules";
 import {
@@ -1069,64 +1072,77 @@ it.each([
   "failed first",
   "partially deleted",
   "lost response",
-] as const)("retains unresolved delete targets after %s and retries them", async (phase) => {
+  "lost connection",
+] as const)("deletes a selection at once, and offers Undo for what went after %s", async (phase) => {
   const f = await setup();
-  const second = await addTransaction(f.session, "second", {
+  const { toast } = await import("@jeswr/suite-ui");
+  const [told, spare, failed] = (["success", "message", "error"] as const).map((kind) => {
+    const spy = vi.spyOn(toast, kind);
+    onTestFinished(() => spy.mockRestore());
+    return spy;
+  }) as [ReturnType<typeof vi.spyOn>, ReturnType<typeof vi.spyOn>, ReturnType<typeof vi.spyOn>];
+  // In another month, so that it takes two writes.
+  await addTransaction(f.session, "second", {
     account: f.id,
-    postingTime: money.today,
+    postingTime: "2026-02-03",
     description: "Second purchase",
     currency: "GBP",
     amount: "-5",
   });
   await act(() => money.refresh());
+  const before = await allTransactions(f.session);
   await screen(f, h(LedgerScreen, { accountId: f.id }));
   await click(button("Select", f.app.host));
   for (const label of ["Market", "Second purchase"])
     await click(must(f.app.host.querySelector(`input[aria-label="Select ${label}"]`)));
-  await click(button("Delete selected"));
-  expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
-    "Delete 2 transactions?",
-  );
   let writes = 0;
-  let failed = false;
+  let down = false;
   const entered = deferred<void>();
   const release = deferred<void>();
   f.intercept(async (input, init) => {
+    if (down) throw new TypeError("Failed to fetch");
     if (init?.method === "PUT" && String(input).includes("transactions/")) {
       writes++;
-      if (!failed && writes === (phase === "partially deleted" ? 2 : 1)) {
-        failed = true;
-        if (phase === "lost response") await f.pod.fetch(input, init);
+      if (writes === (phase === "failed first" ? 1 : 2)) {
+        if (phase.startsWith("lost")) await f.pod.fetch(input, init);
+        down = phase === "lost connection";
         entered.resolve();
         await release.promise;
-        throw new Error("Delete failed");
+        throw new TypeError("Failed to fetch");
       }
     }
     return f.pod.fetch(input, init);
   });
-  await click(button("Delete transactions"));
+  await click(button("Delete selected"));
+  // No question: this used to ask first, and to have no way back.
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
   await entered.promise;
   expect(money.transactions).toHaveLength(0);
-  expect(button("Delete transactions").disabled).toBe(true);
   await act(async () => release.resolve());
-  await vi.waitFor(async () => {
-    await act(async () => {});
-    expect(money.saving).toBe(false);
-  });
-  expect(f.app.host.textContent).not.toContain("Delete selected");
-  const unresolved = phase === "partially deleted" ? 1 : 2;
-  expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
-    `Delete ${unresolved} transactions?`,
+  await saved();
+  f.intercept(f.pod.fetch);
+  await act(() => money.refresh());
+  const said = {
+    "failed first": "Failed to fetch",
+    "partially deleted": "Deleted 1 of 2 transactions. The rest are still there.",
+    "lost response": "Deleted 2 transactions",
+    "lost connection":
+      "Deleted 1 of 2 transactions. The connection dropped, so Money can't tell whether 1 more was deleted.",
+  }[phase];
+  const spy = phase === "lost response" ? told : failed;
+  expect(spy.mock.calls[0]?.[0]).toBe(said);
+  expect(await allTransactions(f.session)).toHaveLength(
+    { "failed first": 2, "partially deleted": 1, "lost response": 0, "lost connection": 0 }[phase],
   );
-  expect(button("Delete transactions").disabled).toBe(false);
-  await click(button("Delete transactions"));
-  await vi.waitFor(async () => {
-    await act(async () => {});
-    expect(document.querySelector('[role="dialog"]')).toBeNull();
-  });
-  expect(await allTransactions(f.session)).toEqual([]);
-  expect(money.transactions.some((row) => row.id === f.rowId || row.id === second.id)).toBe(false);
-  expect(writes).toBe(phase === "lost response" ? 2 : 3);
+  const offered = (phase === "lost response" ? told : spare).mock.calls[0]?.[1] as
+    | { action: { label: string; onClick(): void } }
+    | undefined;
+  if (phase === "failed first") return expect(offered).toBeUndefined();
+  expect(offered?.action.label).toBe("Undo");
+  await act(async () => offered?.action.onClick());
+  await saved();
+  expect(await allTransactions(f.session)).toEqual(before);
+  expect(money.transactions).toHaveLength(2);
 });
 
 it("deletes a transaction at once and brings the same one back with Undo", async () => {
@@ -2265,4 +2281,659 @@ it("edits a transfer when one of its accounts can't be read", async () => {
   await save();
   expect(dialog()).toBeNull();
   expect((await f.transfers()).map((row) => row.amount)).toEqual(["-60", "60"]);
+});
+
+it("deletes a transfer in a selection from both accounts, and moves the focus on", async () => {
+  const f = await withTransfers();
+  await createTransfer(
+    f.session,
+    "move",
+    f.account("Daily spending"),
+    f.account("Savings"),
+    money.today,
+    "50",
+  );
+  await act(() => money.refresh());
+  const before = await allTransactions(f.session);
+  await click(button("Select", f.app.host));
+  await click(must(f.app.host.querySelector('input[aria-label="Select Market"]')));
+  expect(f.app.host.textContent).not.toContain("deleted from both its accounts");
+  await click(must(f.app.host.querySelector(".mon-select-all input")));
+  expect(f.app.host.textContent).toContain("deleted from both its accounts");
+  await click(button("Delete selected"));
+  await saved();
+  expect(await allTransactions(f.session)).toEqual([]);
+  expect(f.told.mock.calls.at(-1)?.[0]).toBe("Deleted 2 transactions");
+  await f.undo();
+  const byId = (rows: Transaction[]) => rows.sort((a, b) => a.id.localeCompare(b.id));
+  expect(byId(await allTransactions(f.session))).toEqual(byId(before));
+  // One is named.
+  await click(button("Select", f.app.host));
+  await click(must(f.app.host.querySelector('input[aria-label="Select Market"]')));
+  await click(button("Delete selected"));
+  await saved();
+  expect(f.told.mock.calls.at(-1)?.[0]).toBe("Deleted “Market”");
+});
+
+/** What is saved as a file, with its name. */
+function downloads() {
+  const files: { name: string; blob: Blob }[] = [];
+  let blob: Blob | undefined;
+  const create = vi.spyOn(URL, "createObjectURL").mockImplementation((value) => {
+    blob = value as Blob;
+    return "blob:money";
+  });
+  const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  const press = vi.spyOn(window.HTMLAnchorElement.prototype, "click").mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    files.push({ name: this.download, blob: must(blob) });
+  });
+  onTestFinished(() => {
+    for (const spy of [create, revoke, press]) spy.mockRestore();
+  });
+  const text = async () =>
+    new TextDecoder("utf-8", { ignoreBOM: true }).decode(
+      await must(files.at(-1)).blob.arrayBuffer(),
+    );
+  return { files, text };
+}
+
+it("downloads what the filters show or the rows selected, and imports it back as duplicates", async () => {
+  const f = await withTransfers();
+  await createTransfer(
+    f.session,
+    "move",
+    f.account("Daily spending"),
+    f.account("Savings"),
+    money.today,
+    "50",
+    "Roof",
+  );
+  await addTransaction(f.session, "formula", {
+    account: f.account("Savings").id,
+    postingTime: money.today,
+    description: "=1+1",
+    amount: "3",
+    currency: "GBP",
+  });
+  await act(() => money.refresh());
+  const { files, text } = downloads();
+  const { toast } = await import("@jeswr/suite-ui");
+  const spoken = vi.spyOn(toast, "message");
+  onTestFinished(() => spoken.mockRestore());
+  await click(button("Download", f.app.host));
+  await vi.waitFor(() => expect(files).toHaveLength(1));
+  expect(files[0]?.name).toBe(`money-transactions-${money.today}.csv`);
+  const all = await text();
+  expect(
+    all.startsWith("\uFEFFDate,Account,Payee,Category,Amount,Currency,Transfer partner,Notes\r\n"),
+  ).toBe(true);
+  expect(all.split("\r\n").slice(1, -1).sort()).toEqual(
+    [
+      `${money.today},Daily spending,Market,,-20.00,GBP,,`,
+      `${money.today},Daily spending,Transfer,,-50.00,GBP,Savings,Roof`,
+      // Without this one, the rows of Savings didn't add up to what it has.
+      `${money.today},Savings,Transfer,,50.00,GBP,Daily spending,Roof`,
+      `${money.today},Savings,'=1+1,,3.00,GBP,,`,
+    ].sort(),
+  );
+  // The list shows the transfer once, so the difference is said.
+  expect(f.app.host.textContent).toContain("3 transactions");
+  await vi.waitFor(() =>
+    expect(spoken.mock.calls.map(([words]) => words)).toEqual([
+      "Saved 4 rows for 3 transactions: a transfer has one for each of its accounts",
+    ]),
+  );
+  await click(button("Select", f.app.host));
+  await click(must(f.app.host.querySelector('input[aria-label="Select Market"]')));
+  await click(button("Download selected"));
+  await vi.waitFor(() => expect(files).toHaveLength(2));
+  expect((await text()).split("\r\n")).toHaveLength(3);
+  expect(spoken).toHaveBeenCalledOnce();
+  await click(must(f.app.host.querySelector('input[aria-label="Select Market"]')));
+  await click(
+    must(f.app.host.querySelector('input[aria-label="Select Daily spending to Savings"]')),
+  );
+  await click(button("Download selected"));
+  await vi.waitFor(() => expect(files).toHaveLength(3));
+  expect((await text()).split("\r\n")).toHaveLength(4);
+  await vi.waitFor(() =>
+    expect(spoken.mock.calls.at(-1)?.[0]).toContain("Saved 2 rows for 1 transaction:"),
+  );
+  // One account's list has its balance after each row, as its page does.
+  await screen(f, h(LedgerScreen, { accountId: f.account("Savings").id }));
+  await click(button("Download", f.app.host));
+  await vi.waitFor(() => expect(files).toHaveLength(4));
+  expect(files[3]?.name).toBe(`money-savings-${money.today}.csv`);
+  expect(await text()).toContain("Currency,Balance,Transfer partner,Notes");
+  expect(await text()).toContain(",53.00,");
+  // The whole file, back into one of its accounts.
+  await screen(f, h(ImportScreen));
+  await select("Import into account", "Savings · GBP");
+  const input = must(
+    document.querySelector<HTMLInputElement>('input[aria-label="Statement file"]'),
+  );
+  Object.defineProperty(input, "files", {
+    value: [new File([all], "money.csv", { type: "text/csv" })],
+    configurable: true,
+  });
+  await act(async () => void input.dispatchEvent(new Event("change", { bubbles: true })));
+  await vi.waitFor(() => expect(f.app.host.textContent).toContain("CSV ready"));
+  await click(button("Continue"));
+  expect(picker("Rows to import").textContent).toBe("Only Savings");
+  expect(f.app.host.textContent).toContain("This file covers 2 accounts");
+  expect(f.app.host.textContent).toContain(
+    "1 row is one side of transfers between your accounts. They come in as ordinary payments",
+  );
+  await click(button("Preview transactions"));
+  await vi.waitFor(() =>
+    expect(f.app.host.textContent).toContain(
+      "0 of 2 transactions selected · 2 possible duplicates",
+    ),
+  );
+});
+
+it("says so when a file can't be saved", async () => {
+  const f = await withTransfers();
+  const create = vi.spyOn(URL, "createObjectURL").mockImplementation(() => {
+    throw new Error("No room");
+  });
+  onTestFinished(() => create.mockRestore());
+  await click(button("Download", f.app.host));
+  await saved();
+  expect(f.failed.mock.calls[0]?.[0]).toBe("Couldn't save the file. Try again.");
+});
+
+it("downloads a report, and says when it leaves something out", async () => {
+  const f = await setup();
+  const { toast } = await import("@jeswr/suite-ui");
+  const spare = vi.spyOn(toast, "message");
+  onTestFinished(() => spare.mockRestore());
+  const { files, text } = downloads();
+  await screen(f, h(ReportsScreen));
+  await click(button("Download"));
+  await vi.waitFor(() => expect(files).toHaveLength(1));
+  expect(files[0]?.name).toMatch(/^money-report-gbp-\d{4}-\d{2}-01-to-\d{4}-\d{2}-\d{2}\.csv$/);
+  expect(await text()).toContain("Spending by category,Uncategorised,,");
+  expect(spare).not.toHaveBeenCalled();
+  const store = storeOf(f.session);
+  await store.saveTransactions([
+    {
+      id: store.transactionId("odd", money.today),
+      account: f.id,
+      postingTime: money.today,
+      description: "Odd",
+      amount: "-1.234",
+      currency: "GBP",
+    },
+  ]);
+  await act(() => money.refresh());
+  await click(button("Download"));
+  await vi.waitFor(() => expect(spare).toHaveBeenCalled());
+});
+
+it("asks which accounts an old transfer was between, and saves both sides", async () => {
+  const f = await withTransfers();
+  const store = storeOf(f.session);
+  const old = async (key: string) => {
+    const row = await addTransaction(f.session, key.replace(" ", "-"), {
+      account: f.id,
+      postingTime: money.today,
+      description: key,
+      amount: "-40",
+      currency: "GBP",
+    });
+    const month = await store.read(must(row.id.split("#")[0]));
+    month.document.node(row.id).types.add(V.transferClass);
+    await store.write(month.url, month.document, month.condition);
+    return row;
+  };
+  await old("Old move");
+  await addTransaction(f.session, "arrived", {
+    account: f.account("Savings").id,
+    postingTime: money.today,
+    description: "Arrived",
+    amount: "40",
+    currency: "GBP",
+  });
+  await act(() => money.refresh());
+  expect(f.app.host.textContent).toContain("Which accounts? Open it to say");
+  await f.open("Old move");
+  // This used to open a form whose every save was refused.
+  expect(dialog()?.textContent).toContain("Transfer without its accounts");
+  await click(button("Save transfer"));
+  expect(dialog()?.textContent).toContain("Choose where it went");
+  await select("To account", "Card");
+  expect(dialog()?.textContent).toContain("One is added to Card. Its balance goes up by £40.00.");
+  await select("To account", "Savings");
+  expect(dialog()?.textContent).toContain("The two become one transfer. No balance changes");
+  const found = await axe.run(document.body, {
+    runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21aa"] },
+    rules: { "color-contrast": { enabled: false } },
+  });
+  expect(found.violations).toEqual([]);
+  await click(button("Save transfer"));
+  await saved();
+  expect(dialog()).toBeNull();
+  expect((await f.transfers()).map((row) => row.amount).sort()).toEqual(["-40", "40"]);
+  expect(money.transactions).toHaveLength(3);
+  // The next one: nothing fits, so its other side is added.
+  await old("Older move");
+  await act(() => money.refresh());
+  await f.open("Older move");
+  await select("To account", "Card");
+  await click(button("Save transfer"));
+  await saved();
+  expect(f.balance("Card")).toBe("40");
+  // And one that wasn't a transfer.
+  await old("Oldest move");
+  await act(() => money.refresh());
+  await f.open("Oldest move");
+  await click(button("It isn't a transfer"));
+  await saved();
+  expect(money.unnamedTransfers).toEqual([]);
+  await f.open("Oldest move");
+  expect(dialog()?.textContent).toContain("Edit transaction");
+});
+
+it("asks which payment is the other side when several fit an old transfer", async () => {
+  const f = await withTransfers();
+  const store = storeOf(f.session);
+  for (const [key, account, amount] of [
+    ["Old", f.id, "40"],
+    ["First", f.account("Savings").id, "-40"],
+    ["Second", f.account("Savings").id, "-40"],
+  ] as const)
+    await addTransaction(f.session, key, {
+      account,
+      postingTime: money.today,
+      description: key,
+      amount,
+      currency: "GBP",
+    });
+  const month = await store.read(must(f.rowId.split("#")[0]));
+  month.document.node(`${month.url}#Old`).types.add(V.transferClass);
+  await store.write(month.url, month.document, month.condition);
+  await act(() => money.refresh());
+  await f.open("Old");
+  await click(button("Save transfer"));
+  expect(dialog()?.textContent).toContain("Choose where it came from");
+  await select("From account", "Savings");
+  await click(button("Save transfer"));
+  expect(dialog()?.textContent).toContain("Choose which payment in Savings belongs to it");
+  await select("Its other side in Savings", `Second, ${dateText(money.today)}`);
+  // It goes on another device before the save.
+  const rows = await allTransactions(f.session);
+  await deleteTransaction(f.session, must(rows.find((row) => row.description === "Second")));
+  await click(button("Save transfer"));
+  await saved();
+  expect(dialog()?.textContent).toContain("The payment you chose has changed or isn't there");
+  // This used to add a payment instead, though the dialog had said that no balance changes.
+  await click(button("Save transfer"));
+  await saved();
+  expect(await f.transfers()).toEqual([]);
+  expect(await allTransactions(f.session)).toHaveLength(3);
+  expect(f.balance("Savings")).toBe("-40");
+  await select("Its other side in Savings", `First, ${dateText(money.today)}`);
+  expect(dialog()?.textContent).not.toContain("The payment you chose");
+  await click(button("Save transfer"));
+  await saved();
+  expect(dialog()).toBeNull();
+  expect((await f.transfers()).map((row) => row.description).sort()).toEqual(["First", "Old"]);
+});
+
+it("finds a payment by its amount, and shows a category month by month", async () => {
+  const f = await setup();
+  await bulkCategorise(f.session, [f.rowId], must(f.cats[1]).id);
+  await act(() => money.refresh());
+  navigation.query = "q=£20";
+  await screen(f, h(TransactionsScreen));
+  expect(f.app.host.querySelectorAll(".mon-row-open")).toHaveLength(1);
+  navigation.query = "q=21";
+  await screen(f, h(TransactionsScreen));
+  expect(f.app.host.querySelectorAll(".mon-row-open")).toHaveLength(0);
+  navigation.query = "";
+  await screen(f, h(TransactionsScreen));
+  const toggle = () =>
+    Array.from(f.app.host.querySelectorAll("button")).find((node) =>
+      node.textContent?.includes("Month by month"),
+    );
+  expect(toggle()).toBeUndefined();
+  // The parent's months hold what is in the categories under it.
+  navigation.query = `category=${encodeURIComponent(must(f.cats[0]).id)}`;
+  await screen(f, h(TransactionsScreen));
+  await click(must(toggle()));
+  expect(toggle()?.getAttribute("aria-expanded")).toBe("true");
+  const months = f.app.host.querySelectorAll(".mon-months li");
+  expect(months).toHaveLength(6);
+  expect(months[5]?.textContent).toContain("£20.00 out");
+});
+
+it("compares an account with the bank, and can put its opening balance right", async () => {
+  const f = await withTransfers();
+  await screen(f, h(LedgerScreen, { accountId: f.id }));
+  const type = async (amount: string) => {
+    await fill("What your bank says, with pending payments (GBP)", amount);
+    return must(dialog()?.querySelector('[role="status"]')?.textContent);
+  };
+  await click(button("Compare with your bank"));
+  expect(dialog()?.textContent).toContain("Money has £980.00 in Daily spending, up to today.");
+  expect(await type("980")).toBe("They match.");
+  expect(await type("five")).toContain("Enter an amount in GBP");
+  expect(await type("1,000.50")).toContain("Your bank has £20.50 more than Money.");
+  expect(await type("975")).toContain("Your bank has £5.00 less than Money.");
+  expect(dialog()?.textContent).toContain("It would change from £1,000.00 to £995.00.");
+  await click(button("Correct the opening balance"));
+  await saved();
+  expect(dialog()).toBeNull();
+  expect(f.balance("Daily spending")).toBe("975");
+  await f.undo();
+  expect(f.balance("Daily spending")).toBe("980");
+});
+
+/** An account of its own type and currency, opened on its page with the bank check up. */
+async function checking(type: AccountType, openingBalance: string, currency = "GBP") {
+  const f = await withTransfers();
+  const { id } = await createAccount(f.session, "checked", {
+    name: "Checked",
+    type,
+    currency,
+    openingBalance,
+    date: "2026-01-01",
+  });
+  await act(() => money.refresh());
+  await screen(f, h(LedgerScreen, { accountId: id }));
+  await click(button("Compare with your bank"));
+  const result = () => must(dialog()?.querySelector('[role="status"]')?.textContent);
+  const correction = () => dialog()?.textContent?.includes("Correct the opening balance");
+  return { ...f, id, result, correction };
+}
+
+it("asks what is owed on a card, says it back in words, and allows for one in credit", async () => {
+  const f = await checking("credit card", "-250");
+  const owed = "What you owe, with pending payments (GBP)";
+  expect(dialog()?.textContent).toContain("Money has £250.00 owed in Checked, up to today.");
+  await fill(owed, "250");
+  // This used to say that the bank has £500 more, and to turn the debt into money.
+  expect(f.result()).toBe("You owe £250.00.They match.");
+  expect(f.correction()).toBe(false);
+  await fill(owed, "-250");
+  expect(f.result()).toContain("Leave out the minus sign");
+  expect(f.correction()).toBe(false);
+  await fill(owed, "0");
+  expect(f.result()).toContain("You owe nothing.That is £250.00 less owed than in Money.");
+  await fill(owed, "270");
+  expect(f.result()).toContain("You owe £270.00.That is £20.00 more owed than in Money.");
+  expect(f.result()).toContain("It would change from £250.00 owed to £270.00 owed.");
+  await click(button("Correct the opening balance"));
+  await saved();
+  expect(f.balance("Checked")).toBe("-270");
+  // More was paid than was owed.
+  await click(button("Compare with your bank"));
+  const [, credit] = must(dialog()).querySelectorAll<HTMLInputElement>('input[type="radio"]');
+  await click(must(credit));
+  await fill(owed, "10");
+  expect(f.result()).toContain("You are £10.00 in credit.That is £280.00 less owed than in Money.");
+  await click(button("Correct the opening balance"));
+  await saved();
+  expect(f.balance("Checked")).toBe("10");
+  await click(button("Compare with your bank"));
+  expect(dialog()?.textContent).toContain("Money has £10.00 in credit in Checked");
+  const found = await axe.run(document.body, {
+    runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21aa"] },
+    rules: { "color-contrast": { enabled: false } },
+  });
+  expect(found.violations).toEqual([]);
+});
+
+it("doesn't take an overdraft written without its sign for money", async () => {
+  const f = await checking("current", "-50");
+  const says = "What your bank says, with pending payments (GBP)";
+  await fill(says, "50");
+  expect(f.result()).toContain("Money has you £50.00 below zero.");
+  expect(f.correction()).toBe(false);
+  await fill(says, "-50");
+  expect(f.result()).toBe("They match.");
+  await fill(says, "51");
+  expect(f.correction()).toBe(true);
+});
+
+it("counts what is entered up to today, and not what is still to come", async () => {
+  const f = await checking("current", "100");
+  for (const [key, date] of [
+    ["now", money.today],
+    ["later", "2099-01-01"],
+  ] as const)
+    await addTransaction(f.session, key, {
+      account: f.id,
+      postingTime: date,
+      description: key,
+      amount: "-10",
+      currency: "GBP",
+    });
+  await act(() => money.refresh());
+  await fill("What your bank says, with pending payments (GBP)", "90");
+  expect(f.result()).toBe("They match.");
+  await fill("What your bank says, with pending payments (GBP)", "100");
+  expect(f.result()).toContain("One that your bank still has as pending may not be in its figure");
+});
+
+it("says why it can't correct or compare, where it used to show an internal message", async () => {
+  const f = await checking("current", "100");
+  await addTransaction(f.session, "exact", {
+    account: f.id,
+    postingTime: money.today,
+    description: "Exact",
+    amount: "-1",
+    currency: "GBP",
+  });
+  const store = storeOf(f.session);
+  const month = await store.read(`transactions/${money.today.slice(0, 7)}.ttl`);
+  const row = must((await allTransactions(f.session)).find((item) => item.id.endsWith("#exact")));
+  putTransaction(month.document, { ...row, amount: "-1.234" });
+  await store.write(month.url, month.document, month.condition);
+  await act(() => money.refresh());
+  await fill("What your bank says, with pending payments (GBP)", "90");
+  expect(f.result()).toContain("more decimals than GBP has, so Money can't correct");
+  expect(f.correction()).toBe(false);
+  // A currency that only another app knows.
+  const account = await store.read("accounts/checked.ttl");
+  const balance = must(account.document.balances()[0]);
+  putBalance(account.document, { ...balance, currency: "ZZZ" });
+  await store.write(account.url, account.document, account.condition);
+  const own = await store.read(month.url);
+  own.document.node(row.id).types.clear();
+  await store.write(own.url, own.document, own.condition);
+  await act(() => money.refresh());
+  expect(dialog()?.textContent).toContain("Money doesn't know the currency ZZZ");
+  expect(dialog()?.querySelector("input")).toBeNull();
+});
+
+it("closes once an old transfer is saved though the answer was lost, or shows the transfer", async () => {
+  for (const blind of [false, true]) {
+    const f = await withTransfers();
+    const store = storeOf(f.session);
+    const row = await addTransaction(f.session, "Old", {
+      account: f.id,
+      postingTime: money.today,
+      description: "Old",
+      amount: "-40",
+      currency: "GBP",
+    });
+    const month = await store.read(must(row.id.split("#")[0]));
+    month.document.node(row.id).types.add(V.transferClass);
+    await store.write(month.url, month.document, month.condition);
+    await act(() => money.refresh());
+    await f.open("Old");
+    await select("To account", "Savings");
+    // The write lands and its answer is lost; when blind, so is the look at what became of it.
+    let left = blind ? 2 : 1;
+    let landed = false;
+    f.intercept(async (url, init) => {
+      if (init?.method === "PUT") {
+        await f.pod.fetch(url, init);
+        landed = true;
+      }
+      if (landed && left > 0) {
+        left -= 1;
+        throw new TypeError("Failed to fetch");
+      }
+      return f.pod.fetch(url, init);
+    });
+    await click(button("Save transfer"));
+    await saved();
+    expect(await f.transfers()).toHaveLength(2);
+    // It used to become the form for an ordinary payment, whose every save was refused.
+    if (blind) expect(dialog()?.textContent).toContain("Edit transfer");
+    else expect(dialog()).toBeNull();
+    await f.app.unmount();
+  }
+});
+
+it("asks before the page closes while a deletion or its Undo is being saved", async () => {
+  const f = await withTransfers();
+  for (const step of ["delete", "undo"] as const) {
+    const gate = deferred<void>();
+    f.intercept(async (url, init) => {
+      if (init?.method === "PUT") await gate.promise;
+      return f.pod.fetch(url, init);
+    });
+    expect(leavingNeedsWarning()).toBe(false);
+    if (step === "delete") {
+      await f.open("Market");
+      await click(button("Delete"));
+    } else {
+      const { action } = must(f.told.mock.calls.at(-1)?.[1]) as unknown as {
+        action: { onClick(): void };
+      };
+      await act(async () => action.onClick());
+    }
+    // The list looks finished by now, but closing the page would stop it half-way.
+    expect(money.transactions).toHaveLength(step === "delete" ? 0 : 1);
+    expect(leavingNeedsWarning()).toBe(true);
+    gate.resolve();
+    await saved();
+    await vi.waitFor(() => expect(leavingNeedsWarning()).toBe(false));
+    expect(await allTransactions(f.session)).toHaveLength(step === "delete" ? 0 : 1);
+  }
+});
+
+it("gives more time to take back a large deletion", async () => {
+  const f = await withTransfers();
+  for (let index = 0; index < 10; index++)
+    await addTransaction(f.session, `more-${index}`, {
+      account: f.id,
+      postingTime: money.today,
+      description: `More ${index}`,
+      amount: "-1",
+      currency: "GBP",
+    });
+  await act(() => money.refresh());
+  await click(button("Select", f.app.host));
+  await click(must(f.app.host.querySelector(".mon-select-all input")));
+  await click(must(f.app.host.querySelector('input[aria-label="Select Market"]')));
+  await click(button("Delete selected"));
+  await saved();
+  expect(f.told.mock.calls.at(-1)).toMatchObject(["Deleted 10 transactions", { duration: 8000 }]);
+  await f.undo();
+  await click(must(f.app.host.querySelector(".mon-select-all input")));
+  await click(button("Delete selected"));
+  await saved();
+  expect(f.told.mock.calls.at(-1)).toMatchObject(["Deleted 11 transactions", { duration: 20_000 }]);
+});
+
+it("shows a category's months in each of its currencies, and says what they leave out", async () => {
+  const f = await withTransfers();
+  const food = must(f.cats[0]).id;
+  for (const [key, account, currency, amount] of [
+    ["a", f.id, "GBP", "-5"],
+    ["b", f.id, "GBP", "-5.001"],
+    ["c", f.account("Euros").id, "EUR", "-7"],
+  ] as const) {
+    const row = await addTransaction(f.session, key, {
+      account,
+      postingTime: money.today,
+      description: key,
+      amount: "-1",
+      currency,
+      category: food,
+    });
+    const month = await storeOf(f.session).read(must(row.id.split("#")[0]));
+    putTransaction(month.document, { ...row, amount });
+    await storeOf(f.session).write(month.url, month.document, month.condition);
+  }
+  await act(() => money.refresh());
+  navigation.query = `category=${encodeURIComponent(food)}`;
+  await screen(f, h(TransactionsScreen));
+  const toggle = Array.from(f.app.host.querySelectorAll("button")).find((node) =>
+    node.textContent?.includes("Month by month"),
+  );
+  await click(must(toggle));
+  const history = () => must(f.app.host.querySelector(".mon-ledger-history")?.textContent);
+  expect(history()).toContain("£5.00 out");
+  expect(history()).toContain(
+    "1 transaction in this category has an amount that can't be counted exactly in GBP",
+  );
+  await select("Currency", "EUR");
+  expect(history()).toContain("€7.00 out");
+  expect(history()).not.toContain("counted exactly");
+});
+
+it("tells accounts of one name apart when it asks where a file goes", async () => {
+  const f = await withTransfers();
+  await createAccount(f.session, "savings-2", {
+    name: "Savings",
+    type: "savings",
+    currency: "GBP",
+    openingBalance: "0",
+    date: "2026-01-01",
+  });
+  await act(() => money.refresh());
+  await screen(f, h(ImportScreen));
+  await key(picker("Import into account"), "Enter");
+  const options = Array.from(document.querySelectorAll('[role="option"]'), (n) => n.textContent);
+  expect(options).toContain("Savings · GBP");
+  expect(options).toContain("Savings (2) · GBP");
+});
+
+it("moves a payment to the account it belongs in", async () => {
+  const f = await withTransfers();
+  await f.open("Market");
+  expect(dialog()?.textContent).toContain("In Daily spending.");
+  // The list behind the dialog has a filter of that name.
+  const account = () =>
+    dialog()?.querySelector<HTMLElement>('[role="combobox"][aria-label="Account"]');
+  await key(must(account()), "Enter");
+  const options = Array.from(document.querySelectorAll('[role="option"]'), (n) => n.textContent);
+  // Its amount is in pounds, so an account in euros is no place for it.
+  expect(options).toEqual(["Card", "Daily spending", "Savings"]);
+  await click(must(document.querySelectorAll('[role="option"]')[2]) as HTMLElement);
+  await save();
+  expect(dialog()).toBeNull();
+  expect(f.told.mock.calls.at(-1)?.[0]).toBe("Moved to Savings");
+  expect([f.balance("Daily spending"), f.balance("Savings")]).toEqual(["1000", "-20"]);
+  expect((await allTransactions(f.session)).map((row) => row.id)).toEqual([f.rowId]);
+  // Together with another month.
+  await f.open("Market");
+  await key(must(account()), "Enter");
+  await click(must(document.querySelectorAll('[role="option"]')[0]) as HTMLElement);
+  await fill("Date", "2026-02-03");
+  await save();
+  expect(await allTransactions(f.session)).toMatchObject([
+    { account: f.account("Card").id, postingTime: "2026-02-03", amount: "-20" },
+  ]);
+  // A bank wrote this one down for its account.
+  await addTransaction(f.session, "bank", {
+    account: f.id,
+    postingTime: money.today,
+    description: "Imported",
+    amount: "-2",
+    currency: "GBP",
+    derivedFrom: storeOf(f.session).resolve("statements/other.csv"),
+  });
+  await act(() => money.refresh());
+  await f.open("Imported");
+  expect(account()).toBeNull();
+  expect(dialog()?.textContent).toContain("came from a statement, so its account can't change");
 });

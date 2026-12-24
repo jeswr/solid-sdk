@@ -102,6 +102,7 @@ export function TransactionList({
         other.id !== row.id &&
         !isTransfer(other) &&
         !readOnly(other) &&
+        !money.unnamedTransfers?.includes(other.id) &&
         !resolveCategory(other.category, money.categories) &&
         titleOf(other).toLowerCase() === title.toLowerCase(),
     );
@@ -138,6 +139,7 @@ export function TransactionList({
             <ul className="mon-tx-list">
               {day.map((row) => {
                 const transfer = isTransfer(row);
+                const unnamed = Boolean(money.unnamedTransfers?.includes(row.id));
                 const locked = readOnly(row);
                 const category = resolveCategory(row.category, money.categories);
                 const title = transfer
@@ -148,9 +150,15 @@ export function TransactionList({
                       : `From ${accountName(row.debitAccount)}`
                   : titleOf(row);
                 const guess =
-                  !category && !transfer && !locked ? suggestCategory(row, known) : undefined;
+                  !category && !transfer && !unnamed && !locked
+                    ? suggestCategory(row, known)
+                    : undefined;
                 const account = showAccount && !transfer ? accountName(row.account) : "";
-                const meta = [noteOf(row), locked ? READ_ONLY_LABEL : ""].filter(Boolean);
+                const meta = [
+                  noteOf(row),
+                  locked ? READ_ONLY_LABEL : "",
+                  unnamed ? "Which accounts? Open it to say" : "",
+                ].filter(Boolean);
                 return (
                   <li key={row.id} className="mon-tx" data-choosing={Boolean(selected)}>
                     {selected && (
@@ -162,7 +170,11 @@ export function TransactionList({
                       />
                     )}
                     <CategoryIcon
-                      look={transfer ? TRANSFER_LOOK : categoryLook(category, money.categories)}
+                      look={
+                        transfer || unnamed
+                          ? TRANSFER_LOOK
+                          : categoryLook(category, money.categories)
+                      }
                     />
                     <button
                       type="button"
@@ -175,7 +187,7 @@ export function TransactionList({
                       {meta.length > 0 && <span className="mon-tx-meta">{meta.join(" · ")}</span>}
                     </button>
                     <span className="mon-tx-category">
-                      {transfer ? (
+                      {transfer || unnamed ? (
                         <span className="mon-chip" data-still>
                           Transfer
                         </span>

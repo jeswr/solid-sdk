@@ -16,10 +16,12 @@ import {
   LoadingSkeleton,
   toast,
 } from "@jeswr/suite-ui";
+import { OnlineGate } from "@jeswr/suite-ui/sync";
 import { ChevronRight, Plus, ScanBarcode, Star, TriangleAlert } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { useDateFormat } from "@/lib/use-date-format";
 import { AppHeading } from "@/shell/app-frame";
-import { useConnectionState } from "@/shell/sync/connection-state";
+import { type CodedItem, showsCode } from "../lib/card-code";
 import {
   CARD_TYPES,
   type CardGroup,
@@ -35,10 +37,12 @@ import { expiryAlert, expiryText } from "../lib/dates";
 import { verdict } from "../lib/verdict";
 import { useWallet } from "../state/wallet-context";
 import { CardFace, CardIcon, cardColour } from "./card-face";
+import { useCodesOffline } from "./code-symbol";
 import { ItemDetail } from "./item-detail";
 import { ItemForm } from "./item-form";
 import { ShowMode } from "./show-mode";
 import { cardRef, useOpenCard } from "./use-open-card";
+import { usePodAccess } from "./use-pod-access";
 import { WalletUnsupported } from "./wallet-unsupported";
 
 /** Until a credential is checked, its dates are only what it says about itself. */
@@ -52,8 +56,10 @@ const expiryLine = (item: WalletRecord, now: Date) => {
 const STARTERS = ["passport", "driving-licence", "insurance", "health", "membership", "loyalty"];
 
 export function WalletHome() {
-  const { state, session, snapshot } = useWallet();
-  const connection = useConnectionState();
+  const { state, snapshot } = useWallet();
+  const { online, offline, reason } = usePodAccess();
+  const { formatDateTime } = useDateFormat();
+  const noticeId = useId();
   const selection = useOpenCard();
   const query = selection.words;
   const [group, setGroup] = useState<CardGroup | "all">("all");
@@ -61,6 +67,8 @@ export function WalletHome() {
   const [undo, setUndo] = useState<{ run: () => void; token: number; name: string }>();
   const now = new Date();
   const { items } = snapshot;
+  // At a gate or a till there may be no signal, so what draws the codes is fetched ahead.
+  useCodesOffline(items.some((item: CodedItem) => !!item.code));
   const groups = groupCounts(items);
   const active = groups.some((entry) => entry.group === group) ? group : "all";
   const matches = orderCards(searchCards(items, query, active));
@@ -74,7 +82,6 @@ export function WalletHome() {
   const editing = useRef<WalletRecord>(undefined);
   editing.current = view === "edit" ? (editing.current ?? detail) : undefined;
   const adding = view === "new" ? CARD_TYPES.find((type) => type.id === selection.type) : undefined;
-  const online = connection === "online" || session.mode === "demo";
   const focusCard = (item: WalletRecord) => () =>
     [...document.querySelectorAll<HTMLElement>("[data-card]")]
       .find((element) => element.dataset.card === cardRef(item))
@@ -137,13 +144,30 @@ export function WalletHome() {
     <>
       <header className="wallet-header">
         <AppHeading>Wallet</AppHeading>
-        <Button onClick={() => selection.open({ view: "new" })} disabled={!online}>
-          <Plus aria-hidden="true" /> Add
-        </Button>
+        <OnlineGate online={online} reason={reason}>
+          <Button onClick={() => selection.open({ view: "new" })}>
+            <Plus aria-hidden="true" /> Add
+          </Button>
+        </OnlineGate>
       </header>
-      {!online && (
+      {!online && snapshot.loadedAt && (
+        <div role="status" id={noticeId} className="wallet-notice wallet-row">
+          <p>
+            {offline ? "You're offline." : "Couldn't reach your pod."} These are the cards saved on
+            this device on {formatDateTime(snapshot.loadedAt)}. You need a connection to add, change
+            or delete one.
+          </p>
+          {!offline && (
+            <Button variant="outline" size="sm" onClick={() => void state.refresh()}>
+              Try again
+            </Button>
+          )}
+        </div>
+      )}
+      {snapshot.unsaved && (
         <p role="status" className="wallet-notice">
-          You're offline. The cards you see still open. Reconnect to add, change or delete one.
+          Your cards couldn't be saved on this device, so they won't open without a connection. The
+          browser's storage may be full.
         </p>
       )}
       {!!snapshot.skippedRecords && (
@@ -238,6 +262,7 @@ export function WalletHome() {
                   data-slot="wallet"
                   style={cardColour(type)}
                   disabled={!online}
+                  aria-describedby={online ? undefined : noticeId}
                   onClick={() => selection.open({ view: "new", type: type.id })}
                 >
                   <span className="wallet-picker-icon">
@@ -286,6 +311,7 @@ export function WalletHome() {
                       variant="ghost"
                       aria-pressed={!!item.favourite}
                       disabled={busy || !online}
+                      aria-describedby={online ? undefined : noticeId}
                       onClick={() => {
                         void state
                           .save({ ...item, favourite: !item.favourite, modified: new Date() }, item)
@@ -331,12 +357,12 @@ export function WalletHome() {
                             : "Open to check"
                           : expiryText(item, now)}
                     </span>
-                    {type.scannable && item.identifier && (
+                    {showsCode(item) && (
                       <button
                         type="button"
                         className="wallet-scan"
                         data-slot="wallet"
-                        aria-label={`Show the barcode for ${item.name}`}
+                        aria-label={`Show the ${(item as CodedItem).code ? "code" : "barcode"} for ${item.name}`}
                         onClick={() => selection.open({ view: "show", card: item })}
                       >
                         <ScanBarcode size={18} aria-hidden="true" /> Show
