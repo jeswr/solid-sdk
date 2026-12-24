@@ -498,6 +498,21 @@ describe("composer component with the real cache and model", () => {
     expect(saved.find(({ title }) => title === "Eggs")?.allDay).toBeUndefined();
     expect(saved.find(({ title }) => title === "Eggs")?.description).toBeUndefined();
 
+    // A date chosen for the next task before its title keeps the date, not the last description.
+    await type("Tea");
+    await type("Green", describe());
+    await enter();
+    await act(() => vi.waitFor(() => expect(releases).toHaveLength(3)));
+    await clickText("Due");
+    await clickText("Today");
+    await type("Rice");
+    expect(describe().value).toBe("");
+    expect(query("form.tsk-composer").textContent).toContain("Today");
+    await act(async () => releases.pop()?.(false));
+    await act(() => vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
+    await type("");
+    await open("again");
+
     await type("Jam");
     await type("Plum", describe());
     await enter();

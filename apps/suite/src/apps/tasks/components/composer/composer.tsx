@@ -271,8 +271,8 @@ export function Composer({
     setControls(change);
   };
   const editText = (next: string) => {
-    const before = revision.current++;
-    const sent = sending.current?.revision === before ? sending.current : undefined;
+    revision.current++;
+    const sent = sending.current === preparedSave.current ? sending.current : undefined;
     if (sent?.typed.title === text) {
       // The words on their way are replaced by the next task, which starts with nothing of theirs.
       const fresh = { ...ctx, keepText: new Set<ChipId>() };
