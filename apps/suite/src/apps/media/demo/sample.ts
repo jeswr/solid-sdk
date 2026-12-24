@@ -264,16 +264,18 @@ export function sampleMedia(now = new Date()): MediaEntry[] {
     source: SAMPLE_SOURCE,
   }));
 }
-const seeds = new WeakMap<MediaRepository, Promise<void>>();
-/** Repositories whose samples were begun here, so a retry finishes them. */
-const begun = new WeakSet<MediaRepository>();
+/** Accounts whose samples are being written: every repository of the account waits for the same. */
+const seeds = new Map<string, Promise<void>>();
+/** Accounts whose samples were begun here and not finished, so a retry finishes them. */
+const begun = new Set<string>();
 export function ensureMediaSample(
   repository: MediaRepository,
   mode: string,
-  now = new Date(),
+  now: Date,
+  account: string,
 ): Promise<void> {
   if (mode !== "demo") return Promise.resolve();
-  const previous = seeds.get(repository);
+  const previous = seeds.get(account);
   if (previous) return previous;
   const task = (async () => {
     const existing = await repository.load();
@@ -283,8 +285,8 @@ export function ensureMediaSample(
         .map(({ data }) => data.title),
     );
     // Samples from an earlier visit stay as they were left: a deleted one is not brought back.
-    if (known.size && !begun.has(repository)) return;
-    begun.add(repository);
+    if (known.size && !begun.has(account)) return;
+    begun.add(account);
     const written = await Promise.allSettled(
       sampleMedia(now)
         .filter((entry) => !known.has(entry.title))
@@ -292,10 +294,10 @@ export function ensureMediaSample(
     );
     const failed = written.find((result) => result.status === "rejected");
     if (failed) throw failed.reason;
-  })().catch((error: unknown) => {
-    seeds.delete(repository);
-    throw error;
+    begun.delete(account);
+  })().finally(() => {
+    seeds.delete(account);
   });
-  seeds.set(repository, task);
+  seeds.set(account, task);
   return task;
 }

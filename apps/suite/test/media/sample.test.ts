@@ -41,7 +41,7 @@ describe("demo samples", () => {
   });
   it("does nothing outside demo mode", async () => {
     const repo = emptyRepository();
-    await ensureMediaSample(repo, "solid");
+    await ensureMediaSample(repo, "solid", NOW, "me");
     expect(repo.load).not.toHaveBeenCalled();
   });
   it("leaves a demo library from an earlier visit as it was, deleted samples included", async () => {
@@ -52,21 +52,21 @@ describe("demo samples", () => {
       records: [{ id: "one", url: null, etag: null, data: existing }],
       incomplete: false,
     });
-    await ensureMediaSample(repo, "demo", NOW);
+    await ensureMediaSample(repo, "demo", NOW, "me");
     expect(repo.save).not.toHaveBeenCalled();
   });
   it("finishes its own interrupted seeding, writing only what is missing", async () => {
     const repo = emptyRepository();
     vi.mocked(repo.save).mockRejectedValueOnce(new Error("Offline"));
-    await expect(ensureMediaSample(repo, "demo", NOW)).rejects.toThrow("Offline");
+    await expect(ensureMediaSample(repo, "demo", NOW, "me")).rejects.toThrow("Offline");
     const [missing, ...written] = sampleMedia(NOW);
     vi.mocked(repo.load).mockResolvedValue({
       records: written.map((data) => ({ id: data.title, url: null, etag: null, data })),
       incomplete: false,
     });
     vi.mocked(repo.save).mockClear();
-    const task = ensureMediaSample(repo, "demo", NOW);
-    expect(ensureMediaSample(repo, "demo")).toBe(task);
+    const task = ensureMediaSample(repo, "demo", NOW, "me");
+    expect(ensureMediaSample(emptyRepository(), "demo", NOW, "me")).toBe(task);
     await task;
     expect(vi.mocked(repo.save).mock.calls).toEqual([[missing]]);
   });
@@ -81,7 +81,7 @@ describe("demo samples", () => {
       storage: DEMO_ROOT,
       webId: DEMO_WEBID,
     });
-    await ensureMediaSample(repo, "demo", NOW);
+    await ensureMediaSample(repo, "demo", NOW, "me");
     const loaded = await repo.load();
     expect(loaded.records).toHaveLength(sampleMedia(NOW).length);
     expect(loaded.records.every((record) => record.url?.startsWith(`${DEMO_ROOT}media/`))).toBe(
@@ -93,7 +93,7 @@ describe("demo samples", () => {
       storage: DEMO_ROOT,
       webId: DEMO_WEBID,
     });
-    await ensureMediaSample(next, "demo", NOW);
+    await ensureMediaSample(next, "demo", NOW, "me");
     expect((await next.load()).records).toHaveLength(sampleMedia(NOW).length);
   });
 });
