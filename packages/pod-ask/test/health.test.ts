@@ -603,6 +603,10 @@ describe("what has not happened yet, and what nobody marked", () => {
       "Did I take my tablets last night?",
       "Marked as skipped: Iron at 20:00. Health has no dose of Vitamin D marked for then.",
     ],
+    [
+      "What did I take last night?",
+      "Marked as skipped: Iron at 20:00. Health has no dose of Vitamin D marked for then.",
+    ],
     ["When did I start vitamin D?", "You started Vitamin D on Sunday 1 November."],
     [
       "Have I had my iron today?",
@@ -673,7 +677,7 @@ describe("what an answer leaves out or leaves to others", () => {
     const items = [
       ...healthPod,
       make("task", "Collect the iron tablets", { due: "2026-12-28" }),
-      make("message", "Your prescription", { text: "The iron is ready.", people: ["Maya Quill"] }),
+      make("chat", "Your prescription", { text: "The iron is ready.", people: ["Maya Quill"] }),
     ];
     expect(ask("Which tasks mention tablets?", items).text).toContain("Collect the iron tablets");
     expect(ask("Who wrote about my prescription?", items).text).not.toContain("Health has");

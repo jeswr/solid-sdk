@@ -362,6 +362,10 @@ export const medicines: Answerer = (asked) => {
         full,
       )
     ) &&
+    !(
+      !terms.length &&
+      /\bwhat did i take (?:last night|yesterday|today|this \p{L}+)\W*$/u.test(full)
+    ) &&
     !(called.length && TAKING.test(full)) &&
     !(noted.length && /\b(?:do|am) i (?:take|taking|on)\b.*\bfor\b/u.test(full))
   )

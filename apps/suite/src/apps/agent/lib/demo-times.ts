@@ -38,12 +38,17 @@ const count = (said = "0") => {
 export const plainLengths = (text: string) =>
   text
     .replace(
-      /\b(\d{1,2})h(\d{2})(?:m(?:in(?:ute)?s?)?)?\b/gi,
+      /\b(\d{1,2})\s*(?:h|hrs?|hours?)\s*(\d{1,2})(?:\s*m(?:in(?:ute)?s?)?)?\b(?![:.]\d)/gi,
       (all, hours: string, minutes: string, at: number) =>
         /\b(?:at|by|from|to|until|till)\s+$/i.test(text.slice(0, at))
           ? all
           : `${hours} hours ${minutes} minutes`,
     )
+    .replace(/\b(\d+)(?:\s+1\/2|\s*½)(?=\s*h)/gi, "$1.5")
+    .replace(/½(?=\s*(?:an\s+)?h)/gi, "half ")
+    .replace(/\b(\d+),(\d)(?=\s*(?:hours?|hrs?|h)\b)/gi, "$1.$2")
+    .replace(/\ban hour and a quarter\b/gi, "1 hour 15 minutes")
+    .replace(/\b(for\s+\d{1,3})\s*m\b/gi, "$1 minutes")
     .replace(/\bthree[\s-]quarters of an hour\b/gi, "45 minutes")
     .replace(/\b(?:a )?quarter of an hour\b/gi, "15 minutes");
 /** A length that `durationIn` leaves behind: "a few hours", "half-day", "30 to 45 minutes". */
@@ -173,6 +178,11 @@ const TIME_LEFT = new RegExp(
   "iu",
 );
 
+/** "From 9am to 5": the next time that the clock says five. */
+function nextClock(hour: number, minute: number, from: Clock): Clock {
+  const after = (at: number) => at * 60 + minute > from.hour * 60 + from.minute;
+  return { hour: after(hour) || !after(hour + 12) ? hour : hour + 12, minute };
+}
 export interface Times {
   readonly from?: Clock;
   readonly to?: Clock;
@@ -194,6 +204,8 @@ export function takeTimes(
   let rest = said;
   let from: Clock | undefined;
   let to: Clock | undefined;
+  /** "Until 9", which could be either half of the day. */
+  let bare: string | undefined;
   const cut = (match: RegExpExecArray) => {
     const after = rest.slice(match.index + match[0].length);
     if (ZONE.test(after)) return false;
@@ -219,12 +231,7 @@ export function takeTimes(
         from = { hour: (Number(h1) % 12) + (late === same ? 12 : 0), minute: from.minute };
       }
       if (!half2 && Number(h2) <= 12 && !/^0/.test(h2)) {
-        // "From 9am to 5": the next time that the clock says five.
-        const hour = Number(h2) % 12;
-        const first = hour * 60 + to.minute > from.hour * 60 + from.minute;
-        to = { hour: first ? hour : hour + 12, minute: to.minute };
-        if (to.hour * 60 + to.minute <= from.hour * 60 + from.minute)
-          to = { hour, minute: to.minute };
+        to = nextClock(Number(h2) % 12, to.minute, from);
       }
       if (!cut(range)) return "unread";
     } else if (!event && (half1 || half2 || (m1 && m2))) return "unread";
@@ -234,6 +241,7 @@ export function takeTimes(
     if (until) {
       to = clock(until[1] as string, until[2], until[3], half);
       if (!to || !cut(until)) return "unread";
+      if (!until[3] && Number(until[1]) <= 12 && !/^0/.test(until[1] as string)) bare = until[1];
     }
   }
   if (event && OPEN_END.test(rest)) return "unread";
@@ -247,6 +255,7 @@ export function takeTimes(
       if (!from || !cut(plain)) return "unread";
     }
   }
+  if (bare && from && to) to = nextClock(Number(bare) % 12, to.minute, from);
   // "Until 5pm" has no start, and a second time has no meaning here.
   if ((to && !from) || (event && PLAIN.test(rest))) return "unread";
   // "At three", "at 1500", "at 15h30", "around lunchtime".
