@@ -345,10 +345,13 @@ export class SlidesStore {
     url = this.resolveUrl(url);
     const deck = this.state.decks.find((entry) => entry.url === url)?.deck;
     if (!deck || !copies.size) return;
-    this.apply(url, {
-      ...deck,
-      slides: deck.slides.map((slide) => movePictures(slide, copies)),
+    const moved = (from: Deck): Deck => ({
+      ...from,
+      slides: from.slides.map((slide) => movePictures(slide, copies)),
     });
+    // Undo and redo go back to the same copies, not to the pictures they were made from.
+    this.history.get(url)?.rebase(moved);
+    this.apply(url, moved(deck));
   }
   canUndoEdit(url: string): boolean {
     return this.history.get(this.resolveUrl(url))?.canUndo ?? false;

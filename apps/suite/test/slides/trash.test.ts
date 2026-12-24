@@ -148,6 +148,64 @@ it("removes the pictures of a presentation that is deleted forever, and no other
   expect((await pod.fetch(picture)).status).toBe(404);
   expect((await pod.fetch(kept)).status).toBe(200);
 });
+it.each([
+  "in the list",
+  "in Trash",
+])("keeps a picture that another presentation still shows, one %s", async (place) => {
+  // Deleting a presentation forever used to remove pictures that a copy of it still showed.
+  const { opened, repository, client, drive, item, picture, pod } = await shared();
+  const copy = await opened.create({ ...item.deck, name: "Copy" });
+  if (place === "in Trash") await repository.remove(copy);
+  await repository.remove(await opened.read(item.url));
+  const { done, failed } = await deleteForever(
+    client,
+    drive,
+    (await listTrash(client, drive)).filter(({ original }) => original === item.url),
+  );
+  expect([done.length, failed]).toEqual([1, []]);
+  expect((await pod.fetch(picture)).status).toBe(200);
+});
+it("removes the pictures only when the last presentation that shows them goes too", async () => {
+  const { opened, repository, client, drive, item, picture, pod } = await shared();
+  const copy = await opened.create({ ...item.deck, name: "Copy" });
+  await repository.remove(await opened.read(item.url));
+  await repository.remove(copy);
+  const { failed } = await deleteForever(client, drive, await listTrash(client, drive));
+  expect(failed).toEqual([]);
+  expect((await pod.fetch(picture)).status).toBe(404);
+});
+it("keeps the pictures while a presentation beside them can't be read", async () => {
+  const { repository, opened, client, drive, item, picture, pod } = await shared();
+  await pod.fetch(new URL("broken.ttl", opened.container), {
+    method: "PUT",
+    headers: { "content-type": "text/turtle" },
+    body: "not turtle",
+  });
+  await repository.remove(await opened.read(item.url));
+  const { failed } = await deleteForever(client, drive, await listTrash(client, drive));
+  expect(failed).toEqual([]);
+  expect((await pod.fetch(picture)).status).toBe(200);
+});
+it("leaves the pictures to their owner alone when an earlier deletion stopped half way", async () => {
+  // A deletion taken up again found the file gone and left its pictures shared.
+  const { opened, repository, item, picture, audience, stillOpen } = await shared();
+  await opened.remove(await opened.read(item.url));
+  await repository.remove(item);
+  expect(await audience(picture)).toEqual(["restricted"]);
+  expect(stillOpen).not.toHaveBeenCalled();
+});
+it("says so when the pictures of a presentation that is already gone can't be reached", async () => {
+  const { opened, repository, stillOpen } = await setup();
+  const item = await repository.create({ ...newDeck(), name: "" });
+  await opened.remove(item);
+  vi.spyOn(opened, "pictures").mockRejectedValue(new Error("offline"));
+  await repository.remove(item);
+  expect(stillOpen).toHaveBeenCalledExactlyOnceWith(
+    "Untitled presentation",
+    1,
+    expect.any(Function),
+  );
+});
 it("says how many pictures others may still open, and tries again when asked", async () => {
   let refusing = true;
   const { opened, repository, item, picture, audience, stillOpen } = await shared(

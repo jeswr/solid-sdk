@@ -16,6 +16,7 @@ import { act, click, deferred, h, mount } from "../drive-ui-dom";
 const fixtures = vi.hoisted(() => ({
   shared: [] as Record<string, unknown>[],
   collect: vi.fn(),
+  copyPictures: vi.fn(async (..._args: unknown[]) => 0),
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
 }));
 vi.mock("@/shell/app-frame", () => ({
@@ -90,6 +91,10 @@ vi.mock("@jeswr/suite-ui", async (original) => {
 vi.mock("../../src/apps/slides/lib/pptx", async (original) => ({
   ...(await original<typeof import("../../src/apps/slides/lib/pptx")>()),
   collectPptxImages: fixtures.collect,
+}));
+vi.mock("../../src/apps/slides/lib/copy", async (original) => ({
+  ...(await original<typeof import("../../src/apps/slides/lib/copy")>()),
+  copyPictures: fixtures.copyPictures,
 }));
 vi.mock("@/shell/sync/connection-state", () => ({ useConnectionState: () => "online" }));
 vi.mock("../../src/apps/slides/components/presenter", () => ({ Presenter: () => "presenting" }));
@@ -471,4 +476,37 @@ it("prints each slide with its speaker notes, or the slides alone", async () => 
   await vi.waitFor(() => expect(print).toHaveBeenCalledTimes(2));
   expect(paper()?.dataset.ratio).toBe("16:9");
   expect(notes()).toEqual([]);
+});
+
+// The copy used to go on showing the other presentation's picture files.
+it("gives a version kept as a copy its own pictures", async () => {
+  const { view, store } = await open();
+  const upload = `${container}3f0c1f9e-8a0b-4c6d-9e2f-0123456789ab-one.ttl-plot.png`;
+  const remote = stored();
+  const local = { ...remote.deck, slides: [{ ...newSlide("a"), image: upload }] };
+  const keep = async () => {
+    await act(async () => store.restore(JSON.stringify({ conflicts: [{ local, remote }] })));
+    const dialog = document.querySelector("[role='dialog']");
+    await click(
+      [...(dialog?.querySelectorAll("button") ?? [])].find(
+        (entry) => entry.textContent === "Keep mine as a copy",
+      ) as HTMLButtonElement,
+    );
+  };
+  await keep();
+  expect(store.getSnapshot().decks[0]?.deck.name).toBe("Deck (your copy)");
+  expect(fixtures.copyPictures).toHaveBeenCalledExactlyOnceWith(
+    expect.anything(),
+    url,
+    store.getSnapshot().decks[0]?.url,
+    [upload],
+  );
+  expect(fixtures.toast.warning).not.toHaveBeenCalled();
+  fixtures.copyPictures.mockResolvedValueOnce(1);
+  await keep();
+  expect(fixtures.toast.warning).toHaveBeenCalledExactlyOnceWith(
+    "1 picture couldn't be copied and may stop showing.",
+  );
+  store.dispose();
+  await view.unmount();
 });

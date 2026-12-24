@@ -103,13 +103,24 @@ describe("two people changing one presentation", () => {
   });
   it("takes one of two that are the same, and no list for an empty one", () => {
     const both = order("a", "b", "c", "x");
-    expect(ids(mergeDecks(base, both, change(both, "x", { title: "Theirs" })))).toBe("abcx");
+    expect(ids(mergeDecks(base, both, order("x", "a", "b", "c")))).toBe("xabc");
     const merged = mergeDecks(
       change(base, "a", { objects: [] }),
       change(base, "a", { title: "Mine" }),
       change(base, "b", { title: "Theirs" }),
     );
     expect(merged?.slides[0]).toMatchObject({ title: "Mine" });
+  });
+  it("asks when both hold a slide or an object that wasn't there to begin with, and they differ", () => {
+    // Such a pair used to be settled in favour of one side without a word.
+    const both = order("a", "b", "c", "x");
+    expect(mergeDecks(base, both, change(both, "x", { title: "Theirs" }))).toBeUndefined();
+    const picture = (patch: Partial<SlideObject>) =>
+      change(base, "a", { objects: [box("picture", patch)] });
+    expect(mergeDecks(base, picture({ x: 5 }), picture({ alt: "A chart" }))).toBeUndefined();
+    expect(mergeDecks(base, picture({ x: 5 }), picture({ x: 5 }))?.slides[0]?.objects).toEqual([
+      box("picture", { x: 5 }),
+    ]);
   });
   it("lets other failures through", () => {
     const broken = {

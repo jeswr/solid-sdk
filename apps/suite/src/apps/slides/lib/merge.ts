@@ -75,9 +75,11 @@ function mergeList<T extends { id: string }>(
   const kept = new Map<string, T>();
   for (const id of new Set([...own.keys(), ...other.keys()])) {
     const [before, here, there] = [was.get(id), own.get(id), other.get(id)];
-    if (here && there)
-      kept.set(id, before ? merge(before, here, there) : merge(there, here, there));
-    else {
+    if (here && there) {
+      // Both have it but the start doesn't: with nothing to compare to, neither is known to be newer.
+      if (!before && !same(content(here), content(there))) throw new Clash();
+      kept.set(id, before ? merge(before, here, there) : here);
+    } else {
       const only = (here ?? there) as T;
       // What one deleted stays only if the other has worked on it since.
       if (!before || !same(content(before), content(only))) kept.set(id, only);
