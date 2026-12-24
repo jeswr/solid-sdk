@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
 import { NS } from "@jeswr/suite-vocab";
 import type { BlankNode, DatasetCore, Quad, Term } from "@rdfjs/types";
 import { LiteralAs, TermAs } from "@rdfjs/wrapper";
@@ -20,8 +21,10 @@ import type {
   Transaction,
   TransactionLink,
   TransactionListing,
+  TransactionPart,
 } from "./types.js";
 import { instant, iri, validateMoney, validateTransaction } from "./validation.js";
+import { compareAmounts } from "./values.js";
 import { V } from "./vocab.js";
 
 const OPTIONAL_LINKS: readonly TransactionLink[] = [
@@ -84,8 +87,20 @@ export class MoneyDocument {
     return this.nodes(V.accountClass).map((node) => {
       const { label } = required(entities.Account.parse(node.value, this.dataset));
       // Untrusted pod data: a record ID is a safe http(s) IRI, as for every other record.
-      return { id: iri(node.value), label };
+      return { id: iri(node.value), label, ...this.closing(node) };
     });
+  }
+  /** A closed account whose date can't be read is still closed. */
+  private closing(node: MoneyNode): Pick<Account, "closed" | "closedOn"> {
+    if (!node.types.has(V.closedAccountClass)) return {};
+    try {
+      const closedOn = required(node.closedOn);
+      if (closedOn.length !== 10) return { closed: true };
+      instant(closedOn);
+      return { closed: true, closedOn };
+    } catch {
+      return { closed: true };
+    }
   }
   money(node: MoneyNode): Money {
     const amount = this.node(required(node.amountNode));
@@ -162,6 +177,50 @@ export class MoneyDocument {
       for (const node of this.nodes(type)) nodes.set(node.value, node);
     return [...nodes.values()];
   }
+  /**
+   * The nodes of a transaction's stored parts. Other things may be linked by
+   * `schema:hasPart` too; only monetary amounts are parts of the payment.
+   */
+  partNodes(id: string): MoneyNode[] {
+    return [...this.dataset.match(DataFactory.namedNode(id), DataFactory.namedNode(V.part))]
+      .filter((quad) => quad.object.termType !== "Literal")
+      .map((quad) => this.node(quad.object))
+      .filter((node) => node.types.has(V.amountClass));
+  }
+  /** One stored part, or undefined when it can't be read or isn't in `currency`. */
+  part(node: MoneyNode, currency: string): TransactionPart | undefined {
+    try {
+      const value = { amount: required(node.amount), currency: required(node.currency) };
+      validateMoney(value);
+      const category = node.category;
+      const stored = this.dataset.match(TermAs.term(node), DataFactory.namedNode(V.category));
+      if (value.currency !== currency || (category === undefined && stored.size > 0))
+        return undefined;
+      return { amount: value.amount, ...(category === undefined ? {} : { category }) };
+    } catch {
+      return undefined;
+    }
+  }
+  /** The parts to list with a transaction: whole and adding up, or marked as broken. */
+  private split(value: Transaction): Pick<Transaction, "parts" | "brokenParts"> {
+    const nodes = this.partNodes(value.id);
+    if (!nodes.length) return {};
+    const parts = nodes
+      .flatMap((node) => this.part(node, value.currency) ?? [])
+      .sort(
+        (a, b) =>
+          compareAmounts(b.amount.replace("-", ""), a.amount.replace("-", "")) ||
+          (a.category ?? "").localeCompare(b.category ?? ""),
+      );
+    try {
+      if (parts.length !== nodes.length || value.unreadableLinks?.includes("category"))
+        throw new TypeError("Unreadable transaction part");
+      validateTransaction({ ...value, parts });
+      return { parts };
+    } catch {
+      return { brokenParts: parts };
+    }
+  }
   /** One transaction subject, read strictly: an incomplete or invalid record throws. */
   private readTransaction(node: MoneyNode): Transaction {
     const entity = [
@@ -182,7 +241,7 @@ export class MoneyDocument {
       ...(unreadableLinks.length ? { unreadableLinks } : {}),
     };
     validateTransaction(result);
-    return result;
+    return { ...result, ...this.split(result) };
   }
   /**
    * A present optional link that does not project would be erased by the next save, so a
@@ -225,8 +284,9 @@ export class MoneyDocument {
     return stored.length && this.node(id).description === undefined ? stored : [];
   }
   /** Every IRI stored under an optional link of `id`, including values the read left out. */
-  linkIris(id: string, key: TransactionLink): string[] {
-    return [...this.dataset.match(DataFactory.namedNode(id), DataFactory.namedNode(V[key]))]
+  linkIris(id: string | MoneyNode, key: TransactionLink): string[] {
+    const subject = typeof id === "string" ? DataFactory.namedNode(id) : TermAs.term(id);
+    return [...this.dataset.match(subject, DataFactory.namedNode(V[key]))]
       .filter((quad) => quad.object.termType === "NamedNode")
       .map((quad) => quad.object.value);
   }
@@ -238,9 +298,25 @@ export class MoneyDocument {
         this.dataset.match(TermAs.term(node), DataFactory.namedNode(V.parent)).size
       )
         throw new TypeError("Invalid category parent");
-      return { id: node.value, ...category };
+      return {
+        id: node.value,
+        label: category.label,
+        ...(category.parent === undefined ? {} : { parent: category.parent }),
+        ...this.income(node),
+      };
     });
     categoryTree(categories);
     return categories;
+  }
+  /** A category that says both says nothing, so it counts as its parent does. */
+  private income(node: MoneyNode): Pick<Category, "income"> {
+    const says = (concept: string) =>
+      this.dataset.match(
+        TermAs.term(node),
+        DataFactory.namedNode(V.concept),
+        DataFactory.namedNode(concept),
+      ).size > 0;
+    const income = says(V.income);
+    return income === says(V.expense) ? {} : { income };
   }
 }
