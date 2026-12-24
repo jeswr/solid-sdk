@@ -3,6 +3,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+import { CELL_INKS } from "@jeswr/solid-sheets";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { type ChartSpec, withCharts } from "../src/apps/sheets/lib/charts/spec";
 import type { Snapshot } from "../src/apps/sheets/lib/contract";
@@ -1326,7 +1327,7 @@ it("goes straight to a new conditional format where a sheet has none to look thr
   ]);
   for (const [look, ...command] of [
     [{ size: 18 }, "sheet.command.set-range-fontsize", { value: 18 }],
-    [{ text: "#c00000" }, "sheet.command.set-range-text-color", { value: "#c00000" }],
+    [{ text: CELL_INKS.Red }, "sheet.command.set-range-text-color", { value: CELL_INKS.Red }],
     [{ text: null }, "sheet.command.reset-range-text-color"],
   ] as const) {
     await engine.setLook?.(look);

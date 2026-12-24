@@ -82,6 +82,7 @@ vi.mock("@univerjs/preset-sheets-core/locales/en-US", () => ({ default: {} }));
 vi.mock("@univerjs/preset-sheets-data-validation/locales/en-US", () => ({ default: {} }));
 vi.mock("@univerjs/preset-sheets-conditional-formatting/locales/en-US", () => ({ default: {} }));
 
+import { CELL_FILLS } from "@jeswr/solid-sheets";
 import { strFromU8, unzipSync } from "fflate";
 import { readCharts, withCharts } from "../src/apps/sheets/lib/charts/spec";
 import type { Snapshot } from "../src/apps/sheets/lib/contract";
@@ -192,7 +193,7 @@ describe("everyday typing", () => {
   it("colours, sizes and frames the selected cells", async () => {
     engine = await open(book({ 1: { 1: { v: "x" } } }));
     select(engine, "B2");
-    expect(await engine.setLook?.({ fill: "#fff2cc" })).toBe(true);
+    expect(await engine.setLook?.({ fill: CELL_FILLS.Yellow })).toBe(true);
     expect(await engine.run?.("borders")).toBe(true);
     const style = () => {
       const saved = engine?.snapshot() as unknown as {
@@ -202,12 +203,12 @@ describe("everyday typing", () => {
       return saved.styles[saved.sheets.data?.cellData[1]?.[1]?.s ?? ""];
     };
     expect(style()).toMatchObject({
-      bg: { rgb: "#fff2cc" },
+      bg: { rgb: CELL_FILLS.Yellow },
       bd: { t: { s: 1 }, b: { s: 1 }, l: { s: 1 }, r: { s: 1 } },
     });
     await engine.setLook?.({ fill: null });
     await engine.run?.("noBorders");
-    expect(style()).not.toMatchObject({ bg: { rgb: "#fff2cc" } });
+    expect(style()).not.toMatchObject({ bg: { rgb: CELL_FILLS.Yellow } });
     expect(style()).not.toMatchObject({ bd: { t: { s: 1 } } });
     engine.setReadOnly(true);
     expect(await engine.setLook?.({ size: 12 })).toBe(false);

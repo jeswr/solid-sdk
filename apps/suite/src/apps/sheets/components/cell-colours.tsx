@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
+import { CELL_FILLS, CELL_INKS } from "@jeswr/solid-sheets";
 import {
   Dialog,
   DialogContent,
@@ -9,31 +10,6 @@ import {
 } from "@jeswr/suite-ui";
 import type { SheetEngine } from "../lib/contract";
 import { type CellLook, FONT_SIZES } from "../lib/engine/commands";
-
-const FILLS: [string, string | null][] = [
-  ["No fill", null],
-  ["Yellow", "#fff2cc"],
-  ["Green", "#d9ead3"],
-  ["Blue", "#cfe2f3"],
-  ["Purple", "#e0d7f0"],
-  ["Pink", "#f9d5df"],
-  ["Red", "#f4cccc"],
-  ["Orange", "#fce5cd"],
-  ["Grey", "#d9d9d9"],
-  ["Black", "#1f1f1f"],
-];
-const INKS: [string, string | null][] = [
-  ["Automatic", null],
-  ["Black", "#000000"],
-  ["Grey", "#666666"],
-  ["Red", "#c00000"],
-  ["Orange", "#b45f06"],
-  ["Green", "#256d1b"],
-  ["Blue", "#1155cc"],
-  ["Purple", "#674ea7"],
-  ["Pink", "#a61c5c"],
-  ["White", "#ffffff"],
-];
 
 /** The colours and the size of the selected cells, for menus and for phones, with no toolbar. */
 export function CellColours({
@@ -47,10 +23,14 @@ export function CellColours({
     void engine?.setLook?.(look);
     onClose();
   };
-  const group = (name: string, colours: typeof FILLS, look: (value: string | null) => CellLook) => (
+  const group = (
+    name: string,
+    colours: Record<string, string | null>,
+    look: (value: string | null) => CellLook,
+  ) => (
     <fieldset className="sht-colours">
       <legend>{name}</legend>
-      {colours.map(([label, value]) => (
+      {Object.entries(colours).map(([label, value]) => (
         <button
           key={label}
           type="button"
@@ -76,8 +56,8 @@ export function CellColours({
           <DialogTitle>Colours and size</DialogTitle>
           <DialogDescription>For the cells you selected.</DialogDescription>
         </DialogHeader>
-        {group("Fill", FILLS, (fill) => ({ fill }))}
-        {group("Text", INKS, (text) => ({ text }))}
+        {group("Fill", CELL_FILLS, (fill) => ({ fill }))}
+        {group("Text", CELL_INKS, (text) => ({ text }))}
         <fieldset className="sht-colours sht-sizes">
           <legend>Text size</legend>
           {FONT_SIZES.map((size) => (

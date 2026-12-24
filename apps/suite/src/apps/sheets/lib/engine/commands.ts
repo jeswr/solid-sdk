@@ -1,4 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
+import { CELL_INKS } from "@jeswr/solid-sheets";
+
 /** What a new drop-down list offers until somebody types over it. */
 export const FIRST_OPTION = "Option 1";
 
@@ -40,11 +42,11 @@ const COMMANDS = {
   wrapText: ["sheet.command.set-text-wrap", { value: 3 }],
   borders: [
     "sheet.command.set-border-basic",
-    { value: { type: "all", color: "#000000", style: 1 } },
+    { value: { type: "all", color: CELL_INKS.Black, style: 1 } },
   ],
   noBorders: [
     "sheet.command.set-border-basic",
-    { value: { type: "none", color: "#000000", style: 0 } },
+    { value: { type: "none", color: CELL_INKS.Black, style: 0 } },
   ],
   merge: ["sheet.command.add-worksheet-merge-all"],
   unmerge: ["sheet.command.remove-worksheet-merge"],

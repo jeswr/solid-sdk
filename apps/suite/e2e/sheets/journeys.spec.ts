@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+import { CELL_FILLS } from "@jeswr/solid-sheets";
 import { expect, type Locator, type Page } from "@playwright/test";
 import { accessible, chooseFrom, openMenu, test, waitForEngine } from "./fixtures";
 
@@ -165,7 +166,7 @@ test("colours cells and draws lines around them from the menus", async ({ page }
   await expect(dialog).toBeHidden();
   const styles = () =>
     page.evaluate(() => JSON.stringify(window.__sheetsEngine?.snapshot().styles ?? {}));
-  await expect.poll(styles).toContain("#fff2cc");
+  await expect.poll(styles).toContain(CELL_FILLS.Yellow);
   await chooseFrom(page, "Format", "Borders around cells");
   await expect.poll(styles).toContain('"bd"');
   await saved(page);

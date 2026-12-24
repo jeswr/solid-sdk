@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import "./drive-ui-dom";
+import { CELL_FILLS, CELL_INKS } from "@jeswr/solid-sheets";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const toast = vi.hoisted(() => vi.fn());
@@ -262,9 +263,9 @@ describe("the menus and buttons for everyday edits", () => {
     const given = { ...engine(), setLook: vi.fn(async () => true) };
     const ui = await mount(h(DataMenus, { engine: given, locked: false }));
     for (const [group, name, look] of [
-      ["Fill", "Yellow", { fill: "#fff2cc" }],
+      ["Fill", "Yellow", { fill: CELL_FILLS.Yellow }],
       ["Fill", "No fill", { fill: null }],
-      ["Text", "Red", { text: "#c00000" }],
+      ["Text", "Red", { text: CELL_INKS.Red }],
       ["Text", "Automatic", { text: null }],
       ["Text size", "18", { size: 18 }],
     ] as const) {
