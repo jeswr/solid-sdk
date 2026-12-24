@@ -282,7 +282,7 @@ test("Trips keeps a trip and its booking, and Undo brings a deleted one back", a
   await button(page, "Actions for Flight to Funchal").click();
   await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
   await expect(flight).toHaveCount(0);
-  await settled(page);
+  // Undo is offered for eight seconds, so press it as a person would, not once the pod is quiet.
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(flight).toBeVisible();
   await reload(page);
@@ -434,7 +434,7 @@ test("Places keeps a place, brings a deleted one back, and keeps an imported vis
   await row.click();
   await details.getByRole("button", { name: "Delete place" }).click();
   await expect(row).toHaveCount(0);
-  await settled(page);
+  // Undo is offered for eight seconds, and waiting for a quiet pod can outlast that on a busy day.
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(row).toBeVisible();
   await settled(page);
