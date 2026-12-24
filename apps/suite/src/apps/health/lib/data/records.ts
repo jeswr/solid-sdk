@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 import { NS } from "@jeswr/suite-vocab";
+import type { Term } from "@rdfjs/types";
 import {
   LiteralAs,
   LiteralFrom,
@@ -9,10 +10,12 @@ import {
   OptionalAs,
   OptionalFrom,
   SetFrom,
+  TermAs,
+  TermFrom,
   TermWrapper,
 } from "@rdfjs/wrapper";
 import { DataFactory } from "n3";
-import { generateDueDoses, type MedicationSchedule } from "../medication";
+import { generateDueDoses, MAX_DOSES, type MedicationSchedule } from "../medication";
 import {
   addRecord,
   Condition,
@@ -35,13 +38,9 @@ class RecordFields extends RecordDetails {
   setText(key: string, value: string): void {
     OptionalAs.object(this, `${NS.SCHEMA}${key}`, value, LiteralFrom.string);
   }
-  get parts(): Set<string> {
-    return SetFrom.subjectPredicate(
-      this,
-      `${NS.DCT}hasPart`,
-      NamedNodeAs.string,
-      NamedNodeFrom.string,
-    );
+  /** Another app may have given a part no name, or written text here. */
+  get parts(): Set<Term> {
+    return SetFrom.subjectPredicate(this, `${NS.DCT}hasPart`, TermAs.term, TermFrom.itself);
   }
 }
 type ScheduleKey = "startTime" | "repeatFrequency" | "scheduleTimezone";
@@ -60,7 +59,13 @@ class ScheduleFields extends TermWrapper {
     );
   }
   text(key: ScheduleKey): string | undefined {
-    return OptionalFrom.subjectPredicate(this, `${NS.SCHEMA}${key}`, LiteralAs.string);
+    const [stored] = SetFrom.subjectPredicate(
+      this,
+      `${NS.SCHEMA}${key}`,
+      TermAs.term,
+      TermFrom.itself,
+    );
+    return stored?.termType === "Literal" ? stored.value : undefined;
   }
   setText(key: ScheduleKey, value: string | undefined): void {
     OptionalAs.object(this, `${NS.SCHEMA}${key}`, value, LiteralFrom.string);
@@ -126,12 +131,17 @@ function storedTimes(own: Repeating, schedules: readonly Repeating[]) {
     own.startTime === undefined
       ? alike.length > 0
       : alike.some(({ startTime }) => startTime === own.startTime);
-  if (!agrees) return { times: [own.startTime ?? "08:00"], mixed: false };
+  if (!agrees) return { times: [own.startTime ?? "08:00"], mixed: false, followed: false };
   return {
+    followed: true,
     times: [...new Set(alike.map(({ startTime }) => startTime as string))].sort(),
     mixed: alike.length < timed.length,
   };
 }
+const DAY = 86_400_000;
+/** Reminders are stored for 90 days ahead, or for as many as the scheduler works out in one go. */
+const reminderDays = (times: readonly string[]) =>
+  Math.min(90, Math.floor(MAX_DOSES / times.length) - 3);
 const DAY_MINUTES = 24 * 60;
 const clockText = (minutes: number) =>
   [Math.floor(minutes / 60), minutes % 60].map((part) => String(part).padStart(2, "0")).join(":");
@@ -207,14 +217,18 @@ function describe(iri: string, document: HealthDocument) {
   const fields = new RecordFields(iri, document, DataFactory);
   const repeat = fields.text("repeatFrequency") ?? "";
   const schedules = [...fields.parts]
-    .map((part) => new ScheduleFields(part, document, DataFactory))
-    .filter((part) => part.types.has(`${NS.SCHEMA}Schedule`));
+    .filter((part) => part.termType !== "Literal")
+    .map((part) => ({ part, fields: new ScheduleFields(part, document, DataFactory) }))
+    .filter((schedule) => schedule.fields.types.has(`${NS.SCHEMA}Schedule`));
   const repeating = (source: { text(key: ScheduleKey): string | undefined }): Repeating => ({
     startTime: source.text("startTime"),
     repeatFrequency: source.text("repeatFrequency"),
     scheduleTimezone: source.text("scheduleTimezone"),
   });
-  const { times, mixed } = storedTimes(repeating(fields), schedules.map(repeating));
+  const { times, mixed, followed } = storedTimes(
+    repeating(fields),
+    schedules.map((schedule) => repeating(schedule.fields)),
+  );
   const frequency = mixed ? "other" : frequencyOf(repeat);
   const changed = new ScheduleFields(scheduleIri(iri), document, DataFactory).modified;
   return {
@@ -222,7 +236,10 @@ function describe(iri: string, document: HealthDocument) {
     repeat,
     frequency,
     times,
-    schedules: schedules.map(({ value }) => value),
+    // What a new schedule replaces. One that another app keeps for something else isn't Health's.
+    schedules: schedules
+      .map(({ part }) => part)
+      .filter((part) => followed || part.value.startsWith(scheduleIri(iri))),
     date: fields.text("startDate") ?? "",
     scheduleChanged: changed && Number.isFinite(changed.getTime()) ? changed : undefined,
     reminders: [...fields.reminders].flatMap((reminder) => {
@@ -293,7 +310,7 @@ export async function saveRecord(
     kind === "medications"
       ? generateDueDoses(
           scheduleFor(iri, input),
-          { start: start.getTime(), end: start.getTime() + 90 * 86400000 },
+          { start: start.getTime(), end: start.getTime() + reminderDays(input.times) * DAY },
           input.timeZone,
         )
       : [];
@@ -330,9 +347,10 @@ export async function saveRecord(
     const changed = "create" in condition ? undefined : scheduleChange(previous, input, now);
     // One time needs no schedule of its own: the record's own fields say it all.
     const due = input.times.length > 1 ? input.times : [];
-    const stored = previous.schedules;
-    for (const part of new Set([...stored, ...due.map((_, index) => scheduleIri(iri, index))])) {
-      const time = due.find((_, index) => scheduleIri(iri, index) === part);
+    const own = due.map((_, index) => scheduleIri(iri, index));
+    const replaced = previous.schedules.filter((part) => !own.includes(part.value));
+    for (const part of [...replaced, ...own.map((name) => DataFactory.namedNode(name))]) {
+      const time = due[own.indexOf(part.value)];
       const schedule = new ScheduleFields(part, document, DataFactory);
       schedule.setText("startTime", time);
       schedule.setText("repeatFrequency", time && REPEATS[input.frequency]);
@@ -340,20 +358,21 @@ export async function saveRecord(
       if (time) {
         schedule.types.add(`${NS.SCHEMA}Schedule`);
         fields.parts.add(part);
-      } else if (part !== scheduleIri(iri)) {
+      } else if (part.value !== scheduleIri(iri)) {
         schedule.types.delete(`${NS.SCHEMA}Schedule`);
         fields.parts.delete(part);
       }
     }
     // The first one stays without a time, to say when the schedule changed.
-    const first = new ScheduleFields(scheduleIri(iri), document, DataFactory);
+    const firstPart = DataFactory.namedNode(scheduleIri(iri));
+    const first = new ScheduleFields(firstPart, document, DataFactory);
     if (changed) {
       first.types.add(`${NS.SCHEMA}Schedule`);
       first.modified = changed;
-      fields.parts.add(scheduleIri(iri));
+      fields.parts.add(firstPart);
     } else if (!due.length && !first.modified) {
       first.types.delete(`${NS.SCHEMA}Schedule`);
-      fields.parts.delete(scheduleIri(iri));
+      fields.parts.delete(firstPart);
     }
   }
   for (const [key, value] of Object.entries({
@@ -379,7 +398,6 @@ export async function deleteRecord(store: HealthStore, record: ClinicalRecord): 
   if (!canDelete(store, record)) throw new TypeError("This record can't be deleted here");
   await store.remove(record.iri.split("#")[0] as string, record.etag as string);
 }
-const DAY = 86_400_000;
 /** Whether Health can work out when a medication is due; another app may store a bad date or zone. */
 export function followsSchedule(record: ClinicalRecord): boolean {
   if (!record.date || record.frequency === "none" || record.frequency === "other") return true;

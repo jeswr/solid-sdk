@@ -1,12 +1,13 @@
 // AUTHORED-BY Claude Opus 5.6
 import { NS } from "@jeswr/suite-vocab";
-import { Parser } from "n3";
+import { DataFactory, Parser, Writer } from "n3";
 import { describe, expect, it } from "vitest";
+import { toFhirRecords } from "../src/apps/health/lib/data/export";
 import { writeSamples } from "../src/apps/health/lib/data/import";
 import { isImported, loadMetric } from "../src/apps/health/lib/data/metrics";
 import {
   canChange,
-  changeTo,
+  changesTo,
   deleteReadings,
   editReadings,
   ReadingChangedError,
@@ -71,6 +72,11 @@ const statements = (text: string, base: string) =>
         .join(" "),
     )
     .sort();
+const changeTo = (
+  store: Parameters<typeof changesTo>[0],
+  from: Measurement,
+  next: Parameters<typeof changesTo>[1][number][1],
+) => changesTo(store, [[from, next]])[0] as ReturnType<typeof changesTo>[number];
 const one = async (all: () => Promise<Measurement[]>) => {
   const entries = await all();
   expect(entries).toHaveLength(1);
@@ -82,6 +88,28 @@ const isPut = (url: string, init: RequestInit | undefined, path: string) =>
   init?.method === "PUT" && url === path;
 
 describe("changing a saved reading", () => {
+  it("keeps an imported blood pressure pair together when one half is corrected", async () => {
+    const { store, all } = setup();
+    const half = (kind: "systolic" | "diastolic", value: number) =>
+      reading({ iri: `${NOVEMBER}#apple-${kind}`, kind, value, source: "Omron" });
+    await writeSamples(store, [half("systolic", 128), half("diastolic", 82)], OWNER, () => {});
+    const both = async () => [await one(() => all("systolic")), await one(() => all("diastolic"))];
+    const [high, low] = (await both()) as [Measurement, Measurement];
+    const keep = { value: low.value, at: low.at, note: "" };
+    await editReadings(
+      store,
+      changesTo(store, [
+        [high, { ...keep, value: 123 }],
+        [low, keep],
+      ]),
+    );
+    // Only the corrected half used to say it was edited, and the export then left both out.
+    const { records, skipped } = toFhirRecords(await both(), [], []);
+    expect(skipped.unpairedBloodPressure).toBe(0);
+    expect(records.observations).toMatchObject([
+      { value: { systolic: 123, diastolic: 82 }, source: "Omron (edited in Health)" },
+    ]);
+  });
   it("saves it at the same address and keeps what another app said about it", async () => {
     const { store, all, body, put } = setup();
     await writeSamples(store, [reading()], OWNER, () => {});
@@ -365,6 +393,58 @@ describe("deleting a saved reading", () => {
     expect(statements(await body(NOVEMBER), NOVEMBER)).toEqual(before);
     await restoreReadings(store, deleted);
     expect(statements(await body(NOVEMBER), NOVEMBER)).toEqual(before);
+  });
+  it("still returns what it removed when the answer was lost", async () => {
+    const { store, all } = setup(async (url, init, go) => {
+      const answer = await go();
+      // The write landed, and the connection's own resend is refused.
+      return isPut(url, init, NOVEMBER) && new Headers(init?.headers).has("if-match")
+        ? go()
+        : answer;
+    });
+    await writeSamples(store, [reading()], OWNER, () => {});
+    const deleted = await deleteReadings(store, [await one(all)]);
+    expect(await all()).toEqual([]);
+    expect(deleted.flatMap(({ readings }) => readings)).toHaveLength(1);
+  });
+  it("comes back at its own time when a moment it shared has changed since", async () => {
+    const { store, all, body, put } = setup();
+    await writeSamples(
+      store,
+      [reading(), reading({ iri: `${NOVEMBER}#two-weight`, value: 80 })],
+      OWNER,
+      () => {},
+    );
+    // Another app pointed both at one stored moment.
+    const [first] = await all();
+    const time = (await body(NOVEMBER)).match(/#(one-weight[\w-]*time)/)?.[1];
+    expect(time).toBeDefined();
+    const shared = new Writer({ format: "N-Triples" }).quadsToString(
+      new Parser({ baseIRI: NOVEMBER })
+        .parse(await body(NOVEMBER))
+        .map((quad) =>
+          quad.object.value.includes("two-weight") && quad.object.value.endsWith("time")
+            ? DataFactory.quad(
+                quad.subject,
+                quad.predicate,
+                DataFactory.namedNode(`${NOVEMBER}#${time}`),
+              )
+            : quad,
+        ),
+    );
+    await put(NOVEMBER, shared);
+    const kept = (await all()).find(({ value }) => value === 73.2) as Measurement;
+    expect(first?.at).toEqual(kept.at);
+    const deleted = await deleteReadings(store, [kept]);
+    const later = new Date("2026-11-20T08:00:00Z");
+    await editReadings(store, [
+      changeTo(store, await one(all), { value: 80, at: later, note: "Before breakfast" }),
+    ]);
+    await restoreReadings(store, deleted);
+    expect((await all()).map(({ value, at }) => [value, at])).toEqual([
+      [80, later],
+      [73.2, kept.at],
+    ]);
   });
   it("doesn't restore over something saved in its place", async () => {
     const { store, all } = setup();

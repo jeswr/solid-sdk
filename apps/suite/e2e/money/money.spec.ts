@@ -372,6 +372,8 @@ test("a transfer is edited and deleted as one, from either of its accounts", asy
   await expect(arrived).toHaveCount(0);
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(arrived).toHaveCount(1);
+  // The row is back at once; loading another page has to wait until it is saved.
+  await expect(page.locator(".mon-save")).toBeEmpty();
   await page.goto("/money/transactions?q=Holiday%20money");
   await expect(moves).toHaveCount(1);
 });

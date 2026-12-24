@@ -665,6 +665,31 @@ describe("several reminder times a day", () => {
     expect(await times(pod)).toEqual(["it 10:30"]);
     expect(await text(pod)).not.toContain("it-schedule");
   });
+  it("reads past parts it can't follow, and leaves another app's own schedule alone", async () => {
+    const { pod, store } = setup();
+    await save(store, draft);
+    const body = `${await text(pod)}
+<#it> <${NS.DCT}hasPart> "a leaflet", [ <${NS.SCHEMA}name> "Box" ], <#round>, <#odd> .
+<#round> a <${NS.SCHEMA}Schedule> ; <${NS.SCHEMA}startTime> "11:00" .
+<#odd> a <${NS.SCHEMA}Schedule> ; <${NS.SCHEMA}startTime> <#noon> .`;
+    await pod.fetch(url, { method: "PUT", headers: { "content-type": "text/turtle" }, body });
+    // One such part used to make the whole list of medications fail.
+    const opened = await load(store);
+    expect(opened).toMatchObject({ times: ["08:00"], frequency: "daily" });
+    await save(store, { ...opened, times: ["08:00", "20:00"] }, opened);
+    expect((await load(store)).times).toEqual(["08:00", "20:00"]);
+    expect(await times(pod)).toContain("round 11:00");
+    expect(await text(pod)).toContain("a leaflet");
+  });
+  it("saves a medication another app gave a time for every hour", async () => {
+    const { store } = setup();
+    const hourly = Array.from({ length: 24 }, (_, hour) => `${String(hour).padStart(2, "0")}:00`);
+    // Past eleven times the reminders for 90 days were more than can be worked out at once.
+    await save(store, { ...draft, times: hourly });
+    const opened = await load(store);
+    expect(opened.times).toEqual(hourly);
+    expect(opened.reminders.length).toBeGreaterThan(900);
+  });
   it("follows no schedule in part when its times repeat differently", async () => {
     const { pod, store } = setup();
     await save(store, { ...draft, times: ["08:00", "20:00"] });
@@ -739,6 +764,18 @@ describe("several reminder times a day", () => {
     expect(scheduleChange(twice, record({ times: ["09:00", "20:00"] }), NOW)).toBeUndefined();
     const since = record({ times: ["08:00", "20:00"], scheduleChanged: NOW });
     expect(adherence(since, [dose("2026-11-08"), dose("2026-11-09")], NOW)).toBeNull();
+  });
+  it("never counts the morning's dose for the evening when the morning time is removed", () => {
+    const taken = {
+      ...input({ id: "morning", scheduledAt: new Date("2026-11-10T08:00:00Z") }),
+      at: new Date("2026-11-10T08:05:00Z"),
+      iri: `${ROOT}doses#morning`,
+    };
+    // The evening dose used to show as taken, so it might have been skipped.
+    const evening = record({ times: ["20:00"], scheduleChanged: NOW });
+    expect(dosesToday([evening], [taken], NOW)).toMatchObject([{ state: "later", dose: null }]);
+    const night = new Date("2026-11-10T20:30:00Z");
+    expect(dosesToday([evening], [taken], night)).toMatchObject([{ state: "due", dose: null }]);
   });
   it("counts a dose for the closest time once its own time was moved", () => {
     const at = (id: string, hour: string) =>

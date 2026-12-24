@@ -142,8 +142,10 @@ function dueTimes(record: ClinicalRecord, start: Date, end: Date): Date[] {
 }
 /**
  * The doses due in [start, end) and what became of each. A dose logged before its time of day was
- * changed still counts for that day, for whichever unanswered time is closest. The days before the schedule itself changed followed one that
- * is no longer known, so only a dose logged then is listed: nothing there is "missed".
+ * moved still counts for that day, for whichever unanswered time is closest. Once the schedule
+ * itself changed, a dose logged before that answers only its own time: with the morning dose taken
+ * and its time then removed, the evening one is still to come. The days before followed a schedule
+ * that is no longer known, so only a dose logged then is listed: nothing there is "missed".
  */
 export function scheduledDoses(
   record: ClinicalRecord,
@@ -161,7 +163,12 @@ export function scheduledDoses(
   );
   const times = new Set(due.map((at) => at.getTime()));
   const moved = record.date
-    ? own.filter((dose) => dose.scheduledAt && !times.has(dose.scheduledAt.getTime()))
+    ? own.filter(
+        (dose) =>
+          dose.scheduledAt &&
+          !times.has(dose.scheduledAt.getTime()) &&
+          (!since || dose.at >= since),
+      )
     : [];
   const dayIn = (at: Date) => instantToWallClock(second(at), record.timeZone).wallTime.slice(0, 10);
   const open = due.filter((at) => !exact.has(at.getTime()));

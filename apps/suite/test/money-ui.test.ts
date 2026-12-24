@@ -26,7 +26,7 @@ import { CategoriesScreen } from "../src/apps/money/components/categories";
 import { dateText } from "../src/apps/money/components/format";
 import { ImportScreen } from "../src/apps/money/components/import";
 import { LedgerScreen, TransactionsScreen } from "../src/apps/money/components/ledger";
-import { AccountDialog, Amount } from "../src/apps/money/components/money-forms";
+import { AccountDialog, Amount, amountProblem } from "../src/apps/money/components/money-forms";
 import { OverviewScreen } from "../src/apps/money/components/overview";
 import { TransactionDialog } from "../src/apps/money/components/transaction-dialog";
 import { parseMoney as budgetAmount } from "../src/apps/money/lib/budget";
@@ -1863,6 +1863,49 @@ it("deletes a transfer at once and brings both sides back with Undo", async () =
   await f.undo();
   expect(await f.transfers()).toEqual(before);
   expect([f.balance("Daily spending"), f.balance("Savings")]).toEqual(["930", "50"]);
+});
+
+it("says when an amount is more exact than the currency", async () => {
+  const f = await withTransfers();
+  const [from, to] = [f.account("Daily spending"), f.account("Savings")];
+  await createTransfer(f.session, "move", from, to, money.today, "50");
+  await act(() => money.refresh());
+  await f.open("Daily spending to Savings");
+  await fill("Amount (GBP)", "1.234");
+  await submit();
+  // This used to be the raw "Money reports: invalid-amount".
+  expect(dialog()?.textContent).toContain("Enter an amount in GBP with 2 decimal places at most");
+  expect(f.failed).not.toHaveBeenCalled();
+  expect(amountProblem("JPY", "1.5")?.message).toBe("Enter an amount in JPY without decimals");
+  expect(amountProblem("JPY", "15")).toBeUndefined();
+});
+
+it("offers to put back the side that went when the other couldn't be deleted", async () => {
+  const f = await withTransfers();
+  const { toast } = await import("@jeswr/suite-ui");
+  const spare = vi.spyOn(toast, "message");
+  onTestFinished(() => spare.mockRestore());
+  await f.paired("40", ["2026-04-30", "2026-05-01"]);
+  const before = await f.transfers();
+  let writes = 0;
+  f.intercept(async (input, init) =>
+    init?.method === "PUT" && String(input).includes("/transactions/") && ++writes > 1
+      ? new Response(null, { status: 500 })
+      : f.pod.fetch(input, init),
+  );
+  await f.open("Daily spending to Savings");
+  await click(button("Delete"));
+  await saved();
+  f.intercept(f.pod.fetch);
+  expect(await f.transfers()).toHaveLength(1);
+  const [message, options] = must(spare.mock.calls[0]) as unknown as [
+    string,
+    { action: { label: string; onClick(): void } },
+  ];
+  expect([message, options.action.label]).toEqual(["Only part of this was deleted", "Put it back"]);
+  await act(async () => options.action.onClick());
+  await saved();
+  expect(await f.transfers()).toEqual(before);
 });
 
 it("offers Undo again when it didn't finish, unless something else took the place", async () => {

@@ -188,13 +188,15 @@ const holds = (document: MoneyDocument, row: Transaction) => {
 };
 /**
  * Saves both sides of a transfer in place. If either changed since it was opened, nothing is
- * written. Calling it again with the same values finishes an edit that stopped part-way.
+ * written. Calling it again finishes an edit that stopped part-way. `tried` remembers what each
+ * attempt stored: pass the same map again, and the values may differ by then.
  */
 export async function updateTransfer(
   client: MoneyClient,
   debit: Transaction,
   credit: Transaction,
   edit: TransferEdit,
+  tried: Map<string, Transaction[]> = new Map(),
 ): Promise<Transaction[]> {
   const sides = [debit, credit];
   parseMoney(edit.from.currency, edit.amount);
@@ -209,54 +211,80 @@ export async function updateTransfer(
   if ((fixed.from && edit.from.id !== debit.account) || (fixed.to && edit.to.id !== credit.account))
     throw new Error(ACCOUNT_FIXED);
   const store = storeOf(client);
-  const steps = editedTransfer(debit, credit, edit).map((row, index) => {
+  const goals = editedTransfer(debit, credit, edit).map((row, index) => {
     const old = sides[index] as Transaction;
     const month = monthKey(row.postingTime);
     const id =
       month === monthKey(old.postingTime)
         ? old.id
         : `${store.resolve(`transactions/${month}.ttl`)}#${transactionKey(old.id)}`;
-    return { old, next: { ...row, id }, moves: id !== old.id };
+    return { old, next: { ...row, id } };
   });
-  const { documents, at, stored } = await openDocuments(
-    store,
-    steps.flatMap(({ old, next }) => [old.id, next.id]),
-  );
+  const { at, stored } = await openDocuments(store, [
+    ...goals.flatMap(({ old, next }) => [old.id, next.id]),
+    ...tried.keys(),
+  ]);
+  /** What an earlier try of this same form stored, which nobody else changed since. */
+  const isOurs = (row: Transaction) =>
+    (tried.get(row.id) ?? []).some((written) => sameTransaction(row, written));
+  const steps = goals.map(({ old, next }) => {
+    const key = transactionKey(old.id);
+    const copies = [...tried.keys()]
+      .filter((id) => id !== old.id && transactionKey(id) === key)
+      .flatMap((id) => stored(id) ?? [])
+      .filter(isOurs);
+    const original = stored(old.id);
+    // The original as long as it is there, or else the copy that has taken its place.
+    const source = original ?? copies.find(({ id }) => id !== next.id) ?? copies[0];
+    const leaving = [...(original ? [original] : []), ...copies].filter(({ id }) => id !== next.id);
+    return { old, next, source, leaving };
+  });
+  const leavingFrom = (url: string) =>
+    steps.flatMap(({ leaving }) => leaving.filter(({ id }) => documentOf(id) === url));
   /** Saved already by an earlier try: every side that belongs in the document is there. */
   const isSaved = (url: string) => (document: MoneyDocument) =>
     steps.every(({ next }) => documentOf(next.id) !== url || holds(document, next));
+  const isDone = (url: string) => (document: MoneyDocument) =>
+    isSaved(url)(document) && leavingFrom(url).every(({ id }) => !find(document, id));
   const pending = new Set(
     steps
       .map(({ next }) => documentOf(next.id))
       .filter((url) => !isSaved(url)(at(`${url}#`).document)),
   );
-  const leaving = steps.filter(({ old, moves }) => moves && stored(old.id));
-  for (const { old, next, moves } of steps) {
-    const current = stored(old.id);
-    if ([old, ...(current ? [current] : [])].some((row) => !isTransactionWritable(row)))
+  for (const { old, next, source, leaving } of steps) {
+    if ([old, ...(source ? [source] : [])].some((row) => !isTransactionWritable(row)))
       throw new Error(READ_ONLY_TRANSACTION);
-    const unchanged = current !== undefined && sameTransaction(current, old);
-    const saved = !pending.has(documentOf(next.id));
+    const expected = (row: Transaction) => sameTransaction(row, old) || isOurs(row);
+    const taken = at(next.id).document.node(next.id).types.size > 0;
+    const there = stored(next.id);
     if (
-      saved
-        ? moves && current && !unchanged
-        : !unchanged || (moves && at(next.id).document.node(next.id).types.size > 0)
+      !leaving.every(expected) ||
+      (pending.has(documentOf(next.id)) &&
+        (!source || !expected(source) || (taken && !(there && expected(there)))))
     )
       throw new MoneyIoError(412);
   }
   // Prepare every document before the first write, so a record that can't be written stops it all.
-  for (const source of new Set(leaving.map(({ old }) => at(old.id)))) {
-    const own = leaving.filter(({ old }) => at(old.id) === source);
-    const removed = new MoneyDocument();
-    for (const { old } of own) takeTransaction(source.document, old.id, removed);
-    const destination = (own[0] as (typeof own)[number]).next.id;
-    if (pending.has(documentOf(destination)))
-      carryTransactions(
-        // Read back, so that its blank nodes can't share a label with one already there.
-        await parseMoneyDocument(await serialiseMoney(removed), source.url),
-        new Map(own.map(({ old, next }) => [old.id, next.id])),
-        at(destination).document,
-      );
+  // Both sides' new addresses, because what an app said about one can name the other.
+  const renamed = new Map(steps.map(({ old, next, source }) => [source?.id ?? old.id, next.id]));
+  const emptied = new Set(steps.flatMap(({ leaving }) => leaving.map(({ id }) => documentOf(id))));
+  for (const url of emptied) {
+    const { document } = at(`${url}#`);
+    for (const { next, source, leaving } of steps)
+      for (const { id } of leaving.filter((row) => documentOf(row.id) === url)) {
+        const removed = new MoneyDocument();
+        takeTransaction(document, id, removed);
+        if (id !== source?.id || !pending.has(documentOf(next.id))) continue;
+        const destination = at(next.id).document;
+        // A copy that an earlier try left there makes way for this one.
+        takeTransaction(destination, next.id, new MoneyDocument());
+        carryTransactions(
+          // Read back, so that its blank nodes can't share a label with one already there.
+          await parseMoneyDocument(await serialiseMoney(removed), url),
+          renamed,
+          destination,
+        );
+      }
   }
   for (const { next } of steps.filter(({ next }) => pending.has(documentOf(next.id)))) {
     const { document } = at(next.id);
@@ -264,21 +292,20 @@ export async function updateTransfer(
     document.node(next.id).types.delete(V.transferClass);
     putTransaction(document, next);
     document.node(next.id).types.add(V.transferClass);
+    tried.set(next.id, [...(tried.get(next.id) ?? []), next]);
   }
-  for (const [index, url] of [...pending].entries()) {
+  // A document that also gives up a copy is written last, once what it held is stored elsewhere.
+  const order = [...pending].sort((a, b) => Number(emptied.has(a)) - Number(emptied.has(b)));
+  for (const [index, url] of order.entries()) {
     try {
-      await saveDocument(store, at(`${url}#`), isSaved(url));
+      await saveDocument(store, at(`${url}#`), isDone(url));
     } catch (cause) {
       throw index ? new Error(HALF_SAVED, { cause }) : cause;
     }
   }
-  for (const source of [...documents.values()].filter((loaded) =>
-    leaving.some(({ old }) => at(old.id) === loaded),
-  )) {
+  for (const url of [...emptied].filter((one) => !pending.has(one))) {
     try {
-      await saveDocument(store, source, (document) =>
-        leaving.every(({ old }) => at(old.id) !== source || !find(document, old.id)),
-      );
+      await saveDocument(store, at(`${url}#`), isDone(url));
     } catch (cause) {
       throw new Error(OLD_COPY_LEFT, { cause });
     }
@@ -288,6 +315,15 @@ export async function updateTransfer(
 
 /* ------------------------------------------------------------- deleting and taking apart */
 
+/** One side of a transfer went and the other didn't. `deleted` brings back the one that went. */
+export class PartlyDeletedError extends Error {
+  constructor(
+    readonly deleted: DeletedRecords[],
+    cause: unknown,
+  ) {
+    super(HALF_DELETED, { cause });
+  }
+}
 /** One side alone may only be changed while its other side really isn't stored anywhere. */
 async function assertAlone(client: MoneyClient, rows: readonly Transaction[]) {
   if (rows.length > 1) return;
@@ -331,7 +367,7 @@ export async function deleteTransfer(
         own(url).every((row) => !find(document, row.id)),
       );
     } catch (cause) {
-      throw index ? new Error(HALF_DELETED, { cause }) : cause;
+      throw index ? new PartlyDeletedError(deleted.slice(0, index), cause) : cause;
     }
   }
   return deleted;

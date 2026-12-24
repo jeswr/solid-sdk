@@ -2,6 +2,7 @@
 import type { Transaction } from "@jeswr/solid-money";
 import { toast } from "@jeswr/suite-ui";
 import { TRANSACTION_REPLACED } from "../lib/data/ledger";
+import { PartlyDeletedError } from "../lib/data/transfers";
 import { type Snapshot, useMoney } from "../state/money-context";
 
 type Rows = (rows: Transaction[]) => Transaction[];
@@ -31,10 +32,16 @@ export function useUndoable() {
     });
     const result: { done?: T | undefined } = {};
     const saved = await mutate(async () => {
-      result.done = await write();
+      try {
+        result.done = await write();
+      } catch (cause) {
+        // Part of it was done, and that part can be put back.
+        if (cause instanceof PartlyDeletedError) result.done = cause.deleted as T;
+        throw cause;
+      }
     }, show(after));
-    if (!saved) return;
     const { done } = result;
+    if (!saved && done === undefined) return;
     const bringBack = async () => {
       let final = false;
       const back = await mutate(async () => {
@@ -52,6 +59,13 @@ export function useUndoable() {
           action: { label: "Try again", onClick: () => void bringBack() },
         });
     };
+    if (!saved) {
+      toast.message("Only part of this was deleted", {
+        duration: 60_000,
+        action: { label: "Put it back", onClick: () => void bringBack() },
+      });
+      return;
+    }
     toast.success(message, {
       duration: 8000,
       // Nothing to bring back when it was already gone.

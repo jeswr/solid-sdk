@@ -75,6 +75,32 @@ export function placeReading(
   ] as const)
     if (part?.termType === "NamedNode" && taken.match(DataFactory.namedNode(part.value)).size)
       names.set(part.value, name);
+  copyInto(document, taken, names);
+}
+/**
+ * Adds readings back to the document they were taken out of. A moment they shared with another
+ * reading may say something else by now, and then each gets its own again.
+ */
+export function putBack(
+  document: HealthDocument,
+  taken: HealthDocument,
+  readings: readonly Measurement[],
+): void {
+  const names = new Map<string, string>();
+  for (const { iri, at } of readings) {
+    const when = taken.observation(iri).effectiveTime as Term;
+    const stored = document.instant(when).dateTime;
+    if (when.termType === "NamedNode" && stored && stored.getTime() !== at.getTime())
+      names.set(when.value, `${iri}-own-time`);
+  }
+  copyInto(document, taken, names);
+}
+/** Adds every statement of `taken`, with the nodes in `names` under their new address. */
+function copyInto(
+  document: HealthDocument,
+  taken: HealthDocument,
+  names: ReadonlyMap<string, string>,
+): void {
   const renamed = (term: Term) => {
     const name = term.termType === "NamedNode" ? names.get(term.value) : undefined;
     return name === undefined ? term : DataFactory.namedNode(name);

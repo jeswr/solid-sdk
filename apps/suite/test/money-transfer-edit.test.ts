@@ -404,6 +404,56 @@ describe("moving a transfer to another month", () => {
     expect(writes).toHaveLength(1);
   });
 
+  it("finishes a stopped move whatever the second try says", async () => {
+    const attempt = async (...changes: Partial<TransferEdit>[]) => {
+      const f = await setup();
+      const { debit, credit } = await moved(f);
+      const tried = new Map();
+      for (const [index, change] of changes.entries()) {
+        const last = index === changes.length - 1;
+        // The new copy is saved, and the old one can't be removed.
+        const client = last ? f.client : failing(f.client, index ? DEC : NOV);
+        const saving = updateTransfer(client, debit, credit, edit(f, change), tried);
+        if (last) await saving;
+        else await expect(saving).rejects.toThrow("the old copy may still be there");
+      }
+      return { rows: await f.rows(), balances: (await f.balances()).slice(0, 2) };
+    };
+    const december = { date: "2026-12-02", amount: "60" };
+    // Going back to the old month used to leave the transfer counted twice.
+    const back = await attempt(december, { amount: "55" });
+    expect(back.balances).toEqual(["45", "155"]);
+    expect(back.rows.map(({ postingTime }) => postingTime)).toEqual(Array(2).fill("2026-11-28"));
+    // Another amount used to be refused as changed elsewhere, every time.
+    const more = await attempt(december, { ...december, amount: "65" });
+    expect(more.balances).toEqual(["35", "165"]);
+    expect(more.rows).toHaveLength(2);
+    const third = await attempt(december, { date: "2026-10-02", amount: "70" });
+    expect(third.balances).toEqual(["30", "170"]);
+    expect(third.rows).toHaveLength(2);
+  });
+
+  it("goes on from the copy once the old one is gone, and not over somebody's change", async () => {
+    const f = await setup();
+    const { debit, credit } = await moved(f);
+    const tried = new Map();
+    const change = edit(f, { date: "2026-12-02" });
+    await updateTransfer(f.client, debit, credit, change, tried);
+    const inPlace = { ...change, amount: "61" };
+    await updateTransfer(f.client, debit, credit, inPlace, tried);
+    expect(await f.balances()).toMatchObject(["39", "161"].concat(["100", "100", "100"]));
+    const october = edit(f, { date: "2026-10-02", amount: "62" });
+    await updateTransfer(f.client, debit, credit, october, tried);
+    expect(await f.balances()).toMatchObject(["38", "162"].concat(["100", "100", "100"]));
+    expect(await f.rows()).toHaveLength(2);
+    const [out] = await f.rows();
+    await updateTransaction(f.client, must(out), { ...must(out), description: "Mine" }).catch(
+      () => {},
+    );
+    await f.inject("2026-10.ttl", `<${must(out).id}> <${SCHEMA}description> "Theirs" .`);
+    await expect(updateTransfer(f.client, debit, credit, change, tried)).rejects.toThrow();
+  });
+
   it("or deleting the copy that isn't wanted finishes it", async () => {
     const f = await setup();
     const { debit, credit } = await moved(f);

@@ -9,7 +9,7 @@ import type { PodSession } from "../src/lib/session/pod-session";
 import { act, click, deferred, h, mount } from "./drive-ui-dom";
 import { withoutHealthSample } from "./health-no-sample";
 
-const notifications = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn() }));
+const notifications = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn(), message: vi.fn() }));
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<typeof import("@jeswr/suite-ui")>()),
   toast: notifications,
@@ -50,6 +50,7 @@ beforeEach(() => {
   vi.stubGlobal("matchMedia", window.matchMedia);
   notifications.error.mockClear();
   notifications.success.mockClear();
+  notifications.message.mockClear();
 });
 const DAY = 86_400_000;
 const at = new Date(Date.now() - 2 * 3_600_000);
@@ -251,6 +252,49 @@ it("deletes at once and brings back the same reading with Undo", async () => {
   await eventually(() => expect(notifications.success).toHaveBeenCalledTimes(2));
   expect(notifications.success.mock.calls.at(-1)?.[1].description).toBe(
     "Importing the same file again would bring it back.",
+  );
+});
+
+it("offers Undo again when it didn't finish, unless something took the reading's place", async () => {
+  let down = false;
+  const { stored, store, listed } = await setup("weight", [{}], async (init, url) =>
+    down && init?.method === "PUT" && url.includes("/observations/")
+      ? new Response(null, { status: 503 })
+      : undefined,
+  );
+  const before = await stored("weight");
+  await choose("73.2 kg", "Delete");
+  await eventually(() => expect(notifications.success).toHaveBeenCalled());
+  const undo = notifications.success.mock.calls[0]?.[1].action;
+  down = true;
+  // One failure used to lose the reading: nothing offered to bring it back again.
+  await act(async () => undo.onClick());
+  await eventually(() =>
+    expect(notifications.message).toHaveBeenCalledWith("Undo didn't finish", expect.anything()),
+  );
+  down = false;
+  await act(async () => notifications.message.mock.calls[0]?.[1].action.onClick());
+  await eventually(async () => expect(await stored("weight")).toEqual(before));
+  await eventually(() => expect(listed()).toEqual(["73.2 kg"]));
+  await choose("73.2 kg", "Delete");
+  await eventually(() => expect(notifications.success).toHaveBeenCalledTimes(2));
+  await writeSamples(store, [{ ...(before[0] as Measurement), value: 60 }], OWNER, () => {});
+  await act(async () => notifications.success.mock.calls[1]?.[1].action.onClick());
+  await eventually(() => expect(listed()).toEqual(["60 kg"]));
+  expect(notifications.message).toHaveBeenCalledOnce();
+});
+
+it("gives focus back to the entry's own button when its form closes", async () => {
+  await setup("weight", [{}]);
+  await choose("73.2 kg", "Edit");
+  await eventually(() => expect(dialog()).not.toBeNull());
+  const cancel = [...(dialog()?.querySelectorAll("button") ?? [])].find(
+    ({ textContent }) => textContent === "Cancel",
+  );
+  await click(cancel as HTMLElement);
+  await eventually(() => expect(dialog()).toBeNull());
+  await eventually(() =>
+    expect(document.activeElement?.getAttribute("aria-label")).toMatch(/^Actions for 73.2 kg/),
   );
 });
 

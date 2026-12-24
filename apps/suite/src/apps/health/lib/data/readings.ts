@@ -7,6 +7,7 @@ import {
   type Measurement,
   monthKey,
   placeReading,
+  putBack,
   takeReading,
 } from "../model";
 import { changeShard, type HealthStore, MANUAL, readShard } from "./metrics";
@@ -32,17 +33,27 @@ export function canChange(store: Pick<HealthStore, "base">, { iri }: Measurement
 }
 const EDITED = " (edited in Health)";
 /**
- * The reading an edit makes. Its address stays the same unless the new time falls in another
- * month, whose document it then belongs to. Once its value or time is no longer what the device or
- * app recorded, its source says so.
+ * The readings an edit makes, both halves of a blood pressure reading together, so that they go
+ * on naming the same source and stay a pair. An address stays the same unless the new time falls in another
+ * month, whose document it then belongs to. Once a value or time is no longer what the device or
+ * app recorded, the source says so.
  */
-export function changeTo(
+export function changesTo(
+  store: Pick<HealthStore, "base">,
+  edits: readonly (readonly [Measurement, Pick<Measurement, "value" | "at"> & { note: string }])[],
+): ReadingChange[] {
+  const altered = edits.some(
+    ([from, next]) => next.value !== from.value || next.at.getTime() !== from.at.getTime(),
+  );
+  return edits.map(([from, next]) => changeTo(store, from, next, altered));
+}
+function changeTo(
   store: Pick<HealthStore, "base">,
   from: Measurement,
   next: Pick<Measurement, "value" | "at"> & { note: string },
+  altered: boolean,
 ): ReadingChange {
   const month = monthKey(next.at);
-  const altered = next.value !== from.value || next.at.getTime() !== from.at.getTime();
   const own = [MANUAL, "Unknown"].includes(from.source) || from.source.endsWith(EDITED);
   const { note: _, ...rest } = from;
   return {
@@ -78,12 +89,15 @@ async function takeOut(
     let taken = emptyHealthDocument();
     let present: Measurement[] = [];
     await changeShard(store, path, (document) => {
-      taken = emptyHealthDocument();
       const states = group.map((reading) => compareReading(document, reading));
       if (states.includes("changed")) throw new ReadingChangedError();
-      present = group.filter((_, index) => states[index] === "same");
+      const found = group.filter((_, index) => states[index] === "same");
+      // An earlier attempt that took them landed, and only its answer was lost.
+      if (!found.length) return false;
+      present = found;
+      taken = emptyHealthDocument();
       for (const { iri } of present) takeReading(document, iri, taken);
-      return present.length > 0;
+      return true;
     });
     if (present.length) removed.push({ path, readings: present, taken });
   }
@@ -190,7 +204,7 @@ export async function restoreReadings(
       const states = readings.map((reading) => compareReading(document, reading));
       if (states.includes("changed")) throw new ReadingChangedError();
       if (!states.includes("gone")) return false;
-      for (const quad of taken) document.add(quad);
+      putBack(document, taken, readings);
       return true;
     });
 }

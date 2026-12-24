@@ -22,6 +22,7 @@ import { parseMoney } from "../lib/reports";
 import { useMoney } from "../state/money-context";
 import { CategoryIcon, categoryLook } from "./category-look";
 import {
+  amountProblem,
   amountText,
   CategorySelect,
   date,
@@ -173,6 +174,8 @@ export function TransactionDialog({
       return setError("account", {
         message: "Money can't read that account right now. Choose another one, or try again later.",
       });
+    const problem = amountProblem(own.currency, input.amount);
+    if (problem) return setError("amount", problem, { shouldFocus: true });
     const request = generation.current;
     operation.current ??= crypto.randomUUID();
     const key = operation.current;

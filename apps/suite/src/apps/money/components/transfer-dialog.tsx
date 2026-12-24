@@ -21,7 +21,15 @@ import {
 } from "../lib/data/transfers";
 import { useMoney } from "../state/money-context";
 import { dateText } from "./format";
-import { amountText, date, FormErrors, Modal, MoneySelect, positiveDecimal } from "./money-forms";
+import {
+  amountProblem,
+  amountText,
+  date,
+  FormErrors,
+  Modal,
+  MoneySelect,
+  positiveDecimal,
+} from "./money-forms";
 import { useUndoable } from "./undoable";
 
 const schema = z.object({
@@ -189,11 +197,15 @@ function TransferForm({
     (account) => account.id !== from?.id && account.currency === from?.currency,
   );
   const to = targets.find((account) => account.id === watch("to"));
+  // What each try stored, so that a second one can finish it, whatever it says by then.
+  const tried = useRef(new Map<string, Transaction[]>());
   const submit = async (input: z.infer<typeof schema>) => {
     if (!from || !to) return setError("to", { message: "Choose where it went" });
+    const problem = amountProblem(from.currency, input.amount);
+    if (problem) return setError("amount", problem, { shouldFocus: true });
     const edit = { from, to, date: input.date, amount: input.amount, note: input.note };
     const saved = await money.mutate(
-      () => updateTransfer(money.session, debit, credit, edit),
+      () => updateTransfer(money.session, debit, credit, edit, tried.current),
       (snapshot) => {
         const [out, arrived] = editedTransfer(debit, credit, edit);
         return {

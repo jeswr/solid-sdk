@@ -474,6 +474,7 @@ it("takes several reminder times, and refuses the same one twice", async () => {
       "is already in the list",
     ),
   );
+  expect(document.activeElement).toBe(second);
   expect(await loadRecords(store, "medications")).toEqual([]);
   await fill("#hlt-time-2", "21:00");
   await eventually(() => expect(document.querySelector("#hlt-time-2-error")?.textContent).toBe(""));
@@ -493,6 +494,29 @@ it("takes several reminder times, and refuses the same one twice", async () => {
   await eventually(() =>
     expect(view.host.textContent).toContain(`Every day at ${clock("08:00")} and ${clock("21:00")}`),
   );
+});
+
+it("saves a medicine taken as needed whatever its hidden times say", async () => {
+  const { store, session } = await setup();
+  const view = await mount(
+    h(HealthProvider, { session, children: h(RecordsView, { kind: "medications" }) }),
+  );
+  await eventually(() => button("Add medication", view.host));
+  await click(button("Add medication", view.host));
+  await fill("#hlt-record-name", "Example spray");
+  await click(button("Add another time"));
+  await fill("#hlt-time-2", "08:00");
+  const schedule = document.querySelector("#hlt-frequency") as HTMLSelectElement;
+  await act(async () => {
+    schedule.value = "none";
+    schedule.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  // Save used to do nothing and say nothing: the wrong time was no longer on screen.
+  await submit();
+  await eventually(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+  expect(await loadRecords(store, "medications")).toMatchObject([
+    { frequency: "none", times: ["08:00"] },
+  ]);
 });
 
 it("tells two doses of one medicine on the same day apart by their times", async () => {

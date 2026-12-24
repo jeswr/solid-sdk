@@ -8,6 +8,7 @@ import {
   deleteReadings,
   editReadings,
   type ReadingChange,
+  ReadingChangedError,
   restoreReadings,
 } from "../lib/data/readings";
 import type { Measurement } from "../lib/model";
@@ -91,25 +92,29 @@ export function useReadingEdits(
         // The reading is back in the list, and Health's own message says why.
         return;
       }
+      const bringBack = async () => {
+        try {
+          await apply(
+            NOTHING,
+            deleted.flatMap((entry) => entry.readings),
+            () => restoreReadings(store, deleted),
+          );
+        } catch (error) {
+          // Undoing twice is safe, and this may be the only way left to get the reading back.
+          if (!(error instanceof ReadingChangedError))
+            toast.message("Undo didn't finish", {
+              duration: 60_000,
+              action: { label: "Try again", onClick: () => void bringBack() },
+            });
+        }
+      };
       toast.success(`Deleted “${name}”`, {
         duration: 8000,
         ...(readings.some(isImported)
           ? { description: "Importing the same file again would bring it back." }
           : {}),
         // Nothing to bring back when it was already gone.
-        ...(deleted.length
-          ? {
-              action: {
-                label: "Undo",
-                onClick: () =>
-                  void apply(
-                    NOTHING,
-                    deleted.flatMap((entry) => entry.readings),
-                    () => restoreReadings(store, deleted),
-                  ).catch(() => {}),
-              },
-            }
-          : {}),
+        ...(deleted.length ? { action: { label: "Undo", onClick: () => void bringBack() } } : {}),
       });
     },
     [store, apply],

@@ -23,7 +23,7 @@ import {
   isImported,
   type MetricId,
 } from "../lib/data/metrics";
-import { changeTo } from "../lib/data/readings";
+import { changesTo } from "../lib/data/readings";
 import type { Measurement } from "../lib/model";
 import { useHealth } from "../state/health-context";
 
@@ -93,6 +93,13 @@ function initial(metric: MetricId, editing: readonly Measurement[] | undefined):
     note: first?.note ?? "",
   };
 }
+/** What a sheet gives focus back to: for a menu item, the button of the menu, which outlives it. */
+export function openedBy(): HTMLElement | null {
+  const active = document.activeElement;
+  const menu = active?.closest('[role="menu"]')?.getAttribute("aria-labelledby");
+  const opener = menu ? document.getElementById(menu) : active;
+  return opener instanceof HTMLElement ? opener : null;
+}
 export function useSheetSide() {
   const [side, setSide] = useState<"bottom" | "right">("right");
   useEffect(() => {
@@ -146,16 +153,15 @@ export function MeasurementSheet({
   const change = async (values: Fields, readings: readonly Measurement[]) => {
     const at = new Date(values.at);
     const start = initial(values.metric, readings);
-    const changes = readings.map((from, index) => {
+    const edits = readings.map((from, index) => {
       const field = index ? "second" : "value";
       const same = values[field] === start[field] && values.unit === start.unit;
-      return changeTo(store, from, {
-        value: same ? from.value : canonicalValue(from.kind, Number(values[field]), values.unit),
-        at,
-        note: values.note,
-      });
+      const value = same
+        ? from.value
+        : canonicalValue(from.kind, Number(values[field]), values.unit);
+      return [from, { value, at, note: values.note }] as const;
     });
-    await editReading(changes, copies.current);
+    await editReading(changesTo(store, edits), copies.current);
   };
   const onlyDiastolic = editing?.length === 1 && editing[0]?.kind === "diastolic";
   return (
@@ -169,8 +175,7 @@ export function MeasurementSheet({
         className="hlt-sheet"
         side={side}
         onOpenAutoFocus={() => {
-          trigger.current =
-            document.activeElement instanceof HTMLElement ? document.activeElement : null;
+          trigger.current = openedBy();
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
@@ -183,7 +188,7 @@ export function MeasurementSheet({
           {!editing
             ? "Save a reading to your private Health records."
             : imported
-              ? "This reading was imported. Importing the same file again puts back what it said."
+              ? "This reading was imported. Importing the same file again puts back what it said, as a second reading if you moved this one to another month."
               : "Correct this reading or its note."}
         </SheetDescription>
         <form

@@ -5,7 +5,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { Button, IconButton, Input, Textarea } from "@jeswr/suite-ui";
 import { X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { useForm } from "react-hook-form";
+import { type FieldErrors, type Resolver, useForm } from "react-hook-form";
 import { z } from "zod";
 import {
   anotherTime,
@@ -26,6 +26,7 @@ export const SINGULAR = {
   conditions: "condition",
   immunisations: "immunisation",
 };
+const CLOCK = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 export const recordSchema = (kind: ClinicalKind) =>
   z
     .object({
@@ -45,7 +46,7 @@ export const recordSchema = (kind: ClinicalKind) =>
         .optional(),
       frequency: z.enum(["daily", "weekly", "none", "other"]),
       times: z
-        .array(z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, "Enter a valid time"))
+        .array(z.string().regex(CLOCK, "Enter a valid time"))
         .min(1)
         .superRefine((times, context) => {
           for (const [index, time] of times.entries())
@@ -62,6 +63,22 @@ export const recordSchema = (kind: ClinicalKind) =>
       path: ["endDate"],
       message: "Choose an end date on or after the start date",
     });
+/** A time only matters, and is only shown, on a schedule that has one. */
+const resolverFor = (kind: ClinicalKind): Resolver<RecordDraft> => {
+  const resolve = zodResolver(recordSchema(kind));
+  return (values, context, options) =>
+    resolve(
+      values.frequency === "daily" || values.frequency === "weekly"
+        ? values
+        : { ...values, times: usableTimes(values.times) },
+      context,
+      options,
+    );
+};
+const usableTimes = (times: readonly string[]) => {
+  const usable = new Set(times.filter((time) => CLOCK.test(time)));
+  return usable.size ? [...usable] : ["08:00"];
+};
 /** "Europe/London" as "London". */
 export const zoneName = (timeZone: string) =>
   (timeZone.split("/").at(-1) as string).replaceAll("_", " ");
@@ -83,7 +100,7 @@ export function RecordSheet({
   const [confirming, setConfirming] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const form = useForm<RecordDraft>({
-    resolver: zodResolver(recordSchema(kind)),
+    resolver: resolverFor(kind),
     defaultValues: record ?? {
       name: "",
       dose: "",
@@ -119,6 +136,11 @@ export function RecordSheet({
   const elsewhere = timeZone !== localZone();
   const place = elsewhere ? ` (${zoneName(timeZone)})` : "";
   const timeId = (index: number) => (index ? `hlt-time-${index + 1}` : "hlt-time");
+  // The form gives focus to the first field that is wrong, but doesn't know the times' own fields.
+  const showTime = ({ name, dose, times: wrong }: FieldErrors<RecordDraft>) => {
+    if (!name && !dose && Array.isArray(wrong))
+      document.getElementById(timeId(wrong.findIndex(Boolean)))?.focus();
+  };
   return (
     <HealthSheet
       title={`${record ? "Edit" : "Add"} ${SINGULAR[kind]}`}
@@ -141,7 +163,7 @@ export function RecordSheet({
                 : "Couldn't save this record. Check your connection and try again.",
             );
           }
-        })}
+        }, showTime)}
       >
         <label htmlFor="hlt-record-name">{kind === "immunisations" ? "Vaccine" : "Name"}</label>
         <Input id="hlt-record-name" {...described("name", "hlt-record-name")} />
