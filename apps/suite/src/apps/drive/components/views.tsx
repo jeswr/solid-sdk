@@ -35,6 +35,7 @@ import { listDocuments } from "../lib/documents/documents";
 import { keeperOf } from "../lib/documents/rules";
 import { listTrash, recentFiles, searchByName, trashFolderOf } from "../lib/operations/operations";
 import type { TrashEntry } from "../lib/operations/trash-index";
+import { isWorkbookAddress } from "../lib/preview/workbook";
 import { withInboxShares } from "../lib/sharing/inbox-rows";
 import { formatLocalDay, formatSize } from "../lib/view/view";
 import { loadTitles, useTitledItems, withTitles } from "../state/documents";
@@ -54,6 +55,7 @@ import { useDriveActions, useDriveUi } from "../state/ui";
 import { Breadcrumbs } from "./breadcrumbs";
 import { KeptBanner } from "./documents-view";
 import { type BrowserItem, FileBrowser } from "./file-browser";
+import { ForeignWorkbook } from "./foreign-workbook";
 import { trashMenu } from "./item-menu";
 import { PreviewPage } from "./preview";
 import { RecentTiles } from "./recent-tiles";
@@ -173,7 +175,11 @@ export function FolderRefView() {
     );
   return (
     <ForeignPreviewScope url={url}>
-      <FolderView url={url} />
+      {!isOwnStorage(url, session.storageUrl) && isWorkbookAddress(url) ? (
+        <ForeignWorkbook url={url} fallback={<FolderView url={url} />} />
+      ) : (
+        <FolderView url={url} />
+      )}
     </ForeignPreviewScope>
   );
 }

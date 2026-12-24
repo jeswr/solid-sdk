@@ -16,10 +16,10 @@ import {
   type TypedViewData,
   toast,
 } from "@jeswr/suite-ui";
-import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppHeading } from "@/shell/app-frame";
+import { ShellLink } from "@/shell/shell-link";
 import { typedViewData } from "../../../../components/typed-view-data";
 import { decodeRef } from "../../../../lib/refs";
 import { DEMO_CONNECTOR } from "../../lib/connect/catalogue";
@@ -82,12 +82,17 @@ export function ItemPage({ domain, itemRef }: { domain: string; itemRef: string 
       setAdvanced(false);
     }
   }, []);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: explicit retry reloads the resource
+  // An expired session comes back as a new object for the same account. Only a different account
+  // or storage replaces the page, so an edit in progress stays while the person signs in again.
+  const latest = useRef(session);
+  latest.current = session;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the account's identity, not its session object; explicit retry reloads the resource
   useEffect(() => {
     const controller = new AbortController();
     let live = true;
     setState({});
     async function load() {
+      const session = latest.current;
       if (!url) {
         setState({ error: 404 });
         return;
@@ -166,7 +171,18 @@ export function ItemPage({ domain, itemRef }: { domain: string; itemRef: string 
       live = false;
       controller.abort();
     };
-  }, [url, subject, session, version, contactDetails]);
+  }, [url, subject, session.webId, session.storageUrl, version, contactDetails]);
+  // What the earlier session could not read, the new one can.
+  const unread = useRef(true);
+  unread.current = !state.read;
+  const loadedWith = useRef(session);
+  useEffect(() => {
+    const { webId, storageUrl } = loadedWith.current;
+    const replaced = loadedWith.current !== session;
+    loadedWith.current = session;
+    if (replaced && unread.current && webId === session.webId && storageUrl === session.storageUrl)
+      setVersion((value) => value + 1);
+  }, [session]);
   useEffect(() => {
     if (online && state.cached) setVersion((value) => value + 1);
   }, [online, state.cached]);
@@ -217,9 +233,9 @@ export function ItemPage({ domain, itemRef }: { domain: string; itemRef: string 
   };
   return (
     <div className="hm-item-page">
-      <Link href={domainHref(entry.id)} className="hm-item-back">
+      <ShellLink href={domainHref(entry.id)} className="hm-item-back">
         {entry.label}
-      </Link>
+      </ShellLink>
       <AppHeading>
         {read ? title : state.error === 404 ? "This item isn't here any more" : "Item"}
       </AppHeading>
@@ -269,7 +285,7 @@ export function ItemPage({ domain, itemRef }: { domain: string; itemRef: string 
               ]}
             />
             <Button asChild variant="outline">
-              <Link href={openShare(read.item.url)}>Share</Link>
+              <ShellLink href={openShare(read.item.url)}>Share</ShellLink>
             </Button>
             {source ? (
               <Button variant="outline" asChild>

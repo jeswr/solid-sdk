@@ -7,7 +7,10 @@ export interface SearchResult {
   title: string;
   type: "file" | "document" | "task" | "person" | "data";
   href: string;
+  /** Where a file is kept, such as "My Drive / Work". */
   parent?: string;
+  /** A line of the item's own text, around the match when the text has one. */
+  detail?: string;
   modified?: Date;
   app: AppSlug;
   /** Optional ownership metadata; unknown ownership is excluded by the Me filter. */
@@ -17,6 +20,24 @@ export interface SearchResponse {
   results: SearchResult[];
   source: "server" | "local";
   serverSearch: boolean;
+  /** The index is still being built, so more results may follow. */
+  indexing?: boolean;
+  /** Some of the storage was too large to index in full, or could not be read. */
+  partial?: boolean;
+}
+export type SearchCoverage = Pick<SearchResponse, "indexing" | "partial">;
+
+/** What to say when nothing matched, without claiming more than was searched. */
+export function emptySearchMessage(query: string, { indexing, partial }: SearchCoverage): string {
+  if (indexing) return `No results for “${query}” yet. Your storage is still being indexed.`;
+  if (partial) return `No results for “${query}” in the part of your storage that was searched.`;
+  return `No results for “${query}”`;
+}
+/** A note beside results that may not be all of them. */
+export function searchCoverageNote({ indexing, partial }: SearchCoverage): string | undefined {
+  if (indexing) return "Your storage is still being indexed. More results may appear.";
+  if (partial) return "Only part of your storage could be searched, so some items may be missing.";
+  return undefined;
 }
 export interface SearchSource {
   search(query: string, options: { scope?: AppSlug; signal: AbortSignal }): Promise<SearchResponse>;
@@ -32,7 +53,6 @@ export const recentSearchesKey = "suite.recentSearches.v1";
 /** Per-account recent searches; the bare key is kept only where no account is signed in. */
 export const recentSearchesKeyFor = (accountId: string | undefined) =>
   accountId ? `${recentSearchesKey}.${accountId}` : recentSearchesKey;
-export const searchHintKey = "suite.searchHint.v1";
 
 /** Preserve the source's relevance order within each group, independent of request timing. */
 export function groupSearchResults(results: readonly SearchResult[], cap = 5) {

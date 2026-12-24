@@ -1,12 +1,13 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // @vitest-environment jsdom
+import { I18nProvider } from "@jeswr/suite-i18n/react";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import axe from "axe-core";
 import { type ReactNode, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DatePickerPopover } from "../src/date-time/date-picker-popover.js";
 import { DateTimeField } from "../src/date-time/date-time-field.js";
-import type { DateTimeValue } from "../src/date-time/date-value.js";
+import { type DateTimeValue, parseDateTime } from "../src/date-time/date-value.js";
 import { fromRRule, type RecurrenceRule, toRRule } from "../src/date-time/recurrence.js";
 import { RecurrenceEditor } from "../src/date-time/recurrence-editor.js";
 
@@ -572,5 +573,38 @@ describe("RecurrenceEditor", () => {
       (screen.getByLabelText("Frequency") as HTMLSelectElement).closest("fieldset")?.disabled,
     ).toBe(true);
     await accessible();
+  });
+});
+
+describe("the suite's date locale", () => {
+  const at: DateTimeValue = { kind: "dateTime", dateTime: "2026-10-29T17:00:00.000Z" };
+  it("is used by every date control that is given none, with the chosen clock", () => {
+    mount(
+      <I18nProvider locale="fr" dateLocale="fr-u-hc-h12">
+        <DateTimeField label="Fin" value={at} onChange={() => {}} />
+        <DatePickerPopover label="Jour" value={at} onChange={() => {}} defaultOpen />
+        <RecurrenceEditor
+          startDate="2026-10-26"
+          value={fromRRule("FREQ=WEEKLY;BYDAY=MO")}
+          onChange={() => {}}
+        />
+      </I18nProvider>,
+    );
+    expect((screen.getByLabelText("Fin") as HTMLInputElement).value).toMatch(
+      /^jeudi 29 octobre 2026.*5:00.PM$/u,
+    );
+    expect(screen.getByText(/Every week on lun/u)).toBeTruthy();
+    // The month grid is translated too, and starts on Monday.
+    expect(screen.getByText(/octobre 2026/u, { selector: ".rdp-caption_label" })).toBeTruthy();
+  });
+  it("reads a numeric date in the order the reader writes it", () => {
+    const now = new Date("2026-10-26T10:00:00Z");
+    const read = (locale: string) => {
+      const result = parseDateTime("5/11/2026", locale, now);
+      return result.status === "valid" && result.value.kind === "date" && result.value.date;
+    };
+    expect(read("fr")).toBe("2026-11-05");
+    expect(read("en-GB-u-hc-h12")).toBe("2026-11-05");
+    expect(read("en-US-u-hc-h23")).toBe("2026-05-11");
   });
 });

@@ -19,7 +19,10 @@ vi.mock("../src/shell/session/session-guard", () => ({
 vi.mock("../src/shell/environment", () => ({ useSuiteEnvironment: () => ({}) }));
 vi.mock("../src/shell/account/account-menu", () => ({ AccountMenu: () => null }));
 vi.mock("../src/shell/notifications/notifications-bell", () => ({ NotificationsBell: () => null }));
-vi.mock("../src/shell/search/search-context", () => ({ useShellSearchSource: () => undefined }));
+vi.mock("../src/shell/search/search-context", () => ({
+  useShellSearchSource: () => undefined,
+  useOptionalShellSearchSource: () => null,
+}));
 vi.mock("../src/shell/search/global-search", () => ({ GlobalSearch: () => null }));
 vi.mock("../src/shell/sync/offline-provider", () => ({ useRecentTitle: () => {} }));
 vi.mock("../src/shell/sync/online", () => ({ useSyncSnapshot: () => ({}) }));
@@ -209,4 +212,22 @@ it("keeps the narrow drawer open for clicks that open another tab, window or dow
   expect(dialog()).not.toBeNull();
   await click(link("Self"));
   expect(dialog()).toBeNull();
+});
+
+it.each([
+  ["/settings/appearance", "Appearance", "Appearance · Settings · Solid Suite"],
+  ["/notifications", "Notifications", "Notifications · Solid Suite"],
+  ["/search", "Search", "Search · Solid Suite"],
+  ["/home", "Home", "Home · Solid Suite"],
+  ["/home/pod", "Your pod", "Your pod · Home · Solid Suite"],
+])("names the tab at %s without calling the shell's own pages Home", async (pathname, pageTitle, title) => {
+  route.pathname = pathname;
+  await mount(
+    h(
+      AccountsContext,
+      { value: shellTestAccounts() },
+      h(SuiteShell, { app: "home", pageTitle, sidebar: null, children: null }),
+    ),
+  );
+  expect(document.title).toBe(title);
 });

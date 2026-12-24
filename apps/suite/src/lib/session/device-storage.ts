@@ -338,6 +338,7 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
       ["suite.prefs.pod.v1.", byId, "which of those settings the pod already has"],
       ["suite.outbox.v1.", byId, "the demo's sample queue"],
       ["suite:notification-reads:", byId, "notifications already read, so they stay read"],
+      ["suite:notification-dismissals:", byId, "notifications cleared, so they stay cleared"],
       ["suite.notes.prefs.", byWebId, "Notes view settings"],
       ["suite.notes.reminders.prompted.", byWebId, "whether Notes asked about reminders"],
       ["suite.notes.docs-reservations.", byJson, "unfinished copies to Docs to tidy up later"],

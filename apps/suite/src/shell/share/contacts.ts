@@ -85,3 +85,41 @@ export async function* readContacts(
   }
   if (failure) throw failure.cause;
 }
+
+export interface SharingContacts {
+  /** Contacts with an account address: they can be shared with by name. */
+  people: SharingPerson[];
+  /** Names of contacts without one, so the picker can say why they aren't offered. */
+  unaddressed: string[];
+}
+
+/**
+ * Everyone `readContacts` finds, as one list; `progress` hears of those found so far. Rejects only
+ * when nobody was found: one broken card or book never hides the rest.
+ */
+export async function loadSharingContacts(
+  session: Parameters<typeof readContacts>[0],
+  progress?: (contacts: SharingContacts) => void,
+): Promise<SharingContacts> {
+  const people = new Map<string, SharingPerson>();
+  const unaddressed = new Set<string>();
+  const found = () => {
+    // Someone listed twice, once with an address, can be shared with.
+    const named = new Set([...people.values()].map(({ displayName }) => displayName));
+    return {
+      people: [...people.values()],
+      unaddressed: [...unaddressed].filter((name) => !named.has(name)),
+    };
+  };
+  try {
+    for await (const batch of readContacts(session)) {
+      for (const { webId, ...person } of batch)
+        if (webId) people.set(webId, { ...person, webId });
+        else if (person.displayName) unaddressed.add(person.displayName);
+      progress?.(found());
+    }
+  } catch (error) {
+    if (!people.size && !unaddressed.size) throw error;
+  }
+  return found();
+}

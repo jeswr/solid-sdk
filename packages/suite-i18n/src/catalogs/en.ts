@@ -160,7 +160,9 @@ export const en = {
     advanced: "Advanced",
     language: "Language & region",
     languageLabel: "Language",
-    languageHelp: "Choose the language used across Solid Suite.",
+    languageHelp:
+      "Menus and app names are translated. Much of the text inside apps is still in English. Dates and times follow your language.",
+    partlyTranslated: "partly translated",
     automatic: "Follow browser language",
     saved: "Saved",
     visitOnly: "Changes are saved for this visit only",
@@ -179,6 +181,10 @@ export const en = {
     followSystem: "Follow system",
     reduce: "Reduce",
     colours: "Show app colours on rail",
+    timeFormat: "Time format",
+    timeSystem: "System default",
+    time12: "12-hour",
+    time24: "24-hour",
     startPage: "Start page",
   },
   shell: {

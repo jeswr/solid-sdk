@@ -55,3 +55,18 @@ test("going offline leaves the app name and actions readable on a phone", async 
   );
   expect(await height(page)).toBeLessThan(110);
 });
+
+test("the smallest phones show the whole app name, with the actions on the line below", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  for (const path of ["/recipes", "/notes", "/bookmarks"]) {
+    await page.goto(path);
+    await expect(header(page).locator(".suite-topbar-actions button").first()).toBeVisible();
+    const name = page.locator(".suite-topbar-app");
+    expect(await name.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+  }
+});

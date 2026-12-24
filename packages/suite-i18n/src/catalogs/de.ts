@@ -163,7 +163,9 @@ export const de = {
     advanced: "Erweitert",
     language: "Sprache und Region",
     languageLabel: "Sprache",
-    languageHelp: "Wähle die Sprache für Solid Suite.",
+    languageHelp:
+      "Menüs und App-Namen sind übersetzt. Viele Texte in den Apps sind noch auf Englisch. Datum und Uhrzeit richten sich nach deiner Sprache.",
+    partlyTranslated: "teilweise übersetzt",
     automatic: "Browsersprache verwenden",
     saved: "Gespeichert",
     visitOnly: "Änderungen werden nur für diesen Besuch gespeichert",
@@ -182,6 +184,10 @@ export const de = {
     followSystem: "Systemeinstellung",
     reduce: "Reduzieren",
     colours: "App-Farben in der Leiste anzeigen",
+    timeFormat: "Uhrzeitformat",
+    timeSystem: "Systemstandard",
+    time12: "12 Stunden",
+    time24: "24 Stunden",
     startPage: "Beim Start öffnen",
   },
   shell: {

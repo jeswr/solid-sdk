@@ -113,6 +113,41 @@ it("shows the name on an entered account's profile, read without credentials", a
   await waitFor(async () => expect(await people()).toContain(SAGE));
 });
 
+it("gives access only to who was entered when Add was pressed", async () => {
+  const answer = Promise.withResolvers<Response>();
+  const bob = "https://people.example/bob/card#me";
+  const publicFetch = vi.fn<typeof fetch>(async (input) =>
+    String(input).includes("sage")
+      ? answer.promise
+      : document(`<${bob}> <http://xmlns.com/foaf/0.1/name> "Bob Meadow" .`),
+  );
+  const { people } = open(publicFetch);
+  const picker = await screen.findByRole("combobox", { name: "Add people" });
+  fireEvent.change(picker, { target: { value: SAGE } });
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  expect(await screen.findByText("Checking the account…")).toBeTruthy();
+  fireEvent.change(picker, { target: { value: bob } });
+  answer.resolve(sage());
+  await waitFor(async () => expect(await people()).toContain(SAGE));
+  await act(async () => {});
+  expect(await people()).toEqual([OWNER, SAGE]);
+  expect((picker as HTMLInputElement).value).toBe(bob);
+});
+
+it("asks again when an address that wasn't found is typed once more", async () => {
+  const { people } = open(vi.fn<typeof fetch>(async () => new Response("", { status: 404 })));
+  await enter(SAGE);
+  await screen.findByRole("alert");
+  fireEvent.change(await screen.findByRole("combobox", { name: "Add people" }), {
+    target: { value: SAGE },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  await act(async () => {});
+  expect(await people()).toEqual([OWNER]);
+  fireEvent.click(screen.getByRole("button", { name: "Add anyway" }));
+  await waitFor(async () => expect(await people()).toContain(SAGE));
+});
+
 it.each([
   ["there is no document", async () => new Response("", { status: 404 })],
   ["the document is about someone else", async () => sage()],

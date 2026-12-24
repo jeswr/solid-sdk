@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import {
   createBrowserCaches,
   type RefreshSessionRecord,
@@ -1528,6 +1529,7 @@ test("restore propagates caller cancellation into an in-flight refresh", async (
   }
 });
 
+// AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Claude Opus 5.5
 /** Hold the restore's token refresh until released; abort still rejects it. */
 function holdRefresh(issuer: string) {
@@ -2029,4 +2031,294 @@ test("restore(webId) releases the restored core when selecting it cannot be pers
   await expect(manager.restore?.(f.alice.webId!)).rejects.toThrow("Session storage failed");
   expect(manager.accounts()).toEqual([]);
   expect(manager.active()).toBeNull();
+});
+
+/** Two remembered accounts, with Alice's token endpoint never answering until `answer()`. */
+async function slowAlice() {
+  const f = fixture();
+  const first = f.load();
+  await first.add({ webId: f.alice.webId });
+  await first.add({ webId: f.bob.webId });
+  first.dispose();
+  const transport = globalThis.fetch;
+  const release = Promise.withResolvers<void>();
+  const slow = vi.fn<typeof fetch>(async (input, init) => {
+    const request = new Request(input, init);
+    if (request.url === f.alice.issuer + "token")
+      await Promise.race([
+        release.promise,
+        new Promise((_, reject) =>
+          request.signal.addEventListener("abort", () => reject(request.signal.reason)),
+        ),
+      ]);
+    return await transport(request);
+  });
+  vi.stubGlobal("fetch", slow);
+  return { f, manager: f.load(), answer: release.resolve };
+}
+
+test("a slow account does not hold up another, which is usable before restoreAll settles", async () => {
+  const { f, manager, answer } = await slowAlice();
+  const restored: string[] = [];
+  const bob = Promise.withResolvers<void>();
+  const all = manager.restoreAll({
+    onRestored: (identity) => {
+      restored.push(identity.webId!);
+      identity.storages.length = 0;
+      if (identity.webId === f.bob.webId) bob.resolve();
+      throw new Error("observer");
+    },
+  });
+  await bob.promise;
+  expect(restored).toEqual([f.bob.webId]);
+  expect(manager.accounts()).toMatchObject([{ webId: f.bob.webId, storages: [f.bobRoot] }]);
+  expect((await manager.fetchFor(f.bob.webId!)(f.bobRoot + "private")).status).toBe(200);
+  answer();
+  expect((await all).map((identity) => identity.webId)).toEqual([f.alice.webId, f.bob.webId]);
+  expect(restored).toEqual([f.bob.webId, f.alice.webId]);
+});
+
+test("timeoutMs gives up on one account, keeps it remembered and frees the manager", async () => {
+  const { f, manager, answer } = await slowAlice();
+  expect((await manager.restoreAll({ timeoutMs: 200 })).map((i) => i.webId)).toEqual([f.bob.webId]);
+  expect(await manager.restore?.(f.alice.webId!, { timeoutMs: 50 })).toBeNull();
+  expect(await manager.remembered?.()).toMatchObject([
+    { webId: f.alice.webId, live: false },
+    { webId: f.bob.webId, live: true },
+  ]);
+  answer();
+  const bobsFetch = manager.fetchFor(f.bob.webId!);
+  const requests = f.bob.requests.length;
+  expect(await manager.restoreAll({ timeoutMs: 5000, keepLive: true })).toHaveLength(2);
+  // Bob's live session was neither restored again nor replaced.
+  expect(f.bob.requests).toHaveLength(requests);
+  expect(manager.fetchFor(f.bob.webId!)).toBe(bobsFetch);
+  expect((await manager.fetchFor(f.alice.webId!)(f.alice.root + "private")).status).toBe(200);
+});
+
+test("accounts reported early are let go when the pointers cannot be saved", async () => {
+  const { f, manager, answer } = await slowAlice();
+  answer();
+  f.storage.sessions.setItem.mockImplementation(async (key: string, value: {}) => {
+    // The manager's own pointers, not a core's catalogue.
+    if ((value as { entries?: { scope?: string }[] }).entries?.[0]?.scope !== undefined)
+      throw new Error("Session storage failed");
+    f.values.set(key, structuredClone(value));
+  });
+  const changes = vi.fn();
+  manager.on("change", changes);
+  const onRestored = vi.fn();
+  await expect(manager.restoreAll({ onRestored })).rejects.toThrow("Session storage failed");
+  expect(onRestored).toHaveBeenCalledTimes(2);
+  expect(manager.accounts()).toEqual([]);
+  expect(changes).toHaveBeenCalledTimes(1);
+});
+
+const pointersOf = (f: ReturnType<typeof fixture>) =>
+  [...f.values.entries()].find(([key]) => JSON.parse(key)[1] === "remembered") as
+    | [string, { entries: { webId: string; scope: string }[]; active: string; ended?: unknown }]
+    | undefined;
+const deadline = <T>(work: Promise<T> | undefined) =>
+  Promise.race([
+    work,
+    new Promise<never>((_, reject) => {
+      setTimeout(() => reject(new Error("still waiting")), 3000);
+    }),
+  ]);
+
+test("signing one account out does not wait for another's silent provider, in any tab", async () => {
+  const { f, manager } = await slowAlice();
+  const all = manager.restoreAll({ onRestored: () => {} });
+  await vi.waitFor(() => expect(manager.accounts()).toHaveLength(1));
+  await deadline(manager.remove(f.bob.webId!));
+  expect(manager.accounts()).toEqual([]);
+  expect(f.records().map(([, r]) => r.identity?.webId)).toEqual([f.alice.webId]);
+  // Another tab: its own sign-outs and lists need no answer either.
+  const other = f.load();
+  expect(await deadline(other.remembered!())).toMatchObject([{ webId: f.alice.webId }]);
+  await deadline(other.forget!(f.alice.webId!));
+  expect(f.records()).toEqual([]);
+  // That also ends the check that was waiting in the first tab.
+  expect(await deadline(all)).toEqual([]);
+  expect(await f.load().restoreAll()).toEqual([]);
+});
+
+test("an account signed out while it is being checked stays out when its provider answers", async () => {
+  const { f, manager, answer } = await slowAlice();
+  const onRestored = vi.fn();
+  const all = manager.restoreAll({ onRestored });
+  await vi.waitFor(() => expect(onRestored).toHaveBeenCalledTimes(1));
+  await deadline(manager.forget!(f.alice.webId!));
+  answer();
+  expect((await all).map((i) => i.webId)).toEqual([f.bob.webId]);
+  expect(onRestored).toHaveBeenCalledTimes(1);
+  expect(f.records().map(([, r]) => r.identity?.webId)).toEqual([f.bob.webId]);
+});
+
+test("a check that succeeds after its pointer went is let go, not listed", async () => {
+  const { f, manager, answer } = await slowAlice();
+  const onRestored = vi.fn();
+  const all = manager.restoreAll({ onRestored });
+  await vi.waitFor(() => expect(onRestored).toHaveBeenCalledTimes(1));
+  const [key, stored] = pointersOf(f)!;
+  const withoutAlice = {
+    entries: stored.entries.filter((entry) => entry.webId !== f.alice.webId),
+    active: f.bob.webId!,
+  };
+  f.values.set(key, withoutAlice);
+  answer();
+  expect((await all).map((i) => i.webId)).toEqual([f.bob.webId]);
+  expect(onRestored).toHaveBeenCalledTimes(1);
+
+  // The same for the restore of one account.
+  f.values.set(key, stored);
+  const read = f.storage.sessions.getItem.getMockImplementation()!;
+  let reads = 0;
+  f.storage.sessions.getItem.mockImplementation(async (name) => {
+    if (JSON.parse(name)[1] === "remembered" && ++reads === 2) f.values.set(key, withoutAlice);
+    return await read(name);
+  });
+  expect(await manager.restore!(f.alice.webId!)).toBeNull();
+  expect(manager.accounts().map((i) => i.webId)).toEqual([f.bob.webId]);
+});
+
+test("a sign-out is stored before its revocation, and finished later if the tab closes first", async () => {
+  const f = fixture();
+  const transport = globalThis.fetch;
+  const asked = Promise.withResolvers<void>();
+  let silent = false;
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(input, init);
+    if (!silent || !request.url.endsWith("/revoke")) return await transport(request);
+    asked.resolve();
+    return await new Promise<never>(() => {});
+  });
+  const manager = f.load();
+  await manager.add({ webId: f.alice.webId });
+  await manager.add({ webId: f.bob.webId });
+  silent = true;
+  const changed = vi.fn();
+  manager.on("change", changed);
+  const removing = expect(manager.remove(f.alice.webId!)).rejects.toThrow();
+  await asked.promise;
+  // Already out, here and for a reload, although nothing has answered.
+  expect(changed).toHaveBeenCalledOnce();
+  expect(manager.accounts().map((i) => i.webId)).toEqual([f.bob.webId]);
+  expect(await manager.remembered!()).toMatchObject([{ webId: f.bob.webId }]);
+  expect(pointersOf(f)?.[1].ended).toHaveLength(1);
+  manager.dispose();
+  await removing;
+  silent = false;
+  const fresh = f.load();
+  expect((await fresh.restoreAll()).map((i) => i.webId)).toEqual([f.bob.webId]);
+  await vi.waitFor(() => expect(pointersOf(f)?.[1]).not.toHaveProperty("ended"));
+  expect(f.records().map(([, r]) => r.identity?.webId)).toEqual([f.bob.webId]);
+});
+
+test("credentials left behind by an unfinished sign-out are purged by the next restore", async () => {
+  const f = fixture();
+  const first = f.load();
+  await first.add({ webId: f.alice.webId });
+  first.dispose();
+  // The tab closed right after the pointer moved: nothing was revoked or deleted.
+  const [key, { entries }] = pointersOf(f)!;
+  const ended = [entries[0]!.scope];
+  f.values.set(key, { entries: [], active: null, ended });
+  f.alice.failRevocation(true);
+  const second = f.load();
+  expect(await second.restoreAll()).toEqual([]);
+  await vi.waitFor(() => expect(f.records()).toEqual([]));
+  // Nothing was confirmed, so it stays recorded; the next round has nothing left to revoke.
+  expect(pointersOf(f)?.[1].ended).toEqual(ended);
+  // Two tabs may do that at once: the later one finds it done.
+  const third = f.load();
+  await Promise.all([second.restoreAll(), third.restoreAll()]);
+  await vi.waitFor(() => expect(pointersOf(f)?.[1]).not.toHaveProperty("ended"));
+  await Promise.all([second.remembered!(), third.restoreAll()]);
+});
+
+test("malformed records of ended sessions are ignored, and one that cannot be cleared is kept", async () => {
+  const f = fixture();
+  const manager = f.load();
+  await manager.add({ webId: f.alice.webId });
+  const [key, stored] = pointersOf(f)!;
+  f.values.set(key, { ...stored, ended: [42, "bad scope", null] });
+  expect(await manager.remembered!()).toHaveLength(1);
+  f.values.set(key, { ...stored, ended: "scope" });
+  expect(await manager.remembered!()).toHaveLength(1);
+  const write = f.storage.sessions.setItem.getMockImplementation()!;
+  let writes = 0;
+  f.storage.sessions.setItem.mockImplementation(async (name, value) => {
+    if (name === key && ++writes === 2) throw new Error("write denied");
+    await write(name, value);
+  });
+  await manager.remove(f.alice.webId!);
+  expect(f.records()).toEqual([]);
+  expect(pointersOf(f)?.[1]).toMatchObject({ entries: [], ended: [stored.entries[0]!.scope] });
+});
+
+test("a sign-out that cannot be stored is reported and changes nothing", async () => {
+  const f = fixture();
+  const manager = f.load();
+  await manager.add({ webId: f.alice.webId });
+  const write = f.storage.sessions.setItem.getMockImplementation()!;
+  f.storage.sessions.setItem.mockImplementation(async (name, value) => {
+    if (JSON.parse(name)[1] === "remembered") throw new Error("write denied");
+    await write(name, value);
+  });
+  await expect(manager.remove(f.alice.webId!)).rejects.toThrow("Session storage failed");
+  expect(manager.accounts()).toHaveLength(1);
+  expect(f.alice.stats.revocations).toBe(0);
+});
+
+test("an account added while others are checked is kept, and a failed early read is not fatal", async () => {
+  const { f, manager, answer } = await slowAlice();
+  await f.load().forget!(f.bob.webId!);
+  const all = manager.restoreAll({ onRestored: () => {} });
+  await manager.add({ webId: f.bob.webId });
+  const read = f.storage.sessions.getItem.getMockImplementation()!;
+  let failed = false;
+  f.storage.sessions.getItem.mockImplementation(async (name) => {
+    if (!failed && JSON.parse(name)[1] === "remembered") {
+      failed = true;
+      throw new Error("read denied");
+    }
+    return await read(name);
+  });
+  answer();
+  expect((await all).map((i) => i.webId)).toEqual([f.alice.webId, f.bob.webId]);
+  expect(manager.active()?.webId).toBe(f.bob.webId);
+  expect((await manager.fetchFor(f.bob.webId!)(f.bobRoot + "private")).status).toBe(200);
+});
+
+test("an account signed out as soon as it is restored is still revoked", async () => {
+  const f = fixture();
+  const first = f.load();
+  await first.add({ webId: f.alice.webId });
+  await first.add({ webId: f.bob.webId });
+  first.dispose();
+  const transport = globalThis.fetch;
+  const release = Promise.withResolvers<void>();
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(input, init);
+    if (request.url.endsWith("/revoke"))
+      await Promise.race([
+        release.promise,
+        new Promise((_, reject) =>
+          request.signal.addEventListener("abort", () => reject(request.signal.reason)),
+        ),
+      ]);
+    return await transport(request);
+  });
+  const manager = f.load();
+  let removed: Promise<void> | undefined;
+  const restored = await manager.restoreAll({
+    onRestored: (identity) => {
+      if (identity.webId === f.bob.webId) removed = manager.remove(f.bob.webId!);
+    },
+  });
+  expect(restored.map((i) => i.webId)).toEqual([f.alice.webId]);
+  release.resolve();
+  await removed;
+  expect(f.bob.stats.revocations).toBe(1);
 });

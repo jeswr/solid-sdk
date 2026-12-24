@@ -32,6 +32,12 @@ export function suitePageFor(ref: ChipRef, storageUrl: string): string | undefin
   target.hash = "";
   const url = target.href;
   const [app = "", section, item] = url.slice(storageUrl.length).split("/");
+  // Media and Trips let the pod name their records, so an address may have no extension.
+  const record = !!section && /\/[^/.]+(?:\.ttl)?$/u.test(url);
+  // Media's items are directly in its folder, and each has a page.
+  if (app === "media" && (!section || (!item && record)))
+    return section ? `/media/item?${new URLSearchParams({ ref: url })}` : "/media";
+  if (app === "trips" && record) return "/trips";
   // The app's folder and its own records; anything else kept there is an ordinary file.
   if (APP_PAGES.has(app) && (!section || url.endsWith(".ttl"))) return `/${app}`;
   // A published page is for the web, and its own address shows it. The demo has no web address.

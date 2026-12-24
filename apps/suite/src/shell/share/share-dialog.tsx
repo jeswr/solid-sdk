@@ -20,6 +20,7 @@ import {
   Input,
   Label,
   LoadingSkeleton,
+  PeoplePicker,
   RoleSelect,
   Select,
   SelectContent,
@@ -38,12 +39,11 @@ import {
   TooltipProvider,
   toast,
 } from "@jeswr/suite-ui";
-import { type ReactNode, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { shortWebId } from "@/lib/profile/display-name";
-import { useDisplayNames } from "@/lib/profile/use-display-names";
-import { SessionContext } from "@/lib/session/shell-pod-session";
+import { useDateFormat } from "@/lib/use-date-format";
 import type { GroupsSession } from "../groups/client";
-import { GroupSharing } from "../groups/group-sharing";
+import { GroupSharing, type GroupSharingHandle } from "../groups/group-sharing";
 import {
   generalAccessOptions,
   grantExpires,
@@ -54,11 +54,13 @@ import {
 import { useDisplayPreferences } from "../settings/display";
 import { RequiresOnline, useNeedsConnection } from "../sync/requires-online";
 import { bounded, SAVE_WRITE_TIMEOUT_MS, ShareTimeoutError } from "./bounded";
-import { ContactPicker } from "./contact-picker";
+import { inheritedFrom } from "./inherited";
 import { clearInside, type InsideOptions } from "./inside-access";
 import { MissingAccounts } from "./missing-accounts";
 import { RequestAccess } from "./request-access";
 import styles from "./share.module.css";
+import { useShareContacts, useShareNames, useShareSession } from "./share-people";
+import { addressOf, typedRecipient } from "./typed-recipient";
 import {
   type ShareCapabilities,
   ShareError,
@@ -80,7 +82,7 @@ export interface ShareDialogProps {
   adapter: SharingAdapter;
   caps: ShareCapabilities;
   suiteHref: string;
-  /** Offer these people instead of the signed-in person's own contacts. */
+  /** Offered instead of the account's own contacts, which the dialog loads when it opens. */
   contacts?: SharingPerson[];
   groupSession?: GroupsSession | undefined;
   groupTargets?: string[] | undefined;
@@ -97,7 +99,7 @@ export interface ShareDialogProps {
    * listings. Not called for writes that were rejected before changing anything.
    */
   onSaved?: (change: ShareSaveEvent) => void;
-  /** The signed-in account's WebID: its row reads "(you)". */
+  /** The WebID whose row reads "(you)"; the signed-in account when left out. */
   selfWebId?: string;
   /** AUTHORED-BY Claude Opus 5.5: narrow the roles offered, e.g. view-only for an auditor. */
   roles?: readonly ShareRole[];
@@ -112,6 +114,8 @@ export interface ShareSaveEvent {
   url: string;
   change: "people" | "general" | "group" | "additional";
 }
+/** How long an address stays on screen before Add takes a press as "yes, that person". */
+export const READ_ADDRESS_MS = 500;
 /** AUTHORED-BY Claude Opus 5.6: a change that takes access away, and what it leaves. */
 interface Narrowing {
   agent: { type: "webid"; id: string } | { type: "public" };
@@ -235,7 +239,7 @@ function SharingContent({
   suiteHref,
   onOpenChange,
   onPeopleAdded,
-  contacts,
+  contacts: suppliedContacts,
   groupSession,
   groupTargets,
   groupsRemoveOnly = false,
@@ -244,12 +248,22 @@ function SharingContent({
   notice,
   additionalAction,
   onSaved,
-  selfWebId,
+  selfWebId: suppliedSelf,
   roles: allowedRoles,
   guard,
   blocked,
 }: ShareDialogProps & { mobile: boolean; guard: SaveGuard; blocked: boolean }) {
   const id = useId();
+  const { formatDay } = useDateFormat();
+  const session = useShareSession();
+  const selfWebId = suppliedSelf ?? session?.webId;
+  const contacts = useShareContacts(session, suppliedContacts);
+  const [groups, setGroups] = useState<SharingPerson[]>([]);
+  // Every group seen while the dialog is open. A picked group leaves `groups` while the list
+  // reloads or once it has access, and must still never be shared with as a person.
+  const [groupIds, setGroupIds] = useState<ReadonlySet<string>>(new Set());
+  const [sharedGroups, setSharedGroups] = useState<readonly SharingPerson[]>([]);
+  const groupSharing = useRef<GroupSharingHandle>(null);
   const { accountIds } = useDisplayPreferences();
   const header = useRef<HTMLDivElement>(null);
   const saved = useRef(onSaved);
@@ -263,6 +277,9 @@ function SharingContent({
   const [selected, setSelected] = useState<SharingPerson[]>([]);
   const [role, setRole] = useState<ShareRole>("viewer");
   const [notify, setNotify] = useState(caps.notifyAgents);
+  /** Who a typed name turned out to be: shown for a check before anything is shared. */
+  const [found, setFound] = useState("");
+  const foundAt = useRef(0);
   const [message, setMessage] = useState("");
   const [purpose, setPurpose] = useState("");
   const [duration, setDuration] = useState<SharingDuration>("until-revoked");
@@ -364,24 +381,47 @@ function SharingContent({
       for (const toastId of toasts.current) toast.dismiss(toastId);
     };
   }, [adapter, url, attempt]);
-  // Access rules hold only Account IDs, so names come from each person's public profile.
-  const session = useContext(SessionContext);
-  const accounts = useAccountCheck(
-    selected.map((person) => person.webId),
-    // The picker gives someone from the address book by name, and a pasted address without one.
-    new Set(selected.flatMap((person) => (person.displayName ? [person.webId] : []))),
+  const nameOf = useShareNames(
+    session,
+    state?.people.filter((person) => !person.name).map((person) => person.webId) ?? [],
+    contacts.people,
   );
-  const unnamed = (state?.people ?? []).filter((person) => !person.name);
-  const profileName = useDisplayNames(unnamed.map((person) => person.webId));
-  const named = (person: SharePerson): SharePerson => {
-    if (person.name) return person;
-    const own = session.status === "ready" && session.session.webId === person.webId;
-    const name = own ? session.session.displayName : profileName(person.webId);
-    return name && name !== shortWebId(person.webId) ? { ...person, name } : person;
-  };
-  const behind = (state?.people ?? [])
-    .filter((person) => state?.behind?.people.includes(person.webId))
-    .map(named);
+  // Everyone by name; a row falls back to the address only when no name is known.
+  const people = (state?.people ?? []).map((person): SharePerson => {
+    const name = person.name ?? nameOf(person.webId);
+    return name ? { ...person, name } : person;
+  });
+  const recipients = [
+    ...contacts.people.filter(
+      (person) => !people.some((existing) => addressOf(existing.webId) === addressOf(person.webId)),
+    ),
+    ...groups,
+  ];
+  const isGroup = (person: SharingPerson) => groupIds.has(addressOf(person.webId));
+  const groupsRoot = groupSession?.storageUrl && new URL("groups/", groupSession.storageUrl).href;
+  const onGroups = useCallback((choices: SharingPerson[], shared: SharingPerson[]) => {
+    setGroups(choices);
+    setSharedGroups(shared);
+    setGroupIds(
+      (before) =>
+        new Set([...before, ...[...choices, ...shared].map((group) => addressOf(group.webId))]),
+    );
+    // What a partly failed save did share is done; the rest stays picked for another try.
+    setSelected((before) =>
+      before.filter((person) => !shared.some((group) => group.webId === person.webId)),
+    );
+  }, []);
+  const toCheck = query.trim() ? undefined : selected.find((person) => person.webId === found);
+  const wanted = query.trim().toLowerCase();
+  const unaddressed = wanted
+    ? contacts.unaddressed.find((name) => name.toLowerCase().includes(wanted))
+    : undefined;
+  // Whoever the viewer already knows needs no warning, and a group has no profile.
+  const accounts = useAccountCheck(
+    selected.filter((person) => !isGroup(person)).map((person) => person.webId),
+    new Set(contacts.people.map((person) => person.webId)),
+  );
+  const behind = people.filter((person) => state?.behind?.people.includes(person.webId));
   const readOnly = !online || state?.readOnly || !state?.canManage;
   const disabled = !!readOnly || !!saving || blocked;
   const grants = sharingGrantPolicy(state);
@@ -391,6 +431,10 @@ function SharingContent({
   const roles = shareRoleOptions(kind, caps, !!state?.canManage, adapter.supportsCommenter).filter(
     (entry) => !allowedRoles || allowedRoles.includes(entry),
   );
+  const canAddGroups = !!groupSession && !groupsRemoveOnly;
+  // A group can hold only these two roles; the one role choice narrows while a group is picked.
+  const groupRoles = roles.filter((entry) => entry === "viewer" || entry === "editor");
+  const addRoles = selected.some(isGroup) ? groupRoles : roles;
   const generalAllowed = generalAccessOptions(caps).some(
     (option) => option.value === state?.general.mode && !option.disabled,
   );
@@ -561,16 +605,76 @@ function SharingContent({
   }
   // "Add" pressed while an account is still being looked up: it goes ahead once every account is
   // found, and otherwise stops at the warning, so the person decides with it in view.
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState<readonly SharingPerson[]>();
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the look-ups settle.
   useEffect(() => {
     if (!adding || accounts.checking) return;
-    setAdding(false);
-    if (selected.length && !accounts.missing.length) void add();
+    setAdding(undefined);
+    // Only those chosen when Add was pressed: another may be half typed by now.
+    if (!adding.some((person) => accounts.missing.includes(person.webId))) void share(adding);
   }, [adding, accounts.checking]);
   async function add() {
     if (sharingGrantPolicy(current.current).disabled) return;
-    const newRole = roles.includes(role) ? role : "viewer";
+    // The second half of a double-click is no answer to an address that has only just appeared.
+    if (toCheck && performance.now() - foundAt.current < READ_ADDRESS_MS) return;
+    // An address still in the box counts: people press Add straight after typing it. A name does
+    // not: names repeat and can be imitated, so its address is shown for a second press.
+    let picked = selected;
+    setFound("");
+    if (query.trim()) {
+      const entry = typedRecipient(query, recipients, {
+        shared: [
+          ...people.map(({ webId, name }) => ({ webId, displayName: name })),
+          ...contacts.people.filter((person) => !recipients.includes(person)),
+          ...sharedGroups,
+        ],
+        unaddressed: contacts.unaddressed,
+      });
+      if ("error" in entry) {
+        setError(entry.error);
+        return;
+      }
+      if (!selected.some((person) => person.webId === entry.person.webId))
+        picked = [...selected, entry.person];
+      setSelected(picked);
+      setQuery("");
+      if (!entry.typed) {
+        setError("");
+        setFound(entry.person.webId);
+        foundAt.current = performance.now();
+        return;
+      }
+    }
+    // Groups are listed a moment after the dialog opens, or not at all when that fails.
+    const unknownGroup = (person: SharingPerson) =>
+      groupsRoot && addressOf(person.webId).startsWith(groupsRoot) && !isGroup(person);
+    if (picked.some(unknownGroup)) {
+      setError(
+        canAddGroups
+          ? "That is the address of one of your groups. Remove it, then pick the group from the list."
+          : "That is the address of one of your groups, and this can't be shared with a group here.",
+      );
+      return;
+    }
+    // An address is looked up before it is given access: once found, the add goes ahead.
+    if (picked !== selected || accounts.checking) {
+      setAdding(picked);
+      return;
+    }
+    // Typed again after it wasn't found: the warning still asks for "Add anyway".
+    if (query.trim() && accounts.missing.length) return;
+    await share(picked);
+  }
+  async function share(picked: readonly SharingPerson[]) {
+    if (sharingGrantPolicy(current.current).disabled) return;
+    const pickedGroups = picked.filter(isGroup);
+    const pickedPeople = picked.filter((person) => !isGroup(person));
+    if (pickedGroups.length && caps.grantExpiry && duration !== "until-revoked") {
+      setError("Access for a group can't have an end date. Add the group separately.");
+      return;
+    }
+    // The role shown, never a wider one chosen before a group was picked.
+    const newRole = (pickedGroups.length ? groupRoles : roles).includes(role) ? role : "viewer";
     let expires: Date | undefined;
     try {
       expires = caps.grantExpiry ? grantExpires(duration, custom, new Date()) : undefined;
@@ -581,38 +685,48 @@ function SharingContent({
     const epoch = generation.current;
     const active = () => alive.current && generation.current === epoch;
     const added: string[] = [];
-    await act(
-      "add",
-      async (signal) => {
-        for (const person of selected) {
-          // A timed-out or closed add stops before the next person.
-          signal.throwIfAborted();
-          // Adding a contact never changes an existing person's role implicitly.
-          if (current.current?.people.some((entry) => entry.webId === person.webId))
-            throw new Error("Already shared");
-          await adapter.setPerson(url, person.webId, newRole, {
-            ...(expires ? { expires } : {}),
-            ...(caps.grantPurpose && purpose.trim() ? { purpose: purpose.trim() } : {}),
-            signal,
-          });
-          added.push(person.webId);
-          inside.regained(person.webId, person.displayName ?? person.webId);
-          if (active())
-            setSelected((before) => before.filter((entry) => entry.webId !== person.webId));
-        }
-      },
-      () => {
-        if (added.length) onPeopleAdded?.(added.length);
-        if (notify && caps.notifyAgents && adapter.notify)
-          void adapter.notify(url, added, message || undefined).catch(() => {
+    if (pickedPeople.length) await addPeople();
+    // Groups are written by their own library, after the people: one save at a time.
+    if (pickedGroups.length && added.length === pickedPeople.length && active() && !guard.busy())
+      await groupSharing.current?.share(
+        pickedGroups.map((group) => addressOf(group.webId)),
+        newRole === "editor" ? "editor" : "viewer",
+      );
+    async function addPeople() {
+      await act(
+        "add",
+        async (signal) => {
+          for (const person of pickedPeople) {
+            // A timed-out or closed add stops before the next person.
+            signal.throwIfAborted();
+            // Adding a contact never changes an existing person's role implicitly.
+            const address = addressOf(person.webId);
+            if (current.current?.people.some((entry) => addressOf(entry.webId) === address))
+              throw new Error("Already shared");
+            await adapter.setPerson(url, person.webId, newRole, {
+              ...(expires ? { expires } : {}),
+              ...(caps.grantPurpose && purpose.trim() ? { purpose: purpose.trim() } : {}),
+              signal,
+            });
+            added.push(person.webId);
+            inside.regained(person.webId, person.displayName ?? person.webId);
             if (active())
-              setError(
-                "Access was saved, but people couldn't be notified. Try notifying them separately.",
-              );
-          });
-      },
-      () => added.length > 0,
-    );
+              setSelected((before) => before.filter((entry) => entry.webId !== person.webId));
+          }
+        },
+        () => {
+          if (added.length) onPeopleAdded?.(added.length);
+          if (notify && caps.notifyAgents && adapter.notify)
+            void adapter.notify(url, added, message || undefined).catch(() => {
+              if (active())
+                setError(
+                  "Access was saved, but people couldn't be notified. Try notifying them separately.",
+                );
+            });
+        },
+        () => added.length > 0,
+      );
+    }
   }
   return (
     <>
@@ -634,6 +748,17 @@ function SharingContent({
             {state ? shareSubtitle(state) : error ? "Sharing unavailable" : "Loading sharing…"}
           </Description>
         </div>
+      </div>
+      {/* The dialog's own region, inside the modal: the page's region is inert while it is
+          open, so an Undo there could not be reached. Its own label keeps the two
+          regions distinguishable. On phones it hangs below the title and stays at the top of the
+          sheet as that scrolls, clear of the title, Close and Done. */}
+      <div className={styles.toasts}>
+        <Toaster
+          id={SHARE_TOASTER}
+          containerAriaLabel="Sharing notifications"
+          position={mobile ? "top-center" : "bottom-right"}
+        />
       </div>
       {(error || warning) && <p role="alert">{error || warning}</p>}
       <InsideNotices
@@ -692,23 +817,40 @@ function SharingContent({
           <section aria-label="Add people" className={styles.section} data-share-row="add">
             <fieldset disabled={grantsDisabled} className={styles.section}>
               <legend className="sr-only">Add people</legend>
-              <ContactPicker
-                contacts={contacts}
-                except={state.people.map((person) => person.webId)}
+              <PeoplePicker
+                contacts={{ people: recipients, state: { kind: "ready" } }}
+                addButton={false}
+                placeholder={canAddGroups ? "Name, group or account ID" : "Name or account ID"}
+                help={
+                  canAddGroups
+                    ? "Search your contacts and groups, or enter an account ID"
+                    : "Search your contacts, or enter an account ID"
+                }
                 value={selected}
                 onChange={(people) => {
-                  setAdding(false);
+                  setAdding(undefined);
                   setSelected(people);
                 }}
                 query={query}
                 onQueryChange={setQuery}
                 useProfile={useProfile ?? accounts.profile}
               />
+              {toCheck && (
+                <p role="status" className="text-sm">
+                  Check that this is the right {toCheck.displayName ?? "person"}, then press Add
+                  again to share.
+                </p>
+              )}
+              {unaddressed && (
+                <p role="status" className="text-sm text-muted-foreground">
+                  {unaddressed} has no account ID in Contacts yet. Add one there to share by name.
+                </p>
+              )}
               <MissingAccounts webIds={accounts.missing} />
               <RoleSelect
                 label="New person's role"
-                value={roles.includes(role) ? role : "viewer"}
-                roles={roles}
+                value={addRoles.includes(role) ? role : "viewer"}
+                roles={addRoles}
                 onChange={setRole}
                 disabled={grantsDisabled}
               />
@@ -734,12 +876,45 @@ function SharingContent({
                   )}
                 </>
               )}
+              {caps.grantExpiry && (
+                <DurationChips
+                  value={duration}
+                  onChange={setDuration}
+                  customDate={custom}
+                  onCustomDateChange={setCustom}
+                  {...(grantsDisabled
+                    ? { disabled: true, reason: "Reconnect or ask the owner to change sharing" }
+                    : {})}
+                />
+              )}
+              {caps.grantPurpose && (
+                <div className={styles.section}>
+                  <Label htmlFor={`${id}-purpose`}>What is this for?</Label>
+                  <Input
+                    id={`${id}-purpose`}
+                    value={purpose}
+                    onChange={(event) => setPurpose(event.target.value)}
+                    disabled={grantsDisabled}
+                  />
+                </div>
+              )}
               <RequiresOnline>
                 <Button
-                  disabled={grantsDisabled || !selected.length}
-                  onClick={() => (accounts.checking ? setAdding(true) : void add())}
+                  disabled={grantsDisabled || (!selected.length && !query.trim())}
+                  onClick={(event) => {
+                    // Closes the box's list, or it would now cover the place that was pressed.
+                    event.currentTarget.focus();
+                    void add();
+                  }}
+                  // Focus stays in the box until the click, or its list would close and move this
+                  // button away from the pointer first.
+                  onMouseDown={(event) => event.preventDefault()}
+                  // A held Enter is one press: the next one confirms an address just shown.
+                  onKeyDown={(event) => {
+                    if (event.repeat) event.preventDefault();
+                  }}
                 >
-                  {accounts.missing.length ? "Add anyway" : "Add"}
+                  {accounts.missing.length && !query.trim() ? "Add anyway" : "Add"}
                 </Button>
               </RequiresOnline>
               {adding && <span role="status">Checking the account…</span>}
@@ -751,8 +926,7 @@ function SharingContent({
               People with access
             </h2>
             <ul className={styles.people}>
-              {state.people
-                .map(named)
+              {[...people]
                 .sort((a, b) => Number(b.role === "owner") - Number(a.role === "owner"))
                 .map((person) => (
                   <li
@@ -788,17 +962,13 @@ function SharingContent({
                         </span>
                       )}
                       {person.inherited && (
-                        <a href={person.inherited.from} rel="noopener noreferrer">
-                          Inherited from {person.inherited.fromName}
-                        </a>
+                        <InheritedFrom
+                          inherited={person.inherited}
+                          storageUrl={session?.storageUrl ?? groupSession?.storageUrl}
+                        />
                       )}
                       {person.expires && (
-                        <Badge variant="secondary">
-                          Expires{" "}
-                          {new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(
-                            person.expires,
-                          )}
-                        </Badge>
+                        <Badge variant="secondary">Expires {formatDay(person.expires)}</Badge>
                       )}
                       {person.role !== "owner" && !person.inherited && caps.grantExpiry && (
                         <label htmlFor={`${id}-expiry-${person.webId}`}>
@@ -928,6 +1098,8 @@ function SharingContent({
               targets={groupTargets}
               removeOnly={groupsRemoveOnly}
               disabled={disabled}
+              ref={groupSharing}
+              onChoices={onGroups}
               hold={guard.acquire}
               onShared={(group) => inside.regained(group.id, group.name)}
               onRemoved={(group, unclear) => {
@@ -1051,28 +1223,11 @@ function SharingContent({
             )}
             {saving === "general" && <span role="status">Saving general access…</span>}
           </section>
-          <DurationChips
-            value={duration}
-            onChange={setDuration}
-            customDate={custom}
-            onCustomDateChange={setCustom}
-            {...(!caps.grantExpiry
-              ? { disabled: true, reason: "Not available on this storage" }
-              : grantsDisabled
-                ? { disabled: true, reason: "Reconnect or ask the owner to change sharing" }
-                : {})}
-          />
-          {!caps.grantExpiry && <a href="/settings/storage">Learn what your storage supports</a>}
-          {caps.grantPurpose && (
-            <div className={styles.section}>
-              <Label htmlFor={`${id}-purpose`}>What is this for?</Label>
-              <Input
-                id={`${id}-purpose`}
-                value={purpose}
-                onChange={(event) => setPurpose(event.target.value)}
-                disabled={grantsDisabled}
-              />
-            </div>
+          {!caps.grantExpiry && (
+            <p className="text-sm text-muted-foreground">
+              End dates: <span>Not available on this storage</span>.{" "}
+              <a href="/settings/storage">Learn what your storage supports</a>
+            </p>
           )}
         </>
       )}
@@ -1112,11 +1267,24 @@ function SharingContent({
           Done
         </Button>
       </div>
-      {/* The dialog's own region, inside the modal: the page's region is inert while it is
-          open, so an Undo there could not be reached. Its own label keeps the two
-          regions distinguishable. */}
-      <Toaster id={SHARE_TOASTER} containerAriaLabel="Sharing notifications" />
     </>
+  );
+}
+
+function InheritedFrom({
+  inherited,
+  storageUrl,
+}: {
+  inherited: NonNullable<SharePerson["inherited"]>;
+  storageUrl: string | undefined;
+}) {
+  const { label, href } = inheritedFrom(inherited, storageUrl);
+  return href ? (
+    <a href={href} rel="noopener noreferrer">
+      Inherited from {label}
+    </a>
+  ) : (
+    <span className={styles.account}>Inherited from {label}</span>
   );
 }
 
@@ -1126,8 +1294,9 @@ function SharingContent({
  */
 function accountAddress(webId: string): string {
   try {
-    const { host, pathname } = new URL(webId);
-    return host + pathname.replace(/(\/profile\/card|\/profile)?\/?$/, "");
+    const { host, pathname, search, hash } = new URL(webId);
+    const path = pathname.replace(/(\/profile\/card|\/profile)?\/?$/, "");
+    return host + path + search + (hash === "#me" ? "" : hash);
   } catch {
     return webId;
   }

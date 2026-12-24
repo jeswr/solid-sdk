@@ -11,12 +11,15 @@ import {
 import { SessionContext } from "../src/lib/session/shell-pod-session";
 import type { PodSession, SessionState } from "../src/lib/session/types";
 import { ContactPicker } from "../src/shell/share/contact-picker";
-import { type KnownPerson, readContacts } from "../src/shell/share/contacts";
+import { type KnownPerson, loadSharingContacts, readContacts } from "../src/shell/share/contacts";
 import { MemorySharingAdapter } from "../src/shell/share/memory-adapter";
 import { ShareDialog } from "../src/shell/share/share-dialog";
 import { wacShareCapabilities } from "../src/shell/share/wac-adapter";
 
-vi.mock("../src/shell/share/contacts", () => ({ readContacts: vi.fn() }));
+vi.mock("../src/shell/share/contacts", () => ({
+  readContacts: vi.fn(),
+  loadSharingContacts: vi.fn(),
+}));
 const ROOT = "https://pod.example/alice/";
 const url = `${ROOT}plan/`;
 const ME = `${ROOT}profile/card#me`;
@@ -74,7 +77,10 @@ it("says when a contact has no account ID", async () => {
   expect(await screen.findByText(/no account ID in Contacts for Bram Hill/)).toBeTruthy();
 });
 it("shares with a contact found by name, with no contacts passed by the app", async () => {
-  book({ displayName: "Bo Lind", webId: BO });
+  vi.mocked(loadSharingContacts).mockResolvedValue({
+    people: [{ displayName: "Bo Lind", webId: BO }],
+    unaddressed: [],
+  });
   const adapter = new MemorySharingAdapter(
     { people: [{ webId: ME, role: "owner" }], general: { mode: "restricted" }, canManage: true },
     0,

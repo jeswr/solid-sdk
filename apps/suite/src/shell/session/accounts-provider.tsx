@@ -45,10 +45,8 @@ import {
   accountsReducer,
   applyAccountDisplay,
   emptyAccounts,
-  markSignOut,
   mergeAccounts,
   parseAccounts,
-  pendingSignOuts,
   serializeAccounts,
 } from "../lib/accounts-store";
 import { suiteEnv } from "../lib/env";
@@ -64,6 +62,14 @@ import { AccountsContext } from "./accounts-context";
 import { DemoBackend, demoAccount } from "./demo-backend";
 import { ExtensionBackend } from "./extension-backend";
 import { beforeSignOut } from "./sign-out-cleanup";
+import {
+  afterSignOut,
+  holdSignOut,
+  markSignedOut,
+  parseSignedOut,
+  SIGNED_OUT_KEY,
+  signedOutAccounts,
+} from "./signed-out";
 import { SolidBackend } from "./solid-backend";
 import {
   type NativeUnlockControl,
@@ -222,20 +228,48 @@ function finishSignOut(
   if (failures.length > 1) throw new AggregateError(failures, "Sign-out cleanup failed");
 }
 
-/**
- * End an account's session, remembering until it has ended that it must (see `pendingSignOuts`).
- * A failure stays remembered, so the next start tries again instead of signing the person in.
- * A grant the person declined to unlock is the exception: `lockedSignOut` tells them that it
- * stays on the device and to sign out again.
- */
+/** How long sign-out waits for cleanup that needs the live session, such as push removal. */
+export const SIGN_OUT_CLEANUP_BOUND_MS = 10_000;
+async function boundedCleanup(cleanup: Promise<void> | undefined): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const bound = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(
+      () => reject(new Error("Some sign-out cleanup did not finish in time")),
+      SIGN_OUT_CLEANUP_BOUND_MS,
+    );
+  });
+  try {
+    await Promise.race([cleanup, bound]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** End the session. Its record stays while that fails, so that the next start tries again. */
 async function endSession(
   backend: SessionBackend | undefined,
   account: SuiteAccount,
 ): Promise<SignOutResult> {
   const result = await backend?.signOut(account);
-  markSignOut(account, false);
+  markSignedOut([account], false);
   return result;
 }
+
+/** How long start-up waits for a session check before it opens what is saved on this device. */
+export const RESTORE_BOUND_MS = 10_000;
+/** How often accounts whose session could not be checked are tried again. */
+export const RECHECK_MS = 60_000;
+
+/**
+ * No app request is sent, with or without credentials, for an account whose session has not been
+ * checked. To the apps that is a request that never reached the pod, so they show saved copies
+ * and keep changes waiting, as when offline; the cause is worded as fetch words it for those
+ * that tell a lost connection from other errors.
+ */
+const notChecked = () =>
+  new TypeError("Your sign-in hasn't been checked yet. Please try again when you're connected.", {
+    cause: new TypeError("Failed to fetch"),
+  });
 
 /** Resolves with `fallback` when `work` fails or takes longer than `ms`. */
 async function within<T>(work: Promise<T>, ms: number, fallback: T): Promise<T> {
@@ -344,6 +378,12 @@ export interface AccountsContextValue {
   fetch: typeof fetch;
   /** Present when the active account can open resources shared from other storages. */
   grantResource?(url: string): Promise<SessionResourceGrant>;
+  /**
+   * Present while the active account's session could not be checked (offline at start-up, or its
+   * sign-in provider does not answer). `status` is "ready" so saved copies and waiting changes
+   * stay usable, but nothing is sent with that sign-in until a check succeeds.
+   */
+  unverified?: { checking: boolean; retry(): Promise<void> };
   /** The native unlock preference (sst-e090); absent when no backend keeps one. */
   nativeUnlock?: NativeUnlockControl;
   /** Show a name or photo the person just saved to their profile (sst-6d96). Display only. */
@@ -389,7 +429,15 @@ export function AccountsProvider({
   const current = useRef(state);
   const currentStatus = useRef(status);
   const sessions = useRef(new Map<string, SessionBackend>());
+  /** Listed accounts whose session is neither live nor known to have ended, by the backend that
+   * can still check it. Never a source of credentials. */
+  const unchecked = useRef(new Map<string, SessionBackend>());
+  const recheck = useRef<() => Promise<void>>(async () => {});
+  const [checking, setChecking] = useState(false);
   const retiring = useRef(new Set<string>());
+  /** Accounts signing out here, from the moment that begins: their documents close first, with
+   * the session still live. */
+  const ending = useRef(new Set<string>());
   /** Sign-outs in progress, by account: asking again joins the one that runs. */
   const leavingNow = useRef(new Map<string, Promise<void>>());
   const generation = useRef(0);
@@ -515,11 +563,12 @@ export function AccountsProvider({
   const endedElsewhere = useCallback((accounts: readonly SuiteAccount[]) => {
     const stored = storedAccounts();
     if (!stored) return [];
-    const leaving = pendingSignOuts();
+    const leaving = signedOutAccounts();
     return accounts.filter(
       ({ id }) =>
         persisted.current.has(id) &&
         !retiring.current.has(id) &&
+        !ending.current.has(id) &&
         !stored.accounts.some((item) => item.id === id) &&
         (Date.now() - (signedInAt.current.get(id) ?? 0) > SIGN_IN_RACE_MS ||
           leaving.some((item) => item.id === id)),
@@ -592,6 +641,45 @@ export function AccountsProvider({
     },
     [onDevice],
   );
+  /** List and store the accounts without any session change. */
+  const store = useCallback(
+    (value: AccountsState, removed?: readonly string[]) => {
+      current.current = value;
+      setState(value);
+      persist(value, removed);
+    },
+    [persist],
+  );
+  /** Let go of the session of an account that another tab signed out. */
+  const release = useCallback(
+    (account: SuiteAccount) => {
+      const { id, kind } = account;
+      const owner = sessions.current.get(id) ?? backends.find((backend) => backend.kind === kind);
+      sessions.current.delete(id);
+      unchecked.current.delete(id);
+      owner?.signedOutElsewhere?.(account);
+    },
+    [backends],
+  );
+  /** Tell the person, and clean this device, after accounts left because of another tab. */
+  const leftElsewhere = useCallback(
+    (gone: readonly SuiteAccount[]) => {
+      for (const account of gone) {
+        toast(`${account.name} was signed out in another tab.`);
+        // The other tab counts what is unsaved and offers to discard it, but it cannot see edits
+        // in a document that is open here.
+        const open = hasOpenCopies(account.webId);
+        void afterSignOut(account, async () => {
+          // Signed in again meanwhile: what this device keeps is in use.
+          if (onDevice().some(({ id }) => id === account.id)) return;
+          void Promise.allSettled(cleanDevice(account));
+          const documents = settleDocuments([account]);
+          if (open) await noticeNotes([account], [], documents);
+        }).catch(reportNoticeFailure);
+      }
+    },
+    [cleanDevice, noticeNotes, onDevice, settleDocuments],
+  );
   /**
    * Show and store `value`. An account that signed out in another tab leaves this one too, and
    * is never written back.
@@ -601,7 +689,7 @@ export function AccountsProvider({
       const gone = endedElsewhere(wanted.accounts);
       let value = wanted;
       for (const account of gone) {
-        sessions.current.delete(account.id);
+        release(account);
         value = accountsReducer(value, { type: "remove", id: account.id });
       }
       const previous = current.current;
@@ -611,13 +699,15 @@ export function AccountsProvider({
           value.accounts.find((account) => account.id === value.activeId)
       )
         ++sessionVersion.current;
-      current.current = value;
-      setState(value);
-      persist(value, removed);
+      store(value, removed);
       for (const account of value.accounts)
         if (!retiring.current.has(account.id)) allowDeviceWrites(account);
       changeStatus(
-        !value.activeId ? "signed-out" : sessions.current.has(value.activeId) ? "ready" : "expired",
+        !value.activeId
+          ? "signed-out"
+          : sessions.current.has(value.activeId) || unchecked.current.has(value.activeId)
+            ? "ready"
+            : "expired",
       );
       if (previous.activeId && previous.activeId !== value.activeId) {
         const departed = previous.accounts.find((account) => account.id === previous.activeId);
@@ -626,26 +716,16 @@ export function AccountsProvider({
             // Sign-out awaits and reports purge failures; switches are synchronous.
           });
       }
-      if (!gone.length) return;
-      for (const account of gone) {
-        toast(`${account.name} was signed out in another tab.`);
-        void Promise.allSettled(cleanDevice(account));
-      }
-      // The other tab counts what is unsaved and offers to discard it, but it cannot see edits
-      // in a document that is open here.
-      const open = gone.filter(({ webId }) => hasOpenCopies(webId));
-      const documents = settleDocuments(gone);
-      if (open.length)
-        void noticeNotes(onePerWebId(open), [], documents).catch(reportNoticeFailure);
+      if (gone.length) leftElsewhere(gone);
     },
-    [changeStatus, cleanDevice, endedElsewhere, noticeNotes, persist, settleDocuments],
+    [changeStatus, endedElsewhere, leftElsewhere, release, store],
   );
   const dispatch = (action: AccountsAction, removed?: readonly string[]) =>
     publish(accountsReducer(current.current, action), removed);
 
   useEffect(() => {
     let cancelled = false;
-    ++generation.current;
+    const revision = ++generation.current;
     const meanwhile = { ended: new Set<string>(), all: false };
     restoring.current = meanwhile;
     let remembered = storedAccounts() ?? emptyAccounts;
@@ -656,104 +736,20 @@ export function AccountsProvider({
         if (account.kind === "demo")
           remembered = accountsReducer(remembered, { type: "remove", id: account.id });
     }
-    // Finish sign-outs that the page closed on before anything restores their grants.
-    const leaving = pendingSignOuts();
-    const finished = leaving.length
-      ? Promise.allSettled(
-          leaving.map((account) =>
-            endSession(
-              backends.find((backend) => backend.kind === account.kind),
-              account,
-            ),
-          ),
-        ).then((results) => {
-          try {
-            finishSignOut(results);
-          } catch (error) {
-            console.warn("Couldn't finish signing out:", error);
-          }
-        })
-      : undefined;
-    const restore = () =>
-      Promise.all(
-        backends.map(async (backend) => {
-          if (backend.kind === "demo" && !suiteEnv().NEXT_PUBLIC_SUITE_DEMO) return null;
-          try {
-            const accounts = backend.restoreAll
-              ? await backend.restoreAll()
-              : [await backend.restore()].filter((account) => account !== null);
-            return { backend, accounts };
-          } catch {
-            // A backend that could not answer keeps its remembered accounts (as expired).
-            return { backend, accounts: [] as SuiteAccount[], failed: true };
-          }
-        }),
-      );
-    void (finished ? finished.then(restore) : restore()).then((restored) => {
-      if (cancelled) return;
-      restoring.current = undefined;
-      let next = meanwhile.all ? emptyAccounts : remembered;
-      for (const id of meanwhile.ended) next = accountsReducer(next, { type: "remove", id });
-      for (const { id } of leaving) next = accountsReducer(next, { type: "remove", id });
-      // Read again: an account that ended, then signed in from another tab, is wanted here.
-      const failing = pendingSignOuts().filter(({ id }) => leaving.some((item) => item.id === id));
-      for (const result of restored) {
-        if (!result) continue;
-        for (const account of result.accounts) {
-          // Its sign-out failed again: it stays signed out here, and the next start retries.
-          if (failing.some(({ id }) => id === account.id)) {
-            result.backend.discard?.(account);
-            continue;
-          }
-          // Signed out here before this restore finished.
-          if (
-            (meanwhile.all || meanwhile.ended.has(account.id)) &&
-            !sessions.current.has(account.id)
-          ) {
-            result.backend.discard?.(account);
-            continue;
-          }
-          // Two backends must never claim one account; the first restore keeps it.
-          if (sessions.current.has(account.id)) continue;
-          sessions.current.set(account.id, result.backend);
-          next = accountsReducer(next, { type: "remember", account });
-        }
-      }
-      // A remembered account of a `whenExpired: "remove"` backend has no session to renew.
-      const left = leaving.filter(({ id }) => !sessions.current.has(id));
-      const forgotten: SuiteAccount[] = [...left];
-      for (const backend of backends) {
-        if (backend.whenExpired !== "remove") continue;
-        if (restored.some((result) => result?.backend === backend && "failed" in result)) continue;
-        for (const account of next.accounts) {
-          if (account.kind !== backend.kind || sessions.current.has(account.id)) continue;
-          forgotten.push(account);
-          next = accountsReducer(next, { type: "remove", id: account.id });
-        }
-      }
-      // Demo sessions never expire. Keep an inactive remembered demo usable when switching accounts.
-      const demo = backends.find((backend) => backend.kind === "demo");
-      if (
-        demo &&
-        suiteEnv().NEXT_PUBLIC_SUITE_DEMO &&
-        next.accounts.some((account) => account.id === demoAccount.id && account.kind === "demo")
-      )
-        sessions.current.set(demoAccount.id, demo);
-      // restore() may complete in any order; the remembered active pointer wins.
-      if (remembered.activeId)
-        next = accountsReducer(next, { type: "switch", id: remembered.activeId });
-      // Someone who signed in before the restore finished stays on the account they chose.
-      const signedIn = current.current;
-      for (const account of signedIn.accounts)
-        next = accountsReducer(next, { type: "remember", account });
-      if (signedIn.activeId)
-        next = accountsReducer(next, { type: "switch", id: signedIn.activeId });
-      publish(
-        next,
-        [...atStart, ...leaving]
-          .map(({ id }) => id)
-          .filter((id) => !next.accounts.some((account) => account.id === id)),
-      );
+    /** Signed out in another tab, or in one that closed before it finished: never listed here. */
+    let signedOut = signedOutAccounts();
+    /** Those that another tab signed out while this one was open. */
+    const elsewhere = new Set<string>();
+    /** Sign-outs this tab found as it opened that have since finished, here or in another tab, with
+     * the last check begun by then. */
+    const finished = new Map<string, number>();
+    let checks = 0;
+    const without = (value: AccountsState, gone: readonly SuiteAccount[]) =>
+      gone.reduce((state, { id }) => accountsReducer(state, { type: "remove", id }), value);
+    remembered = without(remembered, signedOut);
+    /** Clear what this device keeps for accounts that are no longer listed. */
+    const forget = (forgotten: readonly SuiteAccount[]) => {
+      if (!forgotten.length) return;
       const forgottenChat: SuiteAccount[] = [];
       for (const account of forgotten) {
         // Unsent Chat text is kept, and counted in the notice, unless an account on the same
@@ -768,7 +764,6 @@ export function AccountsProvider({
             if (result.status === "rejected") reportNoticeFailure(result.reason);
         });
       }
-      if (!forgotten.length) return;
       void noticeNotes(
         onePerWebId(forgotten).filter(
           ({ webId }) => !current.current.accounts.some((item) => item.webId === webId),
@@ -776,7 +771,281 @@ export function AccountsProvider({
         forgottenChat,
         settleDocuments(forgotten),
       ).catch(reportNoticeFailure);
-    });
+    };
+    /** List a restored account in the place it already had, without choosing it. */
+    const relist = (value: AccountsState, account: SuiteAccount): AccountsState =>
+      value.accounts.some((item) => item.id === account.id)
+        ? {
+            ...value,
+            accounts: value.accounts.map((item) => (item.id === account.id ? account : item)),
+          }
+        : {
+            ...accountsReducer(value, { type: "remember", account }),
+            activeId: value.activeId ?? account.id,
+          };
+    /** Unlist accounts; when the active one goes, one that is signed in takes its place. */
+    const unlist = (value: AccountsState, gone: readonly SuiteAccount[]) => {
+      const next = without(value, gone);
+      const live = next.accounts.find(({ id }) => sessions.current.has(id));
+      return live && next.activeId !== value.activeId ? { ...next, activeId: live.id } : next;
+    };
+    let opened = false;
+    let recheckTimer: ReturnType<typeof setTimeout> | undefined;
+    /** Accounts restored before the shell opened. */
+    let landed: SuiteAccount[] = [];
+    /** Lets go of a session restored for an account whose earlier sign-out is being finished. */
+    const barred = new Map<string, () => void>();
+    /** Accounts whose grant a provider refused before the shell opened. */
+    const refused = new Set<string>();
+    /** The restore each backend is working on, and how its latest one ended. */
+    const rounds = new Map<SessionBackend, Promise<void>>();
+    const settled = new Map<SessionBackend, { failed: boolean }>();
+    /** Whether a later check could still find this account's session. */
+    const canCheck = (backend: SessionBackend, account: SuiteAccount) =>
+      (!settled.has(backend) && !refused.has(account.id)) || backend.unverified?.(account) === true;
+    /** A backend that could still find it: more than one can serve accounts of the same kind. */
+    const checkerOf = (account: SuiteAccount) =>
+      backends.find((backend) => backend.kind === account.kind && canCheck(backend, account));
+    const unrenewable = (backend: SessionBackend) =>
+      backend.whenExpired === "remove" && !settled.get(backend)?.failed;
+    const recheckLater = () => {
+      clearTimeout(recheckTimer);
+      if (unchecked.current.size) recheckTimer = setTimeout(recheckNow, RECHECK_MS);
+    };
+    /** Leave "loading" with what is known; accounts still being checked are unverified. */
+    const open = () => {
+      if (opened || cancelled) return;
+      opened = true;
+      clearTimeout(giveUp);
+      restoring.current = undefined;
+      let next = meanwhile.all ? emptyAccounts : remembered;
+      for (const id of meanwhile.ended) next = accountsReducer(next, { type: "remove", id });
+      for (const account of landed)
+        if (sessions.current.has(account.id)) next = relist(next, account);
+      // Demo sessions never expire. Keep an inactive remembered demo usable when switching accounts.
+      const demo = backends.find((backend) => backend.kind === "demo");
+      if (
+        demo &&
+        suiteEnv().NEXT_PUBLIC_SUITE_DEMO &&
+        next.accounts.some((account) => account.id === demoAccount.id && account.kind === "demo")
+      )
+        sessions.current.set(demoAccount.id, demo);
+      // A remembered account of a `whenExpired: "remove"` backend has no session to renew.
+      const forgotten: SuiteAccount[] = [];
+      for (const account of next.accounts) {
+        if (sessions.current.has(account.id)) continue;
+        const checker = checkerOf(account);
+        const backend = checker ?? backends.find((item) => item.kind === account.kind);
+        if (!backend) continue;
+        if (checker) unchecked.current.set(account.id, checker);
+        else if (unrenewable(backend)) forgotten.push(account);
+      }
+      // restore() may complete in any order; the remembered active pointer wins.
+      if (remembered.activeId && !meanwhile.all)
+        next = accountsReducer(next, { type: "switch", id: remembered.activeId });
+      next = unlist(next, forgotten);
+      // Someone who signed in before the restore finished stays on the account they chose.
+      const signedIn = current.current;
+      for (const account of signedIn.accounts)
+        next = accountsReducer(next, { type: "remember", account });
+      if (signedIn.activeId)
+        next = accountsReducer(next, { type: "switch", id: signedIn.activeId });
+      const unlisted = [...atStart, ...signedOut].filter(
+        ({ id }) => !next.accounts.some((account) => account.id === id),
+      );
+      publish(
+        next,
+        unlisted.map(({ id }) => id),
+      );
+      forget([
+        ...signedOut.filter(({ id }) => unlisted.some((account) => account.id === id)),
+        ...forgotten,
+      ]);
+      recheckLater();
+    };
+    /** Take one live account from a backend, at start-up or whenever its check succeeds. */
+    const land = (backend: SessionBackend, account: SuiteAccount, check: number) => {
+      const { id } = account;
+      // Two backends must never claim one account; the first restore keeps it.
+      if (cancelled || sessions.current.has(id)) return;
+      if (signedOut.some((item) => item.id === id)) {
+        // Still being signed out: only if that fails is there a session left to let go of.
+        if (retiring.current.has(id)) {
+          barred.set(id, () => backend.discard?.(account));
+          return;
+        }
+        // Once that sign-out is over, what a later check finds is a newer sign-in, made in another
+        // tab. Letting go of it would end it there too.
+        const over = elsewhere.has(id) || check > (finished.get(id) ?? checks);
+        if (!over || signedOutAccounts().some((item) => item.id === id)) {
+          backend.discard?.(account);
+          return;
+        }
+        elsewhere.delete(id);
+        signedOut = signedOut.filter((item) => item.id !== id);
+      }
+      if (retiring.current.has(id)) return;
+      if (!opened) {
+        // Signed out here before this restore finished.
+        if (meanwhile.all || meanwhile.ended.has(id)) {
+          backend.discard?.(account);
+          return;
+        }
+        sessions.current.set(id, backend);
+        landed.push(account);
+        if (id === remembered.activeId) open();
+        return;
+      }
+      const { accounts, activeId } = current.current;
+      const listed = accounts.find((item) => item.id === id);
+      // Signed out, or ended, while it was being checked: that stands.
+      if (listed ? !unchecked.current.has(id) : revision !== generation.current) return;
+      unchecked.current.delete(id);
+      sessions.current.set(id, backend);
+      if (
+        listed?.kind === account.kind &&
+        listed.webId === account.webId &&
+        listed.issuer === account.issuer &&
+        listed.storageUrl === account.storageUrl
+      )
+        // The same session as far as the open apps can tell: what is being typed stays.
+        store({
+          ...applyAccountDisplay(current.current, id, {
+            ...(account.name !== account.webId && { name: account.name }),
+            ...(account.photoUrl && { photoUrl: account.photoUrl }),
+          }),
+        });
+      else publish(relist(current.current, account));
+      if (id !== activeId) return;
+      // The pod is reachable again for this account: what waits for that sends and reloads now.
+      window.dispatchEvent(new Event("online"));
+      window.dispatchEvent(new Event("focus"));
+    };
+    /** After the shell opened: end the accounts whose check found that no session is left. */
+    const settle = (backend: SessionBackend) => {
+      const ended = current.current.accounts.filter((account) => {
+        const { id } = account;
+        if (unchecked.current.get(id) !== backend || retiring.current.has(id)) return false;
+        const checker = checkerOf(account);
+        if (checker) unchecked.current.set(id, checker);
+        return !checker;
+      });
+      for (const { id } of ended) unchecked.current.delete(id);
+      if (ended.length && unrenewable(backend)) {
+        publish(
+          unlist(current.current, ended),
+          ended.map(({ id }) => id),
+        );
+        forget(ended);
+      } else if (ended.some(({ id }) => id === current.current.activeId)) {
+        ++sessionVersion.current;
+        changeStatus("expired");
+      }
+      recheckLater();
+    };
+    /** One restore at a time per backend; each account counts as soon as it is live. */
+    const restore = (backend: SessionBackend, again = false) => {
+      const running = rounds.get(backend);
+      if (running) return running;
+      const check = ++checks;
+      const round = (async () => {
+        let failed = false;
+        if (backend.kind !== "demo" || suiteEnv().NEXT_PUBLIC_SUITE_DEMO)
+          try {
+            const take = (account: SuiteAccount) => land(backend, account, check);
+            const accounts = backend.restoreAll
+              ? await backend.restoreAll(take, { again })
+              : [await backend.restore()].filter((account) => account !== null);
+            for (const account of accounts) take(account);
+          } catch (error) {
+            // A backend that could not answer keeps its remembered accounts.
+            failed = true;
+            console.warn("Couldn't check remembered accounts:", error);
+          }
+        rounds.delete(backend);
+        settled.set(backend, { failed });
+        if (opened && !cancelled) settle(backend);
+      })();
+      rounds.set(backend, round);
+      return round;
+    };
+    recheck.current = async () => {
+      const waiting = new Set(unchecked.current.values());
+      await Promise.all(
+        [...waiting].map(async (backend) => {
+          // A check that began before the connection came back may still fail: try once more.
+          await rounds.get(backend);
+          if (!cancelled && [...unchecked.current.values()].includes(backend))
+            await restore(backend, true);
+        }),
+      );
+    };
+    const recheckNow = () => {
+      if (navigator.onLine) void recheck.current();
+      else recheckLater();
+    };
+    /** Another tab signed accounts out: they go here at once, whether or not they were checked. */
+    const onSignedOut = ({ key, newValue }: StorageEvent) => {
+      if (key !== SIGNED_OUT_KEY) return;
+      const named = parseSignedOut(newValue);
+      // No longer recorded: another tab finished that sign-out, or signed the account in again. The
+      // first such event counts; a later one must not cover the checks begun in between.
+      for (const { id } of signedOut)
+        if (!finished.has(id) && !named.some((account) => account.id === id))
+          finished.set(id, checks);
+      const listed = opened ? current.current.accounts : [...landed, ...remembered.accounts];
+      const gone = listed.filter(
+        ({ id }, index) =>
+          named.some((account) => account.id === id) &&
+          !retiring.current.has(id) &&
+          !ending.current.has(id) &&
+          listed.findIndex((account) => account.id === id) === index,
+      );
+      if (!gone.length) return;
+      for (const account of gone) {
+        release(account);
+        elsewhere.add(account.id);
+      }
+      signedOut = [...signedOut, ...gone];
+      if (opened) {
+        // The stored list is for the tab that signs out: by now it may hold a newer sign-in.
+        publish(unlist(current.current, gone));
+        leftElsewhere(gone);
+      } else {
+        remembered = without(remembered, gone);
+        landed = landed.filter((account) => !gone.some(({ id }) => id === account.id));
+      }
+    };
+    window.addEventListener("storage", onSignedOut);
+    window.addEventListener("online", recheckNow);
+    window.addEventListener("focus", recheckNow);
+    // Finish what a closed tab, or a failure, left of a sign-out. Until then its account cannot
+    // sign in again here, because this would end the new session too.
+    for (const account of signedOut) {
+      retiring.current.add(account.id);
+      void Promise.allSettled([
+        afterSignOut(account, async () => {
+          // The tab that was signing it out has finished, or it signed in again.
+          if (!signedOutAccounts().some(({ id }) => id === account.id)) return;
+          return await endSession(
+            backends.find(({ kind }) => kind === account.kind),
+            account,
+          );
+        }),
+      ]).then((results) => {
+        retiring.current.delete(account.id);
+        try {
+          finishSignOut(results);
+          finished.set(account.id, checks);
+        } catch (error) {
+          console.warn("Couldn't finish an earlier sign-out:", error);
+          // It stays signed out here, and the next start tries again.
+          barred.get(account.id)?.();
+        }
+      });
+    }
+    const giveUp = setTimeout(open, RESTORE_BOUND_MS);
+    void Promise.all(backends.map((backend) => restore(backend))).then(open);
     const unsubscribe = backends.map((backend) =>
       backend.onExpired((accountId) => {
         if (backend.whenExpired === "remove") {
@@ -788,12 +1057,17 @@ export function AccountsProvider({
           return;
         }
         // An ID ends that one account's session; without one, every session of this backend.
-        const ended = [...sessions.current]
+        // An account named here can also be one that was still being checked: that has its answer.
+        const ended = [...sessions.current, ...(accountId === undefined ? [] : unchecked.current)]
           .filter(
             ([id, owner]) => owner === backend && (accountId === undefined || id === accountId),
           )
           .map(([id]) => id);
-        for (const id of ended) sessions.current.delete(id);
+        if (!opened && accountId !== undefined) refused.add(accountId);
+        for (const id of ended) {
+          sessions.current.delete(id);
+          unchecked.current.delete(id);
+        }
         const activeId = current.current.activeId;
         if (activeId !== null && ended.includes(activeId)) {
           // Handles keyed to the old session (isActiveAccount(…, version)) end with it.
@@ -804,7 +1078,7 @@ export function AccountsProvider({
     );
     // Another tab changed the list, or this page was asleep while one may have.
     const follow = () => {
-      if (restoring.current) return;
+      if (!opened) return;
       const { accounts } = current.current;
       if (endedElsewhere(accounts).length) publish(current.current);
       else {
@@ -816,6 +1090,7 @@ export function AccountsProvider({
             ({ id }) =>
               persisted.current.has(id) &&
               !retiring.current.has(id) &&
+              !ending.current.has(id) &&
               !stored.accounts.some((item) => item.id === id),
           )
         )
@@ -837,8 +1112,14 @@ export function AccountsProvider({
     return () => {
       cancelled = true;
       ++generation.current;
+      unchecked.current.clear();
+      clearTimeout(giveUp);
+      clearTimeout(recheckTimer);
+      window.removeEventListener("storage", onSignedOut);
       window.removeEventListener("storage", onStorage);
       window.removeEventListener("pageshow", onPageShow);
+      window.removeEventListener("online", recheckNow);
+      window.removeEventListener("focus", recheckNow);
       for (const stop of unsubscribe) stop();
     };
   }, [
@@ -846,11 +1127,14 @@ export function AccountsProvider({
     changeStatus,
     cleanDevice,
     endedElsewhere,
+    leftElsewhere,
     noticeNotes,
     persist,
     publish,
+    release,
     retireNotices,
     settleDocuments,
+    store,
   ]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the accounts change.
@@ -861,7 +1145,7 @@ export function AccountsProvider({
     hint: SignInHint,
     options?: SignInOptions,
   ) => {
-    if (retiring.current.size > 0) throw new SignInError("in-progress");
+    if (retiring.current.size + ending.current.size > 0) throw new SignInError("in-progress");
     const revision = generation.current;
     const attempt = ++signInAttempt.current;
     const backend = backends.find((item) => item.kind === kind);
@@ -894,7 +1178,8 @@ export function AccountsProvider({
       throw new Error("The account changed while signing in. Please try again.");
     }
     ++generation.current;
-    markSignOut(account, false);
+    markSignedOut([account], false);
+    unchecked.current.delete(account.id);
     signedInAt.current.set(account.id, Date.now());
     sessions.current.set(account.id, backend);
     dispatch({ type: "remember", account });
@@ -914,37 +1199,53 @@ export function AccountsProvider({
   const signOut = (id = current.current.activeId ?? ""): Promise<void> => {
     const running = leavingNow.current.get(id);
     if (running) return running;
-    const run = endAccount(id).finally(() => leavingNow.current.delete(id));
+    ending.current.add(id);
+    const release = holdSignOut(current.current.accounts.filter((item) => item.id === id));
+    const run = endAccount(id, release).finally(() => {
+      release();
+      leavingNow.current.delete(id);
+      ending.current.delete(id);
+    });
     leavingNow.current.set(id, run);
     return run;
   };
-  const endAccount = async (id: string) => {
+  /** `closed` hears when nothing more is sent with the session but its end. */
+  const endAccount = async (id: string, closed: () => void) => {
     ++generation.current;
     const listedAccount = () => current.current.accounts.find((item) => item.id === id);
     const leaving = listedAccount();
-    if (leaving && hasOpenCopies(leaving.webId)) {
-      // Remembered first: a page closed meanwhile signs out at its next start.
-      if (leaving.kind === "solid") markSignOut(leaving, true);
-      await closeDocuments([leaving]);
-    }
+    // Recorded before anything is waited for: a page closed meanwhile signs out at its next start.
+    // Only a Solid sign-in is stored here; the extension keeps and ends its own connection.
+    if (leaving?.kind === "solid") markSignedOut([leaving], true);
+    const recorded = () => signedOutAccounts().some((item) => item.id === id);
+    const wasRecorded = recorded();
+    if (leaving && hasOpenCopies(leaving.webId)) await closeDocuments([leaving]);
     const account = listedAccount();
     if (!account) return;
     const liveBackend = sessions.current.get(id);
     const backend = liveBackend ?? backends.find((item) => item.kind === account.kind);
     retiring.current.add(id);
     restoring.current?.ended.add(id);
-    // Only a Solid sign-in is stored here; the extension keeps and ends its own connection.
-    if (account.kind === "solid") markSignOut(account, true);
     const failures: unknown[] = [];
     try {
       const cleanup = beforeSignOut(account, liveBackend);
-      if (cleanup) await cleanup;
+      if (cleanup) await boundedCleanup(cleanup);
     } catch (error) {
       failures.push(error);
     }
     sessions.current.delete(id);
+    unchecked.current.delete(id);
+    if (wasRecorded && !recorded()) {
+      // Signed in again in another tab while this one waited: that sign-in stands, and only this
+      // tab lets go.
+      backend?.signedOutElsewhere?.(account);
+      retiring.current.delete(id);
+      dispatch({ type: "remove", id });
+      return;
+    }
     // Keep pending outbox items: signing out must not discard unsent changes.
     dispatch({ type: "remove", id }, [id]);
+    closed();
     const cleaned = cleanDevice(account);
     const listed = current.current.accounts;
     const documents = settleDocuments([account]);
@@ -966,7 +1267,7 @@ export function AccountsProvider({
   };
   removeAccount.current = signOut;
   /** This tab's accounts, those other tabs added, and any whose sign-in is stored unlisted. */
-  const everyAccount = async (): Promise<SuiteAccount[]> => {
+  const everyAccount = async (listed: readonly SuiteAccount[]): Promise<SuiteAccount[]> => {
     const stored = await Promise.all(
       backends.map((backend) =>
         within(
@@ -976,17 +1277,34 @@ export function AccountsProvider({
         ),
       ),
     );
-    const found = new Map(onDevice().map((account) => [account.id, account]));
+    const found = new Map([...onDevice(), ...listed].map((account) => [account.id, account]));
     for (const account of stored.flat()) if (!found.has(account.id)) found.set(account.id, account);
     return [...found.values()];
   };
   const signOutAll = async () => {
     ++generation.current;
     if (restoring.current) restoring.current.all = true;
+    // Recorded before anything is waited for, as for one account.
+    const listed = onDevice();
+    for (const { id } of listed) ending.current.add(id);
+    const release = holdSignOut(listed);
+    markSignedOut(
+      listed.filter(({ kind }) => kind === "solid"),
+      true,
+    );
+    try {
+      await endEveryAccount(listed, release);
+    } finally {
+      release();
+      retiring.current.clear();
+      for (const { id } of listed) ending.current.delete(id);
+    }
+  };
+  const endEveryAccount = async (listed: readonly SuiteAccount[], closed: () => void) => {
     if (current.current.accounts.some(({ webId }) => hasOpenCopies(webId)))
       await closeDocuments(current.current.accounts);
     for (const { id } of current.current.accounts) retiring.current.add(id);
-    const previous = (await everyAccount()).map((account) => {
+    const previous = (await everyAccount(listed)).map((account) => {
       const liveBackend = sessions.current.get(account.id);
       return {
         account,
@@ -994,20 +1312,24 @@ export function AccountsProvider({
         backend: liveBackend ?? backends.find((b) => b.kind === account.kind),
       };
     });
-    for (const { account } of previous) {
-      retiring.current.add(account.id);
-      if (account.kind === "solid") markSignOut(account, true);
-    }
+    for (const { account } of previous) retiring.current.add(account.id);
+    markSignedOut(
+      previous.map(({ account }) => account).filter(({ kind }) => kind === "solid"),
+      true,
+    );
     const cleanups = previous
       .map(({ account, liveBackend }) => beforeSignOut(account, liveBackend))
-      .filter((value) => value !== undefined);
+      .filter((value) => value !== undefined)
+      .map(boundedCleanup);
     const cleanupResults = cleanups.length ? await Promise.allSettled(cleanups) : [];
     sessions.current.clear();
+    unchecked.current.clear();
     const accounts = previous.map(({ account }) => account);
     dispatch(
       { type: "clear" },
       accounts.map(({ id }) => id),
     );
+    closed();
     const cleaned = accounts.flatMap(cleanDevice);
     // Saved data of accounts that left this device earlier goes too.
     purgeDeviceKeys();
@@ -1028,16 +1350,12 @@ export function AccountsProvider({
       ),
       documents,
     ).catch(reportNoticeFailure);
-    try {
-      const results = await Promise.allSettled([
-        ...cleaned,
-        ...previous.map(({ account, backend }) => endSession(backend, account)),
-      ]);
-      await documents;
-      finishSignOut([...cleanupResults, ...results] as PromiseSettledResult<SignOutResult>[]);
-    } finally {
-      retiring.current.clear();
-    }
+    const results = await Promise.allSettled([
+      ...cleaned,
+      ...previous.map(({ account, backend }) => endSession(backend, account)),
+    ]);
+    await documents;
+    finishSignOut([...cleanupResults, ...results] as PromiseSettledResult<SignOutResult>[]);
   };
   const active = state.accounts.find((a) => a.id === state.activeId) ?? null;
   const reauth = () => {
@@ -1050,6 +1368,13 @@ export function AccountsProvider({
     const account = current.current.accounts.find((a) => a.id === current.current.activeId);
     const backend = account && sessions.current.get(account.id);
     if (
+      account &&
+      !backend &&
+      unchecked.current.has(account.id) &&
+      !retiring.current.has(account.id)
+    )
+      throw notChecked();
+    if (
       !account ||
       !backend ||
       currentStatus.current !== "ready" ||
@@ -1058,11 +1383,39 @@ export function AccountsProvider({
       throw new Error("Sign in to continue");
     return fetchOf(backend, account)(input, init);
   };
-  const activeBackend = active ? sessions.current.get(active.id) : undefined;
+  /** For an unchecked account: refuses to send, then holds the first session that is verified. */
+  const fetchWhenChecked = (account: SuiteAccount, options?: FetchForOptions): typeof fetch => {
+    let bound: typeof fetch | undefined;
+    return async (input, init) => {
+      const backend = sessions.current.get(account.id);
+      if (!backend && unchecked.current.has(account.id) && !retiring.current.has(account.id))
+        throw notChecked();
+      if (!backend || retiring.current.has(account.id)) throw new Error("Sign in to continue");
+      bound ??= fetchOf(backend, account, options);
+      return await bound(input, init);
+    };
+  };
+  const retry = async () => {
+    setChecking(true);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const bound = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, RESTORE_BOUND_MS);
+    });
+    try {
+      await Promise.race([recheck.current(), bound]);
+    } finally {
+      clearTimeout(timer);
+      setChecking(false);
+    }
+  };
+  const activeBackend = active
+    ? (sessions.current.get(active.id) ?? unchecked.current.get(active.id))
+    : undefined;
   const grantResource = activeBackend?.grantResource
     ? async (url: string) => {
         const account = current.current.accounts.find((a) => a.id === current.current.activeId);
         const backend = account && sessions.current.get(account.id);
+        if (account && !backend && unchecked.current.has(account.id)) throw notChecked();
         if (!account || !backend?.grantResource || currentStatus.current !== "ready")
           throw new Error("Sign in to continue");
         return backend.grantResource(account, url);
@@ -1079,6 +1432,8 @@ export function AccountsProvider({
         isSignedInAccount: (id) => sessions.current.has(id) && !retiring.current.has(id),
         fetchFor: (account, options) => {
           const backend = sessions.current.get(account.id);
+          if (!backend && unchecked.current.has(account.id) && !retiring.current.has(account.id))
+            return fetchWhenChecked(account, options);
           if (!backend || retiring.current.has(account.id)) throw new Error("Sign in to continue");
           return fetchOf(backend, account, options);
         },
@@ -1087,6 +1442,9 @@ export function AccountsProvider({
         signInDemo,
         signInWith,
         backendKinds: backends.map((backend) => backend.kind),
+        ...(active &&
+          status === "ready" &&
+          unchecked.current.has(active.id) && { unverified: { checking, retry } }),
         ...(nativeUnlock ? { nativeUnlock } : {}),
         add: signIn,
         // Not a generation change: a sign-in still in progress completes and is recorded.
@@ -1122,9 +1480,7 @@ export function AccountsProvider({
           const value = applyAccountDisplay(current.current, id, display);
           if (value === current.current) return;
           // Not a session change: no status, version or reminder side effects.
-          current.current = value;
-          setState(value);
-          persist(value);
+          store(value);
         },
       }}
     >

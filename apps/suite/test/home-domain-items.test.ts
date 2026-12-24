@@ -201,6 +201,36 @@ describe("Home session discovery cache", () => {
     await vi.waitFor(() => expect(store.getSnapshot().updated).toBe(2));
     stop();
   });
+  // AUTHORED-BY Claude Opus 5.6
+  it("reads the whole pod for window focus at most once a minute, but a real change at once", async () => {
+    const { pod, store, fetch, subscribe } = await setup();
+    const stop = store.subscribe(vi.fn());
+    await store.refresh();
+    const count = fetch.mock.calls.length;
+    // The session reports focus as a change of the storage root, beside the window's own event.
+    const report = subscribe.mock.calls[0]?.[0] as (url: string) => void;
+    const focus = async () => {
+      events.dispatchEvent(new Event("focus"));
+      report(DEMO_ROOT);
+      await vi.advanceTimersByTimeAsync(2_000);
+    };
+    await focus();
+    await focus();
+    expect(fetch).toHaveBeenCalledTimes(count);
+    await pod.fetch(`${DEMO_ROOT}notes/new.ttl`, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle" },
+      body: '<#it> a <https://schema.org/TextDigitalDocument>; <https://schema.org/name> "New note".',
+    });
+    await vi.advanceTimersByTimeAsync(300);
+    await vi.waitFor(() => expect(store.getSnapshot().updated).toBe(1));
+    await vi.advanceTimersByTimeAsync(60_000);
+    await focus();
+    await vi.waitFor(() => expect(store.getSnapshot().updated).toBe(2));
+    await focus();
+    expect(store.getSnapshot().updated).toBe(2);
+    stop();
+  });
   it("retains saved cards offline and after transport failures, and resumes on reconnect", async () => {
     const { store, fetch } = await setup();
     const stop = store.subscribe(vi.fn());

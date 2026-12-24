@@ -27,3 +27,31 @@ it("counts access across the full demo pod including nested Docs CRDT files", as
   // family seed's public-read groups folder counts once with its contents (sst-5zxj).
   await expect.poll(() => access).toEqual({ apps: 2, people: 1, publicItems: 4 });
 });
+
+// AUTHORED-BY Claude Opus 5.6
+it("keeps the last answer on screen while the same account is checked again", async () => {
+  const pod = createDemoPod({ root: DEMO_ROOT, seed: await buildDemoSeed(Date.now()) });
+  let fetch = pod.fetch;
+  const session: PodSession = {
+    mode: "demo",
+    webId: DEMO_WEBID,
+    displayName: "Alice",
+    storageUrl: DEMO_ROOT,
+    fetch: (input, init) => fetch(input, init),
+    subscribe: pod.subscribe,
+    reset: async () => {},
+  };
+  const seen: ReturnType<typeof useHomeAccess>[] = [];
+  function Probe({ version }: { version: number }) {
+    seen.push(useHomeAccess(session, version));
+    return null;
+  }
+  const view = await mount(h(Probe, { version: 0 }));
+  await expect.poll(() => seen.at(-1)).toMatchObject({ apps: 2 });
+  const answer = seen.at(-1);
+  fetch = () => new Promise(() => {});
+  seen.length = 0;
+  await view.render(h(Probe, { version: 1 }));
+  expect(new Set(seen)).toEqual(new Set([answer]));
+  await view.unmount();
+});

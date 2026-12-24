@@ -336,10 +336,3 @@ export async function driveFiles(now: number): Promise<DemoSeedFile[]> {
   );
   return [...contents, ...(await Promise.all(access))];
 }
-
-/** The addresses of the files, for the demo's search. */
-export const drivePaths = (now: number): readonly { path: string; modified: number }[] =>
-  files(now).map(([path, ago]) => ({
-    path: address(path),
-    modified: now - Math.round(ago * 86_400_000),
-  }));

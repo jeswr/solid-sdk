@@ -12,7 +12,7 @@ import {
   preferencesKey,
 } from "../src/shell/lib/settings-preferences";
 import { seedDigestNotifications } from "../src/shell/notifications/demo-digest";
-import { demoNotifications } from "../src/shell/notifications/demo-source";
+import { storyNotifications } from "../src/shell/notifications/demo-story";
 import { showDesktopNotification } from "../src/shell/notifications/desktop";
 import { readDigest, saveDigest } from "../src/shell/notifications/digest-store";
 import { addLocalNotification } from "../src/shell/notifications/local-store";
@@ -44,7 +44,8 @@ vi.mock("../src/shell/notifications/pod-source", async (original) => {
   return { ...actual, createPodNotificationSource: vi.fn(actual.createPodNotificationSource) };
 });
 
-vi.mock("../src/shell/notifications/request-source", () => ({
+vi.mock("../src/shell/notifications/request-source", async (original) => ({
+  ...(await original<typeof import("../src/shell/notifications/request-source")>()),
   createAccessRequestSource: vi.fn(() => ({ id: "requests-fixture", list: async () => [] })),
 }));
 
@@ -73,7 +74,7 @@ const notification = (owner: string): InboxNotification => ({
 });
 const readers: { list: ReturnType<typeof vi.fn<ReturnType<typeof createInboxReader>["list"]>> }[] =
   [];
-const demoItems = [...demoNotifications(), ...seedDigestNotifications(new Date())];
+const demoItems = [...storyNotifications(), ...seedDigestNotifications(new Date())];
 const demoUnread = demoItems.filter((item) => !item.read).length;
 let actions: ReturnType<typeof useNotifications>;
 let mounts: number;
@@ -341,7 +342,10 @@ it("keeps demo notifications and agent digest examples without reading a pod", a
   render(tree());
   await waitFor(() => expect(actions.items).toHaveLength(demoItems.length));
   expect(actions.unread).toBe(demoUnread);
-  expect(actions.items.find((item) => item.id === "demo-request")?.request).toBeDefined();
+  // A request is reviewed on its own page, as on a real pod, not in the tray.
+  const request = actions.items.find((item) => item.id === "demo-request");
+  expect(request?.request).toBeUndefined();
+  expect(request?.href).toMatch(/^\/permissions\/requests\?request=/);
   expect(createPodNotificationSource).not.toHaveBeenCalled();
   expect(accounts.current.fetch).not.toHaveBeenCalled();
 });

@@ -2,8 +2,8 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 /**
- * One search source per signed-in account, shared by the TopBar search and the
- * /search page. Demo search uses its seed; pod search owns an ephemeral SDK index.
+ * One search source per signed-in account, shared by the TopBar search, the command palette,
+ * mentions and the /search page. The demo pod is searched exactly as a real one is.
  */
 import {
   createContext,
@@ -16,15 +16,46 @@ import {
   useState,
 } from "react";
 import type { SearchSource } from "../lib/search-results";
-import { useAccounts } from "../session/accounts-provider";
+import { AccountsContext } from "../session/accounts-context";
+import { type AccountsContextValue, useAccounts } from "../session/accounts-provider";
 import type { SuiteAccount } from "../session/types";
 import { type AppItems, withAppItems } from "./app-items";
-import { demoSearchItems } from "./demo-items";
 import { createLocalSearchSource } from "./local-source";
 import { createPodSearchSource } from "./pod-source";
 
 const SearchSourceContext = createContext<SearchSource | null>(null);
 const AppItemsContext = createContext<((entry: AppItems) => void) | null>(null);
+const READS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+/** Report each address that a successful request through `send` wrote or deleted. */
+function reportWrites(send: typeof fetch, report: (url: string) => void): typeof fetch {
+  return async (input, init) => {
+    const request = input instanceof Request ? input : undefined;
+    const response = await send(input, init);
+    const method = (init?.method ?? request?.method ?? "GET").toUpperCase();
+    if (response.ok && !READS.has(method)) {
+      const url = request?.url ?? String(input);
+      const created = method === "POST" ? response.headers.get("location") : null;
+      report(created && URL.canParse(created, url) ? new URL(created, url).href : url);
+    }
+    return response;
+  };
+}
+
+/** The apps' accounts, whose requests tell search what they change. */
+function useReportingAccounts(
+  accounts: AccountsContextValue,
+  report: (url: string) => void,
+): AccountsContextValue {
+  return useMemo(() => {
+    const { fetchFor } = accounts;
+    return {
+      ...accounts,
+      ...(accounts.fetch ? { fetch: reportWrites(accounts.fetch, report) } : {}),
+      ...(fetchFor ? { fetchFor: (...args) => reportWrites(fetchFor(...args), report) } : {}),
+    };
+  }, [accounts, report]);
+}
 
 export function ShellSearchProvider({ children }: { children: ReactNode }) {
   const accounts = useAccounts();
@@ -66,6 +97,9 @@ export function ShellSearchProvider({ children }: { children: ReactNode }) {
       ),
     [source, opened, webId],
   );
+  const changed = useRef<(url: string) => void>(() => {});
+  const [report] = useState(() => (url: string) => changed.current(url));
+  const reporting = useReportingAccounts(accounts, report);
   // Only the source is rebuilt per account and session state, never the app beneath it:
   // consumers drop displayed results whenever the source changes. AUTHORED-BY Claude Opus 5.5
   return (
@@ -75,11 +109,14 @@ export function ShellSearchProvider({ children }: { children: ReactNode }) {
         account={active}
         ready={status === "ready"}
         fetch={fetch}
+        changed={changed}
         onSource={setSource}
       />
-      <AppItemsContext.Provider value={register}>
-        <SearchSourceContext.Provider value={combined}>{children}</SearchSourceContext.Provider>
-      </AppItemsContext.Provider>
+      <AccountsContext.Provider value={reporting}>
+        <AppItemsContext.Provider value={register}>
+          <SearchSourceContext.Provider value={combined}>{children}</SearchSourceContext.Provider>
+        </AppItemsContext.Provider>
+      </AccountsContext.Provider>
     </>
   );
 }
@@ -88,45 +125,40 @@ function AccountSearchSource({
   account,
   ready,
   fetch,
+  changed,
   onSource: setSource,
 }: {
   account: SuiteAccount | null;
   ready: boolean;
   fetch: typeof globalThis.fetch;
+  changed: { current: (url: string) => void };
   onSource: (source: SearchSource) => void;
 }) {
   const currentFetch = useRef(fetch);
   currentFetch.current = fetch;
   const storageUrl = account?.storageUrl;
-  const demo = account?.kind === "demo";
+  const webId = account?.webId;
   useEffect(() => {
-    let cancelled = false;
     // A new account or session never sees the previous one's index.
-    setSource(createLocalSearchSource([]));
-    const pod =
-      ready && !demo && storageUrl
-        ? createPodSearchSource(storageUrl, (input, init) => currentFetch.current(input, init))
-        : undefined;
-    if (pod) {
-      setSource(pod);
-      void pod.warmed.then(() => {
-        if (!cancelled) setSource({ search: pod.search });
-      });
+    if (!ready || !storageUrl) {
+      setSource(createLocalSearchSource([]));
+      return;
     }
-    if (demo)
-      void import("../../lib/demo-pod/search")
-        .then(({ demoSearchSeed }) => demoSearchSeed())
-        .then((seed) => {
-          if (!cancelled) setSource(createLocalSearchSource(demoSearchItems(seed)));
-        })
-        .catch(() => {
-          /* The empty index stays; search still works, with no demo results. */
-        });
+    const pod = createPodSearchSource(
+      storageUrl,
+      (input, init) => currentFetch.current(input, init),
+      webId,
+    );
+    setSource(pod);
+    changed.current = pod.changed;
+    // Changes saved while offline are sent by a queue above this provider.
+    window.addEventListener("online", pod.expire);
     return () => {
-      cancelled = true;
-      pod?.dispose();
+      window.removeEventListener("online", pod.expire);
+      changed.current = () => {};
+      pod.dispose();
     };
-  }, [demo, ready, storageUrl, setSource]);
+  }, [ready, storageUrl, webId, changed, setSource]);
   return null;
 }
 

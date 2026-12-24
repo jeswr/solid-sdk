@@ -7,7 +7,7 @@
  * conditional write that must still see the access discovery captured when the file
  * was opened. The outbox never replays these through a bare storage client.
  */
-import { StorageError, type StorageErrorCode } from "@jeswr/storage-client";
+import { StorageError, type StorageErrorCode, toStorageError } from "@jeswr/storage-client";
 import type { GuardedDelivery, ReplayDelegate } from "@jeswr/suite-sdk/offline";
 import { DriveAccessError, isEndpointCapture } from "../client/access";
 import {
@@ -37,24 +37,70 @@ const STATUS_CODES: Readonly<Record<number, StorageErrorCode>> = {
   410: "not-found",
   412: "precondition-failed",
   428: "precondition-required",
+  429: "rate-limited",
+  507: "insufficient-storage",
 };
+
+/** A session bound to one delivery, and the last time the storage asked it to try later. */
+interface DeliverySession extends ReplaySession {
+  refusal(): StorageError | undefined;
+}
+
+/**
+ * Bind every request of one delivery to its signal. The outbox moves on at the deadline, so a
+ * request sent after it could write a change that was since discarded or sent again. Drive's
+ * errors carry a status at most, so a refusal by the server is kept here with its Retry-After.
+ */
+function deliverySession(session: ReplaySession, signal: AbortSignal): DeliverySession {
+  let refusal: StorageError | undefined;
+  return {
+    storageUrl: session.storageUrl,
+    webId: session.webId,
+    refusal: () => refusal,
+    fetch: async (input, init) => {
+      signal.throwIfAborted();
+      const own = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+      const response = await session.fetch(input, {
+        ...init,
+        signal: own ? AbortSignal.any([signal, own]) : signal,
+      });
+      signal.throwIfAborted();
+      if (response.status === 408 || response.status === 429 || response.status >= 500)
+        refusal = toStorageError(init?.method ?? "GET", response.url, response);
+      return response;
+    },
+  };
+}
 
 /**
  * Map Drive's failures onto the outbox's classification. A request that got no answer, or
- * one cut off by the session ending, stays queued (`network`); everything else is final.
+ * one cut off by the session ending, stays queued (`network`). Anything else keeps its
+ * status, from which the outbox tells a refusal for now from a final one.
  */
-function storageError(error: unknown, delivery: GuardedDelivery, aborted: boolean): unknown {
+function storageError(
+  error: unknown,
+  delivery: GuardedDelivery,
+  aborted: boolean,
+  refusal: StorageError | undefined,
+): unknown {
   if (error instanceof StorageError) return error;
   const method = delivery.op === "create" ? "POST" : "PUT";
   if (aborted || isNetworkFailure(error))
     return new StorageError("network", { url: delivery.url, method, cause: error });
-  const status = error instanceof DriveError ? error.status : null;
+  // An access check that the server cut short did not find anything wrong with the change.
+  const status =
+    error instanceof DriveError
+      ? error.status
+      : error instanceof DriveAccessError && refusal
+        ? refusal.status
+        : null;
   return new StorageError(
     (status && STATUS_CODES[status]) || (status && status >= 500 ? "server" : "bad-request"),
     {
       url: delivery.url,
       method,
       status,
+      retryAfterMs: refusal && refusal.status === status ? refusal.retryAfterMs : null,
       message: error instanceof Error ? error.message : "Drive refused the queued change",
       cause: error,
     },
@@ -187,8 +233,8 @@ const LDP_TYPE = /<http:\/\/www\.w3\.org\/ns\/ldp#([A-Za-z]+)>\s*;\s*rel="?type"
  * Whether `url` answers as a folder itself: a 2xx without following a redirect, and, when the
  * server names LDP types, a container among them.
  */
-async function isFolder(session: ReplaySession, url: string, signal: AbortSignal) {
-  const head = await session.fetch(url, { method: "HEAD", redirect: "manual", signal });
+async function isFolder(session: ReplaySession, url: string) {
+  const head = await session.fetch(url, { method: "HEAD", redirect: "manual" });
   if (!head.ok || head.redirected || head.type === "opaqueredirect") return false;
   const types = [...(head.headers.get("link") ?? "").matchAll(LDP_TYPE)].map(([, type]) => type);
   return !types.length || types.includes("Container") || types.includes("BasicContainer");
@@ -201,9 +247,10 @@ export function driveReplayDelegate({
     createSolidDriveClient({ storageUrl, fetch, webId }),
   onExistingFolder,
 }: DriveReplayOptions): (session: ReplaySession) => ReplayDelegate {
-  return (session) => async (delivery, ctx) => {
+  return (account) => async (delivery, ctx) => {
     // Re-check the delivered request, not just the stored one.
     const kind = shape(root, delivery);
+    const session = deliverySession(account, ctx.signal);
     const client = makeClient(session);
     const container = delivery.container as string;
     try {
@@ -219,7 +266,7 @@ export function driveReplayDelegate({
           // device made it) is done, not a conflict nobody can resolve.
           if (!(error instanceof DriveError && error.status === 412)) throw error;
           const url = childUrl(container, normalizeUploadName(name, "folder"), true);
-          if (!(await isFolder(session, url, ctx.signal))) throw error;
+          if (!(await isFolder(session, url))) throw error;
           onExistingFolder?.(url);
           return { url, etag: null, created: false };
         }
@@ -299,7 +346,7 @@ export function driveReplayDelegate({
       // A receipt-less write certifies no version; the next save must read again.
       return { url: delivery.url, etag: written.etag ?? null, created: false };
     } catch (error) {
-      throw storageError(error, delivery, ctx.signal.aborted);
+      throw storageError(error, delivery, ctx.signal.aborted, session.refusal());
     }
   };
 }

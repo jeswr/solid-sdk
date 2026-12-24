@@ -1,7 +1,7 @@
 # Sample photo credits
 
 The demo pod's photos are by the people below, from Flickr by way of the Open Images Dataset. Each is
-licensed under [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/). They were resized and their
+licensed under [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/). They were resized and recompressed, and their
 embedded metadata was removed; dates, places and captions in the demo are fictional.
 
 | File | Original title | Author |

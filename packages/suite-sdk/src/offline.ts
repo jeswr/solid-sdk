@@ -33,6 +33,7 @@ export type {
 export {
   createOutbox,
   discardQuarantined,
+  outboxStoreLock,
   quarantinedRecords,
   withOutbox,
 } from "@jeswr/solid-offline/outbox";

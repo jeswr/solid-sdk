@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { loadPermissions, type PermissionsSnapshot } from "../lib/permissions";
 import type { HomeSession } from "./use-domain-items";
 
@@ -10,6 +10,7 @@ export type HomeAccess = (PermissionsSnapshot["summary"] & { partial?: true }) |
 
 export function useHomeAccess(session: HomeSession, version: number) {
   const [access, setAccess] = useState<HomeAccess>();
+  const checked = useRef<string>(undefined);
   // biome-ignore lint/correctness/useExhaustiveDependencies: revalidate after Home refreshes
   useEffect(() => {
     const controller = new AbortController();
@@ -17,7 +18,10 @@ export function useHomeAccess(session: HomeSession, version: number) {
       setAccess("failed");
       return () => controller.abort();
     }
-    setAccess(undefined);
+    // Keep the last answer on screen while the same account is checked again.
+    const account = JSON.stringify([session.webId, session.storageUrl]);
+    if (checked.current !== account) setAccess(undefined);
+    checked.current = account;
     loadPermissions({
       fetch: session.fetch,
       storage: session.storageUrl,

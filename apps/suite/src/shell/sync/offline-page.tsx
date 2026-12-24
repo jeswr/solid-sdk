@@ -7,6 +7,7 @@
  */
 import { Button, EmptyState, LoadingSkeleton } from "@jeswr/suite-ui";
 import { useEffect, useState } from "react";
+import { useDateFormat } from "@/lib/use-date-format";
 import { ACCOUNTS_KEY, parseAccounts } from "../lib/accounts-store";
 import {
   parseRecentItems,
@@ -38,7 +39,7 @@ export function OfflinePage() {
       cancelled = true;
     };
   }, []);
-  const viewed = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+  const { formatDateTime } = useDateFormat();
   return (
     <main id="main-content" className="shell-public">
       <div className="shell-public-card">
@@ -53,9 +54,7 @@ export function OfflinePage() {
                 <li key={item.href}>
                   {/* A full navigation, so the service worker can answer from its saved copy. */}
                   <a href={item.href}>{item.title}</a>
-                  <time dateTime={item.viewedAt}>
-                    Viewed {viewed.format(new Date(item.viewedAt))}
-                  </time>
+                  <time dateTime={item.viewedAt}>Viewed {formatDateTime(item.viewedAt)}</time>
                 </li>
               ))}
             </ul>

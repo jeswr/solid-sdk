@@ -180,6 +180,7 @@ describe('outbox bodies and abort timing', () => {
       contentType: 'application/octet-stream',
       ifMatch: '"latest"',
       keepalive: undefined,
+      signal: expect.any(AbortSignal),
     });
   });
 
@@ -211,7 +212,10 @@ describe('outbox bodies and abort timing', () => {
     const client = storage();
     const wrapped = withOutbox(client.client, outbox);
     await wrapped.write(url, null as unknown as string, { ...writeOptions, offline: 'queue' });
-    expect(client.write).toHaveBeenCalledWith(url, new Uint8Array(), writeOptions);
+    expect(client.write).toHaveBeenCalledWith(url, new Uint8Array(), {
+      ...writeOptions,
+      signal: expect.any(AbortSignal),
+    });
   });
 
   it('rethrows a network failure instead of queueing once the caller aborted', async () => {

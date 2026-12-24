@@ -1,0 +1,277 @@
+// AUTHORED-BY Claude Opus 5.6
+/**
+ * What suite search knows about one pod: the titles and text of its items and the names of its
+ * files, kept in memory for one account and dropped with it. It sends no requests itself.
+ */
+import { displayNameOf, type Entry } from "@jeswr/storage-client";
+import { suiteApps } from "@jeswr/suite-ui";
+import { NS } from "@jeswr/suite-vocab";
+import type { DatasetCore } from "@rdfjs/types";
+import { SearchIndex } from "../../lib/search";
+import type { PodResult } from "./pod-results";
+
+export const rdfContentType =
+  /^(?:text\/turtle|application\/(?:ld\+json|n-triples|n-quads|trig|rdf\+xml))(?:;|$)/iu;
+
+const SCHEMAS = [NS.SCHEMA, NS.SCHEMA.replace("https:", "http:")];
+/** The predicates that name an item, best first. */
+const LABELS = [
+  `${NS.DCT}title`,
+  ...SCHEMAS.flatMap((schema) => [`${schema}name`, `${schema}headline`]),
+  `${NS.VCARD}fn`,
+  `${NS.FOAF}name`,
+  `${NS.SCHEDULING}summary`,
+  `${NS.CAL}summary`,
+  `${NS.SKOS}prefLabel`,
+  `${NS.SIOC}name`,
+  `${NS.AS}name`,
+  `${NS.RDFS}label`,
+  `${NS.WF}description`,
+];
+const MODIFIED = new Set([
+  `${NS.DCT}modified`,
+  ...SCHEMAS.map((schema) => `${schema}dateModified`),
+]);
+const TEXT_TYPES = new Set([`${NS.XSD}string`, `${NS.RDF}langString`]);
+/** Text searched per item. Finding a match reads all of it, so it also bounds a slow search. */
+const MAX_BODY = 5000;
+/** Named items taken from a document that has no main one, such as a list of categories. */
+const MAX_ITEMS = 100;
+
+/**
+ * Folders that hold an app's working data rather than something a person would look for: they are
+ * neither read nor listed, which also leaves the requests for the rest. Groups are kept in files
+ * too, but only Settings can show one.
+ */
+const WORKING_DATA = [
+  /(?:^|\/)\./u,
+  /\.(?:acl|acr|meta)$/u,
+  /^(?:agent|apps|groups|inbox|integrations|profile|settings)\//u,
+  /^private\/pkg\//u,
+  /^chat\/rooms\/[^/]+\/members\//u,
+  /^(?:pod-)?docs\/[^/]+\//u,
+  /^mail\/[^/]+\/(?:folders|messages)\//u,
+  /^money\/(?:budgets|statements|transactions)\//u,
+  /^photos\/(?:originals|thumbs)\//u,
+  /^places\/(?:journeys|visits)\//u,
+  /^(?:pod-)?sheets\/[^/]+\/sheets\//u,
+  /^tasks\/projects\/[^/]+\/comments\//u,
+  // Signed JSON-LD whose vocabulary is on the web, which the suite does not load to read it.
+  /^wallet\/credentials\//u,
+];
+/** In these apps' folders people browse real files; in the others the names are the app's own. */
+const FILE_APPS = new Set<string>(["drive", "music", "photos"]);
+/** Written when mail is imported, so the file's own date says nothing about the message. */
+const MAIL = /^mail\//u;
+const APP_FOLDERS = new Set<string>(suiteApps.map((app) => app.slug));
+
+interface Item {
+  title: string;
+  types: readonly string[];
+  modified?: Date;
+  body: string;
+}
+interface IndexedItem extends Item {
+  document: string;
+  contentType: string | null;
+}
+
+/** Words, rather than a code, an address or a colour such as `oklch(0.5 0.11 250)`. */
+const isText = (value: string) => /[\s@]/u.test(value) && !/^\w+\([^()]*\)$/u.test(value);
+/** Editors store rich text as HTML and mentions as links; only the words are searched and shown. */
+const plainText = (value: string) =>
+  value
+    .replace(/@\[([^\][]*)\]\([^()]*\)/gu, "$1")
+    .replace(/<[^>]*>/gu, " ")
+    .replace(/\s+/gu, " ")
+    .trim();
+
+/** The items a document describes: its main one, or each named one when it has no main one. */
+export function describeDocument(url: string, dataset: DatasetCore): Map<string, Item> {
+  const subjects = new Map<string, { item: Item; rank: number }>();
+  const texts = new Set<string>();
+  for (const { subject, predicate, object } of dataset) {
+    const literal = object.termType === "Literal" ? object : undefined;
+    if (literal && TEXT_TYPES.has(literal.datatype.value) && isText(literal.value))
+      texts.add(plainText(literal.value));
+    if (subject.termType !== "NamedNode" || subject.value.split("#")[0] !== url) continue;
+    const known = subjects.get(subject.value) ?? {
+      item: { title: "", types: [], body: "" },
+      rank: LABELS.length,
+    };
+    subjects.set(subject.value, known);
+    const rank = LABELS.indexOf(predicate.value);
+    if (literal && rank >= 0 && rank < known.rank && literal.value.trim()) {
+      known.rank = rank;
+      known.item.title = literal.value.trim();
+    } else if (literal && MODIFIED.has(predicate.value)) {
+      const modified = new Date(literal.value);
+      if (Number.isFinite(modified.getTime())) known.item.modified = modified;
+    } else if (predicate.value === `${NS.RDF}type` && object.termType === "NamedNode")
+      known.item.types = [...known.item.types, object.value];
+  }
+  const main = [`${url}#it`, `${url}#this`, url].filter((iri) => subjects.has(iri));
+  const named = (iri: string) => !!subjects.get(iri)?.item.title;
+  const chosen = main.find(named);
+  const ids = chosen
+    ? [chosen]
+    : main.some((iri) => iri !== url)
+      ? []
+      : [...subjects.keys()].filter(named).slice(0, MAX_ITEMS);
+  return new Map(
+    ids.flatMap((iri) => {
+      const { item } = subjects.get(iri) as { item: Item };
+      if (item.types.includes(`${NS.VCARD}AddressBook`)) return [];
+      const body = chosen
+        ? [...texts]
+            .filter((text) => text !== item.title)
+            .join(" · ")
+            .slice(0, MAX_BODY)
+        : "";
+      return [[iri, { ...item, body }] as const];
+    }),
+  );
+}
+
+export class PodIndex {
+  readonly #root: string;
+  readonly #text = new SearchIndex();
+  readonly #items = new Map<string, IndexedItem>();
+  /**
+   * Each document or folder with an entry: what it put in the index and when it had changed. One
+   * without a date still has to be read.
+   */
+  readonly #documents = new Map<string, { ids: string[]; modified: number | undefined }>();
+  readonly #children = new Map<string, Set<string>>();
+
+  constructor(root: string) {
+    this.#root = root;
+  }
+
+  /** Whether search leaves this address alone; see `WORKING_DATA`. */
+  skips(url: string): boolean {
+    const path = url.startsWith(this.#root) ? url.slice(this.#root.length) : "";
+    return !path || WORKING_DATA.some((rule) => rule.test(path));
+  }
+
+  /** The same version is in the index already, so it need not be read again. */
+  isCurrent({ url, modified }: Entry): boolean {
+    const known = this.#documents.get(url)?.modified;
+    return known !== undefined && known === modified?.getTime();
+  }
+
+  /** A folder's listing. A complete one also drops what is no longer in the folder. */
+  list(container: string, entries: readonly Entry[], complete: boolean): void {
+    const present = new Set(entries.map(({ url }) => url));
+    if (complete)
+      for (const url of [...(this.#children.get(container) ?? [])])
+        if (!present.has(url)) this.remove(url);
+    for (const entry of entries) {
+      this.#child(container, entry.url);
+      // A document is listed by what it describes, and by its name only when that is unknown.
+      if (this.isCurrent(entry)) continue;
+      if (entry.kind === "container") this.name(entry);
+      else if (entry.contentType === null) this.unread(entry);
+      else if (!rdfContentType.test(entry.contentType)) this.name(entry);
+    }
+  }
+
+  /** Something that could not be read: keep what was known, or its name, until it can be. */
+  unread(entry: Entry): void {
+    if (!this.#documents.has(entry.url)) this.name(entry);
+    const known = this.#documents.get(entry.url);
+    if (known) known.modified = undefined;
+  }
+
+  /** List an entry by its file name. */
+  name(entry: Entry): void {
+    const [folder = "", below] = entry.url.slice(this.#root.length).split("/");
+    const own = APP_FOLDERS.has(folder) && (!FILE_APPS.has(folder) || !below);
+    this.#set(
+      entry,
+      own
+        ? new Map()
+        : new Map([
+            [
+              entry.url,
+              {
+                title: displayNameOf(entry),
+                types: entry.kind === "container" ? [`${NS.LDP}Container`] : [],
+                body: "",
+              },
+            ],
+          ]),
+    );
+  }
+
+  describe(entry: Entry, dataset: DatasetCore): void {
+    const items = describeDocument(entry.url, dataset);
+    if (items.size) this.#set(entry, items);
+    else this.name(entry);
+  }
+
+  /** Forget a document, or a folder with everything in it. */
+  remove(url: string): void {
+    for (const child of this.#children.get(url) ?? []) this.remove(child);
+    this.#children.delete(url);
+    this.#clear(url);
+    this.#documents.delete(url);
+    this.#children.get(containerOf(url))?.delete(url);
+  }
+
+  /** Note where a document is, so that it goes when its folder does. */
+  add(url: string): void {
+    this.#child(containerOf(url), url);
+  }
+
+  search(query: string): PodResult[] {
+    return this.#text.search(query.toWellFormed()).map(({ document: { id, body }, snippet }) => {
+      const item = this.#items.get(id) as IndexedItem;
+      return {
+        url: id,
+        title: item.title,
+        parent: containerOf(item.document),
+        types: item.types,
+        ...(item.modified ? { modified: item.modified } : {}),
+        ...(item.contentType ? { contentType: item.contentType } : {}),
+        ...(body ? { snippet: snippet.text.trim() } : {}),
+      };
+    });
+  }
+
+  #child(container: string, url: string): void {
+    const children = this.#children.get(container) ?? new Set();
+    this.#children.set(container, children.add(url));
+  }
+
+  #clear(url: string): void {
+    for (const id of this.#documents.get(url)?.ids ?? []) {
+      this.#text.remove(id);
+      this.#items.delete(id);
+    }
+  }
+
+  #set(entry: Entry, items: Map<string, Item>): void {
+    this.#clear(entry.url);
+    this.#documents.set(entry.url, {
+      ids: [...items.keys()],
+      modified: entry.modified?.getTime(),
+    });
+    for (const [id, item] of items) {
+      const file = MAIL.test(entry.url.slice(this.#root.length)) ? null : entry.modified;
+      const modified = item.modified ?? file;
+      this.#text.add({ id, title: item.title.toWellFormed(), body: item.body.toWellFormed() });
+      this.#items.set(id, {
+        ...item,
+        document: entry.url,
+        contentType: entry.contentType,
+        ...(modified ? { modified } : {}),
+      });
+    }
+  }
+}
+
+/** The folder that holds an address. */
+export function containerOf(url: string): string {
+  return url.slice(0, url.replace(/\/$/u, "").lastIndexOf("/") + 1);
+}

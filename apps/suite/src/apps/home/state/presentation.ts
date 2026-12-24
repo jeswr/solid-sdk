@@ -34,6 +34,7 @@ export function serializeTypes(value: readonly string[], domain: DataCategory): 
 export const APP_LINKS = {
   drive: { label: "Drive", href: "/drive" },
   docs: { label: "Docs", href: "/docs" },
+  recipes: { label: "Recipes", href: "/recipes" },
   tasks: { label: "Tasks", href: "/tasks" },
   calendar: { label: "Calendar", href: "/calendar" },
 } as const;

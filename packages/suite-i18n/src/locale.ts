@@ -51,10 +51,28 @@ export function dir(locale: string): "rtl" | "ltr" {
   return rtlLanguages.includes(canonical(locale)?.split("-")[0] ?? "") ? "rtl" : "ltr";
 }
 
-export function createFormatters(locale: string) {
+/**
+ * The locale for dates and times: the browser's regional form of the chosen language when it has
+ * one ("en" in a British browser gives "en-GB"), carrying the 12 or 24-hour choice as a Unicode
+ * extension so every `Intl.DateTimeFormat` follows it.
+ */
+export function resolveDateLocale(
+  locale: string,
+  languages: readonly string[] = [],
+  hourCycle?: "h12" | "h23",
+): string {
+  const base = new Intl.Locale(canonical(locale) ?? "en");
+  const regional = languages
+    .map(canonical)
+    .find((tag) => tag !== undefined && new Intl.Locale(tag).language === base.language);
+  return new Intl.Locale(regional ?? base, hourCycle ? { hourCycle } : {}).toString();
+}
+
+/** Dates and times use `dateLocale`; everything else uses the language itself. */
+export function createFormatters(locale: string, dateLocale: string = locale) {
   return {
     date: (value: Date | number, options?: Intl.DateTimeFormatOptions) =>
-      new Intl.DateTimeFormat(locale, options).format(value),
+      new Intl.DateTimeFormat(dateLocale, options).format(value),
     time: (value: Date | number, options: Intl.DateTimeFormatOptions = {}) => {
       const settings =
         options.timeStyle || options.dateStyle
@@ -64,7 +82,7 @@ export function createFormatters(locale: string) {
               minute: "2-digit",
               ...options,
             } satisfies Intl.DateTimeFormatOptions);
-      return new Intl.DateTimeFormat(locale, settings).format(value);
+      return new Intl.DateTimeFormat(dateLocale, settings).format(value);
     },
     number: (value: number, options?: Intl.NumberFormatOptions) =>
       new Intl.NumberFormat(locale, options).format(value),

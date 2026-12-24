@@ -113,7 +113,11 @@ export async function logIn(page: Page, start: () => Promise<void>, person: Pers
   // A browser the server remembers offers its last account first.
   const different = popup.getByRole("button", { name: "Use a different account", exact: true });
   await popup.locator("#email").or(different).first().waitFor();
-  if (await different.isVisible()) await different.click();
+  if (await different.isVisible()) {
+    // Its buttons do nothing until its script has loaded the account, which then lists the WebIDs.
+    await popup.getByRole("radio").first().waitFor();
+    await different.click();
+  }
   await popup.locator("#email").fill(person.email);
   await popup.locator("#password").fill(person.password);
   await popup.getByRole("button", { name: "Log in", exact: true }).click();

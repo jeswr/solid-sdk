@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
-import { expect, it } from "vitest";
-import { type KnownPerson, readContacts } from "../src/shell/share/contacts";
+import { expect, it, vi } from "vitest";
+import { type KnownPerson, loadSharingContacts, readContacts } from "../src/shell/share/contacts";
 import { INDEX, MemoryPod, ROOT, setup, VCARD_PREFIX } from "./contacts-support";
 
 const ME = `${ROOT}profile/card#me`;
@@ -58,4 +58,30 @@ it("gives the contacts it could read before it reports a failure", async () => {
   const people: KnownPerson[] = [];
   await expect(all(pod, people)).rejects.toThrow();
   expect(people).toEqual([{ displayName: "Bo Lind", webId: BO }]);
+});
+it("gathers everyone into one list, and names those without an account ID", async () => {
+  const pod = await bookWith(
+    { name: "Bo Lind", webId: BO },
+    { name: "Bo Lind" },
+    { name: "Cass" },
+  );
+  const session = { fetch: pod.fetch, storageUrl: ROOT, webId: ME };
+  const progress = vi.fn();
+  const found = await loadSharingContacts(session, progress);
+  expect(found.people).toContainEqual({ displayName: "Bo Lind", webId: BO });
+  // Someone listed twice, once with an address, can be shared with.
+  expect(found.unaddressed).toContain("Cass");
+  expect(found.unaddressed).not.toContain("Bo Lind");
+  expect(progress).toHaveBeenLastCalledWith(found);
+});
+it("keeps who it found when a book can't be read, and rejects when it found nobody", async () => {
+  const pod = await bookWith({ name: "Bo Lind", webId: BO });
+  const session = { fetch: pod.fetch, storageUrl: ROOT, webId: ME };
+  pod.fail = (url) =>
+    url === INDEX || url.endsWith("/alice.ttl") ? new Response(null, { status: 500 }) : undefined;
+  expect((await loadSharingContacts(session)).people).toEqual([
+    { displayName: "Bo Lind", webId: BO },
+  ]);
+  pod.fail = () => new Response(null, { status: 500 });
+  await expect(loadSharingContacts(session)).rejects.toThrow();
 });

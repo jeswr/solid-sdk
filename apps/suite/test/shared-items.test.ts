@@ -4,7 +4,12 @@ import { mergeSharedItems, type SharedItem } from "@jeswr/suite-sdk/shared";
 import { describe, expect, it } from "vitest";
 import { encodeRef } from "../src/lib/refs";
 import { ANNOUNCED_QUERY } from "../src/lib/shared/announced";
-import { openedSharedItems, sharedItemHref, sharedSender } from "../src/lib/shared/items";
+import {
+  openedSharedItems,
+  sharedItemHref,
+  sharedSender,
+  sharedThing,
+} from "../src/lib/shared/items";
 
 const storage = "https://bob.example/";
 const url = `${storage}docs/plan.ttl`;
@@ -131,5 +136,40 @@ describe("shared item presentation", () => {
     expect(sharedSender("https://bob.example/profile#me")).toBe("bob.example");
     expect(sharedSender("Bob")).toBe("Bob");
     expect(sharedSender("urn:bob")).toBe("Unknown sender");
+  });
+});
+
+describe("the demo's shared items", () => {
+  const demo = "https://alice.demo.pod/";
+  const share = (path: string, kind = "document"): SharedItem => ({
+    url: `https://friends.demo.pod/${path}`,
+    name: "Shared",
+    app: "drive",
+    kind,
+    source: "inbox",
+    fromAnotherPod: true,
+    announced: true,
+  });
+  it("open in the app that can show them, and in a preview otherwise", () => {
+    const tasks = share("tasks/projects/weekend-plans.ttl");
+    expect(sharedItemHref(tasks, demo)).toBe(`/tasks/p/${encodeRef(tasks.url)}`);
+    const doc = share("docs/launch.ttl");
+    expect(sharedItemHref(doc, demo)).toBe(`/drive/p/${encodeRef(doc.url)}?${ANNOUNCED_QUERY}`);
+    const sheet = share("sheets/trip-budget/");
+    expect(sharedItemHref(sheet, demo)).toBe(`/drive/f/${encodeRef(sheet.url)}?${ANNOUNCED_QUERY}`);
+  });
+  it("stay previews when either side is a real pod", () => {
+    const tasks = share("tasks/projects/weekend-plans.ttl");
+    for (const [item, root] of [
+      [tasks, storage],
+      [tasks, undefined],
+      [{ ...tasks, url: `${storage}tasks/projects/a.ttl` }, demo],
+    ] as const)
+      expect(sharedItemHref(item, root)).toMatch(/^\/drive\/p\//);
+  });
+  it("names what was shared", () => {
+    expect(sharedThing(share("a", "task-list"))).toBe("a task list");
+    expect(sharedThing(share("a/", "unknown"))).toBe("a folder");
+    expect(sharedThing(share("a", "unknown"))).toBe("a file");
   });
 });

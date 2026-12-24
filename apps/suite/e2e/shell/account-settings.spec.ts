@@ -35,6 +35,15 @@ const pendingOutbox = JSON.stringify({
 });
 
 async function accessible(page: Page) {
+  // Text that is still fading in has less contrast than it ends with.
+  await page.evaluate(() =>
+    Promise.allSettled(
+      document
+        .getAnimations()
+        .filter(({ effect }) => effect?.getComputedTiming().endTime !== Number.POSITIVE_INFINITY)
+        .map(({ finished }) => finished),
+    ),
+  );
   const result = await new AxeBuilder({ page }).analyze();
   expect(
     result.violations.filter(
@@ -107,7 +116,7 @@ test("rail and TopBar account menu copies the Account ID and links to account ac
     "href",
     "/signin?add=1&next=%2Fsearch%3Fq%3Dproject",
   );
-  await expect(dialog.getByRole("link", { name: "Manage your account" })).toHaveAttribute(
+  await expect(dialog.getByRole("link", { name: "Settings", exact: true })).toHaveAttribute(
     "href",
     "/settings/account",
   );
