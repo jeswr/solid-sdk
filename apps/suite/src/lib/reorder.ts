@@ -25,10 +25,14 @@ function scroller(element: Element): HTMLElement | undefined {
   return undefined;
 }
 
-/** Rows carry their place in `data-row`; `move` takes places in the whole list. */
+/**
+ * Rows carry their place in `data-row`; `move` takes places in the whole list. Rows stand under
+ * each other, or "across": beside each other, and on as many lines as they need.
+ */
 export function useReorder(
   list: RefObject<HTMLElement | null>,
   move: (from: number, to: number) => void,
+  direction: "down" | "across" = "down",
 ) {
   const [landing, setLanding] = useState<Landing>();
   const end = useRef<(() => void) | undefined>(undefined);
@@ -39,15 +43,18 @@ export function useReorder(
   function start(event: PointerEvent, from: number) {
     const row = (event.target as Element).closest<HTMLElement>("[data-row]");
     if (event.button || !row || end.current) return;
-    const { pointerId, clientY: startY, currentTarget: handle } = event;
+    const { pointerId, clientX: startX, clientY: startY, currentTarget: handle } = event;
     const box = scroller(row);
+    const across = direction === "across";
     const scrolled = box?.scrollTop ?? 0;
+    let x = startX;
     let y = startY;
     let to: number | undefined;
     let frame = 0;
     const follow = () => {
       const by = y - startY + (box?.scrollTop ?? 0) - scrolled;
-      row.style.transform = `translateY(${by}px)`;
+      const aside = across ? x - startX : 0;
+      row.style.transform = across ? `translate(${aside}px, ${by}px)` : `translateY(${by}px)`;
       row.dataset.dragging = "";
       // The other rows stay where they are: the one that is pointed at is the target.
       const rows = [...(list.current?.querySelectorAll<HTMLElement>("[data-row]") ?? [])];
@@ -55,7 +62,10 @@ export function useReorder(
         rows.find((other) => {
           // Its own place is where it was, without the shift it has now.
           const shift = other === row ? by : 0;
-          return y < other.getBoundingClientRect().bottom - shift;
+          const { top, bottom, right } = other.getBoundingClientRect();
+          if (!across) return y < bottom - shift;
+          // Reading order: an item further along this line, or any on a line below.
+          return y < top - shift || (y < bottom - shift && x < right - (other === row ? aside : 0));
         }) ?? rows.at(-1);
       const next = target && Number(target.dataset.row);
       if (next === undefined || next === to) return;
@@ -74,9 +84,11 @@ export function useReorder(
     };
     const moved = (event: globalThis.PointerEvent) => {
       if (event.pointerId !== pointerId) return;
+      x = event.clientX;
       y = event.clientY;
       // A press that hardly moves is a press.
-      if (to === undefined && Math.abs(y - startY) < 4) return;
+      if (to === undefined && Math.abs(y - startY) < 4 && !(across && Math.abs(x - startX) >= 4))
+        return;
       if (!frame) frame = requestAnimationFrame(along);
       follow();
     };

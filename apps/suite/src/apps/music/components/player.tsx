@@ -47,6 +47,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useReorder } from "@/lib/reorder";
 import { useBackLayer } from "@/shell/lib/back-layer";
 import type { MusicTrack } from "../lib/data/library";
 import { formatDuration } from "../lib/library";
@@ -60,7 +61,6 @@ import { useElapsed, usePlayer, usePlayerFailure } from "../state/player-context
 import { Artwork } from "./artwork";
 import { useDrawnAround } from "./drawn";
 import { Like } from "./like";
-import { useReorder } from "./reorder";
 
 const time = (seconds: number) => formatDuration(Math.floor(Math.max(0, seconds)));
 
