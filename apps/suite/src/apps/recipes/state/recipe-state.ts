@@ -6,7 +6,6 @@ import {
   applyMealPlanOperations,
   type DeletedRecipe,
   type MealPlanOperation,
-  type MealSlot,
   meals,
   type PlanRecord,
   type RecipeData,
@@ -27,7 +26,8 @@ export interface RecipeSnapshot {
   recipes: RecipeRecord[];
   plans: PlanRecord[];
   skipped: SkippedRecipeEntry[];
-  status: "loading" | "ready" | "error";
+  /** "copy" shows what this device kept, while the pod can't be reached. */
+  status: "loading" | "ready" | "error" | "copy";
   pending: number;
 }
 type Content = Pick<RecipeSnapshot, "recipes" | "plans">;
@@ -100,13 +100,9 @@ const changedElsewhere = (url: string) =>
 /** What the editor doesn't change: these belong to other controls, or to the save itself. */
 const NOT_EDITED = new Set(["favourite", "created", "modified", "image"]);
 
-/** The dishes in their places that a change to a week adds or takes away. */
-function placesOf(week: string, change: MealPlanOperation): string[] {
-  const place = ({ day, meal }: MealSlot) => `${week} ${day} ${meal} ${change.recipe}`;
-  return change.op === "moveDish" ? [place(change.from), place(change.to)] : [place(change)];
-}
+type DishOperation = Exclude<MealPlanOperation, { op: "moveDish" }>;
 /** A move as the two changes it is, since one of them can have been overtaken by a newer change. */
-const inParts = (change: MealPlanOperation): MealPlanOperation[] =>
+const inParts = (change: MealPlanOperation): DishOperation[] =>
   change.op === "moveDish"
     ? [
         { op: "addDish", recipe: change.recipe, ...change.to },
@@ -650,10 +646,10 @@ export function createRecipeState(
         plans: [...value.plans.filter((plan) => plan.data.name !== week), next],
       });
       const at = own.begin();
+      const placeOf = ({ day, meal, recipe }: DishOperation) => `${week} ${day} ${meal} ${recipe}`;
       const save = async (value: Content, changes: readonly MealPlanOperation[]) => {
         const saved = await store.changePlan(week, changes, find(value));
-        for (const change of changes)
-          for (const place of placesOf(week, change)) lastPlanned.set(place, at);
+        for (const change of changes.flatMap(inParts)) lastPlanned.set(placeOf(change), at);
         return replace(value, saved);
       };
       enqueue({
@@ -677,9 +673,7 @@ export function createRecipeState(
           // Never undo what was planned here since then.
           const left = operations
             .flatMap(inParts)
-            .filter((change) =>
-              placesOf(week, change).every((place) => (lastPlanned.get(place) ?? 0) <= at),
-            );
+            .filter((change) => (lastPlanned.get(placeOf(change)) ?? 0) <= at);
           return left.length ? save(value, left) : value;
         },
       });

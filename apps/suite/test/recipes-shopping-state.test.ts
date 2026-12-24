@@ -31,7 +31,6 @@ type Store = Pick<RecipeStore, "shoppingListUrl" | "readShoppingList" | "changeS
 /** A pod that takes changes in the order they arrive. */
 function pod(list: ShoppingListData = EMPTY_SHOPPING_LIST) {
   const store = {
-    shoppingListUrl: "https://pod.example/shopping/list" as string | undefined,
     readShoppingList: vi.fn(async () => list),
     changeShoppingList: vi.fn(async (changes: Parameters<RecipeStore["changeShoppingList"]>[0]) => {
       list = applyShoppingListOperations(list, changes);
@@ -39,7 +38,9 @@ function pod(list: ShoppingListData = EMPTY_SHOPPING_LIST) {
     }),
   };
   return {
-    store: store as typeof store & Store,
+    store: Object.assign<typeof store, Pick<RecipeStore, "shoppingListUrl">>(store, {
+      shoppingListUrl: "https://pod.example/shopping/list",
+    }),
     now: () => list,
     put: (next: ShoppingListData) => (list = next),
   };
@@ -216,7 +217,7 @@ it("says why the list can't be shown or saved", async () => {
   await state.retry();
   expect(state.getSnapshot().status).toBe("ready");
   const saving = [
-    [new ShoppingListFullError("full"), "full"],
+    [new ShoppingListFullError(), "full"],
     [new RecipePrivacyError(), "access"],
     [new Error("500"), "unreachable"],
   ] as const;
@@ -229,7 +230,9 @@ it("says why the list can't be shown or saved", async () => {
   await state.retry();
   expect(state.getSnapshot()).toMatchObject({ problem: undefined, waiting: 0 });
   // Access that was taken away leaves no copy to look at.
-  store.readShoppingList.mockRejectedValueOnce(new StorageError("forbidden", "Forbidden"));
+  store.readShoppingList.mockRejectedValueOnce(
+    new StorageError("forbidden", { method: "GET", url: session.storageUrl }),
+  );
   await state.refresh();
   expect(state.getSnapshot().status).toBe("error");
   expect(localStorage.getItem(COPY)).toBeNull();
@@ -251,7 +254,7 @@ it("shows what still fits when the pod's list has grown meanwhile", async () => 
   const state = start(store);
   state.open();
   await rest(0);
-  store.changeShoppingList.mockRejectedValue(new ShoppingListFullError("full"));
+  store.changeShoppingList.mockRejectedValue(new ShoppingListFullError());
   state.change([milk, tick("own Milk")]);
   put({ ...EMPTY_SHOPPING_LIST, ownItems: things.map(({ text }) => text) });
   await state.refresh();
@@ -292,7 +295,7 @@ it("forgets old weeks only along with another change", async () => {
 
 it("keeps the list on this device where the pod can't have one", async () => {
   const { store } = pod();
-  store.shoppingListUrl = undefined;
+  delete store.shoppingListUrl;
   const state = start(store);
   state.open();
   state.change([milk, { op: "setAmount", key: "2026-12-21 x", amount: 2 }, tick("own Milk")]);

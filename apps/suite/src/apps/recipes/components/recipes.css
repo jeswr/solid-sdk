@@ -973,8 +973,11 @@
 }
 .recipes-add-item > p {
   grid-column: 1 / -1;
-  min-height: 1.5em;
-  overflow-wrap: anywhere;
+  height: 1.5em;
+  margin-bottom: var(--space-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .recipes-list-status:not(:empty) {
   margin-bottom: var(--space-3);
@@ -1037,7 +1040,9 @@
   line-height: 1.4;
 }
 .recipes-shopping small {
-  display: block;
+  /* Not a block, which would be struck through with the line it is on. */
+  display: inline-block;
+  width: 100%;
   color: var(--foreground-muted);
   font-size: var(--text-sm);
   font-weight: 400;
@@ -1092,12 +1097,6 @@
   .recipes-shopping-meals h2 {
     margin-bottom: 0;
     font-size: var(--text-md);
-  }
-  .recipes-shopping-meals li {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
   }
 }
 

@@ -256,6 +256,19 @@ it("keeps the newer of two changes, whichever is tried again first", async () =>
   expect(recipes.size).toBe(2);
 });
 
+it("does nothing for a meal that was changed again since", async () => {
+  const { state, at, leave, lost, plans, store } = await setup();
+  at.mode = "offline";
+  state.changeMeals(week, [dinner("monday", soup)]);
+  state.changeMeals(week, [dinner("monday", soup, "removeDish")]);
+  await leave(2);
+  at.mode = "online";
+  expect(await again(lost[1])).toBeUndefined();
+  vi.mocked(store.changePlan).mockClear();
+  expect(await again(lost[0])).toBeUndefined();
+  expect(store.changePlan).not.toHaveBeenCalled();
+  expect([...plans.values()].map((plan) => plan.data)).toEqual([{ name: week }]);
+});
 it("adds, deletes and puts back on another try, once each", async () => {
   const { state, at, leave, lost, recipes } = await setup();
   let removed: RemovedRecipe | undefined;

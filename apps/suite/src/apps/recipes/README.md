@@ -32,6 +32,9 @@ pod uses.
 - `lib/shared-recipe.ts` and `components/shared-recipe.tsx`: a recipe in someone else's pod, to cook
   from and copy. `/recipes/view` shows it without an account; with one, it opens in Recipes, which
   keeps a list of them on this device.
+- `state/box-copy.ts`: this week's and next week's plans with their recipes, kept on the device. When
+  the pod can't be reached on opening, Recipes shows these to cook and shop from, read only apart
+  from the shopping list, and opens the box as soon as the pod answers.
 - `lib/meals.ts`: a week's dishes in the order they are eaten, today's, and how to undo a change.
 - `components/recipe-notes.tsx`: a person's notes on a recipe, on its page and after cooking.
 - `lib/shopping.ts`: which meals to shop for, the lines of a week's list, and "Send to Tasks", which adds tasks to a project
@@ -40,8 +43,8 @@ pod uses.
 ## Behaviour to keep
 
 - A day has breakfast, lunch and dinner, each with up to ten recipes. Dinner is the usual one: other
-  meals show only once they are planned, so a plain week stays short. A moved dish keeps its meal
-  and joins what is there. Nothing is ever swapped or replaced unless the person asks.
+  meals show only once they are planned, so a plain week stays short. A dish moves to any day of
+  its week or the next, and joins what is there. Nothing is ever swapped or replaced unless the person asks.
 - Changes to a plan are merged with what another device planned meanwhile.
 - "Copy last week" is offered only for an empty week.
 - Something typed into the shopping list is there in every week until it is ticked and cleared. A
@@ -68,6 +71,8 @@ pod uses.
   and the message says so.
 - A recipe in another pod is read without the reader's account until they agree, and is untrusted:
   its size is bounded, and links and pictures must be `http(s)`.
+- What the device kept shows only when the pod can't be reached, never when it refuses, and goes on
+  signing out.
 - Recipes that are open stay usable offline. Saving waits for a connection, except for the
   shopping list.
 

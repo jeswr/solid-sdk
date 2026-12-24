@@ -168,7 +168,10 @@ function useUndo(actions: ReturnType<typeof useRecipes>["actions"], go: Go) {
 
 function Workspace() {
   const { recipes, plans, skipped, status, pending, actions, session } = useRecipes();
-  const offline = useConnectionState() !== "online";
+  /** The pod can't be reached: this is what the device kept, to cook and shop from. */
+  const copy = status === "copy";
+  const connection = useConnectionState();
+  const offline = connection !== "online" || copy;
   const [route, go] = useRecipesRoute();
   const [editing, setEditing] = useState<Editing>();
   const [saving, setSaving] = useState(false);
@@ -179,9 +182,9 @@ function Workspace() {
   useEffect(() => {
     if (!route.recipe) setDeleted(undefined);
   }, [route.recipe]);
-  const { remove, copy } = useUndo(actions, go);
+  const { remove, copy: keepCopy } = useUndo(actions, go);
   useAlarms();
-  usePagePosition(route, status === "ready");
+  usePagePosition(route, status === "ready" || copy);
   const record = recipes.find((item) => item.url === route.recipe);
   const locked = offline || status !== "ready";
   const add = () => setEditing({ title: "New recipe" });
@@ -198,6 +201,8 @@ function Workspace() {
     if (change.cook && !options?.replace) openedCooking.current = true;
     go(change, options);
   };
+  const unreachable =
+    connection === "online" ? "We couldn't reach your recipes." : "You're offline.";
   const views = (className: string, label: string) => (
     <nav className={className} aria-label={label}>
       {VIEWS.map(([view, name, Icon]) => {
@@ -229,7 +234,7 @@ function Workspace() {
           go={navigate}
           offline={offline}
           onLeaveCooking={leaveCooking}
-          onSave={status === "ready" ? copy : undefined}
+          onSave={status === "ready" ? keepCopy : undefined}
           back={
             <RouteLink
               className="recipes-back"
@@ -250,8 +255,12 @@ function Workspace() {
       return (
         <EmptyState
           headingLevel={2}
-          title="This recipe isn't in your box"
-          body="It may have been deleted, or belong to another account."
+          title={copy ? "This recipe isn't on this device" : "This recipe isn't in your box"}
+          body={
+            copy
+              ? "Only recipes that are planned for this week and next are kept here. Connect to open the rest."
+              : "It may have been deleted, or belong to another account."
+          }
           primaryAction={
             <Button onClick={() => go({ view: "box", recipe: undefined, cook: false })}>
               All recipes
@@ -349,8 +358,15 @@ function Workspace() {
         {offline && (
           <p role="status" className="recipes-notice">
             {route.view === "shopping" && !route.recipe
-              ? "You're offline. You can go on ticking and adding things."
-              : "You're offline. Recipes that are already open still work. Reconnect to save changes."}
+              ? `${unreachable} You can go on ticking and adding things.`
+              : copy
+                ? `${unreachable} These are the recipes you've planned for this week and next.`
+                : "You're offline. Recipes that are already open still work. Reconnect to save changes."}
+            {copy && (
+              <Button variant="link" onClick={() => void actions.refresh()}>
+                Try again
+              </Button>
+            )}
           </p>
         )}
         {status === "ready" && skipped.length > 0 && (

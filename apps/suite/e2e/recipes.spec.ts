@@ -149,7 +149,8 @@ async function plan(page: Page, on: string, recipe: string, meal?: string) {
   await saved(page);
 }
 /** The newest message comes first. */
-const undo = (page: Page) => page.getByRole("button", { name: "Undo", exact: true }).first().click();
+const undo = (page: Page) =>
+  page.getByRole("button", { name: "Undo", exact: true }).first().click();
 
 test("plans a week, moves a meal beside another and undoes it", async ({ page }) => {
   await open(page, "/recipes?view=plan");
@@ -166,8 +167,11 @@ test("plans a week, moves a meal beside another and undoes it", async ({ page })
   await plan(page, "Friday", "Lemon & herb traybake");
   const change = page.getByRole("button", { name: /^Change .*: Red lentil dal$/ });
   await change.press("Enter");
-  await page.getByRole("menuitem", { name: "Move to" }).press("ArrowRight");
-  await page.getByRole("menuitem", { name: /^Friday.*with Lemon & herb traybake/ }).press("Enter");
+  await page.getByRole("menuitem", { name: "Move" }).press("Enter");
+  const days = page.getByRole("dialog", { name: "Move to which day?" });
+  await expect(days.getByRole("button", { name: /^Tue.*Here now/ })).toBeDisabled();
+  await checkPage(page);
+  await days.getByRole("button", { name: /^Fri.*Lemon & herb traybake/ }).press("Enter");
   // Both are for dinner now: nothing was swapped.
   await expect(dishes(page, "Fri")).toHaveCount(2);
   await expect(dishes(page, "Tue")).toHaveCount(0);
@@ -213,14 +217,28 @@ test("plans breakfast, lunch and several dishes, and takes one off again", async
   await undo(page);
   await expect(dishes(page, "Mon")).toHaveText(names);
   await page.getByRole("button", { name: /^Change Monday.*: Sesame noodle salad$/ }).click();
-  await page.getByRole("menuitem", { name: "Have it for" }).press("ArrowRight");
-  await page.getByRole("menuitem", { name: "Dinner", exact: true }).press("Enter");
+  await page.getByRole("menuitem", { name: "Move" }).click();
+  const days = page.getByRole("dialog", { name: "Move to which day?" });
+  await days.getByText("Dinner", { exact: true }).click();
+  await days.getByRole("button", { name: /^Mon/ }).first().click();
   await expect(dishes(page, "Mon").filter({ hasText: "Sesame" })).toContainText("Dinner");
   await saved(page);
   // Moving to another day keeps the meal.
   await page.getByRole("button", { name: /^Change Monday.*: Blueberry/ }).click();
-  await page.getByRole("menuitem", { name: "Move to" }).press("ArrowRight");
-  await page.getByRole("menuitem", { name: /^Wednesday/ }).press("Enter");
+  await page.getByRole("menuitem", { name: "Move" }).click();
+  await days.getByRole("button", { name: /^Wed/ }).first().click();
+  await expect(dishes(page, "Wed")).toHaveText([/Blueberry oat pancakesBreakfast/]);
+  // Or to the week after, and back.
+  await page.getByRole("button", { name: /^Change Wednesday.*: Blueberry/ }).click();
+  await page.getByRole("menuitem", { name: "Move" }).click();
+  await days.getByRole("button", { name: /^Wed/ }).last().click();
+  await expect(dishes(page, "Wed")).toHaveCount(0);
+  await saved(page);
+  await page.getByRole("button", { name: "Next week" }).click();
+  await expect(dishes(page, "Wed")).toHaveText([/Blueberry oat pancakesBreakfast/]);
+  await undo(page);
+  await expect(dishes(page, "Wed")).toHaveCount(0);
+  await page.getByRole("button", { name: "Previous week" }).click();
   await expect(dishes(page, "Wed")).toHaveText([/Blueberry oat pancakesBreakfast/]);
 });
 

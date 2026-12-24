@@ -1,15 +1,12 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { DAYS, type Day, MEALS, type MealPlanOperation, type MealSlot } from "@jeswr/solid-recipe";
+import { DAYS, type Day, type MealPlanOperation, type MealSlot } from "@jeswr/solid-recipe";
 import {
   Button,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
   EmptyState,
   IconButton,
@@ -24,16 +21,23 @@ import {
   Plus,
   Replace,
   Trash2,
-  Utensils,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { AppHeading } from "@/shell/app-frame";
 import type { RecipesRoute } from "../lib/address";
-import { type Dish, dishesOfWeek, MEAL_NAMES, mealOn, placeName, undoOf } from "../lib/meals";
+import {
+  addBack,
+  type Dish,
+  dishesOfWeek,
+  MEAL_NAMES,
+  mealOn,
+  placeName,
+  undoOf,
+} from "../lib/meals";
 import { dayAndMonth, isoDay, longDay, totalTime, weekDays, weekdayName } from "../lib/recipes";
 import { useRecipes } from "../state/recipes-context";
 import { WeekNav } from "./bits";
-import { RecipePicker } from "./plan-dialog";
+import { PlanDialog, RecipePicker } from "./plan-dialog";
 import { RecipeImage } from "./recipe-image";
 import { type Go, RouteLink } from "./use-route";
 
@@ -63,6 +67,7 @@ export function MealPlan({
   const before = dishesOfWeek(planOf(lastWeek), recipes, lastWeek).filter(({ record }) => record);
   /** The day to choose a recipe for, and the dish that it replaces. */
   const [choosing, setChoosing] = useState<{ index: number; instead?: Dish }>();
+  const [moving, setMoving] = useState<Dish>();
   const [over, setOver] = useState<number>();
   const list = useRef<HTMLUListElement>(null);
   /** What to focus once a change has redrawn the control that was pressed. */
@@ -97,6 +102,27 @@ export function MealPlan({
       idOf({ ...to, recipe }),
     );
   };
+  /** To another week: planned there first, then taken off here. */
+  const moveTo = (dish: Dish, other: string, to: MealSlot & { date: string }) => {
+    setMoving(undefined);
+    if (other === week) return move(dish, { day: to.day, meal: to.meal });
+    const { day, meal, recipe, record } = dish;
+    const there = planOf(other)?.data ?? { name: other };
+    const add: MealPlanOperation[] = [{ op: "addDish", day: to.day, meal: to.meal, recipe }];
+    const back = addBack(plan?.data ?? { name: week }, dish);
+    actions.changeMeals(other, add);
+    actions.changeMeals(week, [{ op: "removeDish", day, meal, recipe }]);
+    setFocus({ target: day });
+    toast(`Moved ${record?.data.name} to ${placeName(to.date, to.meal)}`, {
+      action: {
+        label: "Undo",
+        onClick: () => {
+          actions.changeMeals(week, [back]);
+          actions.changeMeals(other, undoOf(there, add));
+        },
+      },
+    });
+  };
   const remove = (dish: Dish) => {
     const { day, meal, recipe, record, date } = dish;
     if (record)
@@ -113,7 +139,7 @@ export function MealPlan({
     }
   };
   const row = (dish: Dish, others: Dish[], index: number) => {
-    const { day, meal, record, date } = dish;
+    const { meal, record, date } = dish;
     const id = idOf(dish);
     // Dinner needs no name until there is something else to tell it from.
     const label = others.some((other) => other.meal !== "dinner") && MEAL_NAMES[meal];
@@ -174,43 +200,10 @@ export function MealPlan({
               Choose another recipe
             </DropdownMenuItem>
             {record && (
-              <>
-                <DropdownMenuSub>
-                  <DropdownMenuSubTrigger>
-                    <ArrowRightLeft aria-hidden="true" />
-                    Move to
-                  </DropdownMenuSubTrigger>
-                  <DropdownMenuSubContent>
-                    {DAYS.map((to, at) => {
-                      if (to === day) return null;
-                      const there = dishes
-                        .filter((other) => other.day === to && other.meal === meal && other.record)
-                        .map((other) => other.record?.data.name);
-                      return (
-                        <DropdownMenuItem key={to} onSelect={() => move(dish, { day: to, meal })}>
-                          {longDay(days[at] as string)}
-                          {there.length > 0 && (
-                            <small className="recipes-muted">with {there.join(", ")}</small>
-                          )}
-                        </DropdownMenuItem>
-                      );
-                    })}
-                  </DropdownMenuSubContent>
-                </DropdownMenuSub>
-                <DropdownMenuSub>
-                  <DropdownMenuSubTrigger>
-                    <Utensils aria-hidden="true" />
-                    Have it for
-                  </DropdownMenuSubTrigger>
-                  <DropdownMenuSubContent>
-                    {MEALS.filter((to) => to !== meal).map((to) => (
-                      <DropdownMenuItem key={to} onSelect={() => move(dish, { day, meal: to })}>
-                        {MEAL_NAMES[to]}
-                      </DropdownMenuItem>
-                    ))}
-                  </DropdownMenuSubContent>
-                </DropdownMenuSub>
-              </>
+              <DropdownMenuItem onSelect={() => setMoving(dish)}>
+                <ArrowRightLeft aria-hidden="true" />
+                Move
+              </DropdownMenuItem>
             )}
             <DropdownMenuSeparator />
             <DropdownMenuItem onSelect={() => remove(dish)}>
@@ -312,6 +305,14 @@ export function MealPlan({
             })}
           </ul>
         </>
+      )}
+      {moving?.record && (
+        <PlanDialog
+          record={moving.record}
+          moving={moving}
+          onMove={(other, to) => moveTo(moving, other, to)}
+          onClose={() => setMoving(undefined)}
+        />
       )}
       {choosing && (
         <RecipePicker

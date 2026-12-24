@@ -1,6 +1,13 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { DAYS, MAX_DISHES, type Meal, type RecipeRecord, recipeSubject } from "@jeswr/solid-recipe";
+import {
+  DAYS,
+  MAX_DISHES,
+  type Meal,
+  type MealSlot,
+  type RecipeRecord,
+  recipeSubject,
+} from "@jeswr/solid-recipe";
 import {
   Button,
   Dialog,
@@ -28,23 +35,41 @@ import { useRecipes } from "../state/recipes-context";
 import { MealChoice } from "./bits";
 import { RecipeImage } from "./recipe-image";
 
-/** From a recipe: choose the day to cook it, today or in the two weeks from Monday. */
-export function PlanDialog({ record, onClose }: { record: RecipeRecord; onClose: () => void }) {
+/**
+ * Choose the day to cook a recipe: today or later in the two weeks from Monday, or for a dish that
+ * moves, any day of its own week and the next.
+ */
+export function PlanDialog({
+  record,
+  moving,
+  onMove,
+  onClose,
+}: {
+  record: RecipeRecord;
+  /** The dish that gets another day or meal. */
+  moving?: Dish | undefined;
+  onMove?: (week: string, to: MealSlot & { date: string }) => void;
+  onClose: () => void;
+}) {
   const { recipes, plans, actions } = useRecipes();
-  const [meal, setMeal] = useState<Meal>(() => mealFor(record.data));
+  const [meal, setMeal] = useState<Meal>(() => moving?.meal ?? mealFor(record.data));
   const today = isoDay(new Date());
   const recipe = recipeSubject(record.url);
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="recipes-dialog">
         <DialogHeader>
-          <DialogTitle>Which day?</DialogTitle>
-          <DialogDescription>Add “{record.data.name}” to your meal plan.</DialogDescription>
+          <DialogTitle>{moving ? "Move to which day?" : "Which day?"}</DialogTitle>
+          <DialogDescription>
+            {moving
+              ? `Now planned for ${placeName(moving.date, moving.meal)}: “${record.data.name}”.`
+              : `Add “${record.data.name}” to your meal plan.`}
+          </DialogDescription>
         </DialogHeader>
         <MealChoice value={meal} onChange={setMeal} />
         <ul className="recipes-days-list">
           {[0, 1].flatMap((offset) => {
-            const days = weekDays(today, offset);
+            const days = weekDays(moving?.date ?? today, offset);
             const week = days[0] as string;
             const dishes = dishesOfWeek(
               plans.find((item) => item.data.name === week),
@@ -53,10 +78,11 @@ export function PlanDialog({ record, onClose }: { record: RecipeRecord; onClose:
             );
             return DAYS.flatMap((day, index) => {
               const date = days[index] as string;
-              if (date < today) return [];
+              if (!moving && date < today) return [];
               const there = dishes.filter((dish) => dish.day === day);
               const same = there.filter((dish) => dish.meal === meal);
               const planned = same.some((dish) => dish.recipe === recipe);
+              const here = moving?.date === date && moving.meal === meal;
               const names = there.map((dish) => dish.record?.data.name ?? "a deleted recipe");
               return [
                 <li key={date}>
@@ -64,6 +90,10 @@ export function PlanDialog({ record, onClose }: { record: RecipeRecord; onClose:
                     variant="ghost"
                     disabled={planned || same.length >= MAX_DISHES}
                     onClick={() => {
+                      if (moving) {
+                        onMove?.(week, { day, meal, date });
+                        return;
+                      }
                       actions.changeMeals(week, [{ op: "addDish", day, meal, recipe }], () =>
                         toast.success(
                           `${record.data.name} is planned for ${placeName(date, meal)}`,
@@ -75,7 +105,9 @@ export function PlanDialog({ record, onClose }: { record: RecipeRecord; onClose:
                     <span>{date === today ? "Today" : shortDay(date)}</span>
                     <small>
                       {planned
-                        ? "Already planned"
+                        ? here
+                          ? "Here now"
+                          : "Already planned"
                         : same.length >= MAX_DISHES
                           ? "Full"
                           : names.join(", ") || "Free"}

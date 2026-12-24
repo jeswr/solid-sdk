@@ -88,7 +88,10 @@ describe("a week's meals", () => {
     expect(placeName("2026-12-25", "breakfast")).toBe(`breakfast on ${longDay("2026-12-25")}`);
   });
   it("undoes a change without touching anything planned since", () => {
-    const tidy = (data: MealPlanData) => ({ ...data, mondayAlso: data.mondayAlso?.toSorted() });
+    const tidy = (data: MealPlanData): MealPlanData => ({
+      ...data,
+      mondayAlso: (data.mondayAlso ?? []).toSorted(),
+    });
     const before = tidy(plan.data);
     const back = (changes: MealPlanOperation[], since: MealPlanOperation[] = []) =>
       tidy(
@@ -117,11 +120,11 @@ describe("the week's shopping list", () => {
   const plan = planOf({ monday: it$(soup), wednesday: it$(stew) });
   const listOf = (list: ShoppingListData, today = "2026-12-21") =>
     weekList(plan, box, WEEK, today, list);
-  const after = (list: ShoppingListData, changes: readonly ShoppingListOperation[]) =>
+  const apply = (list: ShoppingListData, changes: readonly ShoppingListOperation[]) =>
     applyShoppingListOperations(list, changes);
   const row = (list: ShoppingListData, name: string, today?: string) =>
     listOf(list, today).rows.find((item) => item.name === name) as ListRow;
-  const own = after(EMPTY_SHOPPING_LIST, [
+  const own = apply(EMPTY_SHOPPING_LIST, [
     { op: "addItem", text: "Carrots" },
     { op: "addItem", text: "Washing-up liquid" },
   ]);
@@ -138,48 +141,48 @@ describe("the week's shopping list", () => {
     expect(row(own, "Washing-up liquid").from).toEqual([]);
   });
   it("ticks and unticks, and shows something again when more of it is needed", () => {
-    const bought = after(own, tickRow(row(own, "carrots"), true));
+    const bought = apply(own, tickRow(row(own, "carrots"), true));
     expect(row(bought, "carrots").ticked).toBe(true);
-    expect(row(after(bought, tickRow(row(bought, "carrots"), false)), "carrots").ticked).toBe(
+    expect(row(apply(bought, tickRow(row(bought, "carrots"), false)), "carrots").ticked).toBe(
       false,
     );
     const meal = listOf(bought).meals[0];
-    const more = after(bought, [{ op: "setAmount", key: meal?.key as string, amount: 3 }]);
+    const more = apply(bought, [{ op: "setAmount", key: meal?.key as string, amount: 3 }]);
     expect(row(more, "carrots")).toMatchObject({ amount: "900 g", ticked: false });
   });
   it("keeps what was bought for the whole week ticked as its days pass", () => {
-    const bought = after(own, tickRow(row(own, "carrots"), true));
+    const bought = apply(own, tickRow(row(own, "carrots"), true));
     const later = row(bought, "carrots", "2026-12-23");
     expect(later).toMatchObject({ amount: "300 g", ticked: true });
-    expect(row(after(bought, tickRow(later, false)), "carrots", "2026-12-23").ticked).toBe(false);
+    expect(row(apply(bought, tickRow(later, false)), "carrots", "2026-12-23").ticked).toBe(false);
   });
   it("clears what was ticked and puts it back", () => {
-    const ticked = after(
+    const ticked = apply(
       own,
       ["carrots", "Washing-up liquid"].flatMap((name) => tickRow(row(own, name), true)),
     );
     const done = listOf(ticked).rows.filter((item) => item.ticked);
     const { changes, undo } = clearRows(WEEK, done);
-    const cleared = after(ticked, changes);
+    const cleared = apply(ticked, changes);
     expect(listOf(cleared).rows.map(({ name }) => name)).not.toContain("carrots");
     expect(listOf(cleared).cleared.map(({ name }) => name)).toEqual(["carrots"]);
     expect(cleared.ownItems).toEqual(["Carrots"]);
-    expect(after(cleared, undo)).toEqual(ticked);
+    expect(apply(cleared, undo)).toEqual(ticked);
   });
   it("changes and deletes something typed in with its tick", () => {
-    const ticked = after(own, tickRow(row(own, "Carrots"), true));
-    const renamed = after(ticked, renameItem(row(ticked, "Carrots"), "Baby carrots"));
+    const ticked = apply(own, tickRow(row(own, "Carrots"), true));
+    const renamed = apply(ticked, renameItem(row(ticked, "Carrots"), "Baby carrots"));
     expect(row(renamed, "Baby carrots").ticked).toBe(true);
     expect(renamed.got).toHaveLength(1);
     const { changes, undo } = removeItem(row(ticked, "Carrots"));
-    expect(after(ticked, changes)).toEqual({
+    expect(apply(ticked, changes)).toEqual({
       ...EMPTY_SHOPPING_LIST,
       ownItems: ["Washing-up liquid"],
     });
-    expect(after(after(ticked, changes), undo)).toEqual(ticked);
+    expect(apply(apply(ticked, changes), undo)).toEqual(ticked);
   });
   it("shops for recipes that aren't planned, in the week they were added to", () => {
-    const list = after(own, [
+    const list = apply(own, [
       { op: "setAmount", key: extraKey(WEEK, soup.url), amount: 1 },
       { op: "setAmount", key: extraKey(WEEK, porridge.url), amount: 2 },
     ]);
@@ -196,7 +199,7 @@ describe("the week's shopping list", () => {
   it("keeps each meal's amount apart, and lists anything typed in", () => {
     const [meal] = weekList(planOf({ mondayLunch: [it$(soup)] }), box, WEEK, WEEK, own).meals;
     expect(meal?.key).toBe(`${WEEK} 2026-12-21 lunch ${soup.url}`);
-    const odd = after(EMPTY_SHOPPING_LIST, [{ op: "addItem", text: "For the sauce:" }]);
+    const odd = apply(EMPTY_SHOPPING_LIST, [{ op: "addItem", text: "For the sauce:" }]);
     expect(row(odd, "For the sauce:")).toMatchObject({ from: [], own: "For the sauce:" });
   });
   it("reads pasted lists without their bullets, boxes and numbers", () => {
@@ -209,21 +212,21 @@ describe("the week's shopping list", () => {
   it("adds things once, and wants one again that was ticked off", () => {
     const first = addItems(own, ["Milk", "carrots", "milk"]);
     expect(first).toMatchObject({ added: ["Milk"], already: ["Carrots", "Milk"] });
-    expect(after(after(own, first.changes), first.undo)).toEqual(own);
-    const ticked = after(own, tickRow(row(own, "Carrots"), true));
+    expect(apply(apply(own, first.changes), first.undo)).toEqual(own);
+    const ticked = apply(own, tickRow(row(own, "Carrots"), true));
     const again = addItems(ticked, ["carrots"]);
     expect(again.added).toEqual(["Carrots"]);
-    expect(after(ticked, again.changes)).toEqual(own);
-    expect(after(after(ticked, again.changes), again.undo)).toEqual(ticked);
+    expect(apply(ticked, again.changes)).toEqual(own);
+    expect(apply(apply(ticked, again.changes), again.undo)).toEqual(ticked);
   });
   it("starts something new unticked where an old tick of that name was left", () => {
     const left = { ...EMPTY_SHOPPING_LIST, got: ["own Milk"] };
     const { changes, undo } = addItems(left, ["Milk"]);
-    expect(after(left, changes)).toEqual({ ...EMPTY_SHOPPING_LIST, ownItems: ["Milk"] });
+    expect(apply(left, changes)).toEqual({ ...EMPTY_SHOPPING_LIST, ownItems: ["Milk"] });
     expect(undo).toEqual([{ op: "removeItem", text: "Milk" }]);
   });
   it("forgets weeks once they are twelve weeks old", () => {
-    const list = after(own, [
+    const list = apply(own, [
       { op: "tick", key: "2026-09-21 a" },
       { op: "setAmount", key: "2026-09-21 b", amount: 2 },
       { op: "tick", key: "2026-09-28 a" },

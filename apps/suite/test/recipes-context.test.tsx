@@ -11,6 +11,7 @@ import { StorageError } from "@jeswr/storage-client";
 import { toast } from "@jeswr/suite-ui";
 import { expect, it, vi } from "vitest";
 import { ensureSample } from "../src/apps/recipes/demo/sample";
+import { isoDay, weekDays } from "../src/apps/recipes/lib/recipes";
 import { deviceKey, LIST_CHANGES_PREFIX } from "../src/apps/recipes/state/device";
 import { PictureAccessError } from "../src/apps/recipes/state/recipe-state";
 import {
@@ -366,4 +367,162 @@ it("says that a meal is full instead of asking to check the connection", async (
     current?.actions.save(data);
   });
   expect(toast.error).toHaveBeenLastCalledWith("One meal can hold 10 recipes.");
+});
+
+/** A box with a soup planned for this week, whose copy this device keeps. */
+async function kept() {
+  localStorage.clear();
+  const { session, store } = fixture();
+  const url = `${store.container}soup`;
+  const week = weekDays(isoDay(new Date()))[0] as string;
+  store.shoppingListUrl = `${store.container}shopping/list`;
+  vi.mocked(store.list).mockResolvedValue({
+    recipes: [{ url, etag: '"1"', data }],
+    plans: [{ url: `${url}-plan`, etag: '"1"', data: { name: week, monday: `${url}#it` } }],
+    skipped: [],
+  });
+  vi.mocked(store.readShoppingList).mockResolvedValue({ ownItems: ["Tea"], got: [], amounts: {} });
+  let box: ReturnType<typeof useRecipes> | undefined;
+  let shopping: ReturnType<typeof useShopping> | undefined;
+  function Page() {
+    box = useRecipes();
+    shopping = useShopping();
+    return h("p", { children: "Open" });
+  }
+  const start = () => mount(h(RecipesProvider, { session, children: h(Page) }));
+  const until = (status: string) =>
+    act(async () => {
+      await vi.waitFor(() => expect(box?.status).toBe(status));
+    });
+  const key = deviceKey(session.webId, `box:${session.storageUrl}`);
+  vi.mocked(openRecipeStore).mockResolvedValueOnce(store);
+  const first = await start();
+  await until("ready");
+  await act(async () => {
+    await vi.waitFor(() => expect(shopping?.list.ownItems).toEqual(["Tea"]));
+  });
+  await first.unmount();
+  return {
+    session,
+    store,
+    start,
+    until,
+    key,
+    box: () => box,
+    shopping: () => shopping,
+  };
+}
+const unreachable = () =>
+  new StorageError("network", { method: "GET", url: "https://pod.example/" });
+
+it("opens what this device kept when the pod can't be reached, and the box once it can", async () => {
+  const { store, start, until, box, shopping } = await kept();
+  vi.mocked(openRecipeStore).mockRejectedValue(unreachable());
+  const view = await start();
+  await until("copy");
+  expect(box()?.recipes.map((item) => item.data.name)).toEqual(["Soup"]);
+  expect(box()?.plans).toHaveLength(1);
+  expect(shopping()?.list.ownItems).toEqual(["Tea"]);
+  await act(async () => void shopping()?.change([{ op: "addItem", text: "Milk" }]));
+  await act(async () => box()?.actions.save(data));
+  expect(toast.error).toHaveBeenLastCalledWith(expect.stringContaining("Couldn't save"));
+  // Still nothing: it stays on screen.
+  await act(async () => box()?.actions.refresh());
+  expect(box()?.status).toBe("copy");
+  // Reached, but not all the way.
+  vi.mocked(openRecipeStore).mockReset().mockResolvedValue(store);
+  vi.mocked(store.list).mockRejectedValueOnce(unreachable());
+  await act(async () => box()?.actions.refresh());
+  expect(box()?.status).toBe("copy");
+  vi.mocked(store.changeShoppingList).mockResolvedValue({
+    ownItems: ["Milk", "Tea"],
+    got: [],
+    amounts: {},
+  });
+  await act(async () => void window.dispatchEvent(new Event("online")));
+  await until("ready");
+  expect(shopping()?.list.ownItems).toEqual(["Milk", "Tea"]);
+  await act(async () => {
+    await vi.waitFor(() => expect(store.changeShoppingList).toHaveBeenCalled());
+  });
+  expect(vi.mocked(store.changeShoppingList).mock.calls[0]?.[0]).toEqual([
+    { op: "addItem", text: "Milk" },
+  ]);
+  const opened = vi.mocked(openRecipeStore).mock.calls.length;
+  await act(async () => void window.dispatchEvent(new Event("online")));
+  expect(openRecipeStore).toHaveBeenCalledTimes(opened);
+  await view.unmount();
+});
+
+it("shows the copy too when the pod answers but its recipes don't come", async () => {
+  const { store, start, until } = await kept();
+  vi.mocked(openRecipeStore).mockResolvedValueOnce(store);
+  vi.mocked(store.list).mockRejectedValueOnce(unreachable());
+  const view = await start();
+  await until("copy");
+  await view.unmount();
+});
+
+it("asks again only while the page is looked at", async () => {
+  const { start, until } = await kept();
+  vi.mocked(openRecipeStore).mockReset().mockRejectedValue(unreachable());
+  const view = await start();
+  await until("copy");
+  const seen = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
+  expect(openRecipeStore).toHaveBeenCalledTimes(1);
+  seen.mockReturnValue("visible");
+  await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
+  expect(openRecipeStore).toHaveBeenCalledTimes(2);
+  await view.unmount();
+  seen.mockRestore();
+  await act(async () => void window.dispatchEvent(new Event("online")));
+  expect(openRecipeStore).toHaveBeenCalledTimes(2);
+});
+
+it("shows no copy to someone the pod refuses, or after signing out", async () => {
+  const { session, store, start, until, key } = await kept();
+  expect(localStorage.getItem(key)).toContain("Soup");
+  vi.mocked(openRecipeStore)
+    .mockReset()
+    .mockRejectedValueOnce(
+      new StorageError("forbidden", { method: "GET", url: session.storageUrl, status: 403 }),
+    )
+    .mockResolvedValueOnce(store);
+  const refused = await start();
+  await act(async () => {
+    await vi.waitFor(() => expect(refused.host.textContent).toBe("Retry"));
+  });
+  await refused.unmount();
+  const view = await start();
+  await until("ready");
+  const account = { webId: session.webId, storageUrl: session.storageUrl, kind: "demo" };
+  await act(async () => beforeSignOut(account as never));
+  await act(async () => void window.dispatchEvent(new Event("online")));
+  await view.unmount();
+  expect(localStorage.getItem(key)).toBeNull();
+});
+
+it("leaves nothing behind when it closes while the pod is asked again", async () => {
+  const { store, start, until, box } = await kept();
+  vi.mocked(openRecipeStore).mockRejectedValueOnce(unreachable());
+  const view = await start();
+  await until("copy");
+  let answer = () => {};
+  vi.mocked(openRecipeStore).mockResolvedValueOnce(store);
+  vi.mocked(store.list).mockReturnValueOnce(
+    new Promise((resolve) => {
+      answer = () => resolve({ recipes: [], plans: [], skipped: [] });
+    }),
+  );
+  const before = vi.mocked(openRecipeStore).mock.calls.length;
+  await act(async () => void box()?.actions.refresh());
+  // One question at a time.
+  await act(async () => void box()?.actions.refresh());
+  expect(openRecipeStore).toHaveBeenCalledTimes(before + 1);
+  const reads = vi.mocked(store.readShoppingList).mock.calls.length;
+  await view.unmount();
+  await act(async () => answer());
+  expect(box()?.status).toBe("copy");
+  expect(store.readShoppingList).toHaveBeenCalledTimes(reads);
 });

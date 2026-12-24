@@ -32,6 +32,8 @@ async function add(page: Page, text: string) {
 test("two devices of one person fill and tick one new list, and both see everything", async ({
   browser,
 }) => {
+  // Two sign-ins and several reloads.
+  test.setTimeout(240_000);
   const person: Person = await createPerson(browser, "Sam");
   const laptop = await newContext(browser);
   const phone = await newContext(browser, { width: 375 });
@@ -72,6 +74,24 @@ test("two devices of one person fill and tick one new list, and both see everyth
     await openList(one);
     await expect(item(one, "Tea")).toBeChecked();
     await expect(item(one, "Jam")).not.toBeChecked();
+    // The phone closed the page in a shop where its pod can't be reached.
+    const pod = `${new URL(person.storage).origin}/**`;
+    await settled(two);
+    await phone.route(pod, (route) => route.abort());
+    await openList(two);
+    await expect(two.getByText(/You can go on ticking and adding things/)).toBeVisible({
+      timeout: 60_000,
+    });
+    await expect(item(two, "Tea")).toBeChecked();
+    await item(two, "Jam").click();
+    await phone.unroute(pod);
+    await two.getByRole("button", { name: "Try again" }).first().click();
+    await expect(two.getByText(/You can go on ticking and adding things/)).toHaveCount(0, {
+      timeout: 60_000,
+    });
+    await settled(two);
+    await openList(one);
+    await expect(item(one, "Jam")).toBeChecked();
   } finally {
     await laptop.close();
     await phone.close();
