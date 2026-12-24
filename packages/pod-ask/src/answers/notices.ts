@@ -224,8 +224,20 @@ export const isOff: Answerer = (context) => {
   const marked = ({ item }: Entry) =>
     CANCELLED.test(item.title) || OFF_WORDS.test(fact(item, "status")?.value ?? "");
   const named = corpus.entries.filter(({ title }) => terms.every((term) => title.has(term)));
-  // A task to cancel something is no event of that name.
-  if (named.some(({ item }) => /^cancel\b/iu.test(item.title))) return undefined;
+  // Something planned to cancel it is no event of that name, and doesn't say that it was done.
+  const plan = named.find(({ item }) => /^cancel\b/iu.test(item.title));
+  if (plan) {
+    const [span] = plan.spans;
+    if (plan.item.kind === "task" || !span) return undefined;
+    context.claims.all();
+    return result(
+      "fact",
+      `I can't tell. ${quote(titleOf(plan.item), 80)} is in your calendar, ${whenOf(span, corpus)}, but nothing in your pod says whether that was done.`,
+      [plan],
+      `Whether ${quote(said, 40)} is off`,
+      [{ entry: plan, span }],
+    );
+  }
   const timed = named.filter(({ item }) => ["event", "booking", "trip"].includes(item.kind));
   // "Was the MOT moved?" can be about one that is still to come.
   const past =

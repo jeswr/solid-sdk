@@ -15,7 +15,7 @@ const SAID =
 const REPLY = /\b(?:reply|replied|replies)\b/gu;
 /** "Did I send", "I told", "my reply" and "from me". */
 const OUTGOING =
-  /\b(?:did|have|had|do) (?:i|we) (?:ever |last |just )*(?:say|said|tell|told|write|written|wrote|send|sent|ask|asked|email|emailed|message|messaged|text|texted|promise|promised|answer|answered)\b|\b(?:i|we) (?:have |had |last )?(?:say|said|tell|told|write|written|wrote|sent|asked|email|emailed|messaged|texted|promise|promised)\b|\bmy (?:answer|messages?|emails?)\b|(?<!\b(?:want|wants|need|needs|expect|expects|waiting for) )\bfrom me\b/gu;
+  /\b(?:did|have|had|do) (?:i|we) (?:ever |last |just )*(?:say|said|tell|told|write|written|wrote|send|sent|ask|asked|email|emailed|message|messaged|text|texted|promise|promised|answer|answered)\b|\b(?:i|we) (?:have |had |last )?(?:say|said|tell|told|write|written|wrote|sent|asked|email|emailed|messaged|texted|promise|promised)\b|\bmy (?:answer\b|(?:messages?|emails?) to\b)|(?<!\b(?:want|wants|need|needs|expect|expects|waiting for) )\bfrom me\b/gu;
 /** "Did I get", "sent me" and "to me". */
 const INCOMING =
   /\b(?:get|got|gotten|receive|received)\b|\b(?:have|had) (?:i|we) had\b|\b(?:sent|send|to|told|tell|asked|ask|emailed|messaged|texted|wrote|write|email|message|text) (?:me|us)\b/gu;

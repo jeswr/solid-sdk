@@ -1087,8 +1087,12 @@ function anchor(context: Question):
 }
 
 function notFound(reading: Reading, corpus: Corpus): PodAnswer {
+  // "What time does the library close?" asks nothing about the word "time".
   const missing = reading.said.find(
-    ({ term }) => !corpus.knows(term) && !reading.kindStems.has(term),
+    ({ term, word }) =>
+      !corpus.knows(term) &&
+      !reading.kindStems.has(term) &&
+      !/^(?:time|day|date)s?$/u.test(word.toLowerCase()),
   );
   const first = missing?.word;
   const topic = about(reading);

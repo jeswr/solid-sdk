@@ -603,4 +603,22 @@ describe("what the review of these rules found", () => {
       }),
     ],
   );
+  holds(
+    [
+      [
+        "Is my Netflix subscription cancelled?",
+        "I can't tell",
+        "“Cancel Netflix subscription”",
+        "!Yes",
+      ],
+    ],
+    [event("Cancel Netflix subscription", "2026-12-29T19:00:00Z", "2026-12-29T20:00:00Z")],
+  );
+  holds(
+    [
+      ["List my emails", "“Bins”", "“Rota”", "!from you"],
+      ["What time does the library close?", "so I can't answer that", "!“time”"],
+    ],
+    [mail("Tim Low", "Bins", "Bins go out."), mail("Ann Low", "Rota", "The library rota.")],
+  );
 });
