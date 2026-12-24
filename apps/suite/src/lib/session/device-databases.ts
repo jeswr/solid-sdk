@@ -45,6 +45,8 @@ export const DEVICE_DATABASES: readonly DatabaseEntry[] = [
   { prefix: "suite.sheets.workbook:", holds: "spreadsheet", as: "edits", read: webIdFirst },
   // Files on their way to Photos: copies of files that are still where they were chosen.
   { prefix: "suite.photos.uploads:", holds: "document", as: "copy", read: webIdFirst },
+  // What Photos last showed, without the pictures.
+  { prefix: "suite.photos.library:", holds: "document", as: "copy", read: webIdFirst },
   { prefix: "suite.docs.root:", holds: "document", as: "edits", read: webIdFirst },
   { prefix: "suite.docs.draft:", holds: "document", as: "edits", read: webIdFirst },
   {

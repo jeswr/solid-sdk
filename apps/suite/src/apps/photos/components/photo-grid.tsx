@@ -30,6 +30,7 @@ import { dayOf } from "../lib/library/dates";
 import {
   DAY_HEADER,
   type FlowDay,
+  type FlowSection,
   type FlowTile,
   flowBoxes,
   layoutFlow,
@@ -42,6 +43,7 @@ import { openPhoto, useViewing } from "./address";
 import { DateScrubber } from "./date-scrubber";
 import { PhotoImage } from "./photo-image";
 import { useDateLabels } from "./use-date-labels";
+import { type Sweep, useSweep } from "./use-sweep";
 import { useViewport } from "./use-viewport";
 import { mediaLabel, VideoBadge } from "./video-badge";
 
@@ -108,6 +110,7 @@ export function PhotoGrid({
   const longPress = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const longPressed = useRef(false);
   const drag = useRef<string | null>(null);
+  const sweep = useSweep({ root, scroller, onReach: reach });
   useEffect(() => () => clearTimeout(longPress.current), []);
 
   const labels = useDateLabels();
@@ -215,6 +218,17 @@ export function PhotoGrid({
       select([photo.ref], !selected.has(photo.ref));
     }
   }
+  /** The finger that chose a photo by a long press went on to another one. */
+  function reach(ref: string, { from: start, before, on }: Sweep) {
+    const a = places.get(start);
+    const b = places.get(ref);
+    if (a === undefined || b === undefined) return;
+    const next = new Set(before);
+    for (const photo of photos.slice(Math.min(a, b), Math.max(a, b) + 1))
+      if (on) next.add(photo.ref);
+      else next.delete(photo.ref);
+    onSelection?.(next);
+  }
   function reorder(ref: string, delta: number) {
     if (!album) return;
     void state.editAlbum(
@@ -236,6 +250,14 @@ export function PhotoGrid({
     if (event.altKey && album && ["ArrowUp", "ArrowDown"].includes(event.key)) {
       event.preventDefault();
       reorder(photo.ref, event.key === "ArrowUp" ? -1 : 1);
+      return;
+    }
+    if (event.key.toLowerCase() === "a" && (event.ctrlKey || event.metaKey) && onSelection) {
+      event.preventDefault();
+      select(
+        photos.map(({ ref }) => ref),
+        true,
+      );
       return;
     }
     if (event.key === " " && onSelection) {
@@ -318,6 +340,8 @@ export function PhotoGrid({
           prefetch={false}
           scroll={false}
           data-photo-ref={photo.ref}
+          // Dragging on after a long press chooses more photos, rather than carrying the link away.
+          {...(onSelection && !album ? { draggable: false } : phone ? { draggable: false } : {})}
           aria-label={`Open ${mediaLabel(photo)}${day === "undated" ? "" : `, ${labels.fullDay(day)}`}`}
           tabIndex={place.index === tabStop ? 0 : -1}
           onFocus={() => setFocused(photo.ref)}
@@ -331,6 +355,9 @@ export function PhotoGrid({
             if (event.pointerType === "touch" && onSelection)
               longPress.current = setTimeout(() => {
                 longPressed.current = true;
+                // Keeps the photo drawn, however far the page moves under the finger.
+                setFocused(photo.ref);
+                sweep({ from: photo.ref, before: selected, on: !selected.has(photo.ref) });
                 toggle(photo);
               }, 450);
           }}
@@ -488,6 +515,22 @@ export function PhotoGrid({
       </div>
     );
   }
+  function monthSelect({ days }: FlowSection, title: string) {
+    const refs = photos.slice(days[0]?.start, days.at(-1)?.end).map(({ ref }) => ref);
+    const all = refs.every((ref) => selected.has(ref));
+    return (
+      <button
+        type="button"
+        className="pho-day-select"
+        data-visible
+        aria-pressed={all}
+        aria-label={`Select all from ${title}`}
+        onClick={() => select(refs, !all)}
+      >
+        <CheckCircle2 size={20} aria-hidden="true" />
+      </button>
+    );
+  }
   return (
     <div
       className="pho-grid"
@@ -509,15 +552,21 @@ export function PhotoGrid({
         const holdsFocus =
           tabStop >= (section.days[0]?.start ?? 0) && tabStop < (section.days.at(-1)?.end ?? 0);
         if (!holdsFocus && !near(section.top, section.height)) return null;
-        const title = labels.months(section.newest, section.oldest);
+        // A grid without dates has one section, whose key is no month.
+        const title = grouped ? labels.months(section.newest, section.oldest) : "Photos";
         return (
           <section
             className="pho-month"
             key={section.newest}
-            aria-label={grouped ? title : "Photos"}
+            aria-label={title}
             style={{ top: section.top, height: section.height }}
           >
-            {grouped && <h2>{title}</h2>}
+            {grouped && (
+              <div className="pho-month-head">
+                <h2>{title}</h2>
+                {onSelection && selecting && monthSelect(section, title)}
+              </div>
+            )}
             {section.days.map((day) => dayGroup(day, section.top))}
           </section>
         );

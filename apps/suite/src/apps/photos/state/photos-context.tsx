@@ -37,6 +37,11 @@ import {
   type PhotoChanges,
 } from "../lib/data/library";
 import {
+  type KnownLibrary,
+  type LibraryCopyStore,
+  libraryCopyStore,
+} from "../lib/data/library-copy";
+import {
   destinationConfirmer,
   destinationGuard,
   presetGuard,
@@ -102,7 +107,7 @@ const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ?
 const deletedMessage = (photos: readonly Pick<LibraryPhoto, "name">[]) =>
   photos.length === 1 ? `Deleted “${photos[0]?.name}”` : `Deleted ${photos.length} photos`;
 
-function usePhotosState(session: PodSession) {
+function usePhotosState(session: PodSession, keep: boolean | null) {
   // One upload per file: reuse a recent positive owner-only result instead of re-walking all
   // three containers for every file (Photos N12).
   const verifyDestination = useMemo(
@@ -167,8 +172,29 @@ function usePhotosState(session: PodSession) {
     });
   }, [access, session, verifyDestination, verifyNewDocument]);
   const accessProgress = useSyncExternalStore(access.subscribe, access.progress, access.progress);
-  /** Whether the library was read at least once. */
+  /** Whether there is a library to show, from the pod or from this device's copy. */
   const loaded = useRef(false);
+  /** Whether the library was read from the pod in this visit. */
+  const fresh = useRef(false);
+  const known = useRef<KnownLibrary>(new Map());
+  const copy = useRef<LibraryCopyStore | undefined>(undefined);
+  /** Settled once the pod was read, or couldn't be: uploads look for duplicates only then. */
+  const firstRead = useRef<{ promise: Promise<void>; resolve: () => void }>(undefined);
+  if (!firstRead.current) {
+    let resolve = () => {};
+    const promise = new Promise<void>((done) => {
+      resolve = done;
+    });
+    firstRead.current = { promise, resolve };
+  }
+  const keeping = useRef(keep);
+  keeping.current = keep;
+  const keepCopy = useCallback(() => {
+    if (!fresh.current || !keeping.current) return;
+    const { photos, albums, trash, favourites } = baseline.current;
+    // Without room or IndexedDB, the next visit reads everything again.
+    copy.current?.save({ photos, albums, trash, favourites, known: known.current }).catch(() => {});
+  }, []);
   const baseline = useRef(empty);
   const pending = useRef<{ id: number; patch: Patch }[]>([]);
   /** Takeout imports in progress; they refresh the library once, at their end. */
@@ -191,11 +217,11 @@ function usePhotosState(session: PodSession) {
   const refreshAgain = useRef<() => Promise<void>>(async () => {});
   const refresh = useCallback(async () => {
     // Uploads show each photo themselves, and read the library again at their end.
-    if (pending.current.length || (loaded.current && uploading.current?.busy)) return;
+    if (pending.current.length || (fresh.current && uploading.current?.busy)) return;
     const request = ++generation.current;
     try {
       const [library, albums, trash, prefs] = await Promise.all([
-        listLibrary(io),
+        listLibrary(io, known.current),
         listAlbums(io),
         listTrash(io),
         preferences.read(),
@@ -210,8 +236,10 @@ function usePhotosState(session: PodSession) {
         albumFailures: albums.failures,
       };
       loaded.current = true;
+      fresh.current = true;
       redraw();
       setStatus(library.items.length ? "ready" : "empty");
+      keepCopy();
     } catch {
       if (!alive.current || request !== generation.current) return;
       // What was read before is still worth showing, and a photo may be open.
@@ -225,9 +253,41 @@ function usePhotosState(session: PodSession) {
         redraw();
         setStatus("error");
       }
+    } finally {
+      firstRead.current?.resolve();
     }
-  }, [io, preferences, redraw]);
+  }, [io, preferences, redraw, keepCopy]);
   refreshAgain.current = refresh;
+  /** Shows what Photos last showed on this device, while the pod is being read. */
+  const showCopy = useRef(async () => {});
+  showCopy.current = async () => {
+    try {
+      const kept = await copy.current?.read();
+      if (!kept || !alive.current || loaded.current) return;
+      const { known: documents, ...rest } = kept;
+      known.current = new Map(documents);
+      baseline.current = { ...empty, ...rest } as Snapshot;
+      loaded.current = true;
+      redraw();
+      setStatus(kept.photos.length ? "ready" : "empty");
+    } catch {
+      /* Nothing was kept, or it can't be read. */
+    }
+  };
+  useEffect(() => {
+    // The demo's pod is in this browser already.
+    if (session.mode === "demo") return;
+    const store = libraryCopyStore(session.webId, session.storageUrl);
+    copy.current = store;
+    return () => {
+      copy.current = undefined;
+      store.close();
+    };
+  }, [session]);
+  useEffect(() => {
+    if (keep) keepCopy();
+    else if (keep === false) copy.current?.clear().catch(() => {});
+  }, [keep, keepCopy]);
   useEffect(() => {
     alive.current = true;
     let timer: ReturnType<typeof setTimeout>;
@@ -238,13 +298,15 @@ function usePhotosState(session: PodSession) {
         ? import("../demo/sample").then(({ ensureSample }) => ensureSample(session))
         : Promise.resolve();
     void ready.then(
-      () => {
+      async () => {
+        await showCopy.current();
         if (live) return refresh();
       },
       () => live && setStatus("error"),
     );
     const unsubscribe = session.subscribe((url) => {
       if (!url.startsWith(io.root) && !url.startsWith(io.googlePhotos.root)) return;
+      known.current.delete(url);
       ++generation.current;
       clearTimeout(timer);
       timer = setTimeout(() => {
@@ -276,6 +338,8 @@ function usePhotosState(session: PodSession) {
           baseline.current = confirmed(baseline.current);
           succeeded = true;
         } catch (error) {
+          // What was read before may be out of date in a way that its folder doesn't show.
+          if (statusOf(error) === 412) known.current.clear();
           toast.error(
             statusOf(error) === 412
               ? "This item changed elsewhere. Your photos have been refreshed."
@@ -673,7 +737,10 @@ function usePhotosState(session: PodSession) {
       options: { verifyDestination, verifyNewDocument },
       verifyDestination,
       confirmWrite,
-      photos: () => baseline.current.photos,
+      photos: async () => {
+        await firstRead.current?.promise;
+        return baseline.current.photos;
+      },
     });
     let landed: LibraryPhoto[] = [];
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -847,12 +914,15 @@ function usePhotosState(session: PodSession) {
 }
 export function PhotosProvider({
   session,
+  keep = true,
   children,
 }: {
   session: PodSession;
+  /** Whether this device may keep a copy of the library; null while that isn't known. */
+  keep?: boolean | null;
   children: ReactNode;
 }) {
-  const value = usePhotosState(session);
+  const value = usePhotosState(session, keep);
   return <Context value={value}>{children}</Context>;
 }
 export function usePhotos() {

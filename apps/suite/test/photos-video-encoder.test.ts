@@ -50,7 +50,8 @@ function browser(
   const canvas = {
     width: 0,
     height: 0,
-    getContext: () => (options.context === false ? null : { drawImage }),
+    getContext: () =>
+      options.context === false ? null : { drawImage, resetTransform: vi.fn(), fillRect: vi.fn() },
     toBlob: (callback: BlobCallback) =>
       callback(
         options.encoding === "null"

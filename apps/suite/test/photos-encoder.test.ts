@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { browserEncoder } from "../src/apps/photos/lib/browser/encoder";
+import { browserEncoder, LocationStripError } from "../src/apps/photos/lib/browser/encoder";
 import { getOrientationTransform } from "../src/apps/photos/lib/library/orientation";
 import { readExif, thumbnailPlan } from "../src/apps/photos/lib/model";
 import { animatedPng } from "./photos/animated-png";
@@ -158,10 +158,62 @@ describe("Photos browser encoder contracts", () => {
     expect(encode).toHaveBeenLastCalledWith({ type: "image/webp", quality: 0.8 });
     expect(close).toHaveBeenCalledTimes(17);
   });
+  // Firefox recognises a picture by the first part of its file. A part of two bytes said nothing,
+  // so no JPEG could be uploaded there without its location.
+  it("starts a file without its location with more than its first two bytes", async () => {
+    const made: number[] = [];
+    vi.stubGlobal(
+      "Blob",
+      class extends Blob {
+        constructor(parts: BlobPart[] = [], options?: BlobPropertyBag) {
+          super(parts, options);
+          if (options?.type === "image/jpeg")
+            made.push((parts[0] as ArrayBuffer).byteLength ?? 0, parts.length);
+        }
+      },
+    );
+    const original = jpeg(6);
+    made.length = 0;
+    const stripped = await browserEncoder.stripLocation(original);
+    expect(made).toEqual([stripped.size, 1]);
+  });
+  // Safari answers with a PNG when it is asked for WebP, and then nothing could be uploaded.
+  it("makes a JPEG preview, white where the picture is clear, when WebP can't be written", async () => {
+    vi.stubGlobal("createImageBitmap", async () => ({ width: 4, height: 2, close: vi.fn() }));
+    const context = {
+      scale: vi.fn(),
+      transform: vi.fn(),
+      drawImage: vi.fn(),
+      resetTransform: vi.fn(),
+      fillRect: vi.fn(),
+      fillStyle: "",
+      globalCompositeOperation: "",
+    };
+    const canWrite = new Set(["image/jpeg"]);
+    vi.stubGlobal(
+      "OffscreenCanvas",
+      class {
+        width = 0;
+        height = 0;
+        getContext = () => context;
+        convertToBlob = async ({ type }: { type: string }) =>
+          new Blob(["pixels"], { type: canWrite.has(type) ? type : "image/png" });
+      },
+    );
+    const plan = thumbnailPlan(4, 2);
+    expect((await browserEncoder.thumbnail(jpeg(1), plan)).type).toBe("image/jpeg");
+    expect(context).toMatchObject({
+      fillStyle: "#fff",
+      globalCompositeOperation: "destination-over",
+    });
+    expect(context.fillRect).toHaveBeenCalledWith(0, 0, 4, 2);
+    canWrite.clear();
+    await expect(browserEncoder.thumbnail(jpeg(1), plan)).rejects.toThrow("cannot encode");
+  });
   it("fails clearly when a browser cannot safely strip a format", async () => {
     await expect(
       browserEncoder.stripLocation(new Blob(["unknown"], { type: "image/heic" })),
-    ).rejects.toThrow("Turn off Strip location");
+    ).rejects.toBeInstanceOf(LocationStripError);
   });
 });
 

@@ -1,7 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { createPodScopedFetch } from "@jeswr/guarded-fetch";
 import {
   Button,
   DropdownMenu,
@@ -10,9 +9,7 @@ import {
   DropdownMenuTrigger,
   EmptyState,
   IconButton,
-  toast,
 } from "@jeswr/suite-ui";
-import { downloadBlobUrl } from "@jeswr/suite-ui/blob-url";
 import {
   Download,
   Heart,
@@ -37,6 +34,7 @@ import { documentOf, isSharedLink } from "../lib/data/shared-link";
 import { usePhotos } from "../state/photos-context";
 import { usePlaceNames } from "../state/places";
 import { AlbumDialog } from "./album-dialogs";
+import { downloadPhoto } from "./download";
 import { LibraryState } from "./library-state";
 import { photoHref } from "./photo-grid";
 import { PhotoInfo } from "./photo-info";
@@ -45,33 +43,6 @@ import { SharedPhotoScreen } from "./shared-screens";
 import { Viewer } from "./viewer";
 
 const PATTERN = "/photos/p/[ref]";
-
-/** Save a photo's original file, under its own name. */
-export async function downloadPhoto(
-  source: { fetch: typeof fetch; storageUrl: string },
-  photo: LibraryPhoto,
-) {
-  try {
-    const response = await createPodScopedFetch(source.storageUrl, { fetch: source.fetch })(
-      photo.contentUrl,
-    );
-    if (!response.ok) throw new Error("Download failed");
-    const url = downloadBlobUrl(await response.blob());
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = fileName(photo);
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    toast("Download started");
-  } catch {
-    toast.error("Couldn't download this. Please try again.");
-  }
-}
-/** A photo's name with the extension of its file, which a renamed or sample photo may lack. */
-export function fileName({ name, contentUrl }: Pick<LibraryPhoto, "name" | "contentUrl">) {
-  const extension = /\.[a-z0-9]{2,5}$/i.exec(new URL(contentUrl).pathname)?.[0] ?? "";
-  return /\.[a-z0-9]{2,5}$/i.test(name) ? name : `${name}${extension}`;
-}
 
 export function LightboxScreen() {
   const state = usePhotos();

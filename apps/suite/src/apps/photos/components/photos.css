@@ -181,7 +181,7 @@
   position: absolute;
   inset-inline: 0;
 }
-.pho-month > h2 {
+.pho-month-head {
   position: sticky;
   top: 0;
   z-index: 3;
@@ -195,7 +195,12 @@
   font-weight: 600;
   letter-spacing: -0.01em;
 }
-.pho-page[data-selecting="true"] .pho-month > h2 {
+.pho-month-head > h2 {
+  margin: 0 auto 0 0;
+  font: inherit;
+  letter-spacing: inherit;
+}
+.pho-page[data-selecting="true"] .pho-month-head {
   top: 56px;
 }
 .pho-month ul {
@@ -490,6 +495,9 @@
   padding: 0 var(--space-2);
   background: var(--background);
   border-bottom: 1px solid var(--border);
+}
+.pho-selection-more {
+  display: none;
 }
 .pho-selection p {
   margin: 0;
@@ -1233,11 +1241,17 @@ form.pho-date {
   .pho-selection > div {
     gap: 0;
   }
+  .pho-selection .pho-selection-extra {
+    display: none;
+  }
+  .pho-selection .pho-selection-more {
+    display: inline-flex;
+  }
   /* Photos run from edge to edge. */
   .pho-page > .pho-grid {
     margin-inline: calc(-1 * var(--space-3));
   }
-  .pho-month > h2 {
+  .pho-month-head {
     margin: 0;
     padding: 0 var(--space-3);
   }

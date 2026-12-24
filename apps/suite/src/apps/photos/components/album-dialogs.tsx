@@ -31,12 +31,15 @@ export function AlbumDialog({
   onClose,
   onDone,
   createOnly = false,
+  sharing,
 }: {
   refs: string[];
   open: boolean;
   onClose: () => void;
   onDone?: (url: string) => void;
   createOnly?: boolean;
+  /** The new album is made to share these photos together; this is the name it starts with. */
+  sharing?: string | undefined;
 }) {
   const photos = usePhotos();
   const focus = useDialogFocus();
@@ -52,11 +55,14 @@ export function AlbumDialog({
     [open, createOnly, photos.albums, photos.photos],
   );
   useEffect(() => {
-    if (open) return;
+    if (open) {
+      if (sharing) setName(sharing);
+      return;
+    }
     setCreating(false);
     setName("");
     setError(false);
-  }, [open]);
+  }, [open, sharing]);
   const naming = createOnly || creating || !albums.length;
   async function save(work: () => Promise<string | undefined>, saved: string) {
     setBusy(true);
@@ -80,9 +86,15 @@ export function AlbumDialog({
     >
       <DialogContent className="pho-dialog" {...focus}>
         <DialogHeader>
-          <DialogTitle>{naming ? "New album" : "Add to album"}</DialogTitle>
+          <DialogTitle>
+            {sharing ? `Share ${items(refs.length)}` : naming ? "New album" : "Add to album"}
+          </DialogTitle>
           <DialogDescription className={naming && !refs.length ? "sr-only" : undefined}>
-            {refs.length ? items(refs.length) : "Name the album"}
+            {sharing
+              ? "They go in a new album, which people open with one link. Next, choose who."
+              : refs.length
+                ? items(refs.length)
+                : "Name the album"}
           </DialogDescription>
         </DialogHeader>
         {naming ? (
@@ -110,7 +122,7 @@ export function AlbumDialog({
                 Cancel
               </Button>
               <Button type="submit" disabled={busy || !name.trim()}>
-                {busy ? "Saving…" : "Create album"}
+                {busy ? "Saving…" : sharing ? "Create album and share" : "Create album"}
               </Button>
             </DialogFooter>
           </form>

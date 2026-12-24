@@ -77,7 +77,7 @@ export interface ThumbnailPlan extends Dimensions {
 export interface ImageEncoder {
   /** Return raw pixel dimensions; do not apply automatic orientation. */
   dimensions(original: Blob): Promise<Dimensions>;
-  /** Apply orientation once, resize, and emit WebP without EXIF/GPS metadata. */
+  /** Apply orientation once, resize, and emit WebP (or else JPEG) without EXIF/GPS metadata. */
   thumbnail(original: Blob, plan: ThumbnailPlan): Promise<Blob>;
   /** Remove all location metadata, preserving pixels, orientation and media type. */
   stripLocation(original: Blob): Promise<Blob>;
@@ -141,6 +141,12 @@ const EXTENSIONS: Record<string, string> = {
   "video/quicktime": "mov",
   "video/webm": "webm",
 };
+/** The file name extension of a thumbnail: JPEG comes from browsers that can't write WebP. */
+const THUMBNAILS: Record<string, string> = { "image/webp": "webp", "image/jpeg": "jpg" };
+export const isThumbnailType = (type: string) => Object.hasOwn(THUMBNAILS, type);
+/** The addresses that a photo's own thumbnail can have. */
+export const thumbnailUrls = (root: string, id: string) =>
+  Object.values(THUMBNAILS).map((extension) => `${root}thumbs/${id}.${extension}`);
 /** The extensions that an upload gives an original, and so the only ones Photos manages. */
 export const isOriginalExtension = (value: string) => Object.values(EXTENSIONS).includes(value);
 
@@ -196,7 +202,7 @@ export async function preparePhoto(
     : input.original;
   if (input.stripLocation) delete exif.location;
   const thumbnail = await encoder.thumbnail(original, plan);
-  if (thumbnail.type !== "image/webp" || original.type !== input.original.type)
+  if (!isThumbnailType(thumbnail.type) || original.type !== input.original.type)
     throw new TypeError("Encoder returned an unexpected media type");
   return {
     itemUrl: `${root}photos/items/${id}.ttl`,
@@ -206,7 +212,7 @@ export async function preparePhoto(
       name: input.name,
       ...(extra?.description?.trim() ? { description: extra.description.trim() } : {}),
       contentUrl: `${root}photos/originals/${id}.${extension}`,
-      thumbnailUrl: `${root}photos/thumbs/${id}.webp`,
+      thumbnailUrl: `${root}photos/thumbs/${id}.${THUMBNAILS[thumbnail.type]}`,
       keywords: [],
       exif,
       created,

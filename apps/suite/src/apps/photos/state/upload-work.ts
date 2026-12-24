@@ -78,7 +78,7 @@ export function uploadWork({
   options: PhotoStorageOptions;
   verifyDestination: VerifyDestination;
   confirmWrite: ConfirmPrivateWrite;
-  photos: () => readonly LibraryPhoto[];
+  photos: () => Promise<readonly LibraryPhoto[]>;
 }): Pick<UploadWork, "upload" | "duplicate" | "recover" | "explain"> {
   const { fetch, storageUrl } = session;
   const root = new URL("photos/", storageUrl).href;
@@ -98,8 +98,8 @@ export function uploadWork({
       if (!result) throw new Error("Nothing was uploaded");
       return result;
     },
-    duplicate: (file) =>
-      alreadyUploaded(file, photos(), sizer.measure, async () => {
+    duplicate: async (file) =>
+      alreadyUploaded(file, await photos(), sizer.measure, async () => {
         try {
           if (file.type === "video/mp4" || file.type === "video/quicktime")
             return (await browserEncoder.readMovie?.(file, true))?.stripped?.size;

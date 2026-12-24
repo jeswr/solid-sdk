@@ -38,6 +38,7 @@ import {
 } from "react";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
+import { useOptionalPreferences } from "@/shell/settings/preferences";
 import { REMOVE_LOCATION_HELP } from "../lib/model/location-copy";
 import { PhotosProvider, usePhotos } from "../state/photos-context";
 import { usePageAddress, ViewingProvider } from "./address";
@@ -245,6 +246,9 @@ function Chrome({ children }: { children: ReactNode }) {
 }
 function SessionGate({ children }: { children: ReactNode }) {
   const session = usePodSessionState();
+  // Settings > Offline governs this device's copy; unknown (null) while the settings load.
+  const settings = useOptionalPreferences();
+  const keep = !settings ? true : settings.ready ? settings.preferences.offline : null;
   if (session.status === "loading")
     return <LoadingSkeleton preset="grid" label="Opening Photos…" />;
   // Native builds start signed out until native sign-in lands.
@@ -270,6 +274,7 @@ function SessionGate({ children }: { children: ReactNode }) {
         session.session.storageUrl,
       ])}
       session={session.session}
+      keep={keep}
     >
       <ViewingProvider viewer={<LightboxScreen />}>
         <Chrome>{children}</Chrome>

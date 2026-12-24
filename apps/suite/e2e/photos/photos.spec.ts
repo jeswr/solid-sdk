@@ -206,7 +206,7 @@ async function holds(page: Page, count: number) {
   await expect(total(page)).toHaveAttribute("data-count", String(count));
 }
 async function saved(page: Page) {
-  await expect(page.locator(".pho-save-status")).not.toHaveText("Saving…");
+  await expect(page.locator(".pho-save-status")).not.toHaveText(/^(Saving|Deleting|Restoring)/);
 }
 
 test("upload, keyboard lightbox, undo, albums, reorder, cover, favourites and trash persist", async ({

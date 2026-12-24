@@ -5,8 +5,9 @@ import { buildPhoto, type Photo } from "@jeswr/solid-photos";
 import { isomorphic } from "rdf-isomorphic";
 import { groupPhotos, PhotoIoError, type PhotoStorage } from "../model";
 import type { googlePhotosStorage } from "./google-photos";
+import { type KnownLibrary, stampOf } from "./library-copy";
 import { confirmedRevisions } from "./revisions";
-import { children, collect, requireEtag } from "./shared";
+import { childEntries, collect, requireEtag } from "./shared";
 
 export interface LibraryPhoto extends Photo {
   url: string;
@@ -32,15 +33,30 @@ export async function loadLibraryPhotos(io: PhotoStorage, url: string): Promise<
     readOnly: photos.length !== 1 || subject !== `${url}#it`,
   }));
 }
+/** `known`: what was read before, which this brings up to date. */
 export async function listLibrary(
   io: PhotoStorage & { googlePhotos?: ReturnType<typeof googlePhotosStorage> },
+  known: KnownLibrary = new Map(),
 ) {
   // Read beside the user's own photos; a failure is raised below, after theirs.
   const importing = io.googlePhotos?.listPhotos();
   importing?.catch(() => {});
-  const result = await collect(await children(io, "items/"), async (url) => {
-    return loadLibraryPhotos(io, url);
-  });
+  const entries = await childEntries(io, "items/");
+  const now = Date.now();
+  const stamps = new Map(entries.map((entry) => [entry.url, stampOf(entry, now)]));
+  const result = await collect(
+    entries.map(({ url }) => url),
+    async (url) => {
+      const stamp = stamps.get(url);
+      const before = known.get(url);
+      if (before && before.stamp === stamp) return [...before.photos];
+      known.delete(url);
+      const photos = await loadLibraryPhotos(io, url);
+      if (stamp) known.set(url, { stamp, photos });
+      return photos;
+    },
+  );
+  for (const url of known.keys()) if (!stamps.has(url)) known.delete(url);
   const imported = await importing;
   if (imported) {
     result.items.push(...imported.items);
