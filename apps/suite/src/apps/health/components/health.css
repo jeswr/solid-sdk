@@ -458,6 +458,16 @@
   gap: var(--space-3);
   padding-top: var(--space-5);
 }
+/* The button stays in reach while the fields scroll under it, on a phone and in a short window. */
+.hlt-sheet form .hlt-form-actions {
+  position: sticky;
+  bottom: calc(-1 * var(--space-6));
+  z-index: 1;
+  margin: 0 calc(-1 * var(--space-6)) calc(-1 * var(--space-6));
+  padding: var(--space-3) var(--space-6) calc(var(--space-4) + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
 .hlt-save-status {
   position: fixed;
   bottom: var(--space-4);

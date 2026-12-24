@@ -1580,10 +1580,18 @@ button.mon-chip:not(:disabled):hover {
   flex-wrap: wrap;
   gap: var(--space-2);
 }
+/* The button stays in reach while the fields scroll under it, on a phone and in a short window. */
 .mon-entry-actions {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
+  position: sticky;
+  bottom: calc(-1 * var(--space-6));
+  z-index: 1;
+  margin: 0 calc(-1 * var(--space-6)) calc(-1 * var(--space-6));
+  padding: var(--space-3) var(--space-6) calc(var(--space-4) + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--border);
+  background: var(--surface);
 }
 .mon-entry-actions > :first-child {
   flex: 1;
@@ -1832,18 +1840,9 @@ button.mon-chip:not(:disabled):hover {
   }
 }
 @media (max-width: 599px) {
-  /* The sheet keeps its button in reach while the fields scroll under it. */
   .mon-entry .mon-two-fields {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--space-3);
-  }
-  .mon-entry-actions {
-    position: sticky;
-    bottom: calc(-1 * var(--space-6));
-    margin: 0 calc(-1 * var(--space-6)) calc(-1 * var(--space-6));
-    padding: var(--space-3) var(--space-6) calc(var(--space-4) + env(safe-area-inset-bottom));
-    border-top: 1px solid var(--border);
-    background: var(--surface);
   }
   .mon-dialog:has(.mon-entry-kind [value="transfer"]) [data-slot="dialog-description"] {
     position: absolute;

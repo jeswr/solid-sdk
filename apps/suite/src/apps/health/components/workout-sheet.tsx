@@ -254,12 +254,12 @@ export function WorkoutSheet({
                 : null
             }
             onChange={chooseStart}
+            hint={
+              fields.start === null
+                ? "Set as if you have just finished. Type another start, such as “yesterday 6pm”."
+                : "Try yesterday 6pm or Mon 9am."
+            }
           />
-          {fields.start === null && (
-            <p className="hlt-muted hlt-small">
-              Set as if you have just finished. Type another start as “yesterday 6pm”.
-            </p>
-          )}
           <p role="alert">{errors.start}</p>
           {kind.distance && (
             <>
