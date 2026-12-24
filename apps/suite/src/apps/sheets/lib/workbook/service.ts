@@ -4,6 +4,7 @@
 // AUTHORED-BY Claude Opus 5.6
 
 import { createPodScopedFetch, RedirectRefusedError, refuseRedirects } from "@jeswr/guarded-fetch";
+import { withWriteAccess } from "@jeswr/storage-client";
 import type { SessionResourceGrant } from "@/shell/session/types";
 import type { WorkbookCollaboration } from "../collaboration/persistence";
 import { validateCommentSnapshot } from "../comments/anchors";
@@ -96,7 +97,10 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
     const url = sharedLink(container);
     const access = accountAccess.get(url);
     const transport = createPodScopedFetch(url, {
-      fetch: refuseRedirects(access ? options.fetch : anonymously),
+      // With the account, a server that doesn't say so is asked whether it may edit.
+      fetch: access
+        ? withWriteAccess(refuseRedirects(options.fetch))
+        : refuseRedirects(anonymously),
     });
     return {
       url,

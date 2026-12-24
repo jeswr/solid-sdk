@@ -21,6 +21,7 @@ test("entry points expose the storage client and testing surface", () => {
     "toStorageError",
     "wacAllowOf",
     "wacUserAllow",
+    "withWriteAccess",
   ]);
   expect(Object.keys(errors).sort()).toEqual([
     "MAX_PROBLEM_BYTES",

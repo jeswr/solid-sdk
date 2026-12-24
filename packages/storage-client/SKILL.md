@@ -212,6 +212,7 @@ Solid read side (ADR-003 §6):
   WAC-Allow reading (apps must not hand-parse `user=` and treat missing modes as read-only).
   `wacUserAllow(headers | string | null)` keeps the reason: `known` (modes), `unknown` (may be
   the anonymous view: never a denial) or `absent` (no header, malformed, no or empty `user`).
+  `withWriteAccess(fetch)` asks servers without the header, once per Turtle document read.
   `read` sends Accept, If-None-Match and `Range: bytes=…` (206). Only 200, a requested 206 and a
   conditional 304 succeed; any other 2xx/3xx is `invalid-response`. `body` is the live stream;
   `bytes()/text()/blob()` buffer that same stream once (use one or the other). A body failing

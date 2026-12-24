@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { refuseRedirects } from "@jeswr/guarded-fetch";
-import { createAccessClient } from "@jeswr/pod-access";
+import { createAccessClient, wacViewRefusal } from "@jeswr/pod-access";
 import {
   type AgentRef,
   isRoleError,
@@ -95,8 +95,9 @@ export interface FormAccessControl {
 /**
  * Opens a form for answers: its audience can read the form's own document, and can add documents
  * to its answers folder. They cannot list that folder, or read, change or remove what is in it:
- * what is inside inherits access for the owner alone. Only Web Access Control, where adding is a
- * permission of its own (Append), is supported; every other storage is refused.
+ * what is inside inherits access for the owner alone. This is written as Web Access Control, where
+ * adding is a permission of its own (Append). `session` and `storage` show a pod with ACP that way
+ * too (`wacView`); every other storage is refused.
  */
 export function createFormAccess(
   storage: StorageClient,
@@ -289,9 +290,22 @@ async function settle(work: Promise<void>): Promise<PromiseSettledResult<void>> 
   const [result] = await Promise.allSettled([work]);
   return result;
 }
+/** Why the pod's rules could not be shown as Web Access Control, under what the caller made of it. */
+function refusalUnder(cause: unknown): ReturnType<typeof wacViewRefusal> {
+  for (let error = cause; error instanceof Error; error = error.cause) {
+    const refused = wacViewRefusal(error);
+    if (refused) return refused;
+  }
+  return undefined;
+}
 function refusal(cause: unknown, otherwise: FormAccessProblem): FormAccessError {
   if (cause instanceof FormAccessError) return cause;
-  if (isRoleError(cause) && cause.code === "unsupported")
+  const refused = refusalUnder(cause);
+  if (
+    (isRoleError(cause) && cause.code === "unsupported") ||
+    refused === "unsupported" ||
+    refused === "open"
+  )
     return new FormAccessError("unsupported", { cause });
   return new FormAccessError(otherwise, { cause });
 }
