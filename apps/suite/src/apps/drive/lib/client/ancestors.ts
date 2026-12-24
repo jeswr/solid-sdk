@@ -17,6 +17,7 @@ import {
   privateAcl,
   requireAccess,
   samePolicy,
+  type VerifyAccess,
 } from "./access";
 import { discardVersion, ownsEmptyContainer } from "./cleanup";
 import {
@@ -257,7 +258,7 @@ export function ancestorGuard(options: {
     decision: Exclude<ContainerPolicy, { kind: "owner-only" }>,
     onCreated?: (response: Response) => void,
     put = () => options.putFolder(url),
-    verifyAccess?: () => Promise<void>,
+    verifyAccess?: VerifyAccess,
     effects: CommitEffects = {},
   ): Promise<{ response: Response; policy?: OwnAccess }> => {
     const binding = await bindAccess(access, url, url, true);
@@ -282,8 +283,9 @@ export function ancestorGuard(options: {
         arm: [compensation, ...(effects.arm ?? [])],
         rechecks: [
           async () => {
-            await verifyAccess?.();
-            await binding.recheck();
+            const look = access.looks.fresh();
+            await verifyAccess?.(look);
+            await binding.recheck(look);
           },
         ],
         step: put,
@@ -299,8 +301,8 @@ export function ancestorGuard(options: {
             ...(endpoint ? { ownAcl: { url: endpoint, etag: null } } : {}),
           });
         }
-        await verifyAccess?.();
-        await binding.recheck();
+        await verifyAccess?.(access.looks.recent());
+        await binding.recheck(access.looks.recent());
         const policy =
           decision.kind === "archived"
             ? await install(url, decision.acl, decision.from, {
@@ -320,7 +322,7 @@ export function ancestorGuard(options: {
         if (policy) {
           installed = policy;
           binding.installed(policy);
-          await binding.recheck();
+          await binding.recheck(access.looks.recent());
         }
         compensation.disarm();
         return { response, ...(policy ? { policy } : {}) };
@@ -499,7 +501,7 @@ export function ancestorGuard(options: {
     decision: ContainerPolicy,
     onCreated?: (response: Response) => void,
     put?: () => Promise<Response>,
-    verifyAccess?: () => Promise<void>,
+    verifyAccess?: VerifyAccess,
     effects?: CommitEffects,
   ): Promise<{ response: Response; policy?: OwnAccess }> => {
     requirePolicy(decision, ["inherit-verified", "archived", "owner-only"]);
@@ -535,7 +537,10 @@ export function ancestorGuard(options: {
         } else if (current.headers.get("x-solid-demo-access-control") !== "none") {
           // A reappearing historical folder has an original audience. Only omit
           // its ledger when current inheritance is verified to be no wider.
-          const inherited = requireAccess(await access.effective(url, true), url);
+          const inherited = requireAccess(
+            await access.effective(url, true, false, access.looks.recent()),
+            url,
+          );
           if (original && accessGains(access.forResource(original, url), inherited).length)
             policy = original;
         }
@@ -575,7 +580,7 @@ export function ancestorGuard(options: {
       from: string,
       put: () => Promise<Response>,
       onCreated: (response: Response) => void,
-      verifyAccess?: () => Promise<void>,
+      verifyAccess?: VerifyAccess,
       effects?: CommitEffects,
     ) =>
       resource(

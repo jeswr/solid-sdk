@@ -196,16 +196,51 @@ function accessMode(headers: Headers, wacHeaders: ReadonlySet<string>): string {
 
 /**
  * What one look at the access of several items has read so far. Items in the same folder share
- * the folders above them, so one look reads each address once. A later look starts empty: nothing
- * read in one may stand in for the next, and the last checks before a write read for themselves.
+ * the folders above them, so one look reads each address once. The last checks before a write
+ * always start a new look (`AccessLooks.fresh`): nothing read earlier may stand in for them.
  */
 export type AccessLook = Map<string, Promise<unknown>>;
+
+/** Check access again, as part of this look. */
+export type VerifyAccess = (look: AccessLook) => Promise<void>;
+
+/** How long checks that are not the last before a write may share what one look read. */
+const LOOK_MS = 5_000;
+/**
+ * One operation checks access many times, often twice with nothing written in between. Those
+ * checks share the last look, which ends with any write of this client's own, with a new
+ * operation, and after a few seconds. A change they miss is still found before the next write.
+ */
+function accessLooks() {
+  let look: AccessLook = new Map();
+  let until = 0;
+  const fresh = (): AccessLook => {
+    look = new Map();
+    until = Date.now() + LOOK_MS;
+    return look;
+  };
+  return {
+    /** For the checks immediately before a write. */
+    fresh,
+    /** For captures, which are checked again before a write, and for checks after one. */
+    recent: (): AccessLook => (Date.now() < until ? look : fresh()),
+    forget: (): void => {
+      until = 0;
+    },
+  };
+}
 function once<T>(look: AccessLook | undefined, key: string, read: () => Promise<T>): Promise<T> {
   if (!look) return read();
   let pending = look.get(key) as Promise<T> | undefined;
   if (!pending) {
     pending = read();
     look.set(key, pending);
+    // Only an answer may be shared: a failed read is tried again by the next check.
+    const drop = () => look.get(key) === pending && look.delete(key);
+    pending.then((value) => {
+      const { ok, status } = value as { ok?: boolean; status?: unknown };
+      if (status === "unknown" || (ok === false && status !== 404)) drop();
+    }, drop);
   }
   return pending;
 }
@@ -220,6 +255,7 @@ export function accessControl(
   },
 ) {
   const auxiliaryResources = new Set<string>();
+  const looks = accessLooks();
   /** Ordinary content must never create, replace or remove an access-control document,
    * including encoded names, implicit ancestors and custom discovered endpoints.
    * ACL installation uses its separate conditional policy-write seam.
@@ -524,6 +560,7 @@ export function accessControl(
     }
   };
   return {
+    looks,
     assertContentDestination,
     recordCreation(resource: string, headers: Headers): void {
       creations.set(resource, new Headers(headers));
@@ -690,7 +727,8 @@ export async function bindAccess(
   destinationOnly = false,
   capturedSource?: AccessState,
 ) {
-  const resolve = async (url: string, look: AccessLook = new Map()) => {
+  const look = access.looks.recent();
+  const resolve = async (url: string, look: AccessLook) => {
     const creation = access.creationReceipt(url);
     const [state, defaults] = await Promise.all([
       access.effective(url, false, true, look),
@@ -725,7 +763,7 @@ export async function bindAccess(
     }
     return resolved;
   };
-  let source = await resolve(from);
+  let source = await resolve(from, look);
   if (capturedSource) {
     if (capturedSource.status === "unknown") throw new DriveAccessError(capturedSource.cause);
     if (
@@ -737,7 +775,7 @@ export async function bindAccess(
     )
       throw new DriveAccessChangedError(["The copied ACL differs from its access binding"]);
   }
-  let destination = from === to ? source : await resolve(to);
+  let destination = from === to ? source : await resolve(to, look);
   let destinationOwn = destination.own;
   const retired = new Set<string>();
   const acceptCreation = (url: string, baseline: typeof source) => {
@@ -829,7 +867,7 @@ export async function bindAccess(
       };
       if (from === to) source = destination;
     },
-    async recheck(look: AccessLook = new Map()): Promise<void> {
+    async recheck(look: AccessLook = access.looks.fresh()): Promise<void> {
       acceptCreation(from, source);
       acceptCreation(to, destination);
       // `resolve` reads both ends afresh; one resource at both ends is read once. A failure

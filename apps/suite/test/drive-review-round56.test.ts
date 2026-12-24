@@ -99,9 +99,13 @@ it("round 56: replacement compensation preserves an owner-and-Bob ACL installed 
 });
 
 it.each([
-  "copy",
-  "rename",
-])("round 56: %s refuses a concurrent destination ACL revocation before install", async (step) => {
+  // The checks before install share one HEAD; install then discovers the resource itself.
+  ["copy", 2, "before install"],
+  ["rename", 2, "before install"],
+  // The last HEAD is the one just before the PUT, which then has to be refused by its condition.
+  ["copy", 3, "during install"],
+  ["rename", 3, "during install"],
+] as const)("round 56: %s refuses a concurrent destination ACL revocation (HEAD %d, %s)", async (step, head, when) => {
   const f = await rdfPod();
   const from = `${PUBLIC}placeholder`,
     to = `${PUBLIC}copy`;
@@ -112,8 +116,7 @@ it.each([
   let checks = 0;
   f.after(async (url, method, response) => {
     if (url === to && method === "PUT" && response.ok) created = true;
-    // Install discovers the resource after the caller's HEAD and the binding's.
-    if (!installed && created && url === to && method === "HEAD" && ++checks === 3) {
+    if (!installed && created && url === to && method === "HEAD" && ++checks === head) {
       installed = true;
       f.policies.set(`${to}.policy`, revoked);
     }
@@ -126,7 +129,8 @@ it.each([
   ).rejects.toThrow();
   expect(installed).toBe(true);
   expect(f.pod.has(from)).toBe(true);
-  expect(f.calls).not.toContainEqual({ url: `${to}.policy`, method: "PUT" });
+  if (when === "before install")
+    expect(f.calls).not.toContainEqual({ url: `${to}.policy`, method: "PUT" });
   expect(f.policies.get(`${to}.policy`)).toBe(revoked);
   expect(f.calls).not.toContainEqual({ url: to, method: "DELETE" });
 });

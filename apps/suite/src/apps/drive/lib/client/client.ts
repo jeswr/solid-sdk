@@ -39,6 +39,7 @@ import {
   privateAcl,
   requireAccess,
   resourceDiscoveryOptions,
+  type VerifyAccess,
 } from "./access";
 import {
   type ArchivedAcl,
@@ -65,7 +66,7 @@ import { DriveDeletePendingError, deletionControl, isDeletionFailure } from "./d
 import { protectionLedger } from "./protection-ledger";
 import { containerData, containsGraph, relocate, sameGraph } from "./rdf";
 import { holdsBytes, readBackTooLarge, storedValidator } from "./read-back";
-import { bridgeServerGaps, isCheckedTag } from "./server-gaps";
+import { alreadyBridged, bridgeServerGaps, isCheckedTag } from "./server-gaps";
 import { sourceOperation } from "./source-operations";
 import { withWorkbook } from "./workbook";
 
@@ -459,9 +460,9 @@ function verifyScopeHeaders(scope: AccessScope, url: string, headers: Headers): 
   for (const check of scope) check.binding.verifyEndpoint?.(url, headers);
 }
 
+const DISCOVERY_MS = 60_000;
 const RECHECKED_AT_ONCE = 8;
-async function recheckScope(scope: AccessScope): Promise<void> {
-  const look: AccessLook = new Map();
+async function recheckScope(scope: AccessScope, look: AccessLook = new Map()): Promise<void> {
   const checks = [...scope];
   // A folder has a check for each item in it. Several are read at once, and all of those have
   // ended before the first that failed is rolled back.
@@ -614,7 +615,18 @@ export function createSolidDriveClient(options: {
   onProtectionChange?: (url: string) => void;
 }): DriveClient {
   const { storageUrl } = options;
-  const http = wacView(bridgeServerGaps(options.fetch), storageUrl);
+  const bridge = bridgeServerGaps(options.fetch);
+  const view = wacView(bridge, storageUrl);
+  // Access read before a write of our own says nothing about access after it.
+  const http = alreadyBridged(async (input, init) => {
+    const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+    if (/^(GET|HEAD)$/i.test(method)) return view(input, init);
+    try {
+      return await view(input, init);
+    } finally {
+      access.looks.forget();
+    }
+  }, bridge);
   // Some servers count access documents as part of the folder they are in, so writing one gives
   // that folder a new version, as writing a file in it does.
   const access = accessControl(http, storageUrl, {
@@ -625,6 +637,8 @@ export function createSolidDriveClient(options: {
   const deletion = deletionControl(http, errorFor);
   const protection = async (url: string): Promise<{ protectionRequired?: true }> =>
     (await ledger.get(url)) ? { protectionRequired: true } : {};
+  /** For each operation in progress, until when the walk of the pod at its start may be used. */
+  const discoveries = new WeakMap<DriveClient, { until: number }>();
   let owner = options.webId;
   // Scoped to this authenticated client; listings retain their declared metadata for HEAD users.
   const resources = new Map<string, Resource>();
@@ -747,13 +761,26 @@ export function createSolidDriveClient(options: {
     }));
   };
 
-  const prepareContentTargets = async (targets: readonly string[]): Promise<void> => {
+  const prepareContentTargets = async (
+    client: DriveClient,
+    targets: readonly string[],
+  ): Promise<void> => {
+    const operation = discoveries.get(client);
+    access.looks.forget();
     for (const target of targets) {
       access.assertContentDestination(target);
       // Pending deletion owns both endpoints; preserve its specific retry signal.
       await deletion.guard(target);
     }
-    await discoverContentTargets(http, storageUrl, access, targets);
+    // The walk reads every item in the pod. The steps of one operation share the walk made at its
+    // start, for as long as a walk of a large pod may take itself. What it found stays known, so
+    // each write is still checked against it, and against everything the steps themselves see.
+    if (operation && Date.now() < operation.until)
+      for (const target of targets) access.assertContentDestination(target);
+    else {
+      await discoverContentTargets(http, storageUrl, access, targets);
+      if (operation) operation.until = Date.now() + DISCOVERY_MS;
+    }
   };
 
   const stat = async (
@@ -1070,7 +1097,7 @@ export function createSolidDriveClient(options: {
     url: string,
     init: PayloadWrite,
     creating = false,
-    verifyAccess?: () => Promise<void>,
+    verifyAccess?: VerifyAccess,
     scope: AccessScope = new Set(),
     effects: Omit<CommitEffects, "onCommit"> &
       Pick<CommitChecks, "identityChecks" | "policyGuards" | "verifyHeaders"> & {
@@ -1099,6 +1126,7 @@ export function createSolidDriveClient(options: {
     // validator before the post-write check. Standalone writes use the same helper.
     const binding =
       !creating && !verifyAccess ? await bindAccess(access, url, url, true) : undefined;
+    // Something private is read once more by itself, whatever the other checks have just seen.
     const verifyProtection = async () => {
       if (required && accessGains(required, requireAccess(await access.effective(url), url)).length)
         throw new DriveAccessError("Owner-only protection changed");
@@ -1140,7 +1168,7 @@ export function createSolidDriveClient(options: {
         () =>
           rawPut(url, "", { "content-type": init.headers["content-type"], "if-none-match": "*" }),
         () => {},
-        () => recheckScope(scope),
+        (look) => recheckScope(scope, look),
       );
       headers.delete("if-none-match");
       // The empty placeholder's validator authorizes only this conditional content PUT.
@@ -1255,9 +1283,10 @@ export function createSolidDriveClient(options: {
       arm: [...(binding ? [compensation] : []), ...(effects.arm ?? [])],
       rechecks: [
         async () => {
-          await binding?.recheck();
-          await recheckScope(scope);
-          await verifyAccess?.();
+          const look = access.looks.fresh();
+          await binding?.recheck(look);
+          await recheckScope(scope, look);
+          await verifyAccess?.(look);
           await verifyProtection();
         },
       ],
@@ -1296,9 +1325,9 @@ export function createSolidDriveClient(options: {
     });
     try {
       versions.committed(parents, response);
-      await binding?.recheck();
-      await recheckScope(scope);
-      await verifyAccess?.();
+      await binding?.recheck(access.looks.recent());
+      await recheckScope(scope, access.looks.recent());
+      await verifyAccess?.(access.looks.recent());
       await verifyProtection();
       // Access HEADs cannot certify the bytes we just wrote. Keep recovery
       // armed until this PUT's own receipt survives every post-write await.
@@ -1428,7 +1457,7 @@ export function createSolidDriveClient(options: {
     body: Blob | string,
     opts: WriteOptions,
     policy: WritePolicy,
-    verifyAccess?: () => Promise<void>,
+    verifyAccess?: VerifyAccess,
     scope: AccessScope = new Set(),
     effects?: Omit<CommitEffects, "onCommit"> &
       Pick<CommitChecks, "verifyHeaders"> & {
@@ -1779,7 +1808,7 @@ export function createSolidDriveClient(options: {
   const deleteSnapshot = async (
     source: SourceSnapshot,
     deleted: string[],
-    verifyCopy: (source: SourceSnapshot) => Promise<void>,
+    verifyCopy: VerifyAccess,
     recovery: ((url: string) => string) | undefined,
     retired: (url: string) => void,
     identityCheck: (source: SourceSnapshot) => Promise<void>,
@@ -1789,8 +1818,8 @@ export function createSolidDriveClient(options: {
     scope: AccessScope = new Set(),
     policyGuards: readonly PolicyIdentity[] = [],
   ) => {
-    await verifyCopy(source);
     if (source.children?.length) {
+      await verifyCopy(access.looks.fresh());
       for (const child of source.children)
         await deleteSnapshot(
           child,
@@ -1822,7 +1851,6 @@ export function createSolidDriveClient(options: {
         throw new DriveError("conflict", 409, source.url);
       if (current.etag !== versions.current(source.url, source.etag))
         throw new DriveError("conflict", 412, source.url);
-      await verifyCopy(source);
     }
     await deleteVersion(
       source.url,
@@ -1835,7 +1863,7 @@ export function createSolidDriveClient(options: {
         },
         rechecks: [
           async () => {
-            await verifyCopy(source);
+            await verifyCopy(access.looks.fresh());
           },
         ],
         identityChecks: [
@@ -1860,14 +1888,14 @@ export function createSolidDriveClient(options: {
     to: string,
     created: CreatedResource[],
     bindAccess: (url: string, policy?: OwnAccess) => Promise<void>,
-    verifyAccess: () => Promise<void>,
+    verifyAccess: VerifyAccess,
     compensation: Compensation,
     scope: AccessScope,
     /** Called as each item begins and once it is complete. */
     onItem: (complete: boolean) => void,
   ) => {
     onItem(false);
-    await verifyAccess();
+    await verifyAccess(access.looks.recent());
     const policy =
       source.targetAccess ?? (source.access.status === "known" ? source.access.policy : undefined);
     if (source.children) {
@@ -1881,7 +1909,10 @@ export function createSolidDriveClient(options: {
       if (policy) decision = { kind: "archived", acl: policy, from: source.url };
       else if (source.demo) decision = { kind: "inherit-verified" };
       else {
-        const inherited = requireAccess(await access.effective(to, true), to);
+        const inherited = requireAccess(
+          await access.effective(to, true, false, access.looks.recent()),
+          to,
+        );
         // Ordinary moves retain inheritance when it is no wider than the
         // source. Confirmed widening gets a ledger and an explicit ACL instead.
         decision =
@@ -1908,7 +1939,7 @@ export function createSolidDriveClient(options: {
         { arm: [compensation] },
       );
       if (result.policy) await bindAccess(to, result.policy);
-      await verifyAccess();
+      await verifyAccess(access.looks.recent());
       const data = relocate(source.data as Store, [[source.url, to]]);
       if (data.size) {
         await write(
@@ -1929,7 +1960,7 @@ export function createSolidDriveClient(options: {
             },
           },
         );
-        await verifyAccess();
+        await verifyAccess(access.looks.recent());
         const current = await listing(to);
         checkContainerVersion(resource, current.etag);
         if (!sameGraph(data, containerData(current.dataset, to)))
@@ -1995,7 +2026,7 @@ export function createSolidDriveClient(options: {
           },
         },
       );
-      await verifyAccess();
+      await verifyAccess(access.looks.recent());
     }
     onItem(true);
   };
@@ -2243,7 +2274,7 @@ export function createSolidDriveClient(options: {
     to: string,
     privateOwner?: string,
     archiveContainers?: (archive: string) => Promise<void>,
-    verifyAccess?: () => Promise<void>,
+    verifyAccess?: VerifyAccess,
     scope: AccessScope = new Set(),
   ) => {
     if (!source.demo) {
@@ -2272,9 +2303,9 @@ export function createSolidDriveClient(options: {
             dataset: privateAcl(node.url, privateOwner),
           };
         }
-        await verifyAccess?.();
+        await verifyAccess?.(access.looks.recent());
         await archiveContainers?.(JSON.stringify(containers));
-        await verifyAccess?.();
+        await verifyAccess?.(access.looks.recent());
         await write(
           policyArchiveOf(to) as string,
           JSON.stringify(archive),
@@ -2286,7 +2317,7 @@ export function createSolidDriveClient(options: {
           undefined,
           scope,
         );
-        await verifyAccess?.();
+        await verifyAccess?.(access.looks.recent());
       } else {
         for (const node of snapshots(source)) {
           const saved = await recoveryPolicy(
@@ -2342,8 +2373,8 @@ export function createSolidDriveClient(options: {
     const effective = capturedAccess(source);
     requireAccess(effective, from);
     if (effective.status === "known") source.inheritedAccess = effective.policy;
-    const verifyMerge = async () => {
-      await binding.recheck();
+    const verifyMerge = async (look: AccessLook) => {
+      await binding.recheck(look);
       for (const identity of [
         ...capturedGuards,
         { url: from, etag: validator(from, original.etag), verifyHeaders: source.verifyHeaders },
@@ -2426,7 +2457,7 @@ export function createSolidDriveClient(options: {
         resource.protection = result.policy;
       }
       created = true;
-      await binding.recheck();
+      await binding.recheck(access.looks.recent());
     } catch (error) {
       if (!(error instanceof DriveError && error.kind === "conflict")) {
         await compensation.rollback();
@@ -2443,7 +2474,7 @@ export function createSolidDriveClient(options: {
     const check = { binding, compensation, until: from };
     const recheck = () => recheckScope(new Set([check]));
     try {
-      await binding.recheck();
+      await binding.recheck(access.looks.recent());
       const current = await listing(to);
       versions.track(to);
       if (created) checkContainerVersion(resource, current.etag);
@@ -2496,12 +2527,12 @@ export function createSolidDriveClient(options: {
           },
         },
       );
-      await binding.recheck();
+      await binding.recheck(access.looks.recent());
       const verified = await listing(to);
       checkContainerVersion(resource, verified.etag);
       if (!sameGraph(data, containerData(verified.dataset, to)))
         throw new DriveError("conflict", 409, to);
-      await binding.recheck();
+      await binding.recheck(access.looks.recent());
       scope.add(check);
       return {
         recheck,
@@ -2601,7 +2632,10 @@ export function createSolidDriveClient(options: {
           affected(source, false);
           if (inherited.length > 0) {
             const current = requireAccess(effective.get(source) as AccessState, from);
-            const destination = requireAccess(await access.effective(to, true), to);
+            const destination = requireAccess(
+              await access.effective(to, true, false, access.looks.recent()),
+              to,
+            );
             let approvedDestination = acceptedAccess ?? destination;
             const widened = new Set<string>();
             for (const node of inherited)
@@ -2651,9 +2685,9 @@ export function createSolidDriveClient(options: {
         for (const binding of bindings.values()) register(binding);
         let accessFailure = false;
         let widenedAccess: readonly string[] | undefined;
-        const verifyAccess = async () => {
+        const verifyAccess = async (look: AccessLook) => {
           accessFailure = true;
-          await recheckScope(scope);
+          await recheckScope(scope, look);
           accessFailure = false;
           for (const identity of capturedGuards)
             await checkResourceIdentity(
@@ -2668,7 +2702,7 @@ export function createSolidDriveClient(options: {
         const bindDestination = async (url: string, policy?: OwnAccess) => {
           let binding = bindings.get(url);
           if (!binding) {
-            await verifyAccess();
+            await verifyAccess(access.looks.recent());
             binding = await bindAccess(access, `${from}${url.slice(to.length)}`, url);
             bindings.set(url, binding);
             register(binding);
@@ -2679,7 +2713,7 @@ export function createSolidDriveClient(options: {
             const resource = created.find((resource) => resource.url === url) as CreatedResource;
             resource.protection = policy;
           }
-          await verifyAccess();
+          await verifyAccess(access.looks.recent());
         };
         const deleted: string[] = [];
         let copied = 0;
@@ -2740,6 +2774,8 @@ export function createSolidDriveClient(options: {
           watch?.signal?.throwIfAborted();
           if (moving) {
             await beforeDelete?.();
+            // Read again: a change found before any deletion can still be put to the person.
+            access.looks.forget();
             verifyingCopy = true;
             const capture = async (node: SourceSnapshot) => {
               const url = `${to}${node.url.slice(from.length)}`;
@@ -2789,7 +2825,7 @@ export function createSolidDriveClient(options: {
             for (const url of sourceUrls(source)) {
               // Each destination is checked again immediately before its source's
               // DELETE, since another child deletion may give a concurrent tab time.
-              await verifyAccess();
+              await verifyAccess(access.looks.recent());
               await verifyDestination({ url });
             }
             watch?.signal?.throwIfAborted();
@@ -2798,9 +2834,9 @@ export function createSolidDriveClient(options: {
             await deleteSnapshot(
               source,
               deleted,
-              async () => {
+              async (look) => {
                 await beforeDelete?.();
-                await verifyAccess();
+                await verifyAccess(look);
               },
               (url) => `${to}${url.slice(from.length)}`,
               (url) => {
@@ -2818,7 +2854,7 @@ export function createSolidDriveClient(options: {
             );
             // Source retirement includes durable local work. Check surviving
             // access while partial-transfer recovery is still available.
-            await verifyAccess();
+            await verifyAccess(access.looks.recent());
             for (const node of nodes) await verifyDestination(node);
           } else {
             // Copy also reports success only for the versions our PUTs created.
@@ -3012,8 +3048,8 @@ export function createSolidDriveClient(options: {
       const capturedEtag = opts.ifMatch ?? observed.etag;
       assertVersion({ url, etag: validator(url, capturedEtag) }, observed.etag, errorFor);
       const verifyHeaders = access.captureEndpoint(url, capturedHeaders);
-      const verify = async () => {
-        await recheckScope(scope);
+      const verify = async (look: AccessLook = access.looks.fresh()) => {
+        await recheckScope(scope, look);
         for (const recheck of opts.commit?.rechecks ?? []) await recheck();
       };
       const identityCheck = async () => {
@@ -3105,7 +3141,7 @@ export function createSolidDriveClient(options: {
         );
       }
       if (recovery) {
-        await verify();
+        await verify(access.looks.recent());
         for (const identity of survivors)
           await checkResourceIdentity(
             identity.url,
@@ -3190,6 +3226,7 @@ export function createSolidDriveClient(options: {
         (held) => {
           const scoped = { ...this };
           scopes.set(scoped, held);
+          discoveries.set(scoped, discoveries.get(this) ?? { until: 0 });
           accessScopes.set(scoped, accessScopes.get(this) ?? new Set());
           return work(scoped);
         },
@@ -3201,10 +3238,10 @@ export function createSolidDriveClient(options: {
         [url],
         async () => {
           requirePolicy(args[2], ["protect-ancestors", "owner-only"]);
-          await prepareContentTargets([url]);
-          await recheckScope(scopeFor(this));
+          await prepareContentTargets(this, [url]);
+          await recheckScope(scopeFor(this), access.looks.recent());
           const saved = await write(url, ...args, undefined, scopeFor(this));
-          await recheckScope(scopeFor(this));
+          await recheckScope(scopeFor(this), access.looks.recent());
           return saved;
         },
         scopes.get(this),
@@ -3212,7 +3249,7 @@ export function createSolidDriveClient(options: {
     },
     async createFolder(url, policy) {
       requirePolicy(policy, ["inherit-verified", "archived", "owner-only"]);
-      await prepareContentTargets([url]);
+      await prepareContentTargets(this, [url]);
       await createFolder(url, policy);
     },
     mergeContainer(from, to, policy, opts) {
@@ -3220,15 +3257,15 @@ export function createSolidDriveClient(options: {
         [from, to],
         async () => {
           requirePolicy(policy, ["preserve-source"]);
-          await prepareContentTargets([to]);
+          await prepareContentTargets(this, [to]);
           return mergeContainer(from, to, policy, scopeFor(this), opts);
         },
         scopes.get(this),
       );
     },
-    prepareTrash: async (url, decision) => {
+    async prepareTrash(url, decision) {
       requirePolicy(decision, ["owner-only"]);
-      await prepareContentTargets([url]);
+      await prepareContentTargets(this, [url]);
       const webId = decision.webId;
       if (webId) owner = webId;
       const response = await http(url, { method: "HEAD" });
@@ -3261,7 +3298,7 @@ export function createSolidDriveClient(options: {
         [from, to],
         async (held) => {
           requirePolicy(policy, ["preserve-source"]);
-          await prepareContentTargets([to]);
+          await prepareContentTargets(this, [to]);
           return copy(from, to, policy, held, scopeFor(this), opts);
         },
         scopes.get(this),
@@ -3272,7 +3309,7 @@ export function createSolidDriveClient(options: {
         [from, to],
         async (held) => {
           requirePolicy(args[0], ["preserve-source", "confirm-move"]);
-          await prepareContentTargets([from, to]);
+          await prepareContentTargets(this, [from, to]);
           return move(from, to, args[0], args[1], held, scopeFor(this));
         },
         scopes.get(this),
@@ -3282,9 +3319,9 @@ export function createSolidDriveClient(options: {
       return sourceOperation(
         [url],
         async (held) => {
-          await prepareContentTargets([url]);
+          await prepareContentTargets(this, [url]);
           const scope = scopeFor(this);
-          await recheckScope(scope);
+          await recheckScope(scope, access.looks.recent());
           await remove(url, opts, held, scope);
           for (const check of scope) check.binding.retire(url);
         },
