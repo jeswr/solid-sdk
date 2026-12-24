@@ -1586,6 +1586,14 @@ tr:focus .drv-star {
   }
 }
 @media (max-width: 767px) {
+  /* One line of a phone ends before the words that were found. */
+  .drv-match {
+    display: -webkit-box;
+    padding-bottom: var(--space-2);
+    white-space: normal;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
   /* The buttons are stacked from the last to the first there. */
   .drv-tree-add {
     order: 1;

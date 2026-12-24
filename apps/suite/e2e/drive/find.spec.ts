@@ -39,6 +39,14 @@ test("words inside a PDF find it, and show where they are", async ({ page }) => 
   const guide = row(page, "Lisbon on foot.pdf");
   await expect(guide).toBeVisible();
   await expect(guide.locator("mark")).toHaveText(["polished", "stone"]);
+  // On a phone the line used to end before the words that were found.
+  const cut = await guide.locator(".drv-match").evaluate((line) => {
+    const [within, mark] = [line, line.querySelector("mark")].map((node) =>
+      (node as Element).getBoundingClientRect(),
+    ) as [DOMRect, DOMRect];
+    return mark.right > within.right + 1 || mark.bottom > within.bottom + 1;
+  });
+  expect(cut).toBe(false);
   await expect(page.getByText("Inside files", { exact: true })).toBeVisible();
   await expect(footnote(page)).not.toContainText("Still");
   await accessible(page);
@@ -104,6 +112,10 @@ test("Move starts beside the file, and finds a folder by its name", async ({ pag
   await page.keyboard.press("Enter");
   await expect(move).toBeHidden();
   await expect(row(page, "Interview notes.md")).toHaveCount(0);
+  // The row goes at once; loading a page before the move is done would cut it short.
+  await expect(
+    page.locator("[data-sonner-toast]").filter({ hasText: /^Moved .*Interview notes/ }),
+  ).toBeVisible();
   await page.goto("/drive/search?q=interview%20notes");
   await expect(row(page, "Interview notes.md")).toContainText("Little Lantern");
 });
