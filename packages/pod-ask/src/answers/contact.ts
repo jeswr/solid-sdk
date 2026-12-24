@@ -133,7 +133,7 @@ export const wroteBack: Answerer = (context) => {
   return result(
     "fact",
     after
-      ? `Yes. ${wrote(sent, topic, corpus)}`
+      ? `You have written since their last message. ${wrote(sent, topic, corpus)}`
       : `Not since their last message, as far as your pod shows. ${wrote(theirs, topic, corpus)}${unsent}`,
     [...(after ? [sent] : []), theirs, ...(draft ? [draft] : [])],
     understood,

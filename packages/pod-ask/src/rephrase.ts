@@ -110,7 +110,7 @@ const RULES: readonly (readonly [RegExp, string, string?])[] = (
       "How much did I last pay for $1?",
     ],
     [
-      "how much (?:is|are|does|do) (?:my |the |our )?(.{2,40}?)(?: cost(?: me| us)?)?(?: (?:a|per|each|every) (?:month|year|week))?",
+      "how much (?:is|are|does) (?!(?:it|that|this|they|there|left|on|in)\\b)(?:my |the |our )?(.{2,40}?)(?: cost(?: me| us)?)?",
       "How much did I last pay for $1?",
     ],
     [
@@ -185,6 +185,11 @@ const INSTEAD: readonly (readonly [RegExp, string, string?])[] = (
       "what (?:jobs|chores) (?:have i|do i have)(?: got)?(?: to do)?(.*)",
       "What tasks do I have$1?",
     ],
+    [
+      "(?:what are |show me |any )?(?:my |the )?(?:high|highest|top)[- ]priority(?: (?:stuff|things?|items?|ones?|jobs?))?",
+      "What are my high priority tasks?",
+    ],
+    ["who teaches (?:me |my |our )?(.{2,40}?)(?: (?:class|lessons?))?", "Who is my $1 teacher?"],
     ["who do i know (?:at|from|in) (.{2,60})", "Who works at $1?"],
     [
       "how many (?:people|contacts) (?:are )?(?:there )?(?:in|on) (?:my |the |our )?(.{2,40})",
@@ -233,8 +238,8 @@ const INSTEAD: readonly (readonly [RegExp, string, string?])[] = (
       "Am I free $1?",
     ],
     [
-      "(?:is|was) it (?:true|right|correct) that (?:the |my |our )?(.{2,60}?) (?:is|launches|starts|begins|opens|happens|takes place)(?: on)? (.{2,40})",
-      "Is the $1 on $2?",
+      "(?:is|was) it (?:true|right|correct) that (?:the |my |our )?(.{2,60}?) (is|launches|starts|begins|opens|happens|takes place)(?: on)? (.{2,40})",
+      "Is the $1 $2 on $3?",
     ],
     [
       "how much (?:was|is) (?:the |my |our )?(.{2,30}?)(?: bill)? in (\\p{L}+) (?:compared (?:to|with)|versus|vs\\.?|against)(?: in)? (\\p{L}+)",

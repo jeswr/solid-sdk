@@ -83,7 +83,7 @@ export const isOn: Answerer = (context) => {
 const BOOKED =
   /^(?:have|did) (?:i|we) (?:already |actually )?(?:book|booked|reserve|reserved) (?:the |a |an |our |my |any )?(.+?)(?: already)?$|^(?:is|are) (?:the |our |my )?(.+?) (?:booked|reserved)(?: already)?$/u;
 const DID =
-  /^(?:have|has|did|is|are|was|were) (?:the |my |our )?(.+?) (?:get |got |been )?(?:gone out|go out|went out|sent(?: out| off)?|done|finished|sorted(?: out)?|ordered|posted|fixed|repaired|bought|signed|cancelled|arranged|completed?|dealt with|taken care of)(?: already)?$|^(?:have|did) (?:i|we) (?:already |remember to |ever |actually )?(?:sort|sorted|order|ordered|send|sent|sign|signed|fix|fixed|cancel|cancelled|finish|finished|arrange|arranged|do|done|complete|completed|post|posted|clean|cleaned|water|watered) (?:out )?(?:the |my |our |a |an |some )?(.+?)$/u;
+  /^(?:have|has|did|is|are|was|were) (?:the |my |our )?(.+?) (?:get |got |been )?(?:gone out|go out|went out|sent(?: out| off)?|done|finished|sorted(?: out)?|ordered|posted|fixed|repaired|bought|signed|arranged|completed?|dealt with|taken care of)(?: already)?$|^(?:have|did) (?:i|we) (?:already |remember to |ever |actually )?(?:sort|sorted|order|ordered|send|sent|sign|signed|fix|fixed|cancel|cancelled|finish|finished|arrange|arranged|do|done|complete|completed|post|posted|clean|cleaned|water|watered) (?:out )?(?:the |my |our |a |an |some )?(.+?)$/u;
 const LAST_DID =
   /^when (?:did|have) (?:i|we) (?:last )?(?:sort|order|send|sign|fix|cancel|finish|arrange|clean|water|do|change|replace) (?:out )?(?:the |my |our |a |an |some )?(.+?)(?: last)?$/u;
 
@@ -136,10 +136,12 @@ export const state: Answerer = (context) => {
   const [thing] = planned;
   if (pattern === BOOKED && thing && thing.entry.item.kind === "booking") {
     context.claims.all();
+    // A task to book it that is open, beside a booking: both are said, because one of them is old.
+    const open = tasks.find(({ item }) => !item.done);
     return result(
       "fact",
-      `Yes. ${happening(thing.entry, thing.span, corpus)}`,
-      [thing.entry],
+      `${open ? `Not yet, going by your tasks: ${quote(titleOf(open.item), 80)} is still open${open.due ? `, ${dueOf(open, corpus)}` : ""}. But your pod has a booking.` : "Yes."} ${happening(thing.entry, thing.span, corpus)}`,
+      [thing.entry, ...(open ? [open] : [])],
       understood,
       [thing],
     );
@@ -155,7 +157,7 @@ export const state: Answerer = (context) => {
       "fact",
       others.length
         ? `Going by your tasks: ${listed(tasks.map(said))}.`
-        : `${task.item.done ? "Yes, going by your tasks" : "Not yet, going by your tasks"}: ${said(task)}.`,
+        : `${task.item.done ? "Yes" : "Not yet"}. ${said(task)}.`,
       tasks,
       understood,
     );

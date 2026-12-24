@@ -1195,7 +1195,13 @@ export const agenda: Answerer = (context) => {
   } else if (free) text.push(`You have nothing in your calendar ${day}.`);
   // "Am I doing pick-up on Friday?" is a no when somebody else is down for it.
   const [only] = shown;
-  if (only && shown.length === 1 && terms.length && /^(?:am|are) (?:i|we)\b/u.test(full)) {
+  if (
+    only &&
+    shown.length === 1 &&
+    terms.length &&
+    !reading.mentions.length &&
+    /^(?:am|are) (?:i|we)\b/u.test(full)
+  ) {
     const names = attending(only.entry, corpus);
     if (names.length) text.push(`It is down for ${listed(names)}.`);
     else if (only.entry.item.people?.some((name) => corpus.isOwner(name)))

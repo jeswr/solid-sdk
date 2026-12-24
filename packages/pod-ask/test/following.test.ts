@@ -508,7 +508,11 @@ const conversations: [items: readonly PodItem[], turns: Turn[]][] = [
         undefined,
         "Dana Finch wrote in “Open day: we have a date” on Wednesday 16 December: “It is settled: Saturday 2 January. Are you still happy to do the poster?”",
       ],
-      ["when was that?", undefined, "I couldn't find an answer to that in your pod."],
+      [
+        "when was that?",
+        undefined,
+        "I can't tell what “when was that?” asks after your last question. Ask it as a whole question.",
+      ],
     ],
   ],
   [
@@ -562,8 +566,8 @@ const conversations: [items: readonly PodItem[], turns: Turn[]][] = [
       ],
       [
         "and back?",
-        undefined,
-        "I can't tell what “and back?” asks after your last question. Ask it as a whole question.",
+        "When is my flight home?",
+        "You fly from Lisbon to London Heathrow on Monday 11 January at 17:20, arriving at 20:00, on flight EX205, booking EX9BACK.",
       ],
       [
         "and London?",

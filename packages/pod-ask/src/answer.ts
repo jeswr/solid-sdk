@@ -232,6 +232,8 @@ function pointed(
   const asked = tidied(question);
   const shape = followingShape(asked, read(asked, corpus));
   if (!shape?.points || !/\b(?:it|they|them|that|those|these)\b/iu.test(shape.rest)) return answer;
+  // "How much of that was rent?" has its own subject.
+  if (/\bof (?:it|that|them)\b/iu.test(shape.rest)) return answer;
   return lost(asked, shape.rest);
 }
 const lost = (asked: string, rest: string): PodAnswer => ({

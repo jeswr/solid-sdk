@@ -167,7 +167,9 @@ export const shifts: Answerer = (context) => {
         shown.length
           ? `You have ${amountOf(shown.length, "shift")} ${span.label}: ${listed(
               shown.map(
-                ({ entry, span }) => `${quote(titleOf(entry.item), 60)} ${short(span, today)}`,
+                ({ entry, span }) =>
+                  // One day is named once: "one shift on Wednesday 26 May: “Late shift”, 13:00 to 21:00".
+                  `${quote(titleOf(entry.item), 60)}${period?.from && period.from === period.to ? short(span, today).replace(/^on [^,]+/u, "") : ` ${short(span, today)}`}`,
               ),
               10,
             )}.`

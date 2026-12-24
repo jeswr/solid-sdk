@@ -153,8 +153,8 @@ export function happening(entry: Entry, span: Span, corpus: Corpus): string {
         : zone;
     if (type === "flight" && to)
       return `You ${over ? "flew" : "fly"}${from ? ` from ${from}` : ""} to ${to} ${leaving}${arriving}${number ? `, on flight ${clean(number, 20)}` : ""}${reference(item)}.`;
-    if (type === "train" && to)
-      return `You ${over ? "took" : "take"} the train${from ? ` from ${from}` : ""} to ${to} ${leaving}${arriving}${reference(item)}.`;
+    if (/^(?:train|ferry|bus|coach|boat)$/u.test(type) && to)
+      return `You ${over ? "took" : "take"} the ${type}${from ? ` from ${from}` : ""} to ${to} ${leaving}${arriving}${reference(item)}.`;
     if (type === "stay") {
       const place = clean(item.location ?? "", 120);
       return `You ${over ? "stayed" : "are staying"} at ${placeName(item.title)}${place ? `, ${place},` : ""} ${when}${reference(item)}.`;
