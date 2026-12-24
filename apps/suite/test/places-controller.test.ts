@@ -85,8 +85,9 @@ function setup(demo = false) {
     restore: vi.fn<PlacesRepository["restore"]>(async () => {}),
   } satisfies PlacesRepository;
   const failed = vi.fn();
-  const controller = placesController(repo, demo, failed);
-  return { repo, failed, controller };
+  const busy = vi.fn();
+  const controller = placesController(repo, demo, failed, undefined, busy);
+  return { repo, failed, busy, controller };
 }
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -308,7 +309,7 @@ it("imports with progress and reconciles partial failures", async () => {
   expect(controller.getSnapshot().saving).toBe(0);
   expect(repo.load).toHaveBeenCalledTimes(3);
 });
-it("drops late responses and queued writes after disposal", async () => {
+it("drops late responses after disposal", async () => {
   const { controller, repo } = setup();
   const slow = deferred<PlacesSnapshot>();
   repo.load.mockReturnValue(slow.promise);
@@ -317,12 +318,47 @@ it("drops late responses and queued writes after disposal", async () => {
   slow.resolve(initial());
   await opening;
   expect(controller.getSnapshot().status).toBe("loading");
-  const other = setup();
-  await other.controller.open();
-  const saving = other.controller.save(place, { name: "Gone" });
-  other.controller.dispose();
-  await saving;
-  expect(other.repo.savePlace).not.toHaveBeenCalled();
+});
+// A change that was still waiting when the person moved to another app used to be dropped, unseen.
+it("finishes the changes that were waiting when Places closed, and takes no more", async () => {
+  const { controller, repo, busy, failed } = setup();
+  await controller.open();
+  expect(busy).not.toHaveBeenCalled();
+  const slow = deferred<typeof place>();
+  repo.savePlace.mockReturnValueOnce(slow.promise);
+  const changes = [
+    controller.save(place, { name: "One" }),
+    controller.save(place, { notes: "Two" }),
+    controller.restore([deleted("Visit", visit("one").url)]),
+  ];
+  await Promise.resolve();
+  controller.dispose();
+  expect(busy.mock.calls).toEqual([[true]]);
+  slow.resolve({ ...place, etag: '"2"', data: { ...place.data, name: "One" } });
+  await Promise.all(changes);
+  expect(repo.savePlace).toHaveBeenCalledTimes(2);
+  // On the version that the first one left.
+  expect(repo.savePlace).toHaveBeenLastCalledWith(expect.objectContaining({ etag: '"2"' }), {
+    notes: "Two",
+  });
+  expect(repo.restore).toHaveBeenCalledOnce();
+  expect(busy.mock.calls).toEqual([[true], [false]]);
+  expect(await controller.save(place, { name: "Late" })).toBe(false);
+  expect(await controller.addPlace(place.data)).toBeUndefined();
+  expect(repo.savePlace).toHaveBeenCalledTimes(2);
+  expect(repo.addPlace).not.toHaveBeenCalled();
+  expect(busy).toHaveBeenCalledTimes(2);
+  expect(failed).not.toHaveBeenCalled();
+});
+it("says when it is busy, also when a change fails or an import runs", async () => {
+  const { controller, repo, busy } = setup();
+  await controller.open();
+  repo.savePlace.mockRejectedValueOnce(new Error("Offline"));
+  await controller.save(place, { name: "One" });
+  expect(busy.mock.calls).toEqual([[true], [false]]);
+  repo.importTimeline.mockRejectedValueOnce(new Error("Offline"));
+  await expect(controller.importTimeline(sampleWeek())).rejects.toThrow("Offline");
+  expect(busy.mock.calls).toEqual([[true], [false], [true], [false]]);
 });
 it("ignores obsolete opening failures after a newer retry succeeds", async () => {
   const { controller, repo } = setup();

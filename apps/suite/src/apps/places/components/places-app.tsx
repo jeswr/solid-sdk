@@ -24,6 +24,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { CreateButton } from "@/components/create-button";
 import { useDiscardQuestion } from "@/components/discard-question";
+import { askWhileSaving } from "@/lib/ask-while-saving";
 import { type PodSession, PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
 import { useConnectionState } from "@/shell/sync/connection-state";
@@ -495,6 +496,7 @@ function AccountPlaces({ session }: { session: PodSession }) {
           session.mode === "demo",
           (message) => toast.error(message),
           (message) => toast.warning(message),
+          askWhileSaving(),
         );
         setController(store);
         void store.open();

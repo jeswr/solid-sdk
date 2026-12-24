@@ -74,8 +74,16 @@ function changeDays(plan: PlanRecord["data"], changes: DayChanges): PlanRecord["
   return next;
 }
 
-/** Recipe-specific serial queue: failed intents leave the confirmed baseline intact. */
-export function createRecipeState(store: RecipeStore, onError: (error: unknown) => void) {
+/**
+ * Recipe-specific serial queue: failed intents leave the confirmed baseline intact. Changes made
+ * before `dispose` are still saved, because the person has seen them. `onBusy` is told when
+ * changes begin to wait for the pod, and when none does.
+ */
+export function createRecipeState(
+  store: RecipeStore,
+  onError: (error: unknown) => void,
+  onBusy: (busy: boolean) => void = () => {},
+) {
   let confirmed: Content = { recipes: [], plans: [] };
   let skipped: SkippedRecipeEntry[] = [];
   let snapshot: RecipeSnapshot = { ...confirmed, skipped, status: "loading", pending: 0 };
@@ -94,14 +102,11 @@ export function createRecipeState(store: RecipeStore, onError: (error: unknown) 
     for (const listener of listeners) listener();
   };
   async function drain() {
-    while (operations.length && alive) {
+    while (operations.length) {
       const op = operations[0] as Operation;
       try {
-        const next = await op.run(confirmed);
-        if (alive) {
-          confirmed = next;
-          op.onSaved?.();
-        }
+        confirmed = await op.run(confirmed);
+        if (alive) op.onSaved?.();
       } catch (error) {
         if (alive) {
           onError(error);
@@ -111,6 +116,7 @@ export function createRecipeState(store: RecipeStore, onError: (error: unknown) 
       operations.shift();
       emit();
     }
+    onBusy(false);
     if (snapshot.status === "loading") void refresh();
   }
   const enqueue = (op: Operation) => {
@@ -118,7 +124,9 @@ export function createRecipeState(store: RecipeStore, onError: (error: unknown) 
     generation++;
     operations.push(op);
     emit();
-    if (operations.length === 1) void drain();
+    if (operations.length > 1) return;
+    onBusy(true);
+    void drain();
   };
   async function refresh(load: () => Promise<RecipeListing> = store.list) {
     if (!alive || operations.length) return;
