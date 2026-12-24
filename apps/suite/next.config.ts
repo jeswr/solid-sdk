@@ -35,14 +35,20 @@ export function browserNodeShims(browserCrypto: string) {
 
 /**
  * Sent with every page of the web build (the native build puts its own policy in each page).
- * Nothing frames the Suite, sign-in included, and it uses no plugins. `script-src` is absent:
- * see "Security headers" in README.md. No Cross-Origin-Opener-Policy: the sign-in
+ * Nothing frames the Suite, sign-in included, and it uses no plugins. `script-src` here is the
+ * least that every page has; prerendered pages add a stricter one, and both apply: see "Security
+ * headers" in README.md. `next dev` needs eval, so it has none. No Cross-Origin-Opener-Policy: the sign-in
  * and connector popups report back through `window.opener`.
  */
 export const WEB_HEADERS = [
   {
     key: "Content-Security-Policy",
-    value: "frame-ancestors 'none'; object-src 'none'; base-uri 'self'",
+    value: [
+      "frame-ancestors 'none'; object-src 'none'; base-uri 'self'",
+      ...(process.env.NODE_ENV === "development"
+        ? []
+        : ["script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'", "script-src-attr 'none'"]),
+    ].join("; "),
   },
   { key: "X-Frame-Options", value: "DENY" },
   { key: "X-Content-Type-Options", value: "nosniff" },

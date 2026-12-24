@@ -749,6 +749,55 @@ describe("removeCopiedGrants with separate folder and contents access", () => {
 
 // sst-2zug: a walk that stops on a limit can be resumed, and its final state says honestly
 // whether everything was reached.
+describe("removeCopiedGrants for named places", () => {
+  async function leftBehind() {
+    const { mem, options } = setup();
+    for (const url of [file, sub]) await shareWithCarol(options, url);
+    await shareWithCarol(options, nested, dave);
+    await removeGrant([folder], bobRef, { ...options, kind: "folder" as const });
+    return { mem, options };
+  }
+
+  it("changes only the named place, without opening folders that are not on the way", async () => {
+    const { mem, options } = await leftBehind();
+    const asked: string[] = [];
+    const result = await removeCopiedGrants(folder, bobRef, {
+      ...options,
+      fetch: (input, init) => {
+        asked.push(String(input));
+        return options.fetch(input, init);
+      },
+      places: [file],
+    });
+    expect(result).toMatchObject({ removed: [file], remaining: [], failed: [], status: "done" });
+    expect(await agentsOn(mem, file)).toEqual([owner, carol].sort());
+    expect(await agentsOn(mem, sub)).toContain(bob);
+    expect(asked.some((url) => url.startsWith(sub))).toBe(false);
+  });
+
+  it("clears a named folder and what is named inside it in one call", async () => {
+    const { mem, options } = await leftBehind();
+    const result = await removeCopiedGrants(folder, bobRef, { ...options, places: [nested, sub] });
+    expect(result.removed).toEqual([sub, nested]);
+    expect(await agentsOn(mem, file)).toContain(bob);
+  });
+
+  it("leaves a folder on the way alone, and a copy that folder still covers", async () => {
+    const { mem, options } = await leftBehind();
+    const writes = mem.writes().length;
+    const result = await removeCopiedGrants(folder, bobRef, { ...options, places: [nested] });
+    expect(result).toMatchObject({ removed: [], remaining: [nested], status: "done" });
+    expect(mem.writes()).toHaveLength(writes);
+  });
+
+  it("reports nothing about a folder that still gives the access itself", async () => {
+    const { options } = setup();
+    expect(
+      await removeCopiedGrants(folder, bobRef, { ...options, places: [`${folder}gone.ttl`] }),
+    ).toMatchObject({ removed: [], remaining: [], failed: [], status: "done" });
+  });
+});
+
 describe("removeCopiedGrants resumable walk", () => {
   async function shared() {
     const { mem, options } = setup();
