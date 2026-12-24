@@ -314,7 +314,7 @@ export function Composer({
   const returnFocus = () =>
     requestAnimationFrame(() => {
       const active = document.activeElement;
-      if (!active || active === document.body || active.matches('[type="submit"]'))
+      if (!active?.matches("input, textarea, [data-radix-popper-content-wrapper] *"))
         input.current?.focus();
     });
   const dictation = useDictation((transcript) => {
