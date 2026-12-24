@@ -12,6 +12,7 @@ import {
   type SuiteNotification,
   UNDATED,
 } from "../lib/notifications-model";
+import type { BlockedSenders } from "./blocked-senders";
 
 /** Where every access request is reviewed: Home's consent sheet previews what approval grants. */
 export const REQUESTS_HREF = "/permissions/requests";
@@ -50,11 +51,14 @@ export function createAccessRequestSource({
   storageUrl,
   fetch,
   publicFetch,
+  blocked,
 }: {
   webId: string;
   storageUrl: string;
   fetch: typeof globalThis.fetch;
   publicFetch?: typeof globalThis.fetch | undefined;
+  /** People whose requests are left out of the tray. Their requests stay on the page above. */
+  blocked?: BlockedSenders | undefined;
 }): NotificationSource {
   return {
     id: "pod-access-requests",
@@ -68,10 +72,9 @@ export function createAccessRequestSource({
         ...(publicFetch ? { publicFetch } : {}),
         signal,
       });
-      return entries
-        .filter(isReadable)
-        .filter((entry) => entry.status === "pending")
-        .map(trayItem);
+      const pending = entries.filter(isReadable).filter((entry) => entry.status === "pending");
+      const isBlocked = pending.length > 0 && (await blocked?.());
+      return pending.filter((entry) => !(isBlocked && isBlocked(entry.requester))).map(trayItem);
     },
   };
 }

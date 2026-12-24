@@ -367,3 +367,22 @@ it("never lets a newer Offer for the same room replace one with another sender o
     [`${inboxUrl}repost`, "Avery invited you to Team"],
   ]);
 });
+
+it("leaves out what blocked people sent, before the newest are chosen, and keeps unnamed senders", async () => {
+  const sent = (index: number, actor?: string) =>
+    item({ url: `${inboxUrl}${index}`, summary: `${index}`, ...(actor ? { actor } : {}) });
+  list.mockResolvedValue([
+    ...Array.from({ length: 60 }, (_, index) => sent(index, "https://mallory.example/me")),
+    sent(60, "https://bob.example/me"),
+    sent(61),
+  ]);
+  const blocked = vi.fn(async () => (webId: string) => webId === "https://mallory.example/me");
+  const pod = createPodNotificationSource({ webId, fetch, blocked });
+  expect((await pod.list(signal())).map(({ title }) => title)).toEqual(["60", "61"]);
+  // Read again each time, so a change shows; not at all when nobody is named.
+  await pod.list(signal());
+  expect(blocked).toHaveBeenCalledTimes(2);
+  list.mockResolvedValue([sent(1)]);
+  expect(await pod.list(signal())).toHaveLength(1);
+  expect(blocked).toHaveBeenCalledTimes(2);
+});

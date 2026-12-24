@@ -1,12 +1,12 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
 import { createAccountIdSet } from "@/lib/account-id-set";
+import { blockedListWritten, CHAT_STATE_PREFIX as PREFIX } from "@/lib/chat-blocked";
 import type { ChatClient, KnownRoom } from "../lib/client";
 import { INBOX_SCAN_LIMIT } from "../lib/client/invitations";
 
 // AUTHORED-BY Codex GPT-6.1-Sol
 
-const PREFIX = "solid-suite:chat:v1:";
 export const INVITATIONS_JOINED = "chat-invitations-joined";
 export const DISMISSALS_CHANGED = "chat-invitation-dismissals-changed";
 export const invitationDismissalKey = (webId: string) =>
@@ -242,6 +242,7 @@ export class ChatLocalState {
   setBlockedHere(storage: string, people: readonly string[]): void {
     if (this.write("blocked-here", storage, people)) this.unkept.delete(storage);
     else this.unkept.set(storage, people);
+    blockedListWritten();
   }
   private people(kind: Kind, storage: string): string[] {
     const value = this.read(kind, storage);
@@ -249,6 +250,7 @@ export class ChatLocalState {
   }
   setBlocked(storage: string, people: readonly string[]): void {
     this.write("blocked", storage, people);
+    blockedListWritten();
   }
   /** What someone was called when blocked here: their server is not asked for it again. */
   blockedName(person: string): string | undefined {
