@@ -1,6 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
 import "./helpers/british-dates";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { FRIENDS_ROOT } from "../src/lib/demo-pod/constants";
+import { createDemoPod } from "../src/lib/demo-pod/pod";
+import { seedFriendsPod } from "../src/lib/demo-pod/seed-friends";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { OWN, READER, type SolidSession, THEIRS, twoPeople } from "./calendar-shared-pods";
 import { act, click, deferred, h, key, mount } from "./drive-ui-dom";
@@ -647,4 +650,29 @@ it("shares one of the person's own calendars from its menu, and marks it in the 
   mocks.extra = { start: "2026-11-06", end: "2026-11-07", cal: `${PERSONAL}#it` };
   await view.render(editor("new"));
   await until(() => /Shared with 1 person/.test(form()?.textContent ?? ""));
+});
+
+it("works in the demo, where the friends' calendar opens at once", async () => {
+  const friends = createDemoPod({
+    root: FRIENDS_ROOT,
+    seed: await seedFriendsPod(Date.UTC(2026, 10, 1, 12)),
+  });
+  const { fetch, subscribe, webId, displayName, storageUrl } = session;
+  mocks.session = {
+    ...{ mode: "demo", webId, displayName, storageUrl, subscribe, reset: async () => {} },
+    fetch: (input, init) =>
+      String(input).startsWith(FRIENDS_ROOT) ? friends.fetch(input, init) : fetch(input, init),
+  };
+  const view = await visit(`${FRIENDS_ROOT}calendar/work.ttl`);
+  await until(() => /You can view it\./.test(text()));
+  await press("Add to my calendars");
+  await until(() => /It is in your calendars/.test(text()));
+  mocks.path = "/calendar/week";
+  mocks.extra = {};
+  await view.render(screen());
+  await until(() => labelled("Show Team calendar calendar"));
+  expect(text()).toContain("friends.demo.pod · View only");
+  await choose("Work", "Share…");
+  await until(() => /People see every event in Work/.test(text()));
+  await until(() => document.querySelector('[role="dialog"] input[role="combobox"]'));
 });

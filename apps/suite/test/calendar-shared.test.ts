@@ -149,6 +149,12 @@ describe("opening another person's calendar", () => {
     status = 404;
     const { calendar } = await loadSharedCalendar(session, team.url);
     expect(calendar.shared.canEdit).toBe(false);
+    const range = () => loadRange(session, [calendar], FROM, TO, "Europe/London");
+    expect(await range()).toEqual({ events: [], warnings: [] });
+    status = 410;
+    expect(await range()).toEqual({ events: [], warnings: [] });
+    status = 403;
+    expect((await range()).warnings).toMatchObject([{ whole: true }]);
   });
   it("prefers the name and colour the person knows it by", async () => {
     const pods = await twoPeople();

@@ -474,6 +474,9 @@ export async function loadRange(
         for (const item of found)
           events.push({ ...item, id: JSON.stringify([item.url, item.data.start]), calendar });
       } catch (error) {
+        // Someone's calendar made without a folder has no events yet.
+        const { status } = error as { status?: number };
+        if (calendar.shared && (status === 404 || status === 410)) return;
         warnings.push({
           calendarUrl: calendar.url,
           title: `Could not load events from ${calendar.title}`,
