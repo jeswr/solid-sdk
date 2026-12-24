@@ -1,8 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // @vitest-environment jsdom
-import { defaultMandate } from "@jeswr/agent-mandate/issue";
-import { solidOdrlEngine } from "@jeswr/agent-mandate/verify";
+import { defaultMandate, limitConstraint } from "@jeswr/agent-mandate/issue";
+import { AGENT, solidOdrlEngine } from "@jeswr/agent-mandate/verify";
 import { exampleRecords } from "@jeswr/agent-model/testing";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
@@ -216,7 +216,12 @@ it.each([
   memoryScope,
 }) => {
   const user = userEvent.setup();
-  mandate = { ...mandate, memoryScope };
+  // Permissions that set limits are ones where the owner chose who it may write to.
+  mandate = {
+    ...mandate,
+    memoryScope,
+    limits: [limitConstraint(`${AGENT}sendsPerDay`, 10, "hard")],
+  };
   const data = {
     mandate,
     remembered: mandate,

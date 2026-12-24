@@ -106,9 +106,12 @@ test("6: revocation refuses a queued item and records the signed owner control",
   const queued = await daemon.propose("revoked-queued", source);
   expect(await daemon.tick(queued)).toBe("awaiting-approval");
   await page.getByRole("button", { name: "Stop using these permissions", exact: true }).click();
+  await page.getByRole("button", { name: "Stop using them", exact: true }).click();
   await expect(
     page.getByText("Nothing. Your agent needs permissions from you before it can act."),
   ).toBeVisible();
+  await expect(page.getByText(/^Your agent has no permissions now/)).toBeFocused();
+  await expect(page.getByText("Your permissions have been saved.")).toHaveCount(0);
   expect(
     await loadVerifiedMandate(daemon.client, { fetch: daemon.fetch, webId: DEMO_WEBID }),
   ).toBeUndefined();

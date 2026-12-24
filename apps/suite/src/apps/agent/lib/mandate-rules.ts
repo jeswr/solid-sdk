@@ -165,10 +165,15 @@ export function buildEditorMandate(
     ],
   };
 }
-/** The recipients that signed permissions name, which the owner has therefore seen and chosen. */
+/**
+ * The recipients that signed permissions name, which the owner has therefore seen and chosen.
+ * "Try it out" takes every account in the pod without showing them, so what it asks about doesn't
+ * count. Those permissions are the ones with no limits, which the form always sets.
+ */
 export function signedRecipients(m: Mandate | undefined): Set<string> {
+  const chosen = m?.limits.length ? (m.withApproval.permissions ?? []) : [];
   return new Set(
-    [...(m?.autonomous.permissions ?? []), ...(m?.withApproval.permissions ?? [])]
+    [...(m?.autonomous.permissions ?? []), ...chosen]
       .flatMap((rule) => rule.constraints ?? [])
       .filter(
         (c) => c.leftOperand === `${AGENT}recipientSet` && ["eq", "isAnyOf"].includes(c.operator),

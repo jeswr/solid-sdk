@@ -137,13 +137,19 @@ describe("saving a message again", () => {
 });
 
 it("knows the recipients that signed permissions name, and no others", () => {
-  const mandate = defaultMandate({
+  const tried = defaultMandate({
     id: "urn:permissions",
     ownerWebId: DEMO_WEBID,
     agentWebId: `${DEMO_ROOT}agent/#agent`,
     recipientHashes: [`sha256:${"1".repeat(64)}`],
     now: new Date("2026-12-24T09:00:00.000Z"),
   });
+  // "Try it out" names every account saved in the pod, whoever saved it, and shows none of them.
+  expect(signedRecipients(tried)).toEqual(new Set());
+  const mandate = {
+    ...tried,
+    limits: [{ leftOperand: `${AGENT}sendsPerDay`, operator: "lteq", rightOperand: 10 }],
+  } as never as typeof tried;
   expect(signedRecipients(undefined)).toEqual(new Set());
   expect(signedRecipients(mandate)).toEqual(new Set([`sha256:${"1".repeat(64)}`]));
   const rule = {

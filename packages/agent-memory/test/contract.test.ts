@@ -4,6 +4,7 @@ import { issueApproval } from "@jeswr/agent-mandate";
 import { createHash } from "crypto";
 import { expect, it } from "vitest";
 import {
+  agentIdentities,
   approvalEvidenceUrl,
   checkRememberFact,
   decodeMemory,
@@ -242,4 +243,12 @@ it("reads which memories were refused, and only from decisions that can count", 
     { id: "urn:x", document: "not signed" },
   ];
   expect((await read(others)).size).toBe(0);
+});
+
+it("knows an agent only by its two names in the workspace, and never by the owner's", () => {
+  const workspace = "https://alice.example/agent/";
+  const [introduced, card] = [`${workspace}descriptors/agent.ttl#agent`, `${workspace}card#agent`];
+  expect(agentIdentities(workspace)).toEqual([introduced, card]);
+  expect(agentIdentities(workspace, "https://alice.example/profile/card#me")).toHaveLength(2);
+  expect(agentIdentities(workspace, card)).toEqual([introduced]);
 });

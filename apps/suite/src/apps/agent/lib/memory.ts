@@ -16,7 +16,12 @@ import {
   selectTrustMembers,
 } from "./collections";
 import { MEMORY_CATEGORIES, memoryScope, reissueMandate } from "./mandate-rules";
-import { activateMandate, loadVerifiedMandate, readAgentIdentity } from "./mandates";
+import {
+  AgentIdentityError,
+  activateMandate,
+  agentIdentity,
+  loadVerifiedMandate,
+} from "./mandates";
 import { resourceSlug } from "./paths";
 import type { ProfileSession } from "./profile";
 import type { PendingApproval } from "./queue";
@@ -78,7 +83,14 @@ async function readStored<T extends StoredMemory>(
   );
   // Nothing to remember costs one listing.
   if (!selected.members.length) return collection<T>([]);
-  const [shared, agentId] = await Promise.all([contract(), readAgentIdentity(client)]);
+  const [shared, agentId] = await Promise.all([
+    contract(),
+    agentIdentity(client, owner).catch((error) => {
+      // Whoever wrote that file must not hide what is kept. Nothing is approved for that agent.
+      if (error instanceof AgentIdentityError) return undefined;
+      throw error;
+    }),
+  ]);
   const waiting = container === client.paths.memoryPending;
   const rows = await mapBounded(selected.members, async ({ url }): Promise<Row<T>[]> => {
     try {
@@ -328,7 +340,7 @@ export async function addMemory(
   sign: SignMemory,
   now = new Date(),
 ): Promise<void> {
-  const [shared, agentId] = await Promise.all([contract(), readAgentIdentity(client)]);
+  const [shared, agentId] = await Promise.all([contract(), agentIdentity(client, owner)]);
   if (!agentId) throw new Error("Your agent hasn't introduced itself yet.");
   const memory = await shared.prepareOwnerMemory({
     ownerWebId: owner,

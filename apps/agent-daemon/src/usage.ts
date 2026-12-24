@@ -48,7 +48,8 @@ export interface ModelBudgetOptions {
 /**
  * How much of the model one day may use. It is counted on disk, so restarting the agent doesn't
  * start the count again. Dollars are an estimate from the tokens the provider reports: all input
- * is counted at full price, and requests that failed without a report count only as requests.
+ * is counted at full price. A run with a request that failed without a report costs at least what
+ * was held for it, because the provider may charge for it all the same.
  */
 export function createModelBudget(o: ModelBudgetOptions) {
   const now = o.now ?? (() => new Date());
@@ -96,6 +97,14 @@ export function createModelBudget(o: ModelBudgetOptions) {
         return (calls: readonly ModelCall[]) =>
           serial(async () => {
             const current = await today();
+            const reported = calls.reduce(
+              (sum, { inputTokens = 0, outputTokens = 0 }) => sum + cost(inputTokens, outputTokens),
+              0,
+            );
+            const unknown = calls.some(
+              ({ failed, inputTokens, outputTokens }) =>
+                failed && (inputTokens === undefined || outputTokens === undefined),
+            );
             // The held amount belongs to the day the run began on.
             const sameDay = current.day === usage.day;
             const add = (total: number, reserved: number, used: number) =>
@@ -110,11 +119,7 @@ export function createModelBudget(o: ModelBudgetOptions) {
               dollars: add(
                 current.dollars,
                 held.dollars,
-                calls.reduce(
-                  (sum, { inputTokens = 0, outputTokens = 0 }) =>
-                    sum + cost(inputTokens, outputTokens),
-                  0,
-                ),
+                unknown ? Math.max(reported, held.dollars) : reported,
               ),
             });
           });

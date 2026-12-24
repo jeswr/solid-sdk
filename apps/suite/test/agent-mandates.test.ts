@@ -77,7 +77,9 @@ import {
   testsTemplate,
 } from "../src/apps/agent/lib/mandate-rules";
 import {
+  AgentIdentityError,
   activateMandate,
+  agentIdentity,
   lastSignedMandate,
   loadVerifiedMandate,
   mandateHistory,
@@ -512,6 +514,30 @@ describe("agent introduction and status allocation", () => {
       "application/trig",
     );
     expect(await readAgentIdentity(empty)).toBeUndefined();
+  });
+  it("accepts only the names an agent of this pod can have, so permissions never go to a stranger", async () => {
+    const named = async (identity: string) => {
+      const { client, session } = await fixture(false, false);
+      const file = await introduction(undefined, [identity]);
+      await client.create(new URL(file.path, ROOT).href, file.body as string);
+      return { client, session };
+    };
+    const made = await named(`${BASE}descriptors/agent.ttl#agent`);
+    expect(await readAgentIdentity(made.client)).toBe(`${BASE}descriptors/agent.ttl#agent`);
+    const stranger = "https://stranger.example/agent#it";
+    for (const identity of [stranger, OWNER, `${ROOT}public/agent.ttl#agent`]) {
+      const { client, session } = await named(identity);
+      await expect(readAgentIdentity(client), identity).rejects.toMatchObject({
+        url: client.paths.agentIntroduction,
+      });
+      await expect(
+        activateMandate(client, session, { ...mandate(), subject: identity }, NOW),
+      ).rejects.toThrow(AgentIdentityError);
+    }
+    // Even where the owner uses one of the two names.
+    await expect(agentIdentity(made.client, `${BASE}descriptors/agent.ttl#agent`)).rejects.toThrow(
+      AgentIdentityError,
+    );
   });
   it("treats a gone introduction as absent and refuses an unreadable one", async () => {
     const status = (code: number) => clientFor(async () => new Response(null, { status: code }));

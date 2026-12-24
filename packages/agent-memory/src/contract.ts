@@ -21,6 +21,8 @@ import { digestQuads } from "@jeswr/solid-vc";
 import { DataFactory as df } from "n3";
 import type { RememberClaim } from "./types.js";
 
+export { agentIdentities } from "./identity.js";
+
 const SCHEMA = "https://schema.org/";
 const YEAR_MS = 365.25 * 86_400_000;
 

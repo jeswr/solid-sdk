@@ -651,6 +651,7 @@ test("6: revoking permissions after approval refuses the queued item", async ({ 
   const { daemon, proposal } = await proposalOnPod(page);
   await open(page, "permissions");
   await page.getByRole("button", { name: "Stop using these permissions", exact: true }).click();
+  await page.getByRole("button", { name: "Stop using them", exact: true }).click();
   await expect(
     page.getByText("Nothing. Your agent needs permissions from you before it can act."),
   ).toBeVisible();

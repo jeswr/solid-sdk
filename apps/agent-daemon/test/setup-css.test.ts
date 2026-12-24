@@ -9,7 +9,7 @@ import { forClientCredentials } from "@jeswr/pod-auth/node";
 import { type KeyPair, publishVerificationMethod } from "@jeswr/solid-vc";
 import { createPodClient, type StorageClient } from "@jeswr/storage-client";
 import { createAt } from "@jeswr/storage-client/helpers";
-import { mkdtemp, readdir, readFile, rm, stat } from "fs/promises";
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "fs/promises";
 import { createServer } from "http";
 import { DataFactory, Store } from "n3";
 import type { AddressInfo } from "net";
@@ -18,6 +18,7 @@ import { join } from "path";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { runAwp } from "../src/awp.js";
 import { createAccountToken } from "../src/css-account.js";
+import { openPod } from "../src/pod-link.js";
 import type { Prompter } from "../src/prompter.js";
 import { EMAIL, freePort, PASSWORD, registerPod, startServer } from "./css-accounts.js";
 import { openSuite, type SuiteMemory } from "./suite-app.js";
@@ -265,7 +266,52 @@ it("asks whose a pasted token is when the server doesn't say, and saves it only 
   expect(lines.join("\n")).toContain("Nothing was saved. Delete that token");
   expect(lines).toContain("Signed in.");
   expect(await saved()).toContain(token.id);
-}, 60_000);
+
+  // The owner's own token may be in use elsewhere, so signing in by password leaves it alone.
+  const record = JSON.parse(await saved());
+  await writeFile(
+    join(folder, "clients/pod.json"),
+    JSON.stringify({ ...record, clientSecret: "no-longer-valid" }),
+  );
+  const again: string[] = [];
+  const signIn = async () => {
+    const byPassword = person({
+      ...answers,
+      "What is your WebID": webId,
+      "Which provider": "stop",
+    });
+    await runAwp(
+      ["--dir", folder, "setup"],
+      {
+        print: (line) => again.push(line),
+        confirm: async () => true,
+        signal: new AbortController().signal,
+      },
+      { prompts: () => ({ ...byPassword, print: (line) => again.push(line) }), modelFetch },
+    );
+  };
+  await signIn();
+  expect(again).toContain("Signed in.");
+  expect(again.join("\n")).toContain(`(${token.id}) may still work`);
+  const target = { ownerWebId: webId, storageRoot: pod };
+  const works = async (clientId: string, clientSecret: string) => {
+    const link = await openPod({ issuer: server.root, clientId, clientSecret }, target);
+    await link.close();
+  };
+  await works(token.id, token.secret);
+  // One that setup made itself is replaced without leaving it behind.
+  const made = JSON.parse(await saved());
+  expect(made).toMatchObject({ madeBy: "setup" });
+  await writeFile(
+    join(folder, "clients/pod.json"),
+    JSON.stringify({ ...made, clientSecret: "no-longer-valid" }),
+  );
+  again.length = 0;
+  await signIn();
+  expect(again).toContain("Signed in.");
+  expect(again.join("\n")).not.toContain("may still work");
+  await expect(works(made.clientId, made.clientSecret)).rejects.toThrow();
+}, 90_000);
 
 it("goes from nothing to an agent that answers, remembers, stops and resumes", async () => {
   // Before setup, the command says what to do.

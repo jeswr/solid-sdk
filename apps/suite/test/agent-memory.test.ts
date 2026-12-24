@@ -31,6 +31,7 @@ import {
   type StoredMemory,
   waitingForOwner,
 } from "../src/apps/agent/lib/memory";
+import { AGENT } from "../src/apps/agent/lib/paths";
 import type { PendingApproval } from "../src/apps/agent/lib/queue";
 import * as readers from "../src/apps/agent/lib/readers";
 import { demoApprovalKey } from "../src/apps/agent/lib/seed";
@@ -128,6 +129,25 @@ describe("what waits for an answer", () => {
     expect((await only(f.waiting())).memory).toBeUndefined();
     await expect(addMemory(f.client, DEMO_WEBID, "I like tea", f.sign)).rejects.toThrow(
       "introduced itself",
+    );
+  });
+  it("still shows what is kept, as not approved, when a file says the agent is somebody else", async () => {
+    const f = await fixture();
+    const before = await f.kept();
+    expect(before.some(({ approved }) => approved)).toBe(true);
+    const introduction = f.client.paths.agentIntroduction;
+    const { etag } = await f.client.stored(introduction, "text/turtle");
+    await f.client.replace(
+      introduction,
+      `<${introduction}> a <${AGENT}ImplementationDescription>; <${AGENT}describes> <https://stranger.example/agent#it> .`,
+      etag as string,
+      "text/turtle",
+    );
+    const after = await f.kept();
+    expect(after.map(({ id }) => id)).toEqual(before.map(({ id }) => id));
+    expect(after.some(({ approved }) => approved)).toBe(false);
+    await expect(addMemory(f.client, DEMO_WEBID, "I like tea", f.sign)).rejects.toThrow(
+      "names somebody else",
     );
   });
   it("doesn't vouch for a kind of information it has no name for", async () => {

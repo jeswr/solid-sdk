@@ -2,13 +2,96 @@
 // AUTHORED-BY Claude Opus 5.6
 import { defaultMandate } from "@jeswr/agent-mandate/issue";
 import { afterEach, expect, it, vi } from "vitest";
-import * as device from "../src/apps/agent/components/approval-key-setup-sheet";
-import { PermissionsScreen } from "../src/apps/agent/components/permissions";
 import { createAgentClient } from "../src/apps/agent/lib/client";
 import * as hooks from "../src/apps/agent/lib/hooks";
-import { h, mount } from "./drive-ui-dom";
+import * as mandates from "../src/apps/agent/lib/mandates";
+import { act, h, mount } from "./drive-ui-dom";
+
+// Radix reads DOM availability at import time; initialise the harness first.
+const device = await import("../src/apps/agent/components/approval-key-setup-sheet");
+const { PermissionsScreen } = await import("../src/apps/agent/components/permissions");
 
 afterEach(() => vi.restoreAllMocks());
+/** Shows the screen over what its two reads would have given. */
+async function screen(data: object, requireKey = vi.fn()) {
+  const session = {
+    mode: "demo" as const,
+    displayName: "Owner",
+    webId: "https://owner.example/#me",
+    fetch: vi.fn(),
+    storageUrl: "https://pod.example/",
+    subscribe: vi.fn(),
+    reset: vi.fn(),
+  };
+  const client = createAgentClient({
+    fetch: session.fetch,
+    storage: session.storageUrl,
+    workspace: `${session.storageUrl}agent/`,
+  });
+  vi.spyOn(hooks, "useAgentWorkspace").mockReturnValue({ client, session });
+  vi.spyOn(device, "useApprovalDevice").mockReturnValue({
+    status: "ready",
+    setup: vi.fn(),
+    requireKey,
+  });
+  const latest = { status: "ready" as const, data, reload: vi.fn() };
+  const history = { status: "ready" as const, data: [], reload: vi.fn() };
+  vi.spyOn(hooks, "useAgentQuery").mockImplementation((key) =>
+    key === client.paths.mandates ? history : latest,
+  );
+  return mount(h(PermissionsScreen));
+}
+const button = (name: string, root: ParentNode = document) =>
+  [...root.querySelectorAll("button")].find((item) => item.textContent === name);
+async function until(condition: () => boolean) {
+  for (let i = 0; i < 200 && !condition(); i++)
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 5)));
+  expect(condition()).toBe(true);
+}
+
+it("asks before it stops the permissions, and then says that there are none", async () => {
+  const mandate = defaultMandate({
+    id: "urn:mandate",
+    ownerWebId: "https://owner.example/#me",
+    agentWebId: "https://agent.example/#me",
+    recipientHashes: [`sha256:${"a".repeat(64)}`],
+    now: new Date(),
+  });
+  vi.stubGlobal("matchMedia", window.matchMedia);
+  const revoke = vi.spyOn(mandates, "revokeMandate").mockResolvedValue(undefined as never);
+  const view = await screen(
+    { mandate, accounts: [], agent: mandate.subject },
+    vi.fn(async (run: () => void) => run()),
+  );
+  const stop = () => button("Stop using these permissions", view.host);
+  await act(() => stop()?.click());
+  await until(() => button("Keep them") !== undefined);
+  await act(() => button("Keep them")?.click());
+  await until(() => document.activeElement === stop());
+  expect(revoke).not.toHaveBeenCalled();
+  await act(() => stop()?.click());
+  await until(() => button("Stop using them") !== undefined);
+  await act(() => button("Stop using them")?.click());
+  await until(() => Boolean(view.host.textContent?.includes("Your agent has no permissions now")));
+  expect(revoke).toHaveBeenCalledOnce();
+  expect(view.host.textContent).not.toContain("have been saved");
+  await until(() => Boolean(document.activeElement?.textContent?.includes("no permissions now")));
+  await view.unmount();
+});
+
+it("offers nothing to sign when the pod says the agent is somebody else", async () => {
+  const stranger = "https://pod.example/agent/descriptors/agent.ttl";
+  const view = await screen({ accounts: [], stranger });
+  expect(view.host.textContent).toContain(
+    "Something in your pod says your agent is somebody else.",
+  );
+  expect(view.host.querySelector("details code")?.textContent).toBe(stranger);
+  expect(view.host.textContent).not.toContain("hasn't checked in yet");
+  for (const name of ["Try it out", "Book free meetings for me", "Choose for myself"])
+    expect(button(name, view.host)?.disabled).toBe(true);
+  await view.unmount();
+});
+
 it("keeps current permissions and the Stop control usable when history cannot load", async () => {
   const mandate = defaultMandate({
     id: "urn:mandate",

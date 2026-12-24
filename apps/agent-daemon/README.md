@@ -32,7 +32,8 @@ awp setup
 1. **Your pod.** Your WebID, or just your pod's address.
 2. **Signing in.** Either your account's email and password, used once to make a token and
    never saved, or a token you make yourself on your server's account page. Signing in again
-   with your password replaces the old token. A token you pasted stays until you delete it.
+   with your password deletes the token `awp setup` made before. A token you pasted stays until
+   you delete it, and so does one made before setup kept a note of which is which.
 3. **You.** The name it should call you, and your time zone.
 4. **An AI model.** An Anthropic key (Claude Opus 5.6, or Claude Sonnet 5.6), an OpenAI key,
    or none for now. Your questions, and what the agent reads to answer them, go to that
@@ -42,7 +43,8 @@ awp setup
 
 Your agent stops using the model for the day after about $5.00 or 300 requests, whichever comes
 first, and says so in the conversation. Run `awp setup` again to change either limit. The cost is
-an estimate, the last answer can go a little over, and the tests that `awp setup` and `awp doctor`
+an estimate: the last answer can go a little over, a question that fails before the provider
+reports its cost counts as a typical answer, and the tests that `awp setup` and `awp doctor`
 make aren't counted. For a firm limit, also set one in your provider's account.
 
 It then tests each part and says what to do about anything that fails. Start the agent and
