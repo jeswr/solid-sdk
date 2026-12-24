@@ -57,8 +57,8 @@ grows; keep shape identities in real namespaces or `urn:example:`.
 Read the generated `docs/deploy.md` FIRST. Non-negotiables: one Vercel project
 per app with `rootDirectory=apps/<slug>` and CLEARED project-level build
 overrides; zone-URL vars on the shell project (build-time);
-`<PREFIX>_TRUST_FORWARDED_HEADERS=1` plus the issuer/origin allowlists on every
-pod-route app (the rail fails closed while unset); preview-SSO **or** the
+`<PREFIX>_PUBLIC_ORIGIN` (required outside Vercel) plus the issuer/origin
+allowlists on every pod-route app (the rail fails closed while unset); preview-SSO **or** the
 interstitial, never neither; neutral slugs.
 
 ## Working on the scaffolder itself
