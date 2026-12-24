@@ -62,6 +62,8 @@ describe("undoing a change", () => {
   });
   it("offers none where the event itself was replaced", () => {
     const { calls: _, ...given } = setup();
-    expect(undoChange({ ...given, source, plan: { created: moved }, createdUrl })).toBeUndefined();
+    expect(
+      undoChange({ ...given, source, plan: { original: null, created: moved }, createdUrl }),
+    ).toBeUndefined();
   });
 });

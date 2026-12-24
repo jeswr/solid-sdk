@@ -116,7 +116,7 @@ export function CalendarDragProvider({ children }: { children: ReactNode }) {
   const hold = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(hold.current), []);
   // While a finger carries an event the page stays still; any other touch scrolls as usual.
-  const [still] = useState<RefCallback<HTMLButtonElement>>(() => (element) => {
+  const [still] = useState(() => (element: HTMLButtonElement | null) => {
     const block = (event: TouchEvent) => {
       if (gesture.current?.started && event.cancelable) event.preventDefault();
     };
@@ -194,6 +194,7 @@ export function CalendarDragProvider({ children }: { children: ReactNode }) {
       const plan = planSeriesEdit(source.data, occurrence.data.start, edited, mode, zone);
       setAnnouncement(dropAnnouncement(occurrence.data.name, next, kind, zone));
       let createdUrl: string | undefined;
+      const { compound } = mutations;
       await applySeriesPlan({
         plan,
         source,
@@ -205,10 +206,10 @@ export function CalendarDragProvider({ children }: { children: ReactNode }) {
             createdUrl = url;
             return mutations.create(url, ...rest);
           },
-          ...(mutations.compound && {
+          ...(compound && {
             compound: (create, ...rest) => {
               createdUrl = create.url;
-              return mutations.compound(create, ...rest);
+              return compound(create, ...rest);
             },
           }),
         },

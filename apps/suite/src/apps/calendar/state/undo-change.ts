@@ -15,7 +15,7 @@ export function undoChange({
   createdUrl,
 }: {
   mutations: Pick<SeriesMutations, "resolve" | "update" | "delete">;
-  load: (url: string) => Promise<StoredItem<CalendarEvent> | null>;
+  load: (url: string) => Promise<StoredItem<CalendarEvent> | null | undefined>;
   source: StoredItem<CalendarEvent>;
   plan: SeriesPlan;
   createdUrl: string | undefined;

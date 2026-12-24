@@ -168,6 +168,52 @@ test("Calendar keeps an event", async ({ page }) => {
   await expect(main(page).getByText("Plant sale").first()).toBeVisible();
 });
 
+test("Calendar's settings, names and deletions are kept in the pod", async ({ page }) => {
+  await page.goto("/calendar/settings");
+  const section = page.getByRole("region", { name: "Calendar settings", exact: true });
+  const weekStart = section.getByLabel("Week starts on", { exact: true });
+  const saved = page.waitForResponse(
+    (answer) =>
+      answer.url().endsWith("/settings/suite/calendar.json") && answer.request().method() === "PUT",
+  );
+  await weekStart.selectOption("Saturday");
+  expect((await saved).ok()).toBe(true);
+  // A new device: nothing of Calendar's is kept there.
+  await page.evaluate(() => {
+    for (const key of Object.keys(localStorage))
+      if (key.startsWith("suite:calendar:")) localStorage.removeItem(key);
+  });
+  await reload(page);
+  await expect(weekStart).toHaveValue("6");
+  await expect(section).toContainText("kept in your pod");
+
+  await page.goto("/calendar/week?d=2027-01-06");
+  await page.getByRole("button", { name: "Create calendar", exact: true }).first().click();
+  const create = page.getByRole("dialog", { name: "Create calendar", exact: true });
+  await create.getByLabel("Name", { exact: true }).fill("Allotment");
+  await create.getByRole("button", { name: "Create", exact: true }).click();
+  const box = (name: string) => page.getByRole("checkbox", { name: `Show ${name} calendar` });
+  await expect(box("Allotment")).toBeVisible();
+  const choose = async (name: string, item: string) => {
+    await page.getByRole("button", { name: `${name} calendar menu`, exact: true }).click();
+    await page.getByRole("menuitem", { name: item, exact: true }).click();
+  };
+  await choose("Allotment", "Name and colour…");
+  const edit = page.getByRole("dialog", { name: "Edit calendar", exact: true });
+  await edit.getByLabel("Name", { exact: true }).fill("Garden");
+  await edit.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(box("Garden")).toBeVisible();
+  await reload(page);
+  await choose("Garden", "Delete…");
+  const ask = page.getByRole("alertdialog");
+  await expect(ask).toContainText("It has no events.");
+  await ask.getByRole("button", { name: "Delete calendar", exact: true }).click();
+  await expect(ask).toBeHidden();
+  await reload(page);
+  await expect(page.getByText(/events loaded/)).toBeAttached();
+  await expect(box("Garden")).toHaveCount(0);
+});
+
 // The server describes its storage above each pod, and the check for a private folder used to
 // refuse to read that, so nothing at all could be imported here.
 test("Connect puts a Google Takeout calendar where Calendar shows it", async ({ page }) => {
