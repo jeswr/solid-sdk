@@ -2308,6 +2308,7 @@ export class AgentRuntime {
       // entry was withdrawn). A forged hint naming someone else's kid must not evict them.
       const cached = kid ? this.recentSenders.get(kid) : undefined;
       if (kid && cached && (await gate.provesSender(wire, cached))) this.recentSenders.delete(kid);
+      await this.forgetDiscoveredSender(kid, (key) => gate.provesSender(wire, key));
       if (!this.chargeShared("unattributed")) return INBOUND_RATE_REFUSAL;
     }
     if (failure) this.record(failure);
@@ -4003,15 +4004,28 @@ export class AgentRuntime {
     })?.resolution;
   }
 
-  /** Keep the discovered key that verified this sender, so a reply here can be bound to it. */
-  private rememberDiscoveredSender(conversation: Iri, key: PinnedKey): void {
-    const id = JSON.stringify([conversation, key.subject]);
+  /**
+   * Keep the discovered key that verified this message, so a reply here can be bound to it. A
+   * directory that states no end for the key vouches for it only while the message is open.
+   */
+  private rememberDiscoveredSender(message: AnyMessage, key: PinnedKey): void {
+    const id = JSON.stringify([message.conversation, key.subject]);
     this.discoveredSenders.delete(id);
-    this.discoveredSenders.set(id, key);
+    this.discoveredSenders.set(id, { ...key, validUntil: key.validUntil ?? message.expiresAt });
     if (this.discoveredSenders.size > MAX_SENDER_BUCKETS) {
       const oldest = this.discoveredSenders.keys().next().value;
       if (oldest !== undefined) this.discoveredSenders.delete(oldest);
     }
+  }
+
+  /** Bind no more replies to a key that its holder used and discovery no longer vouches for. */
+  private async forgetDiscoveredSender(
+    kid: string | undefined,
+    proves: (key: PinnedKey) => Promise<boolean>,
+  ): Promise<void> {
+    const bound = [...this.discoveredSenders].filter(([, key]) => key.kid === kid);
+    if (!bound[0] || !(await proves(bound[0][1]))) return;
+    for (const [id] of bound) this.discoveredSenders.delete(id);
   }
 
   private recordBlockedSender(
@@ -7172,7 +7186,7 @@ export class AgentRuntime {
     }
     admission.passIntegrity(checked);
     if (senderBlocked) return refuseBlockedSender(senderBlocked);
-    if (checked.fetchedKey) this.rememberDiscoveredSender(msg.conversation, checked.fetchedKey);
+    if (checked.fetchedKey) this.rememberDiscoveredSender(msg, checked.fetchedKey);
     if (this.options.gates?.trust && checked.signedBy) {
       const party = msg.from.onBehalfOf ?? msg.from.actor ?? "";
       const purpose =

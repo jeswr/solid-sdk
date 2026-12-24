@@ -484,8 +484,8 @@ scope; no acceptance outlives it.
 
 A register-only sender's invocation is admitted, and the runtime can answer it: the reply is
 bound to the key the register lookup verified for that sender in that conversation. The
-binding ends when the register's answer or the key expires, or when the gate restarts, and it
-covers no other conversation. The document path (`resolveDeclared`) reads the kid, sender,
+binding ends when the register's answer or the key expires, when that key signs a message the
+lookup then refuses, or when the gate restarts, and it covers no other conversation. The document path (`resolveDeclared`) reads the kid, sender,
 party and purpose the unverified document declares, so blocks and register lookups apply
 there as they do to compact JWS, before the runtime processes the message. `awp gate status` counts verdicts as the live gate
 would reuse them under the current configuration.

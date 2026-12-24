@@ -15,6 +15,7 @@ import {
 /** A receiver that holds no pin for the sender; a directory vouches for the sender's key. */
 async function fixture(window: Partial<PinnedKey> = {}) {
   const resolveDeclared = vi.fn();
+  const resolve = vi.fn();
   const f = await controlsFixture();
   const data = required(f.cast.trust.get(principal.name));
   const key = required(data.keys.find((k) => k.role === "actor" && k.subject === sender.actor));
@@ -26,14 +27,38 @@ async function fixture(window: Partial<PinnedKey> = {}) {
       // The own list accepts the party, so only its unpinned key can stop a message to it.
       resolver: f.cast.ownListResolver(principal.name, await TrustStore.load(data)),
       webId: {
-        resolve: async () => ({ ok: true, key: { ...key, ...window } }),
+        resolve,
         resolveDeclared,
         recipient: async () => undefined,
       },
     },
   });
-  return { ...f, runtime, resolveDeclared };
+  resolve.mockResolvedValue({ ok: true, key: { ...key, ...window } });
+  // Admit a request and leave it open; the returned function sends its answer later.
+  const opened = async (i: number) => {
+    f.onInvoke.mockReturnValueOnce({ type: "none" } as never);
+    const step = await runtime.receive(await f.signed(i));
+    expect(step).toMatchObject({ disposition: "accepted", outbound: [] });
+    const conversation = required(step.conversation);
+    const ref = required(step.messageId);
+    return () =>
+      runtime.sendMessage(conversation, {
+        kind: "deliver",
+        body: { ref, operation, output: {}, basis: { kind: "invocation", invocation: ref } },
+        intent: {
+          action: "use",
+          operation: operation.id,
+          target: operation.id,
+          recipient: sender.party,
+          conversation,
+          parameters: {},
+        },
+      });
+  };
+  return { ...f, runtime, resolve, resolveDeclared, opened };
 }
+
+const unbound = { reason: "not-authorised", outbound: [] };
 
 it("answers a sender whose key a directory verified, in that conversation only", async () => {
   const f = await fixture();
@@ -56,6 +81,34 @@ it("does not answer once the verified key's window has closed", async () => {
   const result = await f.runtime.receive(await f.signed(1));
   expect(f.onInvoke).toHaveBeenCalledOnce();
   expect(result.outbound).toEqual([]);
+});
+
+it("stops writing to a key once its directory refuses it, unless the message is a forgery", async () => {
+  const f = await fixture();
+  const [first, second, third] = [await f.opened(1), await f.opened(2), await f.opened(3)];
+  f.resolve.mockResolvedValue({ ok: false, reason: "unknown-key" });
+  const genuine = await f.signed(4);
+  const [head, body, proof] = genuine.jws.split(".");
+  const forged = {
+    ...genuine,
+    jws: [head, body, [...required(proof)].reverse().join("")].join("."),
+  };
+  expect(await f.runtime.receive(forged)).toMatchObject({ reason: "unknown-key" });
+  expect((await first()).outbound).toHaveLength(1);
+
+  // The holder of the key wrote, and the directory no longer vouches for it.
+  expect(await f.runtime.receive(genuine)).toMatchObject({ reason: "unknown-key" });
+  expect(await second()).toMatchObject(unbound);
+  expect(await third()).toMatchObject(unbound);
+});
+
+it("writes to a key without a stated window only until the message it verified expires", async () => {
+  const f = await fixture();
+  const [first, second] = [await f.opened(1), await f.opened(2)];
+  f.advance(3600_000 - 1);
+  expect((await first()).outbound).toHaveLength(1);
+  f.advance(1);
+  expect(await second()).toMatchObject(unbound);
 });
 
 it("gives the key seam a signed document's declared sender, party and purpose", async () => {
