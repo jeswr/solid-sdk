@@ -96,7 +96,15 @@ function show(entry: Entry): void {
   if (entry.settled || !inUse(session)) return;
   const { app, act, what, changed, detail, retry } = unsaved;
   // Without a retry, the detail may be all there is of it: a second loss must not cover the first.
-  const id = `suite.unsaved:${JSON.stringify([session.webId, app, act, what, !!changed, retry ? true : detail])}`;
+  const id = JSON.stringify([
+    "unsaved",
+    session.webId,
+    app,
+    act,
+    what,
+    !!changed,
+    retry ? true : detail,
+  ]);
   const notice = notices.get(id) ?? [];
   notice.push(entry);
   notices.set(id, notice);
