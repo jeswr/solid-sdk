@@ -266,6 +266,14 @@ export function ChartWorkspace({
                       parsed.data.sheetId,
                       parsed.data.range,
                     ).range.a1;
+                  if (
+                    inserting &&
+                    chartModel(
+                      parsed.data,
+                      chartValues(latest, parsed.data.sheetId, parsed.data.range),
+                    ).empty
+                  )
+                    throw new Error("Those cells have no numbers. Choose a range with numbers.");
                 } catch (failure) {
                   setError((failure as Error).message);
                   return;

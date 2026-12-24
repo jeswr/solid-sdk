@@ -346,8 +346,9 @@
     min-width: 0;
     max-width: 100%;
   }
-  /* Menu, Insert, Comment does the same, and the name of the spreadsheet needs the room. */
-  .sht-comment-buttons > span:first-of-type {
+  /* The header keeps Comments and Share beside the menu, so the spreadsheet's name can be read.
+     Menu, Insert, Comment does what the hidden button does. */
+  .sht-comment-buttons > :first-child {
     display: none;
   }
   .sht-list {
@@ -644,7 +645,8 @@
 }
 .sht-chart-svg text {
   fill: currentColor;
-  font-size: 10px;
+  /* In the drawing's own units: a panel shows it at about two thirds. */
+  font-size: 17px;
 }
 .sht-chart-legend {
   display: flex;

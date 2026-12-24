@@ -128,7 +128,7 @@ Reopening after Write is restored unlocks those edits and resumes saves when onl
 
 At phone widths the compact engine hides the toolbar, leaving the Menu button, a single-line
 formula bar and horizontally scrolling sheet tabs with a fixed add button. The header
-truncates long titles and save messages to leave room for Share.
+keeps the menu, Comments and Share, and truncates long titles and save messages beside them.
 
 The list and editor chrome use native links, labelled controls and suite dialogs. The grid
 is engine-rendered: canvas cell contents and cell navigation are not fully exposed to screen
@@ -344,6 +344,8 @@ and scatter charts, an A1 range on the original sheet (optionally sheet-qualifie
 a title, legend, and series from rows or columns. Text edges are detected as headers;
 blank/non-numeric cells are gaps, and numeric text is accepted. Pie uses positive values
 from the first series; scatter pairs the first numeric series with each remaining series.
+A column with no numbers in it is left out of the series and the legend, a chart of cells with no
+numbers is refused with the reason, and axis names are shortened or skipped until they fit.
 Series colours use the shared `--chart-1` through `--chart-5` theme tokens. Each SVG has
 an accessible title and a series summary. The strip updates after cell edits and formula
 results, and the editor uses native labelled keyboard controls.
