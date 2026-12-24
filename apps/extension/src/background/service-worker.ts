@@ -792,13 +792,11 @@ async function handleFetch(
   return handleProfileFetch(message, sender, requestingOrigin, null);
 }
 
-const CACHE_MODES: ReadonlySet<unknown> = new Set<RequestCache>([
-  'no-store',
-  'reload',
-  'no-cache',
-  'force-cache',
-]);
-/** The message comes from a page, so any other value counts as not naming a mode. */
+const CACHE_MODES: ReadonlySet<unknown> = new Set<RequestCache>(['no-store', 'reload', 'no-cache']);
+/**
+ * The message comes from a page, so any other value counts as not naming a mode. That includes
+ * `force-cache`: accounts share the browser's cache, so every read asks the pod.
+ */
 const pageCacheMode = (cache: unknown): RequestCache | undefined =>
   CACHE_MODES.has(cache) ? (cache as RequestCache) : undefined;
 

@@ -1843,6 +1843,21 @@ describe('ProfileStore runtime API and adversarial isolation', () => {
     expect(profileDb.state.defaultProfileId).toBe('2');
   });
 
+  // Accounts share the browser's cache, so a site cannot ask for whatever copy is already there.
+  it.each([
+    ['force-cache', 'no-cache'],
+    ['only-if-cached', 'no-cache'],
+    [undefined, 'no-cache'],
+    ['reload', 'reload'],
+    ['no-store', 'no-store'],
+  ])('reads from the pod when a site asks for %s', async (cache, sent) => {
+    await twoProfiles();
+    await loadWorker();
+    fetchImpl = async () => new Response('fixture bytes');
+    expect((await profileFetch(PROFILE_APP_A, { cache })).body).toBe('fixture bytes');
+    expect(fetchCalls.at(-1)?.init?.cache).toBe(sent);
+  });
+
   it('serves the cached body when a revalidation returns 304 with an empty body stream', async () => {
     await twoProfiles();
     await loadWorker();
