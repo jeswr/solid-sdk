@@ -6,7 +6,14 @@ import { Button, IconButton, toast } from "@jeswr/suite-ui";
 import { MailCheck, MailOpen, Paperclip, RefreshCw, Star } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { type KeyboardEvent, type MouseEvent, useEffect, useRef, useState } from "react";
+import {
+  type ChangeEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { dateLocale, formatDateTime } from "@/lib/dates";
 import { encodeRef } from "@/lib/refs";
 import { fileChunks, leavesFolder, mailErrorMessage, type ThreadRow } from "../lib/client";
@@ -14,6 +21,8 @@ import type { Place } from "../lib/model";
 import { useFolders, useMail, useMailActions } from "../state/mail-context";
 import { MailEmptyState } from "./async";
 import { ConfirmDelete, ConfirmDeleteForever, FilingButtons, LabelMenu } from "./filing";
+import { leaveList, placeToRestore, readerKey, restored, setComing, showRows } from "./list-place";
+import { MailKey } from "./thread-shortcuts";
 
 function dateLabel(date: Date) {
   const now = new Date();
@@ -109,6 +118,28 @@ export function NoMail({ title, inbox = false }: { title: string; inbox?: boolea
     </>
   );
 }
+/** Keys for the list while no conversation is open. */
+function ListKeys({ away, press }: { away: boolean; press: (key: string) => void }) {
+  const keys: [key: string, keys: string, label: string][] = [
+    ["j", "j", "Next conversation"],
+    ["k", "k", "Previous conversation"],
+    ["o", "o", "Open the conversation"],
+    ["x", "x", "Tick or untick"],
+    ["s", "s", "Star or unstar"],
+    ...(away
+      ? []
+      : ([
+          ["e", "e", "Archive"],
+          ["!", "shift+!", "Report spam"],
+        ] as [string, string, string][])),
+    ["#", "#", away ? "Delete for good" : "Delete"],
+    ["I", "shift+i", "Mark read"],
+    ["U", "shift+u", "Mark unread"],
+  ];
+  return keys.map(([key, keys, label]) => (
+    <MailKey key={key} keys={keys} label={label} run={() => press(key)} />
+  ));
+}
 export function ThreadList({
   rows,
   title,
@@ -138,14 +169,69 @@ export function ThreadList({
   const [focused, setFocused] = useState<string>();
   const refs = useRef(new Map<string, HTMLTableRowElement>());
   const selectedRows = rows.filter((row) => selected.has(row.iri));
-  const toggle = (iri: string) =>
+  /** The row ticked last, where a Shift-click starts from. */
+  const anchor = useRef<string>(undefined);
+  const toggle = (iri: string, range = false) => {
+    const on = !selected.has(iri);
+    const from = range ? rows.findIndex((row) => row.iri === anchor.current) : -1;
+    const to = rows.findIndex((row) => row.iri === iri);
+    const changed =
+      from < 0 ? [iri] : rows.slice(Math.min(from, to), Math.max(from, to) + 1).map((r) => r.iri);
+    anchor.current = iri;
     setSelected((old) => {
       const next = new Set(old);
-      if (next.has(iri)) next.delete(iri);
-      else next.add(iri);
+      for (const each of changed) {
+        if (on) next.add(each);
+        else next.delete(each);
+      }
       return next;
     });
+  };
+  const tick = (event: ChangeEvent<HTMLInputElement>, iri: string) =>
+    toggle(iri, (event.nativeEvent as globalThis.MouseEvent).shiftKey === true);
   const list = useRef<HTMLDivElement>(null);
+  const reading = params.get("t");
+  const openRow = reading ? rows.find((row) => encodeRef(row.iri) === reading) : undefined;
+  const here = new URLSearchParams(params);
+  here.delete("t");
+  const listHref = pathname + (here.size ? `?${here}` : "");
+  useEffect(
+    () =>
+      showRows(
+        listHref,
+        rows.map((row) => row.iri),
+      ),
+    [listHref, rows],
+  );
+  const wasReading = useRef(reading);
+  // The focus follows the open conversation, and stays on its row once it is closed. Someone who
+  // is typing elsewhere keeps their place.
+  useEffect(() => {
+    const before = wasReading.current;
+    if (before === reading) return;
+    wasReading.current = reading;
+    setComing(undefined);
+    const focus = document.activeElement;
+    if (focus && focus !== document.body && !list.current?.contains(focus)) return;
+    const wanted = reading ?? before;
+    const row = rows.find(({ iri }) => encodeRef(iri) === wanted);
+    if (row) refs.current.get(row.iri)?.focus();
+    else if (!reading)
+      list.current?.closest(".mail-page")?.querySelector<HTMLElement>(".mail-page-title")?.focus();
+  }, [reading, rows]);
+  // Back from a conversation on its own page: the same place in the list, which may be one that
+  // had to be loaded.
+  const asked = useRef(0);
+  useEffect(() => {
+    const wanted = placeToRestore(listHref);
+    if (wanted === undefined || reading) return;
+    const row = refs.current.get(wanted);
+    if (row || next == null || !loadMore) restored(row);
+    else if (asked.current < rows.length) {
+      asked.current = rows.length;
+      loadMore();
+    }
+  }, [listHref, reading, rows, next, loadMore]);
   /** Where the focus goes once a confirmation has closed. */
   const afterDialog = useRef<() => void>(undefined);
   /**
@@ -193,13 +279,26 @@ export function ThreadList({
       const query = new URLSearchParams(params);
       query.set("t", encodeRef(row.iri));
       router.push(`${pathname}?${query}`, { scroll: false });
-    } else if (!event) router.push(href(row));
+    } else {
+      leaveList(row.iri);
+      if (!event) router.push(href(row));
+    }
   };
+  /** When `g` was pressed: it starts one of the suite's own shortcuts, such as `g s`. */
+  const prefix = useRef(Number.NEGATIVE_INFINITY);
   const keyDown = (event: KeyboardEvent<HTMLTableRowElement>, row: ThreadRow, index: number) => {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
     // Preserve native activation of checkboxes, buttons and links with Enter/Space.
     if (event.target !== event.currentTarget && ["Enter", " "].includes(event.key)) return;
     const key = event.key;
+    const second = event.timeStamp - prefix.current < 1000;
+    prefix.current = key === "g" && !second ? event.timeStamp : Number.NEGATIVE_INFINITY;
+    if (second) return;
+    // With a conversation open the keys are for that one; the arrows still look through the list.
+    if (reading && !["ArrowDown", "ArrowUp", "Enter", "o", "x", "I"].includes(key)) {
+      if (readerKey(key)) event.preventDefault();
+      return;
+    }
     if (
       [
         "ArrowDown",
@@ -233,9 +332,9 @@ export function ThreadList({
       }
     }
     if (key === "Enter" || key === "o") open(row);
-    if (key === "x") toggle(row.iri);
+    if (key === "x") toggle((openRow ?? row).iri);
     if (key === "s") void actions.forRows([row], "star", !row.starred);
-    const targets = selectedRows.length ? selectedRows : [row];
+    const targets = openRow ? [openRow] : selectedRows.length ? selectedRows : [row];
     if (key === "e" && !away) move(targets, "archive");
     if (key === "!" && !away) move(targets, "spam");
     if (key === "#" || key === "Delete") {
@@ -246,8 +345,19 @@ export function ThreadList({
       void actions.forRows(targets, "read", key === "I");
   };
   const active = rows.some((row) => row.iri === focused) ? focused : rows[0]?.iri;
+  /** A key pressed outside the rows: for the ticked ones, else it brings the focus to the list. */
+  const press = (key: string) => {
+    if (selectedRows.length && key === "e") move(selectedRows, "archive");
+    else if (selectedRows.length && key === "!") move(selectedRows, "spam");
+    else if (selectedRows.length && key === "#")
+      away ? askDelete(selectedRows) : move(selectedRows, "trash");
+    else if (selectedRows.length && (key === "I" || key === "U"))
+      void actions.forRows(selectedRows, "read", key === "I");
+    else if (active) refs.current.get(active)?.focus();
+  };
   return (
     <div className="mail-list" ref={list}>
+      {!reading && <ListKeys away={!!away} press={press} />}
       <div className="mail-toolbar" role="toolbar" aria-label="Mail actions">
         <input
           type="checkbox"
@@ -322,6 +432,7 @@ export function ThreadList({
               data-unread={row.unread}
               aria-label={row.subject}
               aria-selected={selected.has(row.iri)}
+              aria-current={row === openRow || undefined}
               tabIndex={row.iri === active ? 0 : -1}
               className="mail-row"
               ref={(node) => {
@@ -337,7 +448,9 @@ export function ThreadList({
                   tabIndex={row.iri === active ? 0 : -1}
                   aria-label={`Select ${row.subject}`}
                   checked={selected.has(row.iri)}
-                  onChange={() => toggle(row.iri)}
+                  // Shift-click would also mark the text between the rows.
+                  onMouseDown={(event) => event.shiftKey && event.preventDefault()}
+                  onChange={(event) => tick(event, row.iri)}
                 />
               </td>
               <td className="mail-row-star">

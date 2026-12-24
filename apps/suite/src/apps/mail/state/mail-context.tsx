@@ -25,6 +25,7 @@ import {
   readAccountPreference,
 } from "@/shell/lib/account-storage";
 import { useOptionalAccounts } from "@/shell/session/accounts-context";
+import { useOptionalUndo } from "@/shell/undo/provider";
 import {
   folderIriFromKey,
   folderKey,
@@ -385,6 +386,7 @@ function placement(
 }
 export function useMailActions() {
   const { client, mutate, invalidate } = useMail();
+  const history = useOptionalUndo();
   const markRead = (iris: string[], read: boolean, thread: string) =>
     mutate(thread, { unread: !read }, async () => {
       checkBatch(await client.markRead(iris, read));
@@ -417,26 +419,29 @@ export function useMailActions() {
         }),
       ),
     );
-    if (before.size)
-      toast(
-        results.includes(false)
-          ? "Some mail couldn't be moved"
-          : before.size === 1
-            ? MOVED[place]
-            : `${MOVED[place]}: ${before.size} conversations`,
-        {
+    if (before.size) {
+      const label = results.includes(false)
+        ? "Some mail couldn't be moved"
+        : before.size === 1
+          ? MOVED[place]
+          : `${MOVED[place]}: ${before.size} conversations`;
+      const undo = async () => {
+        const back = await Promise.all(
+          [...before].map(([iri, places]) =>
+            mutate(iri, { place: undefined }, async () => {
+              checkBatch(await client.file(places));
+            }),
+          ),
+        );
+        if (back.includes(false)) throw new Error("Some mail couldn't be moved back");
+      };
+      // The suite's own history, so that Ctrl+Z undoes it as well as the button.
+      if (!history?.push({ label, undo }))
+        toast(label, {
           duration: 8000,
-          action: {
-            label: "Undo",
-            onClick: () => {
-              for (const [iri, places] of before)
-                void mutate(iri, { place: undefined }, async () => {
-                  checkBatch(await client.file(places));
-                });
-            },
-          },
-        },
-      );
+          action: { label: "Undo", onClick: () => void undo().catch(() => undefined) },
+        });
+    }
     return results.every(Boolean);
   };
   /** Deletes what these conversations have in this place, and nothing else. Can't be undone. */

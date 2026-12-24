@@ -6,6 +6,7 @@ import { AppFrame } from "@/shell/app-frame";
 import { AppSession } from "@/shell/app-session";
 import { MailProvider, useMail } from "../state/mail-context";
 import { MailSidebar } from "./sidebar";
+import { ComposeKey } from "./thread-shortcuts";
 
 function MailChrome({ children }: { children: ReactNode }) {
   const { patches } = useMail();
@@ -21,6 +22,7 @@ function MailChrome({ children }: { children: ReactNode }) {
         </span>
       }
     >
+      <ComposeKey />
       {children}
     </AppFrame>
   );

@@ -138,6 +138,12 @@
 .mail-row[aria-selected="true"] {
   background: var(--primary-soft);
 }
+.mail-row[aria-current="true"] {
+  box-shadow: inset 3px 0 0 var(--primary);
+}
+[dir="rtl"] .mail-row[aria-current="true"] {
+  box-shadow: inset -3px 0 0 var(--primary);
+}
 .mail-row-content {
   min-width: 0;
 }
@@ -276,6 +282,16 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* An open message shows whole addresses: the end of one says whose it is. */
+.mail-message-header[aria-expanded="true"] .mail-message-line {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.mail-message-header[aria-expanded="true"] .mail-message-to {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
 .mail-sender-address {
   margin-inline-start: var(--space-2);
 }
@@ -321,6 +337,44 @@
   border-inline-start: 2px solid var(--border);
   padding-inline-start: var(--space-3);
   margin: var(--space-2) 0;
+}
+.mail-message-text a,
+.mail-quotes blockquote a,
+.mail-invitation a:not([data-slot]) {
+  color: var(--primary);
+  text-decoration: underline;
+}
+.mail-images-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  margin-bottom: var(--space-2);
+  color: var(--foreground-muted);
+  font-size: var(--text-xs);
+}
+.mail-invitation {
+  display: flex;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.mail-invitation > svg {
+  flex-shrink: 0;
+  color: var(--app-mail);
+}
+.mail-invitation > div {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.mail-invitation p {
+  margin: 0;
 }
 .mail-html {
   display: block;
