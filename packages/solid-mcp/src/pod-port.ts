@@ -2,7 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 import { fetchRdf } from "@jeswr/fetch-rdf";
 import { isContainerUrl } from "@jeswr/guarded-fetch";
-import { ContainerDataset } from "@solid/object";
+import { Container } from "@solid/object";
 import { DataFactory } from "n3";
 import {
   normalizePodRoot,
@@ -14,6 +14,7 @@ import {
   writesEnabled,
 } from "./auth.js";
 import { fetchBoundedRdf } from "./bounded-rdf.js";
+import { listedContainer } from "./container-listing.js";
 import type { PodChild } from "./pod.js";
 import { hasPodFetchLimits, podOperationFetch } from "./pod-operation.js";
 import { handlesProfileRedirects } from "./profile-redirects.js";
@@ -256,12 +257,16 @@ export function createFetchPodPortWithHead(
     async list(url): Promise<PodChild[]> {
       const target = requirePodScopedUrl(config, url);
       const read = hasPodFetchLimits() ? fetchBoundedRdf : fetchRdf;
-      const { dataset } = await read(target, {
+      const { dataset, url: listed } = await read(target, {
         fetch: scopedFetch({ ...config, fetch: podOperationFetch(config.fetch) }),
       });
-      const container = new ContainerDataset(dataset, DataFactory).container;
+      const container = new Container(
+        listedContainer(dataset, listed) ?? listed,
+        dataset,
+        DataFactory,
+      );
       const children: PodChild[] = [];
-      for (const r of container?.contains ?? []) {
+      for (const r of container.contains) {
         // child.id may be relative to the container; resolve against the container URL,
         // then re-validate it is within the pod (the listing is untrusted — drop any
         // entry that escapes the pod scope rather than trusting it).

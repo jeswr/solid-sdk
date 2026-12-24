@@ -12,7 +12,7 @@
 
 import { fetchRdf } from "@jeswr/fetch-rdf";
 import type { DatasetCore } from "@rdfjs/types";
-import { ContainerDataset } from "@solid/object";
+import { Container } from "@solid/object";
 import { DataFactory } from "n3";
 import { federationDocumentLoader } from "./context-loader.js";
 import type { AppRegistration, VerificationIssue } from "./types.js";
@@ -57,7 +57,7 @@ export async function list(
   options: ListOptions = {},
 ): Promise<ListedRegistration[]> {
   const fetchOpts = { fetch: options.fetch, documentLoader: federationDocumentLoader };
-  const { dataset } = await fetchRdf(source, fetchOpts);
+  const { dataset, url } = await fetchRdf(source, fetchOpts);
 
   const inline = registrationsFromDataset(dataset, source);
   const mode = options.followContainer ?? "auto";
@@ -67,7 +67,7 @@ export async function list(
     return inline;
   }
 
-  const memberUrls = containerMembers(dataset, source);
+  const memberUrls = containerMembers(dataset, url);
   const out: ListedRegistration[] = [...inline];
   for (const member of memberUrls) {
     try {
@@ -101,9 +101,6 @@ function registrationsFromDataset(dataset: DatasetCore, source: string): ListedR
 
 /** Resolve the `ldp:contains` members of a container document to absolute URLs. */
 function containerMembers(dataset: DatasetCore, source: string): string[] {
-  const container = new ContainerDataset(dataset, DataFactory).container;
-  if (!container) {
-    return [];
-  }
+  const container = new Container(source, dataset, DataFactory);
   return [...container.contains].map((resource) => new URL(resource.id, source).toString());
 }
