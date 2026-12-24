@@ -260,7 +260,13 @@ export function sampleMeasurements(base: string, now: Date): Measurement[] {
   return samples;
 }
 
-const RECORD = { endDate: "", note: "", dose: "", frequency: "none", time: "08:00" } as const;
+const RECORD = {
+  endDate: "",
+  note: "",
+  dose: "",
+  frequency: "none",
+  times: ["08:00"],
+} satisfies Partial<RecordDraft>;
 export function sampleRecords(now: Date): { id: string; kind: ClinicalKind; draft: RecordDraft }[] {
   const timeZone = localZone();
   const day = (ago: number) => diaryDay(shift(now, -ago));
@@ -286,7 +292,7 @@ export function sampleRecords(now: Date): { id: string; kind: ClinicalKind; draf
         note: "With orange juice, away from tea.",
         date: day(52),
         frequency: "daily",
-        time: "19:00",
+        times: ["19:00"],
       }),
     },
     {
@@ -298,7 +304,7 @@ export function sampleRecords(now: Date): { id: string; kind: ClinicalKind; draf
         // Every seventh day from here, which was a Sunday.
         date: day(56 + now.getDay()),
         frequency: "weekly",
-        time: "09:30",
+        times: ["09:30"],
       }),
     },
     {

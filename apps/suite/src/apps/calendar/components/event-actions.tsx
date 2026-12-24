@@ -59,11 +59,10 @@ export function useEventActions() {
     duplicate: (occurrence: Occurrence, returnTo: string) => {
       // The copy is one event, even of a series, and has its own identity.
       const { uid: _uid, recurrence: _recurrence, ...copy } = occurrence.data;
-      const data = {
-        ...copy,
-        inCalendar: `${occurrence.calendar.url}#it`,
-        retainFrom: occurrence.url,
-      };
+      // Nothing can be saved in an imported calendar, so the editor picks one of the person's own.
+      const data = occurrence.calendar.imported
+        ? { ...copy, inCalendar: "" }
+        : { ...copy, inCalendar: `${occurrence.calendar.url}#it`, retainFrom: occurrence.url };
       editing?.startDraft(data);
       router.push(newEventHref(data, returnTo));
     },

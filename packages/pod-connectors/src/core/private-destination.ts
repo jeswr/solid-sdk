@@ -5,6 +5,7 @@ import { accessModel } from "@jeswr/pod-access/requests-solid";
 import { CapabilitiesError } from "@jeswr/storage-capabilities";
 import { createMemoryCache } from "@jeswr/storage-capabilities/cache";
 import { createPodClient, type StorageClient } from "@jeswr/storage-client";
+import { discoveryScopedFetch } from "@jeswr/storage-client/helpers";
 import { abortableFetch } from "./abort.js";
 import { createWacImportStorage } from "./storage-pod-writer.js";
 import type { PodWriter } from "./types.js";
@@ -32,17 +33,17 @@ export function createSessionPrivateDestinationChecks(
   const { storageUrl, webId, signal } = options;
   const root = normalizePodBase(storageUrl);
   async function openStorage(signal?: AbortSignal): Promise<StorageClient> {
-    const scopedFetch = createPodScopedFetch(root, {
-      fetch: signal ? abortableFetch(options.fetch, signal, true) : options.fetch,
-    });
+    const transport = signal ? abortableFetch(options.fetch, signal, true) : options.fetch;
+    const scopedFetch = createPodScopedFetch(root, { fetch: transport });
+    const scope = discoveryScopedFetch(root, transport);
     let discovered: StorageClient;
     try {
       const { storage } = await createPodClient({
         storage: root,
-        fetch: scopedFetch,
+        fetch: scope.fetch,
         signal,
         capabilities: createMemoryCache(),
-      });
+      }).finally(scope.confine);
       discovered = storage;
     } catch (error) {
       // Legacy Solid roots may expose WAC without a storage-description or Updates-Via link.

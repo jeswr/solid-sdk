@@ -63,6 +63,8 @@ export interface ReadCacheOptions {
    * group) instead of the whole copy. Default: off.
    */
   evict?: boolean;
+  /** With `evict`: documents that may be dropped even when the newest load read them. */
+  expendable?: (url: string) => boolean;
 }
 /** One load's record of the documents it read (or found missing: null). */
 export interface CacheLoad {
@@ -289,7 +291,11 @@ export class OfflineReadCache {
     }
     this.pinned.set(
       current.group,
-      new Set([...current.changes].flatMap(([url, doc]) => (doc ? [url] : []))),
+      new Set(
+        [...current.changes].flatMap(([url, doc]) =>
+          doc && !this.options.expendable?.(url) ? [url] : [],
+        ),
+      ),
     );
     this.saved = next;
     if (this.enabled === null) this.unsaved = true;

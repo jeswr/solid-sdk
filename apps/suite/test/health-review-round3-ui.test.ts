@@ -147,7 +147,7 @@ it("labels and preserves the actual timezone when editing an Auckland medication
       note: "",
       frequency: "daily",
       date: "2026-11-01",
-      time: "08:00",
+      times: ["08:00"],
       timeZone: "Pacific/Auckland",
     },
     { create: true },
@@ -169,7 +169,7 @@ it("labels and preserves the actual timezone when editing an Auckland medication
   await submit();
   await eventually(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
   const record = (await loadRecords(store, "medications"))[0];
-  expect(record).toMatchObject({ time: "09:00", timeZone: "Pacific/Auckland" });
+  expect(record).toMatchObject({ times: ["09:00"], timeZone: "Pacific/Auckland" });
   expect(record?.reminders.length).toBeGreaterThan(0);
   for (const at of record?.reminders ?? [])
     expect(

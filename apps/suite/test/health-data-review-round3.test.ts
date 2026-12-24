@@ -25,7 +25,7 @@ const DRAFT: RecordDraft = {
   dose: "As prescribed",
   note: "",
   date: "2026-11-01",
-  time: "08:00",
+  times: ["08:00"],
   timeZone: "UTC",
   frequency: "daily",
 };
@@ -208,7 +208,7 @@ it.each([
     {
       ...DRAFT,
       date: "2026-11-20",
-      time: "09:00",
+      times: ["09:00"],
       timeZone: "Pacific/Auckland",
       frequency,
     },

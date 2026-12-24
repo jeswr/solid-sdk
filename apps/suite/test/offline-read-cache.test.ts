@@ -366,6 +366,15 @@ describe("OfflineReadCache eviction", () => {
     expect(await (await cache.wrap(down)(url("e"))).text()).toBe(big);
   });
 
+  it("drops expendable documents rather than the whole copy, though just read", async () => {
+    const storage = new MemoryStorage();
+    const cache = new OfflineReadCache(storage, KEY, {
+      ...options,
+      expendable: (address) => address !== url("list"),
+    });
+    await load(cache, "window", "list", "a", "b", "c", "d", "e");
+    expect(names(storage)).toEqual(["list", "b", "c", "d", "e"]);
+  });
   it("keeps only the pinned documents when storage refuses the copy, else none", async () => {
     class SmallStorage extends MemoryStorage {
       // Two documents with their protection markers fit; three do not.

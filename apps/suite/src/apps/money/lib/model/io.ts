@@ -22,10 +22,9 @@ import {
   V,
   validateTransaction,
 } from "@jeswr/solid-money";
-import { NS } from "@jeswr/suite-vocab";
-import type { Quad } from "@rdfjs/types";
 import { Container } from "@solid/object";
 import { DataFactory } from "n3";
+import { takeTransaction } from "./record";
 
 export type Precondition = { readonly etag: string } | { readonly create: true };
 export class MoneyIoError extends Error {
@@ -42,15 +41,6 @@ export function conditionalHeaders(value: Precondition): Record<string, string> 
 function checked(response: Response): Response {
   if (!response.ok) throw new MoneyIoError(response.status);
   return response;
-}
-function isMonetaryQuad(quad: Quad): boolean {
-  return (
-    quad.predicate.value === V.amount ||
-    quad.predicate.value === V.currency ||
-    quad.predicate.value === `${NS.FINANCE}amount` ||
-    quad.predicate.value === `${NS.FINANCE}currency` ||
-    (quad.predicate.value === V.type && quad.object.value === V.amountClass)
-  );
 }
 export interface MoneyStoreOptions {
   /** Runs before every write with the target URL; a rejection stops the write. */
@@ -152,57 +142,40 @@ export function createMoneyStore(
     }
     return saved;
   }
-  async function transfer(key: string, from: string, to: string, at: string, money: Money) {
+  /** Both legs in one write; `description` replaces the model's own text on each of them. */
+  async function transfer(
+    key: string,
+    from: string,
+    to: string,
+    at: string,
+    money: Money,
+    description?: string,
+  ) {
     const id = transactionId(key, at);
     // Validate all transfer inputs before issuing the first request.
     createTransfer(new MoneyDocument(), id, from, to, at, money);
     const path = `transactions/${monthKey(at)}.ttl`;
     const loaded = await read(path);
-    const pair = createTransfer(loaded.document, id, from, to, at, money);
+    const pair = createTransfer(loaded.document, id, from, to, at, money).map((leg) => {
+      if (description === undefined) return leg;
+      loaded.document.node(leg.id).description = description;
+      return { ...leg, description };
+    });
     await write(path, loaded.document, loaded.condition);
     return pair;
   }
   /**
    * Deletes a transaction with everything that belongs to it alone, and returns all that was
-   * stored about it so it can be put back. A blank node has no name of its own: what it says
-   * belongs to whatever points at it.
+   * stored about it so it can be put back.
    */
   async function deleteTransaction(key: string, at: string): Promise<MoneyDocument> {
     const path = `transactions/${monthKey(at)}.ttl`;
     const id = `${resolve(path)}#${transactionIdentifier(key)}`;
     const loaded = await read(path);
-    const node = loaded.document.node(id);
-    if (node.types.has(V.transferClass))
+    if (loaded.document.node(id).types.has(V.transferClass))
       throw new TypeError("Transfer legs must be changed together");
-    const amount = node.amountNode;
-    const subject = DataFactory.namedNode(id);
-    const { dataset } = loaded.document;
     const removed = new MoneyDocument();
-    const referenced = [...dataset.match(null, DataFactory.namedNode(V.amountNode), subject)].some(
-      (quad) => !quad.subject.equals(subject),
-    );
-    const linked: Quad["object"][] = [];
-    const take = (quad: Quad) => {
-      removed.dataset.add(quad);
-      dataset.delete(quad);
-      linked.push(quad.object);
-    };
-    for (const quad of [...dataset.match(subject)])
-      if (!referenced || !isMonetaryQuad(quad)) take(quad);
-    const seen = new Set<string>();
-    // Grows as blank nodes lead to others.
-    for (const term of linked) {
-      if (term.termType !== "BlankNode" || seen.has(term.value)) continue;
-      seen.add(term.value);
-      const shared = dataset.match(null, null, term).size > 0;
-      for (const quad of [...dataset.match(term)]) {
-        take(quad);
-        // Another record still uses it, so this one only keeps a copy.
-        if (shared) dataset.add(quad);
-      }
-    }
-    if (amount?.termType === "NamedNode" && dataset.match(null, null, amount).size === 0)
-      for (const quad of [...dataset.match(amount)]) if (isMonetaryQuad(quad)) take(quad);
+    takeTransaction(loaded.document, id, removed);
     await write(path, loaded.document, loaded.condition);
     return removed;
   }

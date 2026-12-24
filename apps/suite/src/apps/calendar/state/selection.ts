@@ -1,8 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
 import { podScopedUrl } from "@jeswr/guarded-fetch";
-import { encodeRef } from "../../../lib/refs";
+import { decodeRef, encodeRef } from "../../../lib/refs";
 import { type CalendarDate, expandEvent } from "../lib/model";
 import { decodeEventRef, storedEvent } from "./editing";
+import { importedEvent } from "./imported";
 import type { CalendarAccount } from "./repository";
 import type { CalendarInfo, Occurrence } from "./view";
 
@@ -41,11 +42,13 @@ export async function loadSelection(
   at: string | null,
   zone: string,
 ): Promise<Occurrence | undefined> {
-  const url = decodeEventRef(ref, account.storageUrl, calendars);
-  const calendar = calendars.find((c) =>
-    podScopedUrl(c.container, url, { allowRoot: false }),
-  ) as CalendarInfo;
-  const item = await storedEvent(account, url);
+  const [document] = decodeRef(ref).split("#");
+  const imported = calendars.find((c) => c.imported && c.url === document);
+  const url = imported ? decodeRef(ref) : decodeEventRef(ref, account.storageUrl, calendars);
+  const calendar =
+    imported ??
+    (calendars.find((c) => podScopedUrl(c.container, url, { allowRoot: false })) as CalendarInfo);
+  const item = await (imported ? importedEvent(account, imported, url) : storedEvent(account, url));
   if (!item) return undefined;
   let data: Occurrence["data"] | undefined = item.data;
   if (at && item.data.recurrence) {

@@ -5,11 +5,15 @@ import { mapConcurrent } from "@/lib/parallel";
 import { diaryDay, localZone, shift } from "../diary-time";
 import {
   type createHealthStore,
+  emptyHealthDocument,
+  type HealthDocument,
+  HealthIoError,
   METRICS,
   type Measurement,
   type MetricKind,
   measurements,
   monthKeys,
+  type Precondition,
   type Range,
 } from "../model";
 import { aggregateObservations } from "../stats";
@@ -54,6 +58,7 @@ export function metricRange(range: "7d" | "30d" | "1y", now: Date): Range {
 }
 /** Apple Health records when each stretch of sleep began; every other reading, when it was noted. */
 const IMPORTED = /#apple-[^#]*$/;
+export const isImported = ({ iri }: Pick<Measurement, "iri">) => IMPORTED.test(iri);
 const HOUR = 3_600_000;
 const EVENING = 18;
 const SAME_NIGHT = 4 * HOUR;
@@ -71,7 +76,7 @@ export function sleepDays(
   const days = new Map<Measurement, string>();
   let next: { start: number; day: string } | undefined;
   const latestFirst = entries
-    .filter(({ iri }) => IMPORTED.test(iri))
+    .filter(isImported)
     .sort((a, b) => b.at.getTime() - a.at.getTime() || b.value - a.value);
   for (const entry of latestFirst) {
     const start = entry.at.getTime();
@@ -156,6 +161,38 @@ export async function readShard(store: HealthStore, path: string) {
     throw error;
   }
 }
+const ATTEMPTS = 4;
+/**
+ * One month's document, changed by re-reading it whenever somebody else wrote it first, so what
+ * another device saved at the same moment is kept rather than overwritten. `edit` says whether
+ * there is anything to write; `folder` is made first when it is one that opening Health doesn't.
+ */
+export async function changeShard(
+  store: HealthStore,
+  path: string,
+  edit: (document: HealthDocument) => boolean,
+  folder?: "doses/",
+): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    const found = await readShard(store, path);
+    let condition: Precondition = { create: true };
+    if (found) {
+      if (!found.etag) throw new TypeError("A strong ETag is required");
+      condition = { etag: found.etag };
+    }
+    const document = found?.document ?? emptyHealthDocument();
+    if (!edit(document)) return;
+    await store.initialize();
+    if (!found && folder) await store.ensureFolder(folder);
+    try {
+      await store.write(path, document, condition);
+      return;
+    } catch (error) {
+      const raced = error instanceof HealthIoError && error.status === 412;
+      if (!raced || attempt === ATTEMPTS) throw error;
+    }
+  }
+}
 /** Read each monthly document once, sharing it across all dashboard cards. */
 export async function loadMeasurements(store: HealthStore, range: Range): Promise<Measurement[]> {
   const entries: Measurement[] = [];
@@ -171,6 +208,7 @@ export async function loadMeasurements(store: HealthStore, range: Range): Promis
   }
   return entries;
 }
+export const MANUAL = "Manual entry";
 export async function addMeasurement(
   store: HealthStore,
   id: string,
@@ -184,7 +222,7 @@ export async function addMeasurement(
     kind,
     value: canonicalValue(kind, value, unit),
     at,
-    source: "Manual entry",
+    source: MANUAL,
     ...(note === undefined ? {} : { note }),
   });
 }

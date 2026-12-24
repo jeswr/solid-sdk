@@ -19,6 +19,7 @@ import {
   allTransactions,
   bulkCategorise,
   deleteTransaction,
+  TRANSFER_LEGS_TOGETHER,
   updateTransaction,
 } from "../src/apps/money/lib/data/ledger";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
@@ -64,7 +65,7 @@ describe("idempotent Money update and delete intents", () => {
     loaded.document.node(row.id)[field] = row.account;
     await store.write(loaded.url, loaded.document, loaded.condition);
     await expect(updateTransaction(client, row, { ...row, amount: "-25" })).rejects.toThrow(
-      "Transfer legs must be changed together",
+      TRANSFER_LEGS_TOGETHER,
     );
     expect((await allTransactions(client))[0]?.amount).toBe("-10");
   });
