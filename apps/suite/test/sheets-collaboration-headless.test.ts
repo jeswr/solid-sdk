@@ -1262,3 +1262,32 @@ it("keeps formula results on screen while someone else's edit arrives", async ()
     p.dispose();
   }
 });
+
+it("does not copy the whole workbook for a command that changes nothing in it", async () => {
+  // Every command and mutation used to, so each key press waited in a sheet of some thousand rows.
+  const doc = new Y.Doc();
+  const snapshot = initial();
+  doc.transact(() => seedSheets(doc, snapshot));
+  const h = await mounted(doc, snapshot);
+  const saved = vi.spyOn(
+    headless.current?.univer.__getInjector().get(headless.core.IResourceLoaderService) as {
+      saveUnit: () => unknown;
+    },
+    "saveUnit",
+  );
+  try {
+    await h.cell(4, 0, { v: "x", t: 1 });
+    expect(saved.mock.calls.length).toBeLessThanOrEqual(1);
+    saved.mockClear();
+    h.commands?.registerCommand({
+      id: "test.command.nothing",
+      type: headless.core.CommandType.COMMAND,
+      handler: () => true,
+    });
+    await h.execute("test.command.nothing");
+    expect(saved).not.toHaveBeenCalled();
+  } finally {
+    h.engine.dispose();
+    doc.destroy();
+  }
+});

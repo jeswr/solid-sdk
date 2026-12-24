@@ -96,6 +96,9 @@ export class CollaborationBridge {
   private owner: string | undefined;
   private leftover: ReturnType<typeof setTimeout> | undefined;
   private positions = new Map<string, Axes>();
+  private unitId: Snapshot[string] | undefined;
+  /** Whether a sheet may have been added that the log has not seen. */
+  private unchecked = true;
   private readonly cleanup: (() => void)[] = [];
 
   constructor(
@@ -112,7 +115,6 @@ export class CollaborationBridge {
       trackedOrigins: new Set([LOCAL_ORIGIN]),
       captureTimeout: 0,
     });
-    const unitId = () => this.read().id;
     const replay = commands.registerCommand({
       id: historyMutation,
       type: CommandType.MUTATION,
@@ -155,7 +157,10 @@ export class CollaborationBridge {
       if (command.type === CommandType.MUTATION && !options?.fromFormula) {
         const params = command.params as MutationParams;
         const before = this.pending.length;
-        if (params?.unitId === unitId()) this.capture(command.id, params);
+        if (params?.unitId === this.unitId) {
+          this.capture(command.id, params);
+          this.unchecked ||= !collaborative(command.id);
+        }
         if (this.pending.length > before) this.owner = params.trigger;
       }
       if (command.type === CommandType.COMMAND) {
@@ -184,6 +189,8 @@ export class CollaborationBridge {
   }
 
   reset(snapshot: Snapshot) {
+    this.unitId = snapshot.id;
+    this.unchecked = true;
     this.undo.clear();
     this.positions.clear();
     for (const [id, state] of sheetStates(this.doc)) {
@@ -239,7 +246,10 @@ export class CollaborationBridge {
   private captureCell(snapshot: IWorkbookData, subUnitId: string, r: number, c: number) {
     const state = sheetStates(this.doc).get(subUnitId);
     // Added sheets are snapshot-managed; their initial cells are seeded at commit.
-    if (!state) return;
+    if (!state) {
+      this.unchecked = true;
+      return;
+    }
     const position = this.positions.get(subUnitId) as Axes;
     const sheet = snapshot.sheets[subUnitId];
     const rowId = position.rowIds[r];
@@ -288,7 +298,10 @@ export class CollaborationBridge {
     }
     const state = sheetStates(this.doc).get(params.subUnitId);
     const position = this.positions.get(params.subUnitId) as Axes;
-    if (!state) return;
+    if (!state) {
+      this.unchecked = true;
+      return;
+    }
     if (id === SET_FORMAT || id === REMOVE_FORMAT) {
       const snapshot = this.read() as unknown as IWorkbookData;
       const ranges =
@@ -359,11 +372,15 @@ export class CollaborationBridge {
     this.pending = [];
     this.owner = undefined;
     clearTimeout(this.leftover);
-    const snapshot = this.read();
-    const sheets = (snapshot as unknown as IWorkbookData).sheetOrder;
-    if (!pending.length && sheets.every((id) => sheetStates(this.doc).has(id))) {
-      return;
-    }
+    // Reading the workbook copies all of it, which would hold up every key press in a long sheet.
+    const snapshot = this.unchecked ? this.read() : undefined;
+    this.unchecked = false;
+    const added =
+      snapshot !== undefined &&
+      (snapshot as unknown as IWorkbookData).sheetOrder.some(
+        (id) => !sheetStates(this.doc).has(id),
+      );
+    if (!pending.length && !added) return;
     const previousUndo = this.undo.undoStack.at(-1);
     // Local edits go to Y before any seed: the seed's transaction reconciles the grid with
     // Y, and before them Y still holds cells this command cleared, such as a cross-sheet
@@ -374,10 +391,9 @@ export class CollaborationBridge {
         for (const operation of pending) operation();
       }, LOCAL_ORIGIN);
     const latestUndo = this.undo.undoStack.at(-1);
-    if (sheets.some((id) => !sheetStates(this.doc).has(id)))
-      this.doc.transact(() => seedSheets(this.doc, snapshot), SEED_ORIGIN);
+    if (added) this.doc.transact(() => seedSheets(this.doc, snapshot), SEED_ORIGIN);
     if (pending.length) {
-      if (item && item.unitID === snapshot.id) {
+      if (item && item.unitID === this.unitId) {
         const token: HistoryToken = {
           undo: latestUndo !== previousUndo ? latestUndo : undefined,
           redo: undefined,
