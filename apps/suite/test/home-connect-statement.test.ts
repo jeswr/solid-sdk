@@ -636,6 +636,22 @@ describe("transactions Money already has", () => {
       ofxRows(["20260303", "7", "Tea"], ["20260304", "2", "Rolls"]),
     ],
     [
+      // It took the bakery for the coffee, and left it out.
+      "the file has the stored payment under another name and id",
+      ofxRows(["20260304", "1", "Coffee"]),
+      ofxRows(["20260304", "1", "Bakery"], ["20260304", "2", "COFFEE LTD"]),
+    ],
+    [
+      "two new names both look like the stored one",
+      ofxRows(["20260304", "1", "CARD 1234 COFFEE"]),
+      ofxRows(["20260304", "1", "CARD 1234 BAKERY"], ["20260305", "2", "Coffee"]),
+    ],
+    [
+      "only a number is the same",
+      ofxRows(["20260304", "1", "1234 COFFEE"]),
+      ofxRows(["20260304", "1", "1234 BAKERY"], ["20260305", "2", "KIOSK"]),
+    ],
+    [
       "the statements are of two bank accounts",
       ofxFrom("1", ["20260304", "1", "Coffee"]),
       ofxFrom("2", ["20260304", "1", "Bakery"]),

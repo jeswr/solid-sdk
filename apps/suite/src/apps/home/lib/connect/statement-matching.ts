@@ -49,6 +49,12 @@ function sameWords(left: string, right: string): boolean {
   const [a, b] = [words(left), words(right)];
   return a === b || ((a.includes(LOST) || b.includes(LOST)) && folded(a) === folded(b));
 }
+/** Whether two names of a payment have a word in common; numbers alone are not one. */
+function sharesWord(left: string, right: string): boolean {
+  const parts = (name: string) => words(name).match(/[\p{L}\p{N}]{3,}/gu) ?? [];
+  const known = new Set(parts(left).filter((part) => /\p{L}/u.test(part)));
+  return parts(right).some((part) => known.has(part));
+}
 /** Groups candidates only; `sameWords` still has to agree. */
 const alike = (date: string, amount: string, description: string) =>
   JSON.stringify([date.slice(0, 10), parseAmount(amount), folded(words(description))]);
@@ -140,10 +146,13 @@ export async function alreadyStored(
 
   // What is left may be a payment that the bank has since given another name. Both files have to
   // be for one bank account, with ids that the bank keeps. The new one also has to cover the day
-  // of the stored payment without listing it: were they two payments, it would list both.
+  // of the stored payment without listing it: were they two payments, it would list both. When
+  // another new row could be the stored payment too, the bank may have numbered its rows afresh,
+  // so then the names have to settle it. Adding a payment twice is easier to put right.
   const days = incoming.map(({ row }) => day(row.date));
   const from = days.reduce((first, one) => Math.min(first, one), Number.POSITIVE_INFINITY);
   const to = days.reduce((last, one) => Math.max(last, one), Number.NEGATIVE_INFINITY);
+  const unmatched = incoming.filter((_, index) => !found[index]).map(({ row }) => row);
   if (format === "ofx" && !renumbered)
     for (const [index, one] of incoming.entries()) {
       const id = idOf(one);
@@ -156,11 +165,31 @@ export async function alreadyStored(
         parseAmount(known.stored.amount) === parseAmount(one.row.amount) &&
         Math.abs(posted - day(one.row.date)) <= SAME_PAYMENT_DAYS &&
         from <= posted &&
-        posted <= to
+        posted <= to &&
+        clearlyRenamed(known.stored, one.row, unmatched)
       )
         take(index, known);
     }
   return found;
+}
+
+/** Whether a row, rather than another one that the account does not have, is a stored payment. */
+function clearlyRenamed(
+  stored: Transaction,
+  row: ImportedTransaction,
+  unmatched: readonly ImportedTransaction[],
+): boolean {
+  const others = unmatched.filter(
+    (other) =>
+      other !== row &&
+      parseAmount(other.amount) === parseAmount(stored.amount) &&
+      Math.abs(day(other.date) - day(stored.postingTime)) <= SAME_PAYMENT_DAYS,
+  );
+  return (
+    !others.length ||
+    (sharesWord(stored.description, row.description) &&
+      !others.some(({ description }) => sharesWord(stored.description, description)))
+  );
 }
 
 /** The bank's ids of stored transactions, from the statements they were read from. */
