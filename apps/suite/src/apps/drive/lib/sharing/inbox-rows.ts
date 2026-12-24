@@ -11,6 +11,10 @@ export interface InboxShareFields {
   readonly sharedOn?: Date;
   /** The role the sender says they granted (e.g. "Editor"); unverified display text. */
   readonly role?: string;
+  /** The Account ID the notification names as its sender; an unverified claim. */
+  readonly sharedBy?: string;
+  /** The item is not kept with the named sender, so nothing supports the claim. */
+  readonly senderElsewhere?: true;
   /** An inbox notification named this resource: it only ever opens as a preview. */
   readonly announced?: true;
   /** Shared (again) since the user last opened it. */
@@ -25,6 +29,8 @@ function shareFields(share: SharedItem, openedAt?: Date): InboxShareFields {
     announced: true,
     ...(sharedOn ? { sharedOn } : {}),
     ...(share.role ? { role: share.role } : {}),
+    ...(share.sharedBy ? { sharedBy: share.sharedBy } : {}),
+    ...(share.sharedBy && share.fromAnotherPod ? { senderElsewhere: true as const } : {}),
     ...(unread ? { unread: true } : {}),
   };
 }

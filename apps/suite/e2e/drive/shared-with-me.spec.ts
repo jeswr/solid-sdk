@@ -14,7 +14,7 @@ test("Shared with me lists inbox shares that were never opened, with sender and 
   page.on("request", (request) => requested.push(request.url()));
   await page.goto("/drive/shared");
   await expect(
-    page.getByRole("heading", { level: 2, name: "Shared with me", exact: true }),
+    page.getByRole("heading", { level: 1, name: "Shared with me", exact: true }),
   ).toBeVisible();
   await expect(page.getByText("Items appear here when someone notifies you")).toBeVisible();
   const rows = page.locator("tr[data-url]");

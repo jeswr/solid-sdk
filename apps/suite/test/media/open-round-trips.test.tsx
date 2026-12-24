@@ -7,6 +7,21 @@ import type { PodSession } from "../../src/lib/session/pod-session";
 import { countedPod, repeatedReads } from "../open-round-trips";
 
 const current = vi.hoisted(() => ({ session: undefined as unknown, connection: "online" }));
+vi.mock("next/navigation", async () => {
+  const { useSyncExternalStore } = await import("react");
+  const { address } = await import("./address");
+  const useAddress = () =>
+    useSyncExternalStore(
+      address.subscribe,
+      () => address.current,
+      () => address.current,
+    );
+  return {
+    usePathname: () => useAddress().split("?")[0],
+    useSearchParams: () => new URLSearchParams(useAddress().split("?")[1]),
+    useRouter: () => address,
+  };
+});
 vi.mock("@/lib/session/pod-session", () => ({
   PodSessionProvider: ({ children }: { children: ReactNode }) => children,
 }));

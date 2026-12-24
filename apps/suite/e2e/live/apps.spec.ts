@@ -295,27 +295,34 @@ test("Media keeps an item on a shelf", async ({ page }) => {
   await button(page, "Add item").click();
   const editor = page.getByRole("dialog");
   await editor.getByLabel("Title", { exact: true }).fill("The Hidden Orchard");
-  await editor.getByRole("button", { name: "Save item", exact: true }).click();
+  await editor.getByRole("button", { name: "Add", exact: true }).click();
   await expect(main(page).getByText("The Hidden Orchard").first()).toBeVisible();
   await reload(page);
   await expect(main(page).getByText("The Hidden Orchard").first()).toBeVisible();
 });
 
-test("Wallet keeps a document", async ({ page }) => {
-  await page.goto("/wallet");
-  await button(page, "Add document").click();
+test("Wallet keeps a card, and puts its renewal in Tasks", async ({ page }) => {
+  const nextMonth = new Date(Date.now() + 40 * 86_400_000).toISOString().slice(0, 10);
+  await page.goto("/wallet?view=new&type=insurance");
   const add = page.getByRole("dialog");
-  await add.getByLabel("Name", { exact: true }).fill("Show ticket");
-  await add.getByLabel("Document kind").selectOption("ticket");
-  await add.getByRole("button", { name: "Save document", exact: true }).click();
-  await expect(button(page, "Show ticket")).toBeVisible();
+  await add.getByLabel("Name for this card", { exact: true }).fill("Allotment cover");
+  await add.getByLabel("Expires", { exact: true }).fill(nextMonth);
+  await add.getByRole("button", { name: "Add to wallet", exact: true }).click();
+  await expect(button(page, "Allotment cover")).toBeVisible();
   await reload(page);
-  await expect(button(page, "Show ticket")).toBeVisible();
+  await button(page, "Allotment cover").click();
+  const card = page.getByRole("dialog", { name: "Allotment cover", exact: true });
+  await card.getByRole("button", { name: "Remind me to renew" }).click();
+  await card.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(page.getByText("“Renew Allotment cover” is in your Tasks")).toBeVisible({
+    timeout: 30_000,
+  });
+  await page.goto("/tasks/inbox");
+  await expect(main(page).getByText("Renew Allotment cover").first()).toBeVisible();
 });
 
-test("Money keeps an account", async ({ page }) => {
-  await page.goto("/money");
-  await main(page).getByRole("link", { name: "Import statement", exact: true }).first().click();
+test("Money keeps an account and what was spent, and undoes a delete", async ({ page }) => {
+  await page.goto("/money/import");
   await page.getByRole("button", { name: "Create an account", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Account name", { exact: true }).fill("Seed fund");
@@ -325,6 +332,22 @@ test("Money keeps an account", async ({ page }) => {
   await expect(dialog).toBeHidden();
   await reload(page, "/money");
   await expect(page.getByText("Seed fund").first()).toBeVisible();
+  await page.keyboard.press("n");
+  await dialog.getByLabel(/^Amount/).fill("4.50");
+  await dialog.getByLabel("Paid to", { exact: true }).fill("Runner beans");
+  await dialog.getByRole("button", { name: "Add transaction", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await reload(page, "/money/transactions");
+  const row = main(page)
+    .getByRole("button", { name: /Runner beans/ })
+    .first();
+  await row.click();
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(page.getByText("Deleted “Runner beans”")).toBeVisible();
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(row).toBeVisible();
+  await reload(page);
+  await expect(row).toBeVisible();
 });
 
 test("Forms keeps a form and the answers to it", async ({ page }) => {
@@ -410,15 +433,47 @@ test("Music keeps a playlist", async ({ page }) => {
   await expect(page.getByText("Digging songs").first()).toBeVisible();
 });
 
-test("Health keeps a diary entry", async ({ page }) => {
+test("Health keeps a diary entry, a goal and a dose, and Insights reads them", async ({ page }) => {
   await page.goto("/health/diary");
   await button(page, "Log meal").click();
   const sheet = page.getByRole("dialog");
-  await sheet.getByLabel("Foods (one per line)").fill("Leek soup");
+  await sheet.getByLabel(/^What you ate/).fill("Leek soup");
   await sheet.getByRole("button", { name: /^Save/ }).click();
   await expect(main(page).getByText("Leek soup").first()).toBeVisible();
   await reload(page);
   await expect(main(page).getByText("Leek soup").first()).toBeVisible();
+
+  await page.goto("/health");
+  await button(page, "Set goals").click();
+  await sheet.getByLabel("Steps a day").fill("7,500");
+  await sheet.getByRole("button", { name: "Save goals" }).click();
+  await expect(sheet).toBeHidden();
+  await page.goto("/health/medications");
+  await button(page, "Add medication").click();
+  await sheet.getByLabel("Name", { exact: true }).fill("Vitamin C");
+  await sheet.getByRole("button", { name: /^(Save|Add)/ }).click();
+  await expect(sheet).toBeHidden();
+  await button(page, /Vitamin C/).click();
+  await sheet.getByRole("button", { name: /as taken/ }).click();
+  await expect(sheet.getByText(/^Taken/).first()).toBeVisible();
+  await reload(page);
+  await button(page, /Vitamin C/).click();
+  await expect(sheet.getByText(/^Taken/).first()).toBeVisible();
+
+  const writes: string[] = [];
+  page.on("request", (request) => {
+    if (
+      !["GET", "HEAD", "OPTIONS"].includes(request.method()) &&
+      request.url().startsWith(POD_ORIGIN) &&
+      // Renewing the sign-in is not a write to the pod.
+      !request.url().includes("/.oidc/")
+    )
+      writes.push(`${request.method()} ${new URL(request.url()).pathname}`);
+  });
+  await page.goto("/insights/sources");
+  await expect(page.getByRole("heading", { name: "Journal", exact: true })).toBeVisible();
+  await expect(main(page).getByText("Couldn't read this")).toHaveCount(0);
+  expect(writes).toEqual([]);
 });
 
 test("a save still on its way when you leave an app is finished", async ({ page, me }) => {

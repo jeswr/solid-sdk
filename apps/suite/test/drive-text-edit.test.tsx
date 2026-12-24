@@ -367,6 +367,31 @@ test("Markdown and an exactly 1 MiB plain text file can be edited", async () => 
   expect(large.get.getByRole("button", { name: "Edit" })).toBeTruthy();
 });
 
+test("Markdown stays readable and editable as plain text when its formatter cannot load", async () => {
+  const formatter = "../src/apps/drive/lib/preview/markdown";
+  const load = vi.fn(() => {
+    throw new Error("Loading chunk failed");
+  });
+  vi.doMock(formatter, load);
+  try {
+    const { get, view } = await setup({
+      preview: true,
+      contentType: "text/markdown",
+      body: "# Plans",
+    });
+    await vi.waitFor(() => expect(load).toHaveBeenCalled());
+    await act(async () => {});
+    expect(get.getByText("# Plans")).toBeTruthy();
+    expect(get.queryByRole("heading", { name: "Plans" })).toBeNull();
+    expect(get.getByRole("button", { name: "Edit" })).toBeTruthy();
+    await view.unmount();
+  } finally {
+    vi.doUnmock(formatter);
+  }
+  const { view } = await setup({ preview: true, contentType: "text/markdown", body: "# Plans" });
+  await vi.waitFor(() => expect(view.host.querySelector("h1")?.textContent).toBe("Plans"));
+});
+
 test("Escape and Cancel preserve changed drafts until confirmed, and return focus to Edit", async () => {
   const { get } = await setup({ preview: true });
   const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);

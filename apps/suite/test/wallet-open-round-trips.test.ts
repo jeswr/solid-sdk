@@ -34,7 +34,7 @@ it("reopens a wallet in four round trips, reading nothing twice", async () => {
   await state.refresh();
 
   expect(state.getSnapshot()).toMatchObject({ phase: "ready", skippedRecords: 0 });
-  expect(state.getSnapshot().items).toHaveLength(4);
+  expect(state.getSnapshot().items).toHaveLength(9);
   expect(counter.trips.length).toBeLessThanOrEqual(4);
   const reads = counter.trips.flat().filter((request) => request.startsWith("GET "));
   expect(new Set(reads).size).toBe(reads.length);

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { CATEGORY_SYSTEM, concept, METRIC_CODES, quantity } from "./codes";
 import {
   type FhirBundle,
@@ -82,18 +83,24 @@ function compare(a: string, b: string): number {
 }
 
 function effective(resource: FhirResource): string {
-  if (resource.resourceType === "Observation") return resource.effectiveDateTime;
+  if (
+    resource.resourceType === "Observation" ||
+    resource.resourceType === "MedicationAdministration"
+  )
+    return resource.effectiveDateTime;
   if (resource.resourceType === "MedicationStatement") return resource.effectivePeriod.start;
   return resource.onsetDateTime;
 }
 
 /** Build fresh JSON data. All records validate before clock/UUID callbacks run. */
 export function buildFhirBundle(input: HealthRecords, options: FhirExportOptions): FhirBundle {
-  const data = record(input, ["observations", "medications", "conditions"]);
+  const data = record(input, ["observations", "medications", "conditions"], ["administrations"]);
+  const given = Object.hasOwn(data, "administrations") ? data.administrations : [];
   const observationCount = arrayLength(data.observations, "INVALID_INPUT");
   const medicationCount = arrayLength(data.medications, "INVALID_INPUT");
   const conditionCount = arrayLength(data.conditions, "INVALID_INPUT");
-  checkCount(observationCount + medicationCount + conditionCount);
+  const administrationCount = arrayLength(given, "INVALID_INPUT");
+  checkCount(observationCount + medicationCount + conditionCount + administrationCount);
   const injected = record(options, ["uuid", "clock"], ["patientReference"], "INVALID_OPTIONS");
   const { uuid: generateUuid, clock } = injected;
   requireValid(
@@ -110,6 +117,7 @@ export function buildFhirBundle(input: HealthRecords, options: FhirExportOptions
   const observations = array(data.observations, "INVALID_INPUT", observationCount);
   const medications = array(data.medications, "INVALID_INPUT", medicationCount);
   const conditions = array(data.conditions, "INVALID_INPUT", conditionCount);
+  const administrations = array(given, "INVALID_INPUT", administrationCount);
   const resources: FhirResource[] = [];
   for (const value of observations) resources.push(observation(value, patientUrl));
   for (const item of medications) {
@@ -151,6 +159,25 @@ export function buildFhirBundle(input: HealthRecords, options: FhirExportOptions
       code: { text: value.name },
       subject: subject(patientUrl),
       onsetDateTime: value.onset,
+    });
+  }
+  for (const item of administrations) {
+    const value = record(item, ["id", "name", "effective", "taken"]);
+    requireValid(
+      id(value.id) &&
+        text(value.name) &&
+        date(value.effective, false) &&
+        typeof value.taken === "boolean",
+      "INVALID_INPUT",
+      "Invalid medication administration fields",
+    );
+    resources.push({
+      resourceType: "MedicationAdministration",
+      id: value.id,
+      status: value.taken ? "completed" : "not-done",
+      medicationCodeableConcept: { text: value.name },
+      subject: subject(patientUrl),
+      effectiveDateTime: value.effective,
     });
   }
   const ids = new Set<string>();

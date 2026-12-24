@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
 import { assertWithinPodScope, normalizePodBase } from "@jeswr/guarded-fetch";
-import { checkOwnerOnlyAuto, checkPresetAccess } from "@jeswr/pod-access";
+import { checkOwnerOnlyAuto, checkPresetAccess, type OwnerOnlySweep } from "@jeswr/pod-access";
 import { verifyPrivateDemoAccess } from "@jeswr/pod-access/roles";
 import { createMemoryCache } from "@jeswr/storage-capabilities/cache";
 import { createPodClient, type StorageClient, StorageError } from "@jeswr/storage-client";
@@ -44,11 +44,15 @@ async function exists(storage: StorageClient, url: string): Promise<boolean> {
  * never changed. A target that does not exist yet is judged by the nearest folder that does, whose
  * policy it will inherit, and by any access document already waiting for it. Every uncertainty
  * (another WebID, a URL outside the pod, a failed or unreadable policy) is a refusal.
+ *
+ * Checks of one observation can share a `sweep`. A check that guards a write
+ * never shares one with, or takes one from, another check.
  */
 async function verifyOwnerOnly(
   session: AccessSession,
   target: string,
   owner: string,
+  sweep?: OwnerOnlySweep,
 ): Promise<boolean> {
   if (session.mode === "demo") return verifyPrivateDemoAccess(session, target, owner);
   if (owner !== session.webId || !URL.canParse(target)) return false;
@@ -60,6 +64,8 @@ async function verifyOwnerOnly(
     const storage = await storageOf(session);
     const ownerOnly = async (at: string, forNewMember = false) =>
       (await checkOwnerOnlyAuto({ storage, url: at, ownerWebId: owner, forNewMember })).private;
+    // An existing private target, the usual case, needs no separate question about its existence.
+    if ((await checkOwnerOnlyAuto({ storage, url, ownerWebId: owner, sweep })).private) return true;
     if (await exists(storage, url)) return await ownerOnly(url);
     if (
       !url.endsWith("/") &&

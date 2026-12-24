@@ -13,6 +13,7 @@ import { HardDrive, RefreshCw, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { encodeRef } from "@/lib/refs";
+import { AppHeading } from "@/shell/app-frame";
 import type { LibraryPhoto } from "../lib/data/library";
 import {
   createBinarySizer,
@@ -37,7 +38,7 @@ export function StorageScreen() {
   const [measured, setMeasured] = useState<Measured>({ status: "loading" });
   const [shown, setShown] = useState(PAGE);
   const [refreshing, setRefreshing] = useState(false);
-  /** Row to focus after its predecessor moves to trash; null focuses the list heading. */
+  /** Row to focus after its predecessor is deleted; null focuses the list heading. */
   const [focusAfter, setFocusAfter] = useState<string | null>();
   const list = useRef<HTMLElement>(null);
   const sizer = useMemo(
@@ -102,7 +103,7 @@ export function StorageScreen() {
   if (state.status === "error" || measured.status === "error")
     return (
       <div className="pho-page">
-        <h1>Storage</h1>
+        <AppHeading>Storage</AppHeading>
         <ErrorState
           error="unreachable"
           actions={{
@@ -120,7 +121,7 @@ export function StorageScreen() {
     <div className="pho-page pho-storage">
       <header className="pho-page-header">
         <div className="pho-header-text">
-          <h1>Storage</h1>
+          <AppHeading>Storage</AppHeading>
           <p>See what takes up space in your pod and free some up.</p>
         </div>
         <div className="pho-header-actions">
@@ -223,7 +224,7 @@ export function StorageScreen() {
                     {!photo.readOnly && (
                       <IconButton
                         variant="ghost"
-                        label={`Move ${photo.name} to trash`}
+                        label={`Delete ${photo.name}`}
                         data-trash-for={item.key}
                         onClick={(event) => {
                           // Keep keyboard users in the list once this row disappears. A mouse

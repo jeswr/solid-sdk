@@ -6,6 +6,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import {
+  checkEarlyReads,
   checkFixture,
   checkGatedUnwrap,
   checkNavigation,
@@ -430,6 +431,29 @@ async function run() {
     });
     report.rejectionControl = { rejectedText, controlText, shares: result.control };
     report.rejectedShare = result.cleared;
+  });
+  await step("A new page's own secure-store reads are never cancelled by its arrival", async () => {
+    report.earlyReads = [];
+    for (let round = 0; round < 8; round++) {
+      if (round % 2) {
+        // A page that never uses the bridge, like the offline page, must not upset the next one.
+        const silent = `?silent=${round}`;
+        await cdp.evaluate(`location.assign("/early-read.html${silent}"); true`);
+        await poll(`silent page, round ${round}`, () =>
+          cdp.evaluate(`location.search === "${silent}" && window.__e2e?.done === true`),
+        );
+      }
+      const path = `/early-read.html?round=${round}`;
+      await cdp.evaluate(`location.assign(${JSON.stringify(path)}); true`);
+      report.earlyReads.push(
+        await poll(`early reads, round ${round}`, () =>
+          cdp.evaluate(
+            `window.__e2e?.done && location.search === "?round=${round}" ? window.__e2e : null`,
+          ),
+        ),
+      );
+    }
+    assertChecks(checkEarlyReads(report.earlyReads));
   });
   await step("Foreign top-frame navigation stays on the suite origin", async () => {
     await cdp.evaluate("location.assign('/navigation.html'); true");

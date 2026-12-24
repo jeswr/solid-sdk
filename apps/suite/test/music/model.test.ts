@@ -291,6 +291,39 @@ describe("canonical typed writes", () => {
     expect(() => new Track("urn:track:1", dataset).stampType()).toThrow(InvalidMusicError);
   });
 
+  it("reads the first real year from any date, and refuses one that is not a year", async () => {
+    const data = await parse(
+      `<${albumIri}> a s:MusicAlbum; s:datePublished "spring 1998"; dct:issued "2003-04-01".`,
+    );
+    const album = new Album(albumIri, data);
+    expect(album.year).toBe(2003);
+    album.year = 1999;
+    for (const year of [999, 10_000, 1999.5, Number.NaN])
+      expect(() => {
+        album.year = year;
+      }).toThrow(InvalidMusicError);
+    expect(album.year).toBe(1999);
+    const undated = await parse(`<${albumIri}> a s:MusicAlbum; s:datePublished "last spring".`);
+    expect(new Album(albumIri, undated).year).toBeUndefined();
+  });
+
+  it("clears a genre, and gives an artist a picture and a page", () => {
+    const data = new Store();
+    const track = new Track(trackIri, data).stampType();
+    track.genre = "Jazz";
+    expect(track.genre).toBe("Jazz");
+    track.genre = undefined;
+    expect(track.genre).toBeUndefined();
+    const artist = new Artist(artistIri, data).stampType();
+    artist.imageUrl = `${base}artists/a.png`;
+    artist.sourceUrl = "https://band.test/";
+    expect(readLibrary(data).artists[0]).toMatchObject({
+      imageUrl: `${base}artists/a.png`,
+      sourceUrl: "https://band.test/",
+    });
+    expect(readLibrary(data).tracks).toHaveLength(1);
+  });
+
   it("validates numeric values, IRIs and duration representations", () => {
     for (const n of [-1, Number.NaN, Number.POSITIVE_INFINITY])
       expect(() => nonNegative(n)).toThrow(InvalidMusicError);

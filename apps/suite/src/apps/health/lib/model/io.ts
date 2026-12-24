@@ -100,6 +100,7 @@ const HEALTH_FOLDERS = [
   "immunisations/",
   "workouts/",
   "diary/",
+  "doses/",
 ] as const;
 /**
  * What Health found when its folder is not confirmed owner-only. `repairable` means the folder
@@ -280,6 +281,23 @@ export function createHealthStore(fetch: typeof globalThis.fetch, storage: strin
       return false;
     }
   }
+  /** Makes one of Health's folders the first time something is stored in it, owner-only. */
+  async function ensureFolder(folder: (typeof HEALTH_FOLDERS)[number]) {
+    await createContainer(folder);
+  }
+  /** Deletes a document unless it changed since it was read. An already missing one is done. */
+  async function remove(path: string, etag: string) {
+    const url = resolve(path);
+    const response = await transport(url, {
+      method: "DELETE",
+      headers: precondition({ etag }),
+    });
+    if (response.status === 404) return;
+    // If-Match also fails when the document is already gone, as after a lost response.
+    if (response.status === 412 && (await transport(url, { method: "HEAD" })).status === 404)
+      return;
+    checked(response, "delete");
+  }
   async function initialize() {
     if (await foldersReady()) return;
     await createContainer(base);
@@ -336,6 +354,7 @@ export function createHealthStore(fetch: typeof globalThis.fetch, storage: strin
         ).private,
     );
   }
+  /** The addresses in one of Health's folders; none when the folder isn't there. */
   async function listing(path: string): Promise<string[]> {
     try {
       const result = await readRaw(path);
@@ -480,6 +499,9 @@ export function createHealthStore(fetch: typeof globalThis.fetch, storage: strin
     read,
     write,
     confirm,
+    remove,
+    listing,
+    ensureFolder,
     initialize,
     inspectFolder,
     sealFolder,

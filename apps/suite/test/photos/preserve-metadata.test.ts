@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Sonnet 5.5
 import { expect, it } from "vitest";
-import { saveKeywords } from "../../src/apps/photos/lib/data/library.js";
+import { savePhotoChanges } from "../../src/apps/photos/lib/data/library.js";
 import { photoStorage } from "../../src/apps/photos/lib/model/io.js";
 import { parseTrash, restorePhoto, trashPhoto } from "../../src/apps/photos/lib/model/trash.js";
 import { mockPod } from "./pod.js";
@@ -38,10 +38,9 @@ it("keeps imported language-tagged, decimal, date and multi-valued metadata when
   const { photo, etag } = await io.loadPhoto(itemUrl);
   if (!photo) throw new Error("fixture");
   expect(photo).toMatchObject(survivors);
-  await saveKeywords(io, { ...photo, url: itemUrl, ref: `${itemUrl}#it`, etag } as never, [
-    ...photo.keywords,
-    "added",
-  ]);
+  await savePhotoChanges(io, { ...photo, url: itemUrl, ref: `${itemUrl}#it`, etag } as never, {
+    keywords: [...photo.keywords, "added"],
+  });
   const saved = (await io.loadPhoto(itemUrl)).photo;
   expect(saved).toMatchObject(survivors);
   expect(saved?.keywords).toEqual(["added", "bay", "dusk"]);

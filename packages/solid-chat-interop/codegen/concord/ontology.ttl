@@ -4,6 +4,7 @@
 @prefix prov: <http://www.w3.org/ns/prov#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix sdo: <http://schema.org/> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
 @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
 @prefix vann: <http://purl.org/vocab/vann/> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
@@ -13,15 +14,18 @@
 #################################################################
 
 <https://jeswr.org/ns/profiles/chat> a owl:Ontology ;
-    owl:versionIRI <https://jeswr.org/ns/profiles/chat/0.1.0> ;
-    owl:versionInfo "0.1.0" ;
+    owl:versionIRI <https://jeswr.org/ns/profiles/chat/1.0.0> ;
+    owl:versionInfo "1.0.0" ;
+    owl:priorVersion <https://jeswr.org/ns/profiles/chat/0.1.0> ;
+    owl:incompatibleWith <https://jeswr.org/ns/profiles/chat/0.1.0> ;
     dcterms:title "Chat messages and conversations"@en ;
-    dcterms:description "Chat messages and stored conversations kept in Solid pods, in a form that different chat apps can share. A message can also be a task given to someone. The terms come from ActivityStreams, Dublin Core, schema.org, PROV and the Workflow vocabulary. This says which of them a file that follows this profile has, and in what form. Its rules are meant only for files that follow this profile, so do not use it to reason over other data."@en ;
+    dcterms:description "Chat messages and stored conversations kept in Solid pods, in a form that different chat apps can share. A message can also be a task given to someone. The terms come from ActivityStreams, Dublin Core, schema.org, PROV and the Workflow vocabulary. This says which of them a file that follows this profile has, and in what form."@en ;
     dcterms:created "2026-12-23"^^xsd:date ;
-    dcterms:bibliographicCitation "Chat messages and conversations. Version 0.1.0. https://jeswr.org/ns/profiles/chat" ;
+    dcterms:bibliographicCitation "Chat messages and conversations. Version 1.0.0. https://jeswr.org/ns/profiles/chat" ;
     dcterms:issued "2026-12-23"^^xsd:date ;
     dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
     dcterms:modified "2026-12-23"^^xsd:date ;
+    dcterms:type "http://www.w3.org/ns/dx/prof/Profile" ;
     vann:preferredNamespacePrefix "chat" ;
     vann:preferredNamespaceUri "https://jeswr.org/ns/profiles/chat#"^^xsd:anyURI .
 
@@ -29,9 +33,11 @@
 ### Classes
 #################################################################
 
-<https://www.w3.org/ns/activitystreams#Collection> a owl:Class ;
-    rdfs:label "Collection"@en ;
-    rdfs:subClassOf [ a owl:Restriction ;
+chat:Collection-rules a owl:Class ;
+    rdfs:label "Collection in this profile"@en ;
+    rdfs:comment "Any Collection as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <https://www.w3.org/ns/activitystreams#Collection> ,
+        [ a owl:Restriction ;
             owl:onProperty dcterms:identifier ;
             owl:allValuesFrom xsd:string ] ,
         [ a owl:Restriction ;
@@ -42,11 +48,15 @@
             owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
             owl:onProperty <https://www.w3.org/ns/activitystreams#name> ;
-            owl:cardinality "1"^^xsd:nonNegativeInteger ] .
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/chat> ;
+    sh:targetClass <https://www.w3.org/ns/activitystreams#Collection> .
 
-<https://www.w3.org/ns/activitystreams#Note> a owl:Class ;
-    rdfs:label "Note"@en ;
-    rdfs:subClassOf [ a owl:Restriction ;
+chat:Note-rules a owl:Class ;
+    rdfs:label "Note in this profile"@en ;
+    rdfs:comment "Any Note as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <https://www.w3.org/ns/activitystreams#Note> ,
+        [ a owl:Restriction ;
             owl:onProperty sdo:dateDeleted ;
             owl:allValuesFrom xsd:dateTime ] ,
         [ a owl:Restriction ;
@@ -135,7 +145,15 @@
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
             owl:onProperty <https://www.w3.org/ns/activitystreams#mediaType> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/chat> ;
+    sh:targetClass <https://www.w3.org/ns/activitystreams#Note> .
+
+<https://www.w3.org/ns/activitystreams#Collection> a owl:Class ;
+    rdfs:label "Collection"@en .
+
+<https://www.w3.org/ns/activitystreams#Note> a owl:Class ;
+    rdfs:label "Note"@en .
 
 #################################################################
 ### Object properties
@@ -218,6 +236,8 @@ vann:preferredNamespacePrefix a owl:AnnotationProperty .
 vann:preferredNamespaceUri a owl:AnnotationProperty .
 
 skos:definition a owl:AnnotationProperty .
+
+sh:targetClass a owl:AnnotationProperty .
 
 #################################################################
 ### Datatypes

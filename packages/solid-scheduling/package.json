@@ -53,7 +53,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json && node scripts/copy-generated.mjs",
     "concord": "node node_modules/@jeswr/concord-models/src/cli.ts",
-    "codegen": "node node_modules/@jeswr/federation-codegen/dist/cli.js gen --ontology codegen/concord/ontology.ttl --shapes codegen/shapes.ttl --config codegen/codegen.config.json --out src/generated",
+    "codegen": "node node_modules/@jeswr/federation-codegen/dist/cli.js gen --ontology codegen/ontology.ttl --shapes codegen/shapes.ttl --config codegen/codegen.config.json --out src/generated",
     "lint": "biome check src scripts test codegen/codegen.config.json package.json",
     "lint:fix": "biome check --write src scripts test codegen/codegen.config.json package.json",
     "typecheck": "tsc --noEmit",

@@ -208,7 +208,7 @@ pinned in `codegen/concord.json` through
 class and property comes from the Solid Media & Activity
 vocabulary, its core, schema.org, FOAF, Dublin Core or OWL-Time, and the ontology says only
 which of them this package's files need, and in what form. Rules the sector grades SHOULD or MAY are
-marked `severity` in `codegen/concord.json`.
+advice in the release too.
 
 The scrobble rules are the media sector's five scrobble shapes, with three deliberate differences. The
 ISRC pattern and the unprojected `media:playedVia` shape are left out: the generator has no reviewed

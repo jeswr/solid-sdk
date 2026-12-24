@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { toast } from "@jeswr/suite-ui";
 import {
@@ -14,6 +15,7 @@ import {
 } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
 import { ensureSample } from "../demo/sample";
+import { deleteForGood } from "../lib/data/doses";
 import { PartialImportError, writeSamples } from "../lib/data/import";
 import {
   addMeasurement,
@@ -29,9 +31,11 @@ import {
   loadRecords,
   type RecordDraft,
   saveRecord,
+  scheduleChange,
 } from "../lib/data/records";
 import { createHealthDataStore } from "../lib/data/store";
 import { PartialGpxImportError } from "../lib/data/workouts";
+import { diaryDay } from "../lib/diary-time";
 import type { Measurement, MetricKind, Precondition } from "../lib/model";
 import { HealthPrivacyError } from "../lib/model/privacy";
 import { DiaryProvider } from "./diary-context";
@@ -70,6 +74,7 @@ interface HealthContextValue {
     existing?: ClinicalRecord,
     operation?: { id: string; at: Date },
   ): Promise<void>;
+  removeRecord(record: ClinicalRecord): Promise<void>;
 }
 const Context = createContext<HealthContextValue | null>(null);
 export function HealthProvider({
@@ -254,8 +259,10 @@ export function HealthProvider({
         ? { etag: existing.etag as string }
         : { create: true };
       const generation = ++recordGeneration.current;
+      const at = operation?.at ?? new Date();
       const optimistic = {
         ...draft,
+        scheduleChanged: existing && scheduleChange(existing, draft, at),
         id,
         iri,
         kind,
@@ -266,16 +273,7 @@ export function HealthProvider({
       setRecordEdits((current) => [...current.filter((record) => record.iri !== iri), optimistic]);
       try {
         await mutate(async () => {
-          await saveRecord(
-            store,
-            session.webId,
-            kind,
-            id,
-            draft,
-            condition,
-            operation?.at ?? new Date(),
-            existing?.iri,
-          );
+          await saveRecord(store, session.webId, kind, id, draft, condition, at, existing?.iri);
           completedRecordGeneration.current = generation;
         }, "Record saved");
       } catch (error) {
@@ -284,6 +282,11 @@ export function HealthProvider({
       }
     },
     [store, session, mutate],
+  );
+  const removeRecord = useCallback(
+    (record: ClinicalRecord) =>
+      mutate(() => deleteForGood(store, record), `${record.name} deleted`),
+    [store, mutate],
   );
   return (
     <Context
@@ -304,6 +307,7 @@ export function HealthProvider({
         mutate,
         add,
         save,
+        removeRecord,
       }}
     >
       <DiaryProvider key={`${session.webId}:${session.storageUrl}`}>{children}</DiaryProvider>
@@ -344,8 +348,8 @@ const EMPTY_MEASUREMENTS: Measurement[] = [];
 const noEntries = (data: { entries: Measurement[] }) => data.entries.length === 0;
 export function useMetric(kind: MetricKind | null, range: "7d" | "30d" | "1y") {
   const { store, pending, clock, acknowledge } = useHealth();
-  const day = clock.toISOString().slice(0, 10);
-  const bounds = useMemo(() => metricRange(range, new Date(day)), [range, day]);
+  const day = diaryDay(clock);
+  const bounds = useMemo(() => metricRange(range, new Date(`${day}T12:00:00`)), [range, day]);
   const signature = `${kind}:${range}:${day}`;
   const loader = useCallback(
     async () => ({

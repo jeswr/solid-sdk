@@ -11,7 +11,7 @@ Task is generated from a Concord release pinned in `codegen/concord.json` and fr
 `codegen/codegen.config.json` by `@jeswr/federation-codegen`, interpreted by
 `@jeswr/model-runtime`. Change the model in Concord and pull the release. Read both packages'
 local skills before changing the config or facade. Never edit or format `src/generated/`,
-`codegen/concord/` or `codegen/shapes.ttl` by hand.
+`codegen/concord/`, `codegen/ontology.ttl` or `codegen/shapes.ttl` by hand.
 Tracker and contacts remain hand-written; keep those models out of a Task-only change.
 
 The public `Task` class extends the generated wrapper. Its small facade in `src/task.ts`

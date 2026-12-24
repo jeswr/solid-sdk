@@ -1,198 +1,351 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 "use client";
-import { Button, EmptyState, ErrorState, LoadingSkeleton, ProvenanceBadge } from "@jeswr/suite-ui";
-import { ArrowUpRight, LockKeyhole, Pill } from "lucide-react";
+import { Button, ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
+import { Activity, ChevronRight, Scale, Target, Thermometer, Utensils } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect } from "react";
-import { loadDashboard } from "../lib/data/dashboard";
-import { displayValue, formatMetric, summarizeMetric } from "../lib/data/metrics";
-import { dueMedications } from "../lib/data/records";
-import { useHealth, useHealthResource, useRecords } from "../state/health-context";
-import { Sparkline } from "./charts";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { buildDashboard, type DashboardCard, dashboardRange } from "../lib/data/dashboard";
+import type { DiaryDraft } from "../lib/data/diary";
+import type { Goals, StoredGoals } from "../lib/data/goals";
+import { highlights } from "../lib/data/highlights";
+import { loadMeasurements } from "../lib/data/metrics";
+import { diaryDay } from "../lib/diary-time";
+import { chartValueText, dayLabel, durationText, momentLabel, valueText } from "../lib/format";
+import type { WorkoutSummary } from "../lib/model";
+import { useDiaryMode } from "../state/diary-mode-context";
+import { useGoals } from "../state/goals";
+import { useHealth, useHealthResource } from "../state/health-context";
 import { DiaryCard } from "./diary-card";
+import { DiarySheet } from "./diary-sheet";
+import { GoalsSheet } from "./goals-sheet";
 import { useMeasurement } from "./health-app";
+import { MedicationToday } from "./medication-today";
+import { DayLine, PressureBars, WeekBars } from "./summary-charts";
 
+const HOUR = 3600;
 const neverEmpty = () => false;
-export function relativeTime(at: Date, now = new Date(), daily = false): string {
-  const days =
-    Math.floor(Date.parse(now.toISOString().slice(0, 10)) / 86400000) -
-    Math.floor(Date.parse(at.toISOString().slice(0, 10)) / 86400000);
-  if (days === 0)
-    return daily
-      ? "Today"
-      : `Today at ${at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "UTC" })}`;
-  return new Intl.RelativeTimeFormat("en", { numeric: "auto" }).format(-days, "day");
-}
+const NO_WORKOUTS: WorkoutSummary[] = [];
+
 export function trendText(change: number | null) {
-  if (change === null) return "More readings will reveal a trend";
-  const rounded = Math.abs(change).toFixed(0);
-  if (rounded === "0") return "Same as previous week";
-  return `${change > 0 ? "Up" : "Down"} ${rounded}% vs previous week`;
+  if (change === null) return "Not enough readings to compare weeks yet";
+  // A percent or two is noise, not news.
+  if (Math.abs(change) < 2) return "About the same as the week before";
+  return `${Math.abs(change).toFixed(0)}% ${change > 0 ? "higher" : "lower"} than the week before`;
 }
-function DueNow() {
-  const meds = useRecords("medications");
-  const { invalidate, clock } = useHealth();
-  if (meds.status === "loading")
-    return <LoadingSkeleton count={1} label="Loading medication reminders" />;
-  if (meds.status === "error")
-    return (
-      <ErrorState error="unreachable" actions={{ retry: invalidate }}>
-        <p>Couldn't load medication reminders.</p>
-      </ErrorState>
-    );
-  const due = dueMedications(meds.data, clock);
+
+function Progress({ value, goal, label }: { value: number; goal: number; label: string }) {
+  const percent = Math.min(100, (value / goal) * 100);
   return (
-    <section className="hlt-due" aria-label="Medication reminders">
-      <div className="hlt-due-icon">
-        <Pill size={20} aria-hidden="true" />
-      </div>
-      <div>
-        <h2>Due now</h2>
-        {due.length ? (
-          <ul>
-            {due.map(({ record, at }) => (
-              <li key={`${record.iri}-${at.toISOString()}`}>
-                <strong>{record.name}</strong> · {record.dose}{" "}
-                <span className="hlt-muted">
-                  · Due{" "}
-                  {at.toLocaleTimeString("en-GB", {
-                    hour: "2-digit",
-                    minute: "2-digit",
-                    timeZone: record.timeZone,
-                  })}{" "}
-                  {record.timeZone}
-                </span>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p>No medication reminders due today.</p>
-        )}
-        <Link href="/health/medications">View medications</Link>
-      </div>
+    <div
+      className="hlt-progress"
+      role="progressbar"
+      aria-label={label}
+      aria-valuenow={Math.round(percent)}
+      aria-valuemin={0}
+      aria-valuemax={100}
+    >
+      <span style={{ width: `${percent}%` }} />
+    </div>
+  );
+}
+function StepsToday({ card, goal }: { card: DashboardCard; goal: number | undefined }) {
+  const add = useMeasurement();
+  const steps = card.today;
+  return (
+    <div className="hlt-today-tile">
+      <h3>
+        <Link href="/health/m/steps">Steps today</Link>
+      </h3>
+      {steps === null ? (
+        <>
+          <p>Nothing recorded yet</p>
+          <Button size="sm" variant="outline" onClick={() => add("steps")}>
+            Add steps
+          </Button>
+        </>
+      ) : (
+        <>
+          <p className="hlt-big-number">{valueText("steps", steps)}</p>
+          {goal && <Progress value={steps} goal={goal} label="Steps goal" />}
+          <p className="hlt-muted hlt-small">
+            {goal
+              ? steps >= goal
+                ? `Goal of ${valueText("steps", goal)} reached`
+                : `${valueText("steps", goal - steps)} to go to ${valueText("steps", goal)}`
+              : card.average !== null
+                ? `${valueText("steps", card.average)} a day this past week`
+                : "No goal set"}
+          </p>
+        </>
+      )}
+    </div>
+  );
+}
+function SleepToday({ card, goal }: { card: DashboardCard; goal: number | undefined }) {
+  const add = useMeasurement();
+  // Hours were divided from whole seconds, and don't multiply back to exactly the same number.
+  const seconds = card.today === null ? null : Math.round(card.today * HOUR);
+  return (
+    <div className="hlt-today-tile">
+      <h3>
+        <Link href="/health/m/sleep">Sleep last night</Link>
+      </h3>
+      {seconds === null ? (
+        <>
+          <p>Nothing recorded yet</p>
+          <Button size="sm" variant="outline" onClick={() => add("sleep")}>
+            Add sleep
+          </Button>
+        </>
+      ) : (
+        <>
+          <p className="hlt-big-number">{durationText(seconds)}</p>
+          {goal && <Progress value={seconds} goal={goal} label="Sleep goal" />}
+          <p className="hlt-muted hlt-small">
+            {goal
+              ? seconds >= goal
+                ? `Goal of ${durationText(goal)} reached`
+                : `${durationText(goal - seconds)} under your ${durationText(goal)} goal`
+              : card.average !== null
+                ? `${durationText(card.average * HOUR)} a night this past week`
+                : "No goal set"}
+          </p>
+        </>
+      )}
+    </div>
+  );
+}
+function QuickLog() {
+  const add = useMeasurement();
+  const mode = useDiaryMode();
+  const [entry, setEntry] = useState<DiaryDraft["kind"] | null>(null);
+  return (
+    <section className="hlt-quick" aria-label="Log something">
+      <Button variant="outline" onClick={() => add("weight")}>
+        <Scale size={18} aria-hidden="true" />
+        Weight
+      </Button>
+      <Button variant="outline" onClick={() => add("blood-pressure")}>
+        <Activity size={18} aria-hidden="true" />
+        Blood pressure
+      </Button>
+      <Button variant="outline" disabled={mode.loading} onClick={() => setEntry("meal")}>
+        <Utensils size={18} aria-hidden="true" />
+        Meal
+      </Button>
+      <Button variant="outline" disabled={mode.loading} onClick={() => setEntry("symptom")}>
+        <Thermometer size={18} aria-hidden="true" />
+        Symptom
+      </Button>
+      {entry && <DiarySheet key={entry} kind={entry} onClose={() => setEntry(null)} />}
     </section>
+  );
+}
+function Reading({ card }: { card: DashboardCard }) {
+  const { latest, id } = card;
+  if (!latest) return null;
+  if (id === "blood-pressure") {
+    const reading = card.pressure.at(-1);
+    return (
+      <>
+        {valueText("systolic", latest.value)} /{" "}
+        {reading?.diastolic == null ? "—" : valueText("diastolic", reading.diastolic)}{" "}
+        <span>mmHg</span>
+      </>
+    );
+  }
+  if ((id === "steps" || id === "sleep") && card.average !== null)
+    return (
+      <>
+        {id === "sleep" ? durationText(card.average * HOUR) : valueText("steps", card.average)}{" "}
+        <span>{id === "sleep" ? "a night" : "a day"}</span>
+      </>
+    );
+  return (
+    <>
+      {valueText(card.kinds[0], latest.value)} <span>{card.unit}</span>
+    </>
+  );
+}
+function caption(card: DashboardCard, now: Date) {
+  if (!card.latest) return "";
+  if (card.id === "steps" && card.average !== null) return "Average of the last 7 full days";
+  if (card.id === "sleep" && card.average !== null) return "Average of the last 7 nights";
+  return momentLabel(card.latest.at, now);
+}
+function Chart({ card, goals, now }: { card: DashboardCard; goals: Goals; now: Date }) {
+  const kind = card.kinds[0];
+  if (card.id === "steps" || card.id === "sleep")
+    return (
+      <WeekBars
+        days={card.week}
+        kind={kind}
+        now={now}
+        partial={card.id === "steps"}
+        goal={
+          card.id === "steps"
+            ? goals.steps
+            : goals.sleep === undefined
+              ? undefined
+              : goals.sleep / HOUR
+        }
+      />
+    );
+  if (card.id === "blood-pressure") return <PressureBars readings={card.pressure} now={now} />;
+  return <DayLine days={card.id === "weight" ? card.month : card.week} kind={kind} now={now} />;
+}
+function trend(card: DashboardCard) {
+  if (card.id === "weight" || card.id === "blood-pressure") {
+    const { average, previousAverage } = card;
+    if (average === null || previousAverage === null) return null;
+    if (card.id === "blood-pressure") return null;
+    const difference = Number((average - previousAverage).toFixed(1));
+    return difference
+      ? `${chartValueText("weight", Math.abs(difference))} ${difference > 0 ? "higher" : "lower"} than the week before`
+      : "Same as the week before";
+  }
+  return trendText(card.change);
+}
+function TrendCard({ card, goals, now }: { card: DashboardCard; goals: Goals; now: Date }) {
+  const add = useMeasurement();
+  const text = trend(card);
+  return (
+    <article className="hlt-metric-card" data-testid={`health-card-${card.id}`}>
+      <Link className="hlt-card-link" href={`/health/m/${card.id}`}>
+        <h3>{card.label}</h3>
+        <ChevronRight size={18} aria-hidden="true" />
+      </Link>
+      {card.latest ? (
+        <>
+          <p className="hlt-big-number">
+            <Reading card={card} />
+          </p>
+          <p className="hlt-muted hlt-small">{caption(card, now)}</p>
+          <Chart card={card} goals={goals} now={now} />
+          {text && <p className="hlt-trend-copy">{text}</p>}
+        </>
+      ) : (
+        <div className="hlt-card-empty">
+          <p className="hlt-muted">No readings in the last two months.</p>
+          <Button size="sm" variant="outline" onClick={() => add(card.id)}>
+            Add {card.label.toLowerCase()}
+          </Button>
+        </div>
+      )}
+    </article>
   );
 }
 export function Dashboard() {
   const { store, invalidate, pending, clock, acknowledge } = useHealth();
-  const add = useMeasurement();
-  // biome-ignore lint/correctness/useExhaustiveDependencies: clock requests a fresh read each minute; writes read the current instant.
-  const loader = useCallback(() => loadDashboard(store, new Date()), [store, clock]);
+  const { goals, stored, load: loadGoals, save: saveGoals } = useGoals();
+  const [editingGoals, setEditingGoals] = useState<StoredGoals | null>(null);
+  const day = diaryDay(clock);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new day needs a new window
+  const loader = useCallback(
+    () => loadMeasurements(store, dashboardRange(new Date())),
+    [store, day],
+  );
   const state = useHealthResource(loader, neverEmpty);
-  const viewNow = new Date();
-  const oldest = new Date(Date.UTC(viewNow.getUTCFullYear(), viewNow.getUTCMonth() - 1, 1));
+  const loadWorkouts = useCallback(() => store.loadWorkouts(), [store]);
+  const workoutState = useHealthResource(loadWorkouts, neverEmpty);
+  const loaded = state.status === "ready" || state.status === "empty" ? state.data : null;
+  const workouts =
+    workoutState.status === "ready" || workoutState.status === "empty"
+      ? workoutState.data
+      : NO_WORKOUTS;
   useEffect(() => {
-    if (state.status === "ready" || state.status === "empty")
-      acknowledge(state.data.flatMap((card) => card.observations.map((entry) => entry.iri)));
-  }, [state, acknowledge]);
+    if (loaded) acknowledge(loaded.map((entry) => entry.iri));
+  }, [loaded, acknowledge]);
+  // The minute clock can trail a reading saved a moment ago.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: every new reading is judged against the time it arrived
+  const now = useMemo(() => new Date(), [clock, loaded, pending]);
+  const cards = useMemo(() => {
+    if (!loaded) return null;
+    const { start } = dashboardRange(now);
+    const entries = new Map(loaded.map((entry) => [entry.iri, entry]));
+    for (const entry of pending)
+      if (entry.at >= start && entry.at <= now) entries.set(entry.iri, entry);
+    return buildDashboard([...entries.values()], now);
+  }, [loaded, pending, now]);
+  const facts = cards ? highlights(cards, goals, workouts, now) : [];
+  const card = (id: DashboardCard["id"]) => cards?.find((entry) => entry.id === id);
+  const steps = card("steps");
+  const sleep = card("sleep");
   return (
-    <div className="hlt-page">
-      <header className="hlt-page-header">
-        <div>
-          <p className="hlt-eyebrow">YOUR HEALTH, IN ONE PLACE</p>
-          <h1>Summary</h1>
-          <p className="hlt-muted">A daily view of your activity and readings.</p>
-        </div>
-        <span className="hlt-private">
-          <LockKeyhole size={14} aria-hidden="true" />
-          Private to you
-        </span>
-      </header>
-      <DueNow />
-      <DiaryCard />
-      <div className="hlt-section-heading">
-        <h2>Your metrics</h2>
-        <span className="hlt-muted">Last 7 days · UTC</span>
-      </div>
-      {state.status === "loading" ? (
-        <LoadingSkeleton preset="grid" label="Loading metrics" />
-      ) : state.status === "error" ? (
-        <ErrorState error="unreachable" actions={{ retry: invalidate }} />
-      ) : (
-        <div className="hlt-metric-grid">
-          {state.data.map((card) => {
-            const kind = card.kinds[0];
-            const entries = new Map(card.entries.map((entry) => [entry.iri, entry]));
-            for (const entry of pending)
-              if (entry.kind === kind && entry.at <= viewNow && entry.at >= oldest)
-                entries.set(entry.iri, entry);
-            const latest = summarizeMetric([...entries.values()], kind, "day").latest;
-            const second =
-              pending.findLast(
-                (entry) =>
-                  entry.kind === "diastolic" && entry.at.getTime() === latest?.at.getTime(),
-              ) ?? card.secondary;
-            const latestDay = latest?.at.toISOString().slice(0, 10);
-            const latestValue =
-              latest && (kind === "steps" || kind === "sleep")
-                ? [...entries.values()]
-                    .filter((entry) => entry.at.toISOString().slice(0, 10) === latestDay)
-                    .reduce((total, entry) => total + entry.value, 0)
-                : (latest?.value ?? 0);
-            const weekStart = new Date(clock);
-            weekStart.setUTCHours(0, 0, 0, 0);
-            weekStart.setUTCDate(weekStart.getUTCDate() - 6);
-            const buckets = summarizeMetric(
-              [...entries.values()].filter((entry) => entry.at >= weekStart && entry.at <= viewNow),
-              kind,
-              "day",
-            ).buckets;
-            const display = latest
-              ? `${formatMetric(kind, latestValue)}${card.id === "blood-pressure" ? ` / ${second ? formatMetric("diastolic", second.value) : "—"}` : ""}`
-              : "";
-            return (
-              <article
-                className="hlt-metric-card"
-                key={card.id}
-                data-testid={`health-card-${card.id}`}
-              >
-                <Link className="hlt-card-link" href={`/health/m/${card.id}`}>
-                  <h3>{card.label}</h3>
-                  <ArrowUpRight size={18} aria-hidden="true" />
-                </Link>
-                {latest ? (
-                  <>
-                    <p className="hlt-big-number">
-                      {display} <span>{card.unit}</span>
-                    </p>
-                    <p className="hlt-muted hlt-small">
-                      {relativeTime(latest.at, viewNow, card.aggregation === "sum")}
-                    </p>
-                    <Sparkline
-                      values={
-                        buckets.length
-                          ? buckets.map((bucket) => bucket.value)
-                          : [displayValue(kind, latest.value)]
-                      }
-                    />
-                    <p className="hlt-trend-copy">{trendText(card.change)}</p>
-                    <div className="hlt-source">
-                      <ProvenanceBadge source={latest.source} />
-                    </div>
-                  </>
-                ) : (
-                  <EmptyState
-                    title="No data yet"
-                    body="Add a reading to start your history."
-                    primaryAction={
-                      <Button size="sm" onClick={() => add(card.id)}>
-                        Add measurement
-                      </Button>
-                    }
-                  />
-                )}
-              </article>
-            );
-          })}
-        </div>
-      )}
-      <div className="hlt-bottom-note">
-        <LockKeyhole size={16} aria-hidden="true" />
-        <p>
-          Built around your privacy. Your Health data is stored in your pod and is only visible to
-          you.
+    <div className="hlt-page hlt-summary">
+      <header>
+        <p className="hlt-muted">
+          {now.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}
         </p>
+        <h1>Summary</h1>
+      </header>
+      <div className="hlt-today">
+        <MedicationToday />
+        <section className="hlt-panel" aria-label={dayLabel(now, now)}>
+          <div className="hlt-section-heading">
+            <h2>Activity and sleep</h2>
+            <button
+              type="button"
+              className="hlt-text-button"
+              disabled={!stored}
+              onClick={() => setEditingGoals(stored)}
+            >
+              <Target size={16} aria-hidden="true" />
+              {goals.steps || goals.sleep ? "Goals" : "Set goals"}
+            </button>
+          </div>
+          {state.status === "loading" ? (
+            <LoadingSkeleton count={1} label="Loading today" />
+          ) : steps && sleep ? (
+            <div className="hlt-today-tiles">
+              <StepsToday card={steps} goal={goals.steps} />
+              <SleepToday card={sleep} goal={goals.sleep} />
+            </div>
+          ) : (
+            <p className="hlt-muted">Couldn't load today's readings.</p>
+          )}
+        </section>
       </div>
+      <QuickLog />
+      {facts.length > 0 && (
+        <section aria-labelledby="hlt-highlights">
+          <h2 id="hlt-highlights">Highlights</h2>
+          <ul className="hlt-highlights">
+            {facts.map((fact) => (
+              <li key={fact.id}>
+                <Link href={fact.href}>
+                  <strong>{fact.text}</strong>
+                  <span className="hlt-muted">{fact.detail}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      <section aria-labelledby="hlt-trends">
+        <h2 id="hlt-trends">Trends</h2>
+        {state.status === "loading" ? (
+          <LoadingSkeleton preset="grid" label="Loading metrics" />
+        ) : !cards ? (
+          <ErrorState error="unreachable" actions={{ retry: invalidate }} />
+        ) : (
+          <div className="hlt-metric-grid">
+            {cards.map((entry) => (
+              <TrendCard key={entry.id} card={entry} goals={goals} now={now} />
+            ))}
+          </div>
+        )}
+      </section>
+      <DiaryCard />
+      {editingGoals && (
+        <GoalsSheet
+          stored={editingGoals}
+          load={loadGoals}
+          save={saveGoals}
+          onClose={() => setEditingGoals(null)}
+        />
+      )}
     </div>
   );
 }

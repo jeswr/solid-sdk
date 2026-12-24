@@ -1,10 +1,13 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { calendarDay, type Series, shiftDay } from "@jeswr/suite-insights";
+import { sleepDays } from "@/apps/health/lib/data/metrics";
 import { boundedRead } from "@/lib/session/bounded-read";
 import type { PodSession } from "@/lib/session/pod-session";
 import { readCalendarEvents } from "../../sources/adapters/calendar";
 import { readHealthMeasurements } from "../../sources/adapters/health";
+import { readMoods } from "../../sources/adapters/journal";
 import { readMoneyTransactions } from "../../sources/adapters/money";
 import { readMusicHistory } from "../../sources/adapters/music";
 import { readCompletedTasks } from "../../sources/adapters/tasks";
@@ -12,7 +15,7 @@ import { readCompletedTasks } from "../../sources/adapters/tasks";
 export interface Source {
   id: string;
   label: string;
-  status: "found" | "empty" | "error" | "unavailable";
+  status: "found" | "empty" | "error";
   days: number;
   series: Series[];
   message?: string;
@@ -39,8 +42,13 @@ function bounds(now: Date, paddingDays = 0) {
 export const healthSource: SourceAdapter = {
   id: "health",
   label: "Health",
-  async read({ session, now, signal }) {
+  async read({ session, now, timeZone, signal }) {
     const rows = await readHealthMeasurements(session, bounds(now), signal);
+    // A night belongs to the morning it ends, as it does in Health.
+    const nights = sleepDays(
+      rows.filter((p) => p.kind === "sleep"),
+      timeZone,
+    );
     return (
       [
         ["steps", "Steps", "steps", "sum", 1],
@@ -55,7 +63,7 @@ export const healthSource: SourceAdapter = {
       aggregation,
       points: rows
         .filter((p) => p.kind === kind)
-        .map((p) => ({ at: p.at, value: p.value * factor })),
+        .map((p) => ({ at: nights.get(p) ?? p.at, value: p.value * factor })),
     }));
   },
 };
@@ -65,20 +73,27 @@ export const moneySource: SourceAdapter = {
   async read({ session, now }) {
     // Civil postings are compared as midnight UTC by Money. Include both local
     // boundary days here; loadSources trims the padded result to local days.
-    const rows = (await readMoneyTransactions(session, bounds(now, 1))).filter(
-      (r) => !r.debitAccount && !r.creditAccount,
-    );
+    const all = await readMoneyTransactions(session, bounds(now, 1));
+    const rows = all.filter((r) => !r.debitAccount && !r.creditAccount);
     const currencies = [...new Set(rows.map((r) => r.currency))].sort();
-    return currencies.map((currency) => ({
-      id: `money.spending.${currency}`,
-      label: `Spending (${currency})`,
-      unit: currency,
-      aggregation: "sum",
+    return currencies.map((currency) => {
       // Keep currencies separate. Income and transfer legs are never counted as spending.
-      points: rows
+      const points = rows
         .filter((r) => r.currency === currency && Number(r.amount) < 0)
-        .map((r) => ({ at: r.postingTime, value: -Number(r.amount) })),
-    }));
+        .map((r) => ({ at: r.postingTime, value: -Number(r.amount) }));
+      // Yet they show how far the records go: up to there, a day without spending had none.
+      const last = all
+        .filter((r) => r.currency === currency)
+        .reduce((latest, r) => (r.postingTime > latest ? r.postingTime : latest), "");
+      if (points.length && points.every((p) => p.at < last)) points.push({ at: last, value: 0 });
+      return {
+        id: `money.spending.${currency}`,
+        label: `Spending (${currency})`,
+        unit: currency,
+        aggregation: "sum",
+        points,
+      };
+    });
   },
 };
 export const musicSource: SourceAdapter = {
@@ -129,7 +144,29 @@ export const calendarSource: SourceAdapter = {
     ];
   },
 };
-export const adapters = [healthSource, moneySource, musicSource, tasksSource, calendarSource];
+export const journalSource: SourceAdapter = {
+  id: "journal",
+  label: "Journal",
+  async read({ session }) {
+    return [
+      {
+        id: "journal.mood",
+        label: "Mood",
+        unit: "out of 5",
+        aggregation: "mean",
+        points: await readMoods(session),
+      },
+    ];
+  },
+};
+export const adapters = [
+  healthSource,
+  moneySource,
+  journalSource,
+  musicSource,
+  tasksSource,
+  calendarSource,
+];
 
 const SOURCE_TIMEOUT_MS = 15_000;
 
@@ -171,7 +208,7 @@ export async function loadSources(
 ): Promise<Source[]> {
   const end = calendarDay(context.now, context.timeZone);
   const start = shiftDay(end, -149);
-  const sources = await Promise.all(
+  return Promise.all(
     readers.map(async (reader): Promise<Source> => {
       try {
         let droppedPoints = 0;
@@ -210,20 +247,9 @@ export async function loadSources(
           status: "error",
           days: 0,
           series: [],
-          message: "Could not read this source. Check your connection and access, then refresh.",
+          message: "Couldn't read this. Check your connection, then refresh.",
         };
       }
     }),
   );
-  return [
-    ...sources,
-    {
-      id: "journal",
-      label: "Journal mood",
-      status: "unavailable",
-      days: 0,
-      series: [],
-      message: "Journal mood isn’t available yet.",
-    },
-  ];
 }

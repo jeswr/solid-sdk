@@ -1,7 +1,8 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
-import { RefreshCw } from "lucide-react";
+import { CalendarRange, Database, LayoutDashboard, RefreshCw, Scale } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { useRoutePathname } from "@/lib/route-params";
@@ -11,89 +12,78 @@ import { useConnectionState } from "@/shell/sync/connection-state";
 import { InsightsProvider, useInsights } from "../state/insights-context";
 
 const views = [
-  ["/insights", "Overview"],
-  ["/insights/explore", "Explore"],
-  ["/insights/trends", "Trends"],
-  ["/insights/sources", "Sources"],
+  ["/insights", "Overview", LayoutDashboard],
+  ["/insights/trends", "Trends", CalendarRange],
+  ["/insights/explore", "Compare", Scale],
+  ["/insights/sources", "Sources", Database],
 ] as const;
 function Navigation() {
   const pathname = useRoutePathname();
   return (
-    <nav className="ins-nav" aria-label="Insights views">
-      {views.map(([href, label]) => (
-        <Link key={href} href={href} aria-current={pathname === href ? "page" : undefined}>
-          {label}
-        </Link>
-      ))}
+    <nav className="ins-sidebar" aria-label="Insights">
+      <ul>
+        {views.map(([href, label, Icon]) => (
+          <li key={href}>
+            <Link href={href} aria-current={pathname === href ? "page" : undefined}>
+              <Icon size={18} aria-hidden="true" />
+              {label}
+            </Link>
+          </li>
+        ))}
+      </ul>
+      <p className="ins-muted">
+        Worked out in this browser. Insights reads your records and never changes them.
+      </p>
     </nav>
   );
 }
 function Frame({ children }: { children: ReactNode }) {
-  const { status, refresh, refreshing, session, timeZone, sources } = useInsights();
+  const { status, refresh, refreshing, sources } = useInsights();
   const connection = useConnectionState();
+  const unread = sources.filter((s) => s.status === "error").map((s) => s.label);
   return (
     <AppFrame
       app="insights"
-      sidebar={
-        <aside className="ins-sidebar">
-          <p className="ins-muted">
-            Your data is analysed in this browser. Insights reads your records without changing
-            them.
-          </p>
-        </aside>
-      }
+      sidebar={<Navigation />}
       actions={
         <Button
           size="sm"
-          variant="outline"
+          variant="ghost"
           onClick={refresh}
           disabled={refreshing || connection !== "online"}
         >
           <RefreshCw size={16} aria-hidden="true" />
-          {refreshing ? "Refreshing…" : "Refresh sources"}
+          {refreshing ? "Refreshing…" : "Refresh"}
         </Button>
       }
     >
       <div className="ins-page">
-        <Navigation />
-        <div className="ins-meta">
-          <span>Last 150 days · {timeZone}</span>
-          {session.mode === "demo" && <span>Fictional sample data</span>}
-        </div>
         {connection !== "online" && (
           <p role="status" className="ins-notice">
-            You're offline. You can explore data already loaded here. Reconnect to refresh your
-            sources.
+            You're offline. You can explore what is already loaded here.
           </p>
         )}
         {status === "loading" ? (
           <>
             <AppHeading>Insights</AppHeading>
-            <LoadingSkeleton preset="grid" label="Finding patterns in your pod" />
+            <LoadingSkeleton preset="grid" label="Reading your records" />
           </>
         ) : status === "error" ? (
           <ErrorState error="unreachable" actions={{ retry: refresh }}>
-            <p>
-              We couldn't open your sources. Check your connection and pod access, then try again.
-            </p>
+            <p>We couldn't read any of your apps. Check your connection, then try again.</p>
           </ErrorState>
         ) : (
           <>
-            {sources.some((s) => s.status === "error") && (
+            {unread.length > 0 && (
               <p className="ins-notice" role="status">
-                Some sources couldn't be read. Available data is shown below. Visit{" "}
-                <Link href="/insights/sources">Sources</Link> for details.
+                {new Intl.ListFormat().format(unread)} couldn't be read, so{" "}
+                {unread.length === 1 ? "it isn't" : "they aren't"} included.{" "}
+                <Link href="/insights/sources">See sources</Link>
               </p>
             )}
             {children}
           </>
         )}
-        <p className="ins-footnote">
-          Patterns describe associations, never cause and effect. Findings need at least 14 paired
-          days. Missing days are left out. Confidence describes the amount of data, not statistical
-          certainty; many comparisons and everyday routines can produce chance patterns. Two series
-          that both trend over time can correlate without being related.
-        </p>
       </div>
     </AppFrame>
   );

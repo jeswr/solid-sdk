@@ -267,8 +267,23 @@ it("dismisses Undo toasts and ignores a late Undo once the account provider is g
   ) as unknown as [string, { action: { onClick(): void } }];
   const before = writes.length;
   await view.unmount();
-  expect(notifications.dismiss).toHaveBeenCalledTimes(1);
+  // The new entry and the deletion each offered Undo.
+  expect(notifications.dismiss).toHaveBeenCalledTimes(2);
   await act(async () => args[1].action.onClick());
   expect(writes).toHaveLength(before);
+  await expect(diary.list()).resolves.toEqual([]);
+});
+
+it("removes a new entry when its Undo is pressed", async () => {
+  const { diary } = await setup();
+  await act(async () => context.save(draft, "entry"));
+  await eventually(() => expect(entries()).toHaveLength(1));
+  const undoNew = notifications.success.mock.calls.at(-1) as unknown as [
+    string,
+    { action: { label: string; onClick(): void } },
+  ];
+  expect(undoNew[1].action.label).toBe("Undo");
+  await act(async () => undoNew[1].action.onClick());
+  await eventually(() => expect(entries()).toHaveLength(0));
   await expect(diary.list()).resolves.toEqual([]);
 });

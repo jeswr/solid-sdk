@@ -9,6 +9,7 @@ import {
   checkOwnerOnly,
   checkOwnerOnlyAuto,
   checkPresetAccess,
+  createOwnerOnlySweep,
   detectAccessControl,
   isOwnerOnlyConflictError,
 } from "./index.js";
@@ -530,6 +531,20 @@ describe("checkOwnerOnlyAuto: ACP", () => {
         decidedBy: `${FILE}.acr`,
         evaluated: [`${FILE}.acr`, `${FOLDER}.acr`, `${ROOT}.acr`],
       });
+    });
+
+    test("a sweep still reads every ancestor's member policy, once", async () => {
+      const open = acp(ROOT, dialect, "acp:agent acp:PublicAgent", "acp:memberAccessControl");
+      for (const root of [undefined, open]) {
+        const storage = acpPod(dialect, acp(FILE, dialect), root);
+        const alone = await checkOwnerOnlyAuto(options(storage));
+        vi.mocked(storage.read).mockClear();
+        const sweep = createOwnerOnlySweep();
+        for (let check = 0; check < 2; check++)
+          expect(await checkOwnerOnlyAuto({ ...options(storage), sweep })).toEqual(alone);
+        expect(alone.private).toBe(root === undefined);
+        expect(storage.read).toHaveBeenCalledTimes(3);
+      }
     });
 
     test.each([

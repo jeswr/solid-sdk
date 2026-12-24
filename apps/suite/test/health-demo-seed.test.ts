@@ -3,6 +3,7 @@
 // marker last, so an interrupted seed resumes on a later visit with the same data.
 import { expect, it } from "vitest";
 import { ensureSample } from "../src/apps/health/demo/sample";
+import { sampleRuns } from "../src/apps/health/demo/story";
 import { createHealthDataStore } from "../src/apps/health/lib/data/store";
 import { emptyHealthDocument } from "../src/apps/health/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
@@ -45,7 +46,7 @@ it("resumes an interrupted seed with the reserved clock and then marks it comple
   expect(has(pod, ".sample-complete.ttl")).toBe(false);
   // Meanwhile the visitor edits a sample record and a sample workout: a resumed seed keeps both.
   const store = createHealthDataStore(pod.fetch, ROOT, OWNER);
-  const edited = ["medications/sample-vitamin.ttl", "workouts/sample-run-1/index.ttl"];
+  const edited = ["medications/sample-vitamin.ttl", `workouts/${sampleRuns(NOW)[0]?.id}/index.ttl`];
   for (const path of edited) {
     const { etag } = await store.read(path);
     await store.write(path, emptyHealthDocument(), { etag: etag as string });

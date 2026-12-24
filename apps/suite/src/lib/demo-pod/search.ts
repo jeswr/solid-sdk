@@ -3,6 +3,7 @@ import type { ChipRef } from "@jeswr/suite-sdk/chips/core";
 import { getDemoPod } from "./browser";
 import type { DemoSeedFile } from "./pod";
 import { buildDemoSeed, DEMO_ROOT } from "./seed";
+import { drivePaths } from "./story/drive";
 import { LINKS, PEOPLE, REPLACED } from "./story/facts";
 
 /**
@@ -18,7 +19,8 @@ export async function demoSearchSeed(): Promise<Pick<DemoSeedFile, "path" | "sea
     ({ webId, name }): ChipRef => ({ iri: webId, kind: "person", label: name }),
   );
   return [
-    ...kept.filter(({ path }) => !REPLACED.test(path)),
+    ...kept.filter(({ path }) => !REPLACED.test(path) && !path.startsWith("drive/")),
+    ...drivePaths(Date.now()).filter(({ path }) => present(new URL(path, DEMO_ROOT).href)),
     ...[...Object.values(LINKS).filter(({ iri }) => present(iri)), ...people].map((search) => ({
       path: search.iri.replace(DEMO_ROOT, ""),
       search,
