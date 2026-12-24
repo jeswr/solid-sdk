@@ -421,12 +421,24 @@ export class TaskCommentStore {
     only(annotation, `${OA}hasBody`).setText(`${NS.RDF}value`, value);
     annotation.setDate(`${NS.DCT}modified`, now);
     if (deleted) annotation.setDate(`${NS.PROV}invalidatedAtTime`, now);
-    await this.io.write(current.url, current.dataset, { etag: current.etag });
+    return this.io.write(current.url, current.dataset, { etag: current.etag });
   }
-  async delete(entry: TaskComment, now = new Date()) {
+  /**
+   * Resolves with the way back: it puts the comment where it was, as it was, and fails when
+   * somebody has written there since.
+   */
+  async delete(entry: TaskComment, now = new Date()): Promise<() => Promise<void>> {
     const current = await this.own(entry, true);
-    if (current.comment.kind === "root")
-      await this.replaceBody(current, DELETED_COMMENT, now, true);
-    else await this.io.remove(entry.url, current.etag);
+    const before = new Store([...current.dataset]);
+    if (current.comment.kind === "root") {
+      const { etag } = await this.replaceBody(current, DELETED_COMMENT, now, true);
+      return async () => {
+        await this.io.write(entry.url, before, { etag });
+      };
+    }
+    await this.io.remove(entry.url, current.etag);
+    return async () => {
+      await this.io.write(entry.url, before, { create: true });
+    };
   }
 }

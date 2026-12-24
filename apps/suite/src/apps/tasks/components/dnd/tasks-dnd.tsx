@@ -52,6 +52,7 @@ import type { TaskView } from "../../lib/views/types";
 import { announceRetries, applyDropPlan, replanner } from "../../state/drop-actions";
 import { useTasksPreferences } from "../../state/preferences";
 import { useTasks } from "../../state/tasks-context";
+import { undoDue, undoToast } from "../../state/view-actions";
 import "./dnd.css";
 
 /** Data carried by every draggable task row or card. */
@@ -347,10 +348,13 @@ export function TasksDnd({ children }: { children: ReactNode }) {
               dropMessage(task, plan, tasks.cache.getSnapshot().views, names, manual, flat),
             announce: setStatus,
           });
+          const before = tasks.tasks[task.projectUrl]?.items.find(({ url }) => url === task.url);
           void applyDropPlan(next, tasks, replan, retried).then((written) => {
             setStatus(written ? message : failedMessage(task));
             const moved = written && moveToast(next, names);
-            if (moved) toast.success(moved);
+            if (moved && next.kind === "reschedule" && before)
+              undoToast(moved, [undoDue(before, tasks)]);
+            else if (moved) toast.success(moved);
           });
         }}
       >

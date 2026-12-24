@@ -27,15 +27,16 @@ import {
 import { Bell, CalendarDays, Flag, Folder, Plus, Repeat2, Tag, User, X } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { fromEditorRule, recurrenceAnchor, toEditorRule } from "../../lib/detail/recurrence-map";
-import { fieldLocale, formatTime, inputLocale, readerLocale } from "../../lib/format/locale";
+import { fieldLocale, formatTime, inputLocale } from "../../lib/format/locale";
 import { isIssuesProject } from "../../lib/issues/model";
 import { humanise } from "../../lib/model/recurrence";
 import type { Reminder } from "../../lib/model/reminders";
 import type { StoredProject, StoredTask } from "../../lib/model/store";
+import { fitReminders, reminderChoices, reminderLabel } from "../../lib/reminders/choices";
 import { type PriorityLevel, priorityValue, type TaskView } from "../../lib/views/types";
 import { useMemberNames } from "../../lib/views/use-member-names";
 import { announceAssignment, canAnnounce } from "../../state/assignment-announce";
-import { offerNotificationPermission } from "../../state/reminders";
+import { offerNotificationPermission, reminderPromise } from "../../state/reminders";
 import { useTasks } from "../../state/tasks-context";
 import { LabelsField } from "../labels-field";
 
@@ -315,18 +316,15 @@ export function TaskProperties({
         task.reminders = [];
         task.recurrence = undefined;
         task.dueDate = undefined;
-      } else if (value.kind === "date") task.allDay = value.date;
+        return;
+      }
+      if (value.kind === "date") task.allDay = value.date;
       else task.dueDate = new Date(value.dateTime);
+      if ((value.kind === "date") !== Boolean(view.allDay))
+        task.reminders = fitReminders(task.reminders, value.kind === "date");
     });
   };
-  const reminderName = (reminder: Reminder) =>
-    reminder.time
-      ? new Intl.DateTimeFormat(readerLocale(), { dateStyle: "medium", timeStyle: "short" }).format(
-          reminder.time,
-        )
-      : ({ PT0S: "At due time", "-PT1H": "1 hour before", "-P1D": "1 day before" }[
-          reminder.offset
-        ] ?? reminder.offset);
+  const reminderName = (reminder: Reminder) => reminderLabel(reminder, view);
   const addReminder = (reminder: Reminder) => {
     const saving = tasks.updateTask(stored, (task) => {
       if (!task.dueDate) return;
@@ -461,19 +459,11 @@ export function TaskProperties({
             </PopoverTrigger>
             <PopoverContent className="tsk-detail-popover" align="start">
               <div className="tsk-detail-stack">
-                <Button
-                  variant="ghost"
-                  disabled={!view.due || Boolean(view.allDay)}
-                  onClick={() => addReminder({ offset: "PT0S" })}
-                >
-                  At due time
-                </Button>
-                <Button variant="ghost" onClick={() => addReminder({ offset: "-PT1H" })}>
-                  1 hour before
-                </Button>
-                <Button variant="ghost" onClick={() => addReminder({ offset: "-P1D" })}>
-                  1 day before
-                </Button>
+                {reminderChoices(view).map(({ offset, label }) => (
+                  <Button key={offset} variant="ghost" onClick={() => addReminder({ offset })}>
+                    {label}
+                  </Button>
+                ))}
                 <Button variant="ghost" onClick={() => setCustom(true)}>
                   Custom…
                 </Button>
@@ -498,6 +488,7 @@ export function TaskProperties({
         ) : (
           <p className="tsk-detail-muted">Set a due date to add reminders.</p>
         )}
+        {reminders.length > 0 && <p className="tsk-detail-muted">{reminderPromise()}</p>}
       </Property>
       <AssigneeField stored={stored} project={project} view={view} />
     </div>

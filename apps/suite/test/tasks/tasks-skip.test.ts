@@ -2,7 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 import "./en-gb-reader";
 import { toast } from "@jeswr/suite-ui";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { ModelError } from "../../src/apps/tasks/lib/model/errors";
 import {
   applySkip,
@@ -154,6 +154,8 @@ describe("skip occurrence", () => {
     true,
   ])("shares an in-flight action and shows the exact Undo toast (ended: %s)", async (ended) => {
     vi.mocked(toast.success).mockClear();
+    vi.useFakeTimers({ toFake: ["Date"], now });
+    onTestFinished(() => void vi.useRealTimers());
     const { cache, item } = await setup(ended ? 1 : undefined);
     const tasks = { ...cache.getSnapshot(), cache } as TasksContextValue;
     const view = cache.getSnapshot().views[0];

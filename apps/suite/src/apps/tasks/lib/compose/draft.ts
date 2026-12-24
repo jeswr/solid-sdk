@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { dateLocale } from "@/lib/dates";
 import type { Reminder } from "../model/reminders";
+import { fitReminders, reminderLabel } from "../reminders/choices";
 import {
   type Chip,
   type ChipId,
@@ -92,15 +93,32 @@ export function applyControls(
       controls.labels.map((name) => `@${name}`),
     );
   }
+  const { due } = result;
+  const allDay = due?.allDay;
+  const remind = (reminder: Reminder) =>
+    `Remind ${
+      reminder.time
+        ? reminder.time.toLocaleString(dateLocale())
+        : reminderLabel(reminder, { allDay }).replace(/^(At|On|The)\b/, (word) =>
+            word.toLowerCase(),
+          )
+    }`;
   if (controls.reminders !== undefined) {
-    result.reminders = controls.reminders;
-    replace(
-      "reminder",
-      controls.reminders.map(
-        (reminder) =>
-          `Remind ${reminder.time !== undefined ? reminder.time.toLocaleString(dateLocale()) : reminder.offset === "PT0S" ? "at due time" : reminder.offset === "-PT1H" ? "1 hour before" : "1 day before"}`,
-      ),
-    );
+    // Chosen from the menu before the date gained or lost its time.
+    result.reminders = fitReminders(controls.reminders, Boolean(allDay));
+    replace("reminder", result.reminders.map(remind));
+  } else if (allDay) {
+    // "1 hour before" has no meaning without a time: it would land at 23:00 the night before.
+    const typed = result.reminders;
+    let index = 0;
+    result.chips = result.chips.map((chip) => {
+      if (chip.kind !== "reminder") return chip;
+      const reminder = typed[index++];
+      return reminder?.offset
+        ? { ...chip, label: remind(fitReminders([reminder], true)[0] as Reminder) }
+        : chip;
+    });
+    result.reminders = fitReminders(typed, true);
   }
   if (!result.due) {
     result.reminders = [];

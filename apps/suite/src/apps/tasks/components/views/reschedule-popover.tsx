@@ -54,7 +54,7 @@ export function ReschedulePopover({
   onOpenChange: (open: boolean) => void;
   onSelect: (dayKey: string) => void;
   /** Sets the exact date, time and repeat. Without it only the day is used. */
-  onDue?: (due: TypedDue) => void;
+  onDue?: ((due: TypedDue) => void) | undefined;
   onClear?: (() => void) | undefined;
   children?: ReactNode;
   trigger?: ReactNode;

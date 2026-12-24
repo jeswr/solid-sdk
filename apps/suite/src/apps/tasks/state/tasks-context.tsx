@@ -57,6 +57,7 @@ function useTasksValue(session: PodSession) {
       },
       offline.online,
       offline.together,
+      offline,
     );
     return new TasksCache(
       store,
@@ -177,9 +178,8 @@ function useTasksValue(session: PodSession) {
   }, [cache, session, offline]);
   // Defer sidebar counts until after the frame has painted. A failed project stays isolated.
   useEffect(() => {
-    const timer = setTimeout(() => {
-      for (const project of snapshot.projects) void cache.loadTasks(project);
-    }, 0);
+    if (!snapshot.projects.length) return;
+    const timer = setTimeout(() => void cache.loadEveryProject(), 0);
     return () => clearTimeout(timer);
   }, [cache, snapshot.projects]);
   const value = useMemo(

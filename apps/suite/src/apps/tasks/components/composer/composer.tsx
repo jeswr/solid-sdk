@@ -63,7 +63,8 @@ import {
 } from "../../lib/compose/quick-add";
 import { inputLocale } from "../../lib/format/locale";
 import type { StoredProject, StoredTask } from "../../lib/model/store";
-import { offerNotificationPermission } from "../../state/reminders";
+import { reminderChoices } from "../../lib/reminders/choices";
+import { offerNotificationPermission, reminderPromise } from "../../state/reminders";
 import {
   draftKey,
   dropSentDraft,
@@ -150,6 +151,7 @@ export function Composer({
   const input = useRef<HTMLTextAreaElement>(null);
   const revision = useRef(0);
   const preparedSave = useRef<DraftSave | undefined>(undefined);
+  const enteredAhead = useRef(false);
   const requestCloseRef = useRef<() => void>(() => {});
   const id = useId();
   const [labelName, setLabelName] = useState("");
@@ -308,7 +310,12 @@ export function Composer({
     };
   }
   async function submit() {
-    if (parseError || !result.canSubmit || busyRef.current || batch) return;
+    if (parseError || !result.canSubmit || batch) return;
+    if (busyRef.current) {
+      // The next task, typed and entered while this one is still being saved.
+      if (preparedSave.current?.revision !== revision.current) enteredAhead.current = true;
+      return;
+    }
     if (preparedSave.current?.revision !== revision.current) {
       // Capture a fresh interpretation once; retries keep this submission and its reservations.
       const current = { ...ctx, now: new Date() };
@@ -325,8 +332,15 @@ export function Composer({
         return;
       }
     }
+    // Typing the next task replaces these words; if they can't be saved they are still here.
+    if (document.activeElement === input.current) input.current?.select();
     await saveDraft(preparedSave.current);
   }
+  useEffect(() => {
+    if (busy || !enteredAhead.current) return;
+    enteredAhead.current = false;
+    void submit();
+  });
   function reset() {
     revision.current++;
     preparedSave.current = undefined;
@@ -642,15 +656,16 @@ export function Composer({
                 }
               >
                 <DropdownMenuRadioItem value="none">None</DropdownMenuRadioItem>
-                <DropdownMenuRadioItem
-                  value="PT0S"
-                  disabled={!result.due || Boolean(result.due.allDay)}
-                >
-                  At due time
-                </DropdownMenuRadioItem>
-                <DropdownMenuRadioItem value="-PT1H">1 hour before</DropdownMenuRadioItem>
-                <DropdownMenuRadioItem value="-P1D">1 day before</DropdownMenuRadioItem>
+                {result.due &&
+                  reminderChoices({ due: result.due.date, allDay: result.due.allDay }).map(
+                    ({ offset, label }) => (
+                      <DropdownMenuRadioItem key={offset} value={offset}>
+                        {label}
+                      </DropdownMenuRadioItem>
+                    ),
+                  )}
               </DropdownMenuRadioGroup>
+              <p className="tsk-compose-reminder-note">{reminderPromise()}</p>
             </DropdownMenuContent>
           </DropdownMenu>
           {dictation.available && (
@@ -744,6 +759,8 @@ export function Composer({
           </Button>
           <Button
             type="submit"
+            // Moving focus to the button would close a phone's keyboard between tasks.
+            onMouseDown={(event) => event.preventDefault()}
             disabled={parseError || !result.canSubmit || busy || Boolean(batch)}
           >
             Add task

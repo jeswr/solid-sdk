@@ -58,8 +58,22 @@ midnight can move the next occurrence by a day for the other collaborator.
 A timed occurrence whose wall-clock time does not exist on that day (a DST gap) is
 skipped rather than moved; the series keeps its wall-clock time on later days.
 
+Completing a repeat moves it to its next time still to come. Done early, the occurrence it was for
+is the one that is done. Done late, times already past are passed over, so one completion always
+clears an overdue repeat; its days and time keep their pattern.
+
 `count` is measured in closed copies of the series. Skipping an occurrence does not
 use up the count, so a skipped series can run past its RRULE extent. Skipping the
 final counted occurrence ends the series and closes the task, but records no
 completion time: nothing was completed.
 
+
+# Long lists
+
+Documents the pod has too are saved on the device in IndexedDB (`state/saved-documents.ts`), one
+record each, with the time of change their folder's listing gave. A task whose time is unchanged is
+taken from that copy or from memory instead of being fetched again (`TaskStore.listTasks` with
+`reuse`); one changed within the last minute is always fetched, because servers give whole seconds.
+Local storage holds only changes that are not yet sent. Both copies go at sign-out
+(`state/offline-cache-key.ts`). `TasksCache.loadEveryProject` reads four projects at a time, so
+Today and Upcoming fill in as projects arrive.

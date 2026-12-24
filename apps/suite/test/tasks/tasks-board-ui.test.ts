@@ -527,7 +527,7 @@ describe("keyboard reorder and multi-select", () => {
     await settle();
     for (const title of ["a", "b", "c", "d"])
       expect((await store.readTask(viewOf(title).url)).task.priority).toBe("high");
-    expect(toast.success).toHaveBeenCalledWith("Set P1 on 4 tasks", undefined);
+    expect(toast.success).toHaveBeenCalledWith("Set P1 on 4 tasks", expect.anything());
     expect(host.querySelector(".tsk-bulk")).toBeNull();
   });
 
