@@ -25,6 +25,7 @@ import {
   Mail,
   MapPin,
   MessageCircle,
+  MessageSquareText,
   Pencil,
   Phone,
   Star,
@@ -43,7 +44,9 @@ import {
   homeCountry,
   messageHref,
   projectContact,
+  textHref,
 } from "../state/data";
+import { useHoldsPhoto } from "../state/use-photo";
 import { useForgetRecent } from "../state/use-recent";
 import { useUsage } from "../state/use-usage";
 import { downloadContacts } from "./contact-export";
@@ -91,6 +94,8 @@ export function ContactDetail({ contactRef, onClose }: { contactRef: string; onC
     back.current?.focus();
   }, [contactRef]);
   const person = state.contact;
+  // One in the person's own storage asks nobody else, so it shows at once.
+  const photo = useHoldsPhoto(person?.data.photo) ? undefined : person?.data.photo;
   const webId = safeHttpIri(person?.data.webId);
   const own = session.status === "ready" && session.session.webId === webId;
   const canMessage = !!webId && !own && hasApp("chat");
@@ -130,7 +135,7 @@ export function ContactDetail({ contactRef, onClose }: { contactRef: string; onC
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <DropdownMenuItem onSelect={() => downloadContacts([person], state.data.groups)}>
+                <DropdownMenuItem onSelect={() => downloadContacts([person], state.allGroups)}>
                   <Download aria-hidden="true" />
                   Export (.vcf)
                 </DropdownMenuItem>
@@ -177,37 +182,34 @@ export function ContactDetail({ contactRef, onClose }: { contactRef: string; onC
                 <ContactAvatar
                   contact={contact}
                   large
-                  photo={shownPhoto === person.data.photo ? shownPhoto : undefined}
+                  photo={shownPhoto === photo ? shownPhoto : undefined}
                   onPhotoError={() => {
                     setFailedPhoto(shownPhoto);
                     setShownPhoto(undefined);
                   }}
                 />
                 <h2>{person.data.name}</h2>
-                {person.data.photo && (
+                {photo && (
                   // One button for both, so it keeps the focus when it is pressed.
                   <Button
                     variant="ghost"
                     size="sm"
                     onClick={() => {
                       setFailedPhoto(undefined);
-                      setShownPhoto(
-                        shownPhoto === person.data.photo ? undefined : person.data.photo,
-                      );
+                      setShownPhoto(shownPhoto === photo ? undefined : photo);
                     }}
                   >
-                    {shownPhoto === person.data.photo ? "Hide photo" : "Show photo"}
+                    {shownPhoto === photo ? "Hide photo" : "Show photo"}
                   </Button>
                 )}
-                {person.data.photo && (
-                  <p
-                    role="status"
-                    className={failedPhoto === person.data.photo ? undefined : "sr-only"}
-                  >
-                    {failedPhoto === person.data.photo ? "The photo couldn't be loaded." : ""}
+                {photo && (
+                  <p role="status" className={failedPhoto === photo ? undefined : "sr-only"}>
+                    {failedPhoto === photo ? "The photo couldn't be loaded." : ""}
                   </p>
                 )}
-                {person.data.organization && <p>{person.data.organization}</p>}
+                {person.data.organization && person.data.organization !== person.data.name && (
+                  <p>{person.data.organization}</p>
+                )}
               </header>
               {(emails[0] || phones[0] || canMessage) && (
                 <div className="con-quick">
@@ -246,6 +248,18 @@ export function ContactDetail({ contactRef, onClose }: { contactRef: string; onC
                       >
                         <Phone size={16} aria-hidden="true" />
                         Call
+                      </a>
+                    </Button>
+                  )}
+                  {phones[0] && (
+                    <Button variant="outline" asChild>
+                      <a
+                        href={textHref(phones[0])}
+                        onClick={used}
+                        aria-label={`Text ${person.data.name}`}
+                      >
+                        <MessageSquareText size={16} aria-hidden="true" />
+                        Text
                       </a>
                     </Button>
                   )}

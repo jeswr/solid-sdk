@@ -19,6 +19,7 @@ import {
   Download,
   Ellipsis,
   History,
+  Mail,
   Merge,
   Pencil,
   Plus,
@@ -31,6 +32,7 @@ import {
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { type ReactNode, useMemo, useState } from "react";
+import type { ContactData, Snapshot } from "../lib/model";
 import {
   useAddressBook,
   useContactMutations,
@@ -38,7 +40,7 @@ import {
   useGroups,
   useStarred,
 } from "../state/contacts-context";
-import { encodeContactRef } from "../state/data";
+import { composeGroup, encodeContactRef } from "../state/data";
 import { frequentContacts } from "../state/usage";
 import { useUsage } from "../state/use-usage";
 import { downloadContacts } from "./contact-export";
@@ -47,8 +49,35 @@ import { LabelDialog } from "./label-dialog";
 const ignoreFailure = () => {}; // The controller reports and reconciles write errors.
 const countText = (count: number) => (count === 1 ? "1 contact" : `${count} contacts`);
 
+/** Emails everyone with a label. Rendered only while its menu is open. */
+function EmailLabel({ people }: { people: readonly Snapshot<ContactData>[] }) {
+  const { href, without, tooMany } = composeGroup(people);
+  const text = tooMany
+    ? "Too many to email at once"
+    : !href
+      ? "No email addresses"
+      : without
+        ? `Email everyone (${without} without an address)`
+        : "Email everyone";
+  return (
+    <DropdownMenuItem disabled={!href} asChild={href !== undefined}>
+      {href ? (
+        <Link href={href} prefetch={false}>
+          <Mail aria-hidden="true" />
+          {text}
+        </Link>
+      ) : (
+        <>
+          <Mail aria-hidden="true" />
+          {text}
+        </>
+      )}
+    </DropdownMenuItem>
+  );
+}
+
 export function ContactsSidebar() {
-  const { book, data } = useAddressBook();
+  const { book, data, allGroups } = useAddressBook();
   const groups = useGroups();
   const mutations = useContactMutations();
   const { stars } = useStarred();
@@ -132,6 +161,7 @@ export function ContactsSidebar() {
           {groups.map((group) => {
             const id = `${group.url}#this`;
             const href = `/contacts/label/${book ? encodeContactRef(book.url, id) : ""}`;
+            const members = new Set(group.data.members);
             return (
               <div className="con-label-row" key={id}>
                 {link(
@@ -151,6 +181,9 @@ export function ContactsSidebar() {
                     </button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
+                    <EmailLabel
+                      people={data.people.filter((person) => members.has(`${person.url}#this`))}
+                    />
                     <DropdownMenuItem onSelect={() => setEditing({ id, name: group.data.name })}>
                       <Pencil aria-hidden="true" />
                       Rename label
@@ -182,7 +215,7 @@ export function ContactsSidebar() {
           type="button"
           className="con-nav-link"
           disabled={!data.people.length}
-          onClick={() => downloadContacts(data.people, groups)}
+          onClick={() => downloadContacts(data.people, allGroups)}
         >
           <Download size={18} aria-hidden="true" />
           <span>Export all (.vcf)</span>

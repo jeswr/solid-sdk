@@ -20,12 +20,14 @@ import { reportAppQueue } from "@/shell/lib/app-queues";
 import { useOptionalPreferences } from "@/shell/settings/preferences";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { sectionContacts } from "../lib/list";
-import { ContactsController } from "./controller";
+import { ContactsController, type ContactsData } from "./controller";
 import {
   contactLabels,
   decodeContactRef,
-  projectContact,
+  forgetStars,
   readStars,
+  shownLabels,
+  starredContacts,
   starsKey,
   toggleStar,
 } from "./data";
@@ -33,6 +35,7 @@ import { browserIntentStorage } from "./journal";
 import { dismissedKey, dismissGroup, findDuplicates, readDismissed } from "./merge";
 import { ContactsReadCache, contactsCacheKey } from "./offline-cache";
 import { ContactsOutbox, contactsOutboxKey } from "./outbox";
+import { searchableContact, withLabels } from "./search-fields";
 
 function browserStorage() {
   try {
@@ -127,6 +130,8 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
     );
     return controller;
   }, [session, cache]);
+  // Photos shown during this visit are let go of when it ends.
+  useEffect(() => () => controller?.photos.clear(), [controller]);
   // Back online: replace the saved copy with the pod's contacts (and resume pending changes).
   // Gone offline after a load failed (before the shell noticed): try again from the saved copy.
   useEffect(() => {
@@ -205,7 +210,8 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
     return <div role="alert">This browser couldn't open the demo pod's storage.</div>;
   if (!controller || session.status !== "ready") return <div role="status">Opening Contacts…</div>;
   const { webId } = session.session;
-  const toggle = (id: string) => {
+  /** Change what only this device keeps. */
+  const toggleLocal = (id: string) => {
     try {
       // Start from what is stored now: a merge can finish long after the stars it was given.
       setStars(toggleStar(localStorage, webId, readStars(localStorage, webId), id));
@@ -225,16 +231,40 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
       <StarsContext
         value={{
           stars,
-          toggle,
+          toggle: (id) => {
+            const { groups } = controller.getSnapshot().data;
+            if (!starredContacts(groups, stars).has(id))
+              void controller.star([id]).then((kept) => {
+                // Not in the address book yet: kept on this device until it can be.
+                if (!kept.length && !starred(id)) toggleLocal(id);
+              });
+            else {
+              if (starred(id)) toggleLocal(id);
+              void controller.unstar(id).catch(() => {});
+            }
+          },
           merge: (kept, others) => {
+            // A star in the address book goes with the labels that the merge joins.
             if (starred(kept) || !others.some(starred)) return () => {};
-            toggle(kept);
+            toggleLocal(kept);
             return () => {
-              if (starred(kept)) toggle(kept);
+              if (starred(kept)) toggleLocal(kept);
             };
           },
         }}
       >
+        <StarKeeper
+          controller={controller}
+          connected={connection !== "offline"}
+          stars={stars}
+          onKept={(ids) => {
+            try {
+              setStars(forgetStars(localStorage, webId, ids));
+            } catch {
+              /* The copy on this device stays, which changes nothing. */
+            }
+          }}
+        />
         <DismissedContext
           value={{
             dismissed,
@@ -259,6 +289,48 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
     </Context>
   );
 }
+/** Moves the stars that only this device has to the address book, once it can take them. */
+function StarKeeper({
+  controller,
+  connected,
+  stars,
+  onKept,
+}: {
+  controller: ContactsController;
+  connected: boolean;
+  stars: ReadonlySet<string>;
+  onKept(ids: readonly string[]): void;
+}) {
+  const { status, data } = useSyncExternalStore(
+    controller.subscribe,
+    controller.getSnapshot,
+    controller.getSnapshot,
+  );
+  const ready = connected && status === "ready" && data.book !== null;
+  const waiting = useRef(stars);
+  waiting.current = stars;
+  const kept = useRef(onKept);
+  kept.current = onKept;
+  // Once per visit and connection: an address book that refuses them isn't asked over and over.
+  useEffect(() => {
+    if (ready)
+      void controller.star([...waiting.current]).then((ids) => {
+        if (ids.length) kept.current(ids);
+      });
+  }, [ready, controller]);
+  return null;
+}
+/** The same data with the labels a person manages, worked out once for everything that reads it. */
+const shown = new WeakMap<ContactsData, ContactsData>();
+function withShownLabels(data: ContactsData): ContactsData {
+  let result = shown.get(data);
+  if (!result) {
+    const groups = shownLabels(data.groups);
+    result = groups.length === data.groups.length ? data : { ...data, groups };
+    shown.set(data, result);
+  }
+  return result;
+}
 function useController() {
   useDateRefresh();
   const controller = useContext(Context);
@@ -274,6 +346,9 @@ export function useAddressBook() {
   );
   return {
     ...state,
+    data: withShownLabels(state.data),
+    /** With the label that keeps the stars, so that an exported file has them too. */
+    allGroups: state.data.groups,
     book: state.data.book,
     retry: () => controller.refresh(),
     createAddressBook: () => controller.createBook(),
@@ -285,7 +360,11 @@ export function useGroups() {
 }
 export function useContacts() {
   const state = useAddressBook();
-  const contacts = useMemo(() => state.data.people.map(projectContact), [state.data.people]);
+  const people = useMemo(() => state.data.people.map(searchableContact), [state.data.people]);
+  const contacts = useMemo(
+    () => withLabels(people, state.data.groups),
+    [people, state.data.groups],
+  );
   return {
     ...state,
     contacts,
@@ -313,6 +392,18 @@ export function useDuplicates() {
   const groups = useMemo(() => findDuplicates(data.people, dismissed), [data.people, dismissed]);
   return { groups, dismiss };
 }
+const nothing = () => () => {};
 export function useStarred() {
-  return useContext(StarsContext);
+  const starred = useContext(StarsContext);
+  const controller = useContext(Context);
+  const groups = useSyncExternalStore(
+    controller?.subscribe ?? nothing,
+    () => controller?.getSnapshot().data.groups,
+    () => undefined,
+  );
+  const stars = useMemo(
+    () => (groups ? starredContacts(groups, starred.stars) : starred.stars),
+    [groups, starred.stars],
+  );
+  return { ...starred, stars };
 }

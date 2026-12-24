@@ -6,11 +6,19 @@
 import { Button, Toaster, toast } from "@jeswr/suite-ui";
 import { X } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { type ReactNode, useEffect, useRef, useState } from "react";
-import { PodSessionProvider } from "@/lib/session/pod-session";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
-import { ContactsProvider, useAddressBook, useContactMutations } from "../state/contacts-context";
+import { useAppSearchItems } from "@/shell/search/search-context";
+import type { ListContact } from "../lib/list";
+import {
+  ContactsProvider,
+  useAddressBook,
+  useContactMutations,
+  useContacts,
+} from "../state/contacts-context";
 import { decodeContactRef, encodeContactRef } from "../state/data";
+import { searchItems } from "../state/search-fields";
 import { UsageProvider } from "../state/use-usage";
 import { ContactDetail } from "./contact-detail";
 import { ContactNotices } from "./contact-load-error";
@@ -64,6 +72,19 @@ function MigrationBanner() {
     </section>
   );
 }
+/** Lets the header's box list matching people while someone types. */
+function HeaderSearch() {
+  const { contacts, book, status } = useContacts();
+  const session = usePodSessionState();
+  const webId = session.status === "ready" ? session.session.webId : "";
+  const bookUrl = status === "ready" ? book?.url : undefined;
+  const items = useMemo(
+    () => (bookUrl ? searchItems(contacts, bookUrl, webId) : undefined),
+    [contacts, bookUrl, webId],
+  );
+  useAppSearchItems(webId, "contacts", items);
+  return null;
+}
 function ContactsChrome({ children }: { children: ReactNode }) {
   const pathname = usePathname().replace(/\/+$/, "");
   const router = useRouter();
@@ -77,6 +98,15 @@ function ContactsChrome({ children }: { children: ReactNode }) {
   const openedId = useRef<string | null>(null);
   const restoreFocus = useRef(false);
   const listHost = useRef<HTMLDivElement>(null);
+  /** The best match of the search in the list, once it is shown. */
+  const bestMatch = useRef<ListContact>(undefined);
+  const open = (contact: ListContact) => {
+    if (!state.book) return;
+    openedId.current = contact.id;
+    router.push(
+      `/contacts/c/${encodeContactRef(state.book.url, contact.id)}${params.toString() ? `?${params.toString()}` : ""}`,
+    );
+  };
   useEffect(() => {
     const query = matchMedia("(min-width: 1024px)");
     const change = () => setWide(query.matches);
@@ -195,10 +225,17 @@ function ContactsChrome({ children }: { children: ReactNode }) {
         action: basePath,
         scopeLabel: "Contacts",
         query: params.get("q") ?? "",
+        suggest: true,
+        onSubmit: (q) => {
+          // Enter lists the matches; Enter again opens the first of them.
+          if (q && q === params.get("q") && bestMatch.current) open(bestMatch.current);
+          else router.push(q ? `${basePath}?q=${encodeURIComponent(q)}` : basePath);
+        },
       }}
       details={wide ? detail : undefined}
       onDetailsClose={close}
     >
+      <HeaderSearch />
       <div className="con-app">
         <div className="con-save" role="status" aria-live="polite">
           {state.saving ? "Saving…" : ""}
@@ -274,17 +311,7 @@ function ContactsChrome({ children }: { children: ReactNode }) {
                   </Button>
                 </section>
               )}
-              <ContactsList
-                path={basePath}
-                openId={openId}
-                onOpen={(contact) => {
-                  if (!state.book) return;
-                  openedId.current = contact.id;
-                  router.push(
-                    `/contacts/c/${encodeContactRef(state.book.url, contact.id)}${params.toString() ? `?${params.toString()}` : ""}`,
-                  );
-                }}
-              />
+              <ContactsList path={basePath} openId={openId} onOpen={open} bestMatch={bestMatch} />
             </div>
             {!wide && detail}
           </>

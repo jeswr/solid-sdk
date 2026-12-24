@@ -9,6 +9,10 @@ import {
   AlertDialogFooter,
   AlertDialogTitle,
   Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
   DropdownMenu,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
@@ -18,11 +22,14 @@ import {
   IconButton,
   toast,
 } from "@jeswr/suite-ui";
-import { Download, Tag, Trash2, X } from "lucide-react";
+import { Download, Mail, Merge, Tag, Trash2, X } from "lucide-react";
+import Link from "next/link";
 import { useRef, useState } from "react";
 import type { ContactData, ContactGroupData, Snapshot } from "../lib/model";
 import { useContactMutations } from "../state/contacts-context";
+import { composeGroup } from "../state/data";
 import { downloadContacts } from "./contact-export";
+import { MergeReview, useMerge } from "./contact-merge";
 import { LabelDialog } from "./label-dialog";
 
 const ignoreFailure = () => {}; // The controller reports and reconciles write errors.
@@ -33,12 +40,15 @@ const UNDO = 8000;
 export function SelectionBar({
   people,
   groups,
+  allGroups,
   total,
   onSelectAll,
   onClear,
 }: {
   people: readonly Snapshot<ContactData>[];
   groups: readonly Snapshot<ContactGroupData>[];
+  /** With the label that keeps the stars, for the exported file. */
+  allGroups: readonly Snapshot<ContactGroupData>[];
   /** How many contacts the list shows. */
   total: number;
   onSelectAll(): void;
@@ -48,9 +58,12 @@ export function SelectionBar({
   const mutations = useContactMutations();
   const [confirm, setConfirm] = useState(false);
   const [naming, setNaming] = useState(false);
+  const [merging, setMerging] = useState(false);
+  const merge = useMerge();
   const labels = useRef<HTMLButtonElement>(null);
   const remove = useRef<HTMLButtonElement>(null);
   const ids = people.map((person) => `${person.url}#this`);
+  const email = composeGroup(people);
   const setLabel = async (label: string, name: string, add: boolean) => {
     const changed = await mutations.setLabels(ids, label, add);
     if (!changed.length) return;
@@ -79,7 +92,29 @@ export function SelectionBar({
           Select all {total}
         </Button>
       )}
+      {people.length > 0 && (email.tooMany || email.without > 0) && (
+        <span className="con-selection-note">
+          {email.tooMany
+            ? "Too many to email at once"
+            : email.href
+              ? `${email.without} without an email address`
+              : "No email addresses"}
+        </span>
+      )}
       <div className="con-selection-actions">
+        {email.href ? (
+          <Button size="sm" variant="outline" asChild>
+            <Link href={email.href} prefetch={false}>
+              <Mail size={16} aria-hidden="true" />
+              Email
+            </Link>
+          </Button>
+        ) : (
+          <Button size="sm" variant="outline" disabled>
+            <Mail size={16} aria-hidden="true" />
+            Email
+          </Button>
+        )}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button ref={labels} size="sm" variant="outline" disabled={!people.length}>
@@ -111,10 +146,19 @@ export function SelectionBar({
           size="sm"
           variant="outline"
           disabled={!people.length}
-          onClick={() => downloadContacts(people, groups)}
+          onClick={() => downloadContacts(people, allGroups)}
         >
           <Download size={16} aria-hidden="true" />
           Export
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={people.length < 2}
+          onClick={() => setMerging(true)}
+        >
+          <Merge size={16} aria-hidden="true" />
+          Merge
         </Button>
         <Button
           ref={remove}
@@ -146,6 +190,21 @@ export function SelectionBar({
           }}
         />
       )}
+      <Dialog open={merging && people.length > 1} onOpenChange={setMerging}>
+        <DialogContent className="con-merge-dialog">
+          <DialogTitle>Merge {countText(people.length)}</DialogTitle>
+          <DialogDescription>Check that they are all the same person or company.</DialogDescription>
+          <MergeReview
+            people={people}
+            onCancel={() => setMerging(false)}
+            onMerge={(primary, others, selection) => {
+              setMerging(false);
+              onClear();
+              void merge(primary, others, selection).catch(ignoreFailure);
+            }}
+          />
+        </DialogContent>
+      </Dialog>
       <AlertDialog open={confirm} onOpenChange={setConfirm}>
         <AlertDialogContent>
           <AlertDialogTitle>Delete {countText(people.length)}?</AlertDialogTitle>

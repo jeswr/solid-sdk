@@ -886,6 +886,43 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     await settle(() => expect(view.host.textContent).toContain("No matches"));
     await view.unmount();
   });
+  it("lists the best match first, without letters, and opens it with Enter", async () => {
+    // Used to sort the matches A to Z again, so a name one letter away came first.
+    const view = await setup();
+    const box = view.host.querySelector<HTMLInputElement>("[data-global-search]");
+    const submit = () =>
+      act(async () => {
+        box?.form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      });
+    await fill(box as HTMLInputElement, "vale");
+    await submit();
+    expect(env.href).toBe("/contacts?q=vale");
+    const rows = () =>
+      [...view.host.querySelectorAll("[data-collection-item]")].map((row) =>
+        row.getAttribute("aria-label"),
+      );
+    await settle(() => expect(rows()[0]).toBe("Amir Vale"));
+    expect(view.host.querySelector(".con-section-letter")?.textContent).toBe("");
+    expect(view.host.querySelector(".con-list-heading")?.textContent).not.toContain("Jump");
+    await submit();
+    expect(env.href).toMatch(/^\/contacts\/c\/[^/]+\?q=vale$/);
+    await settle(() =>
+      expect(view.host.querySelector(".con-detail-header")?.textContent).toContain("Amir Vale"),
+    );
+    await view.unmount();
+  });
+  it("says why someone is listed when it isn't for their name", async () => {
+    const view = await setup();
+    await act(async () => env.push("/contacts?q=family"));
+    await settle(() =>
+      expect(view.host.querySelector(".con-match")?.textContent).toBe("Label: Family"),
+    );
+    expect(view.host.querySelector(".con-match mark")?.textContent).toBe("Family");
+    await act(async () => env.push("/contacts?q=amir"));
+    await settle(() => expect(view.host.querySelector(".con-name mark")).not.toBeNull());
+    expect(findRow(view.host, "Amir Vale").querySelector(".con-match")).toBeNull();
+    await view.unmount();
+  });
   it.each([
     "unknown",
     "Z3JvdXBzL3JlbW92ZWQudHRs",
@@ -930,6 +967,25 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     await settle(() => expect(toast).toHaveBeenCalledWith("Deleted 'Ada Fern'", expect.anything()));
     await shownToast("Deleted 'Ada Fern'").undo();
     await settle(() => expect(findRow(view.host, "Ada Fern").textContent).toContain("Family"));
+    await view.unmount();
+  });
+  it("moves this device's stars to the address book, and shows them as before", async () => {
+    const file = (await buildDemoSeed(1000)).find(
+      ({ path, body }) => path.startsWith("contacts/people/") && String(body).includes("Ada Fern"),
+    );
+    const ada = `${DEMO_ROOT}${file?.path}#this`;
+    const elsewhere = "https://other.example/people/x.ttl#this";
+    localStorage.setItem(starsKey(DEMO_WEBID), JSON.stringify([ada, elsewhere]));
+    const view = await setup();
+    // One that isn't in this address book stays where it was.
+    await settle(() => expect([...readStars(localStorage, DEMO_WEBID)]).toEqual([elsewhere]));
+    const star = findRow(view.host, "Ada Fern").querySelector('[aria-label="Star Ada Fern"]');
+    expect(star?.getAttribute("aria-pressed")).toBe("true");
+    expect(
+      view.host.querySelector('.con-sidebar [aria-label="Labels"]')?.textContent,
+    ).not.toContain("Starred");
+    await click(star as Element);
+    expect(star?.getAttribute("aria-pressed")).toBe("false");
     await view.unmount();
   });
   it("migrates the PM banner candidates sequentially and never fetches external WebIDs", async () => {
@@ -1253,6 +1309,40 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     expect(bar().textContent).toContain("40 selected");
     await act(async () => env.push("/contacts/starred"));
     await settle(() => expect(bar()).toBeNull());
+    await view.unmount();
+  });
+  it("emails or merges the selected contacts, and undoes the merge", async () => {
+    const view = await setup();
+    const select = (name: string) =>
+      click(findRow(view.host, name).querySelector('[aria-label^="Select "]') as Element);
+    const bar = () => view.host.querySelector('[aria-label="Selected contacts"]') as Element;
+    await select("Ada Fern");
+    expect((button(bar(), "Merge") as HTMLButtonElement).disabled).toBe(true);
+    await select("Amir Vale");
+    const email = [...bar().querySelectorAll("a")].find((link) => link.textContent === "Email");
+    expect(decodeURIComponent(email?.getAttribute("href") ?? "")).toMatch(
+      /^\/mail\/compose\?to=[^,]+@[^,]+,[^,]+@[^,]+$/,
+    );
+    await click(button(bar(), "Merge"));
+    const review = document.querySelector(".con-merge-dialog") as Element;
+    expect(review.textContent).toContain("Merge 2 contacts");
+    await click(button(review, "Merge contacts"));
+    await click(button(document.querySelector('[role="alertdialog"]') as Element, "Merge"));
+    const merged = "Merged 2 contacts into Ada Fern";
+    await settle(() => expect(shownToast(merged).shown).toBe(true));
+    expect(document.querySelector(".con-merge-dialog")).toBeNull();
+    expect(bar()).toBeNull();
+    const count = () => view.host.querySelector(".con-list-heading")?.textContent;
+    expect(count()).toContain("39 contacts");
+    await shownToast(merged).undo();
+    await settle(() => expect(count()).toContain("40 contacts"));
+    await view.unmount();
+  });
+  it("emails everyone with a label", async () => {
+    const view = await setup();
+    await menu(view.host.querySelector('[aria-label="Manage Book club"]') as Element);
+    const item = menuItem("Email everyone");
+    expect(item.getAttribute("href")).toContain("/mail/compose?to=");
     await view.unmount();
   });
   it("selects by tapping on a phone, only after Select", async () => {

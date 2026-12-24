@@ -27,6 +27,13 @@
   restores it from the trash (or, for a token journaled before trash existed, re-creates that
   confirmed RDF and its memberships). `restore(snapshot, labelIds)` re-creates its original
   document and surviving memberships.
+- Photos: `savePhoto(blob)` stores a picture in the address book's `photos/` folder and resolves
+  with the address for a contact's `photo`; `discardPhoto(url)` deletes one that no contact was
+  saved with. A photo that an edit replaces, or whose contact is deleted for good, is deleted once
+  a full read shows that no contact and nothing in Trash uses it. A merge deletes no photo.
+  `useStoredPhoto(url)` (`use-photo.tsx`, `photos.ts`) gives an `<img>` address for a photo in the
+  person's own storage: read when first shown, four at a time, and kept for the visit. A photo on
+  another host is never read by itself; the card asks first.
 - Trash: `data.trash` lists trashed contacts newest first (`data.trashIncomplete` when some could
   not be read). `restoreTrash(url)`, `purge(urls)` (delete for ever) and `emptyTrash()`.
 - Labels use `createLabel(name)`, `renameLabel(id, name)`, `deleteLabel(id)` and
@@ -35,7 +42,12 @@
   that went, so `undoMany(tokens)` brings back exactly those; it rejects only when none went.
   `setLabels(ids, labelId, add)` changes a label's members in one write and resolves with the
   contacts it changed: the same call with those and `!add` undoes it.
-- `useStarred()` supplies the WebID-scoped `stars` set, `toggle(id)` and `merge(kept, others)`.
+- `useStarred()` supplies the `stars` set, `toggle(id)` and `merge(kept, others)`. Stars are the
+  members of the label named "Starred", so every device has them and a merge, an undo and Trash
+  carry them like any label. `data.groups` leaves that label out; `allGroups` has it, for exports.
+  A star that can't be kept there yet (offline before the label exists, or an address book that
+  refuses changes) stays in localStorage for the WebID, and moves over the next time Contacts
+  loads or reconnects. Nothing is removed from this device before the address book has it.
 - `useUsage()` (from `use-usage.tsx`, below `UsageProvider`, which the Contacts app mounts inside
   `ContactsProvider`) supplies `usage`, `record(id)` and `merge(kept, others)`. The card records an email, message, call or
   public profile visit made from it; `usage.ts` keeps at most 200 counts per WebID in localStorage and
@@ -50,11 +62,13 @@
   is not by date, so in a larger mailbox the sample may miss the newest message. The chat part
   reads at most 25 rooms and the last seven days. Failures show nothing.
 - `useDuplicates()` returns likely duplicate `groups` (from `merge.ts`: the dedupe library's
-  email/phone/WebID clusters, split at pairs the user dismissed) and `dismiss(contactIds)`, which
+  email/phone/WebID clusters, split at pairs the user dismissed, then contacts that share only a
+  name, which `lessCertain(group)` marks as a guess) and `dismiss(contactIds)`, which
   remembers every pair of that group per WebID in localStorage, like stars.
 - `merge(primaryId, duplicateIds, selection)` keeps the primary document and UID. `selection`
   names the kept name, organisation, note and WebID; an omitted field keeps the primary's value,
-  else a copy's. Emails and phones are unioned by normalised value and labels are unioned.
+  else a copy's. `mergeChoices` offers different notes joined together first, so both are kept
+  unless the person picks one. Emails and phones are unioned by normalised value and labels are unioned.
 
 Mutation promises reject on failure. The controller already reports errors and reconciles the
 server's state, including partial writes and conflicts. Callers can catch a rejected promise

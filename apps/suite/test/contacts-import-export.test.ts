@@ -84,7 +84,7 @@ describe("vCard preview and export", () => {
     expect(previewVcards(card(""), [])[0]).toMatchObject({
       valid: false,
       include: false,
-      warnings: ["Enter a full name."],
+      warnings: ["Enter a name or an organisation."],
     });
     expect(() => previewVcards("", [])).toThrow("No contacts");
     expect(() => previewVcards("BEGIN:VCARD", [])).toThrow();
