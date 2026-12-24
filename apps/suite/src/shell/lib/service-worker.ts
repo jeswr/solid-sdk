@@ -252,9 +252,11 @@ export function installServiceWorker(
     for (const name of await sw.caches.keys()) {
       if (!name.startsWith("app-shell-") || name === shellName) continue;
       const from = await sw.caches.open(name);
-      for (const key of await from.keys())
-        if (new URL(key.url).pathname.startsWith("/_next/static/") && !(await shell.match(key)))
-          found.push({ from, key });
+      for (const key of await from.keys()) {
+        if (!new URL(key.url).pathname.startsWith("/_next/static/")) continue;
+        const own = await shell.match(key);
+        if (!own) found.push({ from, key });
+      }
     }
     // The last ones fetched, which a cache lists last.
     await Promise.allSettled(
