@@ -189,7 +189,7 @@ const cases: readonly (readonly [question: string, kind: string, text: string])[
   [
     "What are my high priority tasks?",
     "list",
-    "One task is still to do: “Fix the map labels” (due today).",
+    "One high-priority task is still to do: “Fix the map labels” (due today).",
   ],
   ["Which tasks have no due date?", "list", "One task is still to do: “Sort the shed”."],
   [
@@ -232,11 +232,7 @@ const cases: readonly (readonly [question: string, kind: string, text: string])[
     "list",
     "You have one thing this weekend (Saturday 26 to Sunday 27 December): “Late film” (Saturday, 21:30).",
   ],
-  [
-    "Am I free on Friday?",
-    "not-found",
-    "Your calendar is empty on Friday 25 December, so you look free.",
-  ],
+  ["Am I free on Friday?", "not-found", "You have nothing in your calendar on Friday 25 December."],
   [
     "Am I free tomorrow afternoon?",
     "list",
@@ -391,7 +387,7 @@ const cases: readonly (readonly [question: string, kind: string, text: string])[
     "You have eight contacts: Alex Fern, Alex Stone, Bob Meadow, Carol Wilder, Dana Finch and 3 more.",
   ],
   ["Which notes mention Lisbon?", "list", "One note mentions “Lisbon”: “Packing for Lisbon”."],
-  ["Do I have any recipes?", "not-found", "No. Your pod has no recipes."],
+  ["Do I have any recipes?", "not-found", "I found no recipes in your pod."],
   [
     "soup recipe",
     "excerpt",

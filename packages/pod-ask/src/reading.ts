@@ -1,9 +1,11 @@
 // AUTHORED-BY Claude Opus 5.6
 /** What a question asks for, read from its words alone. */
+
+import { MONTHS } from "./calendar.js";
 import type { Corpus, Mention } from "./corpus.js";
 import type { PodItemKind } from "./items.js";
 import { type Period, readPeriod } from "./period.js";
-import { fold, isStop, normalise, stem, words } from "./words.js";
+import { fold, isStop, normalise, stem, type Token, tokensOf, words } from "./words.js";
 
 export interface KindWord {
   readonly kinds: readonly PodItemKind[];
@@ -62,36 +64,88 @@ export interface Reading {
   readonly subject: readonly string[];
   /** The subject as it was typed, for telling the person how the question was read. */
   readonly said: readonly { readonly word: string; readonly term: string }[];
+  /** Every word of `full`, for telling which of them an answer took into account. */
+  readonly tokens: readonly Token[];
+  readonly termOf: (token: Token) => string;
+  readonly spelled: (word: string) => string;
+  /** The stems of the words that named the kind. */
+  readonly kindStems: ReadonlySet<string>;
+  /** The parts of `full` that the period was read from. */
+  readonly taken: readonly (readonly [start: number, end: number])[];
+  /** A date that no year has. */
+  readonly impossible?: string;
   /** Spelling that was put right to match a word in the pod. */
   readonly corrected: readonly (readonly [from: string, to: string])[];
 }
 
 const PAST =
-  /\b(?:did|was|were|had|went|ago|yesterday|spent|bought|paid|said|wrote|finished|completed|flew|happened|stayed|visited|last time)\b|\b(?:when|where) (?:have|has) (?:i|we)\b/u;
+  /\b(?:did|was|were|had|went|ago|yesterday|spent|bought|paid|said|wrote|finished|completed|flew|happened|stayed|visited|last time)\b|\b(?:when|where) (?:have|has) (?:i|we)\b|\b(?:have|has) (?:i|we) (?:ever |already |just |not )*(?:been|gone|seen|met|stayed|visited|flown|taken|travelled|eaten)\b/u;
+/** "My last flight" is one that is over, but "the last train leaves at ten" is not. */
+const LAST = /\b(?:last|previous|most recent)\b/u;
+const PRESENT = /\b(?:is|are|does|do|will|next)\b/u;
+const TIMED = new Set<PodItemKind>(["event", "booking", "trip"]);
+
+/** People who are called after a month keep their name, unless the words around it say a date. */
+function withoutNames(text: string, mentions: readonly Mention[]): string {
+  let result = text;
+  for (const name of new Set(mentions.flatMap(({ stems }) => stems))) {
+    const month = MONTHS.find((word) => stem(word) === name);
+    if (!month) continue;
+    const dated = new RegExp(
+      `\\b(?:in|during|for|since|before|after|until|by|this|next|last|of|\\d+(?:st|nd|rd|th)?) ${month}\\b|\\b${month} (?:the )?\\d`,
+      "u",
+    );
+    if (!dated.test(text))
+      result = result.replaceAll(new RegExp(`\\b${month}\\b`, "gu"), "~".repeat(month.length));
+  }
+  return result;
+}
 
 export function read(question: string, corpus: Corpus): Reading {
   const full = normalise(question);
-  const past = PAST.test(full) && !/\bhad better\b/u.test(full);
-  const { period, rest } = readPeriod(full, corpus.calendar, past);
-  const mentions = corpus.mentions(question);
+  const all = corpus.mentions(question);
+  const masked = withoutNames(full, all);
+  const spokenPast = PAST.test(full) && !/\bhad better\b/u.test(full);
+  const { period, rest: left, taken, impossible } = readPeriod(masked, corpus.calendar, spokenPast);
+  // "In April" is the month, whoever else has that name.
+  const mentions = all.filter(
+    ({ stems }) =>
+      !stems.every((name) =>
+        tokensOf(full).some(
+          ({ word, start, end }) =>
+            stem(word) === name && taken.some(([from, to]) => start >= from && end <= to),
+        ),
+      ),
+  );
+  const rest = masked === full ? left : unmasked(left, full, masked);
   const found = KIND_WORDS.flatMap(([pattern, word]) => {
     const at = pattern.exec(rest);
     return at ? [{ at: at.index, word, text: at[0] }] : [];
   }).sort((a, b) => a.at - b.at)[0];
   const kindStems = new Set(found ? words(found.text).map(stem) : []);
+  const past =
+    spokenPast ||
+    (LAST.test(rest) && !PRESENT.test(rest) && !!found?.word.kinds.some((name) => TIMED.has(name)));
   const names = new Set(mentions.flatMap(({ stems }) => stems));
   const corrected: [string, string][] = [];
+  const respelled = new Map<string, string>();
   const terms: string[] = [];
   const said: { word: string; term: string }[] = [];
   // As it was typed, so that "Ghent" does not become "ghent".
   const spelled = (word: string) =>
     [...question.matchAll(/[\p{L}\p{M}\p{N}'’-]+/gu)]
       .map(([typed]) => typed.replace(/['’]s?$/u, ""))
-      .find((typed) => words(fold(typed)).join("") === word) ?? word;
+      .find(
+        (typed) =>
+          words(fold(typed)).join("") === word || (word === "not" && /n['’]?t$/iu.test(typed)),
+      ) ?? word;
   const kindName = found?.word.term;
-  if (found && kindName) said.push({ word: found.text, term: kindName });
+  if (found) said.push({ word: found.text, term: kindName ?? stem(found.text) });
   // "How many days" says what to count in, not what about.
-  const subject = rest.replace(/\bhow many (?:days|weeks|months|nights|hours|sleeps)\b/gu, " ");
+  const subject = rest.replace(
+    /\bhow many (?:days|weeks|months|nights|hours|sleeps)\b|\b(?:per|each|every) (?:day|week|month|year)\b/gu,
+    " ",
+  );
   // "Where did I plant the sunflowers?": a note may use another verb, so an unknown one is left out.
   const verb = /\b(?:did|do|have|can|should) (?:i|we) ([a-z]+)\b/u.exec(subject)?.[1];
   for (const word of words(subject)) {
@@ -115,6 +169,7 @@ export function read(question: string, corpus: Corpus): Reading {
         !(name && corpus.people.some(({ tokens }) => tokens.some((t) => stem(t) === near)))
       ) {
         corrected.push([word, near]);
+        respelled.set(word, near);
         term = near;
       }
     }
@@ -129,6 +184,12 @@ export function read(question: string, corpus: Corpus): Reading {
     full,
     past,
     ...(period ? { period } : {}),
+    ...(impossible ? { impossible } : {}),
+    tokens: tokensOf(full),
+    termOf: ({ word }) => respelled.get(word) ?? stem(word),
+    spelled,
+    kindStems,
+    taken,
     mentions,
     ...(found ? { kind: found.word } : {}),
     terms,
@@ -136,6 +197,14 @@ export function read(question: string, corpus: Corpus): Reading {
     said,
     corrected,
   };
+}
+
+/** Puts the names back that were hidden from the reading of the date. */
+function unmasked(rest: string, full: string, masked: string): string {
+  let result = rest;
+  for (const { 0: hidden, index } of masked.matchAll(/~+/gu))
+    result = result.replace(hidden, full.slice(index, index + hidden.length));
+  return result;
 }
 
 /** The one known word that a single slip of the keyboard away from this one, if there is just one. */

@@ -11,6 +11,7 @@ import {
   capital,
   clean,
   dueOf,
+  either,
   isOver,
   listed,
   quote,
@@ -33,46 +34,86 @@ import { excerptOf } from "./passage.js";
 const TASK_TALK =
   /\btasks?\b|\btodos?\b|\boverdue\b|\bchores?\b|\bneeds? doing\b|\b(?:need|have|want|got|supposed|left|still) to (?:do|finish)\b|\bwhat should i do\b|\b(?:is|are|what is) (?:left|due|outstanding)\b|\bdue\b|\bdeadlines?\b|\b(?:finish|finished|completed?|get done|got done)\b/u;
 
-export const tasks: Answerer = ({ corpus, reading }) => {
+/** What is asked for is not done yet, whatever else the question says about finishing. */
+const OPEN =
+  /\b(?:unfinished|incomplete|outstanding|left|still|(?:needs?|have|has|had|got|must|should|supposed) (?:\w+ )?(?:to|doing)|(?:must|should) (?:i|we)|to (?:be )?(?:do|done|finish|finished|complete|completed)|not (?:i |we |yet )*(?:done|finish|finished|complete|completed))\b/gu;
+const DONE =
+  /\b(?:finish|finished|completed?|done|get done|got done|ticked off|did (?:i|we) do|closed)\b/gu;
+
+export const tasks: Answerer = ({ corpus, reading, claims }) => {
   const { full, period, mentions } = reading;
   if (!TASK_TALK.test(full) || (reading.kind && reading.kind.one !== "task")) return undefined;
   if (/\bwhen\b|\bwhere\b|\bwhat time\b|\bhow long\b/u.test(full)) return undefined;
   const drop = stemmed(
-    "task todo overdue due chore complet finish outstand open priority high urgent important low assign unfinish incomplet deadlin late list suppos job date",
+    "task todo overdue due chore complet finish outstand open priority high urgent important low medium assign unfinish incomplet deadlin late list suppos job date tick clos",
   );
-  const terms = reading.terms.filter((term) => !drop.has(term));
   const { now, today } = corpus.calendar;
-  const overdue = /\boverdue\b|\blate\b|\bpast due\b|\bmissed\b/u.test(full);
-  const done =
-    !/\b(?:unfinished|incomplete|not (?:done|finished))\b/u.test(full) &&
-    /\b(?:finished|completed?|get done|got done|have i done|did i do)\b/u.test(full);
-  const undated = /\b(?:no|without a?) ?(?:due )?date\b/u.test(full);
-  const urgent = /\b(?:high priority|urgent|important|top priority)\b/u.test(full);
-  const [mention] = mentions;
-  const names = new Set((mention?.people ?? []).map(({ tokens }) => tokens.join(" ")));
+  const notLate = claims.says(/\bnot (?:yet )?(?:overdue|late|past due)\b/gu);
+  const open = claims.says(OPEN);
+  const finishing = claims.says(DONE);
+  const done = finishing && !open;
+  const overdue = !notLate && !done && claims.says(/\b(?:overdue|late|past due|missed)\b/gu);
+  claims.says(
+    /\b(?:tasks?|todos?|chores?|due|jobs?|list|deadlines?|supposed|open|assigned|my|(?<=an? |have |by )date)\b/gu,
+  );
+  claims.period();
+  const undated = claims.says(/\b(?:no|without a?n?) ?(?:due )?(?:date|deadline)s?\b/gu);
+  const withDate =
+    !undated && claims.says(/\b(?:have|has|with) an? (?:due )?(?:date|deadline)\b/gu);
+  const level = claims.says(/\b(?:high(?:est)? priority|urgent|important|top priority)\b/gu)
+    ? "high"
+    : claims.says(/\blow(?:est)? priority\b/gu)
+      ? "low"
+      : claims.says(/\bmedium priority\b/gu)
+        ? "medium"
+        : "";
+  // "The open day" is a name, although "open" also says which tasks are meant.
+  const { tokens } = reading;
+  const inName = new Set(
+    tokens.flatMap((token, at) => {
+      const following = tokens[at + 1];
+      const pair = following && [reading.termOf(token), reading.termOf(following)];
+      return pair &&
+        !pair.every((term) => drop.has(term)) &&
+        corpus.inTitle(pair[0] ?? "", pair[1] ?? "")
+        ? pair
+        : [];
+    }),
+  );
+  const kept = (term: string) => !drop.has(term) || inName.has(term);
+  const terms = reading.terms.filter(kept);
+  const people = mentions.flatMap(({ people }) => people);
+  const names = new Set(people.map(({ tokens }) => tokens.join(" ")));
   const isTheirs = ({ item }: Entry) =>
     names.has(corpus.person(assignee(item, corpus) ?? "")?.tokens.join(" ") ?? "");
   const forThem =
-    !!mention &&
-    /\b(?:assigned|for|does|has|have|is|on)\b/u.test(full) &&
+    mentions.length > 0 &&
+    /\b(?:assigned|for|does|did|has|have|is|are|on)\b/u.test(full) &&
     corpus.entries.some((entry) => entry.item.kind === "task" && isTheirs(entry));
+  const notTheirs = forThem && claims.says(/\bnot (?:assigned to|for)\b/gu);
   const personal =
-    /\b(?:do|must|should|can|did|have) i\b|\bi (?:need|have|must|should|am)\b|\bmy (?:tasks?|todos?|list)\b/u.test(
+    /\b(?:do|must|should|can|did|have) (?:i|we)\b|\b(?:i|we) (?:not )?(?:need|have|must|should|am|finish\w*|complet\w*|did)\b|\bmy (?:tasks?|todos?|list)\b/u.test(
       full,
     );
   const late = (entry: Entry) =>
     !!entry.due && (entry.due.time ? entry.due.at < now.at : entry.due.day < today);
-  const subject = forThem ? terms : reading.subject.filter((term) => !drop.has(term));
+  const subject = forThem ? terms : reading.subject.filter(kept);
+  claims.terms(subject);
+  if (forThem) claims.terms(mentions.flatMap(({ stems }) => stems));
   const found = having(corpus, subject, ["task"])
     .map(({ entry }) => entry)
     .filter((entry) => !!entry.item.done === done)
-    .filter((entry) => !forThem || isTheirs(entry))
+    .filter((entry) => !forThem || isTheirs(entry) !== notTheirs)
     .filter((entry) => !personal || forThem || !assignee(entry.item, corpus))
     .filter((entry) => !overdue || late(entry))
+    .filter((entry) => !notLate || !late(entry))
     .filter((entry) => !undated || !entry.due)
-    .filter(
-      ({ item }) => !urgent || /^(?:high|urgent)$/iu.test(fact(item, "priority")?.value ?? ""),
-    )
+    .filter((entry) => !withDate || !!entry.due)
+    .filter(({ item }) => {
+      if (!level) return true;
+      const priority = fact(item, "priority")?.value.toLowerCase() ?? "";
+      return priority === level || (level === "high" && priority === "urgent");
+    })
     .filter((entry) => !period || inPeriod(done ? entry.date : entry.due, period))
     .sort((a, b) =>
       done
@@ -81,22 +122,24 @@ export const tasks: Answerer = ({ corpus, reading }) => {
           a.item.title.localeCompare(b.item.title),
     );
   const topic = subject.length ? about(reading, subject) : "";
-  const whose = forThem ? ` for ${clean(mention?.people[0]?.name ?? "", 80)}` : "";
+  const person = forThem ? either([...new Set(people.map(({ name }) => clean(name, 80)))]) : "";
+  const whose = person ? `${notTheirs ? " not" : ""} for ${person}` : "";
   const state = overdue ? "overdue" : done ? "finished" : "open";
-  const understood = `${capital(state)} ${urgent ? "high-priority " : ""}tasks${whose}${topic}${overdue ? ", due before now" : ""}${!overdue && period ? `, ${done ? "" : "due "}${period.label}` : ""}`;
+  const kind = level ? `${level}-priority ` : "";
+  const understood = `${capital(state)} ${kind}tasks${whose}${topic}${overdue ? ", due before now" : ""}${notLate ? ", not overdue" : ""}${undated ? ", with no date" : ""}${!overdue && period ? `, ${done ? "" : "due "}${period.label}` : ""}`;
   if (!found.length) {
     if (subject.length && !having(corpus, subject, ["task"]).length) return undefined;
     return result(
       "not-found",
       overdue
-        ? `No tasks${whose}${topic} are overdue.`
-        : `No ${state} tasks${whose}${topic}${period ? `${done ? "" : " are due"} ${period.label}` : ""}.`,
+        ? `No ${kind}tasks${whose}${topic} are overdue.`
+        : `No ${state} ${kind}tasks${whose}${topic}${period ? `${done ? "" : " are due"} ${period.label}` : ""}.`,
       [],
       understood,
     );
   }
   const parts = found.map((entry) => {
-    const person = forThem ? undefined : assignee(entry.item, corpus);
+    const theirs = forThem && !notTheirs ? undefined : assignee(entry.item, corpus);
     const date = done
       ? entry.date
         ? onDay(entry.date.day, today).replace(/^(yesterday|today).*/u, "$1")
@@ -104,15 +147,19 @@ export const tasks: Answerer = ({ corpus, reading }) => {
       : entry.due
         ? dueOf(entry, corpus)
         : "";
-    const detail = [date, person ? `for ${person}` : ""].filter(Boolean).join(", ");
+    const detail = [date, theirs ? `for ${theirs}` : ""].filter(Boolean).join(", ");
     return `${quote(titleOf(entry.item), 100)}${detail ? ` (${detail})` : ""}`;
   });
   const verb = found.length === 1 ? "is" : "are";
+  const amount = amountOf(found.length, `${kind}task`);
+  const during = period ? ` ${period.label}` : "";
   const lead = done
-    ? `You finished ${amountOf(found.length, "task")}${topic}${period ? ` ${period.label}` : ""}`
+    ? personal && !forThem
+      ? `You finished ${amount}${topic}${during}`
+      : `${capital(amount)}${whose}${topic} ${verb} finished${during}`
     : overdue
-      ? `${capital(amountOf(found.length, "task"))}${whose}${topic} ${verb} overdue`
-      : `${capital(amountOf(found.length, "task"))}${whose}${topic} ${verb} ${period ? `due ${period.label}` : "still to do"}`;
+      ? `${capital(amount)}${whose}${topic} ${verb} overdue`
+      : `${capital(amount)}${whose}${topic} ${verb} ${period ? `due${during}` : notLate ? "still to do and not overdue" : "still to do"}`;
   return result(
     /\bhow many\b/u.test(full) ? "total" : "list",
     `${lead}: ${listed(parts, 5)}.`,
@@ -122,39 +169,73 @@ export const tasks: Answerer = ({ corpus, reading }) => {
 };
 
 const AUXILIARY = new Set(
-  "have has had did do does i we you he she they already yet ever been my our the a an to for of on in with it is are was were any".split(
+  "have has had did do does i we you he she they already yet ever been my our the a an to for of on in with it is are was were any not".split(
     " ",
   ),
 );
-/** "Have I booked the flat?" is a question about a task. */
-export const done: Answerer = ({ corpus, reading }) => {
-  const { full } = reading;
+/** "Have I booked the flat?" is a question about a task, and so is "Is the gate mended?". */
+export const done: Answerer = ({ corpus, reading, claims }) => {
+  const { full, mentions } = reading;
   if (
-    !/^(?:have|has|did|do i still|is|are|am i)\b/u.test(full) ||
+    !/^(?:have|has|did|do i still|is|are|am i|was|were)\b/u.test(full) ||
     /\bhow\b|\bfree\b|\bbusy\b/u.test(full)
   )
     return undefined;
+  const finished = claims.says(/\b(?:done|finished|sorted|completed?)\b/gu);
+  claims.says(/\b(?:still|need|yet)\b/gu);
   const terms = words(reading.text)
     .filter(
       (word) =>
         !AUXILIARY.has(word) && !["done", "finished", "still", "need", "sorted"].includes(word),
     )
     .map(stem);
-  if (terms.length < 2 && !/\b(?:done|finished|sorted)\b/u.test(full)) return undefined;
-  if (!terms.length) return undefined;
+  if ((terms.length < 2 && !finished) || !terms.length) return undefined;
+  const last = terms.at(-1);
+  const names = new Set(mentions.flatMap(({ stems }) => stems));
   const found = having(corpus, terms, ["task"])
     .filter(({ score }) => score > 0.85)
-    .sort((a, b) => b.score - a.score || a.entry.title.size - b.entry.title.size);
+    // "Is the open day on Sunday?" is not about a task that has "open day" in it.
+    .filter(
+      ({ entry: { title } }) =>
+        finished || !/^(?:is|are|am|was|were)\b/u.test(full) || [...title][0] === last,
+    )
+    .sort(
+      (a, b) =>
+        b.score - a.score ||
+        a.entry.title.size - b.entry.title.size ||
+        Number(!!a.entry.item.done) - Number(!!b.entry.item.done),
+    );
   const [first] = found;
   if (!first) return undefined;
   const { item, date } = first.entry;
+  // "Did Bob order the cake?" is not answered by a task of somebody else.
+  if (
+    [...names].some((term) => !first.entry.title.has(term)) &&
+    !mentions.some(({ people }) =>
+      people.some(({ name }) => name === corpus.person(assignee(item, corpus) ?? "")?.name),
+    )
+  )
+    return undefined;
   const name = quote(titleOf(item));
   const person = assignee(item, corpus);
+  claims.terms(terms);
   const { today } = corpus.calendar;
+  // The same thing done once before, such as the hotel for last year's trip.
+  const before = item.done
+    ? undefined
+    : found.find(
+        ({ entry }) =>
+          entry.item.done && entry.item.title.toLowerCase() === item.title.toLowerCase(),
+      )?.entry;
   const text = item.done
     ? `Yes, ${name} is done${date ? `. ${person ? "It was finished" : "You finished it"} ${onDay(date.day, today)}` : ""}.`
-    : `Not yet. ${name} is still open${first.entry.due ? ` and is ${dueOf(first.entry, corpus)}` : ""}${person ? `. It is for ${person}` : ""}.`;
-  return result("fact", text, [first.entry], `Whether a task${about(reading)} is done`);
+    : `Not yet. ${name} is still open${first.entry.due ? ` and is ${dueOf(first.entry, corpus)}` : ""}${person ? `. It is for ${person}` : ""}.${before?.date ? ` An earlier one of the same name was finished ${onDay(before.date.day, today)}.` : ""}`;
+  return result(
+    "fact",
+    text,
+    [first.entry, ...(before ? [before] : [])],
+    `Whether a task${about(reading)} is done`,
+  );
 };
 
 const dateFor = (entry: Entry, corpus: Corpus, past: boolean) =>
@@ -164,11 +245,14 @@ const dateFor = (entry: Entry, corpus: Corpus, past: boolean) =>
   corpus.calendar.read(entry.item.modified);
 
 /** "Which notes mention Lisbon?", "How many contacts do I have?" */
-export const list: Answerer = ({ corpus, reading }) => {
+export const list: Answerer = ({ corpus, reading, claims }) => {
   const { full, kind, period, past } = reading;
   if (!kind) return undefined;
   const many = /\bhow many\b|\bnumber of\b|\bcount\b/u.test(full);
   const yes = /^(?:do|have|has|is|are|did|am) /u.test(full);
+  // "Did Maya pay for the flights?" does not ask whether there are any.
+  const exists =
+    /^(?:(?:do|have) (?:i|we) (?:have|got)|(?:is|are) there|am i on|is .+ in my)\b/u.test(full);
   if (
     !many &&
     !yes &&
@@ -176,10 +260,15 @@ export const list: Answerer = ({ corpus, reading }) => {
     reading.full.split(" ").length > 4
   )
     return undefined;
-  const filler = stemmed("count total sav own contain called call nam number open upcom book");
+  if (yes && !exists) return undefined;
+  const filler = stemmed("count total sav own contain called call nam number upcom");
+  claims.says(/\b(?:count|total|saved|contain\w*|call(?:ed)?|named?|number|upcoming|own)\b/gu);
+  claims.period();
   const terms = reading.subject.filter((term) => !filler.has(term) || !!(kind.term === term));
   const time = kind.kinds.some((name) => ["event", "booking", "trip"].includes(name));
   const upcoming = time && !past && !period && !many;
+  const before = time && past && !period;
+  if (before) claims.says(/\b(?:last|previous|recent|most recent|recently)\b/gu);
   const found = having(corpus, terms, kind.kinds)
     .map(({ entry }) => entry)
     .filter((entry) => {
@@ -188,6 +277,7 @@ export const list: Answerer = ({ corpus, reading }) => {
           ? entry.spans.some((span) => overlaps(span, period))
           : inPeriod(entry.due ?? entry.date ?? corpus.calendar.read(entry.item.modified), period);
       const span = occurrence(entry, corpus, false);
+      if (before) return entry.spans.some(({ start }) => start.at <= corpus.calendar.now.at);
       return !upcoming || !!(span && !isOver(span, corpus));
     });
   const at = (entry: Entry) =>
@@ -223,7 +313,7 @@ export const list: Answerer = ({ corpus, reading }) => {
     if (upcoming && terms.length) return undefined;
     return result(
       "not-found",
-      `${yes ? "No. " : ""}Your pod has no ${upcoming && any ? `${kind.one} coming up` : kind.many}${subject}${during(period).replace(/^, /u, " ")}.`,
+      `I found no ${upcoming && any ? `${kind.one} coming up` : before && any ? `past ${kind.many}` : kind.many}${subject}${during(period).replace(/^, /u, " ")} in your pod.`,
       [],
       understood,
     );
@@ -270,7 +360,7 @@ const NOUNS: Partial<Record<PodItemKind, readonly [string, string?]>> = {
 const READABLE = new Set<PodItemKind>(["note", "document", "sheet", "slides", "recipe", "journal"]);
 
 /** "Tell me about Lisbon", or only "Lisbon". */
-export const topic: Answerer = ({ corpus, reading }) => {
+export const topic: Answerer = ({ corpus, reading, claims }) => {
   const { full, period } = reading;
   const bare =
     full.split(" ").length <= 3 &&
@@ -282,6 +372,8 @@ export const topic: Answerer = ({ corpus, reading }) => {
     )
   )
     return undefined;
+  claims.says(/\b(?:know|summar\w+|information|mentions?)\b/gu);
+  claims.period();
   const terms = reading.subject.filter(
     (term) => !["know", "summary", "summaris", "information"].includes(term),
   );

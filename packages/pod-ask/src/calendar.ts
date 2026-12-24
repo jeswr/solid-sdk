@@ -9,6 +9,8 @@ export interface Moment {
   day: string;
   /** Local "HH:MM", or undefined for a whole day. */
   time?: string;
+  /** The clock where it was written down says another time, as for a flight from another country. */
+  elsewhere?: boolean;
   /** Milliseconds since the epoch; a whole day counts from its local noon, for ordering only. */
   at: number;
 }
@@ -60,7 +62,11 @@ export class Calendar {
       return { day, at: Date.parse(`${day}T12:00:00Z`) };
     }
     const at = Date.parse(value);
-    return Number.isNaN(at) ? undefined : this.#instant(at);
+    if (Number.isNaN(at)) return undefined;
+    const moment = this.#instant(at);
+    return value.startsWith(`${moment.day}T${moment.time}`)
+      ? moment
+      : { ...moment, elsewhere: true };
   }
 }
 
@@ -70,6 +76,13 @@ export function isDay(day: string): boolean {
 }
 export function addDays(day: string, count: number): string {
   return new Date(Date.parse(`${day}T12:00:00Z`) + count * DAY_MS).toISOString().slice(0, 10);
+}
+/** The same day of another month, or the last day of a month that has no such day. */
+export function addMonths(day: string, count: number): string {
+  const first = startOfMonth(day, count);
+  const last = endOfMonth(first);
+  const same = `${first.slice(0, 8)}${day.slice(8, 10)}`;
+  return same < last ? same : last;
 }
 export function daysBetween(from: string, to: string): number {
   return Math.round((Date.parse(`${to}T12:00:00Z`) - Date.parse(`${from}T12:00:00Z`)) / DAY_MS);

@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Single values: an email address, a booking reference, an expiry date. And who people are. */
-import { daysBetween, longDay } from "../calendar.js";
+import { daysBetween, isDay, longDay } from "../calendar.js";
 import { type Corpus, type Entry, fact, type Mention } from "../corpus.js";
 import type { PodFact } from "../items.js";
 import {
@@ -148,7 +148,7 @@ function contacts(mention: Mention, corpus: Corpus): Entry[] {
 }
 
 export const attribute: Answerer = (context) => {
-  const { corpus, reading } = context;
+  const { corpus, reading, claims } = context;
   const { full, mentions, period } = reading;
   const known = ATTRIBUTES.find(([pattern]) => pattern.test(full))?.[1];
   // "Emails from Dana" asks for messages, "Dana's email" for an address.
@@ -159,28 +159,36 @@ export const attribute: Answerer = (context) => {
   if (!wanted) return undefined;
   const { labels, noun, words } = wanted;
   const own = new Set(words.map(stem));
+  claims.terms([...own, ...words]);
+  claims.says(/\bstill(?= valid)|\b(?:renew|soon|due|issued|insured|insurance)\b/gu);
   const terms = reading.terms.filter((term) => !own.has(term) && !words.includes(term));
   const holds = (entry: Entry) => fact(entry.item, ...labels) !== undefined;
   const understood = `${capital(noun)}${
-    mentions[0] && wanted.person
-      ? ` of ${mentions[0].people.map(({ name }) => clean(name, 60)).join(" or ")}`
+    mentions.length && wanted.person
+      ? ` of ${join(mentions.map(({ people }) => people.map(({ name }) => clean(name, 60)).join(" or ")))}`
       : about(reading, [...terms, ...mentions.flatMap(({ stems }) => stems)])
   }${during(period)}`;
 
   if (wanted.person) {
     const [mention] = mentions;
     const people = mention
-      ? contacts(mention, corpus)
+      ? [...new Set(mentions.flatMap((each) => contacts(each, corpus)))]
       : terms.length
         ? having(corpus, terms, ["contact"]).map(({ entry }) => entry)
         : [];
     if (!people.length) {
-      if (labels[0] === "birthday" && (period || !terms.length))
+      if (labels[0] === "birthday" && (period || !terms.length)) {
+        claims.period();
         return dateList(context, wanted, understood);
+      }
       return labels[0] === "address" && !mention ? addressOf(terms, corpus, understood) : undefined;
     }
     const found = people.filter(holds);
     if (!found.length) return undefined;
+    // Someone in the question without a value of their own is not covered by the others'.
+    claims.terms(
+      mentions.flatMap((each) => (contacts(each, corpus).some(holds) ? each.stems : [])),
+    );
     const text = found.slice(0, 4).map(({ item }) => {
       const values = [
         ...new Set(
@@ -201,16 +209,21 @@ export const attribute: Answerer = (context) => {
       text.unshift(
         `Your contacts have more than one entry for ${clean(found[0]?.item.title ?? "", 100)}.`,
       );
-    else if (found.length > 1 && mention)
+    else if (found.length > 1 && mention && mentions.length === 1)
       text.unshift(
         `${capital(amountOf(people.length, "contact"))} could be “${clean(mention.said, 60)}”.`,
       );
     return result(found.length > 1 ? "list" : "fact", text.join(" "), found, understood);
   }
 
-  const subject = [...terms, ...mentions.flatMap(({ stems }) => stems)];
-  if (!subject.length)
+  const soonest = labels[0] === "expires" && claims.says(/\b(?:first|next|soonest)\b/gu);
+  const subject = [...terms, ...mentions.flatMap(({ stems }) => stems)].filter(
+    (term) => !soonest || term !== "first",
+  );
+  if (!subject.length) {
+    claims.period();
     return labels[0] === "expires" ? dateList(context, wanted, understood) : undefined;
+  }
   const hits = having(corpus, subject).filter(({ entry }) => holds(entry));
   if (!hits.length) return undefined;
   if (labels[0] === "booking reference" || labels[0] === "flight number") {
@@ -249,7 +262,13 @@ export const attribute: Answerer = (context) => {
     }
   }
   const best = Math.max(...hits.map(({ score }) => score));
-  const near = hits.filter(({ score }) => score >= best - 0.1).map(({ entry }) => entry);
+  const expiry = (entry: Entry) =>
+    corpus.calendar.read(fact(entry.item, ...labels)?.value)?.at ?? 0;
+  const near = hits
+    .filter(({ score }) => score >= best - 0.1)
+    .map(({ entry }) => entry)
+    .sort((a, b) => (soonest ? expiry(a) - expiry(b) : 0))
+    .slice(0, soonest ? 1 : undefined);
   const values = near.map((entry) => ({
     entry,
     value: written(fact(entry.item, ...labels) as PodFact, corpus),
@@ -315,12 +334,15 @@ function dateList({ corpus, reading }: Context, { labels, noun }: Attribute, und
     .flatMap((entry) => {
       const day = corpus.calendar.read(fact(entry.item, ...labels)?.value)?.day;
       if (!day) return [];
-      if (!birthday) return [{ entry, day }];
+      if (!birthday) return [{ entry, day, leap: false }];
       // A birthday comes round every year.
       const from = reading.period?.from ?? today;
       const year = Number(from.slice(0, 4));
-      const at = `${year}${day.slice(4)}` < from ? year + 1 : year;
-      return [{ entry, day: `${at}${day.slice(4)}` }];
+      // Most years have no 29 February: it is then listed with the last day of the month.
+      const inYear = (at: number) =>
+        isDay(`${at}${day.slice(4)}`) ? `${at}${day.slice(4)}` : `${at}-02-28`;
+      const at = inYear(year) < from ? inYear(year + 1) : inYear(year);
+      return [{ entry, day: at, leap: !at.endsWith(day.slice(4)) }];
     })
     .filter(({ day }) =>
       reading.period
@@ -340,14 +362,14 @@ function dateList({ corpus, reading }: Context, { labels, noun }: Attribute, und
       : undefined;
   return result(
     "list",
-    `${listed(found.map(({ entry, day }) => (birthday ? `${clean(entry.item.title, 80)}'s birthday is on ${longDay(day, today)}` : `${quote(titleOf(entry.item))} expires on ${longDay(day, today)}`)))}.`,
+    `${listed(found.map(({ entry, day, leap }) => (birthday ? `${clean(entry.item.title, 80)}'s birthday is on ${leap ? `29 February, a day that ${day.slice(0, 4)} does not have` : longDay(day, today)}` : `${quote(titleOf(entry.item))} expires on ${longDay(day, today)}`)))}.`,
     found.map(({ entry }) => entry),
     understood,
   );
 }
 
 /** A person is in the contacts, but what was asked about them is not. */
-export const missingAttribute: Answerer = ({ corpus, reading }) => {
+export const missingAttribute: Answerer = ({ corpus, reading, claims }) => {
   const wanted = ATTRIBUTES.find(
     ([pattern, { person }]) => person && pattern.test(reading.full),
   )?.[1];
@@ -355,6 +377,11 @@ export const missingAttribute: Answerer = ({ corpus, reading }) => {
   if (wanted?.labels[0] === "birthday" && PRESENT.test(reading.full)) return undefined;
   if (!wanted || !mention || /\bemails\b|\bemail (?:from|about|to|with)\b/u.test(reading.full))
     return undefined;
+  const own = new Set(wanted.words.map(stem));
+  // More than a name and a detail: another answer may know what it is about.
+  if (reading.terms.some((term) => !own.has(term) && !wanted.words.includes(term)))
+    return undefined;
+  claims.terms([...own, ...wanted.words, ...mention.stems]);
   const saved = contacts(mention, corpus);
   const [first] = saved;
   return result(
@@ -368,7 +395,7 @@ export const missingAttribute: Answerer = ({ corpus, reading }) => {
 };
 
 /** "How do I get hold of Theodore?" wants every way there is. */
-export const reachable: Answerer = ({ corpus, reading }) => {
+export const reachable: Answerer = ({ corpus, reading, claims }) => {
   const [mention] = reading.mentions;
   if (
     !mention ||
@@ -377,6 +404,7 @@ export const reachable: Answerer = ({ corpus, reading }) => {
     )
   )
     return undefined;
+  claims.says(/\b(?:contact|reach|call|phone|hold|touch|details)\b/gu);
   const found = contacts(mention, corpus);
   const [first] = found;
   if (!first) return undefined;
@@ -428,7 +456,7 @@ export function introduce(entry: Entry, corpus: Corpus): string {
 }
 
 export const who: Answerer = (context) => {
-  const { corpus, reading } = context;
+  const { corpus, reading, claims } = context;
   const { full, mentions, past } = reading;
   const [mention] = mentions;
   if (
@@ -469,7 +497,7 @@ export const who: Answerer = (context) => {
         `Who ${quote(typed(reading, terms), 80)} is`,
       );
   }
-  if (/\bwho works? (?:at|for|with|in)\b/u.test(full)) {
+  if (claims.says(/\bwho works? (?:at|for|with|in)\b/gu)) {
     const employer = terms.filter((term) => term !== "work");
     const found = corpus.entries.filter(({ item }) => {
       const at = new Set(stems(fact(item, "organisation")?.value ?? ""));
@@ -501,6 +529,7 @@ export const who: Answerer = (context) => {
   );
   if (work.length && tasks.length === 1 && !travel) {
     const [{ entry }] = tasks as [(typeof tasks)[number]];
+    claims.terms(verbs);
     const name = assignee(entry.item, corpus);
     return result(
       "fact",
@@ -515,6 +544,8 @@ export const who: Answerer = (context) => {
     );
   }
   const drop = stemmed("travel invit attend there join");
+  claims.terms(drop);
+  claims.period();
   const subject = terms.filter((term) => !drop.has(term));
   if (!subject.length || !travel) return undefined;
   const hits = having(corpus, subject, ["event", "trip", "booking"])

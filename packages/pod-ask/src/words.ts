@@ -25,11 +25,15 @@ const PHRASES: readonly (readonly [RegExp, string])[] = [
   [/\bi'll\b/gu, "i will"],
   [/\bwe're\b/gu, "we are"],
   [/\bwe've\b/gu, "we have"],
-  [/\bhaven't\b/gu, "have not"],
-  [/\bhasn't\b/gu, "has not"],
+  // "Not" is a word of its own, so that no answer can pass over it.
+  [/\bwon'?t\b(?! be able)/gu, "will not"],
+  [/\b(?:can't|cannot|cant)\b/gu, "can not"],
+  [
+    /\b(is|are|was|were|do|does|did|have|has|had|would|could|should|must|need)n(?:'t|t)\b/gu,
+    "$1 not",
+  ],
   [/\bwen\b/gu, "when"],
   [/\bfood shop(?:s|ping)?\b/gu, "groceries"],
-  [/\bdon't\b/gu, "do not"],
   [/\be-mail(s?)\b/gu, "email$1"],
   // One act under several names: a website, shop or map that opens to the public.
   [/\b(?:go|goes|going|went|gone) live\b/gu, "launch"],
@@ -43,15 +47,34 @@ const PHRASES: readonly (readonly [RegExp, string])[] = [
 export function normalise(text: string): string {
   let result = fold(text);
   for (const [pattern, replacement] of PHRASES) result = result.replace(pattern, replacement);
-  return result.replace(/\s+/gu, " ").trim();
+  return result
+    .replace(/\s+/gu, " ")
+    .replace(/^[\s,.]*(?:(?:please|hi|hello|hey|ok|okay|so|and|also|well)\b[\s,]*)+/u, "")
+    .replace(
+      /\b(?:do you know|(?:can|could|would) you (?:please )?(?:tell me|check|see)|tell me|let me know|check|see|i wonder|wondering) (?:if|whether) (?:(?=(?:i|we) have\b)|)/u,
+      (_all, at: number, whole: string) =>
+        /^(?:i|we) have\b/u.test(whole.slice(at).replace(/^.*?\b(?:if|whether) /u, ""))
+          ? "do "
+          : "",
+    )
+    .trim();
 }
 
-export function words(text: string): string[] {
-  const found: string[] = [];
-  for (const { segment, isWordLike } of segmenter.segment(text))
-    if (isWordLike) found.push(segment.replace(/'s$|'$/u, "").replace(/'/gu, ""));
-  return found.filter(Boolean);
+export interface Token {
+  readonly word: string;
+  readonly start: number;
+  readonly end: number;
 }
+export function tokensOf(text: string): Token[] {
+  const found: Token[] = [];
+  for (const { segment, index, isWordLike } of segmenter.segment(text)) {
+    if (!isWordLike) continue;
+    const word = segment.replace(/'s$|'$/u, "").replace(/'/gu, "");
+    if (word) found.push({ word, start: index, end: index + segment.length });
+  }
+  return found;
+}
+export const words = (text: string): string[] => tokensOf(text).map(({ word }) => word);
 
 const IRREGULAR: Record<string, string> = {
   fly: "flight",
@@ -147,8 +170,31 @@ const STOP = new Set(
   what when where which while who whom whose why will with would yes yet you your remind find give
   hi hello hey come coming comes came happen happens happening happened plan plans planned planning
   write wrote written wrote mention mentioned ask asked talk talked talking bring currently ago
-  pod exactly actually again before after since until till during today tomorrow yesterday tonight`
+  pod exactly actually again before after since until till during today tomorrow yesterday tonight
+  previous never nor neither none nothing except besides excluding without unless than`
     .split(/\s+/u)
     .filter(Boolean),
 );
 export const isStop = (word: string): boolean => STOP.has(word) || /^[a-z]$/u.test(word);
+
+/**
+ * Words with no subject that still change what is asked. They are stop words, but an answer that
+ * did not take one into account has to say so.
+ */
+const TURNS = new Set(
+  `after before during else every except excluding besides but if last latest least less more most
+  neither never new next no none nor not nothing now off only other over previous recent recently same since
+  soon still than till too unless until without currently today tomorrow yesterday tonight`.split(
+    /\s+/u,
+  ),
+);
+/** A word that can be passed over without changing the meaning of a question. */
+export const isFiller = (word: string): boolean => isStop(word) && !TURNS.has(word);
+
+/** Words that turn a question round or narrow it, so that not even the closest text is an answer. */
+const REVERSES = new Set(
+  "not no never neither nor none nothing except excluding besides but without unless if than".split(
+    " ",
+  ),
+);
+export const reverses = (word: string): boolean => REVERSES.has(word);

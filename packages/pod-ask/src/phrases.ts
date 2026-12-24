@@ -28,6 +28,9 @@ export function join(parts: readonly string[]): string {
   if (parts.length < 2) return parts[0] ?? "";
   return `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
 }
+/** "Bob, Dana or Carol". */
+export const either = (parts: readonly string[]): string =>
+  join(parts).replace(/ and (?=[^,]*$)/u, " or ");
 const NUMBER_WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
 export const amountOf = (count: number, one: string, many = `${one}s`) =>
   `${NUMBER_WORDS[count] ?? count} ${count === 1 ? one : many}`;
@@ -101,8 +104,14 @@ export function happening(entry: Entry, span: Span, corpus: Corpus): string {
     const from = clean(fact(item, "from")?.value ?? "", 80);
     const number = fact(item, "flight number", "train number")?.value;
     const leaving = `${onDay(span.start.day, today)}${span.start.time ? ` at ${span.start.time}` : ""}`;
+    // Tickets show the time at the airport. This is the reader's own, so say so when they differ.
+    const zone = span.start.elsewhere || span.end?.elsewhere ? " (your time)" : "";
+    const next =
+      span.end && span.end.day !== span.start.day ? ` ${onDay(span.end.day, today)}` : "";
     const arriving =
-      span.end?.time && span.end.at > span.start.at ? `, arriving at ${span.end.time}` : "";
+      span.end?.time && span.end.at > span.start.at
+        ? `, arriving${next} at ${span.end.time}${zone}`
+        : zone;
     if (type === "flight" && to)
       return `You ${over ? "flew" : "fly"}${from ? ` from ${from}` : ""} to ${to} ${leaving}${arriving}${number ? `, on flight ${clean(number, 20)}` : ""}${reference(item)}.`;
     if (type === "train" && to)

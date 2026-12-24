@@ -4,17 +4,18 @@
  * network, no clock but the one it is given. Whatever a sentence states comes from its sources.
  */
 
-import { type Answerer, about, type Context, occurrence } from "./answers/common.js";
+import { type Answerer, about, occurrence, type Question } from "./answers/common.js";
 import { attribute, missingAttribute, reachable, who } from "./answers/facts.js";
 import { done, list, tasks, topic } from "./answers/lists.js";
 import { messages } from "./answers/messages.js";
 import { balances, spending } from "./answers/money.js";
 import { contents, excerpt } from "./answers/text.js";
-import { agenda, around, howLong, next, when, where } from "./answers/times.js";
+import { agenda, around, howLong, next, order, when, where, whole } from "./answers/times.js";
 import { Calendar, daysBetween } from "./calendar.js";
+import { Claims } from "./claims.js";
 import { Corpus, type Entry, fact } from "./corpus.js";
 import type { AnswerOptions, PodAnswer, PodItem } from "./items.js";
-import { clean, isOver, quote } from "./phrases.js";
+import { capital, clean, isOver, join, quote } from "./phrases.js";
 import { type Reading, read } from "./reading.js";
 import { words } from "./words.js";
 
@@ -24,6 +25,7 @@ const MAX_QUESTION = 2000;
 const ANSWERERS: readonly Answerer[] = [
   balances,
   attribute,
+  missingAttribute,
   reachable,
   spending,
   howLong,
@@ -49,10 +51,16 @@ interface Indexed {
 /** The last index of each list of items: several questions are usually asked of one reading. */
 const indexed = new WeakMap<readonly PodItem[], Indexed>();
 function corpusOf(items: readonly PodItem[], options: AnswerOptions): Corpus {
-  const key = `${options.now.getTime()}|${options.timeZone ?? ""}|${options.owner ?? ""}|${items.length}`;
+  // Only the days that times fall on are in the index, so it outlives the moment it was made.
+  const key = `${options.timeZone ?? ""}|${options.owner ?? ""}|${items.length}`;
   const known = indexed.get(items);
-  if (known?.key === key) return known.corpus;
-  const corpus = new Corpus(items, new Calendar(options.now, options.timeZone), options.owner);
+  const calendar = new Calendar(options.now, options.timeZone);
+  const corpus = new Corpus(
+    items,
+    calendar,
+    options.owner,
+    known?.key === key ? known.corpus : undefined,
+  );
   indexed.set(items, { key, corpus });
   return corpus;
 }
@@ -79,38 +87,96 @@ function solve(question: string, corpus: Corpus): PodAnswer {
   if (!corpus.entries.length)
     return { kind: "not-found", text: "Your pod has nothing to answer from yet.", sources: [] };
   const reading = read(asked, corpus);
-  const context: Context = { corpus, reading };
+  if (reading.impossible)
+    return {
+      kind: "not-found",
+      text: `There is no such date as ${quote(reading.impossible, 40)}.`,
+      sources: [],
+      unchecked: [reading.impossible],
+    };
+  const stranger = reading.mentions.find((mention) => mention.stranger);
+  if (stranger) {
+    const names = join(stranger.people.slice(0, 3).map(({ name }) => clean(name, 60)));
+    return {
+      kind: "not-found",
+      text: `Nothing in your pod mentions ${quote(stranger.stranger ?? "", 60)}. The closest ${stranger.people.length === 1 ? "name is" : "names are"} ${names}.`,
+      sources: [],
+      understood: `Something about ${quote(stranger.stranger ?? "", 60)}`,
+    };
+  }
+  const context: Question = { corpus, reading };
   const anchored = anchor(context);
-  for (const attempt of anchored ? [anchored.context, context] : [context])
-    for (const answerer of ANSWERERS) {
-      const answer = answerer(attempt);
-      if (!answer) continue;
-      const corrected = reading.corrected
-        .map(([from, to]) => ` (reading ${quote(from, 40)} as ${quote(to, 40)})`)
-        .join("");
-      return {
-        ...answer,
-        ...(answer.understood ? { understood: `${answer.understood}${corrected}` } : {}),
-        ...(anchored && attempt === anchored.context
-          ? { sources: [...new Set([...answer.sources, anchored.item])] }
-          : {}),
-      };
+  let closest: PodAnswer | undefined;
+  const attempts: [attempt: Question, answerer: Answerer][] = [
+    [context, order],
+    ...(anchored ? ANSWERERS.map((one): [Question, Answerer] => [anchored.context, one]) : []),
+    ...ANSWERERS.map((one): [Question, Answerer] => [context, one]),
+  ];
+  for (const [attempt, answerer] of attempts) {
+    const using = anchored && attempt === anchored.context ? anchored : undefined;
+    const claims = new Claims(attempt.reading, using?.applied);
+    const found = answerer({ ...attempt, claims });
+    if (!found) continue;
+    const left = claims.left(found, corpus);
+    if (left.length) {
+      // Another reading may take every word into account. If none does, the first one stands.
+      closest ??= caveated(found, left);
+      continue;
     }
-  return notFound(reading, corpus);
+    if (closest && !["fact", "list", "total"].includes(found.kind)) continue;
+    const answer = whole(found, attempt);
+    const corrected = reading.corrected
+      .map(([from, to]) => ` (reading ${quote(from, 40)} as ${quote(to, 40)})`)
+      .join("");
+    return {
+      ...answer,
+      ...(answer.understood ? { understood: `${answer.understood}${corrected}` } : {}),
+      ...(using ? { sources: [...new Set([...answer.sources, using.item])] } : {}),
+    };
+  }
+  return closest ?? notFound(reading, corpus);
+}
+
+/** What was found, without a yes or no, and after it says which words were left out. */
+function caveated(answer: PodAnswer, left: readonly string[]): PodAnswer {
+  const words = join(left.slice(0, 3).map((word) => quote(word, 60)));
+  const text = answer.text
+    .replace(/^(?:Yes|No)[.,] /u, "")
+    .replace(/^Not completely free: you/u, "You")
+    .replace(/^Not yet\. /u, "");
+  const { sources } = answer;
+  return {
+    ...answer,
+    kind: sources.length ? "excerpt" : "not-found",
+    text: sources.length
+      ? `I couldn't take ${words} into account, so this is only the closest I found. ${capital(text)}`
+      : `I couldn't take ${words} into account. Without that: ${text}`,
+    unchecked: left,
+  };
 }
 
 /** Turns "before the launch" into a period, for questions about what falls in it. */
-function anchor(context: Context): { context: Context; item: PodItem } | undefined {
+function anchor(context: Question):
+  | {
+      context: Question;
+      item: PodItem;
+      applied: readonly (readonly [start: number, end: number])[];
+    }
+  | undefined {
   const { reading } = context;
   if (/\bwhen\b|\bwhere\b|\bhow (?:long|many days)\b/u.test(reading.full)) return undefined;
   const period = around(context);
   if (!period) return undefined;
-  const { entry, ...span } = period;
+  const { entry, word, ...span } = period;
   const dropped = (term: string) =>
     entry.title.has(term) || entry.side.has(term) || entry.body.has(term);
   const terms = reading.terms.filter((term) => !dropped(term));
+  const applied = reading.tokens
+    .filter((token) => token.word === word || dropped(reading.termOf(token)))
+    .map(({ start, end }) => [start, end] as const);
   return {
     item: entry.item,
+    applied,
     context: {
       ...context,
       reading: {
@@ -125,7 +191,9 @@ function anchor(context: Context): { context: Context; item: PodItem } | undefin
 }
 
 function notFound(reading: Reading, corpus: Corpus): PodAnswer {
-  const first = reading.said.find(({ term }) => !corpus.knows(term))?.word;
+  const first = reading.said.find(
+    ({ term }) => !corpus.knows(term) && !reading.kindStems.has(term),
+  )?.word;
   const topic = about(reading);
   const understood = topic ? `Anything${topic}` : undefined;
   return {
@@ -274,6 +342,8 @@ export function relevantItems(
   return [...new Set([...solve(question, corpus).sources, ...close])].slice(0, limit);
 }
 
+const offers = ({ kind, unchecked }: PodAnswer) => kind !== "not-found" && !unchecked;
+
 /** Example questions that this pod can answer, each about a different kind of thing in it. */
 export function suggestQuestions(
   items: readonly PodItem[],
@@ -352,8 +422,7 @@ export function suggestQuestions(
   const found: string[] = [];
   for (const question of candidates) {
     if (found.length === limit) break;
-    if (!found.includes(question) && solve(question, corpus).kind !== "not-found")
-      found.push(question);
+    if (!found.includes(question) && offers(solve(question, corpus))) found.push(question);
   }
   return found;
 }

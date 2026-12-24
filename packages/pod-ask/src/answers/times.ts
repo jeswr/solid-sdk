@@ -1,7 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
 /** When, where, how long, how soon, what is next and what is on. */
-import { addDays, daysBetween, longDay, onDay } from "../calendar.js";
+import { addDays, daysBetween, longDay, onDay, weekday } from "../calendar.js";
 import { type Entry, fact, type Span } from "../corpus.js";
+import type { PodAnswer } from "../items.js";
+import type { Period } from "../period.js";
 import {
   amountOf,
   appName,
@@ -19,7 +21,7 @@ import {
   titleOf,
   whenOf,
 } from "../phrases.js";
-import { stemmed } from "../words.js";
+import { stemmed, stems } from "../words.js";
 import {
   type Answerer,
   about,
@@ -29,6 +31,7 @@ import {
   inPeriod,
   occurrence,
   overlaps,
+  type Question,
   typed,
 } from "./common.js";
 import { spent } from "./money.js";
@@ -47,7 +50,7 @@ const NEVER_NAMES = stemmed(
   "time date arriv land end finish over close stop start begin leav depart due take off place venue location live",
 );
 
-function subjectOf({ corpus, reading }: Context, drop: ReadonlySet<string>): string[] {
+function subjectOf({ corpus, reading }: Question, drop: ReadonlySet<string>): string[] {
   const { subject } = reading;
   const kept = subject.filter((term) => !drop.has(term));
   const isTitle = (terms: readonly string[]) =>
@@ -61,13 +64,13 @@ function subjectOf({ corpus, reading }: Context, drop: ReadonlySet<string>): str
 
 /** Items with a time that match, best first. Those that fit equally well are ordered by time. */
 function dated(
-  context: Context,
+  context: Question,
   terms: readonly string[],
   past: boolean,
-  suits: (span: Span) => boolean = () => true,
+  suits: (span: Span, entry: Entry) => boolean = () => true,
+  period: Period | undefined = context.reading.period,
 ): Hit[] {
   const { corpus, reading } = context;
-  const { period } = reading;
   const wanted = reading.kind?.kinds;
   const place = /\bto (?:the )?([a-z]+)/u.exec(reading.text)?.[1];
   const towards = reading.corrected.find(([from]) => from === place)?.[1] ?? place;
@@ -97,7 +100,7 @@ function dated(
       span = { start: entry.date, lastDay: entry.date.day };
       fit -= 0.35;
     }
-    if (!span || !suits(span)) return [];
+    if (!span || !suits(span, entry)) return [];
     if (wanted?.includes(item.kind)) fit += 0.3;
     // "The launch" is the thing that ends in that word, not a rehearsal for it.
     if (item.kind !== "task" && [...entry.title].at(-1) === terms.at(-1)) fit += 0.2;
@@ -114,7 +117,7 @@ function dated(
   const pool = right.length ? right : hits;
   const best = Math.max(...pool.map(({ score }) => score));
   const near = pool.filter(({ score }) => score >= best - 0.13);
-  const later = right.length ? past : true;
+  const later = right.length ? past : !past;
   const order: Record<string, number> = { trip: 0, booking: 1, event: 2 };
   return near.sort((a, b) =>
     a.span.start.day === b.span.start.day
@@ -164,35 +167,64 @@ function sentence({ entry, span }: Hit, context: Context): string {
   return happening(entry, span, corpus);
 }
 
+const ASKS_WHEN =
+  /\bwhen\b|\bwhat (?:time|day|date)\b|\bwhich day\b|\bhow soon\b|\b(?:date|time) (?:of|for)\b|\bwhat is the (?:date|time)\b|\bwhat (?:was|is) (?:my|our|the) (?:last|previous|most recent)\b/gu;
+/** Verbs for going somewhere, which the booking of it does not repeat. */
+const GOING = stemmed("take catch travel visit go");
+const WENT =
+  /\b(?:been|gone|go|went|tak(?:e|en)|took|visit(?:ed)?|travel(?:led)?|fly|flew|flown|stay(?:ed)?|last|previous|most recent)\b/u;
+const PAYING = stemmed("pay buy spend");
+
 export const when: Answerer = (context) => {
-  const { corpus, reading } = context;
+  const { corpus, reading, claims } = context;
   const { full, past } = reading;
+  const asked = claims.says(ASKS_WHEN);
   if (
-    !/\bwhen\b|\bwhat (?:time|day|date)\b|\bwhich day\b|\bhow soon\b|\b(?:date|time) (?:of|for)\b|\bwhat is the (?:date|time)\b/u.test(
+    !asked &&
+    !/^(?:is|are|am|was|were|do|did|have|will) (?:not )?(?:there|i|we|my|our|the|dinner|lunch)\b/u.test(
       full,
-    ) &&
-    !/^(?:is|are|am|do|have|will) (?:there|i|we|my|our|the)\b/u.test(full)
+    )
   )
     return undefined;
-  const asked =
-    /\bwhen\b|\bwhat (?:time|day|date)\b|\bwhich day\b|\bhow soon\b|\b(?:date|time) (?:of|for)\b|\bwhat is the (?:date|time)\b/u.test(
-      full,
-    );
   const back =
     /\b(?:get|come|coming|fly|go|be|are|arrive|return) (?:back|home)\b|\breturn(?:ing)?\b/u.test(
       full,
     );
-  const terms = subjectOf(context, new Set([...ENDS, ...STARTS]));
-  if (!terms.length) return theDate(context);
-  let hits = dated(context, terms, past);
-  if (/\b(?:land|lands|landing|arrive|arrives|arriving|arrived)\b/u.test(full)) {
-    const journeys = hits.filter(({ entry: { item } }) => fact(item, "to"));
-    if (journeys.length) hits = journeys;
-  }
-  let ending =
-    /\b(?:end|ends|ending|finish|finishes|finished|over|land|lands|arrive|arrives|landing|close|closes)\b/u.test(
-      full,
+  let terms = subjectOf(context, new Set([...ENDS, ...STARTS])).filter(
+    (term) => !GOING.has(term) && !PAYING.has(term),
+  );
+  const paying = reading.terms.some((term) => PAYING.has(term));
+  const suits = (_span: Span, { item }: Entry) =>
+    paying
+      ? item.kind === "transaction"
+      : !(past && WENT.test(full)) || !["task", "transaction", "journal"].includes(item.kind);
+  // "Holiday" names a kind of thing, and it is also what people call a day off.
+  const called = having(corpus, [...terms, ...reading.kindStems], ["event"]).some(({ entry }) =>
+    [...reading.kindStems].every((term) => entry.title.has(term)),
+  );
+  if (called && !terms.length) terms = [...reading.kindStems];
+  if (!terms.length && !(asked && reading.kind && past)) return theDate(context);
+  claims.period();
+  claims.terms([...terms, ...GOING, ...PAYING]);
+  if (asked)
+    claims.says(
+      /\b(?:start\w*|begin\w*|leav\w*|depart\w*|opens?|time|date|day|due|take off|scheduled)\b/gu,
     );
+  claims.says(past ? /\b(?:last|previous|most recent|recently)\b/gu : /\b(?:next|soon)\b/gu);
+  let hits = dated(context, terms, past, suits);
+  // Without a day: "Is the open day on Sunday?" is answered by the day that it is on.
+  const { period } = reading;
+  const elsewhere =
+    !hits.length && !asked && period ? dated(context, terms, past, suits, { label: "" }) : [];
+  if (elsewhere.length) return otherDay(context, terms, elsewhere);
+  if (claims.says(/\b(?:land|lands|landing|arrive|arrives|arriving|arrived)\b/gu)) {
+    // Only a journey lands: the last day of a trip is not its answer.
+    hits = hits.filter(({ entry: { item } }) => fact(item, "to"));
+    if (!hits.length && !back) return undefined;
+  }
+  let ending = claims.says(
+    /\b(?:end|ends|ending|finish|finishes|finished|over|land|lands|arrive|arrives|landing|close|closes)\b/gu,
+  );
   if (!hits.length && back) {
     // Coming home: the last day of the trip, when no journey back is booked.
     hits = dated(
@@ -202,6 +234,7 @@ export const when: Answerer = (context) => {
     ).filter(({ entry }) => entry.item.kind !== "booking");
     ending = true;
   }
+  if (back) claims.says(/\b(?:back|home|return(?:ing)?)\b/gu);
   const [first] = hits;
   if (!first) return undefined;
   const { item } = first.entry;
@@ -214,6 +247,7 @@ export const when: Answerer = (context) => {
   ];
   const understood = `${ending ? "The end" : "The time"} of ${quote(typed(reading, terms), 80)}${during(reading.period)}`;
   const { today } = corpus.calendar;
+  if (ending && !asked && !/\bover\b/u.test(full)) ending = false;
   if (ending && (first.span.end || first.span.lastDay !== first.span.start.day)) {
     const { end, lastDay } = first.span;
     const over = isOver(first.span, corpus);
@@ -259,13 +293,123 @@ export const when: Answerer = (context) => {
     if (!past && next && first.entry.item.occurrences)
       text.push(`After that it is ${onDay(next.start.day, today)}.`);
   }
-  if (!asked) text.unshift(past ? "Yes." : isOver(first.span, corpus) ? "Not any more." : "Yes.");
+  const over = isOver(first.span, corpus);
+  const { now } = corpus.calendar;
+  // The words have to be what it is called or where it is, not somewhere in its text.
+  const firm = terms.every((term) => first.entry.title.has(term) || first.entry.side.has(term));
+  if (past && first.span.start.at > now.at)
+    text.unshift("I found nothing like that before now. Coming up:");
+  else if (!asked && !past && over)
+    text.unshift("I found nothing like that coming up. The last one:");
+  else if (!asked && firm) text.unshift("Yes.");
   return result("fact", text.join(" "), sources, understood, [first]);
 };
 
+/** "Is the open day on Sunday?", when it is on another day than that. */
+function otherDay(context: Context, terms: readonly string[], hits: readonly Hit[]) {
+  const { corpus, reading } = context;
+  const { full, period, past } = reading;
+  const [first] = hits as [Hit];
+  const { entry, span } = first;
+  const others = hits.filter((hit) => hit !== first && !twins(first, hits).includes(hit));
+  // "On Thursday" can be meant of the Thursday after the coming one.
+  const sameWeekday =
+    !!period?.weekday && !!period.from && weekday(period.from) === weekday(span.start.day);
+  const named = /^(?:is|are|was|were) (?:not )?(?:my|our|the|dinner|lunch)\b/u.test(full);
+  const certain =
+    named && !others.length && !entry.item.occurrences && !past === !isOver(span, corpus);
+  const lead =
+    certain && sameWeekday
+      ? "Yes. "
+      : certain
+        ? "No. "
+        : `I found nothing like that${during(period).replace(/^, /u, " ")}. The closest: `;
+  return result(
+    "fact",
+    `${lead}${sentence(first, context)}`,
+    [entry],
+    `The time of ${quote(typed(reading, terms), 80)}${during(period)}`,
+    [first],
+  );
+}
+
+const ORDER =
+  /^(?:is|are|was|were|does|do|did|will) (.+?) (before|after|(?:earlier|later|sooner) than) (.+)$/u;
+/** "Is the launch before the open day?" compares the times of two things. */
+export const order: Answerer = (context) => {
+  const { corpus, reading, claims } = context;
+  const match = ORDER.exec(reading.full);
+  if (!match || reading.period) return undefined;
+  const [, one = "", word = "", two = ""] = match;
+  const find = (part: string): Hit | undefined => {
+    const parts = new Set(stems(part));
+    const drop = new Set([...ENDS, ...STARTS]);
+    const all = [...reading.subject, ...reading.kindStems].filter((term) => parts.has(term));
+    const terms = subjectOf({ corpus, reading: { ...reading, subject: all } }, drop);
+    if (!terms.length) return undefined;
+    claims.terms(terms);
+    const hits = dated(context, terms, reading.past).filter(
+      ({ entry }) => entry.item.kind !== "task",
+    );
+    const [first] = hits;
+    return first && terms.every((term) => first.entry.title.has(term) || first.entry.side.has(term))
+      ? first
+      : undefined;
+  };
+  const first = find(one);
+  const second = find(two);
+  if (!first || !second || first.entry === second.entry) return undefined;
+  claims.says(/\b(?:before|after|earlier than|later than|sooner than)\b/gu);
+  const earlier = /^(?:before|earlier|sooner)/u.test(word);
+  const [low, high] = earlier ? [first, second] : [second, first];
+  // Things that share a day are only in order when both have a time.
+  const apart = low.span.lastDay < high.span.start.day;
+  const timed = low.span.start.time && high.span.start.time;
+  const right = apart || (!!timed && (low.span.end ?? low.span.start).at <= high.span.start.at);
+  const wrong =
+    high.span.start.day < low.span.start.day ||
+    (!!timed && high.span.start.at <= low.span.start.at);
+  const lead = right ? "Yes. " : wrong ? "No. " : "They overlap, or no time is saved. ";
+  return result(
+    "fact",
+    `${lead}${sentence(first, context)} ${sentence(second, context)}`,
+    [first.entry, second.entry],
+    `Whether ${quote(titleOf(first.entry.item), 60)} is ${earlier ? "before" : "after"} ${quote(titleOf(second.entry.item), 60)}`,
+    [first, second],
+  );
+};
+
+/** Says so when a repeating event may be missing on the days that were asked about. */
+export function whole(answer: PodAnswer, { corpus, reading }: Question): PodAnswer {
+  const { period, kind } = reading;
+  const calendar = !kind || kind.kinds.includes("event");
+  const agenda = answer.understood?.startsWith("Events");
+  if (!period || !calendar || !agenda) return answer;
+  const { today } = corpus.calendar;
+  const repeats = corpus.entries.flatMap(({ item }) => item.repeats ?? []);
+  const to = repeats.flatMap((range) => range.to ?? []).sort()[0];
+  const from = repeats
+    .flatMap((range) => range.from ?? [])
+    .sort()
+    .at(-1);
+  const beyond = to && (period.to ?? "9999") > to && !reading.past;
+  const before = from && (period.from ?? (reading.past ? "" : today)) < from;
+  if (!beyond && !before) return answer;
+  const written = (day: string) => {
+    const long = longDay(day, today);
+    return /\d{4}$/u.test(long) ? long : `${long} ${day.slice(0, 4)}`;
+  };
+  return {
+    ...answer,
+    text: `${answer.text} Repeating events were only read ${beyond ? `up to ${written(to)}` : `from ${written(from as string)}`}, so some may be missing.`,
+  };
+}
+
 /** "What day is Christmas?", "What is the date today?" */
-function theDate({ corpus, reading }: Context) {
+function theDate({ corpus, reading, claims }: Context) {
   const { period, full } = reading;
+  claims.period();
+  claims.says(/\b(?:date|day|now)\b/gu);
   const { today } = corpus.calendar;
   if (!/\bwhat (?:day|date)\b|\b(?:the )?date\b/u.test(full)) return undefined;
   const day = period ? period.from : today;
@@ -279,10 +423,11 @@ function theDate({ corpus, reading }: Context) {
 }
 
 export const howLong: Answerer = (context) => {
-  const { corpus, reading } = context;
-  const { full } = reading;
+  const { corpus, reading, claims } = context;
+  const { full, period } = reading;
+  // "How long is the flight to Lisbon" asks for its length.
   const until =
-    /\bhow (?:long|many (?:days|weeks|sleeps)|soon)\b.*\b(?:until|till|before|to go|to)\b|\bcountdown\b/u.test(
+    /\bhow (?:long|many (?:days|weeks|sleeps)|soon)\b.*\b(?:until|till|before|to go)\b|\bhow many (?:days|weeks|sleeps) to\b|\bcountdown\b/u.test(
       full,
     );
   const since =
@@ -291,11 +436,17 @@ export const howLong: Answerer = (context) => {
     );
   const length = /\bhow (?:long|many (?:days|nights|hours))\b/u.test(full);
   if (!until && !since && !length) return undefined;
+  claims.says(
+    /\bhow (?:long|many \w+|soon)\b|\b(?:until|till|before|ago|since|countdown|to go|last|lasts?|time)\b/gu,
+  );
+  claims.period();
   const drop = stemmed(
     "long day week sleep night hour month until till before countdown since last",
   );
-  const terms = subjectOf(context, drop);
-  if (!terms.length) return undefined;
+  let terms = subjectOf(context, drop);
+  if (!terms.length) terms = [...reading.kindStems];
+  if (!terms.length) return period && (until || since) ? daysTo(context, period) : undefined;
+  claims.terms(terms);
   const back = since || (length && reading.past);
   // "How many nights" and "how long are we" are about the stay, not the journey there.
   const stays = /\bnights?\b|\bhow (?:long|many days) (?:are|am|were|was) (?:we|i)\b/u.test(full)
@@ -323,9 +474,12 @@ export const howLong: Answerer = (context) => {
     );
   }
   if (!span.end && span.lastDay === span.start.day) return undefined;
-  const nights = daysBetween(span.start.day, span.lastDay);
-  const minutes =
-    span.end?.time && !nights ? Math.round((span.end.at - span.start.at) / 60_000) : 0;
+  const { end, start } = span;
+  const elapsed = end?.time && start.time ? Math.round((end.at - start.at) / 60_000) : 0;
+  // A night train is hours long, although it ends on another day.
+  const short = elapsed > 0 && elapsed < 24 * 60 && !/\bnights\b/u.test(full);
+  const nights = short ? 0 : daysBetween(start.day, span.lastDay);
+  const minutes = nights ? 0 : elapsed;
   const hours = Math.floor(minutes / 60);
   const size = nights
     ? `${amountOf(nights + 1, "day")} and ${amountOf(nights, "night")}`
@@ -336,14 +490,33 @@ export const howLong: Answerer = (context) => {
       : "one day";
   return result(
     "fact",
-    `${name} ${isOver(span, corpus) ? "lasted" : "lasts"} ${size}, ${whenOf(span, corpus)}.`,
+    `${name} ${isOver(span, corpus) ? "lasted" : "lasts"} ${size}, ${
+      short && end && end.day !== start.day
+        ? `from ${longDay(start.day, today)} at ${start.time} to ${longDay(end.day, today)} at ${end.time}`
+        : whenOf(span, corpus)
+    }.`,
     [entry],
     `How long ${quote(typed(reading, terms), 80)} lasts`,
   );
 };
 
+/** "How many days until Christmas?" */
+function daysTo({ corpus }: Context, { from, to }: Period) {
+  const { today } = corpus.calendar;
+  const day = from && from !== today ? from : to;
+  if (!day) return undefined;
+  const away = daysBetween(today, day);
+  const long = longDay(day, today);
+  return result(
+    "fact",
+    `${long} ${away === 0 ? "is today" : away > 0 ? `is ${amountOf(away, "day")} away` : `was ${amountOf(-away, "day")} ago`}.`,
+    [],
+    "The date",
+  );
+}
+
 export const where: Answerer = (context) => {
-  const { corpus, reading } = context;
+  const { corpus, reading, claims } = context;
   if (
     !/\bwhere\b|\bwhat (?:is the )?(?:place|venue|location)\b|\b(?:venue|location) (?:of|for)\b/u.test(
       reading.full,
@@ -353,6 +526,9 @@ export const where: Answerer = (context) => {
   const { past, period } = reading;
   const terms = subjectOf(context, stemmed("place venue location live take meet held stay eat"));
   const staying = reading.terms.includes("stay");
+  claims.terms([...terms, ...stemmed("place venue location take meet held stay eat")]);
+  claims.says(past ? /\blast\b/gu : /\bnext\b/gu);
+  claims.period();
   const understood = `The place of ${quote(typed(reading, terms) || "stay", 80)}${during(period)}`;
   if (!terms.length && !staying) {
     if (!period || !past) return undefined;
@@ -433,7 +609,7 @@ export const where: Answerer = (context) => {
 };
 
 export const next: Answerer = (context) => {
-  const { corpus, reading } = context;
+  const { corpus, reading, claims } = context;
   const { full, kind, subject } = reading;
   if (
     !/\bnext\b|\bcoming up\b|\bupcoming\b|\bsoonest\b|\bplans\b|\bplanned\b/u.test(full) ||
@@ -445,6 +621,8 @@ export const next: Answerer = (context) => {
     return undefined;
   const terms = subject.filter((term) => !["upcom", "soonest"].includes(term));
   const kinds = kind?.kinds ?? ["event", "booking"];
+  claims.terms(terms);
+  claims.says(/\b(?:next|coming up|upcoming|soonest|soon|plans|planned|calendar)\b/gu);
   const { now } = corpus.calendar;
   const hits = having(corpus, terms, kinds)
     .flatMap(({ entry }): Hit[] => {
@@ -481,8 +659,9 @@ export const next: Answerer = (context) => {
 
 /** Everything in the calendar, Trips and Tasks for a time. */
 export const agenda: Answerer = (context) => {
-  const { corpus, reading } = context;
-  const { full, period, kind, past } = reading;
+  const { corpus, reading, claims } = context;
+  const { full, kind, past } = reading;
+  const named = reading.period;
   const free = /\b(?:free|busy|available)\b/u.test(full);
   const filler = stemmed(
     "free busy availabl calendar agenda schedul diary look week day start fit enough",
@@ -495,13 +674,19 @@ export const agenda: Answerer = (context) => {
     ) ||
     !reading.subject.length;
   if (
-    !period ||
+    !named ||
     !asks ||
     (kind && kind.one !== "event") ||
+    // "Is the launch on Friday?" asks for yes or no.
+    (!free && /^(?:is|are|was|were) (?:not )?(?:my|our|the)\b/u.test(full)) ||
     /\bhow (?:much|many)\b|\bwho\b|\bwhere\b/u.test(full)
   )
     return undefined;
   const { today } = corpus.calendar;
+  // "Before Friday" starts now, unless the question is about the past.
+  const period = named.from || past ? named : { ...named, from: today };
+  claims.period();
+  claims.terms([...filler].filter((term) => !terms.includes(term)));
   const single = period.from === period.to;
   const meetings = kind?.one === "event";
   const hits = having(corpus, terms, meetings ? ["event"] : ["event", "booking", "trip"])
@@ -561,7 +746,7 @@ export const agenda: Answerer = (context) => {
     return result(
       "not-found",
       free
-        ? `Your calendar is empty ${day}, so you look free.`
+        ? `You have nothing in your calendar ${day}.`
         : `Your pod has nothing ${past ? "" : "planned "}${/^[A-Z]/u.test(day) ? `for ${day}` : day}.`,
       [],
       understood,
@@ -579,7 +764,7 @@ export const agenda: Answerer = (context) => {
     text.push(
       `${lead}${amountOf(shown.length, meetings ? "event" : "thing")} ${day}: ${listed(parts, single ? 6 : 5)}.`,
     );
-  } else if (free) text.push(`Your calendar is empty ${day}, so you look free.`);
+  } else if (free) text.push(`You have nothing in your calendar ${day}.`);
   if (tasks.length)
     text.push(
       `${tasks.length === 1 ? "One task is" : `${capital(amountOf(tasks.length, "task"))} are`} due${shown.length ? " too" : ` ${day}`}: ${listed(tasks.map((entry) => dayName(`${quote(titleOf(entry.item), 80)}${single ? (entry.due?.time ? ` at ${entry.due.time}` : "") : ` (${longDay(entry.due?.day ?? today, today)})`}`)))}.`,
@@ -601,8 +786,8 @@ export const agenda: Answerer = (context) => {
 
 /** The period up to, during or after something in the calendar: "before the launch". */
 export function around(
-  context: Context,
-): { from?: string; to?: string; label: string; entry: Entry } | undefined {
+  context: Question,
+): { from?: string; to?: string; label: string; entry: Entry; word: string } | undefined {
   const { corpus, reading } = context;
   const match =
     /\b(before|after|since|until|till|by|during|while (?:i am|we are) (?:in|at))\b (?:the |my |our |we (?:go to|fly to|leave for) )?(.+)$/u.exec(
@@ -615,9 +800,23 @@ export function around(
   );
   if (!terms.length) return undefined;
   const past = match[1] === "since";
-  const [first] = dated(context, terms, past).filter(({ entry }) => entry.item.kind !== "task");
-  if (!first) return undefined;
+  const best = dated(context, terms, past || reading.past).filter(
+    ({ entry }) => entry.item.kind !== "task",
+  )[0];
+  if (!best) return undefined;
+  // A trip is more than its first train: take the longest thing of that name on those days.
+  const days = ({ span }: Hit) => daysBetween(span.start.day, span.lastDay);
+  const first = having(corpus, terms, ["event", "booking", "trip"])
+    .flatMap(({ entry, score }) =>
+      entry.spans
+        .filter(
+          ({ start, lastDay }) => start.day <= best.span.start.day && lastDay >= best.span.lastDay,
+        )
+        .map((span) => ({ entry, span, score })),
+    )
+    .reduce((longest, hit) => (days(hit) > days(longest) ? hit : longest), best);
   const { start, lastDay } = first.span;
+  const [word = ""] = (match[1] as string).split(" ");
   const name = `${quote(titleOf(first.entry.item), 60)} (${longDay(start.day, today)})`;
   const { entry } = first;
   if (match[1] === "after" || match[1] === "since")
@@ -625,10 +824,16 @@ export function around(
       from: addDays(lastDay, match[1] === "after" ? 1 : 0),
       label: `${match[1]} ${name}`,
       entry,
+      word,
     };
   if (match[1] === "during" || match[1]?.startsWith("while"))
-    return { from: start.day, to: lastDay, label: `during ${name}`, entry };
-  return { to: addDays(start.day, match[1] === "by" ? 0 : -1), label: `before ${name}`, entry };
+    return { from: start.day, to: lastDay, label: `during ${name}`, entry, word };
+  return {
+    to: addDays(start.day, match[1] === "by" ? 0 : -1),
+    label: `before ${name}`,
+    entry,
+    word,
+  };
 }
 function inPhrase(term: string, phrase: string): boolean {
   return phrase

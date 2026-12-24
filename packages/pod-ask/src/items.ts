@@ -70,6 +70,11 @@ export interface PodItem {
    * near today, or the visits to a place. `start` and `end` are then one of these.
    */
   occurrences?: readonly PodOccurrence[];
+  /**
+   * For a repeating event: the first and last ISO day that `occurrences` was written out for. A
+   * side is left out when nothing is missing there. An answer about another day says so.
+   */
+  repeats?: { from?: string; to?: string };
   /** When a task is due: an ISO day or an ISO instant. */
   due?: string;
   done?: boolean;
@@ -118,6 +123,11 @@ export interface PodAnswer {
   times?: Readonly<Record<string, PodOccurrence>>;
   /** How the question was read, for example "Tasks due before today", so a misreading shows. */
   understood?: string;
+  /**
+   * Words of the question that the answer did not take into account. `text` names them, never says
+   * yes or no, and gives only the closest thing that was found.
+   */
+  unchecked?: readonly string[];
   /** Questions that would follow naturally and that this pod can answer. */
   followUps?: readonly string[];
 }

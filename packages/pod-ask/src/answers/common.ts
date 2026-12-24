@@ -1,14 +1,19 @@
 // AUTHORED-BY Claude Opus 5.6
 import type { Moment } from "../calendar.js";
+import type { Claims } from "../claims.js";
 import type { Corpus, Entry, Span } from "../corpus.js";
 import type { PodAnswer, PodItemKind } from "../items.js";
 import type { Period } from "../period.js";
 import { clean, isOver, quote } from "../phrases.js";
 import type { Reading } from "../reading.js";
 
-export interface Context {
+export interface Question {
   readonly corpus: Corpus;
   readonly reading: Reading;
+}
+export interface Context extends Question {
+  /** Where an answerer marks the words of the question that it applied. */
+  readonly claims: Claims;
 }
 export type Answerer = (context: Context) => PodAnswer | undefined;
 
@@ -40,10 +45,17 @@ export function inPeriod(moment: Moment | undefined, period: Period): boolean {
 export function overlaps(span: Span, period: Period): boolean {
   if (period.from && span.lastDay < period.from) return false;
   if (period.to && span.start.day > period.to) return false;
-  const { fromTime, toTime } = period;
-  if (!fromTime || !toTime || !span.start.time || span.start.day !== period.from) return true;
-  const end = span.end?.day === span.start.day ? span.end.time : undefined;
-  return span.start.time <= toTime && (end ? end > fromTime : span.start.time >= fromTime);
+  const { from, to, fromTime, toTime } = period;
+  if (!fromTime || !toTime || !span.start.time) return true;
+  // As written, "2026-12-24T14:00" sorts by time.
+  const starts = `${span.start.day}T${span.start.time}`;
+  const { end } = span;
+  return (
+    starts <= `${to}T${toTime}` &&
+    (end?.time && end.at > span.start.at
+      ? `${end.day}T${end.time}` > `${from}T${fromTime}`
+      : starts >= `${from}T${fromTime}`)
+  );
 }
 
 /** The occurrence a question means: the coming one, or the one just gone. */

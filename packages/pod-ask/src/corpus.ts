@@ -33,6 +33,8 @@ export interface Mention {
   readonly stems: readonly string[];
   readonly said: string;
   readonly people: readonly Person[];
+  /** The whole name in the question, when it is of somebody else: "Bob Marley" for Bob Meadow. */
+  readonly stranger?: string;
 }
 export interface Relevance {
   /** Share of the question's words found, with rare words counting for more. */
@@ -45,19 +47,38 @@ export interface Relevance {
 export function fact(item: PodItem, ...labels: string[]): PodFact | undefined {
   return item.facts?.find(({ label }) => labels.includes(label.toLowerCase()));
 }
+/** Words that can follow a name without being a part of it. */
+const NOT_NAMES = new Set(
+  `email emails phone number address birthday message messages text texts call calls mail task tasks
+  note notes chat chats contact flight flights meeting monday tuesday wednesday thursday friday
+  saturday sunday january february march april may june july august september october november
+  december christmas`.split(/\s+/u),
+);
 const bookingType = (item: PodItem) => stem(fold(fact(item, "type")?.value ?? ""));
 
 export class Corpus {
   readonly entries: readonly Entry[];
   readonly people: readonly Person[];
-  readonly #frequency = new Map<string, number>();
+  readonly #frequency: Map<string, number>;
   readonly #averageLength: number;
+  readonly #byItem: ReadonlyMap<PodItem, Entry>;
 
   constructor(
     items: readonly PodItem[],
     readonly calendar: Calendar,
     readonly owner?: string,
+    /** The same items, read in the same time zone: only the moment is another. */
+    known?: Corpus,
   ) {
+    if (known) {
+      this.entries = known.entries;
+      this.people = known.people;
+      this.#frequency = known.#frequency;
+      this.#averageLength = known.#averageLength;
+      this.#byItem = known.#byItem;
+      return;
+    }
+    this.#frequency = new Map();
     const seen = new Set<string>();
     const unique = items.filter(({ url }) => !seen.has(url) && seen.add(url));
     this.entries = unique.map((item) => this.#index(item, unique));
@@ -67,6 +88,28 @@ export class Corpus {
       for (const term of new Set([...title, ...side, ...body.keys()]))
         this.#frequency.set(term, (this.#frequency.get(term) ?? 0) + 1);
     this.people = this.#names();
+    this.#byItem = new Map(this.entries.map((entry) => [entry.item, entry]));
+  }
+
+  entryOf(item: PodItem): Entry | undefined {
+    return this.#byItem.get(item);
+  }
+  /** Whether some title has these two words side by side, such as "open day". */
+  inTitle(first: string, second: string): boolean {
+    return this.entries.some(({ title }) => {
+      const parts = [...title];
+      const at = parts.indexOf(first);
+      return at >= 0 && parts[at + 1] === second;
+    });
+  }
+  /** Whether anything in the pod has these words exactly, such as the name of a band. */
+  #has(phrase: string): boolean {
+    const wanted = fold(phrase);
+    return this.entries.some(({ item }) =>
+      [item.title, item.text, item.from, item.location, item.group, ...(item.people ?? [])].some(
+        (text) => text && fold(text.slice(0, MAX_TEXT)).includes(wanted),
+      ),
+    );
   }
 
   #index(item: PodItem, items: readonly PodItem[]): Entry {
@@ -184,10 +227,21 @@ export class Corpus {
       ({ 0: word, index }) => {
         const token = words(fold(word))[0];
         const capital = /^\p{Lu}/u.test(word) && question.slice(0, index).trim() !== "";
-        return token ? [{ word: word.replace(/['’]s?$|[.?,!]+$/gu, ""), token, capital }] : [];
+        const possessive = /['’]s?[.?,!]*$/u.test(word);
+        const ends = possessive || /^[.?,!;:]/u.test(question.slice(index + word.length));
+        return token
+          ? [{ word: word.replace(/['’]s?$|[.?,!]+$/gu, ""), token, capital, possessive, ends }]
+          : [];
       },
     );
     const mentions: Mention[] = [];
+    // In A Title All Words Have A Capital, so it says nothing about any of them.
+    const titled = said.length > 3 && said.slice(1).every(({ capital }) => capital);
+    const partOfName = ({ token, capital, possessive }: (typeof said)[number], at: number) =>
+      !isStop(token) &&
+      !NOT_NAMES.has(token) &&
+      ((capital && !titled) || possessive || at === 0) &&
+      !/^\d/u.test(token);
     for (let at = 0; at < said.length; at++) {
       const here = said[at] as (typeof said)[number];
       const usable = (person: Person) => !this.isOwner(person.name);
@@ -219,7 +273,20 @@ export class Corpus {
       const chosen = first.length ? first : people;
       if (chosen.length) {
         const token = chosen[0]?.tokens.find(matches) as string;
-        mentions.push({ stems: [stem(token)], said: here.word, people: chosen });
+        const after = said[at + 1];
+        const before = said[at - 1];
+        const other =
+          first.length > 0
+            ? after && !here.ends && partOfName(after, at + 1) && `${here.word} ${after.word}`
+            : before && !before.ends && partOfName(before, at - 1) && `${before.word} ${here.word}`;
+        // "The Bob Marley tribute" is not about the Bob in the contacts.
+        if (other && this.#has(other)) continue;
+        mentions.push({
+          stems: [stem(token)],
+          said: here.word,
+          people: chosen,
+          ...(other ? { stranger: other } : {}),
+        });
       }
     }
     return mentions;
@@ -229,6 +296,9 @@ export class Corpus {
   weight(term: string): number {
     const found = this.#frequency.get(term) ?? 0;
     return Math.log1p((this.entries.length - found + 0.5) / (found + 0.5));
+  }
+  stemsOf(text: string): string[] {
+    return stems(text);
   }
   knows(term: string): boolean {
     return this.#frequency.has(term);

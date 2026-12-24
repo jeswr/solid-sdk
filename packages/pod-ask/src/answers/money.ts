@@ -30,7 +30,7 @@ export function spent(entry: Entry, corpus: Corpus): string {
 }
 
 /** "How much is left in my groceries budget?" and "What is my bank balance?" */
-export const balances: Answerer = ({ corpus, reading }) => {
+export const balances: Answerer = ({ corpus, reading, claims }) => {
   const { full } = reading;
   const budget = /\bbudgets?\b/u.test(full);
   const balance =
@@ -39,6 +39,9 @@ export const balances: Answerer = ({ corpus, reading }) => {
     );
   if (reading.period?.to && reading.period.to < corpus.calendar.today) return undefined;
   if (!budget && !balance) return undefined;
+  claims.says(
+    /\b(?:budgets?|balances?|bank|money|accounts?|left|amounts?|total|over|now|currently|current|saved|still)\b/gu,
+  );
   const drop = stemmed("budget balance bank money account left amount total current");
   const kept = reading.subject.filter((term) => !drop.has(term));
   const label = budget ? "budget" : "balance";
@@ -67,6 +70,13 @@ export const balances: Answerer = ({ corpus, reading }) => {
   );
 };
 
+const WITHOUT =
+  /\b(?:except(?: for)?|excluding|besides|other than|apart from|without|(?:not|anything|everything|all) (?:including|counting|but)|leaving out|ignoring)\b/gu;
+/** The part of the question that says what to leave out. */
+function excluded(full: string): string | undefined {
+  const match = [...full.matchAll(WITHOUT)][0];
+  return match && full.slice(match.index + match[0].length);
+}
 const MONEY_WORDS = new Set(
   "spend pay buy cost pric money total amount earn incom receiv cash pound euro dollar expens cheap biggest larg largest high highest top averag purchas payment transaction out altogether overall sum bill each per category sort type".split(
     " ",
@@ -74,8 +84,10 @@ const MONEY_WORDS = new Set(
 );
 
 export const spending: Answerer = (context) => {
-  const { corpus, reading } = context;
+  const { corpus, reading, claims } = context;
   const { full, period } = reading;
+  // "How many emails have I received?" is not about money.
+  if (reading.kind?.kinds.some((kind) => kind === "email" || kind === "chat")) return undefined;
   const cost = /\bcosts?\b|\bprice\b/u.test(full);
   const income = /\b(?:earn\w*|income|receive\w*|get paid|got paid|been paid|salary|wages)\b/u.test(
     full,
@@ -104,6 +116,11 @@ export const spending: Answerer = (context) => {
     most ||
     (spend && !/\bwhen\b|\bwho\b|\bwhere\b/u.test(full) && !/^(?:have|has|did|do)\b/u.test(full));
   if (!amounts) return undefined;
+  claims.says(
+    /\b(?:spen[dt]|spending|pay|paid|buy|bought|costs?|pric\w*|money|total|amounts?|earn\w*|income|incoming|receive\w*|purchases?|payments?|transactions?|expenses?|outgoings|out|altogether|overall|in all|sum|bills?|salary|wages|cash|made|make)\b/gu,
+  );
+  claims.period();
+  const without = excluded(full);
   // "Bills" says no more than "payments", unless the owner has a category of that name.
   const bills = corpus.entries.some(({ item }) =>
     [item.group, fact(item, "part of")?.value].some((name) => /^bills$/iu.test(name ?? "")),
@@ -113,6 +130,7 @@ export const spending: Answerer = (context) => {
       (!MONEY_WORDS.has(term) || (bills && term === "bill")) &&
       !(income && ["salary", "wage"].includes(term)),
   );
+  if (without && !terms.length) return undefined;
   const pool = corpus.entries.filter(
     (entry) =>
       entry.item.kind === "transaction" &&
@@ -158,6 +176,17 @@ export const spending: Answerer = (context) => {
       names.some((name) => name.length > 1 && name.every((term) => title.has(term))),
     );
   }
+  // "Anything but groceries": all of it without what these words found.
+  const outside =
+    without !== undefined &&
+    matches.length > 0 &&
+    terms.every((term) => stems(without).includes(term));
+  if (outside) {
+    claims.says(WITHOUT);
+    claims.terms(terms);
+    const left = new Set(matches);
+    matches = pool.filter((entry) => !left.has(entry));
+  }
   const out = matches.filter((entry) => value(entry) < 0);
   const back = matches.filter((entry) => value(entry) > 0);
   const chosen = income ? back : out;
@@ -169,12 +198,9 @@ export const spending: Answerer = (context) => {
       ? inCategory[0].item.group
       : fact(inCategory[0].item, "part of")?.value
     : undefined;
-  const on = topic
-    ? categoryName
-      ? ` on ${clean(categoryName, 60).toLowerCase()}`
-      : ` on “${topic}”`
-    : "";
-  const understood = `${income ? "Money received" : "Spending"}${topic ? (categoryName ? ` in ${clean(categoryName, 60)}` : ` that mentions “${topic}”`) : ""}${during(period)}`;
+  const filedAs = categoryName ? clean(categoryName, 60).toLowerCase() : `“${topic}”`;
+  const on = !topic ? "" : outside ? `, leaving out ${filedAs},` : ` on ${filedAs}`;
+  const understood = `${income ? "Money received" : "Spending"}${topic ? (outside ? ` that is not ${filedAs}` : categoryName ? ` in ${clean(categoryName, 60)}` : ` that mentions “${topic}”`) : ""}${during(period)}`;
   if (!chosen.length) {
     if (price && !cost && !spend) return undefined;
     if (!category.size && terms.length) {
@@ -189,7 +215,8 @@ export const spending: Answerer = (context) => {
       understood,
     );
   }
-  if (price && !cost && !spend && !income) {
+  if (price && !cost && !spend && !income && !outside) {
+    claims.terms(terms);
     const [last] = byDate as [Entry];
     const { amount } = last.item;
     return result(
@@ -200,6 +227,7 @@ export const spending: Answerer = (context) => {
     );
   }
   if (most && !income) {
+    claims.says(/\b(?:most|biggest|largest|highest|top|expensive|each|category)\b/gu);
     if (/\bon\b/u.test(full) && /\bmost\b/u.test(full) && !/\bmost expensive\b/u.test(full)) {
       const groups = new Map<string, Entry[]>();
       for (const entry of chosen) {
@@ -255,7 +283,7 @@ export const spending: Answerer = (context) => {
   if (/\bhow many\b/u.test(full))
     return result(
       "total",
-      `You made ${amountOf(chosen.length, "payment")}${on}${range}, ${written(totals(chosen))} in all.`,
+      `You ${income ? "received" : "made"} ${amountOf(chosen.length, "payment")}${on}${range}, ${written(totals(chosen))} in all.`,
       byDate,
       understood,
     );
@@ -275,7 +303,7 @@ export const spending: Answerer = (context) => {
           .map((entry) => `${quote(titleOf(entry.item), 80)}, ${written(totals([entry]))}`),
       )}.`,
     );
-  if (!income && terms.length && back.length)
+  if (!income && !outside && terms.length && back.length)
     text.push(`You also got ${written(totals(back))} back.`);
   return result("total", text.join(" "), byDate, understood);
 };

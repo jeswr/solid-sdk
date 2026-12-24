@@ -1,58 +1,123 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Who wrote what: chats, email and what was agreed with someone. */
-import { type Corpus, type Entry, fact } from "../corpus.js";
+import { type Corpus, type Entry, fact, type Mention } from "../corpus.js";
 import type { PodItemKind } from "../items.js";
-import { amountOf, capital, clean, quote, result, titleOf } from "../phrases.js";
+import { amountOf, capital, clean, join, listed, quote, result, titleOf } from "../phrases.js";
 import { stem, stemmed } from "../words.js";
-import { type Answerer, about, during, inPeriod } from "./common.js";
+import { type Answerer, about, type Context, during, inPeriod } from "./common.js";
 import { wrote } from "./passage.js";
 
 const SAID =
-  /\b(?:say|said|saying|tell|told|ask|asks|asked|mention|mentioned|write|wrote|written|message|messaged|messages|text|texted|email|emailed|emails|reply|replied|answer|answered|hear|heard|suggest|suggested|think|thought|want|wants|wanted|agree|agreed|discuss|discussed|talk|talked|chat|chats|sent|send)\b/u;
+  /\b(?:say|said|saying|tell|told|ask|asks|asked|mention|mentioned|write|wrote|written|message|messaged|messages|text|texted|email|emailed|emails|answer|answered|hear|heard|suggest|suggested|think|thought|want|wants|wanted|agree|agreed|discuss|discussed|talk|talked|chat|chats|sent|send)\b/gu;
+const REPLY = /\b(?:reply|replied|replies)\b/gu;
+/** "Did I send", "I told", "my reply" and "from me". */
+const OUTGOING =
+  /\b(?:did|have|had|do) (?:i|we) (?:ever |last |just |not )*(?:say|said|tell|told|write|written|wrote|send|sent|ask|asked|email|emailed|message|messaged|text|texted|promise|promised|answer|answered)\b|\b(?:i|we) (?:have |had |last )?(?:say|said|tell|told|write|written|wrote|sent|asked|email|emailed|messaged|texted|promise|promised)\b|\bmy (?:answer|messages?|emails?)\b|\bfrom me\b/gu;
+/** "Did I get", "sent me" and "to me". */
+const INCOMING =
+  /\b(?:get|got|gotten|receive|received)\b|\b(?:have|had) (?:i|we) had\b|\b(?:sent|send|to|told|tell|asked|ask|emailed|messaged|texted|wrote|write|email|message|text) (?:me|us)\b/gu;
+const WHO_WROTE =
+  /\bwho (?:has |have |did )?(?:just |last |recently |else )?(emailed|messaged|texted|wrote|written|contacted|sent)\b/gu;
 
-export const messages: Answerer = ({ corpus, reading }) => {
+interface Parties {
+  readonly senders: readonly Mention[];
+  readonly recipients: readonly Mention[];
+  /** Names that a message is about, not from. */
+  readonly topics: readonly Mention[];
+}
+/** What each name is to the message, by the word before it. */
+function partiesOf({ reading }: Context, outgoing: boolean): Parties {
+  const { mentions, tokens } = reading;
+  const parties = { senders: [], recipients: [], topics: [] } as Record<keyof Parties, Mention[]>;
+  let last: keyof Parties | undefined;
+  for (const mention of mentions) {
+    const at = tokens.findIndex((token) => stem(token.word) === mention.stems[0]);
+    const word = tokens[at - 1]?.word;
+    if (word === "from" || word === "by") last = "senders";
+    else if (word === "to") last = "recipients";
+    else if (word === "about" || (last && word !== "and" && word !== "or")) last = "topics";
+    else last ??= outgoing ? "recipients" : "senders";
+    parties[last].push(mention);
+  }
+  return parties;
+}
+
+const nameOf = (mention: Mention) =>
+  mention.people.length === 1
+    ? clean(mention.people[0]?.name ?? mention.said, 80)
+    : clean(mention.said, 80);
+
+export const messages: Answerer = (context) => {
+  const { corpus, reading, claims } = context;
   const { full, mentions, kind } = reading;
   let { period } = reading;
-  const [mention] = mentions;
   const byKind = kind?.kinds.some((name) => name === "email" || name === "chat") ?? false;
-  if (!(byKind || (mention && SAID.test(full))) || /\bwhen (?:is|are|do|does|will)\b/u.test(full))
-    return undefined;
-  if (/\bhow many\b/u.test(full) && !byKind) return undefined;
+  const whoWrote = claims.says(WHO_WROTE) && !mentions.length && !byKind;
+  const talk = claims.says(SAID) || full.search(REPLY) >= 0;
+  // "Anything from Dana?" is about what she sent.
+  const anything = !kind && /\b(?:anything|something) from\b/u.test(full);
+  if (!(byKind || whoWrote || anything || (mentions.length && talk))) return undefined;
+  if (/\bwhen (?:is|are|do|does|will)\b/u.test(full)) return undefined;
+  const counting = /\bhow many\b/u.test(full);
+  if (counting && !byKind) return undefined;
   // "What did Bob want to buy" and tasks to "tell" somebody belong to other answers.
   if (!byKind && kind && !kind.kinds.includes("chat")) return undefined;
+  claims.period();
   const kinds: readonly PodItemKind[] =
-    /\bin (?:the |my )?(?:\w+ )?chat\b/u.test(full) || /\bchats?\b/u.test(full)
+    claims.says(/\bin (?:the |my )?(?:\w+ )?chat\b/gu) || /\bchats?\b/u.test(full)
       ? ["chat"]
       : /\bemail(?:s|ed)?\b/u.test(full)
         ? ["email"]
         : ["chat", "email"];
-  const unread = /\bunread\b|\bnot read\b/u.test(full);
-  const drop = stemmed(
-    "message messag chat email text reply answer hear heard suggest think thought agree discuss agreed send unread latest told read room conversation",
+  const unread = claims.says(
+    /\bunread\b|\bnot (?:i |we )?(?:yet )?(?:read|opened)\b|\bnew (?=emails?\b|messages?\b|mails?\b|texts\b|chats?\b)/gu,
   );
-  let terms = reading.terms.filter((term) => !drop.has(term));
-  const names = new Set((mention?.people ?? []).map(({ tokens }) => tokens.join(" ")));
-  const isThem = (name: string | undefined) =>
-    !!name && names.has(corpus.person(name)?.tokens.join(" ") ?? "");
-  const mine =
-    /\b(?:did|have|had) i\b|\bi (?:say|said|tell|told|write|wrote|sent|asked|email(?:ed)?|promised?)\b|\bmy (?:reply|answer|message)\b/u.test(
-      full,
-    );
+  const outgoing =
+    !unread && (claims.says(OUTGOING) || /\b(?:did|have|had) (?:i|we) repl|\bmy repl/u.test(full));
+  const incoming = claims.says(INCOMING) && !outgoing;
+  const { senders, recipients, topics } = partiesOf(context, outgoing);
+  // Something sent to somebody is by the owner, unless it says who else it is from.
+  const mine = outgoing || (recipients.length > 0 && !senders.length);
   const mutual =
-    /\b(?:agree|agreed|discuss|discussed|talk|talked|chat|decided?)\b/u.test(full) ||
-    /\bwith\b/u.test(full);
+    claims.says(/\b(?:agree|agreed|discuss|discussed|talk|talked|chat|decided?|between)\b/gu) ||
+    (mentions.length > 0 && claims.says(/\bwith\b/gu));
+  const drop = stemmed(
+    "message messag chat email text answer hear heard suggest think thought agree discuss agreed send unread latest told read receiv open anyth contact",
+  );
+  // Whether a message is a reply to another one is not known.
+  const replied = /^(?:did|have|has|had)\b.*\brepl(?:y|ied)\b|\bwho\b.*\brepl(?:y|ied)\b/u.test(
+    full,
+  );
+  let terms = [
+    ...reading.terms.filter((term) => !drop.has(term) && term !== "reply"),
+    ...topics.flatMap(({ stems }) => stems),
+  ];
+  const isOne = (name: string | undefined, of: readonly Mention[]) => {
+    const person = name ? corpus.person(name)?.tokens.join(" ") : undefined;
+    return of.some(({ people }) => people.some(({ tokens }) => tokens.join(" ") === person));
+  };
   const from = () =>
     corpus.entries.filter(({ item, date }) => {
       if (!kinds.includes(item.kind) || (period && !inPeriod(date, period))) return false;
-      if (unread && fact(item, "status")?.value.toLowerCase() !== "unread") return false;
-      if (!mention) return !mine || corpus.isOwner(item.from);
-      const toThem = corpus.isOwner(item.from) && (item.people ?? []).some(isThem);
-      return mutual ? isThem(item.from) || toThem : mine ? toThem : isThem(item.from);
+      const status = fact(item, "status")?.value.toLowerCase();
+      if (unread && status !== "unread") return false;
+      const own = corpus.isOwner(item.from);
+      const to = (item.people ?? []).some((name) => isOne(name, recipients));
+      if (mutual) {
+        const parties = [...senders, ...recipients];
+        return (
+          !parties.length ||
+          isOne(item.from, parties) ||
+          (own && (item.people ?? []).some((name) => isOne(name, parties)))
+        );
+      }
+      if (mine) return own && (!recipients.length || to);
+      if (senders.length) return isOne(item.from, senders) && (!recipients.length || to);
+      return !(incoming || whoWrote) || (!!item.from && !own);
     });
-  const within = from();
   const matching = (entries: readonly Entry[]) =>
     entries.map((entry) => ({ entry, ...corpus.relevance(entry, terms) })).filter(({ all }) => all);
-  let matches = matching(within);
+  let matches = matching(from());
   const weekday = /\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b/u.exec(full)?.[0];
   if (!matches.length && weekday) {
     // "What did we agree about Saturday?" is about what was said of it, not on it.
@@ -60,31 +125,33 @@ export const messages: Answerer = ({ corpus, reading }) => {
     period = undefined;
     matches = matching(from());
   }
-  const person = mention
-    ? mention.people.length === 1
-      ? clean(mention.people[0]?.name ?? "", 80)
-      : clean(mention.said, 80)
-    : "";
+  claims.terms(terms);
+  if (!replied) claims.says(REPLY);
+  const by = join(senders.map(nameOf));
+  const to = join(recipients.map(nameOf));
+  const person = mutual ? join([...senders, ...recipients].map(nameOf)) : mine ? to : by;
+  const party = mutual
+    ? person && ` between you and ${person}`
+    : `${mine ? " from you" : by ? ` from ${by}` : incoming ? " to you" : ""}${to ? ` to ${to}` : ""}`;
   const noun = kinds.length === 1 && kinds[0] === "email" ? "email" : "message";
-  const understood = `${capital(unread ? `unread ${noun}s` : `${noun}s`)}${person ? (mutual ? ` between you and ${person}` : mine ? ` from you to ${person}` : ` from ${person}`) : mine ? " from you" : ""}${terms.length ? about(reading, terms) : ""}${during(period)}`;
+  const subject = about(reading, terms);
+  const when = during(period).replace(/^, /u, " ");
+  const understood = `${capital(unread ? `unread ${noun}s` : `${noun}s`)}${party}${subject}${during(period)}`;
   if (!matches.length) {
     // Someone may have been asked about in words the messages do not use: leave that to the text.
     if (terms.length && !byKind && terms.every((term) => corpus.knows(term))) return undefined;
-    if (!mention && terms.length) return undefined;
-    const subject = terms.length ? about(reading, terms) : "";
+    if (!mentions.length && terms.length) return undefined;
     return result(
       "not-found",
-      unread && !within.length
-        ? `You have no unread ${noun}s${during(period).replace(/^, /u, " ")}.`
-        : `Your pod has no ${noun} ${person ? (mine ? `from you to ${person}` : `from ${person}`) : ""}${subject}${during(period).replace(/^, /u, " ")}.`.replace(
-            /\s+/gu,
-            " ",
-          ),
+      unread
+        ? `You have no unread ${noun}s${by ? ` from ${by}` : ""}${subject}${when}.`
+        : `Your pod has no ${noun}${party}${subject}${when}.`,
       [],
       understood,
     );
   }
-  const recent = !terms.length || /\b(?:last|latest|newest|most recent)\b/u.test(full);
+  const newest = claims.says(/\b(?:last|latest|newest|most recent|recent|recently)\b/gu);
+  const recent = !terms.length || newest;
   const asked = [...terms];
   // Words in the message itself beat a match on the name of the chat it is in.
   const said = matches.filter(({ entry }) =>
@@ -92,33 +159,61 @@ export const messages: Answerer = ({ corpus, reading }) => {
       (term) => entry.body.has(term) || (entry.item.kind === "email" && entry.title.has(term)),
     ),
   );
+  const latest = (a: Entry, b: Entry) => (b.date?.at ?? 0) - (a.date?.at ?? 0);
   const pool = said.length && !recent ? said : matches;
-  pool.sort((a, b) => (b.entry.date?.at ?? 0) - (a.entry.date?.at ?? 0));
-  const shown = pool.map(({ entry }) => entry);
-  const rest = matches
-    .map(({ entry }) => entry)
-    .filter((entry) => !shown.includes(entry))
-    .sort((a, b) => (b.date?.at ?? 0) - (a.date?.at ?? 0));
-  const all = [...shown, ...rest];
+  const shown = pool.map(({ entry }) => entry).sort(latest);
+  const all = [
+    ...shown,
+    ...matches
+      .map(({ entry }) => entry)
+      .filter((entry) => !shown.includes(entry))
+      .sort(latest),
+  ];
+  if (whoWrote) {
+    const names = [...new Set(all.map(({ item }) => clean(item.from ?? "Someone", 80)))];
+    return result(
+      "list",
+      `${listed(names, 6)} wrote to you${when || ", most recently first"}.`,
+      all,
+      `The people who sent you ${noun}s${during(period)}`,
+    );
+  }
   const [first] = shown as [Entry];
-  const counting = /\bhow many\b/u.test(full);
-  const single =
-    /\b(?:last|latest|newest|most recent)\b/u.test(full) || (all.length === 1 && !counting);
-  if (single) return result("fact", wrote(first, asked, corpus), [first], understood);
-  const count = byKind || counting;
-  if (count || !mention) {
+  if (/\b(?:last|latest|newest|most recent)\b/u.test(full) || (all.length === 1 && !counting))
+    return result("fact", wrote(first, asked, corpus), [first], understood);
+  if (byKind || counting || !mentions.length) {
     const names = shown
       .slice(0, 3)
-      .map((entry) => summary(entry, corpus, !person || mine || mutual));
+      .map((entry) => summary(entry, corpus, !by || senders.length > 1 || mine || mutual));
+    const lead = unread
+      ? "You have"
+      : mutual && person
+        ? `You and ${person} have`
+        : mine
+          ? "You sent"
+          : by
+            ? `${by} sent${to ? "" : " you"}`
+            : incoming
+              ? "You received"
+              : "Your pod has";
     return result(
       counting ? "total" : "list",
-      `${unread ? "You have" : person ? (mutual ? `You and ${person} have` : mine ? "You sent" : `${person} sent you`) : "Your pod has"} ${amountOf(all.length, unread ? `unread ${noun}` : noun)}${terms.length ? about(reading, terms) : ""}${during(period).replace(/^, /u, " ")}. ${all.length > 3 ? "The latest are" : all.length === 1 ? "It is" : "They are"} ${names.length > 1 ? `${names.slice(0, -1).join("; ")}; and ${names.at(-1)}` : names[0]}.`,
+      `${lead} ${amountOf(all.length, unread ? `unread ${noun}` : noun)}${unread && by ? ` from ${by}` : ""}${to && !mutual ? ` to ${to}` : ""}${subject}${when}. ${all.length > 3 ? "The latest are" : all.length === 1 ? "It is" : "They are"} ${names.length > 1 ? `${names.slice(0, -1).join("; ")}; and ${names.at(-1)}` : names[0]}.`,
       all,
       understood,
     );
   }
-  const text = shown.slice(0, 2).map((entry) => wrote(entry, asked, corpus));
-  return result("list", text.join(" "), all, understood);
+  // The latest of each person who was asked about, or the latest two of the only one.
+  const each = senders.flatMap(
+    (sender) => shown.find(({ item }) => isOne(item.from, [sender])) ?? [],
+  );
+  const told = senders.length > 1 && !mutual ? each : shown.slice(0, 2);
+  return result(
+    "list",
+    told.map((entry) => wrote(entry, asked, corpus)).join(" "),
+    [...new Set([...told, ...all])],
+    understood,
+  );
 };
 
 const summary = (entry: Entry, corpus: Corpus, named: boolean) =>
