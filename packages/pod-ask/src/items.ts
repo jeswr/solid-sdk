@@ -169,6 +169,8 @@ export interface AnswerOptions {
   locale?: string;
   /** The owner's name, so "I" and "my" can be told apart from other people. */
   owner?: string;
+  /** The question that was asked before, for one that leans on it: "And the month before?" */
+  after?: string;
 }
 
 export interface PodAnswer {
@@ -194,6 +196,8 @@ export interface PodAnswer {
    * yes or no, and gives only the closest thing that was found.
    */
   unchecked?: readonly string[];
+  /** The whole question that was answered, when the one asked leaned on the one before it. */
+  asked?: string;
   /** Questions that would follow naturally and that this pod can answer. */
   followUps?: readonly string[];
 }
