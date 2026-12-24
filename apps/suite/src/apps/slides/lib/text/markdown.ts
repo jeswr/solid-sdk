@@ -3,9 +3,10 @@
  * Slide text as the editor holds it, and as the Markdown a deck stores.
  *
  * A deck keeps Markdown, and `renderSlideMarkdown` decides what of it a slide shows. The editor
- * works on the same blocks: paragraphs, three heading levels, lists, quotes, code and rules with
- * bold, italic, strikethrough, code and links. Anything else a file may hold (a table, raw HTML,
- * an image) becomes a `verbatim` block: shown as the slide shows it, and written back unchanged.
+ * works on the same blocks: paragraphs, three heading levels, lists, quotes, code, rules and
+ * tables with bold, italic, strikethrough, code and links. Anything else a file may hold (raw
+ * HTML, an image) becomes a `verbatim` block: shown as the slide shows it, and written back
+ * unchanged.
  *
  * Writing is checked: each block is parsed again and compared, and written with HTML tags for its
  * marks where Markdown's own delimiters would not survive (bold text ending in a full stop right
@@ -163,6 +164,21 @@ function blockNode(token: Token): TextNode {
       throw new Unsupported();
   }
 }
+/** A table stands on its own: the editor has none inside a list or quote. */
+function tableNode({ header, rows }: Tokens.Table): TextNode {
+  const row = (cells: Tokens.TableCell[], type: string): TextNode => ({
+    type: "tableRow",
+    content: cells.map(({ tokens, align }) => ({
+      type,
+      ...(align === "center" || align === "right" ? { attrs: { align } } : {}),
+      content: [{ type: "paragraph", content: inlineNodes(tokens, []) }],
+    })),
+  });
+  return {
+    type: "table",
+    content: [row(header, "tableHeader"), ...rows.map((cells) => row(cells, "tableCell"))],
+  };
+}
 const blockNodes = (tokens: Token[]): TextNode[] =>
   tokens.filter((token) => token.type !== "space").map(blockNode);
 
@@ -185,7 +201,7 @@ export function parseSlideMarkdown(markdown: string): { lead: string; blocks: So
     }
     let node: TextNode;
     try {
-      node = blockNode(token);
+      node = token.type === "table" ? tableNode(token as Tokens.Table) : blockNode(token);
     } catch {
       // Whatever the reason, keeping the block as written loses nothing.
       node = { type: "verbatim", attrs: { source: body } };
@@ -199,6 +215,20 @@ export function parseSlideMarkdown(markdown: string): { lead: string; blocks: So
       blocks: [{ node: { type: "verbatim", attrs: { source } }, raw: source, gap: "" }],
     };
   return { lead, blocks };
+}
+
+/** A slide's text for showing it: Markdown for the model's renderer, and the tables between. */
+export function slideParts(markdown: string): (string | TextNode)[] {
+  const { blocks } = parseSlideMarkdown(markdown);
+  if (!blocks.some(({ node }) => node.type === "table")) return [markdown];
+  const parts: (string | TextNode)[] = [];
+  for (const { node, raw, gap } of blocks) {
+    const last = parts.at(-1);
+    if (node.type === "table") parts.push(node);
+    else if (typeof last === "string") parts[parts.length - 1] = last + raw + gap;
+    else parts.push(raw + gap);
+  }
+  return parts;
 }
 
 // --- Writing ---------------------------------------------------------------------------------
@@ -340,7 +370,66 @@ function tidyInline(nodes: TextNode[]): TextNode[] {
     result.splice(0, result.length, ...trimmed);
   }
 }
+/**
+ * A table as Markdown can hold it: the first row is its heading, every row has as many cells, and
+ * each cell is one run of text. What a merged cell covered is left empty.
+ */
+function tidyTable(rows: readonly TextNode[]): TextNode {
+  const grid: (TextNode | undefined)[][] = rows.map(() => []);
+  rows.forEach((row, y) => {
+    let x = 0;
+    for (const cell of row.content ?? []) {
+      const own = grid[y] as (TextNode | undefined)[];
+      while (own[x]) x++;
+      const { colspan = 1, rowspan = 1 } = (cell.attrs ?? {}) as Record<string, number>;
+      for (const covered of grid.slice(y, y + rowspan))
+        for (let at = x; at < x + colspan; at++) covered[at] ??= { type: cell.type };
+      own[x] = cell;
+    }
+  });
+  const width = Math.max(...grid.map((cells) => cells.length));
+  const columns = Array.from({ length: width }, (_, x) => {
+    const align = grid.map((cells) => cells[x]?.attrs?.align).find(Boolean);
+    return align === "center" || align === "right" ? { attrs: { align } } : {};
+  });
+  return {
+    type: "table",
+    content: grid.map((cells, y) => ({
+      type: "tableRow",
+      content: columns.map((column, x) => {
+        const lines = cells[x]?.content ?? [];
+        const text = lines.flatMap((line, at): TextNode[] => [
+          ...(at ? [{ type: "hardBreak" }] : []),
+          ...(line.content ?? []),
+        ]);
+        return {
+          type: y ? "tableCell" : "tableHeader",
+          ...column,
+          content: [{ type: "paragraph", content: tidyInline(text) }],
+        };
+      }),
+    })),
+  };
+}
+const RULES: Record<string, string> = { center: ":-:", right: "--:" };
+function writeTable(rows: readonly TextNode[], style: Style): string {
+  const line = (cells: string[]) => `| ${cells.join(" | ")} |`;
+  const [head, ...body] = rows.map((row) =>
+    line(
+      (row.content as TextNode[]).map((cell) =>
+        writeInline(cell.content?.[0]?.content as TextNode[], style)
+          .replace(/ *\n/g, "<br>")
+          .replace(/\|/g, "\\|"),
+      ),
+    ),
+  );
+  const rules = ((rows[0] as TextNode).content as TextNode[]).map(
+    ({ attrs }) => RULES[attrs?.align as string] ?? "---",
+  );
+  return [head, line(rules), ...body].join("\n");
+}
 function tidy(node: TextNode): TextNode {
+  if (node.type === "table") return tidyTable(node.content as TextNode[]);
   const { content = [], ...rest } = carried(node) as TextNode;
   if (["verbatim", "horizontalRule"].includes(node.type)) return rest;
   if (["paragraph", "heading"].includes(node.type))
@@ -438,6 +527,8 @@ function writeBlock(node: TextNode, style: Style, before: string | undefined): s
         })
         .join("\n");
     }
+    case "table":
+      return writeTable(content, style);
     default:
       return node.attrs?.source as string;
   }

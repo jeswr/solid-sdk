@@ -203,6 +203,39 @@
   border: 0;
   border-top: 2px solid color-mix(in srgb, currentColor 30%, transparent);
 }
+.sld-markdown + .sld-markdown {
+  margin-top: 0.62em;
+}
+.sld-slide .sld-markdown table {
+  width: 100%;
+  min-width: 0 !important;
+  border-collapse: collapse;
+  font-size: 0.84em;
+  line-height: 1.35;
+}
+.sld-slide .sld-markdown :is(th, td) {
+  position: relative;
+  padding: 0.36em 0.6em;
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 28%, transparent);
+  text-align: start;
+  vertical-align: top;
+  /* Columns are made wide enough for whole words, and the text smaller if that is too wide. */
+  overflow-wrap: break-word;
+}
+.sld-slide .sld-markdown :is(th, td):empty::after {
+  content: "\200b";
+}
+.sld-slide .sld-markdown th {
+  border-bottom: 2px solid var(--sld-accent);
+  font-weight: 650;
+}
+.sld-slide .sld-markdown :is(th, td) p {
+  margin: 0;
+}
+.sld-text-edit .sld-markdown .selectedCell {
+  background: color-mix(in srgb, var(--sld-accent) 18%, transparent);
+}
 .sld-media {
   display: flex;
   align-items: center;
@@ -307,10 +340,18 @@
 .sld-title-edit textarea::placeholder {
   font-weight: 500;
 }
+/* The text takes all of its box, so a click anywhere in it starts writing. */
+.sld-body:has(.sld-text-edit) .sld-fit {
+  min-height: 100%;
+}
 .sld-body:has(.sld-text-edit) .sld-fit,
+.sld-text-edit {
+  display: flex;
+  flex-direction: column;
+}
 .sld-text-edit,
 .sld-text-edit > .sld-markdown {
-  min-height: 100%;
+  flex: 1 0 auto;
 }
 .sld-text-edit {
   position: relative;
@@ -323,7 +364,7 @@
 }
 /* Once a list or heading is started, its marker shows where the words go. */
 .sld-text-edit[data-placeholder]:has(
-  .sld-markdown > :is(ul, ol, blockquote, pre, h1, h2, h3)
+  .sld-markdown > :is(ul, ol, blockquote, pre, h1, h2, h3, table)
 )::before {
   content: none;
 }
@@ -471,7 +512,7 @@
   padding-inline: 0.5rem;
   font-weight: 500;
 }
-.sld-toolbar [aria-pressed="true"] {
+.sld-toolbar :is([aria-pressed="true"], [data-active]) {
   background: var(--primary-soft);
   color: var(--primary-soft-foreground);
 }

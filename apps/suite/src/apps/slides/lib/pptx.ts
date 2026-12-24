@@ -4,8 +4,8 @@
 /**
  * PowerPoint export: hand-written OOXML (ECMA-376 PresentationML), zipped with fflate.
  *
- * What is exported: each slide's title, body text (both columns) with its headings, lists, bold,
- * italic, strikethrough, code and links, its speaker notes, image and hidden flag, plus the deck's
+ * What is exported: each slide's title, body text (both columns) with its headings, lists, tables,
+ * bold, italic, strikethrough, code and links, its speaker notes, image and hidden flag, plus the deck's
  * name, aspect ratio and colours. Positions and sizes come from `design.ts`, so a slide looks as
  * it does here. Linked drawings are not exported: `pptxExportWarning` says which slides lose one.
  * Every string passes through `xmlText` before it reaches a part.
@@ -23,15 +23,27 @@ import {
   TITLE_SIZE,
 } from "./design";
 import {
+  type BlockNote,
+  blockNote,
+  CELL_X,
+  CELL_Y,
   CODE_SCALE,
+  columnShares,
   INDENT,
+  isPptxTable,
   LINE_HEIGHT,
-  markdownParagraphs,
+  markdownParts,
+  PART_GAP,
   type PptxParagraph,
   type PptxRun,
+  type PptxTable,
   paragraphGap,
+  partHeights,
+  partsFit,
   plainParagraphs,
   pptxFit,
+  rowHeights,
+  TABLE_LINE,
 } from "./pptx-text";
 
 export interface PptxImage {
@@ -139,6 +151,7 @@ interface TextStyle {
   font?: "+mj-lt" | "+mn-lt";
   /** Gives a link its relationship in the slide's part. */
   link?: (href: string) => string;
+  align?: "center" | "right";
 }
 function runXml(run: PptxRun, paragraph: PptxParagraph, style: TextStyle): string {
   if (run.lineBreak) return "<a:br/>";
@@ -166,7 +179,13 @@ function paragraphXml(paragraph: PptxParagraph, index: number, style: TextStyle)
             ? '<a:buFont typeface="Arial"/><a:buChar char="&#x2022;"/>'
             : `<a:buFont typeface="+mj-lt"/><a:buAutoNum type="arabicPeriod"${marker.start === 1 ? "" : ` startAt="${marker.start}"`}/>`
         }`;
-  return `<a:p><a:pPr marL="${left}" indent="${marker ? -indent : 0}"${level ? ` lvl="${level}"` : ""}><a:lnSpc><a:spcPct val="${Math.round(((style.lineHeight ?? LINE_HEIGHT) / 1.17) * 100) * 1000}"/></a:lnSpc><a:spcBef><a:spcPts val="${Math.round(gap * 100)}"/></a:spcBef>${bullet}</a:pPr>${paragraph.runs.map((run) => runXml(run, paragraph, style)).join("")}</a:p>`;
+  const notes: BlockNote[] = [
+    ...(paragraph.heading ? [`heading-${paragraph.heading}` as const] : []),
+    ...(quote ? ["quote" as const] : []),
+    ...(paragraph.rule ? ["rule" as const] : []),
+  ];
+  const extensions = notes.map((name) => `<a:ext uri="${blockNote(name)}"/>`).join("");
+  return `<a:p><a:pPr marL="${left}" indent="${marker ? -indent : 0}"${style.align ? ` algn="${style.align === "right" ? "r" : "ctr"}"` : ""}${level ? ` lvl="${level}"` : ""}><a:lnSpc><a:spcPct val="${Math.round(((style.lineHeight ?? LINE_HEIGHT) / 1.17) * 100) * 1000}"/></a:lnSpc><a:spcBef><a:spcPts val="${Math.round(gap * 100)}"/></a:spcBef>${bullet}${extensions && `<a:extLst>${extensions}</a:extLst>`}</a:pPr>${paragraph.runs.map((run) => runXml(run, paragraph, style)).join("")}</a:p>`;
 }
 function textShape(
   id: number,
@@ -179,6 +198,44 @@ function textShape(
   return `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${name}"/><p:cNvSpPr${placeholder ? '><a:spLocks noGrp="1"/></p:cNvSpPr>' : ' txBox="1"/>'}<p:nvPr>${placeholder}</p:nvPr></p:nvSpPr><p:spPr>${xfrm(box)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr wrap="square" lIns="0" tIns="0" rIns="0" bIns="0" anchor="${style.anchor ?? "t"}"><a:normAutofit/></a:bodyPr><a:lstStyle/>${
     paragraphs.map((paragraph, index) => paragraphXml(paragraph, index, style)).join("") || "<a:p/>"
   }</p:txBody></p:sp>`;
+}
+/** The line under a row: the text's colour, faint on the slide's own. */
+function rowLine(theme: Deck["theme"], section: boolean): string {
+  const { paper, ink, accent, onAccent } = PALETTES[theme];
+  const [text, ground] = section ? [onAccent, accent] : [ink, paper];
+  const part = (colour: string, at: number) => Number.parseInt(colour.slice(at, at + 2), 16);
+  const mixed = [1, 3, 5].map((at) =>
+    Math.round(part(text, at) * 0.28 + part(ground, at) * 0.72)
+      .toString(16)
+      .padStart(2, "0"),
+  );
+  return `<a:solidFill><a:srgbClr val="${mixed.join("").toUpperCase()}"/></a:solidFill>`;
+}
+const TABLE_URI = "http://schemas.openxmlformats.org/drawingml/2006/table";
+/** A table with the look it has on the slide: a line under each row, the heading's in the accent. */
+function tableXml(
+  id: number,
+  box: Box,
+  table: PptxTable,
+  heights: readonly number[],
+  style: TextStyle,
+  line: string,
+): string {
+  const x = Math.round(CELL_X * style.size * EMU_PER_POINT);
+  const y = Math.round(CELL_Y * style.size * EMU_PER_POINT);
+  const none = ["L", "R", "T"].map((side) => `<a:ln${side} w="0"><a:noFill/></a:ln${side}>`);
+  const cell = ({ paragraph, align }: PptxTable["rows"][number][number], header: boolean) =>
+    `<a:tc><a:txBody><a:bodyPr/><a:lstStyle/>${paragraphXml(paragraph, 0, { ...style, lineHeight: TABLE_LINE, ...(align ? { align } : {}) })}</a:txBody><a:tcPr marL="${x}" marR="${x}" marT="${y}" marB="${y}">${none.join("")}<a:lnB w="${header ? 25400 : 9525}">${header ? fill("accent1") : line}</a:lnB><a:noFill/></a:tcPr></a:tc>`;
+  return `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="Table"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>${xfrm(box).replaceAll("a:xfrm", "p:xfrm")}<a:graphic><a:graphicData uri="${TABLE_URI}"><a:tbl><a:tblPr firstRow="1"/><a:tblGrid>${columnShares(
+    table,
+  )
+    .map((share) => `<a:gridCol w="${Math.round(box.w * share)}"/>`)
+    .join("")}</a:tblGrid>${table.rows
+    .map(
+      (cells, at) =>
+        `<a:tr h="${Math.round(heights[at] as number)}">${cells.map((entry) => cell(entry, at === 0)).join("")}</a:tr>`,
+    )
+    .join("")}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>`;
 }
 const block = (id: number, name: string, box: Box, shape = "rect") =>
   `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${name}"/><p:cNvSpPr/><p:nvPr userDrawn="1"/></p:nvSpPr><p:spPr>${xfrm(box)}<a:prstGeom prst="${shape}"><a:avLst/></a:prstGeom>${fill("accent1")}<a:ln><a:noFill/></a:ln></p:spPr></p:sp>`;
@@ -237,15 +294,46 @@ function slideXml(
     if (boxes.rule) shapes.push(block(7, "Rule", scaled(boxes.rule)));
   }
   const text = (id: number, name: string, placeholder: string, box: Box, markdown: string) => {
-    const paragraphs = markdownParagraphs(markdown);
+    const parts = markdownParts(markdown);
     const size = opening ? BODY_SIZE.opening : BODY_SIZE.content;
-    shapes.push(
-      textShape(id, name, placeholder, scaled(box), paragraphs, {
-        size: size * points * pptxFit(paragraphs, box, size),
-        colour: opening ? "tx2" : "tx1",
-        link,
-      }),
-    );
+    const [only = []] = parts;
+    const style = (scale: number): TextStyle => ({
+      size: size * points * scale,
+      colour: opening ? "tx2" : "tx1",
+      link,
+    });
+    if (parts.length < 2 && !isPptxTable(only)) {
+      const fit = pptxFit(only, box, size);
+      shapes.push(textShape(id, name, placeholder, scaled(box), only, style(fit)));
+      return;
+    }
+    // Text and tables one under the other, each as high as it is thought to be.
+    const fit = partsFit(parts, box, size);
+    const heights = partHeights(parts, box.w, size * fit);
+    let y = box.y;
+    let first = true;
+    parts.forEach((part, at) => {
+      const place = scaled({ ...box, y, h: heights[at] as number });
+      const number = id * 1000 + at;
+      if (isPptxTable(part)) {
+        const rows = rowHeights(part, box.w, size * fit).map((height) => height * emu);
+        shapes.push(
+          tableXml(
+            number,
+            place,
+            part,
+            rows,
+            style(fit),
+            rowLine(deck.theme, layout === "section"),
+          ),
+        );
+      } else {
+        // The slide's first text is its body; the rest are boxes of their own.
+        shapes.push(textShape(number, name, first ? placeholder : "", place, part, style(fit)));
+        first = false;
+      }
+      y += (heights[at] as number) + PART_GAP * size * fit;
+    });
   };
   if (boxes.body) text(3, "Body", BODY_PLACEHOLDER, boxes.body, body);
   if (boxes.second) text(4, "Second column", "", boxes.second, secondBody);
