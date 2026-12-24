@@ -780,7 +780,9 @@ export class ChatOutbox {
         const started = this.session();
         let message: Message = item;
         try {
-          message = await this.client.send(item.room, item.draft, sendOptions(item));
+          // The queue moves on at the deadline: a send that outlived it could post a message the
+          // person has since discarded.
+          message = await this.client.send(item.room, item.draft, { ...sendOptions(item), signal });
         } catch (error) {
           if (!isDuplicate(error)) {
             // Offline, or the account left (or this queue was retired) mid-replay: the SDK keeps

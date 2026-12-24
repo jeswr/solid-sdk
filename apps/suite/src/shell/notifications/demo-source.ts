@@ -6,6 +6,7 @@ import type {
   SuiteNotification,
 } from "../lib/notifications-model";
 import { seedDigestNotifications } from "./demo-digest";
+/** Example notifications of every kind, for the component gallery and tests. */
 export function demoNotifications(now = new Date()): SuiteNotification[] {
   const earlier = new Date(now);
   earlier.setDate(earlier.getDate() - 1);
@@ -77,8 +78,9 @@ export function demoNotifications(now = new Date()): SuiteNotification[] {
 export function createDemoNotificationSource(
   now = new Date(),
   includeDigest = false,
+  examples: (now: Date) => SuiteNotification[] = demoNotifications,
 ): NotificationSource & AccessDecider {
-  let items = [...demoNotifications(now), ...(includeDigest ? seedDigestNotifications(now) : [])];
+  let items = [...examples(now), ...(includeDigest ? seedDigestNotifications(now) : [])];
   const listeners = new Set<() => void>();
   const changed = () => {
     for (const listener of listeners) listener();

@@ -1,12 +1,14 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { en } from "@jeswr/suite-i18n";
 import { useT } from "@jeswr/suite-i18n/react";
 
 import { X } from "lucide-react";
 import { Avatar } from "radix-ui";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { placeSuggestions } from "./place-suggestions.js";
 import { Button } from "./primitives.js";
 import { hasSharingContent, type SharingState, SharingStatus } from "./state.js";
 
@@ -128,6 +130,11 @@ export interface PeoplePickerProps {
   /** Accessible input label when the picker selects groups or other named recipients. */
   label?: string;
   addLabel?: string;
+  /** False when the host's own button also takes the typed entry; Enter still adds it here. */
+  addButton?: boolean;
+  placeholder?: string;
+  /** Replaces the hint under the field, e.g. when it also finds groups. */
+  help?: string;
   contacts: { people: readonly SharingPerson[]; state: SharingState; onRetry?: () => void };
   value: readonly SharingPerson[];
   onChange: (people: SharingPerson[]) => void;
@@ -139,6 +146,9 @@ export interface PeoplePickerProps {
 export function PeoplePicker({
   label,
   addLabel,
+  addButton = true,
+  placeholder,
+  help,
   contacts,
   value,
   onChange,
@@ -149,6 +159,7 @@ export function PeoplePicker({
   const t = useT();
   const id = useId();
   const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [activeWebId, setActiveWebId] = useState<string | null>(null);
   const [error, setError] = useState<EntryError>();
@@ -168,10 +179,14 @@ export function PeoplePicker({
           !value.some((selected) => selected.webId === person.webId),
       )
     : [];
-  const results = candidates.filter((person) =>
-    `${personName(person, profiles[person.webId])} ${person.displayName ?? ""} ${person.webId} ${person.emails?.join(" ") ?? ""}`
-      .toLowerCase()
-      .includes(query.toLowerCase()),
+  const sought = query.trim().toLowerCase();
+  // The name and the account ID are on screen. An email isn't, so it matches only as a person
+  // would type one, from its start.
+  const results = candidates.filter(
+    (person) =>
+      `${personName(person, profiles[person.webId])} ${person.displayName ?? ""} ${person.webId}`
+        .toLowerCase()
+        .includes(sought) || person.emails?.some((email) => email.toLowerCase().startsWith(sought)),
   );
   const active = results.findIndex((person) => person.webId === activeWebId);
   const activePerson = results[active];
@@ -179,6 +194,28 @@ export function PeoplePicker({
   // misses and contact load states are inline feedback, not an open suggestion list.
   const prompt = !query && !results.length && contacts.state.kind === "ready";
   const expanded = open && !offline && (results.length > 0 || prompt);
+  // The list floats in the browser's top layer: over what follows, unclipped by a scrolling dialog,
+  // yet still inside that dialog in the document, so its modal focus and hiding rules include it.
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    const input = inputRef.current;
+    // Without popover support the list opens in the page, below the field.
+    if (!expanded || !list?.showPopover || !input) return;
+    list.popover = "manual";
+    list.showPopover();
+    // The field moves for many reasons (scrolling, a keyboard, a dialog still sliding in, a message
+    // above it), and most send no event, so follow it each frame for as long as the list is open.
+    let frame = 0;
+    const follow = () => {
+      placeSuggestions(list, input);
+      frame = requestAnimationFrame(follow);
+    };
+    follow();
+    return () => {
+      cancelAnimationFrame(frame);
+      if (list.isConnected) list.hidePopover();
+    };
+  }, [expanded]);
   useEffect(() => {
     if (expanded && active >= 0)
       document.getElementById(`${id}-option-${active}`)?.scrollIntoView?.({ block: "nearest" });
@@ -263,6 +300,7 @@ export function PeoplePicker({
           className="su-input"
           role="combobox"
           autoComplete="off"
+          placeholder={placeholder}
           value={query}
           disabled={offline}
           aria-autocomplete="list"
@@ -306,12 +344,14 @@ export function PeoplePicker({
             }
           }}
         />
-        <Button disabled={offline} onClick={addEntry}>
-          {addLabel ?? t("sharing.addPerson")}
-        </Button>
+        {addButton && (
+          <Button disabled={offline} onClick={addEntry}>
+            {addLabel ?? t("sharing.addPerson")}
+          </Button>
+        )}
       </div>
       <p className="su-muted" id={`${id}-help`}>
-        {offline ? t("sharing.reconnect") : t("sharing.lookup")}
+        {offline ? t("sharing.reconnect") : (help ?? t("sharing.lookup"))}
       </p>
       {error && (
         <p className="su-error" role="alert" id={`${id}-error`}>
@@ -319,11 +359,14 @@ export function PeoplePicker({
         </p>
       )}
       <div
+        ref={listRef}
         role="listbox"
         id={`${id}-list`}
         aria-label={t("apps.contacts")}
         className="su-contact-list"
         hidden={!expanded}
+        // A press on the list, or its scrollbar, leaves focus in the field, which keeps it open.
+        onMouseDown={(event) => event.preventDefault()}
       >
         {prompt && (
           <div
@@ -348,7 +391,6 @@ export function PeoplePicker({
             id={`${id}-option-${index}`}
             key={person.webId}
             className="su-contact-option"
-            onMouseDown={(event) => event.preventDefault()}
             onClick={() => add(person)}
           >
             <PersonLabel person={person} profile={profiles[person.webId]} />

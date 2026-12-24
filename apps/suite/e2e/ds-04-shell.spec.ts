@@ -71,17 +71,12 @@ for (const [route, states] of Object.entries(fixtures)) {
       }
       await reflow(page);
       if (state === "embedded") {
-        const sheet = page.getByRole("dialog", { name: "Details", exact: true });
-        // The responsive default closes desktop details at the breakpoint. Wait for the
-        // toggle to settle before deciding, so a mid-animation sheet isn't toggled closed.
+        const sheet = page.getByRole("dialog", { name: "File details", exact: true });
+        // Below the breakpoint the pane is a sheet, which may already be open: it then covers its toggle.
         const toggle = page.getByRole("button", { name: "Toggle details pane" });
-        await expect(toggle).toHaveAttribute("aria-expanded", /^(true|false)$/);
-        await expect(async () => {
-          const before = await toggle.getAttribute("aria-expanded");
-          await page.waitForTimeout(250);
-          expect(await toggle.getAttribute("aria-expanded")).toBe(before);
-        }).toPass();
-        if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+        await expect(toggle.or(sheet).first()).toBeVisible();
+        await page.waitForTimeout(250);
+        if (!(await sheet.isVisible())) await toggle.click();
         await expect(sheet).toBeVisible();
         const content = sheet.getByRole("region", { name: "Details", exact: true });
         await expect(content).toHaveCSS("padding", "0px");
@@ -134,8 +129,9 @@ test("responsive regions, sidebar groups and drawers", async ({ page }, info) =>
     await expect(page.locator(".ds04-tabs")).toBeVisible();
     await expect(page.locator(".ds04-rail")).toBeHidden();
   } else await expect(page.locator(".ds04-rail")).toBeVisible();
+  // On phones the header is as tall as its controls, plus its border.
   expect(await page.getByRole("banner").evaluate((el) => el.getBoundingClientRect().height)).toBe(
-    width < 768 ? 48 : 56,
+    width < 768 ? 49 : 56,
   );
   await reflow(page);
 });
@@ -164,7 +160,7 @@ test("keyboard skip link, persistent preferences and editable shortcut guards", 
   await page.reload();
   await expect(page).toHaveTitle("My Drive · Drive · Solid Suite");
   if ((page.viewportSize()?.width ?? 1280) < 1024)
-    await expect(page.getByRole("dialog", { name: "Details" })).toBeVisible();
+    await expect(page.getByRole("dialog", { name: "Q3 Budget" })).toBeVisible();
   else await expect(details).toHaveAttribute("aria-expanded", "true");
   await capture(page, info, "shell-persisted-details");
   await page.keyboard.press("]");
@@ -206,7 +202,7 @@ test("saved preferences with both regions open give one sheet below 1024px", asy
   await capture(page, info, "shell-saved-both-open");
   await page.keyboard.press("]");
   await expect(page.getByRole("dialog")).toHaveCount(1);
-  await expect(page.getByRole("dialog", { name: "Details" })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Q3 Budget" })).toBeVisible();
   await expect(sidebar).toHaveAttribute("aria-expanded", "false");
   await expect(details).toHaveAttribute("aria-expanded", "true");
   // DS-14: the auto-focused sheet close control exposes a tooltip above the sheet.

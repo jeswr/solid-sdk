@@ -1,9 +1,8 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 "use client";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useEffect, useRef } from "react";
+import { ShellLink, useShellNavigate } from "@/shell/shell-link";
 import type { DataCategory } from "../lib/model/domains";
 import { DOMAINS } from "../lib/model/domains";
 import { shortcutsEnabled } from "../state/shortcuts";
@@ -22,7 +21,7 @@ export function DomainNavigation({
 }) {
   const labels = useHomeLabels();
   const row = useRef<HTMLFieldSetElement>(null);
-  const router = useRouter();
+  const navigate = useShellNavigate();
   // biome-ignore lint/correctness/useExhaustiveDependencies: scroll on route changes and when counts first appear
   useEffect(() => {
     // Move the row only: scrollIntoView would also scroll the page down to it on arrival.
@@ -53,17 +52,17 @@ export function DomainNavigation({
       const domain = DOMAINS[Number(event.key) - 1];
       if (domain) {
         event.preventDefault();
-        router.push(domainHref(domain.id));
+        navigate(domainHref(domain.id));
       }
     };
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
-  }, [router]);
+  }, [navigate]);
   return (
     <nav className="hm-domain-nav" aria-label="Life domains">
       <fieldset className="hm-domain-row" aria-label="Choose a domain" ref={row}>
         {domains.map((domain) => (
-          <Link
+          <ShellLink
             className="hm-domain-tab"
             key={domain.id}
             href={domainHref(domain.id)}
@@ -78,7 +77,7 @@ export function DomainNavigation({
                 <span className="hm-sr-only"> items</span>
               </span>
             ) : null}
-          </Link>
+          </ShellLink>
         ))}
       </fieldset>
     </nav>

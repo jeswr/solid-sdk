@@ -282,7 +282,7 @@
   display: none;
 }
 .con-table .suite-table-viewport {
-  max-height: calc(100dvh - 250px);
+  max-height: calc(100dvh - var(--music-bar-h, 0px) - 250px);
 }
 .con-person {
   display: flex;
@@ -671,7 +671,7 @@
     text-overflow: ellipsis;
   }
   .con-table .suite-table-viewport {
-    max-height: calc(100dvh - 280px);
+    max-height: calc(100dvh - var(--music-bar-h, 0px) - 280px);
   }
   .con-table th {
     visibility: hidden;

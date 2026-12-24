@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { coalesceReads, JOIN_WINDOW_MS } from "../src/lib/session/coalesce-reads";
 
 const URL_A = "https://pod.example/a.ttl";
@@ -165,4 +165,60 @@ it("lets go of a joined body while its callers' signal lives on", async () => {
     expect(original?.deref() === undefined).toBe(true);
   });
   expect(signal.aborted).toBe(false);
+});
+
+describe("a caller's long-lived signal (review 20)", () => {
+  /** How many abort listeners a read leaves on its caller's signal. */
+  function counted() {
+    const { signal } = new AbortController();
+    const listeners = new Set<unknown>();
+    const { addEventListener, removeEventListener } = signal;
+    signal.addEventListener = (type: string, listener: EventListener, options?: object) => {
+      listeners.add(listener);
+      addEventListener.call(signal, type, listener, options);
+    };
+    signal.removeEventListener = (type: string, listener: EventListener) => {
+      listeners.delete(listener);
+      removeEventListener.call(signal, type, listener);
+    };
+    return { signal, listeners };
+  }
+  const drain = async (response: Response) => {
+    const reader = response.body?.getReader();
+    while (reader && !(await reader.read()).done);
+  };
+
+  it.each([
+    ["text()", (response: Response) => response.text()],
+    ["arrayBuffer()", (response: Response) => response.arrayBuffer()],
+    ["its stream", drain],
+  ])("keeps no listener once the body was read with %s", async (_, read) => {
+    const { signal, listeners } = counted();
+    const fetch = coalesceReads(async () => new Response("body"));
+    const [first, second] = await Promise.all([fetch(URL_A, { signal }), fetch(URL_A, { signal })]);
+    expect(listeners.size).toBe(2);
+    await read(first);
+    await vi.waitFor(() => expect(listeners.size).toBe(1));
+    await read(second);
+    await vi.waitFor(() => expect(listeners.size).toBe(0));
+  });
+
+  it("keeps none for a response without a body", async () => {
+    const { signal, listeners } = counted();
+    const fetch = coalesceReads(async () => new Response(null, { status: 204 }));
+    await fetch(URL_A, { method: "HEAD", signal });
+    expect(listeners.size).toBe(0);
+  });
+
+  it("keeps it while a reader has let go of an unfinished body", async () => {
+    const { signal, listeners } = counted();
+    const fetch = coalesceReads(async () => new Response("body"));
+    const response = await fetch(URL_A, { signal });
+    const reader = response.body?.getReader();
+    reader?.releaseLock();
+    await Promise.resolve();
+    expect(listeners.size).toBe(1);
+    expect(await response.text()).toBe("body");
+    await vi.waitFor(() => expect(listeners.size).toBe(0));
+  });
 });

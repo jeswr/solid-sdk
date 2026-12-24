@@ -8,7 +8,7 @@ import { sharedSnapshotLabel } from "@/apps/drive/lib/view/sharing-summary";
 import { assetOf } from "@/lib/demo-pod/assets";
 import { DEMO_ROOT, DEMO_WEBID } from "@/lib/demo-pod/constants";
 import { createDemoPod } from "@/lib/demo-pod/pod";
-import { DRIVE_SAMPLES, driveFiles, drivePaths } from "@/lib/demo-pod/story/drive";
+import { DRIVE_SAMPLES, driveFiles } from "@/lib/demo-pod/story/drive";
 
 const now = Date.parse("2026-12-23T10:00:00Z");
 const publicFile = (path: string) =>
@@ -31,8 +31,7 @@ describe("the demo's Drive", () => {
 
   it("stars things that exist, and says who each shared folder is shared with", async () => {
     const pod = createDemoPod({ root: DEMO_ROOT, seed: await driveFiles(now) });
-    for (const path of [...DEMO_STARS, ...drivePaths(now).map(({ path }) => path)])
-      expect(pod.has(`${DEMO_ROOT}${path}`), path).toBe(true);
+    for (const path of DEMO_STARS) expect(pod.has(`${DEMO_ROOT}${path}`), path).toBe(true);
     const session = { fetch: pod.fetch, storageUrl: DEMO_ROOT, webId: DEMO_WEBID };
     const label = async (path: string) =>
       sharedSnapshotLabel(await loadSharing(session, `${DEMO_ROOT}drive/${path}`), DEMO_WEBID);

@@ -14,7 +14,7 @@ export function HomeDomainRoute() {
   if (!params) return <LoadingSkeleton preset="grid" />;
   const id = params.domain;
   if (id !== UNCATEGORISED.id && !DOMAINS.some((entry) => entry.id === id)) notFound();
-  return <HomePage domain={id} />;
+  return <HomePage domain={id} landing={false} />;
 }
 
 /** Reads the domain and item ref on the client, so the native export's placeholder page works too. */

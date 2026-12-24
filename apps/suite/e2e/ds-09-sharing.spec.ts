@@ -266,7 +266,7 @@ test("consent: keyboard cancel, deny, share and focus return", async ({ page }, 
 test("permissions: keyboard expand, toggle, undo and confirm revoke", async ({ page }, info) => {
   await page.goto("/dev/components/permission-row");
   const collapsed = page.locator('[data-fixture="Collapsed"]');
-  const trigger = collapsed.getByRole("button", { name: /MaraCoach.*Show details/ });
+  const trigger = collapsed.getByRole("button", { name: /MaraCoach.*(Show|Hide) details/ });
   await tabTo(page, trigger);
   await page.keyboard.press("Enter");
   await expect(trigger).toHaveAttribute("aria-expanded", "true");

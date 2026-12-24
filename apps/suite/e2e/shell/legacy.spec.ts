@@ -27,7 +27,9 @@ test("demo recovery and legacy contact persists with the selected folders and ap
     .getByLabel("Legacy contact WebID", { exact: true })
     .fill("https://jordan.example/profile/card#me");
   await page.getByLabel("Display name", { exact: true }).fill("Jordan");
-  await page.getByLabel("Access scope", { exact: true }).selectOption("containers");
+  await page
+    .getByRole("combobox", { name: "Access scope", exact: true })
+    .selectOption("containers");
   await page.getByRole("checkbox", { name: "Photos /drive/Photos/", exact: true }).check();
   await page.getByRole("checkbox", { name: "Work /drive/Work/", exact: true }).check();
   await page.getByRole("button", { name: "Add legacy contact", exact: true }).click();

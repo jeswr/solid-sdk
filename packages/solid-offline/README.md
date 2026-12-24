@@ -256,12 +256,45 @@ Creates without a name receive a stable `offline-<uuid>` name. Named Solid creat
 
 `pending()` includes waiting, replaying, failed and conflicted items, ordered by creation time
 with FIFO ties. `replay(storage, { onProgress, signal })` sends sequentially with the original
-validators. Network failure leaves the current item waiting and stops the pass; other errors
-mark it failed with a readable error. A 412 records a conflict and holds all items for that
+validators. A network failure, or a send that passes its deadline, leaves the current item
+waiting and stops the pass; other errors mark it failed with a readable error. A 412 records a conflict and holds all items for that
 URL while other URLs continue. `retry(id?)` requeues one or all failed items and replays using
 the client supplied by `withOutbox` or the most recent `replay`. Progress is reported per item
 in bytes at start `(0, size)` and successful completion `(size, size)`; streaming upload
 progress is a later improvement. Deletes have size zero.
+
+Enqueueing, `discard` and `discardQuarantined` never wait for a request. Only sending takes the
+queue's lock, so one that never answers cannot keep a new change from being stored. Every send,
+opted-in online attempt and conflict resolution has a deadline: 60 s plus 1 s per 32 KB of body, or
+`createOutbox({ sendTimeout: (size) => ms })`. A change queued during a pass goes out in that pass,
+after earlier changes to its resource. Each keeps its own validator: a second change made against
+the same version as the first is refused with 412 and becomes a conflict. The queue cannot tell
+whether its author had seen the first one, so it never overwrites it in silence.
+
+A send without an answer (a dropped connection, a deadline, a tab closed mid-send) may have been
+applied. If sending it again is refused with 412, the outbox reads the resource: identical bytes
+of the same media type mean that the change arrived, and the item is removed instead of becoming a
+conflict. A repeated
+delete of a missing resource, and a repeated create of a folder that now exists, also count as
+done. A server that rewrites RDF still yields a conflict. Guarded items are left to their delegate.
+A create whose error carries `committedUrl` did commit and is never sent again. An unguarded create
+whose name the server picks (LWS, or no name) cannot be checked, so after any unclear result
+(everything except 429) it becomes `failed` with a reason and is sent again only by `retry`. Do not
+queue a write with `ifMatch: '*'` that a newer save can overtake: its repeat overwrites that save.
+
+`createOutbox({ webId, automaticRetry: true })` treats 408, 429 and 5xx as temporary, except 501
+and 507 (storage full), which time does not mend. The item stays waiting, the pass stops, and a
+timer sends again after `Retry-After` (at most 15 minutes) or a backoff from 5 seconds to 5
+minutes. The waiting item's `error` holds the reason of its last refusal or passed deadline. After a
+day and at least ten such sends the item becomes `failed` with that reason; a lost connection never
+counts, so being offline fails nothing. All tabs wait for the retry time; `retry()` does not. The timer also covers network failures
+and changes queued while online, stops at `close()`, when the last `replay`'s signal aborts and
+while the browser is offline, and uses the client of the last `withOutbox` or `replay`. Items
+that were refused least go first, so one refused resource does not hold up the rest, but never ahead
+of an earlier change to the same resource or to a folder above or below it. A lost connection keeps
+the order as it was. An opted-in online
+write joins the queue while an earlier change to its resource waits. Without this option such a
+refusal marks the item failed until `retry`, for applications that schedule their own passes.
 
 `enqueue({ ..., initialStatus: 'failed' })` stores an intent that replay skips until an explicit
 `retry(id)`, for imports that must keep a failure visible; the default is `'waiting'`, and any
@@ -374,7 +407,9 @@ conflict resolutions. Its `GuardedDelivery` snapshot contains `op`, `url`, optio
 `Uint8Array | null` body. `purpose` is `replay`, `resolve-mine`, or `resolve-both`. Resolution
 supplies the actual overwrite or copy request, with the fresh validator or create-only name.
 Delegates receive the underlying StorageClient and an AbortSignal; use that client rather than
-the queue decorator to avoid recursive delivery. Body, options and assertions are defensive copies.
+the queue decorator to avoid recursive delivery. The signal aborts at the deadline and on `close()`,
+and ends every request of that client. Pass it to any other request the delegate makes: the queue
+moves on at the deadline, and a request left running could write a change that was since discarded. Body, options and assertions are defensive copies.
 Delegate network, precondition and other replay errors follow the usual queue classification.
 Failed resolution retains the conflict, as it does for unguarded requests.
 `keepalive` survives guarded write/writeRdf/create/delete online attempts, queuing and conflict
@@ -407,7 +442,10 @@ else throws `TypeError` before storage opens. Omitting it keeps the default queu
 **Logout purges read caches but retains the outbox.** `offline.close()`/`logout()` removes online
 listeners and aborts replay; instantiate/register the next client only for its active session.
 The configured queue's WebID must match `createOfflineClient`'s WebID. `outbox.close()` releases
-its listeners and delegates without purging persisted items. Browser Web Locks serialize replay across tabs;
+its listeners and delegates without purging persisted items. Browser Web Locks serialize sending across tabs
+(not enqueueing), and the browser releases the lock of a closed tab. Storing a change takes a second lock,
+`outboxStoreLock(databaseName)`, which is never held during a request; code that deletes an emptied
+queue's database must hold both, the sending lock first;
 without Web Locks, only same-realm instances are serialized. Cross-tab changes refresh snapshots
 and emit `change`/`conflict` events without broadcasting bodies, credentials, URLs or ETags.
 Network failures after a server commits a mutation remain ambiguous; the queue does not promise

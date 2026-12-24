@@ -322,7 +322,7 @@ export class AccessRunner {
   /** Leaving asks first while a change is unfinished. Returns the release. */
   private hold(): () => void {
     this.busy += 1;
-    this.release ??= warnBeforeLeaving();
+    this.release ??= warnBeforeLeaving(undefined, { within: "/photos" });
     let held = true;
     return () => {
       if (!held) return;

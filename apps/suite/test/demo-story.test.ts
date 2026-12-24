@@ -108,6 +108,18 @@ it("opens links to places, bookings, decks, albums, rooms and people inside the 
   expect(page({ iri: PEOPLE.carol.webId, kind: "person", label: "Carol Wilder" })).toBe(
     "/contacts?q=Carol+Wilder",
   );
+  const inPod = (path: string) =>
+    page({ iri: `${DEMO_ROOT}${path}`, kind: "link", label: "Saved" }) ?? "";
+  // The pod names trips and media items, with or without an extension.
+  for (const path of ["trips/jwbulb3l", "trips/a.ttl#it", "trips/reservations/r1"])
+    expect(inPod(path)).toBe("/trips");
+  for (const name of ["3f2c", "import-1.ttl"])
+    expect(inPod(`media/${name}#it`)).toBe(
+      `/media/item?${new URLSearchParams({ ref: `${DEMO_ROOT}media/${name}` })}`,
+    );
+  expect(inPod("media/")).toBe("/media");
+  for (const path of ["media/covers/1.jpg", "media/settings/goal.ttl", "trips/ticket.pdf"])
+    expect(inPod(path)).toMatch(/^\/drive\/p\//);
   const file = `${DEMO_ROOT}money/receipt.pdf`;
   expect(page({ iri: file, kind: "link", label: "Receipt" })).toMatch(/^\/drive\/p\//);
   // Everything else keeps its ordinary link.

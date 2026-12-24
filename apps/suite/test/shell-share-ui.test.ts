@@ -149,7 +149,12 @@ it("names people from their public profiles, and always shows whose account it i
   expect(
     screen.getByRole("listitem", { name: "https://pod.example/unknown/profile/card#me" }),
   ).toBeTruthy();
-  expect(session.fetch).not.toHaveBeenCalled();
+  // The account's credentials are for its own contacts, never for another person's profile.
+  for (const [input] of vi.mocked(session.fetch).mock.calls) {
+    const url = input instanceof Request ? input.url : String(input);
+    expect(url.startsWith(root)).toBe(true);
+    expect(url).not.toContain("/bo/");
+  }
 });
 it("does not show an unconfirmed grant and locks the confirmed list after forbidden writes", async () => {
   const adapter = new MemorySharingAdapter(initial, 0);
@@ -214,6 +219,31 @@ it("keeps its Undo toast inside the modal while the page has its own region", as
     expect(screen.getByRole("listitem", { name: "https://example.org/ash#me" })).toBeTruthy(),
   );
 });
+it("shows its message under the title on phones, clear of Done", async () => {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn((query: string) => ({
+      matches: query === "(max-width: 767px)",
+      addEventListener() {},
+      removeEventListener() {},
+    })),
+  );
+  render(h(ShareDialog, defaults()));
+  const dialog = await loaded();
+  const row = screen.getByRole("listitem", { name: "Ash Reed" });
+  fireEvent.keyDown(within(row).getByRole("combobox"), { key: "ArrowDown" });
+  fireEvent.click(screen.getByRole("option", { name: "Remove access" }));
+  const undo = await screen.findByRole("button", { name: "Undo" });
+  const region = undo.closest<HTMLElement>("[data-sonner-toaster]");
+  expect(region?.dataset.yPosition).toBe("top");
+  // In the page's order too: after the title, before everything it describes.
+  const before = (a: Element, b: Element) =>
+    !!(a.compareDocumentPosition(b) & window.Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(before(within(dialog).getByRole("heading", { name: /Share Project notes/ }), undo)).toBe(
+    true,
+  );
+  expect(before(undo, within(dialog).getByRole("region", { name: "Add people" }))).toBe(true);
+});
 it("keeps owner and inherited rows read-only and gates roles, expiry and general access", async () => {
   render(
     h(ShareDialog, {
@@ -240,7 +270,9 @@ it("keeps owner and inherited rows read-only and gates roles, expiry and general
   expect(screen.getByRole("link", { name: "Inherited from My storage" }).getAttribute("href")).toBe(
     "https://example.org/storage/",
   );
-  expect((screen.getByRole("radio", { name: "1 day" }) as HTMLButtonElement).disabled).toBe(true);
+  // End dates this storage can't enforce are explained in one line, not offered.
+  expect(screen.queryByRole("radio", { name: "1 day" })).toBeNull();
+  expect(screen.getByText("Not available on this storage")).toBeTruthy();
   expect(screen.queryByText("What is this for?")).toBeNull();
   expect(screen.queryByText("Notify people")).toBeNull();
   fireEvent.keyDown(screen.getByRole("combobox", { name: "New person's role" }), {

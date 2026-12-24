@@ -13,6 +13,8 @@ export const preferencesSchema = z.object({
   theme: z.enum(["system", "light", "dark"]).catch("system"),
   density: z.enum(["comfortable", "compact"]).catch("comfortable"),
   fontScale: z.enum(["90", "100", "110"]).catch("100"),
+  /** "system" = the clock that is usual for the date locale. */
+  timeFormat: z.enum(["system", "12", "24"]).catch("system"),
   motion: z.enum(["system", "reduce"]).catch("system"),
   appColours: z.boolean().catch(true),
   startPage: z.enum(["/home", "/drive", "/docs", "/tasks", "/permissions"]).catch(START_PAGE),
@@ -151,6 +153,7 @@ export const POD_SYNCED_KEYS = [
   "theme",
   "density",
   "fontScale",
+  "timeFormat",
   "motion",
   "appColours",
   "startPage",

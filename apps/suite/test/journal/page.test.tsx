@@ -13,7 +13,12 @@ vi.mock("../../src/apps/journal/state/journal-context", () => ({
   useJournal: () => state,
   useDrafts: () => useSyncExternalStore(state.drafts.subscribe, state.drafts.getSnapshot),
 }));
-vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams() }));
+const asked = vi.hoisted(() => ({ search: "", replace: vi.fn() }));
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/journal",
+  useRouter: () => ({ replace: asked.replace }),
+  useSearchParams: () => new URLSearchParams(asked.search),
+}));
 vi.mock("@/shell/app-frame", () => ({
   AppFrame: ({ children, sidebar, search }: FrameProps) => (
     <div>
@@ -646,4 +651,15 @@ it("moves between views by links that say which is open", async () => {
   await act(async () => links[1]?.click());
   expect(location.search).toBe("?view=calendar");
   expect(links[1]?.getAttribute("aria-current")).toBe("page");
+});
+
+it("starts an entry when the launcher asks for one, once", async () => {
+  asked.search = "create=entry";
+  try {
+    await render();
+    await type(words(), "From the launcher");
+    expect(asked.replace).toHaveBeenCalledExactlyOnceWith("/journal");
+  } finally {
+    asked.search = "";
+  }
 });

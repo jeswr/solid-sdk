@@ -241,10 +241,26 @@ separate IndexedDB queue; `localBody(conflictId)` (or item ID) asynchronously re
   IDs, unsafe IRIs, language tags or prefix mappings. Omit queued Turtle prefixes. Generated create names stay stable for replay. Use named StorageClient
   creates for conflict copies so Solid sends `If-None-Match: *`; never unconditional overwrites.
 - Replay one item at a time in creation order with FIFO ties and recorded validators. Network
-  failure returns the item to waiting and stops. A 412 persists a conflict and holds the same
+  failure or a passed deadline (`sendTimeout`, default 60 s plus 1 s per 32 KB) returns the item to
+  waiting and stops. A 412 persists a conflict and holds the same
   URL while other URLs proceed. Other failures become failed items with readable errors.
   `retry(id?)` uses the decorated client or latest replay client. Per-item progress is only
   `(0, size)` and successful `(size, size)`; streaming progress is deferred.
+- Only sending and conflict resolution take the queue lock. Never make `enqueue` or `discard` wait
+  for it: a hung request would then keep a person's change from being stored.
+- To delete an emptied queue's database, hold the queue lock and then `outboxStoreLock(name)`, and
+  look inside again under both. The queue lock alone does not keep `enqueue` out.
+- An unanswered send is ambiguous. Its repeat may meet its own effect as a 412, so the outbox
+  compares the stored bytes and media type before recording a conflict, for unguarded items only;
+  delegates check their own outcome. Never resend an unguarded create whose name the server picks
+  after an unclear result: it is failed until `retry(id)`. Two queued changes keep their own validators: do not chain ETags.
+- Pass `automaticRetry: true` when the application does not schedule its own passes: 408, 429 and
+  5xx (except 501/507) then stay waiting and a timer resends after Retry-After or a backoff. Show a waiting
+  item's `error`; after a day of refusals it is failed. Without the option they are failed at once,
+  until `retry(id)`.
+- A delegate's `ctx.storage` ends with `ctx.signal`. Pass `ctx.signal` to every other request the
+  delegate makes: the queue moves on at the deadline, and a request that survives it could still
+  write a change that was discarded or sent again.
 - `enqueue` accepts `initialStatus: 'waiting' | 'failed'` (default waiting; other values throw
   `TypeError` before storing). A failed intent is skipped by replay until `retry(id)`.
   `discard(id)` takes an item ID (a conflict ID matches nothing) and deletes the intent in any

@@ -1,13 +1,15 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
 import { createPodAuth, type PodAuth } from "@jeswr/pod-auth";
-import { createAccountManager } from "@jeswr/pod-auth/accounts";
+import { type AccountManager, createAccountManager } from "@jeswr/pod-auth/accounts";
 import { createMemoryStore, createMockOp } from "@jeswr/pod-auth/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   accountId,
   LEGACY_PURGED_KEY,
   PENDING_DISCARDS_KEY,
+  RESTORE_TIMEOUT_MS,
   SolidBackend,
   type SolidBackendOptions,
 } from "../src/shell/session/solid-backend";
@@ -832,6 +834,215 @@ describe("purging the single-session backend's credentials", () => {
     expect(throwing).toHaveBeenCalledOnce();
     expect(values.has(LEGACY_PURGED_KEY)).toBe(false);
     warn.mockRestore();
+  });
+});
+
+describe("a session that cannot be checked at start-up", () => {
+  /** Alice and Bob signed in on an earlier visit; `alice` says how her provider answers now. */
+  async function reloaded() {
+    const f = fixture();
+    const first = f.backend();
+    const alice = await f.signIn(first, "alice");
+    const bob = await f.signIn(first, "bob");
+    const network: { alice: "up" | "down" | "silent" } = { alice: "up" };
+    const reachable = globalThis.fetch;
+    const token = new URL("token", f.ops.alice.issuer).href;
+    vi.stubGlobal("fetch", (async (input, init) => {
+      const request = new Request(input, init);
+      if (network.alice !== "up" && request.url === token) {
+        if (network.alice === "down") throw new TypeError("Failed to fetch");
+        await new Promise<never>((_resolve, reject) => {
+          request.signal.addEventListener("abort", () => reject(request.signal.reason));
+        });
+      }
+      return await reachable(request);
+    }) satisfies typeof fetch);
+    return { f, alice, bob, network, shell: f.backend() };
+  }
+
+  it("tells an unreachable provider from an ended grant, and restores on a later try", async () => {
+    const { f, alice, bob, network, shell } = await reloaded();
+    network.alice = "down";
+    const heard = vi.fn();
+    expect((await shell.restoreAll(heard)).map(({ id }) => id)).toEqual([bob.id]);
+    expect(heard.mock.calls.map(([account]) => account.id)).toEqual([bob.id]);
+    expect(shell.unverified(alice)).toBe(true);
+    expect(shell.unverified(bob)).toBe(false);
+    // An unverified account holds no credentials.
+    const sent = await f.during(() =>
+      expect(shell.fetchFor(alice)(`${f.roots.alice}x`)).rejects.toThrow("Sign in to continue"),
+    );
+    expect(sent).toEqual([]);
+
+    const bobFetch = shell.fetchFor(bob);
+    network.alice = "up";
+    heard.mockClear();
+    expect((await shell.restoreAll(heard, { again: true })).map(({ id }) => id).sort()).toEqual(
+      [alice.id, bob.id].sort(),
+    );
+    expect(heard.mock.calls.map(([account]) => account.id).sort()).toEqual(
+      [alice.id, bob.id].sort(),
+    );
+    expect(shell.unverified(alice)).toBe(false);
+    onlyFrom(await f.during(() => shell.fetchFor(alice)(`${f.roots.alice}x`)), "alice");
+    // The account that was live all along keeps its session.
+    expect((await bobFetch(`${f.roots.bob}x`)).status).toBe(200);
+  });
+
+  it("does not wait for a check that can never run, as when sign-in cannot start here", async () => {
+    const f = fixture();
+    const shell = f.backend({
+      createManager: () => {
+        throw new TypeError("redirectUri requires HTTPS");
+      },
+    });
+    const { alice } = await reloaded();
+    await expect(shell.restoreAll()).rejects.toThrow("redirectUri requires HTTPS");
+    expect(shell.unverified(alice)).toBe(false);
+  });
+
+  it("reports a refused grant as ended, not as unverified, and never tries it again", async () => {
+    const { f, alice, bob, shell } = await reloaded();
+    f.ops.alice.failRefresh("invalid_grant");
+    expect((await shell.restoreAll()).map(({ id }) => id)).toEqual([bob.id]);
+    expect(shell.unverified(alice)).toBe(false);
+    expect((await shell.restoreAll(undefined, { again: true })).map(({ id }) => id)).toEqual([
+      bob.id,
+    ]);
+    expect(shell.unverified(alice)).toBe(false);
+  });
+
+  it("hands over the other accounts while one provider does not answer, and then gives up on it", async () => {
+    const { alice, bob, network, shell } = await reloaded();
+    // Only the wait for a silent provider is shortened.
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    const limits = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockImplementation((ms) => timeout(ms === RESTORE_TIMEOUT_MS ? 300 : ms));
+    try {
+      network.alice = "silent";
+      const heard = vi.fn();
+      let settled = false;
+      const restoring = shell.restoreAll(heard).finally(() => {
+        settled = true;
+      });
+      await vi.waitFor(() => expect(heard).toHaveBeenCalledOnce());
+      expect(heard.mock.calls[0]?.[0].id).toBe(bob.id);
+      expect(settled).toBe(false);
+      // A second listener (StrictMode) hears of it too, and `again` joins the same round.
+      const late = vi.fn();
+      const joined = shell.restoreAll(late, { again: true });
+      expect(late.mock.calls.map(([account]) => account.id)).toEqual([bob.id]);
+      expect((await restoring).map(({ id }) => id)).toEqual([bob.id]);
+      expect(await joined).toEqual(await restoring);
+      expect(shell.unverified(alice)).toBe(true);
+    } finally {
+      limits.mockRestore();
+    }
+  });
+
+  it("does not revive a session that its storage refused when it tries again", async () => {
+    const { f, alice, bob, shell } = await reloaded();
+    await shell.restoreAll();
+    f.refuse.add(f.roots.alice);
+    await shell.fetchFor(alice)(`${f.roots.alice}x`);
+    expect(shell.unverified(alice)).toBe(false);
+    f.refuse.clear();
+    expect((await shell.restoreAll(undefined, { again: true })).map(({ id }) => id)).toEqual([
+      bob.id,
+    ]);
+  });
+
+  /** One tab of this browser profile, which can close with its work unfinished. */
+  function tab(f: ReturnType<typeof fixture>) {
+    let manager: AccountManager | undefined;
+    const shell = f.backend({
+      createManager: (options) => {
+        manager = createAccountManager({
+          ...options,
+          clientId: f.ops.alice.clientId,
+          redirectUri: f.ops.alice.redirectUri,
+          storage: f.storage,
+        });
+        return manager;
+      },
+    });
+    return { shell, close: () => manager?.dispose() };
+  }
+  const ids = (accounts: SuiteAccount[]) => accounts.map(({ id }) => id);
+  /** Resolves only if `work` needs no answer from a provider that never gives one. */
+  const promptly = <T>(work: Promise<T>) =>
+    Promise.race([
+      work,
+      new Promise<never>((_resolve, reject) => {
+        setTimeout(() => reject(new Error("still waiting")), 5_000);
+      }),
+    ]);
+
+  it("signs an unchecked account out for good while its provider is silent", async () => {
+    const { f, alice, bob, network } = await reloaded();
+    network.alice = "silent";
+    const first = tab(f);
+    const heard = vi.fn();
+    void first.shell.restoreAll(heard).catch(() => {});
+    await vi.waitFor(() => expect(heard).toHaveBeenCalledOnce());
+    expect(first.shell.unverified(alice)).toBe(true);
+    await promptly(first.shell.signOut(alice));
+    expect(first.shell.unverified(alice)).toBe(false);
+    first.close();
+    network.alice = "up";
+    expect(ids(await tab(f).shell.restoreAll())).toEqual([bob.id]);
+    expect(f.ops.alice.stats.revocations).toBeGreaterThan(0);
+  });
+
+  it("signs one account out for good while another account's check hangs", async () => {
+    const { f, alice, bob, network } = await reloaded();
+    network.alice = "silent";
+    const first = tab(f);
+    const heard = vi.fn();
+    void first.shell.restoreAll(heard).catch(() => {});
+    await vi.waitFor(() => expect(heard).toHaveBeenCalledOnce());
+    await promptly(first.shell.signOut(bob));
+    first.close();
+    network.alice = "up";
+    expect(ids(await tab(f).shell.restoreAll())).toEqual([alice.id]);
+  });
+
+  it("reports a refused grant at once, not when the slowest provider has answered", async () => {
+    const { f, bob, network, shell } = await reloaded();
+    network.alice = "silent";
+    f.ops.bob.failRefresh("invalid_grant");
+    const ended = vi.fn();
+    shell.onExpired(ended);
+    let settled = false;
+    void shell.restoreAll().finally(() => {
+      settled = true;
+    });
+    await vi.waitFor(() => expect(ended).toHaveBeenCalledExactlyOnceWith(bob.id));
+    expect(settled).toBe(false);
+  });
+
+  it("lets go of an account that another tab signed out, never of a newer sign-in", async () => {
+    const { f, alice, bob, network } = await reloaded();
+    network.alice = "down";
+    const first = tab(f);
+    const second = tab(f);
+    await first.shell.restoreAll();
+    await second.shell.restoreAll();
+    await first.shell.signOut(alice);
+    second.shell.signedOutElsewhere(alice);
+    expect(second.shell.unverified(alice)).toBe(false);
+
+    // Bob is live in the second tab, and signs in anew in the first before that tab hears of it.
+    const held = second.shell.fetchFor(bob);
+    await first.shell.signOut(bob);
+    network.alice = "up";
+    await f.signIn(first.shell, "bob");
+    second.shell.signedOutElsewhere(bob);
+    await expect(held(`${f.roots.bob}x`)).rejects.toThrow("Sign in to continue");
+    expect(await second.shell.restoreAll(undefined, { again: true })).toEqual([]);
+    expect((await first.shell.fetchFor(bob)(`${f.roots.bob}x`)).status).toBe(200);
+    expect(ids(await tab(f).shell.restoreAll())).toEqual([bob.id]);
   });
 });
 

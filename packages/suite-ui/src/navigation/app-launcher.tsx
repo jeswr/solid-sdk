@@ -125,7 +125,10 @@ export function AppLauncher({
           aria-label={t("navigation.apps")}
           onOpenAutoFocus={(event) => {
             event.preventDefault();
-            input.current?.focus();
+            // On a touch screen the filter would raise the keyboard over the apps.
+            if (window.matchMedia?.("(pointer: coarse)").matches)
+              (event.currentTarget as HTMLElement).focus();
+            else input.current?.focus();
           }}
         >
           <header className="suite-launcher-heading">

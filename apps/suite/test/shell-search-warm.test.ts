@@ -66,11 +66,7 @@ it("feeds complete paginated listings and parsed RDF; binary names need no body 
   engine.dispose();
 });
 
-it.each([
-  "failure",
-  "repeated cursor",
-  "oversized listing",
-])("never feeds an incomplete listing: %s", async (reason) => {
+it.each(["failure", "repeated cursor"])("never feeds an incomplete listing: %s", async (reason) => {
   const engine = createFakeRdfEngine();
   const index = await engine.createIndex();
   const list = vi.fn<StorageClient["list"]>();
@@ -80,12 +76,26 @@ it.each([
       .mockResolvedValueOnce(page([entry("plan.ttl")], cursor))
       .mockRejectedValueOnce(new Error("403"));
   if (reason === "repeated cursor") list.mockResolvedValue(page([entry("plan.ttl")], cursor));
-  if (reason === "oversized listing")
-    list.mockResolvedValue(page(Array.from({ length: 1001 }, (_, i) => entry(`${i}.ttl`))));
   const fetch = vi.fn();
   await warmSearchIndex(storage(list), index, fetch, new AbortController().signal);
   expect(index.size()).toBe(0);
   expect(fetch).not.toHaveBeenCalled();
+  engine.dispose();
+});
+
+// AUTHORED-BY Claude Opus 5.6
+it("takes the first thousand entries of a larger folder instead of dropping it", async () => {
+  const engine = createFakeRdfEngine();
+  const index = await engine.createIndex();
+  const put = vi.spyOn(index, "put");
+  const files = Array.from({ length: 1001 }, (_, i) =>
+    entry(`${i}.jpg`, { contentType: "image/jpeg" }),
+  );
+  const list = vi.fn<StorageClient["list"]>().mockResolvedValue(page(files));
+  await warmSearchIndex(storage(list), index, vi.fn(), new AbortController().signal);
+  const names = [...((put.mock.calls[0]?.[1] ?? []) as Iterable<{ object: { value: string } }>)];
+  const has = (name: string) => names.some((quad) => quad.object.value === name);
+  expect([has("0.jpg"), has("999.jpg"), has("1000.jpg")]).toEqual([true, true, false]);
   engine.dispose();
 });
 

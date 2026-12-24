@@ -70,6 +70,7 @@ it("shows connection identity, policy, unreadable notice and history, with match
           ...record,
           title: "Old assistant",
           expiresAt: new Date("2020-01-01Z"),
+          lastUsed: new Date("2019-12-05T12:00:00Z"),
           personalDataMode: `${MCP}NoPersonalData`,
           access: `${MCP}ReadWrite`,
         },
@@ -88,6 +89,8 @@ it("shows connection identity, policy, unreadable notice and history, with match
   expect(view.host.textContent).toContain("Previously connected");
   expect(view.host.textContent).toContain("Disconnected on 2026-11-02");
   expect(view.host.textContent).toContain("Expired");
+  expect(view.host.textContent).toContain("Last usedNot used yet");
+  expect(view.host.textContent).toContain("Last usedDec 5, 2019");
   expect(onNames).toHaveBeenLastCalledWith(
     expect.objectContaining({
       names: expect.objectContaining({ [record.client]: "Demo assistant" }),
