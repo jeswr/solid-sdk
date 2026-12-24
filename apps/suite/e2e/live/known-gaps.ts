@@ -21,11 +21,6 @@ const GAPS: { on: (at: typeof server) => boolean; reason: string; titles: string
   },
   {
     on: ({ acp }) => acp,
-    reason: "Chat gives a room's members access with WAC only",
-    titles: ["a room in Alice's pod takes messages from both, once Bob agrees to open it"],
-  },
-  {
-    on: ({ acp }) => acp,
     reason:
       "The server does not say who may write, so a viewer sees the editor until a save is refused",
     titles: [
