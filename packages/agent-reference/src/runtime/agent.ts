@@ -12276,7 +12276,10 @@ export class AgentRuntime {
 
   /** Save the current state and audit head for a host-managed checkpoint. */
   checkpoint(): Promise<void> {
-    return this.exclusive(async () => this.saveState());
+    return this.exclusive(async () => {
+      this.recordRateRefusals();
+      this.saveState();
+    });
   }
 
   /** Apply the retention policy now (it also runs before new conversations are opened). */
@@ -15395,7 +15398,8 @@ export class AgentRuntime {
     return end < 0 ? entries : entries.slice(0, end + 1);
   }
 
-  private persist(): void {
+  /** Refusals are counted in memory; write the count before a save marks them as kept. */
+  private recordRateRefusals(): void {
     if (this.pendingRateRefusals) {
       this.record({
         type: "rejection",
@@ -15408,6 +15412,9 @@ export class AgentRuntime {
       this.pendingRateRefusals = 0;
       this.rateRefusalDetails = [];
     }
+  }
+  private persist(): void {
+    this.recordRateRefusals();
     const prune =
       this.ledger.requiresTrustedCheckpoint && this.ledgerAuditTrusted
         ? this.ledger.preparePruning?.(
