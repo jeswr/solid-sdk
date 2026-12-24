@@ -1,0 +1,223 @@
+// AUTHORED-BY Claude Opus 5.6
+"use client";
+/** A trip in someone else's pod, to view. Everything on the page but the frame is their text. */
+import { NotATripError, readSharedTrip, type SharedTrip, tripBookings } from "@jeswr/solid-trips";
+import { Button, LoadingSkeleton, Toaster } from "@jeswr/suite-ui";
+import { ArrowLeft, TriangleAlert } from "lucide-react";
+import Link from "next/link";
+import { useEffect, useMemo, useState } from "react";
+import { AddToCalendar } from "@/apps/calendar/components/add-to-calendar";
+import { useForeignOwner } from "@/apps/drive/state/foreign-owner";
+import { OpenSharedLink } from "@/components/open-shared-link";
+import { AddressRefused, OtherPodFailure, WrongItem } from "@/components/other-pod-failure";
+import { formatDays } from "@/lib/dates";
+import { mayOpenAddress } from "@/lib/other-pods/address";
+import { rememberOpenedItem } from "@/lib/other-pods/opened-items";
+import { sharedTransport } from "@/lib/other-pods/transport";
+import type { PodSession } from "@/lib/session/pod-session";
+import { AppFrame, AppHeading } from "@/shell/app-frame";
+import { tripEntries } from "../lib/calendar-entries";
+import {
+  bookingsNamed,
+  knownBookings,
+  rememberBookings,
+  sharedTripsKey,
+  withheld,
+} from "../lib/shared";
+import { countdown, localDay } from "../lib/when";
+import { Itinerary } from "./itinerary";
+import { useNow } from "./use-now";
+import { ViewLinks } from "./view-links";
+import "./trips.css";
+
+const back = (
+  <Button asChild variant="outline">
+    <Link href="/trips">See your trips</Link>
+  </Button>
+);
+const device = () => window.localStorage;
+const some = (count: number) => (count === 1 ? "1 booking" : `${count} bookings`);
+
+export function SharedTripPage({
+  session,
+  url,
+  named,
+}: {
+  session: PodSession;
+  /** The trip's own address, which has the layout of one. */
+  url: string;
+  /** The file names of the bookings that its link mentions. */
+  named: readonly string[];
+}) {
+  const now = useNow();
+  const allowed = mayOpenAddress(session, url);
+  const [attempt, setAttempt] = useState(0);
+  const [found, setFound] = useState<SharedTrip>();
+  const [failure, setFailure] = useState<unknown>();
+  /** What the reader has agreed to open with their account. */
+  const [asked, setAsked] = useState<ReadonlySet<string>>(new Set());
+  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt reads again.
+  useEffect(() => {
+    if (!allowed) return setFailure(new AddressRefused());
+    const controller = new AbortController();
+    setFailure(undefined);
+    readSharedTrip(sharedTransport(session), url, controller.signal).then(
+      (trip) => {
+        if (!controller.signal.aborted) setFound(trip);
+      },
+      (error: unknown) => {
+        if (!controller.signal.aborted)
+          setFailure(error instanceof NotATripError ? new WrongItem() : error);
+      },
+    );
+    return () => controller.abort();
+  }, [session, url, allowed, attempt]);
+  const owner = useForeignOwner(session, url, allowed);
+  useEffect(() => {
+    // An account that was signed out meanwhile has had its list removed.
+    if (!found || session.active?.() === false) return;
+    const listed = rememberOpenedItem(device, sharedTripsKey(session.webId), {
+      url,
+      name: found.trip.name,
+      ...(owner && { owner }),
+      opened: Date.now(),
+    });
+    rememberBookings(device, session.webId, listed, {
+      url,
+      bookings: found.bookings.map(({ id }) => id),
+    });
+  }, [session, url, found, owner]);
+  const addresses = useMemo(
+    () => [url, ...bookingsNamed(url, [...knownBookings(device, session.webId, url), ...named])],
+    [session.webId, url, named],
+  );
+  const agreed = (to: readonly string[]) => {
+    setAsked((before) => new Set([...before, ...to]));
+    setAttempt((count) => count + 1);
+  };
+  const again = () => setAttempt((count) => count + 1);
+  const page = (content: React.ReactNode) => (
+    <AppFrame
+      app="trips"
+      sidebar={
+        <div className="tr-sidebar">
+          <ViewLinks className="tr-views" />
+        </div>
+      }
+    >
+      <div className="tr-page">{content}</div>
+      <Toaster />
+    </AppFrame>
+  );
+  if (failure !== undefined)
+    return page(
+      <>
+        <AppHeading>Shared trip</AppHeading>
+        <OtherPodFailure
+          session={session}
+          url={url}
+          error={failure}
+          kind="trip"
+          addresses={addresses}
+          back={back}
+          onGranted={() => agreed(addresses)}
+          onRetry={again}
+        />
+      </>,
+    );
+  if (!found)
+    return page(
+      <>
+        <AppHeading>Shared trip</AppHeading>
+        <LoadingSkeleton preset="grid" label="Opening the trip" />
+      </>,
+    );
+  const { trip, bookings } = found;
+  const { host } = new URL(url);
+  const away = countdown(trip, localDay(now));
+  const grant = session.mode === "solid" ? session.grantResource : undefined;
+  const { ask, closed, gone, failed } = withheld(found, asked, !!grant);
+  return page(
+    <div className="tr-trip-page">
+      <Link className="tr-back" href="/trips">
+        <ArrowLeft size={16} aria-hidden="true" />
+        Your trips
+      </Link>
+      <header className="tr-head">
+        <div>
+          <AppHeading>{trip.name}</AppHeading>
+          <p className="tr-muted">
+            {[formatDays(trip.startDate, trip.endDate), trip.destination]
+              .filter(Boolean)
+              .join(" · ")}
+            {away && <span className="tr-away">{away}</span>}
+          </p>
+        </div>
+        <div className="tr-actions tr-trip-actions">
+          <AddToCalendar
+            session={session}
+            entries={tripEntries(trip, tripBookings(trip, bookings))}
+          />
+        </div>
+      </header>
+      <p className="tr-notice">
+        <strong>{owner ?? host}</strong>
+        {owner && ` (${host})`} shared this trip. You can view it, and not change it.
+      </p>
+      {ask.length > 0 && grant && (
+        <div className="tr-notice tr-sharing">
+          <p>
+            {some(ask.length)} on this trip {ask.length === 1 ? "is" : "are"} private. If{" "}
+            {ask.length === 1 ? "it was" : "they were"} shared with you, open{" "}
+            {ask.length === 1 ? "it" : "them"} with your account.
+          </p>
+          <OpenSharedLink
+            grant={grant}
+            addresses={ask}
+            kind={ask.length === 1 ? "booking" : "bookings"}
+            onGranted={() => agreed(ask)}
+          />
+        </div>
+      )}
+      {closed + gone + failed > 0 && (
+        <div className="tr-notice tr-sharing" role="status">
+          {closed > 0 && (
+            <p>
+              {some(closed)} on this trip {closed === 1 ? "isn't" : "aren't"} shared with you. Ask{" "}
+              {owner ?? "the person who shared it"} if you need {closed === 1 ? "it" : "them"}.
+            </p>
+          )}
+          {gone > 0 && (
+            <p>
+              {some(gone)} on this trip {gone === 1 ? "isn't" : "aren't"} there any more.
+            </p>
+          )}
+          {failed > 0 && (
+            <div>
+              <p>
+                {some(failed)} on this trip couldn't be read. Check your connection, then try again.
+              </p>
+              <Button size="sm" variant="outline" onClick={again}>
+                Try again
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+      <Itinerary
+        trip={trip}
+        bookings={bookings}
+        now={now}
+        reader={session.displayName}
+        mark={(item) =>
+          item.trust === "unverified" && (
+            <span className="tr-unverified">
+              <TriangleAlert size={14} aria-hidden="true" />
+              Not checked by its owner
+            </span>
+          )
+        }
+      />
+    </div>,
+  );
+}

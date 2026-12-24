@@ -112,6 +112,7 @@ it("works out each offset from the airports, and never asks for one", async () =
       start: "2026-12-01T09:30:00+00:00",
       end: "2026-12-01T12:30:00+01:00",
     }),
+    undefined,
   );
   // A manual booking never claims email-markup trust.
   expect(addBooking.mock.calls[0]?.[1]).not.toHaveProperty("trust");
@@ -139,6 +140,7 @@ it("saves the day alone when the time isn't known yet", async () => {
   expect(addBooking).toHaveBeenCalledWith(
     trip.id,
     expect.objectContaining({ start: "2026-12-01", end: undefined }),
+    undefined,
   );
 });
 it("explains a missing date and backwards times without creating bookings", async () => {
@@ -173,6 +175,7 @@ it("edits a stored booking through the store's own path, and keeps its type", as
     stay.id,
     expect.objectContaining({ title: "Casa da Aurora", start: stay.start, end: stay.end }),
     3,
+    undefined,
   );
 });
 // A form opened before the page read a newer version used to write its old values over that.
@@ -209,6 +212,7 @@ it("keeps the form open, with what was typed, when the record changed or went", 
     trip.id,
     expect.objectContaining({ name: "Something else" }),
     3,
+    undefined,
   );
 });
 it("shows skipped counts and distinguishes capped partial scans from ordinary load failures", () => {

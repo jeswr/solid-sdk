@@ -74,6 +74,11 @@ const pressEscape = () => key(document.activeElement as Element, "Escape");
 const toasts = () =>
   [...document.querySelectorAll("[data-sonner-toast]")].map((item) => item.textContent);
 
+const offers = () =>
+  [
+    ...document.querySelectorAll<HTMLElement>('[data-sonner-toast][data-removed="false"] button'),
+  ].filter((item) => item.textContent === "Open what you typed");
+
 let storage: StorageClient;
 let pod: StorageClient;
 let other: TripsStore;
@@ -210,4 +215,84 @@ it("keeps an open form when a refresh drops its trip, and doesn't make a new tri
   expect(dialog()?.textContent).toContain("This booking isn't in your pod any more");
   expect(field("Name of the place").value).toBe("Casa Verde");
   expect((await other.load()).trips).toEqual([]);
+});
+
+// The form closes at once, so a save that was refused later lost what had been typed in it.
+it("opens a form again with what was typed when it couldn't be saved", async () => {
+  const offline = async () => {
+    throw lost;
+  };
+  storage.write = offline;
+  await choose("More actions for this trip", "Edit trip");
+  await type("Trip name", "Lisbon with Ana");
+  await type("Notes", "Bring the adapter");
+  await press("Save changes");
+  await wait();
+  expect(dialog()).toBeNull();
+  expect(toasts().join()).toContain("couldn't confirm this change reached your pod");
+  // While another form is open, the offer waits.
+  await choose("Actions for Casa Azul", "Edit");
+  await press("Open what you typed");
+  expect(dialog()?.textContent).toContain("Edit booking");
+  await type("Name of the place", "Casa Verde");
+  await press("Save changes");
+  await wait();
+  expect(offers()).toHaveLength(2);
+
+  // The page still holds words that are nowhere else.
+  const asks = () => {
+    const event = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  expect(asks()).toBe(true);
+  storage.write = pod.write;
+  await click(offers()[0] as HTMLElement);
+  expect(dialog()?.textContent).toContain("Edit booking");
+  expect(dialog()?.textContent).toContain("Here is what you typed.");
+  expect(field("Name of the place").value).toBe("Casa Verde");
+  await press("Save changes");
+  await wait();
+  await click(offers()[0] as HTMLElement);
+  expect(field("Trip name").value).toBe("Lisbon with Ana");
+  expect(field("Notes").value).toBe("Bring the adapter");
+  // It still holds something unsaved, so closing it asks.
+  await pressEscape();
+  expect(question()?.textContent).toMatch(/^Discard your changes\?/);
+  await press("Keep editing");
+  await press("Save changes");
+  await wait();
+  expect(asks()).toBe(false);
+  const saved = await other.load();
+  expect(saved.trips[0]).toMatchObject({ name: "Lisbon with Ana", notes: "Bring the adapter" });
+  expect(saved.reservations[0]?.title).toBe("Casa Verde");
+});
+
+it("opens the form for a new booking or trip again when it couldn't be added", async () => {
+  storage.create = async () => {
+    throw lost;
+  };
+  await choose("Add bookings", "Enter the details");
+  await type("Flight number", "EX 9");
+  await press("Add booking");
+  await wait();
+  storage.create = pod.create;
+  await press("Open what you typed");
+  expect(dialog()?.textContent).toContain("Add a booking");
+  expect(field("Flight number").value).toBe("EX 9");
+  await press("Add booking");
+  await wait();
+  expect((await other.load()).reservations.map(({ number }) => number)).toContain("EX 9");
+  // The offer is this page's, and goes with it.
+  storage.create = async () => {
+    throw lost;
+  };
+  await choose("Add bookings", "Enter the details");
+  await press("Add booking");
+  await wait();
+  expect(offers()).toHaveLength(1);
+  await leave();
+  await mount(h(TripsApp));
+  await wait();
+  expect(offers()).toHaveLength(0);
 });

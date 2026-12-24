@@ -31,7 +31,9 @@ is true for "verified", or for a manual record that claims no trust. Connector r
 trust flag stay "unverified". The rule is the same for manual, trip-linked and scanned documents:
 on every `load()` and `scan()` a document's stated trust is honoured if and only if both the
 document itself and its immediate container (verified once per load, bounded by the load
-timeout) are verified owner-only with `checkOwnerOnly`, verify-only and never repaired. Otherwise
+timeout) are verified owner-only with `checkOwnerOnly`, verify-only and never repaired. The one
+exception is a booking directly in `reservations/` whose own rules let named people, or anyone,
+read it and nothing more: trust is about who could have written it. Otherwise
 the record is read as `"unverified"` with no `origin`, whatever trust it states, because anyone
 with Write or Append there could have planted it. A document in a sub-folder of `reservations/`
 is judged by its own container and is never `origin: "manual"`; the `trips/` folder, which holds
@@ -45,7 +47,7 @@ keeps the last verified state. `load()` verifies `reservations/` once whether or
 not it holds a document, so `sharedFolders` follows a folder shared (or made private) after
 opening even while it is empty. `load(last)` keeps a record from `last` that can't be read now,
 unless the server says it is gone, and sets `incomplete` when a failed request may be hiding
-something, and `outdated` when a record it kept is shown as it was. `scan()` reads and verifies up to four documents at a time
+something, `outdated` when a record it kept is shown as it was, and `stale` with the ids of those. `scan()` reads and verifies up to four documents at a time
 inside its 30 s budget, making the same requests as a serial pass (each container is still
 verified once). A document read in time whose check did not finish is returned `"unverified"`
 with `notice.capped` set; a document not read in time is counted in `notice.skipped`.
@@ -128,8 +130,25 @@ with a `TripsPrivacyError`. Nothing falls back to an unverified write. `acpDiale
 verification, including the private Type Index checks. Supply it only from deployment
 configuration, never from what the pod reports about itself.
 
-Editing an existing trip re-verifies the trip document's own access as well as `trips/`, so a trip
-shared individually is refused.
+**Trips and bookings that others can read.** The folders stay owner-only. A single trip or
+booking document may differ from that only by letting others read it (`readers` port,
+`verifiedReaders`). A document that anyone else can write, append to or control is refused, and so
+is one whose rules name a group, an app or any signed-in person, or can't be read.
+`store.readers(id)` is who could read a document when it was last looked at, which is what an app
+shows its owner; undefined means that isn't known. Every write reads the rules again first. When
+someone can read the document who couldn't before, it throws a `TripsPrivacyError` with reason
+`"readers"` and writes nothing, and `readers(id)` then includes them, so the owner sees them before
+the next try. `store.look(ids)` looks again after access was changed. This package never changes the
+access of a document that exists. `sharedElsewhere(trip)` lists the bookings off a trip that someone
+else can read, so that closing the trip to a person can close those too.
+
+A deleted trip or booking is put back at the address it had (`saveTrip` without an `etag`,
+`addReservation(input, id)`) with `If-None-Match`, and starts owner-only like any new document.
+
+`readSharedTrip(fetch, url, signal)` reads a trip in someone else's pod. It asks only for the trip
+and for bookings directly in the `reservations/` folder beside it, however the trip links them,
+refuses redirects, bounds sizes and lengths of text, and trusts none of the bookings. Bookings that
+couldn't be read are listed in `unread` with the server's answer.
 
 **Changing and deleting.** `updateReservation(current, input)`, `removeReservation(current)` and
 `deleteTrip(trip)` make the same privacy checks as a save, on the document and its folder. Bookings
@@ -197,7 +216,7 @@ Known generator/profile gaps:
   original times, without changing the generator or runtime.
 - The facade preserves both start and end times on Event nodes.
 
-Deferred features: flight status, an embedded map and sharing with companions.
+Deferred features: flight status, an embedded map and companions who can edit a shared trip.
 
 Exact divergences pinned in regression tests:
 

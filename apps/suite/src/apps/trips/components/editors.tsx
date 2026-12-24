@@ -46,6 +46,37 @@ const refusals = (what: "trip" | "booking") => ({
   deleted: `This ${what} isn't in your pod any more, so nothing was saved. Copy what you want to keep before you close this.`,
 });
 
+/** What a form held when its changes were refused, and why. It opens again with this in it. */
+export interface Unkept<T> {
+  typed: T;
+  message: string;
+}
+type OnRefused<T> = (unkept: Unkept<T>) => void;
+function Refusal({ message, replaces }: { message: string; replaces: boolean }) {
+  return (
+    <p role="status" className="tr-notice">
+      {message} Here is what you typed.
+      {replaces && " Saving it replaces what is there now."}
+    </p>
+  );
+}
+interface TripDraft {
+  name: string;
+  destination: string;
+  start: string;
+  end: string;
+  notes: string;
+  cover: string;
+}
+const tripDraft = (trip: Trip | undefined): TripDraft => ({
+  name: trip?.name ?? "",
+  destination: trip?.destination ?? "",
+  start: trip?.startDate ?? "",
+  end: trip?.endDate ?? "",
+  notes: trip?.notes ?? "",
+  cover: trip?.cover ?? "",
+});
+
 function Field({ label, children }: { label: string; children: (id: string) => ReactNode }) {
   const id = useId();
   return (
@@ -57,29 +88,28 @@ function Field({ label, children }: { label: string; children: (id: string) => R
 }
 export function TripEditor({
   trip,
+  unkept,
   close,
   created,
+  onRefused,
 }: {
   trip?: Trip | undefined;
+  unkept?: Unkept<TripDraft> | undefined;
   close: () => void;
+  /** Told when the changes can't be saved after the form has closed. */
+  onRefused?: OnRefused<TripDraft> | undefined;
   /** Called with the address of a trip that was just made. */
   created?: ((id: string) => void) | undefined;
 }) {
   const { state } = useTrips();
-  const [name, setName] = useState(trip?.name ?? "");
-  const [destination, setDestination] = useState(trip?.destination ?? "");
-  const [start, setStart] = useState(trip?.startDate ?? "");
-  const [end, setEnd] = useState(trip?.endDate ?? "");
-  const [notes, setNotes] = useState(trip?.notes ?? "");
-  const [cover, setCover] = useState(trip?.cover ?? "");
+  const [saved] = useState(() => tripDraft(trip));
+  const [draft, setDraft] = useState(unkept?.typed ?? saved);
+  const { name, destination, start, end, notes, cover } = draft;
+  const change = (patch: Partial<TripDraft>) => setDraft((old) => ({ ...old, ...patch }));
   const [error, setError] = useState("");
-  const dirty =
-    name !== (trip?.name ?? "") ||
-    destination !== (trip?.destination ?? "") ||
-    start !== (trip?.startDate ?? "") ||
-    end !== (trip?.endDate ?? "") ||
-    notes !== (trip?.notes ?? "") ||
-    cover !== (trip?.cover ?? "");
+  const dirty = (Object.keys(saved) as (keyof TripDraft)[]).some(
+    (field) => draft[field] !== saved[field],
+  );
   useEffect(() => warnBeforeLeaving(() => dirty), [dirty]);
   const [opened] = useState(() => (trip ? state.version(trip.id) : 0));
   const discard = useDiscardQuestion(
@@ -92,6 +122,7 @@ export function TripEditor({
       <DialogContent className="tr-dialog" aria-describedby={undefined}>
         {discard.question}
         <DialogTitle>{trip ? "Edit trip" : "New trip"}</DialogTitle>
+        {unkept && <Refusal message={unkept.message} replaces={!!trip} />}
         <form
           className="tr-form"
           onSubmit={(event) => {
@@ -109,13 +140,15 @@ export function TripEditor({
               notes: notes.trim() || undefined,
               cover: cover.trim() || undefined,
             };
+            const refused =
+              onRefused && ((message: string) => onRefused({ typed: draft, message }));
             if (trip) {
               const refusal = state.refusal(trip.id, opened);
               if (refusal) return setError(refusals("trip")[refusal]);
-              state.edit(trip.id, patch, opened);
+              state.edit(trip.id, patch, opened, refused);
             } else {
               const id = `pending:${crypto.randomUUID()}`;
-              state.add({ ...patch, id, reservations: [] });
+              state.add({ ...patch, id, reservations: [] }, refused);
               created?.(id);
             }
             close();
@@ -126,7 +159,7 @@ export function TripEditor({
               <Input
                 id={id}
                 value={destination}
-                onChange={(event) => setDestination(event.target.value)}
+                onChange={(event) => change({ destination: event.target.value })}
               />
             )}
           </Field>
@@ -136,7 +169,7 @@ export function TripEditor({
                 id={id}
                 value={name}
                 placeholder={destination.trim() && `Trip to ${destination.trim()}`}
-                onChange={(event) => setName(event.target.value)}
+                onChange={(event) => change({ name: event.target.value })}
               />
             )}
           </Field>
@@ -148,8 +181,8 @@ export function TripEditor({
                   type="date"
                   value={start}
                   onChange={(event) => {
-                    setStart(event.target.value);
-                    if (!end || end < event.target.value) setEnd(event.target.value);
+                    const day = event.target.value;
+                    change({ start: day, end: !end || end < day ? day : end });
                   }}
                 />
               )}
@@ -161,7 +194,7 @@ export function TripEditor({
                   type="date"
                   value={end}
                   min={start}
-                  onChange={(event) => setEnd(event.target.value)}
+                  onChange={(event) => change({ end: event.target.value })}
                 />
               )}
             </Field>
@@ -174,7 +207,7 @@ export function TripEditor({
                   value={notes}
                   rows={4}
                   aria-describedby={`${id}-hint`}
-                  onChange={(event) => setNotes(event.target.value)}
+                  onChange={(event) => change({ notes: event.target.value })}
                 />
                 <p id={`${id}-hint`} className="tr-hint">
                   Web addresses become links, so you can keep your packing list, costs sheet or
@@ -183,7 +216,7 @@ export function TripEditor({
               </>
             )}
           </Field>
-          <details className="tr-more" open={!!trip?.cover}>
+          <details className="tr-more" open={!!(unkept?.typed ?? saved).cover}>
             <summary>Cover picture</summary>
             <Field label="Picture address">
               {(id) => (
@@ -192,7 +225,7 @@ export function TripEditor({
                   type="url"
                   placeholder="https://"
                   value={cover}
-                  onChange={(event) => setCover(event.target.value)}
+                  onChange={(event) => change({ cover: event.target.value })}
                 />
               )}
             </Field>
@@ -267,6 +300,7 @@ function ZoneHint({
 export function BookingForm({
   trip,
   initial,
+  typed,
   original,
   fixedKind = false,
   action,
@@ -276,18 +310,20 @@ export function BookingForm({
 }: {
   trip: Trip;
   initial: BookingDraft;
+  /** What was typed here before, when that wasn't saved. */
+  typed?: BookingDraft | undefined;
   original?: ReservationInput | undefined;
   /** A stored booking keeps its type. */
   fixedKind?: boolean | undefined;
   action: string;
   /** Returns why it can't be saved, when it can't. */
-  save: (booking: ReservationInput) => string | undefined;
+  save: (booking: ReservationInput, draft: BookingDraft) => string | undefined;
   cancel?: { label: string; run: () => void } | undefined;
   /** Told whether anything here would be lost by closing. */
   onDirty?: ((dirty: boolean) => void) | undefined;
 }) {
   const [first] = useState(initial);
-  const [draft, setDraft] = useState(first);
+  const [draft, setDraft] = useState(typed ?? first);
   const dirty = draft !== first;
   useEffect(() => warnBeforeLeaving(() => dirty), [dirty]);
   // Before the next key press: an effect came too late for a quick Escape, which lost the text.
@@ -360,7 +396,7 @@ export function BookingForm({
       onSubmit={(event) => {
         event.preventDefault();
         const result = bookingOf(draft, trip, original);
-        setError(("error" in result ? result.error : save(result.booking)) ?? "");
+        setError(("error" in result ? result.error : save(result.booking, draft)) ?? "");
       }}
     >
       {!fixedKind && (
@@ -401,7 +437,10 @@ export function BookingForm({
         </p>
       )}
       {text(["reservationNumber", "Confirmation number"])}
-      <details className="tr-more" open={layout.more.some(([field]) => !!initial.text[field])}>
+      <details
+        className="tr-more"
+        open={layout.more.some(([field]) => !!(typed ?? initial).text[field])}
+      >
         <summary>More details</summary>
         {layout.more.map(text)}
       </details>
@@ -425,10 +464,15 @@ export function BookingEditor({
   trip,
   booking,
   day,
+  unkept,
   close,
+  onRefused,
 }: {
   trip: Trip;
   booking?: Reservation | undefined;
+  unkept?: Unkept<BookingDraft> | undefined;
+  /** Told when the booking can't be saved after the form has closed. */
+  onRefused?: OnRefused<BookingDraft> | undefined;
   /** The day whose "add" was pressed. */
   day?: string | undefined;
   close: () => void;
@@ -454,22 +498,25 @@ export function BookingEditor({
         <DialogDescription>
           Use the times on your confirmation. Leave a time empty if you don't know it yet.
         </DialogDescription>
+        {unkept && <Refusal message={unkept.message} replaces={!!booking} />}
         <BookingForm
           trip={trip}
           initial={initial}
+          typed={unkept?.typed}
           original={original}
           fixedKind={!!booking}
           action={booking ? "Save changes" : "Add booking"}
           onDirty={setDirty}
-          save={(input) => {
+          save={(input, typed) => {
+            const refused = onRefused && ((message: string) => onRefused({ typed, message }));
             const refusal = state.refusal(record.id, opened);
             // Adding to a trip that was renamed since writes over nothing.
             if (refusal && (booking || refusal === "deleted"))
               return refusals(booking ? "booking" : "trip")[refusal];
             // A booking typed here makes no email-markup trust claim; the owner-only manual
             // container is what makes it trusted (see isTrusted).
-            if (booking) state.editBooking(booking.id, input, opened);
-            else state.addBooking(trip.id, input);
+            if (booking) state.editBooking(booking.id, input, opened, refused);
+            else state.addBooking(trip.id, input, refused);
             close();
             return undefined;
           }}
