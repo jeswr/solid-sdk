@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
 import { type MediaRecord, serializeMediaCsv } from "@jeswr/solid-media-log";
+import { StorageError } from "@jeswr/storage-client";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -191,7 +192,13 @@ describe("looking up a book", () => {
     letLookUpBooks(ME, true);
     const files = pod();
     const { save } = add(context(files));
-    save.mockRejectedValue(new Error("Offline"));
+    save.mockRejectedValue(
+      new StorageError("insufficient-storage", {
+        status: 507,
+        url: "https://pod.example/",
+        method: "PUT",
+      }),
+    );
     press(/^Look up/);
     fireEvent.click(await screen.findByRole("button", { name: /Winter Kitchen/ }));
     await screen.findByAltText("Cover found");
@@ -202,6 +209,50 @@ describe("looking up a book", () => {
     expect(files.saveCover).toHaveBeenCalledOnce();
     cleanup();
     await waitFor(() => expect(files.removeCover).toHaveBeenCalledOnce());
+  });
+  // The item may be in the pod although the answer was lost, and then points to its cover.
+  it.each([
+    ["the answer to its save was lost", new Error("Failed to fetch")],
+    [
+      "its save may have gone through",
+      new StorageError("forbidden", {
+        status: 403,
+        url: "https://pod.example/media/",
+        method: "HEAD",
+        committedUrl: "https://pod.example/media/1",
+      }),
+    ],
+  ])("leaves a cover in the pod when %s", async (_, lost) => {
+    letLookUpBooks(ME, true);
+    const files = pod();
+    const { save } = add(context(files));
+    save.mockRejectedValueOnce(lost);
+    save.mockRejectedValueOnce(
+      new StorageError("conflict", { status: 409, url: "https://pod.example/", method: "PUT" }),
+    );
+    press(/^Look up/);
+    fireEvent.click(await screen.findByRole("button", { name: /Winter Kitchen/ }));
+    await screen.findByAltText("Cover found");
+    for (const times of [1, 2]) {
+      press("Add");
+      await waitFor(() => expect(save).toHaveBeenCalledTimes(times));
+      expect(await screen.findByText(/Couldn't save this/)).toBeTruthy();
+    }
+    cleanup();
+    await new Promise((done) => setTimeout(done));
+    expect(files.removeCover).not.toHaveBeenCalled();
+  });
+  // Choosing a book without an author used to empty the author that was typed.
+  it("keeps the author and year that were typed when the match has none", async () => {
+    letLookUpBooks(ME, true);
+    mocks.search.mockResolvedValueOnce([{ address: book.address, title: "Winter Kitchen" }]);
+    add();
+    type("Author", "Greta Holm");
+    type("Year", "2017");
+    press(/^Look up/);
+    fireEvent.click(await screen.findByRole("button", { name: /Winter Kitchen/ }));
+    expect(screen.getByLabelText<HTMLInputElement>("Author").value).toBe("Greta Holm");
+    expect(screen.getByLabelText<HTMLInputElement>("Year").value).toBe("2017");
   });
   it("says when nothing was found, when the site failed, and when there is no title", async () => {
     letLookUpBooks(ME, true);
@@ -326,38 +377,41 @@ it("says how many rows of an old export match changed items, and skips them unle
 });
 
 describe("adding what is on the shelf already", () => {
-  const add = (item: Parameters<typeof record>[0]) => {
+  const add = (item: Parameters<typeof record>[0], title = "the copper shore") => {
     const existing = record({ creator: "Rowan Vale", ...item });
     const value = context(pod(), { records: [existing] });
     const save = vi.fn(async (_entry: unknown) => {});
     const added = vi.fn();
+    const close = vi.fn();
     render(
       within(
         value,
         <AddDialog
-          initialKind="film"
-          initialTitle="the copper shore"
-          onClose={noop}
+          initialKind={existing.data.kind}
+          initialTitle={title}
+          onClose={close}
           onSave={save}
           onAdded={added}
         />,
       ),
     );
-    return { existing, value, save, added };
+    return { existing, value, save, added, close };
   };
   const choose = (name: string) => fireEvent.click(screen.getByRole("radio", { name }));
   // It used to leave the film on the list, beside a second entry for the evening.
   it("finishes a film that was on the list instead of adding a second one", async () => {
-    const { existing, value, save, added } = add({ status: "want" });
+    const { existing, value, save, added, close } = add({ status: "want" });
     expect(screen.getByText(/want to watch\. This updates it\./)).toBeTruthy();
     choose("Finished");
     press("Add");
-    await waitFor(() => expect(added).toHaveBeenCalledOnce());
-    expect(value.change).toHaveBeenCalledExactlyOnceWith(
+    await waitFor(() => expect(close).toHaveBeenCalledOnce());
+    expect(value.changeWithUndo).toHaveBeenCalledExactlyOnceWith(
       existing,
       expect.objectContaining({ status: "finished", finished: expect.any(String) }),
+      "Updated The Copper Shore",
     );
-    expect(added.mock.calls[0]?.[1]).toBe(true);
+    // The message with Undo says it already.
+    expect(added).not.toHaveBeenCalled();
     expect(save).not.toHaveBeenCalled();
   });
   it("doesn't put something under way back on the list", async () => {
@@ -365,6 +419,79 @@ describe("adding what is on the shelf already", () => {
     press("Add");
     await waitFor(() => expect(value.change).toHaveBeenCalledOnce());
     expect(vi.mocked(value.change).mock.calls[0]?.[1]).toEqual({ status: "in-progress" });
+  });
+  const review = () => screen.getByLabelText<HTMLTextAreaElement>("Review and notes");
+  const patched = async (value: ReturnType<typeof mediaContext>) => {
+    await waitFor(() => expect(value.change).toHaveBeenCalledOnce());
+    return vi.mocked(value.change).mock.calls[0]?.[1];
+  };
+  // They used to be replaced by the new text without having been shown.
+  it("shows the notes that are there, to be changed or cleared", async () => {
+    const notes = { status: "in-progress", review: "Slow start" } as const;
+    const { value } = add(notes);
+    choose("Finished");
+    expect(review().value).toBe("Slow start");
+    type("Review and notes", "Slow start, great end");
+    press("Add");
+    expect(await patched(value)).toMatchObject({ review: "Slow start, great end" });
+    cleanup();
+    const { value: cleared } = add(notes);
+    type("Review and notes", " ");
+    press("Add");
+    expect(await patched(cleared)).toEqual({ status: "in-progress", review: undefined });
+    cleanup();
+    const { value: left } = add(notes);
+    press("Add");
+    expect(await patched(left)).toEqual({ status: "in-progress" });
+  });
+  it("adds a review that was written before the title to the notes that are there", async () => {
+    const { value } = add({ status: "in-progress", review: "Slow start" }, "");
+    choose("Finished");
+    type("Review and notes", "Loved it");
+    type("Title", "The Copper Shore");
+    expect(review().value).toBe("Loved it");
+    expect(screen.getByText("Added after the notes that are there.")).toBeTruthy();
+    press("Add");
+    expect(await patched(value)).toMatchObject({ review: "Slow start\n\nLoved it" });
+  });
+  it.each([
+    "want",
+    "finished",
+  ] as const)("adds a book of the same name by another author, when the first is %s", async (status) => {
+    const cover = "https://pod.example/media/covers/a.webp";
+    const { value, save } = add(
+      { title: "Emma", kind: "book", creator: "Jane Austen", year: 1815, status, cover },
+      "Emma",
+    );
+    expect(screen.getByText(/Already on your shelf/)).toBeTruthy();
+    type("Author", "Alexander McCall Smith");
+    expect(screen.queryByText(/Already on your shelf/)).toBeNull();
+    press("Add");
+    await waitFor(() => expect(save).toHaveBeenCalledOnce());
+    expect(value.change).not.toHaveBeenCalled();
+    const entry = save.mock.calls[0]?.[0];
+    expect(entry).toMatchObject({ title: "Emma", creator: "Alexander McCall Smith" });
+    expect(entry).not.toHaveProperty("year");
+    expect(entry).not.toHaveProperty("cover");
+  });
+  it("keeps the author as the shelf has it, however it was typed", async () => {
+    const { value } = add({ title: "Emma", kind: "book", creator: "Jane Austen" }, "Emma");
+    type("Author", "austen, jane");
+    press("Add");
+    expect(await patched(value)).not.toHaveProperty("creator");
+  });
+  // It said that it would update the film, and then added a second one.
+  it("says what the year that was typed leads to", async () => {
+    const { value, save } = add({ title: "Dune", year: 2021 }, "Dune");
+    expect(screen.getByText(/This updates it\./)).toBeTruthy();
+    // Not while the year is still being typed.
+    type("Year", "20");
+    expect(screen.getByText(/This updates it\./)).toBeTruthy();
+    type("Year", "1984");
+    expect(screen.queryByText(/This updates it\./)).toBeNull();
+    press("Add");
+    await waitFor(() => expect(save).toHaveBeenCalledOnce());
+    expect(value.change).not.toHaveBeenCalled();
   });
   it("logs another time with what is known of the work, unless the year says it is another", async () => {
     const { save, added } = add({ status: "finished", finished: "2026-01-01" });
@@ -384,6 +511,28 @@ describe("adding what is on the shelf already", () => {
     expect(save.mock.calls[1]?.[0]).toMatchObject({ title: "the copper shore", year: 1984 });
     expect(save.mock.calls[1]?.[0]).not.toHaveProperty("creator");
   });
+});
+it("leaves a series that is under way alone when Netflix only suggests its end", async () => {
+  const run = vi.fn();
+  render(
+    <MediaImportDialog
+      records={[
+        record({ title: "Harbour Days", kind: "tv", year: undefined, status: "in-progress" }),
+      ]}
+      offline={false}
+      onClose={noop}
+      onImport={run}
+    />,
+  );
+  expect(screen.getByText(/Download all/)).toBeTruthy();
+  const text = "Title,Date\nTide,12/20/26\nHarbour Days: Season 1: One,3/9/26";
+  fireEvent.change(screen.getByLabelText("Export files"), {
+    target: { files: [new File([text], "NetflixViewingHistory.csv")] },
+  });
+  expect(await screen.findByText(/1 already on your shelf/)).toBeTruthy();
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  press("Import 1 item");
+  expect(run.mock.calls[0]?.[0]).toMatchObject([{ title: "Tide" }]);
 });
 it("asks whether a series from Netflix that was left a while ago is finished", async () => {
   const run = vi.fn();

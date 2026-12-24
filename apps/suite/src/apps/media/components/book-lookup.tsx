@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
+import { StorageError } from "@jeswr/storage-client";
 import { Button, toast } from "@jeswr/suite-ui";
 import { rasterBlobUrl } from "@jeswr/suite-ui/blob-url";
 import { BookOpen, Search } from "lucide-react";
@@ -22,20 +23,29 @@ export interface FoundCover {
   take: (book: BookMatch) => void;
   /** Keeps a copy in the pod and resolves to its address; nothing when there is no cover to keep. */
   keep: (title: string) => Promise<string | undefined>;
-  /** The item was saved with the cover, so it stays. */
-  done: () => void;
+  /** Saves the item with the cover, which then stays. */
+  saveWith: (save: () => Promise<void>) => Promise<void>;
 }
+/** The pod said no, so nothing was written. After any other failure the item may be there. */
+const refused = (error: unknown) =>
+  error instanceof StorageError &&
+  error.status !== null &&
+  (error.status < 500 || error.status === 507) &&
+  !error.committedUrl;
 /** The cover of the book that was chosen: fetched once, and kept in the pod only with the item. */
 export function useFoundCover(): FoundCover {
   const { files } = useMediaApp();
   const [shown, setShown] = useState<Pick<FoundCover, "state" | "src">>({ state: "none" });
   const picture = useRef<Promise<Blob | undefined>>(undefined);
   const kept = useRef<string>(undefined);
+  /** An item with this cover may be in the pod, although nothing confirmed it. */
+  const maybeUsed = useRef(false);
   const address = useRef<string>(undefined);
   const opened = useRef(files);
   opened.current = files;
   const forget = () => {
-    const unused = kept.current;
+    const unused = maybeUsed.current ? undefined : kept.current;
+    maybeUsed.current = false;
     picture.current = undefined;
     kept.current = undefined;
     if (address.current) URL.revokeObjectURL(address.current);
@@ -84,8 +94,15 @@ export function useFoundCover(): FoundCover {
       }
       return kept.current;
     },
-    done() {
-      kept.current = undefined;
+    async saveWith(save) {
+      const before = maybeUsed.current;
+      maybeUsed.current = true;
+      try {
+        await save();
+      } catch (error) {
+        if (refused(error)) maybeUsed.current = before;
+        throw error;
+      }
       forget();
       setShown({ state: "none" });
     },

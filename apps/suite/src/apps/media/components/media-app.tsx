@@ -319,20 +319,22 @@ function Tracker({ session }: { session: PodSession }) {
         },
       });
   };
-  const updateWithUndo: MediaContextValue["updateWithUndo"] = (record, patch, label) => {
+  const changeWithUndo: MediaContextValue["changeWithUndo"] = async (record, patch, label) => {
     const before = Object.fromEntries(
       Object.keys(patch).map((key) => [key, record.data[key as keyof MediaEntry]]),
     ) as Partial<MediaEntry>;
-    void change(record, patch).then(
-      () => offerUndo(label, () => store.change(record.id, before)),
-      (error: unknown) =>
-        toast.error(plainError(error, `Couldn't save ${record.data.title}. Try again.`)),
+    await change(record, patch);
+    offerUndo(label, () => store.change(record.id, before));
+  };
+  const updateWithUndo: MediaContextValue["updateWithUndo"] = (record, patch, label) => {
+    void changeWithUndo(record, patch, label).catch((error: unknown) =>
+      toast.error(plainError(error, `Couldn't save ${record.data.title}. Try again.`)),
     );
   };
   /** Says what was added, with a way to it: it may stand anywhere on the shelf. */
-  const added = ({ title, kind: of }: MediaEntry, updated: boolean) => {
+  const added = ({ title, kind: of }: MediaEntry) => {
     const id = `media-added-${crypto.randomUUID()}`;
-    toast.success(`${updated ? "Updated" : "Added"} ${title}`, {
+    toast.success(`Added ${title}`, {
       id,
       action: {
         label: "Open",
@@ -351,12 +353,18 @@ function Tracker({ session }: { session: PodSession }) {
     // A review still being written goes with its item, and comes back with it.
     const draft = drafts.take(record);
     router.replace(shelfAddress.current);
+    const removing = store.remove(record);
+    // Offered as soon as the item is gone from the shelf, so that Ctrl+Z means this deletion and
+    // not the change before it. The undo waits for the pod's answer.
+    offerUndo(`Deleted '${record.data.title}'`, async () => {
+      const deleted = await removing.catch(() => undefined);
+      // It couldn't be deleted, so it is on the shelf still.
+      if (!deleted) return;
+      await store.restore(deleted);
+      if (draft) void drafts.putBack({ ...draft, focused: false });
+    });
     try {
-      const deleted = await store.remove(record);
-      offerUndo(`Deleted '${record.data.title}'`, async () => {
-        await store.restore(deleted);
-        if (draft) void drafts.putBack({ ...draft, focused: false });
-      });
+      await removing;
     } catch (error) {
       if (draft) void drafts.putBack({ ...draft, focused: false });
       toast.error(plainError(error, `Couldn't delete ${record.data.title}. Try again.`));
@@ -408,6 +416,7 @@ function Tracker({ session }: { session: PodSession }) {
     allowCover: (url) => setAllowed((current) => new Set(current).add(url)),
     change,
     update,
+    changeWithUndo,
     updateWithUndo,
     drafts,
     coverNeeded: (cover, exceptId) => store.coverNeeded(cover, exceptId),

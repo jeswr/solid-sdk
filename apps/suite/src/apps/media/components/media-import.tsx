@@ -3,6 +3,7 @@
 "use client";
 import {
   decodeMediaCsv,
+  isGuessedEnding,
   joinMediaImports,
   MAX_IMPORT_CHARS,
   type MediaCsvFormat,
@@ -43,8 +44,6 @@ const FORMATS: Record<MediaCsvFormat, string> = {
   suite: "Media",
 };
 const SHOWN = 8;
-const isEndedSeries = ({ source, kind, status }: MediaEntry) =>
-  source === "Netflix" && kind === "tv" && status === "finished";
 interface Reading extends MediaImport {
   formats: MediaCsvFormat[];
   legacyEncoding: boolean;
@@ -52,10 +51,11 @@ interface Reading extends MediaImport {
   leftOut: { name: string; reason?: string }[];
 }
 async function readFiles(chosen: readonly File[]): Promise<Reading> {
-  const files = await unpackImports(chosen);
+  const { files, tooLarge } = await unpackImports(chosen);
+  const size = () => new TypeError("Choose a CSV smaller than 4 MiB");
   const results = await Promise.allSettled(
     files.map(async (file) => {
-      if (file.size > MAX_IMPORT_CHARS) throw new TypeError("Choose a CSV smaller than 4 MiB");
+      if (file.size > MAX_IMPORT_CHARS) throw size();
       const { text, legacyEncoding } = decodeMediaCsv(new Uint8Array(await file.arrayBuffer()));
       const parsed = parseMediaCsv(text, file.name);
       return {
@@ -68,11 +68,14 @@ async function readFiles(chosen: readonly File[]): Promise<Reading> {
     }),
   );
   const read = results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
-  const failures = results.flatMap((result, index) =>
-    result.status === "rejected"
-      ? [{ name: files[index]?.name ?? "", error: result.reason as unknown }]
-      : [],
-  );
+  const failures = [
+    ...results.flatMap((result, index) =>
+      result.status === "rejected"
+        ? [{ name: files[index]?.name ?? "", error: result.reason as unknown }]
+        : [],
+    ),
+    ...tooLarge.map((name) => ({ name, error: size() })),
+  ];
   if (!read.length) throw failures[0]?.error;
   return {
     ...joinMediaImports(read),
@@ -125,11 +128,11 @@ export function MediaImportDialog({
   );
   const entries = skipping ? fresh.filter((entry) => !earlier.has(entry)) : fresh;
   /** Series from Netflix whose end is a guess, as they were last watched a while ago. */
-  const ended = entries.filter(isEndedSeries).length;
+  const ended = entries.filter(isGuessedEnding).length;
   const importing = finishing
     ? entries
     : entries.map((entry) =>
-        isEndedSeries(entry)
+        isGuessedEnding(entry)
           ? { ...entry, status: "in-progress" as const, finished: undefined }
           : entry,
       );
@@ -149,7 +152,8 @@ export function MediaImportDialog({
           <DialogTitle>Import and export</DialogTitle>
           <DialogDescription>
             Bring your films, series and books from Letterboxd, Goodreads, StoryGraph or Netflix.
-            Export your data there and choose the file here, as a CSV or the whole ZIP.
+            Export your data there and choose the file here, as a CSV or the whole ZIP. From
+            Netflix, use “Download all” on your viewing activity page.
           </DialogDescription>
         </DialogHeader>
         <div className="media-field">

@@ -337,18 +337,67 @@ export function savedMessage(data: MediaEntry, patch: Partial<MediaEntry>): stri
       : `${after.title}: no rating`;
   return Object.keys(patch).every((key) => key === "review") ? undefined : `Saved ${after.title}`;
 }
-/** The log that adding a title is about: one still open is carried on, else the latest of it. */
-export function sameTitle(
-  records: readonly MediaRecord[],
-  title: string,
-  kind: ShelfKind,
-): MediaRecord | undefined {
-  const name = folded(title.trim());
-  if (!name) return undefined;
-  const same = sortMedia(records, "recent").filter(
-    ({ data }) => shelfKind(data.kind) === kind && folded(data.title) === name,
-  );
-  return same.find(({ data }) => isOpen(data)) ?? same[0];
+/**
+ * For telling whether two names are the same, whatever their capitals and accents. Marks are left
+ * out only where they are accents: in other scripts they are vowels, or make another consonant.
+ */
+const nameKey = (name: string) =>
+  name
+    .trim()
+    .normalize("NFKD")
+    .replace(/([\p{Script=Latin}\p{Script=Greek}])\p{M}+/gu, "$1")
+    // Stress marks and the points of ё, which is often written е; й is another letter than и.
+    .replace(/(\p{Script=Cyrillic})[\u0300\u0301\u0308]+/gu, "$1")
+    .toLocaleLowerCase()
+    .replaceAll("ß", "ss");
+/** People by their names in any order and punctuation: "Austen, Jane", "J.R.R. Tolkien". */
+const peopleKey = (names: string) =>
+  nameKey(names)
+    .split(/[^\p{L}\p{M}\p{N}]+/u)
+    .filter(Boolean)
+    .sort()
+    .join(" ");
+/** What is known of a work besides its title, to tell it from others of the same name. */
+export type WorkFacts = Pick<MediaEntry, "creator" | "year">;
+/**
+ * Finds the log that adding a title is about: one still open is carried on, else the latest of it.
+ * Another year or creator is another work of the same name, such as a remake.
+ */
+export function workFinder(records: readonly MediaRecord[]) {
+  const works = new Map<string, MediaRecord[]>();
+  const keyOf = (title: string, kind: MediaKind) => `${shelfKind(kind)} ${nameKey(title)}`;
+  for (const record of records) {
+    const key = keyOf(record.data.title, record.data.kind);
+    const same = works.get(key);
+    if (same) same.push(record);
+    else works.set(key, [record]);
+  }
+  return (title: string, kind: ShelfKind, facts: WorkFacts = {}): MediaRecord | undefined => {
+    const { creator, year } = facts;
+    const same = (works.get(keyOf(title, kind)) ?? []).filter(
+      ({ data }) =>
+        !(year && data.year && year !== data.year) &&
+        !(creator && data.creator && peopleKey(creator) !== peopleKey(data.creator)),
+    );
+    const latest = sortMedia(same, "recent");
+    return latest.find(({ data }) => isOpen(data)) ?? latest[0];
+  };
+}
+const SUGGESTIONS = 20;
+/** Titles on the shelf that hold what is being typed, those that begin with it first. */
+export function titleSuggester(records: readonly MediaRecord[], kind: ShelfKind) {
+  const titles = [...new Set(ofKind(records, kind).map(({ data }) => data.title))].map((title) => ({
+    title,
+    key: folded(title),
+  }));
+  return (typed: string): string[] => {
+    const query = folded(typed.trim());
+    if (!query) return [];
+    const holding = titles.filter(({ key }) => key.includes(query));
+    const first = holding.filter(({ key }) => key.startsWith(query));
+    const others = holding.filter(({ key }) => !key.startsWith(query));
+    return [...first, ...others].slice(0, SUGGESTIONS).map(({ title }) => title);
+  };
 }
 /** Waiting or under way, so that it has not come to an end yet. */
 export const isOpen = ({ status }: MediaEntry) => status === "want" || status === "in-progress";

@@ -490,6 +490,68 @@ test("the diary lists what was finished by day, and logs a film from the list as
   await expect(book).toBeFocused(opened);
 });
 
+test("adding a title that is under way shows its notes, says what it does, and can be undone", async ({
+  page,
+}) => {
+  await open(page);
+  const dialog = page.getByRole("dialog", { name: "Add to your shelf" });
+  const title = dialog.getByLabel("Title", { exact: true });
+  const add = async (name: string) => {
+    await page.getByRole("button", { name: "Add item" }).first().click();
+    await title.fill(name);
+  };
+  const save = async () => {
+    await dialog.getByRole("button", { name: "Add", exact: true }).click();
+    await expect(dialog).toBeHidden(opened);
+    await saved(page);
+  };
+  await add("The Reed Clock");
+  await dialog.getByRole("radio", { name: "Book" }).check();
+  await dialog.getByRole("radio", { name: "Reading" }).check();
+  await dialog.getByText("More details").click();
+  await dialog.getByLabel("Author").fill("Mara Quill");
+  await dialog.getByLabel("Review and notes").fill("Slow start.");
+  await save();
+
+  // The notes used to be replaced without having been shown.
+  await add("the reed clock");
+  await dialog.getByRole("radio", { name: "Book" }).check();
+  await expect(dialog.getByText("reading. This updates it.")).toBeVisible();
+  await dialog.getByRole("radio", { name: "Finished" }).check();
+  const notes = dialog.getByLabel("Review and notes");
+  await expect(notes).toHaveValue("Slow start.");
+  await accessible(page);
+  await notes.fill("Slow start. Great end.");
+  // Another author's book of the same name used to overwrite this one.
+  await dialog.getByText("More details").click();
+  await dialog.getByLabel("Author").fill("Ivo Lund");
+  await expect(dialog.getByText("This updates it.")).toHaveCount(0);
+  await dialog.getByLabel("Author").fill("Mara Quill");
+  await expect(dialog.getByText("This updates it.")).toBeVisible();
+  await save();
+  await expect(page.getByText("Updated The Reed Clock")).toBeVisible();
+  const book = page.locator("#shelf").getByRole("link", { name: "The Reed Clock" });
+  await expect(book).toHaveCount(1);
+  await page.getByRole("button", { name: "Undo" }).first().click();
+  await saved(page);
+  await book.click();
+  await expect(page.getByLabel("Review and notes")).toHaveValue("Slow start.", opened);
+  await expect(page.getByRole("radio", { name: "Reading" })).toBeChecked();
+});
+
+test("Ctrl+Z right after a deletion brings back what was deleted last", async ({ page }) => {
+  await open(page);
+  for (const name of ["Canal Street", "Rua das Flores"]) {
+    await shelf(page).getByRole("link", { name }).click();
+    await page.getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(shelf(page).getByRole("link", { name })).toHaveCount(0, opened);
+  }
+  // The first one used to come back when the second was still being deleted.
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(shelf(page).getByRole("link", { name: "Rua das Flores" })).toBeVisible(opened);
+  await expect(shelf(page).getByRole("link", { name: "Canal Street" })).toHaveCount(0);
+});
+
 test("search finds what is on the shelf while typing, without its accents", async ({ page }) => {
   await open(page);
   await expect(shelf(page).getByRole("listitem")).toHaveCount(26, opened);
