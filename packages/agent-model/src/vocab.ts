@@ -314,6 +314,7 @@ export const TERM_DEFINITIONS = {
   sequence: "Position of an entry in its ledger (xsd:integer).",
   setupStatus:
     "Registry-reported connector setup status; never an owner grant or proof of live access.",
+  shownDigest: "JCS/SHA-256 digest of the proposal as it was shown to the person who decided.",
   source: "The source whose authority was assessed.",
   sourceRule: "The local source-authority rule applied.",
   sourceRuleVersion: "Version of that rule.",

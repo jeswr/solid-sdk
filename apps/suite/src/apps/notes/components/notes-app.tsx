@@ -2,20 +2,20 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 "use client";
-import { IconButton, LoadingSkeleton, toast } from "@jeswr/suite-ui";
-import { Grid2X2, List } from "lucide-react";
+import { LoadingSkeleton, toast } from "@jeswr/suite-ui";
 import { useRouter, useSearchParams } from "next/navigation";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { TemplateLauncher } from "@/components/templates/template-picker";
 import { decodeRef } from "@/lib/refs";
 import { useRoutePathname } from "@/lib/route-params";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
+import { useCreateIntent } from "@/shell/create-intent";
 import { ShortcutsProvider } from "@/shell/shortcuts/provider";
 import type { NoteFailure, StoredNote } from "../lib/model/store";
 import { noteSearchHref, parseNoteSearch } from "../lib/search-filters";
 import { noteLink } from "../lib/shared-note";
-import { NotesProvider, useNotesContext } from "../state/notes-context";
+import { focusCapture } from "../state/focus-capture";
+import { NotesBehind, NotesProvider, useNotesContext } from "../state/notes-context";
 import { useNoteReminders } from "../state/reminders";
 import { NoteDialog } from "./note-dialog";
 import { NoteFailures } from "./note-failures";
@@ -77,23 +77,25 @@ function NotesRoutes() {
   }
   return (
     <>
-      <NotesGrid
-        view={
-          pathname === "/notes/reminders"
-            ? "reminders"
-            : pathname === "/notes/archive"
-              ? "archived"
-              : pathname === "/notes/trash"
-                ? "trashed"
-                : pathname === "/notes/search"
-                  ? "search"
-                  : label !== undefined
-                    ? "label"
-                    : "active"
-        }
-        {...(label === undefined ? {} : { label })}
-        filters={filters}
-      />
+      <NotesBehind covered={!!reference}>
+        <NotesGrid
+          view={
+            pathname === "/notes/reminders"
+              ? "reminders"
+              : pathname === "/notes/archive"
+                ? "archived"
+                : pathname === "/notes/trash"
+                  ? "trashed"
+                  : pathname === "/notes/search"
+                    ? "search"
+                    : label !== undefined
+                      ? "label"
+                      : "active"
+          }
+          {...(label === undefined ? {} : { label })}
+          filters={filters}
+        />
+      </NotesBehind>
       {reference && selected && !invalid && <NoteDialog key={reference} note={selected} />}
     </>
   );
@@ -101,8 +103,7 @@ function NotesRoutes() {
 function NotesChrome({ children }: { children: ReactNode }) {
   const filters = parseNoteSearch(useSearchParams());
   const router = useRouter();
-  const { store, session, refresh, prefs, updatePrefs, notes, openNote, offline, offlineChanges } =
-    useNotesContext();
+  const { store, session, refresh, notes, openNote, offline, offlineChanges } = useNotesContext();
   const [purgeFailures, setPurgeFailures] = useState<NoteFailure[]>([]);
   useNoteReminders(
     session.webId,
@@ -128,6 +129,8 @@ function NotesChrome({ children }: { children: ReactNode }) {
       () => toast.error("Couldn't clear expired notes from Trash"),
     );
   }, [store, session.webId, refresh]);
+  // The sidebar's New note comes here from views that have no box to write in.
+  useCreateIntent({ note: focusCapture });
   return (
     <AppFrame
       app="notes"
@@ -140,25 +143,6 @@ function NotesChrome({ children }: { children: ReactNode }) {
         query: filters.q,
         onSubmit: (q) => router.push(noteSearchHref({ ...filters, q })),
       }}
-      actions={
-        <>
-          <TemplateLauncher app="notes" session={session} beforeOpen={refresh} />
-          <IconButton
-            label={prefs.view === "grid" ? "List view" : "Grid view"}
-            variant="ghost"
-            aria-pressed={prefs.view === "list"}
-            onClick={() =>
-              updatePrefs((value) => ({ ...value, view: value.view === "grid" ? "list" : "grid" }))
-            }
-          >
-            {prefs.view === "grid" ? (
-              <List size={20} aria-hidden="true" />
-            ) : (
-              <Grid2X2 size={20} aria-hidden="true" />
-            )}
-          </IconButton>
-        </>
-      }
     >
       <NotesDeviceStatus
         savedAt={offline.fromDevice}

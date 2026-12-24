@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import type { Reminder } from "../model/reminders";
 import {
   type Chip,
@@ -140,4 +141,38 @@ export function rebaseKeepText(
       result.add(`${chip.kind}:${chip.span.start + after.length - before.length}`);
   }
   return result;
+}
+
+/**
+ * After an edit, drop a button's choice when the title now says something new of the same kind,
+ * and carry label words added to or taken from the title into a chosen set of labels.
+ */
+export function preferTyped(
+  controls: ComposeOverrides,
+  before: ComposeResult,
+  after: ComposeResult,
+): ComposeOverrides {
+  const typed = (result: ComposeResult, kind: ChipKind) =>
+    result.chips
+      .filter((chip) => chip.kind === kind && chip.span.start !== chip.span.end)
+      .map((chip) => chip.label);
+  const said = (kind: ChipKind) => {
+    const now = typed(after, kind);
+    return now.length > 0 && now.join("\n") !== typed(before, kind).join("\n");
+  };
+  const next = { ...controls };
+  if (said("due")) delete next.due;
+  if (said("priority")) delete next.priority;
+  if (said("project")) delete next.projectUrl;
+  if (said("reminder")) delete next.reminders;
+  if (next.labels) {
+    const old = typed(before, "label");
+    const now = typed(after, "label");
+    const kept = next.labels.filter(
+      (name) => !old.includes(`@${name}`) || now.includes(`@${name}`),
+    );
+    const added = now.filter((label) => !old.includes(label)).map((label) => label.slice(1));
+    next.labels = [...new Set([...kept, ...added])];
+  }
+  return next;
 }

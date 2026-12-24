@@ -1,10 +1,16 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import { toast } from "@jeswr/suite-ui";
+import { formatDue } from "../lib/format/due";
 import { NS, node, requireTitle } from "../lib/model/rdf";
+import type { RecurrenceRule } from "../lib/model/recurrence";
 import type { StoredProject, StoredTask } from "../lib/model/store";
+import type { TaskItem } from "../lib/model/task";
 import { runBulk } from "../lib/views/bulk";
+import { dateFromDayKey, shortDayLabel } from "../lib/views/days";
 import type { TaskView } from "../lib/views/types";
 import { rescheduleToDay } from "../lib/views/upcoming";
+import { UNDO_WINDOW } from "./delayed-delete";
 import type { TasksContextValue } from "./tasks-context";
 
 function storedTask(view: TaskView, tasks: TasksContextValue) {
@@ -24,17 +30,87 @@ export async function rescheduleTasks(
   dayKey: string,
   tasks: TasksContextValue,
 ) {
+  const undo: Undo[] = [];
   const result = await runBulk(views, async (view) => {
     const due = rescheduleToDay(view, dayKey);
-    saved(
-      await tasks.updateTask(storedTask(view, tasks), (task) => {
+    undo.push(
+      await changeDue(view, tasks, (task) => {
         task.dueDate = due.due;
         task.allDay = due.allDay;
       }),
     );
   });
-  toast.success(`Rescheduled ${result.done.length} tasks`);
+  const day = shortDayLabel(dateFromDayKey(dayKey));
+  if (result.done.length)
+    undoToast(
+      result.done.length === 1 ? `Moved to ${day}` : `Moved ${result.done.length} tasks to ${day}`,
+      undo,
+    );
+  if (result.failed.length)
+    toast.error(
+      result.failed.length === 1
+        ? `Couldn't move '${result.failed[0]?.item.title}'`
+        : `Couldn't move ${result.failed.length} tasks`,
+    );
   return result;
+}
+
+type Undo = () => void;
+function undoToast(message: string, undo: readonly Undo[]) {
+  toast.success(message, {
+    duration: UNDO_WINDOW,
+    action: {
+      label: "Undo",
+      onClick: () => {
+        for (const run of undo) run();
+      },
+    },
+  });
+}
+
+/** Write a task's date, returning how to put the old date, repeat and reminders back. */
+async function changeDue(
+  view: TaskView,
+  tasks: TasksContextValue,
+  write: (task: TaskItem) => void,
+): Promise<Undo> {
+  const before = storedTask(view, tasks);
+  const { dueDate, allDay, recurrence, reminders } = before.task;
+  const after = saved(await tasks.updateTask(before, write));
+  return () => {
+    void tasks.updateTask(after, (task) => {
+      task.dueDate = dueDate;
+      if (allDay) task.allDay = allDay;
+      task.recurrence = recurrence;
+      task.reminders = reminders;
+    });
+  };
+}
+
+/** A date typed or picked for one task, with its time and any repeat. */
+export async function setTaskDue(
+  view: TaskView,
+  due: { date: Date; allDay?: string; recurrence?: RecurrenceRule | undefined },
+  tasks: TasksContextValue,
+): Promise<void> {
+  // A failed write has already rolled back and offered its own Retry.
+  const undo = await changeDue(view, tasks, (task) => {
+    task.dueDate = due.date;
+    task.allDay = due.allDay;
+    if (due.recurrence) task.recurrence = due.recurrence;
+  }).catch(() => undefined);
+  if (undo)
+    undoToast(`Due ${formatDue({ due: due.date, allDay: due.allDay }, new Date())}`, [undo]);
+}
+
+/** Repeats and reminders hang off the due date, so they go with it. */
+export async function clearTaskDue(view: TaskView, tasks: TasksContextValue): Promise<void> {
+  const undo = await changeDue(view, tasks, (task) => {
+    task.reminders = [];
+    task.recurrence = undefined;
+    task.dueDate = undefined;
+  }).catch(() => undefined);
+  if (undo) undoToast("Due date removed", [undo]);
 }
 
 export async function reopenTask(view: TaskView, tasks: TasksContextValue): Promise<void> {

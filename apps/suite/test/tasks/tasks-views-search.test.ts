@@ -151,6 +151,20 @@ describe("productivity stats", () => {
     ];
     const stats = productivityStats(views, now, "monday");
     expect(stats).toMatchObject({ today: 2, thisWeek: 5, streak: 3, busiest: 2 });
+    const open = (allDay: string) => view(allDay, { allDay });
+    expect(
+      productivityStats(
+        [
+          ...["2026-10-20", "2026-10-25", "2026-10-26", "2026-10-31", "2026-11-01"].map(open),
+          view("No date"),
+          at("2026-10-12T09:00:00Z"),
+          at("2026-10-18T09:00:00Z"),
+          at("2026-10-11T09:00:00Z"),
+        ],
+        now,
+        "monday",
+      ),
+    ).toMatchObject({ dueToday: 2, dueNext: 2, lastWeekByNow: 2 });
     expect(stats.days.map((day) => day.count)).toEqual([0, 1, 0, 0, 1, 1, 2]);
     expect(stats.days.at(-1)?.dayKey).toBe("2026-10-25");
     expect(stats.projects.map((item) => [item.title, item.count])).toEqual([

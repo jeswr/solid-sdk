@@ -2,16 +2,42 @@
 "use client";
 import { Button, LoadingSkeleton } from "@jeswr/suite-ui";
 import { rasterBlobUrl } from "@jeswr/suite-ui/blob-url";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useJournal } from "../state/journal-context";
 
-export function Photo({ url, number }: { url: string; number: number }) {
+export function Photo({
+  url,
+  number,
+  thumb = false,
+}: {
+  url: string;
+  number: number;
+  /** A small square that is only read from the pod once it is about to be seen. */
+  thumb?: boolean;
+}) {
   const { store } = useJournal();
   const [src, setSrc] = useState("");
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const holder = useRef<HTMLSpanElement>(null);
+  const [near, setNear] = useState(!thumb);
+  useEffect(() => {
+    const element = holder.current;
+    if (near || !element) return;
+    if (typeof IntersectionObserver === "undefined") {
+      setNear(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (items) => items.some((item) => item.isIntersecting) && setNear(true),
+      { rootMargin: "300px" },
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [near]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt retries a failed image
   useEffect(() => {
+    if (!near) return;
     let live = true;
     let objectUrl: string | undefined;
     setFailed(false);
@@ -30,7 +56,17 @@ export function Photo({ url, number }: { url: string; number: number }) {
       live = false;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [store, url, attempt]);
+  }, [store, url, attempt, near]);
+  const alt = `Journal attachment ${number}`;
+  if (thumb)
+    return src ? (
+      // biome-ignore lint/performance/noImgElement: private attachments use local object URLs
+      <img className="jn-thumb" src={src} alt={alt} />
+    ) : (
+      <span ref={holder} className="jn-thumb jn-thumb-empty">
+        {failed ? `Photo ${number} isn't available` : ""}
+      </span>
+    );
   if (failed)
     return (
       <div className="jn-photo-error">
@@ -43,5 +79,5 @@ export function Photo({ url, number }: { url: string; number: number }) {
   if (!src) return <LoadingSkeleton preset="detail" label={`Loading photo ${number}`} />;
   // Authenticated blobs have no remote requests, cookies or bearer credentials in the img URL.
   // biome-ignore lint/performance/noImgElement: private attachments use local object URLs
-  return <img className="jn-photo" src={src} alt={`Journal attachment ${number}`} />;
+  return <img className="jn-photo" src={src} alt={alt} />;
 }

@@ -1,38 +1,95 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
   calculateStreak,
   dayKey,
-  excerpt,
-  exportMarkdown,
   type JournalEntry,
+  type Mood,
+  markdownToPlainText,
   onThisDay,
   wordCount,
 } from "@jeswr/solid-journal";
 import {
   Button,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
   EmptyState,
   ErrorState,
-  Input,
-  Label,
+  IconButton,
   LoadingSkeleton,
-  SafeMarkdown,
+  toast,
 } from "@jeswr/suite-ui";
-import { BookOpen, CalendarDays, Download, LockKeyhole, Plus } from "lucide-react";
+import {
+  BookOpen,
+  CalendarDays,
+  Download,
+  Ellipsis,
+  LockKeyhole,
+  Plus,
+  Smile,
+  Tag,
+  X,
+} from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AppHeading } from "@/shell/app-frame";
+import { type AppShortcut, AppShortcuts } from "@/apps/bookmarks/components/app-shortcuts";
+import { Highlight } from "@/apps/bookmarks/components/highlight";
+import { fromSidebar, SideLink } from "@/apps/bookmarks/components/side-link";
+import { type AddressMode, useUrlQuery } from "@/apps/bookmarks/components/use-url-query";
+import { matchExcerpt, searchTerms } from "@/apps/bookmarks/lib/highlight";
+import { UNDO_MS, undoHovered } from "@/apps/bookmarks/state/undo-window";
+import { AppFrame, AppHeading } from "@/shell/app-frame";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { useConnectionState } from "@/shell/sync/connection-state";
-import { useJournal } from "../state/journal-context";
+import { draftSavedAs, type JournalDraft } from "../lib/drafts";
+import {
+  dayName,
+  type EntryFilters,
+  entryHeading,
+  entryMoods,
+  entryTags,
+  filterEntries,
+  relativeDay,
+  timeOfDay,
+} from "../lib/entries";
+import { useDrafts, useJournal } from "../state/journal-context";
+import type { FailedEdit } from "../state/journal-controller";
 import { JournalCalendar } from "./calendar";
-import { Editor } from "./editor";
+import { Editor, type EditorStart, type Unfinished } from "./editor";
+import { MoodIcon, moodName } from "./mood";
+import { MoodsView } from "./moods-view";
 import { Photo } from "./photo";
 import { PrivacyRepair } from "./privacy-repair";
+import { Reader } from "./reader";
+import { downloadMarkdown, UnsavedChanges } from "./unsaved-changes";
+
+const VIEWS = [
+  { key: "timeline", label: "Entries", icon: BookOpen },
+  { key: "calendar", label: "Calendar", icon: CalendarDays },
+  { key: "moods", label: "Moods", icon: Smile },
+] as const;
+type View = (typeof VIEWS)[number]["key"];
+const PAGE = 20;
+const noFilters: EntryFilters = { search: "" };
+/** An entry's own file name: its address in the page carries nothing about its words. */
+const entryName = (url: string) => url.slice(url.lastIndexOf("/") + 1);
+
+/** An editor. It stays mounted when closed with anything unsaved, which may be all there is. */
+interface Writing {
+  key: string;
+  /** The draft it keeps in this browser. */
+  id: string;
+  entry?: JournalEntry | undefined;
+  start?: EditorStart;
+  photos?: File[];
+  day?: string;
+  /** What it held when it was closed. */
+  unfinished?: Unfinished;
+  /** The entry has changed in the pod since this draft was started. */
+  stale?: boolean;
+}
 
 export function JournalPage() {
   const {
@@ -40,484 +97,710 @@ export function JournalPage() {
     loading,
     error,
     saving,
+    removing,
     failed,
     skipped,
     needsPrivacy,
     privacyMessage,
     controller,
     store,
+    drafts,
   } = useJournal();
+  const stored = useDrafts();
   const connection = useConnectionState();
   const [now, setNow] = useState(() => new Date());
-  const [newDraftStarted, setNewDraftStarted] = useState(false);
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 60000);
     return () => clearInterval(timer);
   }, []);
-  const [view, setView] = useState<"timeline" | "calendar">("timeline");
-  const [query, setQuery] = useState("");
-  const [day, setDay] = useState("");
-  const [limit, setLimit] = useState(20);
-  const [editorOpen, setEditorOpen] = useState(false);
-  const [editing, setEditing] = useState<JournalEntry>();
-  const [reading, setReading] = useState<string>();
-  const [deleting, setDeleting] = useState<JournalEntry>();
+  const [address, setAddress] = useUrlQuery();
+  const params = useMemo(() => new URLSearchParams(address), [address]);
+  const view: View = VIEWS.find(({ key }) => key === params.get("view"))?.key ?? "timeline";
+  const reading = params.get("entry");
+  /** Whether this page opened the reader, so closing it can step back rather than add a step. */
+  const pushed = useRef(false);
+  const [filters, setFilters] = useState(noFilters);
+  const [limit, setLimit] = useState(PAGE);
+  const [writings, setWritings] = useState<Writing[]>([]);
+  const [openKey, setOpenKey] = useState<string>();
+  const [discarding, setDiscarding] = useState<string>();
   const focusReturn = useRef<HTMLElement | null>(null);
-  const openEntry = (url: string | undefined) => {
-    focusReturn.current = document.activeElement as HTMLElement;
-    setReading(url);
-    setDeleting(undefined);
-  };
+  const writing = useRef(false);
+  writing.current = openKey !== undefined;
   const sentinel = useRef<HTMLDivElement>(null);
+
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const streak = calculateStreak(entries, now, timeZone);
+  const today = dayKey(now, timeZone);
+  const streak = calculateStreak(entries, now, timeZone).current;
   const memories = onThisDay(entries, now, timeZone);
-  const selected = entries.find((entry) => entry.url === reading);
-  const linkTarget =
-    saving > 0 || failed.length > 0 || newDraftStarted || editing ? "_blank" : "_self";
-  const filtered = useMemo(() => {
-    const search = query.trim().toLocaleLowerCase("en-GB");
-    return entries.filter(
-      (entry) =>
-        (!day || dayKey(entry.created, timeZone) === day) &&
-        (!search ||
-          [entry.title, entry.text, entry.mood, entry.location, ...(entry.tags ?? [])]
-            .join(" ")
-            .toLocaleLowerCase("en-GB")
-            .includes(search)),
-    );
-  }, [entries, day, query, timeZone]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: new filters restart the render window
-  useEffect(() => setLimit(20), [query, day]);
+  const filtered = useMemo(
+    () => filterEntries(entries, filters, timeZone),
+    [entries, filters, timeZone],
+  );
+  const terms = searchTerms(filters.search);
+  const filtering = Boolean(filters.search || filters.mood || filters.tag || filters.day);
+  const selected = reading ? entries.find((entry) => entryName(entry.url) === reading) : undefined;
+  // Turn pages through what is listed, or everything when the entry came from elsewhere.
+  const order = selected && filtered.includes(selected) ? filtered : entries;
+  const place = selected ? order.indexOf(selected) : -1;
+  const linkTarget = saving > 0 || failed.length > 0 || writings.length > 0 ? "_blank" : "_self";
+  /** Failed words or photos that only this page has. */
+  const onlyHere = failed.some(
+    (edit) => edit.photos?.length || (edit.data && !(edit.draft && drafts.stored(edit.draft))),
+  );
+  useEffect(() => (onlyHere ? warnBeforeLeaving() : undefined), [onlyHere]);
+  // These finish when the person moves to another app, but not when the page closes.
+  const busy = saving > 0 || removing > 0;
+  useEffect(() => {
+    if (!busy) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    addEventListener("beforeunload", warn);
+    return () => removeEventListener("beforeunload", warn);
+  }, [busy]);
+  useEffect(() => {
+    const refresh = () => drafts.refresh();
+    addEventListener("storage", refresh);
+    return () => removeEventListener("storage", refresh);
+  }, [drafts]);
+  useEffect(() => {
+    for (const draft of stored)
+      if (entries.some((entry) => draftSavedAs(draft, entry))) drafts.remove(draft.id);
+  }, [entries, stored, drafts]);
   useEffect(() => {
     const element = sentinel.current;
     if (!element || typeof IntersectionObserver === "undefined") return;
     const observer = new IntersectionObserver(
       (items) => {
-        if (items.some((item) => item.isIntersecting)) setLimit((value) => value + 20);
+        if (items.some((item) => item.isIntersecting)) setLimit((value) => value + PAGE);
       },
       { rootMargin: "300px" },
     );
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
-  const newEntry = () => {
+
+  const go = (next: { view?: View; entry?: string | null }, mode: AddressMode) => {
+    const query = new URLSearchParams(params);
+    if (next.view === "timeline") query.delete("view");
+    else if (next.view) query.set("view", next.view);
+    if (next.entry) query.set("entry", next.entry);
+    else if (next.entry === null) query.delete("entry");
+    setAddress(query.toString(), mode);
+  };
+  const filter = (patch: Partial<EntryFilters>) => {
+    setFilters((current) => ({ ...current, ...patch }));
+    setLimit(PAGE);
+    if (view !== "timeline" || reading) go({ view: "timeline", entry: null }, "replace");
+  };
+  const toggle = <K extends "mood" | "tag" | "day">(key: K, value: NonNullable<EntryFilters[K]>) =>
+    filter({ [key]: filters[key] === value ? undefined : value });
+  const rememberFocus = () => {
     focusReturn.current = document.activeElement as HTMLElement;
-    setNewDraftStarted(true);
-    setEditorOpen(true);
   };
-  const download = () => {
-    const url = URL.createObjectURL(
-      new Blob([exportMarkdown(entries)], { type: "text/markdown;charset=utf-8" }),
-    );
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = "my-journal.md";
-    anchor.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  const openEntry = (entry: JournalEntry) => {
+    rememberFocus();
+    pushed.current = true;
+    go({ entry: entryName(entry.url) }, "push");
   };
-  const groups = new Map<string, JournalEntry[]>();
-  for (const entry of filtered.slice(0, limit)) {
-    const date = dayKey(entry.created, timeZone);
-    groups.set(date, [...(groups.get(date) ?? []), entry]);
-  }
-  return (
-    <div className="jn-page">
-      <header className="jn-header">
-        <div>
-          <p className="jn-eyebrow">A MOMENT FOR YOURSELF</p>
-          <AppHeading>Your days, in your words</AppHeading>
-          <p className="jn-private">
-            <LockKeyhole size={15} aria-hidden="true" />
-            Only you can see this
-          </p>
-        </div>
-        <div className="jn-row">
-          <Button
-            variant="outline"
-            onClick={download}
-            disabled={
-              loading || error || skipped > 0 || saving > 0 || failed.length > 0 || !entries.length
-            }
+  const closeReader = () => {
+    go({ entry: null }, pushed.current ? "back" : "replace");
+    pushed.current = false;
+  };
+  /** Opens the editor that already holds this draft, or a new one. */
+  const write = (next: Omit<Writing, "key">) => {
+    // From the reader, focus goes back to the entry it was opened from.
+    if (!selected) rememberFocus();
+    const held = writings.find((item) => item.id === next.id);
+    const key = held?.key ?? crypto.randomUUID();
+    if (!held) setWritings((items) => [...items, { ...next, key }]);
+    setOpenKey(key);
+  };
+  const patchWriting = (key: string, patch: Partial<Writing>) =>
+    setWritings((items) => items.map((item) => (item.key === key ? { ...item, ...patch } : item)));
+  const closeWriting = (key: string, unfinished?: Unfinished) => {
+    setOpenKey(undefined);
+    if (unfinished) patchWriting(key, { unfinished });
+    else setWritings((items) => items.filter((item) => item.key !== key));
+  };
+  const newEntry = (day?: string) => {
+    // Reopen what was closed unsaved, unless a day was picked for a new entry.
+    const held = day ? undefined : writings.findLast((item) => !item.entry);
+    write(held ?? { id: crypto.randomUUID(), ...(day ? { day } : {}) });
+  };
+  const resume = (draft: JournalDraft) => {
+    if (!draft.entry) return write({ id: draft.id, start: draft });
+    const current = entries.find((entry) => entry.url === draft.entry?.url);
+    // An entry changed elsewhere since keeps the version the draft started from, so saving
+    // reports the conflict instead of overwriting.
+    const stale = current?.etag !== draft.entry.etag;
+    const { id, title, text, mood, tags, location, weather, images } = draft;
+    const entry: JournalEntry =
+      current && !stale
+        ? current
+        : {
+            ...draft.entry,
+            title,
+            text,
+            tags,
+            location,
+            weather,
+            images,
+            created: new Date(draft.created),
+            ...(mood ? { mood } : {}),
+          };
+    write({ id, entry, start: draft, stale });
+  };
+  /** The version the pod did not take, with its photos. It is a draft again until it is saved. */
+  const rewrite = (edit: FailedEdit) => {
+    const { data, existing, photos } = edit;
+    let { draft = crypto.randomUUID() } = edit;
+    controller.takeBack(edit.id);
+    drafts.recall(draft);
+    if (!data) return;
+    const theirs = drafts.stored(draft);
+    if (theirs && theirs.updated !== edit.version) {
+      // Another tab carried on with this draft, so these words become one of their own.
+      draft = crypto.randomUUID();
+      const { title = "", text, tags = [], location = "", weather = "", images = [], mood } = data;
+      drafts.put({
+        id: draft,
+        updated: Date.now(),
+        created: data.created.toISOString(),
+        ...{ title, text, tags: [...tags], location, weather, images: [...images] },
+        ...(mood ? { mood } : {}),
+        ...(existing?.etag ? { entry: { url: existing.url, etag: existing.etag } } : {}),
+      });
+    }
+    write({ id: draft, entry: existing, start: data, photos: photos as File[] });
+  };
+  const editEntry = (entry: JournalEntry) => {
+    const held = writings.find((item) => item.entry?.url === entry.url);
+    const refused = failed.findLast((edit) => edit.data && edit.existing?.url === entry.url);
+    const draft = stored.find((item) => item.entry?.url === entry.url);
+    if (held) write(held);
+    else if (refused) rewrite(refused);
+    else if (draft) resume(draft);
+    else write({ id: crypto.randomUUID(), entry });
+  };
+  const remove = (entry: JournalEntry) => {
+    const id = crypto.randomUUID();
+    const undo = controller.removeWithUndo(entry, () => toast.dismiss(id), undoHovered);
+    toast(`Deleted '${entryHeading(entry)}'`, {
+      id,
+      duration: UNDO_MS,
+      action: { label: "Undo", onClick: undo },
+    });
+  };
+  const discard = (id: string) => {
+    drafts.remove(id);
+    setWritings((items) => items.filter((item) => item.id !== id));
+    setDiscarding(undefined);
+  };
+  /** Everything unfinished: drafts this browser stored, and words that only this page has. */
+  const unfinished = [
+    ...stored.map((draft) => ({
+      id: draft.id,
+      entry: draft.entry,
+      title: draft.title,
+      text: draft.text,
+      updated: draft.updated as number | undefined,
+      photos: writings.find((item) => item.id === draft.id)?.unfinished?.photos ?? 0,
+      resume: () => resume(draft),
+    })),
+    ...writings.flatMap((item) =>
+      item.unfinished && !stored.some((draft) => draft.id === item.id)
+        ? [
+            {
+              id: item.id,
+              entry: item.entry,
+              ...item.unfinished,
+              updated: undefined,
+              resume: () => write(item),
+            },
+          ]
+        : [],
+    ),
+  ];
+  const shortcuts: AppShortcut[] = [["c", "New entry", () => newEntry()]];
+  /** The address of a view, with nothing else kept. */
+  const viewQuery = (next: View) => (next === "timeline" ? "" : `view=${next}`);
+
+  const groups = Map.groupBy(filtered.slice(0, limit), (entry) => dayKey(entry.created, timeZone));
+  const tags = entryTags(entries);
+  const memoryList = memories.map((entry) => (
+    <Button key={entry.url} variant="ghost" onClick={() => openEntry(entry)}>
+      <span className="jn-memory-title">{entryHeading(entry)}</span>
+      <span className="jn-count">{entry.created.getFullYear()}</span>
+    </Button>
+  ));
+  const sidebar = (
+    <div className="jn-sidebar">
+      <Button onClick={() => fromSidebar(() => newEntry())}>
+        <Plus size={18} aria-hidden="true" />
+        New entry
+      </Button>
+      <nav aria-label="Journal views">
+        {VIEWS.map(({ key, label, icon: Icon }) => (
+          <SideLink
+            key={key}
+            query={viewQuery(key)}
+            current={view === key}
+            onSelect={() => (view !== key || reading) && go({ view: key, entry: null }, "push")}
           >
-            <Download size={16} aria-hidden="true" />
-            Export Markdown
-          </Button>
-          <Button onClick={newEntry}>
-            <Plus size={18} aria-hidden="true" />
-            New entry
-          </Button>
-        </div>
-      </header>
-      {store.registrationWarning && (
-        <p className="jn-notice" role="status">
-          {store.registrationWarning}
+            <Icon size={18} aria-hidden="true" />
+            <span>{label}</span>
+          </SideLink>
+        ))}
+      </nav>
+      <JournalCalendar
+        mini
+        entries={entries}
+        timeZone={timeZone}
+        selected={filters.day ?? ""}
+        select={(day) => toggle("day", day)}
+      />
+      {memories.length > 0 && (
+        <section aria-label="On this day">
+          <h2>On this day</h2>
+          <div className="jn-side-list">{memoryList}</div>
+        </section>
+      )}
+      {entries.some((entry) => entry.mood) && (
+        <section aria-label="Filter by mood">
+          <h2>Moods</h2>
+          <div className="jn-side-list">
+            {entryMoods(entries).map(([mood, count]) => (
+              <Button
+                key={mood}
+                variant={filters.mood === mood ? "secondary" : "ghost"}
+                aria-pressed={filters.mood === mood}
+                onClick={() => toggle("mood", mood)}
+              >
+                <MoodIcon mood={mood} />
+                <span className="jn-memory-title">{moodName(mood)}</span>
+                <span className="jn-count">{count}</span>
+              </Button>
+            ))}
+          </div>
+        </section>
+      )}
+      {tags.length > 0 && (
+        <section aria-label="Filter by tag">
+          <h2>Tags</h2>
+          <div className="jn-side-list">
+            {tags.map(([tag, count]) => (
+              <Button
+                key={tag}
+                variant={filters.tag === tag ? "secondary" : "ghost"}
+                aria-pressed={filters.tag === tag}
+                onClick={() => toggle("tag", tag)}
+              >
+                <Tag size={18} aria-hidden="true" />
+                <span className="jn-memory-title">{tag}</span>
+                <span className="jn-count">{count}</span>
+              </Button>
+            ))}
+          </div>
+        </section>
+      )}
+      {entries.length > 0 && (
+        <p className="jn-muted jn-totals">
+          {entries.length} {entries.length === 1 ? "entry" : "entries"},{" "}
+          {entries.reduce((total, entry) => total + wordCount(entry.text), 0).toLocaleString()}{" "}
+          words
+          {/* Only ever good news: a missed day is not mentioned. */}
+          {streak > 1 && <span>{streak} days in a row</span>}
         </p>
       )}
-      {connection !== "online" && (
-        <div className="jn-notice" role="status">
-          You're offline. You can keep writing here. Keep this tab open and retry any unsaved
-          entries when you're connected.
-        </div>
-      )}
-      <div role="status" aria-live="polite" className="jn-muted">
-        {saving
-          ? `Saving ${saving === 1 ? "your entry" : `${saving} entries`}…`
-          : failed.length
-            ? "Some changes haven't been saved to your pod."
-            : ""}
-      </div>
-      {failed.length > 0 && (
-        <div className="jn-notice" role="alert">
-          <p>Your unsaved words and attachments are kept in this tab.</p>
-          {failed.some((edit) => !edit.conflict) && (
-            <Button onClick={() => controller.retryFailed()}>Retry unsaved changes</Button>
-          )}
-          {failed.map((edit) => (
-            <section
-              key={edit.id}
-              aria-label={`${edit.conflict ? "Conflict" : "Unsaved change"}: ${edit.data?.title || "Untitled entry"}`}
-            >
-              <p>
-                {edit.conflict
-                  ? edit.key.startsWith("draft:")
-                    ? "The space reserved for this draft changed. You can save it as a new entry."
-                    : "This entry changed on another device. Your version is kept below."
-                  : (edit.privacyMessage ??
-                    "This change couldn't be saved. You can retry or discard it.")}
-              </p>
-              {edit.data && (
-                <SafeMarkdown className="jn-prose" linkTarget="_blank">
-                  {edit.data.text}
-                </SafeMarkdown>
-              )}
-              {!edit.data && <p>Your change: delete this entry.</p>}
-              {edit.conflict && (
-                <Button onClick={() => controller.overwriteFailed(edit.id)}>
-                  {edit.key.startsWith("draft:") ? "Save as new entry" : "Overwrite"}
-                </Button>
-              )}
-              <Button variant="outline" onClick={() => controller.discardFailed(edit.id)}>
-                Discard mine
-              </Button>
-            </section>
-          ))}
-          <Button
-            variant="outline"
-            onClick={() => {
-              const url = URL.createObjectURL(
-                new Blob(
-                  [exportMarkdown(failed.flatMap((item) => (item.data ? [item.data] : [])))],
-                  { type: "text/markdown" },
-                ),
-              );
-              const anchor = document.createElement("a");
-              anchor.href = url;
-              anchor.download = "unsaved-journal.md";
-              anchor.click();
-              setTimeout(() => URL.revokeObjectURL(url), 1000);
-            }}
-          >
-            Download unsaved words
-          </Button>
-        </div>
-      )}
-      {skipped > 0 && (
-        <div className="jn-notice" role="alert">
-          {skipped} {skipped === 1 ? "entry was" : "entries were"} left out because private access
-          couldn't be verified. Check their permissions in Drive. Export is paused until all entries
-          are private.
-        </div>
-      )}
-      <div className="jn-overview">
-        <section className="jn-stat">
-          <span className="jn-stat-number">{streak.current}</span>
+    </div>
+  );
+  const chips: { key: "search" | "day" | "mood" | "tag"; label: string }[] = [
+    ...(filters.search ? [{ key: "search" as const, label: `“${filters.search}”` }] : []),
+    ...(filters.day ? [{ key: "day" as const, label: dayName(filters.day, today) }] : []),
+    ...(filters.mood ? [{ key: "mood" as const, label: moodName(filters.mood) }] : []),
+    ...(filters.tag ? [{ key: "tag" as const, label: `#${filters.tag}` }] : []),
+  ];
+  return (
+    <AppFrame
+      app="journal"
+      sidebar={sidebar}
+      search={{
+        placeholder: "Search your journal",
+        action: "/journal",
+        scopeLabel: "in Journal",
+        query: filters.search,
+        // Kept out of the address, which stays in the browser's history after signing out.
+        onSubmit: (words) => filter({ search: words }),
+      }}
+    >
+      <AppShortcuts group="Journal" shortcuts={shortcuts} />
+      <div className="jn-page">
+        <header className="jn-header">
           <div>
-            <strong>{streak.current === 1 ? "day" : "days"} of writing</strong>
-            <p>Longest streak: {streak.longest} days</p>
-          </div>
-        </section>
-        <section className="jn-stat">
-          <span className="jn-stat-number">{entries.length}</span>
-          <div>
-            <strong>Moments kept</strong>
-            <p>
-              {entries
-                .reduce((total, entry) => total + wordCount(entry.text), 0)
-                .toLocaleString("en-GB")}{" "}
-              words, all yours
+            <AppHeading>Journal</AppHeading>
+            <p className="jn-private">
+              <LockKeyhole size={14} aria-hidden="true" />
+              Only you can see this
             </p>
           </div>
-        </section>
-        <section className="jn-memory" aria-label="On this day">
-          <span className="jn-eyebrow">ON THIS DAY</span>
-          {memories.length ? (
-            <Button variant="ghost" onClick={() => openEntry(memories[0]?.url)}>
-              {memories[0]?.title || "An earlier chapter"} · {memories[0]?.created.getFullYear()}
-            </Button>
-          ) : (
-            <p>Future you will be glad you wrote today.</p>
-          )}
-        </section>
-      </div>
-      <div className="jn-toolbar">
-        <fieldset className="jn-row" aria-label="Journal view">
-          <Button
-            variant={view === "timeline" ? "secondary" : "ghost"}
-            aria-pressed={view === "timeline"}
-            onClick={() => setView("timeline")}
-          >
-            <BookOpen size={16} aria-hidden="true" />
-            Timeline
-          </Button>
-          <Button
-            variant={view === "calendar" ? "secondary" : "ghost"}
-            aria-pressed={view === "calendar"}
-            onClick={() => setView("calendar")}
-          >
-            <CalendarDays size={16} aria-hidden="true" />
-            Calendar
-          </Button>
-        </fieldset>
-        <div className="jn-search">
-          <Label htmlFor="journal-search" className="sr-only">
-            Search your journal
-          </Label>
-          <Input
-            id="journal-search"
-            type="search"
-            value={query}
-            onChange={(event) => {
-              setQuery(event.target.value);
-              setView("timeline");
-            }}
-            placeholder="Search words, moods or tags"
-          />
-        </div>
-      </div>
-      {day && (
-        <div className="jn-row">
-          <p>Entries for {day}</p>
-          <Button variant="ghost" onClick={() => setDay("")}>
-            Clear date filter
-          </Button>
-        </div>
-      )}
-      {loading ? (
-        <LoadingSkeleton preset="list" label="Loading journal entries" />
-      ) : error ? (
-        <ErrorState
-          error="unreachable"
-          actions={{
-            retry: () => {
-              void controller.load();
-            },
-          }}
-        >
-          <p>
-            We couldn't refresh your journal. Reconnect and try again. Export is paused until all
-            entries are available.
+          <div className="jn-step">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <IconButton
+                  label="Journal options"
+                  variant="ghost"
+                  data-slot="dropdown-menu-trigger"
+                >
+                  <Ellipsis size={20} aria-hidden="true" />
+                </IconButton>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="jn-menu">
+                <DropdownMenuItem
+                  disabled={
+                    loading ||
+                    error ||
+                    skipped > 0 ||
+                    saving > 0 ||
+                    failed.length > 0 ||
+                    !entries.length
+                  }
+                  onSelect={() => downloadMarkdown(entries, "my-journal.md")}
+                >
+                  <Download aria-hidden="true" />
+                  Export as Markdown
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        </header>
+        {store.registrationWarning && (
+          <p className="jn-notice" role="status">
+            {store.registrationWarning}
           </p>
-          {privacyMessage && <p>{privacyMessage}</p>}
-          {needsPrivacy && (
-            <PrivacyRepair
-              makePrivate={() => {
-                void controller.makePrivate();
-              }}
-            />
-          )}
-        </ErrorState>
-      ) : view === "calendar" ? (
-        <JournalCalendar
-          entries={entries}
-          timeZone={timeZone}
-          select={(date) => {
-            setDay(date);
-            setView("timeline");
-          }}
-        />
-      ) : !filtered.length ? (
-        <EmptyState
-          variant={query || day ? "no-results" : "first-use"}
-          title={query || day ? "No entries found" : "Your story starts here"}
-          body={
-            query || day
-              ? "Try different words or clear your filters."
-              : "A sentence, a small win, a whole day — make a little space for it."
-          }
-          primaryAction={
-            <Button
-              onClick={
-                query || day
-                  ? () => {
-                      setQuery("");
-                      setDay("");
-                    }
-                  : newEntry
-              }
-            >
-              {query || day ? "Clear filters" : "Write your first entry"}
-            </Button>
-          }
-        />
-      ) : (
-        <div className="jn-timeline">
-          {[...groups].map(([date, group]) => (
-            <section key={date} className="jn-day" aria-label={`Entries for ${date}`}>
-              <h2>
-                {group[0]?.created.toLocaleDateString("en-GB", {
-                  weekday: "long",
-                  day: "numeric",
-                  month: "long",
-                  year: "numeric",
-                })}
-              </h2>
-              <div className="jn-day-entries">
-                {group.map((entry) => (
-                  <article key={entry.url} className="jn-entry">
-                    <div className="jn-row">
-                      <time dateTime={entry.created.toISOString()}>
-                        {entry.created.toLocaleTimeString("en-GB", {
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })}
-                      </time>
-                      {entry.mood && <span className="jn-mood">{entry.mood}</span>}
-                    </div>
-                    <h3>
-                      <Button variant="link" onClick={() => openEntry(entry.url)}>
-                        {entry.title || "Untitled entry"}
-                      </Button>
-                    </h3>
-                    <p>{excerpt(entry.text, 220)}</p>
-                    <div className="jn-entry-footer">
-                      <span>
-                        {wordCount(entry.text)} words
-                        {entry.images?.length ? ` · ${entry.images.length} photos` : ""}
-                      </span>
-                      <div className="jn-tags">
-                        {entry.tags?.map((tag) => (
-                          <Button key={tag} variant="ghost" size="sm" onClick={() => setQuery(tag)}>
-                            #{tag}
-                          </Button>
-                        ))}
-                      </div>
-                    </div>
-                  </article>
-                ))}
+        )}
+        {connection !== "online" && (
+          <div className="jn-notice" role="status">
+            You're offline. You can keep writing: unsaved words stay in this browser. Save them once
+            you're connected.
+          </div>
+        )}
+        <div role="status" className="jn-muted jn-saving">
+          {saving
+            ? `Saving ${saving === 1 ? "your entry" : `${saving} entries`}…`
+            : failed.length
+              ? "Some changes haven't been saved to your pod."
+              : ""}
+        </div>
+        <UnsavedChanges edit={rewrite} />
+        {openKey === undefined &&
+          unfinished.map((draft) => (
+            <section key={draft.id} className="jn-notice jn-draft" aria-label="Unsaved draft">
+              <div>
+                <strong>
+                  {draft.entry ? "Unsaved changes to" : "Unsaved draft:"} “{entryHeading(draft)}”
+                </strong>
+                <p className="jn-muted">
+                  {draft.updated === undefined
+                    ? "Kept only until you close this tab."
+                    : `Last changed ${changedAt(new Date(draft.updated), timeZone, today)}. Kept in this browser until you sign out.${draft.photos ? " New photos are kept until you close this tab." : ""}`}
+                </p>
               </div>
+              {discarding === draft.id ? (
+                <div className="jn-step">
+                  <Button variant="outline" onClick={() => setDiscarding(undefined)}>
+                    Keep draft
+                  </Button>
+                  <Button variant="destructive" onClick={() => discard(draft.id)}>
+                    Discard for good
+                  </Button>
+                </div>
+              ) : (
+                <div className="jn-step">
+                  <Button onClick={draft.resume}>Continue writing</Button>
+                  <Button variant="ghost" onClick={() => setDiscarding(draft.id)}>
+                    Discard
+                  </Button>
+                </div>
+              )}
             </section>
           ))}
+        {skipped > 0 && (
+          <div className="jn-notice" role="alert">
+            {skipped} {skipped === 1 ? "entry was" : "entries were"} left out because private access
+            couldn't be verified. Check their permissions in Drive. Export is paused until all
+            entries are private.
+          </div>
+        )}
+        <fieldset className="jn-tabs suite-in-sidebar" aria-label="Journal view">
+          {VIEWS.map(({ key, label, icon: Icon }) => (
+            <Button
+              key={key}
+              variant={view === key ? "secondary" : "ghost"}
+              aria-pressed={view === key}
+              onClick={() => view !== key && go({ view: key }, "push")}
+            >
+              <Icon size={16} aria-hidden="true" />
+              {label}
+            </Button>
+          ))}
+        </fieldset>
+        {chips.length > 0 && (
+          <fieldset className="jn-chips" aria-label="Filters">
+            {chips.map(({ key, label }) => (
+              <button
+                key={key}
+                type="button"
+                className="jn-chip"
+                aria-label={`Clear filter: ${label}`}
+                onClick={() => filter({ [key]: key === "search" ? "" : undefined })}
+              >
+                {label}
+                <X size={14} aria-hidden="true" />
+              </button>
+            ))}
+          </fieldset>
+        )}
+        {loading ? (
+          <LoadingSkeleton preset="list" label="Loading journal entries" />
+        ) : error ? (
+          <ErrorState
+            error="unreachable"
+            actions={{
+              retry: () => {
+                void controller.load();
+              },
+            }}
+          >
+            <p>
+              We couldn't refresh your journal. Reconnect and try again. Export is paused until all
+              entries are available.
+            </p>
+            {privacyMessage && <p>{privacyMessage}</p>}
+            {needsPrivacy && (
+              <PrivacyRepair
+                makePrivate={() => {
+                  void controller.makePrivate();
+                }}
+              />
+            )}
+          </ErrorState>
+        ) : view === "calendar" ? (
+          <JournalCalendar
+            entries={entries}
+            timeZone={timeZone}
+            select={(day) => filter({ ...cleared, search: "", day })}
+          />
+        ) : view === "moods" ? (
+          <MoodsView entries={entries} now={now} timeZone={timeZone} />
+        ) : !filtered.length ? (
+          <EmptyState
+            variant={filtering ? "no-results" : "first-use"}
+            headingLevel={2}
+            title={
+              filters.day && !filters.search && !filters.mood && !filters.tag
+                ? `Nothing written on ${dayName(filters.day, today)}`
+                : filtering
+                  ? "No entries match"
+                  : "No entries yet"
+            }
+            body={
+              filtering
+                ? filters.day
+                  ? "You can still write about it."
+                  : "Try other words, or clear the filters."
+                : "Write a sentence or a whole page. Entries are kept in your pod, for you alone."
+            }
+            primaryAction={
+              <Button onClick={() => newEntry(filtering ? filters.day : undefined)}>
+                {filters.day
+                  ? "Write about this day"
+                  : filtering
+                    ? "New entry"
+                    : "Write your first entry"}
+              </Button>
+            }
+            secondaryAction={
+              filtering && (
+                <Button variant="outline" onClick={() => filter({ search: "", ...cleared })}>
+                  Clear filters
+                </Button>
+              )
+            }
+          />
+        ) : (
+          <>
+            {memories.length > 0 && !filtering && (
+              <section className="jn-memories" aria-label="On this day">
+                <h2>On this day</h2>
+                <div className="jn-side-list">{memoryList}</div>
+              </section>
+            )}
+            {filtering && (
+              <p className="jn-muted" role="status">
+                {filtered.length} {filtered.length === 1 ? "entry" : "entries"}
+              </p>
+            )}
+            <div className="jn-timeline">
+              {[...groups].map(([date, group]) => {
+                const relative = relativeDay(date, today);
+                return (
+                  <section
+                    key={date}
+                    className="jn-day"
+                    aria-label={`Entries for ${dayName(date, today)}`}
+                  >
+                    <h2>
+                      {relative && <span>{relative}</span>} {dayName(date, today)}
+                    </h2>
+                    <div className="jn-day-entries">
+                      {group.map((entry) => (
+                        <EntryCard
+                          key={entry.url}
+                          entry={entry}
+                          terms={terms}
+                          open={() => openEntry(entry)}
+                          showMood={(mood) => toggle("mood", mood)}
+                          showTag={(tag) => toggle("tag", tag)}
+                        />
+                      ))}
+                    </div>
+                  </section>
+                );
+              })}
+            </div>
+          </>
+        )}
+        <div ref={sentinel}>
+          {view === "timeline" && filtered.length > limit && (
+            <Button variant="outline" onClick={() => setLimit((value) => value + PAGE)}>
+              Show older entries
+            </Button>
+          )}
+        </div>
+        <button
+          type="button"
+          className="jn-fab suite-in-sidebar"
+          aria-label="New entry"
+          onClick={() => newEntry()}
+        >
+          <Plus size={24} aria-hidden="true" />
+        </button>
+      </div>
+      {writings.map(({ key, id, entry, start, photos, day, stale }) => (
+        <Editor
+          key={key}
+          id={id}
+          entry={entry}
+          start={start}
+          startPhotos={photos}
+          day={day}
+          stale={stale}
+          open={openKey === key}
+          close={(rest) => closeWriting(key, rest)}
+          moved={(next) => patchWriting(key, { id: next })}
+          returnFocus={() => focusReturn.current?.focus()}
+        />
+      ))}
+      {selected && (
+        <Reader
+          entry={selected}
+          earlier={order[place + 1]}
+          later={order[place - 1]}
+          linkTarget={linkTarget}
+          go={(entry) => go({ entry: entryName(entry.url) }, "replace")}
+          close={closeReader}
+          edit={() => {
+            editEntry(selected);
+            closeReader();
+          }}
+          remove={(entry) => {
+            remove(entry);
+            closeReader();
+          }}
+          showTag={(tag) => {
+            pushed.current = false;
+            filter({ ...cleared, search: "", tag });
+          }}
+          returnFocus={() => {
+            if (!writing.current) focusReturn.current?.focus();
+          }}
+        />
+      )}
+    </AppFrame>
+  );
+}
+/** "today at 17:47", or the day's name. */
+function changedAt(date: Date, timeZone: string, today: string): string {
+  const day = dayKey(date, timeZone);
+  return `${relativeDay(day, today)?.toLowerCase() ?? dayName(day, today)} at ${timeOfDay(date)}`;
+}
+const cleared = { mood: undefined, tag: undefined, day: undefined };
+
+function EntryCard({
+  entry,
+  terms,
+  open,
+  showMood,
+  showTag,
+}: {
+  entry: JournalEntry;
+  terms: readonly string[];
+  open: () => void;
+  showMood: (mood: Mood) => void;
+  showTag: (tag: string) => void;
+}) {
+  const heading = entryHeading(entry);
+  const words = matchExcerpt(markdownToPlainText(entry.text), terms, 260);
+  const images = entry.images ?? [];
+  return (
+    <article className="jn-entry">
+      <div className="jn-entry-words">
+        <h3>
+          <button type="button" className="jn-open" onClick={open}>
+            <Highlight text={heading} terms={terms} />
+          </button>
+        </h3>
+        {/* Without a title the heading already is the opening words. */}
+        {(entry.title || words !== heading) && (
+          <p className="jn-excerpt">
+            <Highlight text={words} terms={terms} />
+          </p>
+        )}
+        <div className="jn-facts">
+          <time dateTime={entry.created.toISOString()}>{timeOfDay(entry.created)}</time>
+          {entry.mood && (
+            <button
+              type="button"
+              className="jn-tag"
+              aria-label={`Show ${entry.mood} days`}
+              onClick={() => entry.mood && showMood(entry.mood)}
+            >
+              <MoodIcon mood={entry.mood} size={16} />
+              {moodName(entry.mood)}
+            </button>
+          )}
+          {entry.location && (
+            <span>
+              <Highlight text={entry.location} terms={terms} />
+            </span>
+          )}
+          {entry.tags?.map((tag) => (
+            <button key={tag} type="button" className="jn-tag" onClick={() => showTag(tag)}>
+              #<Highlight text={tag} terms={terms} />
+            </button>
+          ))}
+        </div>
+      </div>
+      {images.length > 0 && (
+        <div className="jn-thumbs">
+          {images.slice(0, images.length > 3 ? 2 : 3).map((url, index) => (
+            <Photo key={url} url={url} number={index + 1} thumb />
+          ))}
+          {images.length > 3 && (
+            <span className="jn-thumb jn-thumb-more">+{images.length - 2}</span>
+          )}
         </div>
       )}
-      <div ref={sentinel}>
-        {view === "timeline" && filtered.length > limit && (
-          <Button variant="outline" onClick={() => setLimit((value) => value + 20)}>
-            Show older entries
-          </Button>
-        )}
-      </div>
-      <p className="jn-footnote">
-        A private space in your pod. No sharing, no audience — just you.
-      </p>
-      {newDraftStarted && (
-        <Editor
-          returnFocus={() => focusReturn.current?.focus()}
-          open={editorOpen}
-          close={(saved) => {
-            setEditorOpen(false);
-            if (saved) setNewDraftStarted(false);
-          }}
-        />
-      )}
-      {editing && (
-        <Editor
-          entry={editing}
-          open
-          close={() => setEditing(undefined)}
-          returnFocus={() => focusReturn.current?.focus()}
-        />
-      )}
-      <Dialog
-        open={!!selected}
-        onOpenChange={(open) => {
-          if (!open) {
-            setReading(undefined);
-            setDeleting(undefined);
-          }
-        }}
-      >
-        <DialogContent
-          className="jn-reader"
-          onCloseAutoFocus={(event) => {
-            event.preventDefault();
-            if (!editorOpen && !editing) focusReturn.current?.focus();
-          }}
-        >
-          <DialogHeader>
-            <DialogTitle>{selected?.title || "Untitled entry"}</DialogTitle>
-            <DialogDescription>
-              {selected?.created.toLocaleString("en-GB")} · Only you can see this
-            </DialogDescription>
-          </DialogHeader>
-          {selected && (
-            <>
-              <div className="jn-row">
-                {selected.mood && <span className="jn-mood">{selected.mood}</span>}
-                <span className="jn-muted">
-                  {[selected.location, selected.weather].filter(Boolean).join(" · ")}
-                </span>
-              </div>
-              <SafeMarkdown className="jn-prose" linkTarget={linkTarget}>
-                {selected.text}
-              </SafeMarkdown>
-              {selected.images?.map((url, index) => (
-                <Photo key={url} url={url} number={index + 1} />
-              ))}
-              <p className="jn-muted">{selected.tags?.map((tag) => `#${tag}`).join(" ")}</p>
-              <DialogFooter>
-                {deleting ? (
-                  <>
-                    <p>Delete this entry? This cannot be undone.</p>
-                    <Button variant="outline" onClick={() => setDeleting(undefined)}>
-                      Keep entry
-                    </Button>
-                    <Button
-                      variant="destructive"
-                      onClick={() => {
-                        controller.remove(deleting);
-                        setReading(undefined);
-                        setDeleting(undefined);
-                      }}
-                    >
-                      Delete permanently
-                    </Button>
-                  </>
-                ) : (
-                  <>
-                    <Button
-                      variant="ghost"
-                      disabled={!selected.etag}
-                      onClick={() => setDeleting(selected)}
-                    >
-                      Delete entry
-                    </Button>
-                    <Button
-                      disabled={!selected.etag}
-                      onClick={() => {
-                        setEditing(selected);
-                        setReading(undefined);
-                      }}
-                    >
-                      Edit entry
-                    </Button>
-                  </>
-                )}
-              </DialogFooter>
-            </>
-          )}
-        </DialogContent>
-      </Dialog>
-    </div>
+    </article>
   );
 }

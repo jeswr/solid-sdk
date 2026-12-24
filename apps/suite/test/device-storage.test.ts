@@ -150,6 +150,32 @@ describe("purging and counting", () => {
     expect(sessionStorage.getItem(upload)).toBeNull();
   });
 
+  it("removes Journal's drafts and what was being typed in Tasks", () => {
+    const journal = `journal:draft:1:${JSON.stringify([alice.webId, alice.storageUrl, "new"])}`;
+    const elsewhere = [
+      `journal:draft:1:${JSON.stringify([alice.webId, "https://other.example/", "new"])}`,
+      `journal:draft:1:${JSON.stringify([bob.webId, bob.storageUrl, "new"])}`,
+      "journal:draft:1:not json",
+    ];
+    for (const key of [journal, ...elsewhere]) localStorage.setItem(key, "{}");
+    const typing = ({ webId }: typeof alice) => `suite.tasks.draft.v1:${webId}:composer`;
+    for (const account of [alice, bob]) sessionStorage.setItem(typing(account), "{}");
+    purgeDeviceKeys(alice);
+    expect(Object.keys(localStorage).sort()).toEqual([...elsewhere].sort());
+    expect(Object.keys(sessionStorage)).toEqual([typing(bob)]);
+  });
+
+  it("counts an unsaved board once, however many tabs kept a copy", () => {
+    const shared = `whiteboard.drafts.v1:${encodeURIComponent(alice.webId)}:x`;
+    const board = (id: string) => JSON.stringify({ boards: [{ id }] });
+    localStorage.setItem(shared, board("one"));
+    localStorage.setItem(`${shared}:one`, board("one"));
+    localStorage.setItem(`${shared}:one:tab`, board("one"));
+    localStorage.setItem(`${shared}:two`, board("two"));
+    localStorage.setItem(`${shared}:bad`, "not json");
+    expect(countUnsavedKeys([alice.webId], localStorage)).toEqual({ boards: 2 });
+  });
+
   it("keeps what another signed-in account of the same WebID uses", () => {
     localStorage.setItem(`suite.notes.labels.${alice.webId}`, "[]");
     localStorage.setItem(`suite.recentSearches.v1.${alice.id}`, "[]");

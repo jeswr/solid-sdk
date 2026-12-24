@@ -1,16 +1,23 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, IconButton, Input, toast } from "@jeswr/suite-ui";
-import { ListTodo, Pin, PinOff } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { ImagePlus, ListTodo, Pin, PinOff, X } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { z } from "zod";
+import { validateImage } from "@/apps/docs/lib/editor/logic";
+import { useConnectionState } from "@/shell/sync/connection-state";
 import type { ChecklistItem } from "../lib/capture";
 import { NoteColour } from "../lib/model/prefs";
-import { captureTitle, captureToNote, escapeHtml } from "../lib/ui/capture";
+import { type CaptureImage, captureToNote, recoveredNote } from "../lib/ui/capture";
+import { continueList, itemsToText, textToItems } from "../lib/ui/capture-text";
 import { getPendingDrafts, heartbeatLive } from "../state/draft-registry";
 import { useNotesContext } from "../state/notes-context";
+import { CaptureList } from "./capture-list";
 import { ColourPicker, LabelChips, LabelPicker } from "./controls";
+import { NoteCover } from "./note-cover";
 
 const capturePrefix = "notes-capture-draft";
 const submitting = new Set<string>();
@@ -23,7 +30,16 @@ const captureDraft = z.object({
   webId: z.string(),
   title: z.string(),
   body: z.string(),
-  items: z.array(z.object({ text: z.string(), checked: z.boolean() })).optional(),
+  items: z
+    .array(
+      z.object({
+        text: z.string(),
+        checked: z.boolean(),
+        indent: z.number().int().positive().optional(),
+      }),
+    )
+    .optional(),
+  images: z.array(z.object({ src: z.string(), alt: z.string() })).optional(),
   labels: z.array(z.string()),
   pinned: z.boolean(),
   colour: NoteColour,
@@ -45,7 +61,8 @@ function keptUnchanged(key: string, kept: string | null) {
 }
 
 export function CaptureBar({ label }: { label?: string }) {
-  const { create, session } = useNotesContext();
+  const { create, session, store } = useNotesContext();
+  const connection = useConnectionState();
   const createNote = useRef(create);
   createNote.current = create;
   const { tabId } = getPendingDrafts(session.webId);
@@ -54,6 +71,20 @@ export function CaptureBar({ label }: { label?: string }) {
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [items, setItems] = useState<ChecklistItem[] | undefined>();
+  const [images, setImages] = useState<readonly CaptureImage[]>([]);
+  // Uploads finish outside a redraw, even after this box has gone; they add to the latest list.
+  const latestImages = useRef(images);
+  const keepImages = (next: readonly CaptureImage[]) => {
+    latestImages.current = next;
+    setImages(next);
+  };
+  const uploads = useRef(new Set<Promise<void>>());
+  const [uploading, setUploading] = useState(0);
+  const [dropping, setDropping] = useState(false);
+  const imageInput = useRef<HTMLInputElement>(null);
+  const textInput = useRef<HTMLTextAreaElement>(null);
+  /** The same content as text and as items, so that switching and switching back loses nothing. */
+  const switched = useRef<{ text: string; items: ChecklistItem[] } | undefined>(undefined);
   const [labels, setLabels] = useState<string[]>(label ? [label] : []);
   const [pinned, setPinned] = useState(false);
   const [colour, setColour] = useState<NoteColour>("default");
@@ -69,6 +100,7 @@ export function CaptureBar({ label }: { label?: string }) {
         title,
         body,
         items,
+        ...(images.length ? { images } : {}),
         labels,
         pinned,
         colour,
@@ -100,6 +132,18 @@ export function CaptureBar({ label }: { label?: string }) {
   const root = useRef<HTMLDivElement>(null);
   const opening = useRef<HTMLInputElement>(null);
   const latestClose = useRef(() => {});
+  const reset = () => {
+    setExpanded(false);
+    setTitle("");
+    setBody("");
+    setItems(undefined);
+    keepImages([]);
+    setLabels(label ? [label] : []);
+    setPinned(false);
+    setColour("default");
+    setError(undefined);
+    setMaybeSaved(false);
+  };
   const finish = async (confirmed = false) => {
     if (submitted.current || submitting.has(captureKey)) return;
     if (maybeSaved && !confirmed) {
@@ -109,25 +153,30 @@ export function CaptureBar({ label }: { label?: string }) {
       persistCapture();
       return;
     }
+    const waited = uploads.current.size > 0;
+    if (waited) {
+      // An image on its way belongs to this note: wait for it, holding the text here meanwhile.
+      submitted.current = true;
+      submitting.add(captureKey);
+      persistCapture();
+      if (mounted.current) setBusy(true);
+      await Promise.allSettled(uploads.current);
+      submitting.delete(captureKey);
+      submitted.current = false;
+      if (mounted.current) setBusy(false);
+    }
+    const pictures = latestImages.current;
     let input: ReturnType<typeof captureToNote>;
     let settled = false;
     try {
-      input = captureToNote(title, body, items);
+      input = captureToNote(title, body, items, pictures);
     } catch {
       if (mounted.current) {
         toast.error("Couldn't capture this text. Check the checklist markers and try again.");
         return;
       }
-      // Navigation has removed the form. Preserve unsupported syntax literally
-      // in the HTML-backed note rather than asking for an inaccessible edit.
-      const raw = title ? `${title}\n${body}` : body;
-      input = {
-        title: captureTitle(raw.split(/\r?\n/)[0] as string),
-        body: raw
-          .split(/\r?\n/)
-          .map((line) => `<p>${escapeHtml(line)}</p>`)
-          .join(""),
-      };
+      // Navigation has removed the form, so nobody can be asked to correct the text.
+      input = recoveredNote(title, body, items, pictures);
     }
     if (input) {
       const saved = { ...input, labels };
@@ -145,6 +194,7 @@ export function CaptureBar({ label }: { label?: string }) {
             title,
             body,
             items,
+            ...(pictures.length ? { images: pictures } : {}),
             labels,
             pinned,
             colour,
@@ -191,15 +241,18 @@ export function CaptureBar({ label }: { label?: string }) {
       }
       submitting.delete(captureKey);
       settled = true;
-    } else if (confirmed) {
-      // "Save anyway" on an emptied capture: nothing to create, nothing to keep.
+    } else if (expanded) {
+      // An emptied capture: nothing to create, nothing to keep.
       clearTimeout(persistTimer.current);
       captureSnapshot.current = null;
       try {
-        localStorage.removeItem(captureKey);
+        if (confirmed || localStorage.getItem(captureKey) === recovery.current)
+          localStorage.removeItem(captureKey);
       } catch {
         // Nothing stored to remove.
       }
+      // A box opened during the wait for an image is still disabled until it hears from this one.
+      settled = waited;
     }
     // Announce settlement only after this form has reset, so a capture that
     // restore() recovers into the bar is not wiped by the reset below.
@@ -210,16 +263,8 @@ export function CaptureBar({ label }: { label?: string }) {
       announce();
       return;
     }
-    setExpanded(false);
-    setTitle("");
-    setBody("");
-    setItems(undefined);
-    setLabels(label ? [label] : []);
-    setPinned(false);
-    setColour("default");
+    reset();
     setBusy(false);
-    setError(undefined);
-    setMaybeSaved(false);
     submitted.current = false;
     announce();
   };
@@ -296,6 +341,8 @@ export function CaptureBar({ label }: { label?: string }) {
           setTitle(saved.title);
           setBody(saved.body);
           setItems(saved.items);
+          latestImages.current = saved.images ?? [];
+          setImages(latestImages.current);
           setLabels(saved.labels);
           setPinned(saved.pinned);
           setColour(saved.colour);
@@ -308,30 +355,15 @@ export function CaptureBar({ label }: { label?: string }) {
           // Never auto-create a capture that may already have been saved; it
           // waits to be offered in the bar with a warning.
           if (orphan.saved.submitting || orphan.saved.maybeSaved) continue;
+          const { title, body, items, images, labels, pinned, colour } = orphan.saved;
+          const input = recoveredNote(title, body, items, images);
+          if (!input) {
+            removeExact(orphan.key, orphan.text);
+            continue;
+          }
           recovering.add(orphan.key);
-          // Preserve checklist syntax literally; recovery must not reject unique text.
-          const raw = [
-            orphan.saved.title,
-            orphan.saved.body,
-            ...(orphan.saved.items ?? []).map(
-              (item) => `${item.checked ? "[x]" : "[ ]"} ${item.text}`,
-            ),
-          ]
-            .filter(Boolean)
-            .join("\n");
           void createNote
-            .current(
-              {
-                title: captureTitle(raw.split(/\r?\n/)[0] as string),
-                body: raw
-                  .split(/\r?\n/)
-                  .map((line) => `<p>${escapeHtml(line)}</p>`)
-                  .join(""),
-                labels: orphan.saved.labels,
-              },
-              orphan.saved.pinned,
-              orphan.saved.colour,
-            )
+            .current({ ...input, labels }, pinned, colour)
             .then(() => removeExact(orphan.key, orphan.text))
             .catch(() => {
               /* Keep failed recoveries for the next mount. */
@@ -399,13 +431,23 @@ export function CaptureBar({ label }: { label?: string }) {
     (target: EventTarget | null) =>
       target instanceof Element &&
       (root.current?.contains(target) ||
-        target.closest('[data-slot="popover-content"], [data-slot="tooltip-content"]')),
+        target.closest(
+          '[data-slot="popover-content"], [data-slot="tooltip-content"], [data-sonner-toaster]',
+        )),
     [],
   );
   useEffect(() => {
     if (!expanded) return;
-    const outside = (event: PointerEvent) => {
-      if (!contains(event.target)) latestClose.current();
+    // Closing moves the cards up, so it waits for the click: a press that closed the box at once
+    // would pull the card away from under the pointer and open nothing. A press that began in
+    // the box, such as selecting its text, does not close it.
+    let pressedOutside = false;
+    const press = (event: PointerEvent) => {
+      pressedOutside = !contains(event.target);
+    };
+    const outside = (event: MouseEvent) => {
+      if (pressedOutside && !contains(event.target)) latestClose.current();
+      pressedOutside = false;
     };
     const key = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !event.defaultPrevented) {
@@ -417,16 +459,87 @@ export function CaptureBar({ label }: { label?: string }) {
         )?.focus();
       }
     };
-    document.addEventListener("pointerdown", outside);
+    document.addEventListener("pointerdown", press);
+    document.addEventListener("click", outside);
     document.addEventListener("keydown", key);
     return () => {
-      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("pointerdown", press);
+      document.removeEventListener("click", outside);
       document.removeEventListener("keydown", key);
     };
   }, [expanded, contains]);
+  // The text field grows with what is typed instead of scrolling inside a small box.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the height follows the text
+  useLayoutEffect(() => {
+    const element = textInput.current;
+    if (!element) return;
+    element.style.height = "auto";
+    if (element.scrollHeight) element.style.height = `${element.scrollHeight}px`;
+  }, [body, expanded, items]);
+  const addImages = (files: Iterable<File>) => {
+    for (const file of files) {
+      const invalid = validateImage(file);
+      if (invalid) {
+        toast.error(invalid);
+        continue;
+      }
+      if (connection !== "online") {
+        toast.error("Images need a connection. Add this one when you're back online.");
+        return;
+      }
+      setExpanded(true);
+      setUploading((count) => count + 1);
+      const upload = store
+        .uploadImage(file)
+        .then(
+          (src) => keepImages([...latestImages.current, { src, alt: "" }]),
+          () => {
+            toast.error("Couldn't add this image. Try again.");
+          },
+        )
+        .finally(() => {
+          uploads.current.delete(upload);
+          setUploading((count) => count - 1);
+        });
+      uploads.current.add(upload);
+    }
+  };
+  const imageFiles = (data: DataTransfer) =>
+    [...data.files].filter((file) => file.type.startsWith("image/"));
+  const focusField = () =>
+    (
+      textInput.current ??
+      root.current?.querySelector<HTMLElement>('.notes-capture-list input:not([type="checkbox"])')
+    )?.focus();
   return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: pasting and dropping images also have a button
     <div
       ref={root}
+      data-drop={dropping || undefined}
+      onPaste={(event) => {
+        // Copied text can carry a picture of itself; the text is what was meant.
+        if (busy || event.clipboardData.getData("text/plain")) return;
+        const files = imageFiles(event.clipboardData);
+        if (!files.length) return;
+        event.preventDefault();
+        addImages(files);
+      }}
+      onDragOver={(event) => {
+        if (busy || !event.dataTransfer.types.includes("Files")) return;
+        event.preventDefault();
+        setDropping(true);
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropping(false);
+      }}
+      onDrop={(event) => {
+        setDropping(false);
+        if (busy || !event.dataTransfer.types.includes("Files")) return;
+        event.preventDefault();
+        const files = imageFiles(event.dataTransfer);
+        if (files.length) addImages(files);
+        else toast.error("Only images can be added to a note.");
+      }}
       className="notes-capture"
       data-note-colour={colour}
       data-expanded={expanded || undefined}
@@ -462,76 +575,123 @@ export function CaptureBar({ label }: { label?: string }) {
             placeholder="Title"
             value={title}
             onChange={(event) => setTitle(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+              event.preventDefault();
+              focusField();
+            }}
           />
           {items ? (
-            <div className="notes-capture-list">
-              {items.map((item, index) => (
-                <div key={`capture-row-${index.toString()}`}>
-                  <input
-                    disabled={busy}
-                    type="checkbox"
-                    aria-label={`Complete item ${index + 1}`}
-                    checked={item.checked}
-                    onChange={() =>
-                      setItems(
-                        items.map((row, i) =>
-                          i === index ? { ...row, checked: !row.checked } : row,
-                        ),
-                      )
-                    }
-                  />
-                  <Input
-                    disabled={busy}
-                    aria-label={`List item ${index + 1}`}
-                    placeholder="List item"
-                    value={item.text}
-                    onChange={(event) =>
-                      setItems(
-                        items.map((row, i) =>
-                          i === index ? { ...row, text: event.target.value } : row,
-                        ),
-                      )
-                    }
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-                        event.preventDefault();
-                        setItems([
-                          ...items.slice(0, index + 1),
-                          { text: "", checked: false },
-                          ...items.slice(index + 1),
-                        ]);
-                        requestAnimationFrame(() =>
-                          root.current
-                            ?.querySelector<HTMLInputElement>(
-                              `[aria-label="List item ${index + 2}"]`,
-                            )
-                            ?.focus(),
-                        );
-                      }
-                    }}
-                  />
-                </div>
-              ))}
-              <Button
-                disabled={busy}
-                variant="ghost"
-                onClick={() => setItems([...items, { text: "", checked: false }])}
-              >
-                Add item
-              </Button>
-            </div>
+            <CaptureList items={items} onChange={setItems} disabled={busy} />
           ) : (
             <textarea
+              ref={textInput}
+              rows={2}
               disabled={busy}
               className="notes-capture-body"
               aria-label="Note text"
               placeholder="Take a note…"
               value={body}
               onChange={(event) => setBody(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing)
+                  return;
+                const field = event.currentTarget;
+                const edit = continueList(field.value, field.selectionStart, field.selectionEnd);
+                if (!edit) return;
+                event.preventDefault();
+                field.setSelectionRange(edit.from, edit.to);
+                // Typing it for the person keeps the browser's own undo working.
+                const typed =
+                  typeof document.execCommand === "function" &&
+                  document.execCommand(edit.insert ? "insertText" : "delete", false, edit.insert);
+                if (typed) return;
+                field.setRangeText(edit.insert, edit.from, edit.to, "end");
+                setBody(field.value);
+              }}
             />
           )}
+          {(images.length > 0 || uploading > 0) && (
+            <ul className="notes-capture-images">
+              {images.map((image, index) => (
+                <li key={image.src}>
+                  <NoteCover src={image.src} alt="" fetchImpl={session.fetch} />
+                  <Input
+                    disabled={busy}
+                    aria-label={`Description of image ${index + 1}`}
+                    placeholder="Describe this image"
+                    value={image.alt}
+                    onChange={(event) =>
+                      keepImages(
+                        images.map((item, at) =>
+                          at === index ? { ...item, alt: event.target.value } : item,
+                        ),
+                      )
+                    }
+                  />
+                  <IconButton
+                    label={`Remove image ${index + 1}`}
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() => keepImages(images.filter((_, at) => at !== index))}
+                  >
+                    <X size={16} aria-hidden="true" />
+                  </IconButton>
+                </li>
+              ))}
+              {uploading > 0 && (
+                <li role="status">
+                  {uploading === 1 ? "Adding image…" : `Adding ${uploading} images…`}
+                </li>
+              )}
+            </ul>
+          )}
+          <input
+            ref={imageInput}
+            type="file"
+            hidden
+            multiple
+            aria-label="Choose images"
+            accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml"
+            onChange={(event) => {
+              addImages(event.target.files ?? []);
+              event.target.value = "";
+            }}
+          />
           <LabelChips links={false} labels={labels} />
           <div className="notes-capture-footer">
+            <IconButton
+              disabled={busy}
+              label="Checklist"
+              variant="ghost"
+              aria-pressed={!!items}
+              onClick={() => {
+                const last = switched.current;
+                const next = items
+                  ? last?.items === items
+                    ? last
+                    : { text: itemsToText(items), items }
+                  : last?.text === body
+                    ? last
+                    : { text: body, items: textToItems(body) };
+                switched.current = next;
+                flushSync(() => {
+                  setBody(items ? next.text : "");
+                  setItems(items ? undefined : next.items);
+                });
+                focusField();
+              }}
+            >
+              <ListTodo size={18} aria-hidden="true" />
+            </IconButton>
+            <IconButton
+              disabled={busy}
+              label="Add image"
+              variant="ghost"
+              onClick={() => imageInput.current?.click()}
+            >
+              <ImagePlus size={18} aria-hidden="true" />
+            </IconButton>
             <IconButton
               disabled={busy}
               label={pinned ? "Unpin note" : "Pin note"}
@@ -560,15 +720,7 @@ export function CaptureBar({ label }: { label?: string }) {
                     }
                     captureSnapshot.current = null;
                     clearTimeout(persistTimer.current);
-                    setExpanded(false);
-                    setTitle("");
-                    setBody("");
-                    setItems(undefined);
-                    setLabels(label ? [label] : []);
-                    setPinned(false);
-                    setColour("default");
-                    setError(undefined);
-                    setMaybeSaved(false);
+                    reset();
                   }}
                 >
                   Discard

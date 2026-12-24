@@ -17,7 +17,11 @@ import { StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { sampleScenes, seedSamples } from "../src/apps/whiteboard/demo/sample";
-import { readDrafts, writeDrafts } from "../src/apps/whiteboard/lib/drafts";
+import {
+  activateDraftOwner,
+  BoardDrafts,
+  type DraftStorage,
+} from "../src/apps/whiteboard/lib/drafts";
 import { downloadBoard, pngSize, scenePng } from "../src/apps/whiteboard/lib/export";
 import {
   type Board,
@@ -68,6 +72,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
+const readDrafts = (storage: DraftStorage, owner: string, root: string) =>
+  new BoardDrafts(storage, owner, root).read();
+const writeDrafts = (storage: DraftStorage, owner: string, root: string, [board]: [Board]) =>
+  new BoardDrafts(storage, owner, root).write(board);
+
 describe("whiteboard pod orchestration", () => {
   it.each([
     "solid",
@@ -455,9 +464,10 @@ describe("single-flight autosave", () => {
     writer.update(emptyScene());
     await writer.flush();
     expect(changed.mock.calls.at(-1)?.[0]).toBe(conflict ? "conflict" : "error");
-    await writer.flush();
+    // Leaving the page tries again, but never over another version.
+    if (conflict) await writer.flush();
     expect(save).toHaveBeenCalledTimes(1);
-    await writer.retry();
+    await (conflict ? writer.retry() : writer.flush());
     expect(changed.mock.calls.at(-1)?.[0]).toBe("saved");
     writer.dispose();
   });
@@ -492,6 +502,10 @@ describe("history, viewport, drafts and export", () => {
   it("round trips only validated account-scoped whiteboard drafts", async () => {
     const map = new Map<string, string>();
     const storage = {
+      get length() {
+        return map.size;
+      },
+      key: (i: number) => [...map.keys()][i] ?? null,
       getItem: (k: string) => map.get(k) ?? null,
       setItem: (k: string, v: string) => {
         map.set(k, v);
@@ -512,7 +526,9 @@ describe("history, viewport, drafts and export", () => {
     expect(readDrafts(storage, "me", root)).toEqual([]);
     map.set(k, "broken");
     expect(readDrafts(storage, "me", root)).toEqual([]);
-    writeDrafts(storage, "me", root, []);
+    const mine = new BoardDrafts(storage, "me", root);
+    mine.write(b);
+    mine.remove(b.id);
     expect([...map.keys()].filter((k) => k.startsWith("whiteboard.drafts.v1:"))).toHaveLength(0);
     expect(
       writeDrafts(
@@ -530,6 +546,8 @@ describe("history, viewport, drafts and export", () => {
   });
   it("rejects malformed draft records and overlarge cache entries", () => {
     const storage = {
+      length: 1,
+      key: () => `whiteboard.drafts.v1:me:${encodeURIComponent(root)}:x`,
       getItem: () => JSON.stringify({ owner: "me", root, boards: [{}] }),
       setItem: () => {},
       removeItem: () => {},
@@ -813,15 +831,16 @@ describe("review regressions", () => {
     expect(reads).toBe(0);
   });
   it("stores a fixed palette regardless of theme", async () => {
-    const { PALETTE, paletteColour } = await import("../src/apps/whiteboard/lib/palette");
+    const { BACKGROUNDS, FILLS, INK, NOTE_FILL, STROKES } = await import(
+      "../src/apps/whiteboard/lib/palette"
+    );
     vi.stubGlobal("getComputedStyle", () => {
       throw new Error("theme read");
     });
-    expect(paletteColour("--foreground")).toBe(DEFAULT_STYLE.strokeColor);
-    for (const c of PALETTE) expect(paletteColour(c.token)).toMatch(/^#[\da-f]{6}$/);
-    expect(paletteColour("none")).toBe("transparent");
-    // A token outside the palette (a stale or tampered control value) paints with Ink.
-    expect(paletteColour("--not-a-palette-token")).toBe(paletteColour("--foreground"));
+    expect(INK).toBe(DEFAULT_STYLE.strokeColor);
+    for (const { hex } of [...STROKES, ...FILLS, ...BACKGROUNDS])
+      expect(hex).toMatch(/^#[\da-f]{6}$|^transparent$/);
+    expect(FILLS.map(({ hex }) => hex)).toContain(NOTE_FILL);
   });
   it("keeps every account's drafts on switch and sign-out, and fences late writes", async () => {
     const { activateDraftOwner } = await import("../src/apps/whiteboard/lib/drafts");
@@ -856,14 +875,17 @@ describe("review regressions", () => {
     expect(readDrafts(storage, "bob", root)).toEqual([b]);
     // One of two saves that finishes after its account left clears its own draft only.
     const other = await repository.create("Other", scene());
+    const mine = new BoardDrafts(storage, "bob", root);
     activateDraftOwner(storage, "bob");
-    writeDrafts(storage, "bob", root, [b, other]);
+    mine.read();
+    mine.write(b);
+    mine.write(other);
     activateDraftOwner(storage, null);
-    expect(writeDrafts(storage, "bob", root, [{ ...other, title: "Later" }])).toBe("fenced");
+    expect(mine.write({ ...other, title: "Later" })).toBe("fenced");
+    mine.remove(b.id);
     expect(readDrafts(storage, "bob", root)).toEqual([other]);
-    // A save that finishes after its account left clears the draft it saved.
     activateDraftOwner(storage, null);
-    expect(writeDrafts(storage, "bob", root, [])).toBe(true);
+    mine.remove(other.id);
     expect(readDrafts(storage, "bob", root)).toEqual([]);
   });
 });

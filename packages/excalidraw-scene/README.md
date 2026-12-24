@@ -6,9 +6,12 @@ export. No runtime dependencies, RDF, React or DOM access. The stream parser use
 
 `parseScene(json)` and `serializeScene(scene)` preserve unknown properties, files and future element
 types. An unedited parsed scene serialises to its original bytes, including whitespace; edits preserve
-unknown values but use JSON.stringify formatting. Unknown element types and image references are retained
-but never rendered. Nothing dereferences embedded files or URLs. This is a focused renderer, not a
-pixel-identical renderer for roughness, hachure fills, bound text or Excalidraw's hand-drawn fonts.
+unknown values but use JSON.stringify formatting. Unknown element types are retained but never rendered.
+Images are drawn only from PNG, JPEG, GIF or WebP data held in the scene's own `files`; any other image,
+including SVG and addresses, is kept and drawn as an empty frame. Cropped and flipped images are drawn that
+way (`pictureView`), though the file and an exported SVG still hold the whole picture. Nothing dereferences a
+URL. Sketched outlines, line fills and rounded corners approximate Excalidraw's rather than match it pixel for
+pixel, and its hand-drawn fonts are drawn in a plain sans-serif.
 
 Imports are limited to 8 MiB UTF-8, 5,000 elements, nesting depth 32, 250,000 JSON values and 20,000
 points per path. Coordinates must be finite and within ±10,000,000. Known element geometry, styles,
@@ -20,19 +23,32 @@ an empty object or array at level 33. Remove that extra level before saving such
 
 Constructors: `rectangle`, `ellipse`, `diamond`, `line`, `arrow`, `freedraw`, `text`, `imageReference`
 and `createElement`. Edits: `addElement`, `updateElements`, `deleteElements`, `moveElements`,
-`resizeElement`, `reorderElements`, `groupElements`, `duplicateElements`. Deletion sets `isDeleted`;
-edits advance `version`, replace `versionNonce` and stamp `updated`. A `Revision` can inject the
-clock and nonce. Array order is drawing order; reorders clear stale fractional indices.
+`shiftElements`, `resizeElement`, `reorderElements`, `groupElements`, `duplicateElements`. Deletion sets
+`isDeleted`; `dropDeleted` leaves those shapes out before a file is written, and they do not count towards
+the element limit (`isFull`). Edits advance `version`, replace `versionNonce` and stamp `updated`. A
+`Revision` can inject the clock and nonce. Array order is drawing order; reorders clear stale fractional
+indices. Constructors copy the options they are given.
 Duplication remaps selected groups, bindings and bound text references, dropping external bindings.
+
+Labels and attached arrows use Excalidraw's own fields (`containerId`, `boundElements`, `startBinding`,
+`endBinding`). `setLabel` writes, rewrites or clears the text in a shape; `fitLabels` re-wraps it after a
+resize and grows a shape it no longer fits. Pass a `Measure` for real text widths; the default is an
+estimate. `attachArrow` links an arrow's end to a shape and `followArrows` re-routes arrows afterwards.
+`moveElements`, `deleteElements`, `duplicateElements`, `groupElements` and `reorderElements` take a shape's
+label with it. Moving a shape re-routes its arrows; moving an arrow alone releases it. Deleting a shape
+releases its arrows, and deleting the last image that shows a file drops that file.
+`alignElements`, `distributeElements`, `scaleElements`, `rotateElements` and `movePoint` arrange shapes, and
+`snapGuides` with `snapBox` line a moving box up with others.
 
 `elementBounds`, `sceneBounds`, `elementsInBox`, `hitTest`, `hitElement` and `rotatePoint` share
 geometry between the editor and reusable `sceneToSvg`. `sceneToSvgContent` supplies safe fragments
 for an existing SVG viewport. All text and attribute values are escaped, paint colours are checked,
-and exports contain no files, external links, scripts, foreignObject or user-provided SVG markup.
+and exports contain no external links, scripts, foreignObject or user-provided SVG markup.
 
 Legacy imports may omit `updated` (read as zero) and start with a UTF-8 BOM. Unsupported
 CSS paint strings are preserved losslessly but their elements are not rendered; unsupported
-canvas backgrounds are omitted from SVG. Linear rotation uses the points’ bounding-box centre.
+canvas backgrounds are omitted from SVG. `elementToSvg` draws one element for editors that redraw only
+what changed; it never includes pictures, which editors show themselves through `imageSource`. Linear rotation uses the points’ bounding-box centre.
 `resizeHandle` and `resizeFromHandle` share those anchors with editor controls.
 `resizeElement` now scales path points around the first point. Giving a vertical line
 positive width makes it diagonal, as does giving a horizontal line positive height.

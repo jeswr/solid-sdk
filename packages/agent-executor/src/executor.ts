@@ -21,6 +21,7 @@ import {
   accountAccess,
   accountBinding,
   canonicalJson,
+  decisionCovers,
   derivedUrn,
   digestBytes,
   digestOf,
@@ -545,9 +546,13 @@ export function createExecutor(options: ExecutorOptions) {
       decision.decision === "confirm-required" ||
       modelAuthored(entry.renderable, binding.carriage.maxBytes)
     ) {
-      approval = current.find((a) => a.decision === "approve");
+      // The owner approves a text: one that differs from this entry's was not for this message.
+      approval = current.find((a) => decisionCovers(a, entry.proposal));
       if (!approval?.id)
-        return disposition(id, { status: "awaiting-approval", reason: "approval-required" });
+        return disposition(id, {
+          status: "awaiting-approval",
+          reason: current.length ? "approval-of-other-text" : "approval-required",
+        });
     }
     const deadlines: AuthorityDeadlines = {
       proposal: Date.parse(entry.proposal.validUntil),

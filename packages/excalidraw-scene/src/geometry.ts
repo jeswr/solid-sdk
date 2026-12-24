@@ -5,7 +5,6 @@ import { type Bounds, ELEMENT_TYPES, type Point, type Scene, type SceneElement }
 export function isRenderable(e: SceneElement): boolean {
   return (
     !e.isDeleted &&
-    e.type !== "image" &&
     (ELEMENT_TYPES as readonly string[]).includes(e.type) &&
     isColour(e.strokeColor) &&
     isColour(e.backgroundColor)
@@ -72,7 +71,8 @@ export function elementBounds(e: SceneElement): Bounds {
   return { x, y, width: right - x, height: bottom - y };
 }
 export function sceneBounds(scene: Scene, ids?: readonly string[]): Bounds {
-  const elements = scene.elements.filter((e) => isRenderable(e) && (!ids || ids.includes(e.id)));
+  const only = ids && new Set(ids);
+  const elements = scene.elements.filter((e) => (!only || only.has(e.id)) && isRenderable(e));
   if (!elements.length) return { x: 0, y: 0, width: 1, height: 1 };
   const boxes = elements.map(elementBounds);
   const x = Math.min(...boxes.map((b) => b.x)),
@@ -116,7 +116,7 @@ export function hitTest(e: SceneElement, point: Point, tolerance = 6): boolean {
       (v, i, all) => distanceToSegment([x, y], all[Math.max(0, i - 1)] as Point, v) <= t,
     );
   if (x < -t || y < -t || x > e.width + t || y > e.height + t) return false;
-  if (e.type === "text") return true;
+  if (e.type === "text" || e.type === "image") return true;
   const rx = Math.max(e.width / 2, 0.001),
     ry = Math.max(e.height / 2, 0.001);
   if (e.type === "ellipse") {

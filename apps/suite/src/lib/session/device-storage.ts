@@ -190,6 +190,15 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
     remove: forgetSavedPeople,
   },
   { prefix: "publish:outdated:1:", owns: byJsonStorage, atSignOut: "delete" },
+  // A diary's half-written entries never outlive the session (`journal/lib/drafts.ts`).
+  {
+    prefix: "journal:draft:1:",
+    owns: (rest, account, value) =>
+      byJson(rest, account, value) && (parsed(rest) as unknown[])[1] === account.storageUrl,
+    atSignOut: "delete",
+  },
+  // Text being typed in this tab, in its session storage.
+  { prefix: "suite.tasks.draft.v1:", owns: byWebId, shared: true, atSignOut: "delete" },
   {
     prefix: "events:reply:",
     owns: byWebId,
@@ -203,7 +212,11 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
     shared: true,
     atSignOut: "unsaved",
     counts: "boards",
-    items: (rest, value) => listItems(rest, value, "boards"),
+    // One board may have a copy from each of several tabs, and one under the older shared key.
+    items: (_rest, value) => {
+      const { boards } = (parsed(value) ?? {}) as { boards?: unknown };
+      return Array.isArray(boards) ? boards.map((board) => String(board?.id)) : [];
+    },
   },
   {
     prefix: "solid-slides:drafts:",

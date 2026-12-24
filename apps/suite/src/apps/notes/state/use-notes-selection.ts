@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { toast, useSelection } from "@jeswr/suite-ui";
 import { useEffect, useId, useRef, useState } from "react";
@@ -15,6 +16,7 @@ import {
 import type { StoredNote } from "../lib/model/store";
 import { queueErrorMessage } from "../lib/offline/change-queue";
 import { useNotesContext } from "./notes-context";
+import { type MovedNote, type NoteMove, useMoveWithUndo } from "./undo-move";
 
 type BulkFailure = {
   scope: string;
@@ -31,6 +33,7 @@ const changedSinceAction = new Error(
 export function useNotesSelection(visible: readonly StoredNote[], scope: string) {
   const context = useNotesContext();
   const connection = useConnectionState();
+  const { announce: announceMoved } = useMoveWithUndo();
   const [keys, setKeys] = useState<ReadonlySet<string>>(new Set());
   const selection = useSelection({ selectedKeys: keys, onSelectionChange: setKeys });
   const selectionRef = useRef(selection);
@@ -109,10 +112,13 @@ export function useNotesSelection(visible: readonly StoredNote[], scope: string)
       if (!mounted.current || latest.current.session?.webId !== startedFor)
         throw new Error("The account changed during this action");
     };
+    const moved: MovedNote[] = [];
     const result = await applyNotesBulk(targets, action, {
-      move: (note, type) => {
+      move: async (note, type) => {
         stillSameAccount();
-        return current.move(note, type);
+        const after = await current.move(note, type);
+        moved.push({ before: note, after });
+        return after;
       },
       save: (note, changes) => {
         stillSameAccount();
@@ -151,6 +157,7 @@ export function useNotesSelection(visible: readonly StoredNote[], scope: string)
       toast.success(
         "Saved on this device. The change will be made in your notes when you're back online.",
       );
+    announceMoved(moved, action.type as NoteMove);
     const failedAll = [...result.failed, ...carried];
     if (retrying) {
       if (scopeRef.current === startedIn) {

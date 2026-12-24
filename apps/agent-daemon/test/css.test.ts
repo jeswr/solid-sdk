@@ -22,6 +22,7 @@ import {
   newUrn,
   recordFromTurtle,
   recordToTurtle,
+  shownProposalDigest,
   toRdf,
 } from "@jeswr/agent-model";
 import { createGateway } from "@jeswr/agent-model-gateway";
@@ -375,6 +376,7 @@ it("composes an in-memory CSS pod and direct binding: inbound, proposal, signed 
         id: approvalUrl,
         approves: proposal.id,
         termsDigest: proposal.intent.termsDigest,
+        shownDigest: shownProposalDigest(proposal),
         expires: until,
         decision: "approve",
       },

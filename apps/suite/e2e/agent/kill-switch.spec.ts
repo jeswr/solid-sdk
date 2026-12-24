@@ -136,5 +136,9 @@ test("an unsigned stopped heartbeat changes the live label while Stop remains av
   await page.clock.resume();
   await trigger.click();
   await expect(page.getByRole("menuitem", { name: "Stop the agent", exact: true })).toBeVisible();
-  await expect(page.getByRole("menuitem", { name: "Resume", exact: true })).toHaveCount(0);
+  // The agent reports a stop nobody signed (such as one made on its computer), so Resume is there
+  // too, but it never follows from the unsigned state alone: the owner types it out first.
+  await page.getByRole("menuitem", { name: "Resume", exact: true }).click();
+  const dialog = page.getByRole("alertdialog", { name: "Resume your agent", exact: true });
+  await expect(dialog.getByRole("button", { name: "Resume", exact: true })).toBeDisabled();
 });

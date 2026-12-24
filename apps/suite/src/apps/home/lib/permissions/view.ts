@@ -128,23 +128,126 @@ export function permissionDate(value?: string): string {
     : "Date unknown";
 }
 
+/** Folders the suite's apps keep untyped or not yet classified data in, by name on screen. */
+const APP_FOLDERS: Readonly<Record<string, string>> = {
+  drive: "Files",
+  chat: "Chat",
+  contacts: "Contacts",
+  docs: "Docs",
+  mail: "Mail",
+  notes: "Notes",
+  sheets: "Sheets",
+  slides: "Slides",
+  whiteboards: "Whiteboard",
+};
+
 export function dataTypeLabel(line: PermissionLine, storage: string): string {
   if (line.dataType) return line.dataType.label;
-  // Binary files have no primary subject. Drive is the suite's known Files location,
-  // relative to the pod root wherever the pod is mounted.
-  if (
-    line.resources.length &&
-    line.resources.every((r) => relativePath(r.url, storage).startsWith("drive/"))
-  )
-    return "Files";
+  // Binary files and app folders can have no primary subject to classify. The folder says which
+  // app they belong to, relative to the pod root wherever the pod is mounted.
+  const folders = new Set(
+    line.resources.map((r) => {
+      const [top, ...rest] = relativePath(r.url, storage).split("/");
+      return rest.length ? top : undefined;
+    }),
+  );
+  const [folder] = folders;
+  if (folders.size === 1 && folder && Object.hasOwn(APP_FOLDERS, folder))
+    return APP_FOLDERS[folder] as string;
   return "Other data";
+}
+
+/** Names listed before the rest are only counted. */
+const MAX_PLACES = 3;
+/** A generated ID (or a file name every app uses), which says nothing to a person. */
+const ID = /^(?:[0-9a-f]{8}-[0-9a-f-]{27}|(?=\D*\d)[a-z0-9]{20,}|[0-9a-f]{12,}|index|card)$/i;
+
+/** What someone would call this file or folder, or undefined when its address is only an ID. */
+function placeName(url: string, storage: string): string | undefined {
+  if (url === storage) return "your whole pod";
+  const file = folderName(url);
+  if (ID.test(file.replace(/\.[a-z0-9]{1,6}$/i, ""))) return undefined;
+  // Records are named "<title>-<random>.ttl"; the title is the part to show.
+  return cleanName(file.replace(/\.(?:ttl|jsonld)$/i, "").replace(/-[0-9a-f]{12}$/i, ""));
+}
+
+/**
+ * The files and folders these lines give access to, by name: a data type alone doesn't say what
+ * would be lost. Items known only by an ID are counted, and one name in two folders says which.
+ */
+export function placesText(lines: readonly PermissionLine[], storage: string): string {
+  const urls = [...new Set(lines.flatMap((line) => line.resources.map((r) => r.url)))];
+  const found = urls.flatMap((url) => {
+    const name = placeName(url, storage);
+    return name ? [{ url, name }] : [];
+  });
+  const shown = found
+    .map(({ url, name }) =>
+      found.filter((other) => other.name === name).length > 1
+        ? `${name} in ${folderName(new URL(url.endsWith("/") ? ".." : ".", url).href)}`
+        : name,
+    )
+    .slice(0, MAX_PLACES);
+  const rest = urls.length - shown.length;
+  if (!rest) return listed(shown);
+  return shown.length
+    ? listed([...shown, `${rest} more`])
+    : `${rest} ${rest === 1 ? "item" : "items"}`;
+}
+
+/** Every data type in these lines with what it covers, such as "Files (Lisbon and Work)". */
+function dataText(lines: readonly PermissionLine[], storage: string): string {
+  const types = new Map<string, PermissionLine[]>();
+  for (const line of lines) {
+    const label = dataTypeLabel(line, storage);
+    types.set(label, [...(types.get(label) ?? []), line]);
+  }
+  return [...types]
+    .map(([label, held]) => {
+      // One half of a folder's access: the rest of it stays, so say which half.
+      const [only] = held;
+      const scope = held.length === 1 && only ? folderScopeLabel(only, storage) : undefined;
+      const places = scope
+        ? scope.replace(/^[TEY]/, (letter) => letter.toLowerCase())
+        : placesText(held, storage);
+      return places && places.toLowerCase() !== label.toLowerCase()
+        ? `${label} (${places})`
+        : label;
+    })
+    .join(", ");
+}
+
+/**
+ * A name for each line's controls, different for every line: the data type and scope, then the
+ * places where those repeat, then the full paths where even the places do.
+ */
+export function lineLabels(lines: readonly PermissionLine[], storage: string): string[] {
+  const paths = (line: PermissionLine) => [
+    ...new Set(line.resources.map((r) => relativePath(r.url, storage))),
+  ];
+  const parts = [
+    (line: PermissionLine) => folderScopeLabel(line, storage) ?? "",
+    (line: PermissionLine) => (line.folderScope ? "" : placesText([line], storage)),
+    (line: PermissionLine) => listed(paths(line)),
+  ];
+  let labels = lines.map((line) => dataTypeLabel(line, storage));
+  parts.forEach((part, index) => {
+    const before = labels;
+    labels = lines.map((line, at) => {
+      const label = before[at] as string;
+      const extra = part(line);
+      const needed = index === 0 || before.filter((other) => other === label).length > 1;
+      return needed && extra ? `${label} · ${extra}` : label;
+    });
+  });
+  return labels;
 }
 
 /** Label caps: a known-false flag hides what the storage can't attach to a grant (§6). */
 export type LabelCaps = Pick<HomeCaps, "grantExpiry" | "grantPurpose"> | undefined;
 
 /** The purpose text a line may show, or "" when it has none or the storage can't carry one. */
-function purposeText(line: PermissionLine, caps: LabelCaps): string {
+export function purposeText(line: PermissionLine, caps: LabelCaps): string {
   return caps?.grantPurpose === false ? "" : line.purpose?.label || "";
 }
 
@@ -171,7 +274,7 @@ export function consequenceText(
   const purpose = purposeText(line, caps);
   return purpose
     ? `${purpose} will stop working in ${name}`
-    : `${name} will lose access to your ${dataTypeLabel(line, storage)}`;
+    : `${name} will lose access to your ${dataText([line], storage)}`;
 }
 
 export function dataTypeLabels(row: AgentRow, storage: string): string[] {
@@ -195,7 +298,7 @@ export function revokeCopy(
         .filter(Boolean)
         .join(" "),
     };
-  const types = dataTypeLabels(row, storage).join(", ") || "your data";
+  const types = dataText(row.lines, storage) || "your data";
   return {
     title: `Remove all access for ${name}?`,
     description: [
@@ -252,7 +355,7 @@ function folderName(value: string): string {
   const part = new URL(value).pathname.split("/").filter(Boolean).at(-1);
   if (!part) return "your pod";
   try {
-    return decodeURIComponent(part);
+    return cleanName(decodeURIComponent(part)) ?? part;
   } catch {
     return part;
   }
@@ -270,10 +373,10 @@ export function parentNames(line: PermissionLine): string[] {
  * Which part of a folder a scoped line covers, naming the folder: a bare "everything in it" under
  * a data type heading reads as everything of that type.
  */
-export function folderScopeLabel(line: PermissionLine): string | undefined {
+export function folderScopeLabel(line: PermissionLine, storage: string): string | undefined {
   const [own] = line.resources;
   if (!line.folderScope || !own) return undefined;
-  const name = folderName(own.url);
+  const name = own.url === storage ? "your pod" : folderName(own.url);
   if (line.folderScope === "members") return `Everything in ${name}`;
   return name === "your pod" ? "Your pod's top folder itself" : `The ${name} folder itself`;
 }

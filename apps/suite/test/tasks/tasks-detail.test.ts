@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+import "./en-gb-reader";
 import type { RecurrenceRule as EditorRule } from "@jeswr/suite-ui/date-time/model";
 import { describe, expect, it } from "vitest";
 import {

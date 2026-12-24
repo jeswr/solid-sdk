@@ -1,11 +1,12 @@
 // AUTHORED-BY Claude Opus 5.6
 import { createRequire } from "node:module";
-import { addElement, emptyScene, rectangle } from "@jeswr/excalidraw-scene";
-import { afterEach, expect, it, vi } from "vitest";
+import { addElement, emptyScene, imageReference, rectangle } from "@jeswr/excalidraw-scene";
+import { StorageError } from "@jeswr/storage-client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import "./drive-ui-dom";
-import { BoardEditor, type CarriedEditor } from "../src/apps/whiteboard/components/editor";
+import { BoardEditor } from "../src/apps/whiteboard/components/editor";
 import { WhiteboardApp } from "../src/apps/whiteboard/components/whiteboard-app";
-import { activateDraftOwner, writeDrafts } from "../src/apps/whiteboard/lib/drafts";
+import { activateDraftOwner, BoardDrafts, PICTURE_ROOM } from "../src/apps/whiteboard/lib/drafts";
 import { BoardCanvasError } from "../src/apps/whiteboard/lib/drawing-io";
 import type { Board, BoardAccess } from "../src/apps/whiteboard/lib/repository";
 
@@ -15,13 +16,18 @@ const session = vi.hoisted(() => ({
   mode: "solid",
 }));
 const pod = vi.hoisted(() => ({
-  list: vi.fn(async () => []),
+  list: vi.fn(async (): Promise<object[]> => []),
   create: vi.fn(),
   save: vi.fn(async (saved: object, scene: object) => ({ ...saved, scene })),
+  rename: vi.fn(),
+  remove: vi.fn(),
   unreadable: [],
   truncated: false,
   registration: { state: "registered" },
+  container: "https://pod.example/whiteboards/",
+  read: vi.fn(),
 }));
+const connection = vi.hoisted(() => ({ state: "online" }));
 vi.mock("../src/apps/whiteboard/lib/repository", async (original) => ({
   ...(await original<typeof import("../src/apps/whiteboard/lib/repository")>()),
   openWhiteboards: async () => pod,
@@ -36,7 +42,7 @@ vi.mock("@/shell/app-frame", async () => {
   };
 });
 vi.mock("@/shell/session/accounts-context", () => ({ useOptionalAccounts: () => null }));
-vi.mock("@/shell/sync/connection-state", () => ({ useConnectionState: () => "online" }));
+vi.mock("@/shell/sync/connection-state", () => ({ useConnectionState: () => connection.state }));
 vi.mock("@/lib/session/pod-session", () => ({
   PodSessionProvider: ({ children }: { children: unknown }) => children,
   usePodSessionState: () => ({ status: "ready", session }),
@@ -47,7 +53,17 @@ const { act, cleanup, fireEvent, render, screen } = createRequire(
 )(
   "@testing-library/react",
 ) as typeof import("../../../packages/suite-ui/node_modules/@testing-library/react");
-afterEach(cleanup);
+// The open board is kept in the address, which the shared DOM harness leaves out.
+beforeEach(() => {
+  vi.stubGlobal("location", window.location);
+  vi.stubGlobal("history", window.history);
+});
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+  connection.state = "online";
+  window.history.replaceState(null, "", "/");
+});
 
 const board = {
   id: "https://pod.example/whiteboards/plan.ttl",
@@ -79,13 +95,10 @@ it("saves a draft once, not again each time saving changes the draft's state", a
 
 it("keeps the selection and undo history when a new board gets its address in the pod", () => {
   // The editor used to start afresh: an open text box closed and undo had nothing to undo.
-  const carry: { current: CarriedEditor | null } = { current: null };
-  const editor = (shown: Board, replaces?: string) => (
+  const editor = (shown: Board, key = "plan") => (
     <BoardEditor
-      key={shown.id}
+      key={key}
       board={shown}
-      replaces={replaces}
-      carry={carry}
       repository={{ save: vi.fn() } as unknown as BoardAccess}
       onBack={() => {}}
       onChange={() => {}}
@@ -101,14 +114,14 @@ it("keeps the selection and undo history when a new board gets its address in th
   expect(screen.getByLabelText("Shape height")).toHaveProperty("value", "80");
   const before = screen.getAllByRole("button", { name: /^\d+\. / }).length;
 
-  rerender(editor(board, "local:1"));
+  rerender(editor(board));
   expect(screen.getByLabelText("Shape height")).toHaveProperty("value", "80");
   fireEvent.keyDown(canvas(), { key: "z", ctrlKey: true });
   expect(screen.getAllByRole("button", { name: /^\d+\. / })).toHaveLength(before - 1);
 
   // Any other board opens as itself.
-  rerender(editor({ ...board, id: "https://pod.example/whiteboards/other.ttl" }));
-  expect(screen.getByLabelText("Shape height")).toHaveProperty("disabled", true);
+  rerender(editor({ ...board, id: "https://pod.example/whiteboards/other.ttl" }, "other"));
+  expect(screen.queryByLabelText("Shape height")).toBeNull();
 });
 
 const canvas = () => screen.getByRole("application", { name: "Whiteboard canvas" });
@@ -139,18 +152,19 @@ it("keeps the keyboard, the pen and undo in place while a new board is first sav
   pod.create.mockReturnValueOnce(new Promise((resolve) => (settle = resolve)));
   render(<WhiteboardApp />);
   await act(async () => {});
-  fireEvent.click(screen.getByRole("button", { name: "New board" }));
+  fireEvent.click(screen.getAllByRole("button", { name: "New board" })[0] as Element);
   fireEvent.change(screen.getByLabelText("Board name"), { target: { value: "Fresh" } });
   fireEvent.click(screen.getByRole("button", { name: "Create board" }));
   canvas().focus();
-  fireEvent.change(screen.getByLabelText("Stroke width"), { target: { value: "8" } });
+  fireEvent.keyDown(canvas(), { key: "r" });
+  fireEvent.click(screen.getByRole("button", { name: "Extra thick" }));
   draw();
   const before = canvas();
   await act(async () => settle(stored("Fresh", emptyScene())));
 
-  expect(canvas()).not.toBe(before);
+  expect(canvas()).toBe(before);
   expect(document.activeElement).toBe(canvas());
-  expect(screen.getByLabelText("Stroke width")).toHaveProperty("value", "8");
+  expect(screen.getByRole("button", { name: "Extra thick" }).ariaPressed).toBe("true");
   await vi.waitFor(
     () => expect((pod.save.mock.lastCall?.[1] as Board["scene"])?.elements).toHaveLength(1),
     { timeout: 3000 },
@@ -167,7 +181,8 @@ it("keeps an open board open while other boards kept in this browser are still b
     descriptor: "",
   });
   activateDraftOwner(localStorage, session.webId);
-  writeDrafts(localStorage, session.webId, session.storageUrl, [local("A"), local("B")]);
+  for (const draft of [local("A"), local("B")])
+    new BoardDrafts(localStorage, session.webId, session.storageUrl).write(draft);
   const settle: ((saved: Board) => void)[] = [];
   pod.create.mockImplementation(() => new Promise((resolve) => settle.push(resolve)));
   render(<WhiteboardApp />);
@@ -213,4 +228,321 @@ it("offers a new board when the canvas a board names can't be saved to", async (
   expect(retain).toHaveBeenLastCalledWith(board, false);
   expect(onChange).toHaveBeenLastCalledWith(other, true);
   expect(onBack).toHaveBeenCalled();
+});
+
+const rename = (title: string) => {
+  fireEvent.click(screen.getByTitle("Rename"));
+  const box = screen.getByLabelText("Board name");
+  fireEvent.change(box, { target: { value: title } });
+  fireEvent.keyDown(box, { key: "Enter" });
+};
+const drafts = () => new BoardDrafts(localStorage, session.webId, session.storageUrl).read();
+
+it("keeps a board's new name when the drawing is changed after renaming it", async () => {
+  // The draft of the drawing carried the name the board had when it was opened.
+  pod.list.mockResolvedValueOnce([stored("Plan", emptyScene())]);
+  pod.rename.mockImplementationOnce(async (saved: object, title: string) => ({ ...saved, title }));
+  render(<WhiteboardApp />);
+  await act(async () => {});
+  fireEvent.click(screen.getByRole("button", { name: "Open Plan" }));
+  rename("Harbour plan");
+  await act(async () => {});
+  draw();
+  expect(drafts().map((draft) => draft.title)).toEqual(["Harbour plan"]);
+});
+
+it("renames twice in a row without the second meeting the first as someone else's change", async () => {
+  pod.list.mockResolvedValueOnce([stored("Plan", emptyScene())]);
+  const settle: (() => void)[] = [];
+  pod.rename.mockImplementation(
+    (saved: object, title: string) =>
+      new Promise((resolve) =>
+        settle.push(() => resolve({ ...saved, title, descriptorEtag: `after ${title}` })),
+      ),
+  );
+  render(<WhiteboardApp />);
+  await act(async () => {});
+  fireEvent.click(screen.getByRole("button", { name: "Open Plan" }));
+  rename("One");
+  await act(async () => {});
+  rename("Two");
+  await act(async () => settle[0]?.());
+  expect(screen.getByTitle("Rename").textContent).toBe("Two");
+  expect(drafts().map((draft) => draft.title)).toEqual(["Two"]);
+  expect(pod.rename.mock.lastCall?.[0]).toMatchObject({ descriptorEtag: "after One" });
+  await act(async () => settle[1]?.());
+  expect(drafts()).toEqual([]);
+});
+
+it("opens the board in the address, follows Back, and says when a board is gone", async () => {
+  pod.list.mockResolvedValue([stored("Plan", emptyScene())]);
+  history.replaceState(null, "", "/?board=https%3A%2F%2Fpod.example%2Fwhiteboards%2FPlan.ttl");
+  render(<WhiteboardApp />);
+  await act(async () => {});
+  expect(canvas()).toBeTruthy();
+  history.replaceState(null, "", "/");
+  await act(async () => void fireEvent.popState(window));
+  expect(screen.getByRole("heading", { name: "Whiteboards" })).toBeTruthy();
+  history.replaceState(null, "", "/?board=https%3A%2F%2Fpod.example%2Fgone.ttl");
+  await act(async () => void fireEvent.popState(window));
+  expect(location.search).toBe("");
+  expect(screen.getByText("That board isn't in your pod any more.")).toBeTruthy();
+  expect(pod.read).not.toHaveBeenCalled();
+});
+
+it("opens a linked board the list leaves out, and tells a missing one from one it can't read", async () => {
+  // Only the first 100 boards are listed; a link to any other said it was gone.
+  pod.list.mockResolvedValue([]);
+  const link = async (name: string) => {
+    history.replaceState(null, "", `/?board=${encodeURIComponent(`${pod.container}${name}.ttl`)}`);
+    await act(async () => void fireEvent.popState(window));
+  };
+  render(<WhiteboardApp />);
+  await act(async () => {});
+  pod.read.mockResolvedValueOnce(stored("Far", emptyScene()));
+  await link("Far");
+  expect(canvas()).toBeTruthy();
+  pod.read.mockRejectedValueOnce(new StorageError("not-found", { method: "GET", url: "x" }));
+  await link("Gone");
+  expect(screen.getAllByText("That board isn't in your pod any more.")).toBeTruthy();
+  pod.read.mockRejectedValueOnce(new Error("offline"));
+  await link("Unread");
+  expect(screen.getByText("This board couldn't be opened. Try again.")).toBeTruthy();
+});
+
+const newBoard = async () => {
+  let settle!: (saved: Board) => void;
+  pod.create.mockReset();
+  pod.create.mockReturnValueOnce(new Promise((resolve) => (settle = resolve)));
+  render(<WhiteboardApp />);
+  await act(async () => {});
+  fireEvent.click(screen.getAllByRole("button", { name: "New board" })[0] as Element);
+  fireEvent.change(screen.getByLabelText("Board name"), { target: { value: "Fresh" } });
+  fireEvent.click(screen.getByRole("button", { name: "Create board" }));
+  return () => act(async () => settle(stored("Fresh", emptyScene())));
+};
+const sent = () => pod.save.mock.lastCall?.[1] as Board["scene"] | undefined;
+const wait = (ms: number) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));
+const status = () => document.querySelector(".wb-save")?.textContent;
+
+it("leaves no hidden copy behind when words are typed as a new board gets its address", async () => {
+  // The copy came back as a second board of the same name on the next visit.
+  pod.list.mockResolvedValue([]);
+  const settle = await newBoard();
+  fireEvent.keyDown(canvas(), { key: "t" });
+  fireEvent.keyDown(canvas(), { key: "Enter" });
+  const box = screen.getByLabelText("Text");
+  fireEvent.change(box, { target: { value: "Half" } });
+  await settle();
+  expect(screen.getByLabelText("Text")).toBe(box);
+  fireEvent.change(box, { target: { value: "Half a thought" } });
+  fireEvent.keyDown(box, { key: "Escape" });
+  await wait(1500);
+  expect(status()).toBe("Saved");
+  expect(sent()?.elements).toMatchObject([{ text: "Half a thought" }]);
+  expect(drafts()).toEqual([]);
+});
+
+it("keeps a stroke that is being drawn when a new board gets its address", async () => {
+  HTMLElement.prototype.setPointerCapture = () => {};
+  const settle = await newBoard();
+  const at = (x: number, y: number) => ({ button: 0, pointerId: 1, clientX: x, clientY: y });
+  fireEvent.keyDown(canvas(), { key: "p" });
+  fireEvent.pointerDown(canvas(), at(100, 100));
+  fireEvent.pointerMove(canvas(), at(200, 150));
+  await settle();
+  fireEvent.pointerMove(canvas(), at(300, 200));
+  fireEvent.pointerUp(canvas(), at(300, 200));
+  expect(shapes()).toBe(1);
+  await wait(1000);
+  expect(sent()?.elements).toHaveLength(1);
+});
+
+it("saves the edit after a failed save, and asks to retry again if that fails too", async () => {
+  pod.list.mockResolvedValue([stored("Plan", emptyScene())]);
+  render(<WhiteboardApp />);
+  await act(async () => {});
+  fireEvent.click(screen.getByRole("button", { name: "Open Plan" }));
+  pod.save.mockClear();
+  pod.save.mockRejectedValueOnce(new Error("503"));
+  draw();
+  await wait(900);
+  expect(screen.getByRole("button", { name: "Retry save" })).toBeTruthy();
+  draw();
+  await wait(1600);
+  expect(pod.save).toHaveBeenCalledTimes(2);
+  expect(status()).toBe("Saved");
+});
+
+it("keeps an open board, and its undo, when the connection comes back", async () => {
+  pod.list.mockResolvedValue([stored("Plan", emptyScene())]);
+  const { rerender } = render(<WhiteboardApp />);
+  await act(async () => {});
+  fireEvent.click(screen.getByRole("button", { name: "Open Plan" }));
+  draw();
+  await wait(900);
+  const before = canvas();
+  for (const state of ["offline", "online"]) {
+    connection.state = state;
+    rerender(<WhiteboardApp />);
+    await act(async () => {});
+  }
+  expect(canvas()).toBe(before);
+  fireEvent.keyDown(canvas(), { key: "z", ctrlKey: true });
+  expect(shapes()).toBe(0);
+});
+
+it("reads a heavy draft's pictures back from the pod before saving it", async () => {
+  const heavy = { p: { dataURL: `data:image/png;base64,${"A".repeat(PICTURE_ROOM)}` } };
+  const whole = {
+    ...addElement(emptyScene(), imageReference(0, 0, 10, 10, "p")),
+    files: heavy,
+  };
+  const kept = { ...stored("Plan", whole), title: "Plan" };
+  activateDraftOwner(localStorage, session.webId);
+  new BoardDrafts(localStorage, session.webId, session.storageUrl).write(
+    { ...kept, scene: addElement(whole, rectangle(0, 0, 5, 5)) },
+    new Set(["p"]),
+  );
+  expect(drafts()[0]?.scene.files).toEqual({});
+  let list!: (boards: object[]) => void;
+  pod.list.mockReturnValueOnce(new Promise((resolve) => (list = resolve)));
+  pod.save.mockClear();
+  history.replaceState(null, "", `/?board=${encodeURIComponent(kept.id)}`);
+  render(<WhiteboardApp />);
+  await act(async () => {});
+  // Drawn on before the pod answers; nothing may be sent without the picture.
+  draw();
+  await wait(900);
+  expect(pod.save).not.toHaveBeenCalled();
+  await act(async () => list([kept]));
+  await wait(100);
+  expect(document.querySelector(".wb-svg image")).toBeTruthy();
+  expect(sent()?.elements).toHaveLength(3);
+  expect(sent()?.files).toEqual(heavy);
+});
+
+const heavyDraft = () => {
+  const files = { p: { dataURL: `data:image/png;base64,${"A".repeat(PICTURE_ROOM)}` } };
+  const scene = { ...addElement(emptyScene(), imageReference(0, 0, 10, 10, "p")), files };
+  activateDraftOwner(localStorage, session.webId);
+  const whole = stored("Plan", scene);
+  new BoardDrafts(localStorage, session.webId, session.storageUrl).write(whole, new Set(["p"]));
+  return whole;
+};
+const missing = () => new StorageError("not-found", { method: "GET", url: "x" });
+
+it("asks about a heavy draft whose board was deleted elsewhere, and copies what is left", async () => {
+  // Every save failed before reaching the pod, so the question never came.
+  heavyDraft();
+  pod.list.mockResolvedValue([]);
+  pod.read.mockReset();
+  pod.read.mockRejectedValue(missing());
+  pod.save.mockClear();
+  pod.create.mockReset();
+  pod.create.mockImplementation(async (title: string, scene: Board["scene"]) =>
+    stored(title, scene),
+  );
+  render(<WhiteboardApp />);
+  await act(async () => {});
+  fireEvent.click(screen.getByRole("button", { name: "Open Plan" }));
+  await wait(900);
+  expect(screen.getAllByRole("dialog")).toHaveLength(1);
+  const dialog = screen.getByRole("dialog", { name: "This board was deleted elsewhere" });
+  expect(dialog.textContent).toContain("pictures were only in your pod");
+  expect(pod.save).not.toHaveBeenCalled();
+  await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Keep a copy" })));
+  expect(screen.getByRole("article", { name: "Plan — copy" })).toBeTruthy();
+  expect(screen.getAllByRole("article")).toHaveLength(1);
+  expect(screen.getByText(/the copy leaves gaps/)).toBeTruthy();
+  expect(drafts()).toEqual([]);
+});
+
+it("reads a heavy draft's pictures again on Retry", async () => {
+  const whole = heavyDraft();
+  pod.list.mockResolvedValue([]);
+  pod.read.mockReset();
+  pod.read.mockRejectedValue(new Error("503"));
+  pod.save.mockClear();
+  render(<WhiteboardApp />);
+  await act(async () => {});
+  fireEvent.click(screen.getByRole("button", { name: "Open Plan" }));
+  await wait(900);
+  expect(pod.save).not.toHaveBeenCalled();
+  pod.read.mockResolvedValue(whole);
+  await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Retry save" })));
+  await wait(900);
+  expect(sent()?.files).toEqual(whole.scene.files);
+  expect(status()).toBe("Saved");
+  expect(document.querySelector(".wb-svg image")).toBeTruthy();
+});
+
+it("keeps the drawing of a closed tab when the same board is changed here", async () => {
+  // This tab's next edit replaced the closed tab's copy, and its clean save removed it.
+  const plan = stored("Plan", emptyScene());
+  pod.list.mockResolvedValue([plan]);
+  const { rerender } = render(<WhiteboardApp />);
+  await act(async () => {});
+  fireEvent.click(screen.getByRole("button", { name: "Open Plan" }));
+  const theirs = addElement(emptyScene(), rectangle(0, 0, 77, 77));
+  new BoardDrafts(localStorage, session.webId, session.storageUrl).write({
+    ...plan,
+    scene: theirs,
+  });
+  // Reconnecting reads the stored drafts, but not over the board open here.
+  for (const state of ["offline", "online"]) {
+    connection.state = state;
+    rerender(<WhiteboardApp />);
+    await act(async () => {});
+  }
+  draw();
+  await wait(900);
+  expect(status()).toBe("Saved");
+  expect(drafts()).toMatchObject([{ scene: { elements: [{ width: 77 }] } }]);
+});
+
+it.each([
+  "to the list",
+  "to another app",
+])("sends strokes on a new board after going back %s before it has an address", async (where) => {
+  pod.list.mockResolvedValue([]);
+  pod.save.mockClear();
+  const settle = await newBoard();
+  draw();
+  if (where === "to another app") cleanup();
+  else fireEvent.click(screen.getByRole("button", { name: "All boards" }));
+  await settle();
+  await wait(50);
+  expect(pod.save).toHaveBeenCalledOnce();
+  expect(sent()?.elements).toHaveLength(1);
+  expect(drafts()).toEqual([]);
+});
+
+it("keeps strokes on a new board in this browser when sending them fails", async () => {
+  pod.list.mockResolvedValue([]);
+  const settle = await newBoard();
+  draw();
+  cleanup();
+  pod.save.mockRejectedValueOnce(new Error("503"));
+  await settle();
+  await wait(50);
+  expect(drafts()).toMatchObject([{ title: "Fresh", scene: { elements: [{}] } }]);
+});
+
+it("deletes at once, names the board and can undo", async () => {
+  pod.list.mockResolvedValue([stored("Plan", emptyScene())]);
+  pod.create.mockReset();
+  pod.create.mockImplementation(async (title: string, scene: Board["scene"]) =>
+    stored(title, scene),
+  );
+  render(<WhiteboardApp />);
+  await act(async () => {});
+  const menu = screen.getByRole("button", { name: "Actions for Plan" });
+  menu.focus();
+  fireEvent.keyDown(menu, { key: "Enter" });
+  await act(async () => void fireEvent.click(screen.getByRole("menuitem", { name: "Delete" })));
+  expect(screen.queryByRole("article")).toBeNull();
+  expect(screen.getByText("Deleted “Plan”")).toBeTruthy();
+  await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Undo" })));
+  expect(screen.getByRole("article", { name: "Plan" })).toBeTruthy();
 });

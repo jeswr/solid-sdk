@@ -1,10 +1,15 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
 "use client";
+import { toast } from "@jeswr/suite-ui";
 import { useEffect } from "react";
 import { onBeforeSignOut } from "@/shell/session/sign-out-cleanup";
 import type { SuiteAccount } from "@/shell/session/types";
 import { entryFor } from "./device-storage";
+
+/** Starts the id of a message that offers back a bookmark edit which was not saved. */
+export const UNSAVED_BOOKMARK = "bookmarks.unsaved:";
+const TASK_DRAFT = "suite.tasks.draft.v1:";
 
 type Owner = Pick<SuiteAccount, "webId" | "storageUrl" | "kind">;
 
@@ -29,12 +34,20 @@ export function purgeAccountRecords(storage: Storage | undefined, account: Owner
     if (isAccountRecordKey(key, account)) storage.removeItem(key);
 }
 
-/** Mounted once in the shell: these records must not outlive the account's session on a shared
+/** Close the messages that offer this account's unsaved text back, or name what it was for. */
+function closeOffers({ webId }: Pick<SuiteAccount, "webId">): void {
+  const offers = [UNSAVED_BOOKMARK, TASK_DRAFT].map((start) => `${start}${webId}:`);
+  for (const { id } of toast.getToasts())
+    if (offers.some((start) => String(id).startsWith(start))) toast.dismiss(id);
+}
+
+/** Mounted once in the shell: these records and messages must not outlive the account's session on a shared
  * device. */
 export function AppDraftCleanup() {
   useEffect(
     () =>
       onBeforeSignOut(async (account) => {
+        closeOffers(account);
         let storage: Storage | undefined;
         try {
           storage = localStorage;

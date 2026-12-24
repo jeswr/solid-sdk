@@ -1,0 +1,387 @@
+// AUTHORED-BY Claude Opus 5.6
+import { beforeEach, expect, it, vi } from "vitest";
+import { taskListHtml } from "../src/apps/notes/lib/ui/capture";
+import { act, click, deferred, h, mount } from "./drive-ui-dom";
+
+const mocks = vi.hoisted(() => ({
+  context: {} as Record<string, unknown>,
+  online: true,
+  toast: { error: vi.fn(), success: vi.fn(), dismiss: vi.fn() },
+}));
+vi.mock("../src/apps/notes/state/notes-context", () => ({ useNotesContext: () => mocks.context }));
+vi.mock("@/shell/sync/connection-state", () => ({
+  useConnectionState: () => (mocks.online ? "online" : "offline"),
+}));
+vi.mock("@jeswr/suite-ui", async (original) => ({
+  ...(await original<typeof import("@jeswr/suite-ui")>()),
+  toast: mocks.toast,
+}));
+vi.mock("../src/apps/notes/components/note-cover", () => ({
+  NoteCover: ({ src }: { src: string }) => h("img", { src, alt: "" }),
+}));
+const { CaptureBar } = await import("../src/apps/notes/components/capture-bar");
+
+const frame = () => act(() => new Promise((resolve) => setTimeout(resolve, 5)));
+const field = <T extends HTMLElement>(label: string) => {
+  const found = document.querySelector<T>(`[aria-label="${label}"]`);
+  expect(found, label).toBeTruthy();
+  return found as T;
+};
+const button = (name: string) =>
+  [...document.querySelectorAll<HTMLButtonElement>("button")].find(
+    (item) => item.getAttribute("aria-label") === name || item.textContent?.trim() === name,
+  ) as HTMLButtonElement;
+async function fill(label: string, value: string) {
+  const element = field<HTMLInputElement | HTMLTextAreaElement>(label);
+  await act(() => {
+    const prototype =
+      element.tagName === "TEXTAREA"
+        ? window.HTMLTextAreaElement.prototype
+        : window.HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(prototype, "value")?.set?.call(element, value);
+    element.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+async function press(element: Element, name: string, modifiers: KeyboardEventInit = {}) {
+  const event = new KeyboardEvent("keydown", {
+    key: name,
+    bubbles: true,
+    cancelable: true,
+    ...modifiers,
+  });
+  await act(() => element.dispatchEvent(event));
+  await frame();
+  return event;
+}
+const items = () =>
+  [...document.querySelectorAll<HTMLElement>(".notes-capture-row")].map((row) => {
+    const text = row.querySelector<HTMLInputElement>('input:not([type="checkbox"])')?.value;
+    return `${"-".repeat(Number.parseInt(row.style.marginInlineStart || "0", 10) / 28)}${text}`;
+  });
+const create = () => mocks.context.create as ReturnType<typeof vi.fn>;
+async function openList(...texts: string[]) {
+  const ui = await mount(h(CaptureBar));
+  await click(button("New list"));
+  for (const [index, text] of texts.entries()) {
+    if (index) await press(field(`List item ${index}`), "Enter");
+    await fill(`List item ${index + 1}`, text);
+  }
+  expect(items()).toEqual(texts);
+  return ui;
+}
+function transfer(type: "paste" | "drop" | "dragover", files: File[], text = "") {
+  const event = new Event(type, { bubbles: true, cancelable: true });
+  Object.defineProperty(event, type === "paste" ? "clipboardData" : "dataTransfer", {
+    value: { files, types: files.length ? ["Files"] : ["text/plain"], getData: () => text },
+  });
+  return event;
+}
+const png = (name = "bird.png") => new File(["x"], name, { type: "image/png" });
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.online = true;
+  localStorage.clear();
+  mocks.context = {
+    labels: [],
+    create: vi.fn(async () => ({})),
+    store: { uploadImage: vi.fn(async (file: File) => `https://pod.example/media/${file.name}`) },
+    session: { fetch: vi.fn(), webId: "https://pod.example/#me" },
+    prefs: { pinned: [], colours: {}, view: "grid", order: [], showTicked: false },
+  };
+});
+
+it("goes from the title to the text on Enter", async () => {
+  await mount(h(CaptureBar));
+  await act(() => field("Take a note").focus());
+  await act(() => field("Note title").focus());
+  expect((await press(field("Note title"), "Enter")).defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(field("Note text"));
+});
+
+it("continues a typed list on Enter and ends it on an empty item", async () => {
+  const ui = await mount(h(CaptureBar));
+  await act(() => field("Take a note").focus());
+  await fill("Note text", "- milk");
+  const text = () => field<HTMLTextAreaElement>("Note text");
+  text().setSelectionRange(6, 6);
+  await press(text(), "Enter");
+  expect(text().value).toBe("- milk\n- ");
+  text().setSelectionRange(9, 9);
+  await press(text(), "Enter");
+  expect(text().value).toBe("- milk\n");
+  expect((await press(text(), "Enter")).defaultPrevented).toBe(false);
+  await click(button("Close"));
+  expect(create()).toHaveBeenCalledWith(
+    { title: "", body: "<ul><li><p>milk</p></li></ul>", labels: [] },
+    false,
+    "default",
+  );
+  await ui.unmount();
+});
+
+it("turns text into a checklist and back", async () => {
+  await mount(h(CaptureBar));
+  await act(() => field("Take a note").focus());
+  await fill("Note text", "Milk\n[x] Bread");
+  await click(button("Checklist"));
+  expect(items()).toEqual(["Milk", "Bread"]);
+  expect(field<HTMLInputElement>("Complete item 2").checked).toBe(true);
+  expect(button("Checklist").getAttribute("aria-pressed")).toBe("true");
+  await click(button("Checklist"));
+  expect(field<HTMLTextAreaElement>("Note text").value).toBe("Milk\n[x] Bread");
+});
+
+it("gets back the same list, and the same text, after switching and switching back", async () => {
+  await openList("Clothes", "Socks");
+  await press(field("List item 2"), "]", { ctrlKey: true });
+  await click(button("Checklist"));
+  expect(field<HTMLTextAreaElement>("Note text").value).toBe("Clothes\n  Socks");
+  await click(button("Checklist"));
+  expect(items()).toEqual(["Clothes", "-Socks"]);
+  await click(button("Checklist"));
+  await fill("Note text", "1. Jaws\n2. Alien\n2001. A Space Odyssey");
+  await click(button("Checklist"));
+  expect(items()).toEqual(["Jaws", "Alien", "2001. A Space Odyssey"]);
+  await click(button("Checklist"));
+  expect(field<HTMLTextAreaElement>("Note text").value).toBe(
+    "1. Jaws\n2. Alien\n2001. A Space Odyssey",
+  );
+});
+
+it("splits, nests, moves and removes items from the keyboard, and saves the nesting", async () => {
+  await openList("Clothes", "Socks", "Food");
+  await press(field("List item 2"), "]", { ctrlKey: true });
+  expect(items()).toEqual(["Clothes", "-Socks", "Food"]);
+  await press(field("List item 3"), "ArrowUp", { altKey: true, shiftKey: true });
+  expect(items()).toEqual(["Food", "Clothes", "-Socks"]);
+  expect(document.activeElement).toBe(field("List item 1"));
+  expect(document.querySelector('.notes-capture [aria-live="polite"]')?.textContent).toBe(
+    "Food, 1 of 3",
+  );
+  await press(field("List item 3"), "[", { ctrlKey: true });
+  await press(field("List item 3"), "]", { metaKey: true });
+  expect(items()).toEqual(["Food", "Clothes", "-Socks"]);
+  // Enter in the middle of an item splits it at the same level.
+  field<HTMLInputElement>("List item 3").setSelectionRange(3, 3);
+  await press(field("List item 3"), "Enter");
+  expect(items()).toEqual(["Food", "Clothes", "-Soc", "-ks"]);
+  expect(document.activeElement).toBe(field("List item 4"));
+  // Backspace at the start leaves the level first, then removes the empty item.
+  await fill("List item 4", "");
+  await press(field("List item 4"), "Backspace");
+  expect(items()).toEqual(["Food", "Clothes", "-Soc", ""]);
+  await press(field("List item 4"), "Backspace");
+  expect(items()).toEqual(["Food", "Clothes", "-Soc"]);
+  expect(document.activeElement).toBe(field("List item 3"));
+  await press(field("List item 3"), "ArrowUp");
+  expect(document.activeElement).toBe(field("List item 2"));
+  await press(field("List item 2"), "ArrowDown");
+  expect(document.activeElement).toBe(field("List item 3"));
+  await click(field("Remove item 1"));
+  await click(button("Close"));
+  expect(create()).toHaveBeenCalledWith(
+    {
+      title: "",
+      body: taskListHtml([
+        { text: "Clothes", checked: false },
+        { text: "Soc", checked: false, indent: 1 },
+      ]),
+      labels: [],
+    },
+    false,
+    "default",
+  );
+});
+
+it("leaves the level on Enter in an empty nested item, and keeps other keys alone", async () => {
+  await openList("A", "B");
+  await press(field("List item 2"), "]", { ctrlKey: true });
+  await press(field("List item 2"), "Enter");
+  expect(items()).toEqual(["A", "-B", "-"]);
+  await press(field("List item 3"), "Enter");
+  expect(items()).toEqual(["A", "-B", ""]);
+  await press(field("List item 3"), "Enter");
+  expect(items()).toEqual(["A", "-B", ""]);
+  field<HTMLInputElement>("List item 1").setSelectionRange(1, 1);
+  expect((await press(field("List item 1"), "Backspace")).defaultPrevented).toBe(false);
+  expect((await press(field("List item 1"), "x")).defaultPrevented).toBe(false);
+  await press(field("List item 1"), "ArrowUp", { altKey: true, shiftKey: true });
+  expect(items()).toEqual(["A", "-B", ""]);
+});
+
+it("pastes several lines as several items", async () => {
+  await openList("Buy ");
+  const input = field<HTMLInputElement>("List item 1");
+  input.setSelectionRange(4, 4);
+  await act(() => input.dispatchEvent(transfer("paste", [], "milk\n- bread\n[x] eggs")));
+  expect(items()).toEqual(["Buy milk", "bread", "eggs"]);
+  expect(field<HTMLInputElement>("Complete item 3").checked).toBe(true);
+  const single = transfer("paste", [], "one line");
+  await act(() => field("List item 1").dispatchEvent(single));
+  expect(single.defaultPrevented).toBe(false);
+  await click(button("Add item"));
+  await frame();
+  expect(document.activeElement).toBe(field("List item 4"));
+});
+
+it("drags an item by its handle to another place and level", async () => {
+  await openList("A", "B", "C");
+  const rows = [...document.querySelectorAll<HTMLElement>(".notes-capture-row")];
+  rows.forEach((row, index) => {
+    row.getBoundingClientRect = () => new DOMRect(0, index * 40, 300, 40);
+  });
+  const handle = rows[0]?.querySelector(".notes-task-handle") as Element;
+  const send = (target: EventTarget, type: string, clientX: number, clientY: number) =>
+    act(() =>
+      target.dispatchEvent(
+        new MouseEvent(type, { bubbles: true, cancelable: true, clientX, clientY }),
+      ),
+    );
+  await send(handle, "pointerdown", 0, 20);
+  await send(window, "pointermove", 30, 70);
+  expect(document.querySelector(".notes-task-drop")).toBeTruthy();
+  await send(window, "pointerup", 30, 70);
+  expect(document.querySelector(".notes-task-drop")).toBeNull();
+  expect(items()).toEqual(["B", "-A", "C"]);
+  await send(document.querySelector(".notes-task-handle") as Element, "pointerdown", 0, 20);
+  await send(window, "pointercancel", 0, 100);
+  expect(items()).toEqual(["B", "-A", "C"]);
+});
+
+it("adds images by paste, drop and button, with a description, and saves them", async () => {
+  const ui = await mount(h(CaptureBar));
+  const root = document.querySelector(".notes-capture") as HTMLElement;
+  await act(() => root.dispatchEvent(transfer("dragover", [png()])));
+  expect(root.dataset.drop).toBe("true");
+  await act(() => root.dispatchEvent(transfer("drop", [png("a.png")])));
+  expect(root.dataset.drop).toBeUndefined();
+  await act(() => root.dispatchEvent(transfer("paste", [png("b.png")])));
+  await fill("Description of image 2", "A bird");
+  expect(document.querySelectorAll(".notes-capture-images img")).toHaveLength(2);
+  await click(button("Remove image 1"));
+  // Copied text that carries a picture of itself is text.
+  const both = transfer("paste", [png()], "text");
+  await act(() => root.dispatchEvent(both));
+  expect(both.defaultPrevented).toBe(false);
+  await click(button("Close"));
+  expect(create()).toHaveBeenCalledWith(
+    {
+      title: "",
+      body: '<img src="https://pod.example/media/b.png" alt="A bird">',
+      labels: [],
+    },
+    false,
+    "default",
+  );
+  await ui.unmount();
+});
+
+it("says why an image can't be added", async () => {
+  await mount(h(CaptureBar));
+  const root = document.querySelector(".notes-capture") as HTMLElement;
+  const drop = (file: File) => act(() => root.dispatchEvent(transfer("drop", [file])));
+  await drop(new File(["x"], "a.txt", { type: "text/plain" }));
+  expect(mocks.toast.error).toHaveBeenLastCalledWith("Only images can be added to a note.");
+  await drop(new File(["x"], "a.tiff", { type: "image/tiff" }));
+  expect(mocks.toast.error).toHaveBeenCalledTimes(2);
+  (mocks.context.store as { uploadImage: ReturnType<typeof vi.fn> }).uploadImage = vi.fn(
+    async () => {
+      throw new Error("full");
+    },
+  );
+  await drop(png());
+  expect(mocks.toast.error).toHaveBeenLastCalledWith("Couldn't add this image. Try again.");
+  mocks.online = false;
+  await fill("Note text", "Offline now");
+  await drop(png());
+  expect(mocks.toast.error).toHaveBeenLastCalledWith(
+    "Images need a connection. Add this one when you're back online.",
+  );
+  expect(document.querySelector(".notes-capture-images")).toBeNull();
+});
+
+it("waits for an image on its way, and keeps the typed text if the page goes first", async () => {
+  const sent = deferred<string>();
+  (mocks.context.store as { uploadImage: unknown }).uploadImage = vi.fn(() => sent.promise);
+  const ui = await mount(h(CaptureBar));
+  await act(() => field("Take a note").focus());
+  await fill("Note text", "With a picture");
+  await act(() =>
+    document.querySelector(".notes-capture")?.dispatchEvent(transfer("paste", [png()])),
+  );
+  expect(document.querySelector(".notes-capture-images")?.textContent).toBe("Adding image…");
+  await click(button("Close"));
+  expect(create()).not.toHaveBeenCalled();
+  expect(localStorage.getItem([...Object.keys(localStorage)][0] as string)).toContain(
+    "With a picture",
+  );
+  await ui.unmount();
+  await act(() => sent.resolve("https://pod.example/media/late.png"));
+  await frame();
+  expect(create()).toHaveBeenCalledExactlyOnceWith(
+    {
+      title: "With a picture",
+      body: '<img src="https://pod.example/media/late.png" alt="">',
+      labels: [],
+    },
+    false,
+    "default",
+  );
+});
+
+// The next box used to stay disabled, and a reload warned about a note that never was.
+it("frees the next box when the only image of an empty note fails after leaving", async () => {
+  const sent = deferred<string>();
+  (mocks.context.store as { uploadImage: unknown }).uploadImage = vi.fn(() => sent.promise);
+  const left = await mount(h(CaptureBar));
+  await act(() =>
+    document.querySelector(".notes-capture")?.dispatchEvent(transfer("paste", [png()])),
+  );
+  await left.unmount();
+  await mount(h(CaptureBar, { label: "Trip" }));
+  expect(field<HTMLInputElement>("Take a note").disabled).toBe(true);
+  await act(() => sent.reject(new Error("full")));
+  await frame();
+  expect(field<HTMLInputElement>("Take a note").disabled).toBe(false);
+  expect(create()).not.toHaveBeenCalled();
+  expect(Object.keys(localStorage).filter((key) => key.startsWith("notes-capture"))).toEqual([]);
+});
+
+it("forgets text that was cleared just before closing", async () => {
+  const ui = await mount(h(CaptureBar));
+  await act(() => field("Take a note").focus());
+  await fill("Note text", "Never mind");
+  await act(() => window.dispatchEvent(new Event("pagehide")));
+  const kept = () => Object.keys(localStorage).filter((key) => key.startsWith("notes-capture"));
+  expect(kept()).toHaveLength(1);
+  await fill("Note text", "");
+  await click(button("Close"));
+  expect(kept()).toEqual([]);
+  await ui.unmount();
+  await mount(h(CaptureBar));
+  expect(document.querySelector('[aria-label="Note text"]')).toBeNull();
+});
+
+it("brings back a checklist's levels and images after a failed save", async () => {
+  mocks.context.create = vi.fn().mockRejectedValue(new Error("Offline"));
+  const ui = await openList("Clothes", "Socks");
+  await press(field("List item 2"), "]", { ctrlKey: true });
+  await act(() =>
+    document.querySelector(".notes-capture")?.dispatchEvent(transfer("paste", [png()])),
+  );
+  await ui.unmount();
+  await frame();
+  mocks.context.create = vi.fn(async () => ({}));
+  await mount(h(CaptureBar));
+  expect(items()).toEqual(["Clothes", "-Socks"]);
+  expect(document.querySelector(".notes-capture-images img")?.getAttribute("src")).toBe(
+    "https://pod.example/media/bird.png",
+  );
+  await click(button("Close"));
+  expect(create()).toHaveBeenCalledWith(
+    expect.objectContaining({ body: expect.stringContaining("bird.png") }),
+    false,
+    "default",
+  );
+});

@@ -177,7 +177,7 @@ test("Revoke all and r shortcut list data types and remove all former lines", as
   });
   // The demo pod is larger than one check covers, so the copy says what it can't answer for.
   await expect(confirm).toContainText(
-    "This removes the access to Files that was given to Bob Meadow. Some of your pod couldn't be checked, so there may be access this doesn't remove.",
+    "This removes the access to Files (everything in Work) that was given to Bob Meadow. Some of your pod couldn't be checked, so there may be access this doesn't remove.",
   );
   await expect(confirm).toContainText(`Account ID: ${BOB}`);
   await confirm.getByRole("button", { name: "Cancel", exact: true }).click();
