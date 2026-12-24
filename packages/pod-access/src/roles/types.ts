@@ -99,6 +99,13 @@ export interface RolesOptions extends RoleContext {
  */
 export interface GrantMutationOptions extends RolesOptions {
   webId: string;
+  /**
+   * `addGrant` only, for access the owner gives here on purpose: when a WAC agent already holds the
+   * role only through rules copied from a shared folder, also write a direct rule, so that the
+   * access stays when the folder's sharing ends. Without it such a call changes nothing. Leave it
+   * out for access that follows something else and is taken back with it.
+   */
+  ownRule?: boolean;
   notify?: boolean;
   message?: string;
   /**
