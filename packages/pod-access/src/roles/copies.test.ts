@@ -1013,3 +1013,60 @@ describe("removeCopiedGrants resumable walk", () => {
     expect(second.status).toBe("partial");
   });
 });
+
+describe("access given on a place that already has a copy", () => {
+  const give = (
+    options: ReturnType<typeof setup>["options"],
+    url: string,
+    role: "viewer" | "editor" | "manager",
+    extra: object = {},
+  ) =>
+    addGrant(
+      [url],
+      { agent: bobRef, role, inherited: false, source: "" },
+      { ...options, kind: url.endsWith("/") ? "folder" : "resource", ...extra },
+    );
+  const roleOn = async (options: ReturnType<typeof setup>["options"], url: string) =>
+    (
+      await readGrants(url, { ...options, kind: url.endsWith("/") ? "folder" : "resource" })
+    ).grants.find(({ agent }) => "id" in agent && agent.id === bob)?.role;
+
+  // The equal-role grant wrote nothing, so the access went with the folder's sharing.
+  it("stays when the folder's sharing is removed, and is written once", async () => {
+    const { mem, options } = setup();
+    for (const url of [file, sub]) {
+      await shareWithCarol(options, url);
+      expect((await give(options, url, "viewer")).failed).toEqual([]);
+      const saved = required(mem.docs.get(`${url}.acl`)).body;
+      expect((await give(options, url, "viewer")).failed).toEqual([]);
+      expect(required(mem.docs.get(`${url}.acl`)).body).toBe(saved);
+    }
+    await removeGrant([folder], bobRef, { ...options, kind: "folder" });
+    await removeCopiedGrants(folder, bobRef, options);
+    expect(await roleOn(options, file)).toBe("viewer");
+    // The folder's members keep it too.
+    expect(await roleOn(options, sub)).toBe("viewer");
+    expect(await roleOn(options, nested)).toBe("viewer");
+  });
+
+  it("keeps only the role given there when the copy gave more", async () => {
+    const { options } = setup(acl(ownerRule + rule("bob", [bob], "acl:Read, acl:Write")));
+    await shareWithCarol(options, file);
+    expect((await give(options, file, "viewer")).failed).toEqual([]);
+    expect(await roleOn(options, file)).toBe("editor");
+    await removeGrant([folder], bobRef, { ...options, kind: "folder" });
+    await removeCopiedGrants(folder, bobRef, options);
+    expect(await roleOn(options, file)).toBe("viewer");
+  });
+
+  it("keeps a manager's access given there", async () => {
+    const { options } = setup(
+      acl(ownerRule + rule("bob", [bob], "acl:Read, acl:Write, acl:Control")),
+    );
+    await shareWithCarol(options, file);
+    expect((await give(options, file, "manager")).failed).toEqual([]);
+    await removeGrant([folder], bobRef, { ...options, kind: "folder" });
+    await removeCopiedGrants(folder, bobRef, options);
+    expect(await roleOn(options, file)).toBe("manager");
+  });
+});

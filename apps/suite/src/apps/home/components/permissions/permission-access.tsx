@@ -433,7 +433,9 @@ export function PermissionAccessRow({
         {leftOver.length > 0 && binding.cleanUp && (
           <div className="hm-permission-notice">
             <p>
-              {leftOverText(leftOver)}: access to {placesText(leftOver, storage)}
+              {leftOverText(leftOver)}: access to {placesText(leftOver, storage)}. Keep it if you
+              still want to share{" "}
+              {leftOver.flatMap((l) => l.resources).length === 1 ? "this" : "these"}.
             </p>
             <Button
               variant="outline"
