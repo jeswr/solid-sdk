@@ -9,17 +9,8 @@ import {
   ContactGroup,
 } from "@jeswr/solid-task-model/contacts";
 import type { DatasetCore, Term } from "@rdfjs/types";
-import {
-  DatasetWrapper,
-  NamedNodeAs,
-  NamedNodeFrom,
-  OptionalFrom,
-  SetFrom,
-  TermAs,
-  TermFrom,
-  TermWrapper,
-} from "@rdfjs/wrapper";
-import { DataFactory, Store } from "n3";
+import { DatasetWrapper } from "@rdfjs/wrapper";
+import { DataFactory } from "n3";
 import { MAX_ADDRESS_COMPONENT_LENGTH, MAX_STREET_LINES } from "../postal/types";
 
 export const VCARD = "http://www.w3.org/2006/vcard/ns#";
@@ -91,7 +82,7 @@ export function contactData(contact: Contact): ContactData {
   if (contact.organization !== undefined) data.organization = contact.organization;
   if (contact.birthday !== undefined) data.birthday = contact.birthday;
   if (contact.photo !== undefined) data.photo = contact.photo;
-  const webId = readWebId(contact);
+  const { webId } = contact;
   if (webId !== undefined) data.webId = webId;
   if (contact.created !== undefined) data.created = contact.created;
   if (contact.inAddressBook !== undefined) data.inAddressBook = contact.inAddressBook;
@@ -161,113 +152,12 @@ export function validateContact(data: ContactData, stored?: ContactData): void {
 }
 
 // AUTHORED-BY Codex GPT-6
-const RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
-
 // Parsed RDF and shared packages can use separate N3 instances whose counters overlap.
 // Give newly minted nodes unique labels before copying them into the existing dataset.
 const contactFactory = {
   ...DataFactory,
   blankNode: (label?: string) => DataFactory.blankNode(label ?? `contacts-${crypto.randomUUID()}`),
 };
-
-function isWebIdNode(term: Term, dataset: DatasetCore): boolean {
-  return (
-    term.termType === "BlankNode" &&
-    dataset.match(term, DataFactory.namedNode(RDF_TYPE), DataFactory.namedNode(`${VCARD}WebId`))
-      .size > 0
-  );
-}
-
-/** Explicit WebID nodes take precedence over generic URLs, even after clearing their value. */
-function readWebId(contact: Contact): string | undefined {
-  let explicit = false;
-  for (const edge of contact.dataset.match(
-    DataFactory.namedNode(contact.id),
-    DataFactory.namedNode(`${VCARD}url`),
-  )) {
-    if (!isWebIdNode(edge.object, contact.dataset)) continue;
-    explicit = true;
-    const value = contactPointValue(edge.object, contact.dataset, `${VCARD}url`);
-    if (isHttpIri(value) && new URL(value).href === value) return value;
-  }
-  return explicit ? undefined : contact.webId;
-}
-
-/** Persist a cleared selection so unrelated HTTP(S) URLs cannot become the WebID on reload. */
-function addClearedWebId(contact: Contact): void {
-  const term = contactFactory.blankNode();
-  SetFrom.subjectPredicate(contact, `${VCARD}url`, TermAs.term, TermFrom.itself).add(term);
-  const child = new TermWrapper(term, contact.dataset, DataFactory);
-  SetFrom.subjectPredicate(child, RDF_TYPE, NamedNodeAs.string, NamedNodeFrom.string).add(
-    `${VCARD}WebId`,
-  );
-}
-
-/** Match the shared readers, retaining the original nodes for values still present. */
-function contactPointValue(term: Term, dataset: DatasetCore, predicate: string) {
-  const value =
-    term.termType === "BlankNode"
-      ? OptionalFrom.subjectPredicate(
-          new TermWrapper(term, dataset, DataFactory),
-          `${VCARD}value`,
-          NamedNodeAs.string,
-        )
-      : term.termType === "NamedNode"
-        ? term.value
-        : undefined;
-  return predicate === `${VCARD}hasTelephone` ? value?.replace(/[(). -]/g, "") : value;
-}
-
-/** Reuse the shared setters for new values; preserve metadata on every retained node. */
-function reconcileContactPoints(contact: Contact, desired: Contact): void {
-  const subject = DataFactory.namedNode(contact.id);
-  const webId = readWebId(contact);
-  const explicitWebId = [
-    ...contact.dataset.match(subject, DataFactory.namedNode(`${VCARD}url`)),
-  ].some((edge) => isWebIdNode(edge.object, contact.dataset));
-  for (const field of ["hasEmail", "hasTelephone", "url"]) {
-    // The scalar WebID exposes only one URL value, not the whole URL collection.
-    if (field === "url" && webId === desired.webId) continue;
-    const predicate = `${VCARD}${field}`;
-    const node = DataFactory.namedNode(predicate);
-    const pending = new Map(
-      [...desired.dataset.match(subject, node)].map((edge) => [
-        contactPointValue(edge.object, desired.dataset, predicate),
-        edge,
-      ]),
-    );
-    const wanted = new Set(pending.keys());
-    for (const edge of [...contact.dataset.match(subject, node)]) {
-      const value = contactPointValue(edge.object, contact.dataset, predicate);
-      if (wanted.has(value)) {
-        // Always write the explicit WebID node, including when selecting an existing homepage.
-        if (field !== "url") pending.delete(value);
-        continue;
-      }
-      if (
-        field === "url" &&
-        (explicitWebId
-          ? !isWebIdNode(edge.object, contact.dataset)
-          : webId === undefined || value !== webId)
-      ) {
-        continue;
-      }
-      contact.dataset.delete(edge);
-      // A removed value node may still belong to another contact or property.
-      if (
-        edge.object.termType === "BlankNode" &&
-        contact.dataset.match(null, null, edge.object).size === 0
-      ) {
-        for (const quad of [...contact.dataset.match(edge.object)]) contact.dataset.delete(quad);
-      }
-    }
-    for (const edge of pending.values()) {
-      contact.dataset.add(edge);
-      for (const quad of desired.dataset.match(edge.object)) contact.dataset.add(quad);
-    }
-    if (field === "url" && desired.webId === undefined) addClearedWebId(contact);
-  }
-}
 
 // AUTHORED-BY Claude Opus 5.5
 export const MAX_ADDRESSES = 16;
@@ -329,11 +219,12 @@ function reconcileAddresses(contact: Contact, addresses: readonly ContactAddress
 
 export function applyContact(contact: Contact, data: ContactData): void {
   validateContact(data, contactData(contact));
-  const desired = new Contact(contact.id, new Store(), contactFactory);
-  desired.setEmails(data.emails ?? []);
-  desired.setPhones((data.phones ?? []).map((phone) => phone.replace(/[(). -]/g, "")));
-  desired.setWebId(safeHttpIri(data.webId));
-  reconcileContactPoints(contact, desired);
+  // The shared setters keep the node, types and other statements of every value that stays.
+  const writer = new Contact(contact.id, contact.dataset, contactFactory);
+  writer.setEmails(data.emails ?? []);
+  writer.setPhones((data.phones ?? []).map((phone) => phone.replace(/[(). -]/g, "")));
+  const webId = safeHttpIri(data.webId);
+  if (webId !== contact.webId) writer.setWebId(webId);
   reconcileAddresses(contact, data.addresses ?? []);
   contact.name = data.name;
   contact.note = data.note;

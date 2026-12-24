@@ -10,6 +10,7 @@ import { Store } from "n3";
 import { useEffect, useSyncExternalStore } from "react";
 import { dateLocale } from "@/lib/dates";
 import { isDemoAddress } from "@/lib/demo-pod/constants";
+import { nativeTarget } from "../../../components/native-offline-notice";
 import { typedViewData } from "../../../components/typed-view-data";
 import type { PodSession } from "../../../lib/session/pod-session";
 import { type AppSummary, readAppSummaries } from "../lib/model/app-summaries";
@@ -20,6 +21,7 @@ import {
   type DomainItems,
   discoverDomainItems,
   domainItemKey,
+  isOwnItem,
   type RecordLimit,
   sortItems,
 } from "../lib/model/discovery";
@@ -31,6 +33,7 @@ import {
   type RegisteredLocation,
   readTypeIndexes,
 } from "../lib/model/type-index";
+import { isUntouched } from "../lib/model/untouched";
 import { demoStorageUsage } from "./demo-usage";
 import { cardView } from "./presentation";
 import { onStorageChange, REVALIDATE_MS } from "./storage-changes";
@@ -44,6 +47,8 @@ interface Snapshot {
   counts: ReadonlyMap<string, number>;
   /** What the apps hold that Home does not list record by record, such as Money's months. */
   apps: readonly AppSummary[];
+  /** The pod was read, and holds only what a new account comes with. */
+  untouched: boolean;
   truncated: boolean;
   /** Documents shown in part because of the record caps; Retry cannot change this. */
   limited: ReadonlyMap<string, RecordLimit>;
@@ -64,6 +69,7 @@ const initial: Snapshot = {
   failures: [],
   counts: new Map(),
   apps: [],
+  untouched: false,
   truncated: false,
   limited: new Map(),
   refreshing: false,
@@ -170,8 +176,10 @@ function createDomainStore(session: HomeSession) {
       return pending;
     }
     // Every session, the in-browser demo pod included, is unreachable offline: keep
-    // what this tab already read, otherwise settle on the offline state.
-    if (typeof navigator !== "undefined" && !navigator.onLine) {
+    // what this tab already read, otherwise settle on the offline state. The phone app
+    // answers reads with what it saved, so there a first look is worth taking.
+    const offline = typeof navigator !== "undefined" && !navigator.onLine;
+    if (offline && (snapshot.items.length || !nativeTarget())) {
       publish({
         ...snapshot,
         status: snapshot.items.length ? "ready" : "offline",
@@ -360,22 +368,32 @@ function createDomainStore(session: HomeSession) {
             ),
           ),
         );
+        const untouched =
+          !apps.length &&
+          !items.some((item) => isOwnItem(item, session.storageUrl, session.webId)) &&
+          (await isUntouched(fetch, session.storageUrl, session.webId));
         knownIndexes = freshIndexes;
         publish({
           status:
-            failures.length && !items.length && !apps.some(({ text }) => text) ? "error" : "ready",
+            failures.length && !items.length && !apps.some(({ text }) => text)
+              ? offline
+                ? "offline"
+                : "error"
+              : "ready",
           items,
           views,
           failures,
           counts: countItems(items),
           apps,
+          untouched,
           truncated: indexes.truncated || result.truncated,
           limited: capped.limited,
           refreshing: false,
           used: snapshot.used,
           measuring: true,
           updated: background ? snapshot.updated + 1 : snapshot.updated,
-          loadedAt: Date.now(),
+          // Saved copies are older than this read of them, by an unknown amount.
+          ...(offline ? {} : { loadedAt: Date.now() }),
         });
         // Counting every folder takes longer than finding the cards, so it reports afterwards.
         finish();
@@ -390,7 +408,7 @@ function createDomainStore(session: HomeSession) {
           : snapshot.items;
         publish({
           ...snapshot,
-          status: items.length ? "ready" : "error",
+          status: items.length ? "ready" : offline ? "offline" : "error",
           items,
           views: new Map([...snapshot.views].filter(([item]) => items.includes(item))),
           counts: countItems(items),

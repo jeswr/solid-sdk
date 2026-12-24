@@ -12,7 +12,7 @@ export const errorStateCopy = {
   "not-found": { title: en.errors["not-found"], actions: ["goToParent", "home"] },
   conflict: { title: en.errors.conflict, actions: ["resolveConflict"] },
   "name-taken": { title: en.errors["name-taken"], actions: [] },
-  quota: { title: en.errors.quota, actions: ["manageStorage"] },
+  quota: { title: en.errors.quota, actions: ["manageStorage", "retry"] },
   "too-large": { title: en.errors["too-large"], actions: [] },
   offline: { title: en.errors.offline, actions: ["retry"] },
   unreachable: { title: en.errors.unreachable, actions: ["retry", "showSavedCopies"] },

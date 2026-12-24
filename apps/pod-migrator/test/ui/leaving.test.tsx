@@ -12,6 +12,7 @@ import {
   type MigrationResult,
   planMigration,
 } from "../../src/engine/index.js";
+import { reasons } from "../../src/engine/places.js";
 import { formatSize, peopleLeftBehind, planTree, selection } from "../../src/ui/leaving.js";
 import { kindOfData } from "../../src/ui/NewAccount.js";
 import { connectionFor, fakeAuth, samplePlan } from "./fixtures.js";
@@ -117,37 +118,39 @@ afterEach(cleanup);
 
 async function options() {
   render(<App connections={connections()} />);
-  for (const name of [/Continue to target/, /Continue to options/]) {
+  for (const name of [/Continue to your new pod/, /Continue to options/]) {
     await waitFor(() => expect(screen.getByRole("button", { name })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name }));
   }
 }
 async function review() {
   await options();
-  fireEvent.click(screen.getByRole("button", { name: /Create migration plan/ }));
-  await screen.findByRole("button", { name: "Start migration" });
+  fireEvent.click(screen.getByRole("button", { name: /Make the plan/ }));
+  await screen.findByRole("button", { name: "Start the move" });
 }
 const box = (name: RegExp) => screen.getByRole("checkbox", { name });
 async function run() {
   const choice = screen.queryByRole("radio", { name: /Leave out the group/ });
   if (choice) fireEvent.click(choice);
-  fireEvent.click(box(/I have reviewed/));
-  fireEvent.click(screen.getByRole("button", { name: "Start migration" }));
-  await screen.findByRole("button", { name: "Download report JSON" });
+  fireEvent.click(box(/I have checked/));
+  fireEvent.click(screen.getByRole("button", { name: "Start the move" }));
+  await screen.findByRole("button", { name: "Save this report" });
 }
 
-describe("leaving a service that closes", () => {
-  it("chooses leaving for a PodSpaces pod, with links updated, and says why", async () => {
+describe("leaving a service", () => {
+  it("chooses leaving for a PodSpaces pod, with links updated, and claims nothing about it", async () => {
     await options();
-    expect(screen.getByRole("radio", { name: /leaving it/ })).toBeChecked();
-    expect(screen.getByText(/PodSpaces, which is expected to close/)).toBeVisible();
+    const question = screen.getByRole("group", { name: "Are you leaving this service?" });
+    expect(within(question).getByRole("radio", { name: /leaving it/ })).toBeChecked();
+    expect(within(question).getByText(/first answer is chosen for you/)).toBeVisible();
+    expect(question).not.toHaveTextContent(/PodSpaces|clos/i);
     expect(box(/Update links/)).toBeChecked();
     expect(box(/Put your new account in place/)).not.toBeChecked();
     fireEvent.click(box(/Put your new account in place/));
-    fireEvent.click(screen.getByRole("button", { name: /Create migration plan/ }));
-    await screen.findByRole("button", { name: "Start migration" });
+    fireEvent.click(screen.getByRole("button", { name: /Make the plan/ }));
+    await screen.findByRole("button", { name: "Start the move" });
     expect(planMigration).toHaveBeenLastCalledWith(
-      expect.objectContaining({ rewriteIris: true, rewriteWebId: true }),
+      expect.objectContaining({ rewriteIris: true, rewriteWebId: true, leaving: true }),
     );
   });
 
@@ -159,10 +162,10 @@ describe("leaving a service that closes", () => {
     expect(
       screen.queryByRole("checkbox", { name: /Put your new account in place/ }),
     ).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /Create migration plan/ }));
-    await screen.findByRole("button", { name: "Start migration" });
+    fireEvent.click(screen.getByRole("button", { name: /Make the plan/ }));
+    await screen.findByRole("button", { name: "Start the move" });
     expect(planMigration).toHaveBeenLastCalledWith(
-      expect.objectContaining({ rewriteIris: false, rewriteWebId: false }),
+      expect.objectContaining({ rewriteIris: false, rewriteWebId: false, leaving: false }),
     );
     expect(screen.queryByText(/accounts with your old service too/)).not.toBeInTheDocument();
     await run();
@@ -215,10 +218,10 @@ describe("choosing what to move", () => {
 
   it("leaves out a folder with its questions, or only part of it", async () => {
     await review();
-    expect(screen.getByText("1 item still needs your choice.")).toBeVisible();
+    expect(screen.getByText("1 question still needs your answer.")).toBeVisible();
     fireEvent.click(screen.getByText("Choose what to move"));
     fireEvent.click(box(/^photos\/$/));
-    expect(screen.getByText(/Every choice is made/)).toBeVisible();
+    expect(screen.getByText(/Every question has an answer/)).toBeVisible();
     expect(screen.queryByRole("radio", { name: /Leave out the group/ })).not.toBeInTheDocument();
     expect(screen.getByText(/Staying behind: photos\//)).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Open photos/" }));
@@ -233,13 +236,64 @@ describe("choosing what to move", () => {
     ]);
   });
 
+  it("says that no size is known instead of counting to zero", async () => {
+    vi.mocked(planMigration).mockResolvedValue({
+      ...structuredClone(plan),
+      resources: plan.resources.map(({ size: _, ...rest }) => rest),
+    });
+    await review();
+    expect(screen.getByText("Not known")).toBeVisible();
+    expect(screen.getByText(/does not say how big your files are/)).toBeVisible();
+    expect(screen.queryByText(/0 bytes/)).not.toBeInTheDocument();
+  });
+
+  it("says before the start how many files are left out, and what happens to them", async () => {
+    await review();
+    fireEvent.click(screen.getByRole("button", { name: "Use all suggestions" }));
+    expect(screen.getByText("No file is left out.")).toBeVisible();
+    expect(
+      screen.getByRole("checkbox", { name: "I have checked where my files go." }),
+    ).toBeEnabled();
+    fireEvent.click(screen.getByText("Choose what to move"));
+    fireEvent.click(box(/^photos\/$/));
+    expect(screen.getByText("2 files will not be copied.")).toBeVisible();
+    expect(screen.getByText(/are gone if its service closes/)).toBeVisible();
+    expect(box(/I know that 2 files will not be copied/)).not.toBeChecked();
+  });
+
   it("does not start with nothing to move", async () => {
     await review();
     fireEvent.click(screen.getByText("Choose what to move"));
     for (const name of [/^contacts\/$/, /^photos\/$/, /^notes\.txt$/]) fireEvent.click(box(name));
-    fireEvent.click(box(/I have reviewed/));
+    fireEvent.click(box(/I have checked/));
     expect(screen.getByText(/There are no files to move/)).toBeVisible();
-    expect(screen.getByRole("button", { name: "Start migration" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Start the move" })).toBeDisabled();
+  });
+
+  it("says how far a stopped move came, and which file stopped it", async () => {
+    vi.mocked(executeMigration).mockResolvedValue({
+      ...result,
+      copied: [`${fresh}notes.txt`],
+      failed: [{ url: `${fresh}photos/me.jpg`, error: "Pod request failed (500)" }],
+      skipped: [
+        { url: old, reason: reasons.notChosen },
+        { url: `${old}contacts/`, reason: reasons.already },
+        { url: `${old}contacts/index.ttl`, reason: reasons.leftOut },
+        { url: `${old}photos/me.jpg`, reason: reasons.unfinished },
+        { url: `${old}photos/trip/film.mp4`, reason: reasons.unfinished },
+      ],
+      verified: false,
+    });
+    await review();
+    await run();
+    expect(screen.getByRole("heading", { name: "The move stopped before the end" })).toBeVisible();
+    expect(screen.getByText("1 file arrived.")).toBeVisible();
+    expect(screen.getByText(/1 file was not tried\./)).toBeVisible();
+    const stopped = within(screen.getByRole("region", { name: "What stopped the move" }));
+    expect(stopped.getByText("photos/me.jpg")).toBeVisible();
+    expect(stopped.getByText(/Pod request failed/)).not.toBeVisible();
+    expect(screen.getByText("Files that were not tried (1)")).toBeVisible();
+    expect(screen.getByText("Files that were left out (1)")).toBeVisible();
   });
 
   it("explains a full pod and what can be done", async () => {
@@ -247,6 +301,10 @@ describe("choosing what to move", () => {
       ...result,
       copied: [`${fresh}notes.txt`],
       failed: [{ url: `${fresh}photos/me.jpg`, error: "Pod request failed (413)" }],
+      skipped: [
+        { url: `${old}contacts/index.ttl`, reason: reasons.full },
+        { url: `${old}photos/trip/film.mp4`, reason: reasons.full },
+      ],
       verified: false,
       stopped: "quota",
     });
@@ -255,17 +313,18 @@ describe("choosing what to move", () => {
     expect(screen.getByRole("heading", { name: "Your new pod is full" })).toBeVisible();
     const full = within(screen.getByRole("region", { name: "The new pod is full" }));
     expect(full.getByText(/1 file arrived/)).toBeVisible();
+    expect(full.getByText(/2 files were not tried/)).toBeVisible();
     expect(full.getByText(`${fresh}photos/me.jpg`)).toBeVisible();
     expect(full.getByText(/leave out some folders/)).toBeVisible();
-    expect(screen.queryByRole("region", { name: "Failures" })).not.toBeInTheDocument();
-    expect(screen.queryByText("Verification has not passed")).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "What stopped the move" })).not.toBeInTheDocument();
+    expect(screen.queryByText("The copies are not checked")).not.toBeInTheDocument();
   });
 
   it("says which items are not shared yet when the sharing did not fit", async () => {
     vi.mocked(executeMigration).mockResolvedValue({
       ...result,
       copied: [`${fresh}notes.txt`],
-      failed: [{ url: `${fresh}notes.txt`, error: "The new pod is full" }],
+      failed: [{ url: `${fresh}notes.txt`, error: "The new pod is full", sharing: true }],
       verified: false,
       stopped: "quota",
       sharingLeft: [`${fresh}notes.txt`],
@@ -275,7 +334,68 @@ describe("choosing what to move", () => {
     const full = within(screen.getByRole("region", { name: "The new pod is full" }));
     expect(full.getByText(/For now only you can open it in the new pod/)).toBeVisible();
     expect(full.getByText(`${fresh}notes.txt`)).toBeInTheDocument();
-    expect(full.queryByText(/The first file that did not fit/)).not.toBeInTheDocument();
+    expect(full.queryByText(/which did not fit/)).not.toBeInTheDocument();
+  });
+
+  it("names the file that did not fit when some sharing did not fit either", async () => {
+    vi.mocked(executeMigration).mockResolvedValue({
+      ...result,
+      copied: [`${fresh}notes.txt`],
+      failed: [{ url: `${fresh}photos/me.jpg`, error: "The new pod is full" }],
+      verified: false,
+      stopped: "quota",
+      sharingLeft: [`${fresh}notes.txt`],
+      skipped: [{ url: `${old}photos/trip/film.mp4`, reason: reasons.tooBig }],
+    });
+    await review();
+    await run();
+    const full = within(screen.getByRole("region", { name: "The new pod is full" }));
+    expect(full.getByText(/which did not fit/)).toHaveTextContent(`${fresh}photos/me.jpg`);
+    expect(full.getByText(/1 file was too big/)).toBeVisible();
+    // The one that stopped the move did not arrive either.
+    expect(screen.getByText("2 files stayed only in your old pod.")).toBeVisible();
+    expect(full.getByText(/For now only you can open it/)).toBeVisible();
+  });
+
+  it("does not call a move finished when files stayed behind, and names them", async () => {
+    vi.mocked(executeMigration).mockResolvedValue({
+      ...result,
+      skipped: [
+        { url: old, reason: reasons.notChosen },
+        { url: `${old}photos/me.jpg`, reason: reasons.leftOut },
+        { url: `${old}photos/trip/film.mp4`, reason: reasons.tooBig },
+      ],
+    });
+    await review();
+    await run();
+    expect(screen.getByRole("heading", { name: "Copied, except 2 files" })).toBeVisible();
+    expect(screen.queryByText("Your move is finished")).not.toBeInTheDocument();
+    expect(screen.getByText("2 files stayed only in your old pod.")).toBeVisible();
+    expect(screen.getByText(`photos/me.jpg: ${reasons.leftOut}`)).toBeVisible();
+    expect(screen.getByText(`photos/trip/film.mp4: ${reasons.tooBig}`)).toBeVisible();
+    const big = within(screen.getByRole("region", { name: "Files that did not fit" }));
+    expect(big.getByText(/1 file is too big for the room/)).toBeVisible();
+    expect(big.getByText(/ask its service for more room/)).toBeVisible();
+  });
+
+  it("ends a resumed move that found everything there like any other", async () => {
+    vi.mocked(executeMigration).mockResolvedValue({
+      ...result,
+      copied: [],
+      skipped: plan.resources.map(({ sourceUrl: url }) => ({ url, reason: reasons.already })),
+      stillPrivate: [`${fresh}photos/me.jpg`],
+    });
+    await review();
+    await run();
+    expect(
+      screen.getByRole("heading", { name: "Everything is in your new pod already" }),
+    ).toBeVisible();
+    expect(screen.queryByText(/stayed only in your old pod/)).not.toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "What to do now" })).toBeVisible();
+    expect(screen.getByText("Still private in your new pod (1)")).toBeVisible();
+    expect(screen.getByText("photos/me.jpg")).toBeVisible();
+    // The lists that apps look in were never filled by the run that stopped.
+    expect(addRegistrations).toHaveBeenCalledOnce();
   });
 });
 
@@ -316,6 +436,24 @@ describe("the new account", () => {
     );
     expect(screen.getByText(/Not added to the list your apps look in/)).toBeVisible();
     expect(screen.getByText(/Your new profile could not be changed/)).toBeVisible();
+  });
+
+  it("offers no entry for part of a file that stays behind", async () => {
+    const index = documents[`${old}index.ttl`] as string;
+    documents[`${old}index.ttl`] = `<#1> a <http://www.w3.org/ns/solid/terms#TypeRegistration>;
+        <http://www.w3.org/ns/solid/terms#forClass> <${book}>;
+        <http://www.w3.org/ns/solid/terms#instance> <${old}notes.txt#this>.`;
+    try {
+      await review();
+      expect(box(/Help your apps find your data/)).toBeChecked();
+      fireEvent.click(screen.getByText("Choose what to move"));
+      fireEvent.click(box(/^notes\.txt$/));
+      expect(
+        screen.queryByRole("checkbox", { name: /Help your apps find your data/ }),
+      ).not.toBeInTheDocument();
+    } finally {
+      documents[`${old}index.ttl`] = index;
+    }
   });
 
   it("writes nothing extra when the person says no, or the place stays behind", async () => {

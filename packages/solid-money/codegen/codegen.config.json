@@ -18,6 +18,13 @@
       }
     },
     {
+      "targetClass": "https://jeswr.org/ns/sectors/finance#ClosedFinancialAccount",
+      "name": "ClosedAccount",
+      "subject": {
+        "convention": "self"
+      }
+    },
+    {
       "targetClass": "https://jeswr.org/ns/sectors/finance#BudgetCategory",
       "name": "Category",
       "subject": {

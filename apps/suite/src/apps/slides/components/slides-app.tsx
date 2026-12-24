@@ -47,7 +47,7 @@ function Window() {
 }
 export function SlidesApp() {
   return (
-    <AppSessionGuard>
+    <AppSessionGuard sidebar={false}>
       <PodSessionProvider>
         <Suspense>
           <Window />

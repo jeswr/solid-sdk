@@ -3,6 +3,7 @@
 import { hostOf, type SignInProvider } from "@jeswr/suite-ui/sign-in";
 import { useMemo } from "react";
 import { useSuiteEnvironment } from "../environment";
+import { isSignInOnly } from "../lib/registration-provider";
 
 /**
  * Where to make an account, for providers that sign people up on another site than the one they
@@ -22,14 +23,13 @@ export function useProviders(): SignInProvider[] {
     ];
     return [...new Set(issuers)].map((issuer, index) => {
       const signUpUrl = signUpPages[new URL(issuer).origin];
+      const own = index === 0 && Boolean(env.NEXT_PUBLIC_SUITE_IDP);
       return {
         id: issuer,
         issuer,
-        name:
-          index === 0 && env.NEXT_PUBLIC_SUITE_IDP
-            ? env.NEXT_PUBLIC_SUITE_IDP_NAME
-            : hostOf(issuer),
+        name: own ? env.NEXT_PUBLIC_SUITE_IDP_NAME : hostOf(issuer),
         ...(signUpUrl ? { signUpUrl } : {}),
+        ...(!own && isSignInOnly(issuer) ? { signInOnly: true } : {}),
       };
     });
   }, [env]);

@@ -41,3 +41,16 @@ export function isSetUpOnly(row: AgentRow, storage: string, webId: string): bool
     )
   );
 }
+
+/** Whether a public row lets people read the account's profile. */
+export function showsProfile(row: AgentRow, webId: string): boolean {
+  const profile = webId.split("#")[0] as string;
+  return row.lines.some(({ resources }) =>
+    resources.some(
+      ({ url, modes, scope }) =>
+        modes.includes("read") &&
+        // What is in a folder is listed under the folder.
+        (url === profile || (scope === "members" && profile.startsWith(url))),
+    ),
+  );
+}

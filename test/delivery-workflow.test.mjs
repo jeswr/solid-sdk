@@ -23,12 +23,7 @@ describe("delivery plan", () => {
     const relay = plan({ relay: true });
     expect(relay.map(({ name }) => name)).toEqual(["relay-redis", "relay-e2e"]);
     const suite = plan({ suite: true });
-    expect(suite.map(({ name }) => name)).toEqual([
-      "suite-smoke",
-      "suite-live",
-      "suite-live-acp",
-      "tasks-css",
-    ]);
+    expect(suite.map(({ name }) => name)).toEqual(["suite-smoke", "suite-live", "tasks-css"]);
     for (const file of [
       ".github/workflows/gate.yml",
       "scripts/gate-plan.mjs",
@@ -36,6 +31,17 @@ describe("delivery plan", () => {
       "pnpm-lock.yaml",
     ])
       expect(plan({}, file)).toEqual([...relay, ...suite]);
+  });
+
+  it("runs the Pod Migrator's journeys when it or a package it uses changes", () => {
+    expect(plan({ migrator: true })).toEqual([{ name: "migrator-live" }]);
+    const { steps } = gate.jobs.delivery;
+    const journeys = steps.find(({ run }) => run?.includes("test:e2e:live"));
+    expect(journeys.if).toBe("matrix.name == 'migrator-live'");
+    expect(journeys["working-directory"]).toBe("apps/pod-migrator");
+    expect(steps.find(({ env }) => env?.APP).env.APP).toContain(
+      "matrix.name == 'migrator-live' && '@jeswr/app-pod-migrator'",
+    );
   });
 
   it("isolates Tasks CSS harness changes even when Turbo marks the Suite affected", () => {
@@ -56,7 +62,7 @@ describe("delivery plan", () => {
   });
 
   it("keeps whole regression files, welcome, shell and real CSS in bounded PR runs", () => {
-    const [demo, live, acp] = plan({ suite: true });
+    const [demo, { second: acp, ...live }] = plan({ suite: true });
     expect(demo.config).toBe("playwright.config.ts");
     expect(demo.project).toBe("1280-light");
     for (const file of [
@@ -75,21 +81,110 @@ describe("delivery plan", () => {
     // Every live journey runs: unfiltered, against its own production build.
     expect(live).toEqual({ name: "suite-live", config: "playwright.live.config.ts" });
     expect(plan({ full: true })).toContainEqual(live);
+    // On a phone's screen they run nightly: another full set of 15 minutes for each pull request.
+    expect(plan({ full: true })).toContainEqual({ ...live, name: "suite-live-phone", phone: "1" });
     // The other access-control system runs the account set-ups only.
-    expect(acp).toMatchObject({ access: "acp", specs: "e2e/live/accounts.spec.ts" });
+    expect(acp).toEqual({
+      name: "suite-live-acp",
+      access: "acp",
+      specs: "e2e/live/accounts.spec.ts",
+    });
     expect(existsSync(new URL(`../apps/suite/${acp.specs}`, import.meta.url))).toBe(true);
   });
 
-  it("runs every live journey nightly on each kind of server", () => {
+  it("runs the specs of the apps a pull request touches, on a desktop and on a phone", () => {
+    const smoke = plan({ suite: true })[0];
+    const browser = { all: false, specs: ["e2e/trips.spec.ts", "e2e/groups.spec.ts"] };
+    // A few specs share one runner and one build of the Suite.
+    expect(plan({ suite: true, browser })[0]).toEqual({
+      ...smoke,
+      specs: `${smoke.specs} e2e/trips.spec.ts`,
+      second: {
+        name: "suite-phone",
+        project: "375-light",
+        specs: "e2e/trips.spec.ts e2e/groups.spec.ts",
+      },
+    });
+    const more = Array.from({ length: 16 }, (_, index) => `e2e/${index}.spec.ts`);
+    const [demo, phone] = plan({ suite: true, browser: { all: false, specs: more } });
+    expect(demo.second).toBeUndefined();
+    expect(phone).toEqual({
+      name: "suite-phone",
+      config: "playwright.config.ts",
+      project: "375-light",
+      specs: more.join(" "),
+    });
+    // Nothing of the Suite's own changed: the smoke files alone.
+    expect(plan({ suite: true, browser: { all: false, specs: [] } })).toEqual(
+      plan({ suite: true }),
+    );
+  });
+
+  it("splits every spec between runners when a pull request changes shared code", () => {
+    const shards = (rows) => rows.filter(({ shard }) => shard);
+    const wide = plan({ suite: true, browser: { all: true, specs: ["e2e/trips.spec.ts"] } });
+    expect(shards(wide).map(({ shard }) => shard)).toEqual(["1/3", "2/3", "3/3"]);
+    for (const row of shards(wide)) {
+      expect(row.specs).toBeUndefined();
+      expect(row.project).toBe("1280-light");
+    }
+    expect(wide.some(({ name }) => name === "suite-smoke")).toBe(false);
+    expect(wide.some(({ name }) => name === "suite-phone")).toBe(true);
+    const specs = Array.from({ length: 46 }, (_, index) => `e2e/${index}.spec.ts`);
+    const many = plan({ suite: true, browser: { all: false, specs } });
+    const phones = shards(many).filter(({ project }) => project === "375-light");
+    expect(shards(many)).toEqual([...shards(wide), ...phones]);
+    expect(phones.map(({ name, shard }) => [name, shard])).toEqual([
+      ["suite-phone-1", "1/2"],
+      ["suite-phone-2", "2/2"],
+    ]);
+    // A phone run of every spec waits for the night.
+    const both = plan({ suite: true, browser: { all: true, specs } });
+    expect(shards(both)).toEqual(shards(wide));
+    const step = gate.jobs.delivery.steps.find(({ run }) => run?.includes("playwright test"));
+    expect(step.env.SHARD).toBe(`\${{ matrix.shard }}`);
+    expect(step.run).toContain('args+=("--shard=$SHARD")');
+    // The shard would split the second set too.
+    for (const row of [...wide, ...many, ...both])
+      if (row.shard) expect(row.second).toBeUndefined();
+  });
+
+  it("runs a spec that reads a changed package when no page uses that package", () => {
+    const browser = { all: false, specs: ["e2e/agent/accounts.spec.ts"] };
+    expect(plan({ browser })).toMatchObject([
+      { name: "suite-smoke", second: { name: "suite-phone", specs: browser.specs[0] } },
+    ]);
+  });
+
+  it("compares pictures on a pull request that changes what they show", () => {
+    const visual = { name: "suite-visual", config: "playwright.visual.config.ts" };
+    expect(plan({ suite: true }, "packages/suite-ui/src")).toContainEqual(visual);
+    expect(plan({ suite: true })).not.toContainEqual(visual);
+    expect(plan({ full: true })).toContainEqual(visual);
+    // They are rendered again in the image that compares them.
+    const render = load(read(".github/workflows/visual-baselines.yml")).jobs.render;
+    expect(gate.jobs.delivery.container).toContain(`'${render.container}'`);
+  });
+
+  it("runs every live journey nightly on each kind of server and in each browser", () => {
     const rows = plan({ full: true }).filter(({ name }) => name.startsWith("suite-live"));
     expect(
-      rows.map(({ css = "7", access = "wac", pods = "suffix" }) => [css, access, pods]),
+      rows
+        .filter(({ phone }) => !phone)
+        .map(({ css = "7", access = "wac", pods = "suffix", browser = "chromium" }) => [
+          css,
+          access,
+          pods,
+          browser,
+        ]),
     ).toEqual([
-      ["7", "wac", "suffix"],
-      ["7", "acp", "suffix"],
-      ["7", "wac", "subdomain"],
-      ["8", "wac", "suffix"],
-      ["8", "acp", "suffix"],
+      ["7", "wac", "suffix", "chromium"],
+      ["7", "acp", "suffix", "chromium"],
+      ["7", "wac", "subdomain", "chromium"],
+      ["8", "wac", "suffix", "chromium"],
+      ["8", "acp", "suffix", "chromium"],
+      ["7", "wac", "suffix", "firefox"],
+      ["7", "wac", "suffix", "webkit"],
     ]);
     for (const row of rows) expect(row.specs).toBeUndefined();
     const browser = gate.jobs.delivery.steps.find(({ run }) => run?.includes("playwright test"));
@@ -97,6 +192,8 @@ describe("delivery plan", () => {
       ["SUITE_CSS_VERSION", "css"],
       ["SUITE_CSS_ACCESS", "access"],
       ["SUITE_CSS_PODS", "pods"],
+      ["SUITE_LIVE_BROWSER", "browser"],
+      ["SUITE_E2E_PHONE", "phone"],
     ])
       expect(browser.env[variable]).toBe(`\${{ matrix.${key} }}`);
   });
@@ -109,7 +206,14 @@ describe("delivery plan", () => {
     expect(new Set(rows.map(({ name }) => name)).size).toBe(rows.length);
     for (const config of ["playwright.config.ts", "playwright.css.config.ts"]) {
       const projects = rows.filter((row) => row.config === config && !row.specs);
-      expect(projects.map(({ project }) => project).sort()).toEqual([
+      const whole = projects.filter(({ shard }) => !shard || shard === "1/2");
+      for (const { shard, ...row } of whole.filter(({ shard }) => shard))
+        expect(projects).toContainEqual({
+          ...row,
+          name: row.name.replace(/1$/, "2"),
+          shard: "2/2",
+        });
+      expect(whole.map(({ project }) => project).sort()).toEqual([
         "1280-dark",
         "1280-light",
         "375-dark",
@@ -207,7 +311,7 @@ describe("delivery gating", () => {
     const step = aggregate.steps.at(-1);
     expect(step.env.DELIVERY).toContain("needs.delivery.result");
     expect(step.env.PLANNED_DELIVERY).toContain("needs.plan.outputs.delivery");
-    const status = (result, planned) =>
+    const status = (result, planned, shards = {}) =>
       runCommand("bash", ["-ec", step.run], {
         env: {
           ...process.env,
@@ -217,14 +321,82 @@ describe("delivery gating", () => {
           COVERAGE: "success",
           PLANNED_NATIVE: "true",
           PLANNED_SUITE: "true",
+          PLANNED_SHARDS: "true",
           DELIVERY: result,
           PLANNED_DELIVERY: planned,
+          ...shards,
         },
       }).status;
     expect(status("success", "true")).toBe(0);
     expect(status("skipped", "false")).toBe(0);
+    // Only a manual run of some of the jobs plans no shard.
+    const noShards = { SHARD: "skipped", PLANNED_SHARDS: "false" };
+    expect(status("success", "true", noShards)).toBe(0);
+    expect(status("success", "true", { SHARD: "skipped" })).toBe(1);
     for (const result of ["skipped", "failure", "cancelled"])
       expect(status(result, "true")).toBe(1);
+  });
+
+  it("runs and reports both sets of a shared runner, and fails when either does", () => {
+    const { run } = delivery.steps.find((step) => step.run?.includes("playwright test"));
+    const record = delivery.steps.find((step) => step.run?.includes("delivery-report.mjs")).run;
+    const script = run.slice(run.indexOf("args=()"), run.indexOf('if [[ "$CONFIG"'));
+    const sets = run.slice(run.indexOf("scenarios() {"));
+    // `pnpm` and `node` print what they were given, and fail for the set named in FAILS.
+    const stub = `() { echo "$SUITE_CSS_ACCESS $*"; if [[ "$*" == *"$FAILS"* ]]; then return 1; fi; }`;
+    const bash = (body, env) =>
+      runCommand("bash", ["-eo", "pipefail", "-c", `pnpm${stub}\nnode${stub}\n${body}`], {
+        cwd: new URL("..", import.meta.url).pathname,
+        env: {
+          ...process.env,
+          CONFIG: "playwright.live.config.ts",
+          CHECK: "suite-live",
+          PROJECT: "",
+          SPECS: "",
+          SHARD: "",
+          SECOND: "suite-live-acp",
+          SECOND_PROJECT: "",
+          SECOND_SPECS: "test/gate-plan.test.mjs",
+          SECOND_ACCESS: "acp",
+          SUITE_CSS_ACCESS: "",
+          LIMIT_MS: "1",
+          RUNNER_TEMP: "/tmp",
+          GITHUB_STEP_SUMMARY: "/dev/null",
+          FAILS: "nothing",
+          ...env,
+        },
+      });
+    const both = bash(script + sets);
+    expect(both.status).toBe(0);
+    const [first, next] = both.stdout.trim().split("\n");
+    expect(first).toMatch(/^exec playwright test/);
+    expect(first).not.toContain("gate-plan.test.mjs");
+    expect(next).toMatch(/^acp exec playwright test .*test\/gate-plan\.test\.mjs/);
+    expect(next).toContain("--output=../../artifacts/playwright/suite-live-acp");
+    const alone = bash(script + sets, { SECOND: "" });
+    expect(alone.stdout.trim().split("\n")).toHaveLength(1);
+    for (const Fails of ["gate-plan.test.mjs", "exec playwright"]) {
+      const failed = bash(script + sets, { FAILS: Fails });
+      expect(failed.status).toBe(1);
+      expect(failed.stdout.trim().split("\n")).toHaveLength(2);
+    }
+    expect(bash(script + sets, { SPECS: "e2e/gone.spec.ts" }).status).toBe(1);
+    for (const [Fails, status] of [
+      ["nothing", 0],
+      ["results.json", 1],
+      ["second.json", 1],
+    ]) {
+      const reported = bash(record, { FAILS: Fails });
+      expect(reported.status).toBe(status);
+      expect(reported.stdout.trim().split("\n")).toHaveLength(2);
+    }
+  });
+
+  it("lets a newer push to main replace a waiting run, and never stops one that has begun", () => {
+    expect(gate.concurrency.group).toContain("(github.event_name == 'push' && 'main')");
+    expect(gate.concurrency["cancel-in-progress"]).toBe(
+      "${{ github.event_name == 'pull_request' }}",
+    );
   });
 
   it("runs independent checks once and retains evidence even on failure", () => {
@@ -234,7 +406,7 @@ describe("delivery gating", () => {
     const steps = delivery.steps;
     const commands = steps.map(({ run }) => run).join("\n");
     expect(commands).toContain("pnpm install --frozen-lockfile");
-    expect(commands).toContain("playwright install --with-deps chromium");
+    expect(commands).toContain('playwright install --with-deps "$BROWSER"');
     expect(commands).toContain("--retries=0");
     expect(commands).toContain("--update-snapshots=none");
     expect(commands).toContain("--reporter=list,json");

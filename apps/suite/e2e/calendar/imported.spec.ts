@@ -99,7 +99,10 @@ test("an imported event is duplicated into a calendar of one's own", async ({ pa
 });
 
 test("an imported event can't be dragged", async ({ page }) => {
-  test.skip(phone(page), "events are dragged with a mouse on a wide window");
+  test.skip(
+    (page.viewportSize()?.width ?? 1280) < 640,
+    "events are dragged with a mouse on a wide window",
+  );
   await importFromGoogle(page);
   await page.goto("/calendar/week?d=2026-11-01");
   // One that ends as it starts, which Google allows, still has a place in the day.

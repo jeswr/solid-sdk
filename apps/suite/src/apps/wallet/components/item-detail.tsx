@@ -10,45 +10,76 @@ import {
   DialogTitle,
   toast,
 } from "@jeswr/suite-ui";
-import { Copy, Eye, EyeOff, Pencil, ScanBarcode, Trash2, TriangleAlert } from "lucide-react";
-import { useState } from "react";
-import { useConnectionState } from "@/shell/sync/connection-state";
+import { OnlineGate } from "@jeswr/suite-ui/sync";
+import {
+  Copy,
+  Eye,
+  EyeOff,
+  Maximize2,
+  Pencil,
+  ScanBarcode,
+  Trash2,
+  TriangleAlert,
+} from "lucide-react";
+import { useRef, useState } from "react";
+import { AddToCalendar } from "@/apps/calendar/components/add-to-calendar";
+import { ticketEntry } from "../lib/calendar-entry";
+import { type CodedItem, showsCode } from "../lib/card-code";
 import { cardType, issuerText, numberTail, ownTags } from "../lib/card-types";
 import { expiryAlert, expiryText, longDate } from "../lib/dates";
+import { whyFileStays } from "../lib/files";
 import { useWallet } from "../state/wallet-context";
 import { AttachedFile } from "./attached-file";
+import { CardCodeView, useCardCode, useWakeLock } from "./card-code-view";
 import { CardFace } from "./card-face";
+import { useCodesOffline } from "./code-symbol";
 import { CredentialSection } from "./credential-check";
 import { RenewalReminder } from "./renewal-reminder";
+import { ShareCode } from "./share-code";
+import { usePodAccess } from "./use-pod-access";
 
 /** One card opened large: its number to read, copy or hold up, then everything else about it. */
 export function ItemDetail({
   item,
   close,
   edit,
+  renew,
   remove,
   show,
   onChecked,
   focusCard,
+  cameFrom,
 }: {
-  item: WalletRecord;
+  item: WalletRecord & CodedItem;
   close: () => void;
   edit: () => void;
+  /** Opens the form for the card that takes this one's place. */
+  renew: () => void;
   remove: () => void;
   show: () => void;
   onChecked: (state: CredentialCheck["state"]) => void;
   focusCard: () => void;
+  /** Back from the form this opened ("edit" or "renew"): the keyboard carries on from its button. */
+  cameFrom?: string | null;
 }) {
   const { session, snapshot } = useWallet();
-  const connection = useConnectionState();
-  const online = session.mode === "demo" || connection === "online";
+  const { online, reason } = usePodAccess();
   const type = cardType(item);
+  useCodesOffline(!!item.code);
+  const { own, made } = useCardCode(item);
+  const scans = showsCode(item) && (!!own || !!made?.ok);
+  useWakeLock(scans);
+  const editButton = useRef<HTMLButtonElement>(null);
+  const renewButton = useRef<HTMLButtonElement>(null);
   const [visible, setVisible] = useState(!type.secret);
-  const locked = !online || snapshot.busy.includes(item.url);
+  const entry = ticketEntry(item);
+  const locked = snapshot.busy.includes(item.url);
   const now = new Date();
   const alert = expiryAlert(item, now);
   const expiry = expiryText(item, now);
   const claimed = !!item.credential;
+  const stays =
+    item.file && whyFileStays({ ...item, file: item.file }, snapshot, session.storageUrl);
   const tail = numberTail(item.identifier);
   const fields = [
     ["Valid from", item.validFrom && longDate(item.validFrom)],
@@ -60,6 +91,14 @@ export function ItemDetail({
     <Dialog open onOpenChange={(open) => !open && close()}>
       <DialogContent
         className="wallet-dialog"
+        onOpenAutoFocus={(event) => {
+          if (cameFrom !== "edit" && cameFrom !== "renew") return;
+          // A card that has been renewed no longer asks for it.
+          const button = (cameFrom === "renew" && renewButton.current) || editButton.current;
+          if (!button) return;
+          event.preventDefault();
+          button.focus();
+        }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           focusCard();
@@ -68,6 +107,11 @@ export function ItemDetail({
         <DialogTitle>{item.name}</DialogTitle>
         <DialogDescription className="wallet-sr">{type.label}</DialogDescription>
         <div className="wallet-detail">
+          {scans && (
+            <div className="wallet-detail-code">
+              <CardCodeView item={item} own={own} made={made} />
+            </div>
+          )}
           <CardFace type={type} size="large">
             {item.identifier && (
               <div className="wallet-face-number">
@@ -87,12 +131,21 @@ export function ItemDetail({
             </div>
           </CardFace>
           <div className="wallet-row wallet-card-actions">
-            {(item.identifier || item.file) && (
+            {(item.identifier || item.file || item.code) && (
               <Button onClick={show}>
-                <ScanBarcode aria-hidden="true" />
-                {type.scannable && item.identifier ? "Show barcode" : "Show full screen"}
+                {showsCode(item) ? (
+                  <ScanBarcode aria-hidden="true" />
+                ) : (
+                  <Maximize2 aria-hidden="true" />
+                )}
+                {item.code && showsCode(item)
+                  ? "Show code"
+                  : showsCode(item)
+                    ? "Show barcode"
+                    : "Show full screen"}
               </Button>
             )}
+            {scans && <ShareCode item={item} own={own} made={made} visible={visible} />}
             {item.identifier && (
               <>
                 <Button
@@ -118,6 +171,11 @@ export function ItemDetail({
               </>
             )}
           </div>
+          {scans && (
+            <p className="wallet-muted">
+              Anyone you give the {own ? "code" : "barcode"} to can use it as you do.
+            </p>
+          )}
           {alert && !claimed && (
             <p className="wallet-warning" data-alert={alert}>
               <TriangleAlert size={18} aria-hidden="true" />
@@ -127,6 +185,17 @@ export function ItemDetail({
                   alert === "soon" &&
                   " Some countries ask for six months left on a passport."}
               </span>
+              <OnlineGate online={online} reason={reason}>
+                <Button
+                  ref={renewButton}
+                  variant="outline"
+                  size="sm"
+                  onClick={renew}
+                  disabled={locked}
+                >
+                  Enter the new one
+                </Button>
+              </OnlineGate>
             </p>
           )}
           {item.credential && (
@@ -146,21 +215,26 @@ export function ItemDetail({
             </dl>
           )}
           {item.file && <AttachedFile item={item} />}
-          <div className="wallet-row wallet-detail-foot">
-            <Button variant="outline" onClick={edit} disabled={locked}>
-              <Pencil aria-hidden="true" /> Edit
-            </Button>
-            {item.expires && !type.dated && (
-              <RenewalReminder item={{ ...item, expires: item.expires }} />
-            )}
-            <Button variant="ghost" className="wallet-delete" onClick={remove} disabled={locked}>
-              <Trash2 aria-hidden="true" /> Delete
-            </Button>
-          </div>
+          <OnlineGate online={online} reason={reason}>
+            <fieldset className="wallet-row wallet-detail-foot">
+              <Button ref={editButton} variant="outline" onClick={edit} disabled={locked}>
+                <Pencil aria-hidden="true" /> Edit
+              </Button>
+              {item.expires && !type.dated && (
+                <RenewalReminder item={{ ...item, expires: item.expires }} />
+              )}
+              {entry && <AddToCalendar session={session} entries={[entry]} disabled={locked} />}
+              <Button variant="ghost" className="wallet-delete" onClick={remove} disabled={locked}>
+                <Trash2 aria-hidden="true" /> Delete
+              </Button>
+            </fieldset>
+          </OnlineGate>
           {(item.file || item.credential) && (
             <p className="wallet-muted">
-              Deleting removes the card. The attached {item.credential ? "credential" : "file"}{" "}
-              stays in your Drive, in the wallet folder.
+              Deleting removes the card{item.file && !stays && " and its attached file"}.
+              {stays && ` Its attached file stays, because ${stays}.`}
+              {item.credential &&
+                " The attached credential stays in your Drive, in the wallet folder."}
             </p>
           )}
         </div>

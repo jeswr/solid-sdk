@@ -46,7 +46,10 @@ html[data-phone] .suite-launcher,
 html[data-phone] [data-slot="sheet-content"].inset-y-0 {
   padding-top: var(--phone-top);
 }
-html[data-phone] [data-slot="sheet-content"].inset-y-0 > .absolute {
+html[data-phone] [data-slot="sheet-content"].top-0 {
+  padding-top: calc(var(--phone-top) + var(--space-3));
+}
+html[data-phone] [data-slot="sheet-content"]:is(.inset-y-0, .top-0) > .absolute {
   margin-top: var(--phone-top);
 }
 html[data-phone] :is(.drv-preview-dialog, .pho-lightbox, .sld-present) {
@@ -65,6 +68,10 @@ html[data-phone] :is(.shell-public, .shell-error-page, .shell-loading) {
 html[data-phone] body:not(:has(.suite-shell, .shell-public, .shell-error-page, .shell-loading)) {
   box-sizing: border-box;
   padding-block: var(--phone-top) var(--phone-bottom);
+}
+
+html[data-phone] .shell-boot {
+  height: calc(100dvh - var(--phone-top) - var(--phone-bottom));
 }
 
 /* Notices that float over a page sit above the tab bar, wherever that is. The shell's own

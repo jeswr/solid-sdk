@@ -71,6 +71,8 @@ async function reflow(page: Page) {
 }
 
 test("launcher trigger, close, drag and boundary move tooltips", async ({ page }, info) => {
+  // Eight tooltips, each checked for accessibility and pictured.
+  test.slow();
   await page.goto("/dev/components/app-launcher");
   // Modal content hides its trigger from role queries while it remains in the DOM.
   const trigger = page.locator('button[data-slot="app-launcher-trigger"][aria-label="Apps"]');
@@ -158,6 +160,10 @@ test("Back, shell toggles and pane close tooltips; a sheet closes with one Escap
     ["Toggle details pane", "details-toggle"],
   ] as const) {
     const toggle = page.getByRole("button", { name: label, exact: true });
+    // The server doesn't know the width, so whether the panel is open settles once scripts run,
+    // and only then is there a tooltip.
+    await tabTo(page, toggle);
+    await expect(page.getByRole("tooltip")).toHaveText(label);
     const expanded = await toggle.getAttribute("aria-expanded");
     const controls = await toggle.getAttribute("aria-controls");
     await tooltip(page, info, toggle, label, name);

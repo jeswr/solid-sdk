@@ -25,12 +25,17 @@ test("signed-out entry shows welcome, sign-in links and an optional demo", async
 }, info) => {
   await page.goto("/");
   await expect(page).toHaveURL(/\/welcome$/);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Try the Solid Suite");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    "Everyday apps that keep your data yours",
+  );
   await expect(page.getByRole("link", { name: "Sign in", exact: true })).toHaveAttribute(
     "href",
     "/signin",
   );
-  await expect(page.getByRole("link", { name: "Create account", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Create account", exact: true })).toHaveAttribute(
+    "href",
+    "/signup",
+  );
   await expect(page.getByRole("button", { name: "Try it with a demo pod" })).toBeVisible();
   await accessible(page);
   await screenshot(page, "welcome", info.project.name);
@@ -135,9 +140,10 @@ test("unsafe next cannot redirect the demo outside the suite", async ({ page }) 
 });
 
 test("expired sessions keep content inert until reauthentication or signout", async ({ page }) => {
-  // The storage answers: one that can't be reached has another message, and no sign-in.
-  await page.route("https://example.org/storage/**", (route) =>
-    route.fulfill({ status: 401, headers: { "access-control-allow-origin": "*" } }),
+  // The storage answers, so the session has ended and the storage isn't merely out of reach. The
+  // real example.org can't be asked from every network.
+  await page.route(/^https:\/\/(?:id\.)?example\.org\//, (route) =>
+    route.fulfill({ status: 404, headers: { "access-control-allow-origin": "*" }, body: "" }),
   );
   await page.goto("/signin");
   await page.getByRole("textbox", { name: "Account ID", exact: true }).fill("https://example.org/");

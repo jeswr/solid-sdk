@@ -78,7 +78,7 @@ it("starts open on a wide screen, and stays open after Go", async () => {
 const card = (host: Element) => host.querySelector('a[data-app="docs"]');
 it("opens the demo from a welcome card when signed out", async () => {
   const { host } = await mount(h(WelcomePage));
-  expect(host.textContent).toContain("made-up things in the demo pod");
+  expect(host.textContent).toContain("try it with example data");
   await click(card(host));
   expect(fixture.signInDemo).toHaveBeenCalledOnce();
   expect(fixture.push).toHaveBeenCalledWith("/docs");

@@ -61,7 +61,8 @@ Data crosses from source to target only as bytes plus a content type. No header,
 
 1. **Crawl** (read only). Walk the source root breadth first through `ldp:contains`, read with
    `@jeswr/fetch-rdf` and `@solid/object`'s `Container`. Skip auxiliary resources (`.acl`,
-   `.acr`, `.meta`, anything advertised as `rel="acl"` or `rel="describedby"`). For every
+   `.acr`, `.meta`, anything advertised as `rel="acl"` or `rel="describedby"`). An established ESS
+   source keeps rules at `?ext=acr`, so there only what is advertised is skipped. For every
    resource record URL, kind, content type, size, and its ACL/ACR URL from the `Link` header.
 2. **Read access** (read only). Detect the access-control system per side (see section 4) and
    read every ACL or ACR into the neutral model (section 3). Unreadable rules (403 / 404 on an
@@ -250,8 +251,9 @@ narrower plausible login requirement;
 ESS source denials and grant exclusions retain the broader plausible wildcard reading.
 An ESS source ACR may also be one that Inrupt's client wrote without a type or `acp:resource`, and
 its management policies may hang from an access control (`acp:access` on `#defaultAcrAccessControl`).
-Policies and matchers nothing links to have no effect there; rules kept in another document make the
-ACR unreadable. Target documents must have exclusive resource/ACR-self scopes on read and
+Policies and matchers nothing links to have no effect there; rules kept in another document, or on a node that
+the ACR's own address does not lead to, make the ACR unreadable. `acp:accessMembers` counts for denials;
+its grants are reported. Target documents must have exclusive resource/ACR-self scopes on read and
 verification: conservative denials cannot mask a broader server-effective grant. Typed ESS
 ACR roots without `acp:resource` are supported only for an established ESS source and without
 competing resource bindings. Mode IRIs never identify the server: ESS 2 and CSS both use `acl:*`,
@@ -392,6 +394,13 @@ ancestor policies behind a denial that will be replaced. Existing paths kept by 
 root merges retain their actual documents. No proof may rely on an orphan ACR denial after locking
 has replaced that ACR. Every partial execution state must remain safe.
 
+One state is judged differently. On a WAC target, a new item under a folder that is kept is empty
+until it is locked, and only then do the folder's default rules apply to it. If those let more
+people *read*, they learn its name, which the folder's listing shows them anyway, so Read alone is
+allowed for that one step. Anything that lets others append, write or control is still refused, as
+is an orphan ACL already waiting at the new address. ACP adds member rules for good, so there is
+no such step on an ACP target.
+
 CSS applies Write→Append implication after ACP denial subtraction. To keep this representable,
 translated denials of either mode deny both; existing target denials of just one mode are refused.
 CSS supplies no owner/creator/VC matcher context: uncertain exclusions cannot weaken a source
@@ -414,7 +423,7 @@ controls the target pod.
 | ACP `noneOf` exclusions | no equivalent | same | `exclusion-unsupported`: **skip the grant** / **abort** |
 | ACP `deny` | subtract it when the denial's subjects exactly cover a grant's clause; otherwise | same | `deny-unsupported`: **drop every grant the denial overlaps** (narrowest) / **abort** |
 | ACP `creator` / `owner` | target owner WebID | same | info item `owner-mapped` |
-| Grant to the source owner's WebID | kept verbatim (it is the same person, and they may still use that WebID) | same | info item |
+| Grant to the source owner's WebID | kept verbatim (it is the same person, and they may still use that WebID). Dropped when the person says that they are leaving and the two WebIDs differ | same | info item per resource; when dropped, one `source-owner-dropped` for the pod |
 | WAC child ACL narrower than an inherited default | write the child ACL | ACP inheritance is additive, so the parent's member rules would reach the child | `inheritance-narrowed`: **per-resource** (no member controls on that parent; every existing descendant gets its own explicit controls; new files added later inherit nothing) / **abort** |
 | ACP member controls + own controls | CSS source: union; ESS source: own grants suppress inherited grants, inherited denials remain | CSS source: union; ESS source: materialize strict effective controls per resource | ESS→ACP: `inheritance-narrowed`: **per-resource** / **abort** |
 | Source ACL/ACR with unproven integrity/completeness | — | — | `acl-unreadable`: **skip the resource and subtree** / **abort** |
@@ -422,9 +431,10 @@ controls the target pod.
 | Unreadable, ambiguous or shared target ACL/ACR | — | — | `acl-unreadable`: **skip the resource** / **abort**. Owner-only cannot remove unproven existing restrictions or additive ancestor grants |
 | Unknown source access-control system | — | — | `acl-system-unknown`: **owner-only for everything** / **abort** |
 | Unknown target access-control system or unestablished ACP implementation | — | — | `acl-system-unknown`: **abort** |
-| Target path already exists | — | — | file `target-exists`: **skip** (**overwrite** is suggested for an empty file whose source has content, as an interrupted run leaves) / **overwrite content, keep target permissions** / **abort**. Folder `target-exists`: **per-resource** (keep the folder and its permissions; copy its contents with their own explicit controls, each proven no wider than its source, including while still empty; when the folder itself admits someone the source folder does not, they could list or change its contents, so the plan warns and suggests **skip**) / **skip the folder and subtree** / **abort** |
-| Target WebID profile document, target root ACL/ACR | never overwritten | never overwritten | `protected-target`: **skip** / **merge grants** (root only, when the existing controls are readable, exclusive and proven safe: add translated root grants while keeping owner Control) / **abort** |
+| Target path already exists | — | — | Same content (names that an earlier run gave count as the same link): info item, not copied again. If only the target owner can open it and the source was shared, it is granted the sharing a new copy would get, after the same proof, when the last run's record (`unshared`) names it and its rules are exactly this app's lock. Without such a record, one `not-shared` question covers all of these: **owner-only** (suggested) / **per-resource** (share again). With other rules, or without the ETags, it is listed in `stillPrivate`. File with other content, `target-exists`: **per-resource** (keep both: copy it to a free `name-from-old-pod.ext` beside it, with its own controls) / **skip** / **overwrite content, keep target permissions** (suggested for an empty file whose source has content, as an interrupted run leaves; that file also gets its planned sharing while its rules are exactly this app's lock) / **abort**. Folder, `target-exists`: **per-resource** (keep the folder and its permissions; copy its contents with their own explicit controls; when more people can read the folder, the plan warns that they see the names) / **skip the folder and subtree** / **abort**. A folder that would let others append, write or control more than the source folder did, or whose ACP member rules would widen a file, is never used: its contents go to a new `folder-from-old-pod/` beside it, with an info item. A later run finds that folder again |
+| Target WebID profile document, target root ACL/ACR | never overwritten | never overwritten | `protected-target`: **keep both** as above (a file that differs) / **skip** / **merge grants** (root only, when the existing controls are readable, exclusive and proven safe: add translated root grants while keeping owner Control) / **abort** |
 | A name the target can't hold: a file beside a folder of the same name, two spellings of one name, an encoded slash, a broken or double percent escape, `$.` before the extension (not on ESS) | — | — | `name-conflict`: **skip** (a folder with all it holds) / **abort**. Never a failed run |
+| A file or folder of the person's own whose name ends in `.acl`, `.acr` or `.meta` (ESS source) | copied as `name.meta.txt`, a folder as `name.acl-from-old-pod/` | same on CSS; its own name on ESS | info item |
 | Source `.meta` / description resources | not copied | not copied | info item |
 
 Target addresses are never the old path pasted after a new root. `targetUrlFor` (`target-url.ts`)
@@ -432,8 +442,11 @@ gives every path segment the one spelling Community Solid Server accepts
 (`encodeURIComponent(decodeURIComponent(segment))`); it answers 401 for any other, such as a
 literal `:`.
 
-A 413 or 507 to a write means the target is full. The run stops copying, removes the empty item it was
-filling, finishes the sharing and checks of what arrived, and returns `stopped: "quota"` with one
+A 413 or 507 to a file's content means that this file does not fit. The empty item is removed, the file
+and any that is no smaller are `skipped` as too big, and the smaller ones are still tried. A request over
+100 MB that ends without an answer counts as the same refusal: Cloudflare gives one that a page can't
+read. A second refusal, or one for a folder, an empty file or access rules, means the target is full. The
+run stops copying, removes the empty item it was filling, finishes the sharing and checks of what arrived, and returns `stopped: "quota"` with one
 `failed` entry; the rest is `skipped`, and `sharingLeft` names arrivals whose own rules no longer fit
 (they stay private to the owner).
 

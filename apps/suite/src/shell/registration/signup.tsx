@@ -14,7 +14,6 @@ import {
   RadioGroup,
   RadioGroupItem,
 } from "@jeswr/suite-ui";
-import { Check, Circle } from "lucide-react";
 import { useRouter } from "next/navigation";
 import {
   type FormEvent,
@@ -27,15 +26,18 @@ import {
 import { flushSync } from "react-dom";
 import { providerProgress, signInPrompt } from "../lib/registration-provider";
 import {
-  displayNameFromUsername,
   displayNameProblem,
+  emailProblem,
   isValidUsername,
   PASSWORD_MIN,
   passwordProblem,
   passwordStrength,
+  suggestUsername,
+  USERNAME_ATTEMPTS,
+  USERNAME_MAX,
+  USERNAME_MIN,
   type UsernameCheck,
   usernameProblem,
-  usernameRules,
   usernameStatus,
 } from "../lib/registration-rules";
 import {
@@ -47,6 +49,7 @@ import {
 } from "../lib/registration-steps";
 import { SignUpHelp } from "../public/sign-up-help";
 import { useSyncSnapshot } from "../sync/online";
+import { ChooseProvider } from "./choose-provider";
 import { type PanelRecovery, ProgressPanel } from "./progress-panel";
 import { activeProviderRun, type ProviderRegistration } from "./provider-run";
 import styles from "./registration.module.css";
@@ -93,33 +96,18 @@ export function SignupFlow() {
   if (registration.ready && !registration.available) return <SignUpHelp />;
   if (!registration.ready)
     return <LoadingSkeleton preset="detail" count={3} label="Loading account creation" />;
-  if (registration.mode === "hand-off" && registration.handOffUrl && registration.providerHost)
-    return <HandOff host={registration.providerHost} href={registration.handOffUrl} />;
+  if (registration.mode === "hand-off" || registration.mode === "choose")
+    return (
+      <ChooseProvider
+        choices={registration.choices}
+        signInAt={registration.signInAt}
+        onSignedIn={() => {
+          clearRegistrationFinished();
+          router.replace(ONBOARDING_PATH);
+        }}
+      />
+    );
   return <Signup registration={registration} />;
-}
-
-/** The provider has no account API the suite can drive: create the account on its own page. */
-function HandOff({ host, href }: { host: string; href: string }) {
-  return (
-    <>
-      <h1 className={styles.title}>Create your account</h1>
-      <div className={styles.handOff}>
-        <p>
-          Your account and pod are created at {host}. Its sign-up page opens in a new tab; when
-          you've finished there, come back and sign in.
-        </p>
-        <Button asChild>
-          <a href={href} target="_blank" rel="noopener noreferrer">
-            Create an account at {host}
-            <span className="suite-sr-only"> (opens in a new tab)</span>
-          </a>
-        </Button>
-        <p className="shell-public-footer">
-          Already created it? <a href="/signin">Sign in</a>
-        </p>
-      </div>
-    </>
-  );
 }
 
 /** Progress of an account being created at a real provider, with its recovery choices. */
@@ -182,12 +170,13 @@ function ProviderProgress({
   );
 }
 
-type Field = "username" | "displayName" | "password" | "consent";
+type Field = "displayName" | "username" | "email" | "password" | "consent";
 type Errors = Partial<Record<Field, string>>;
-const FIELD_ORDER: readonly Field[] = ["username", "displayName", "password", "consent"];
+const FIELD_ORDER: readonly Field[] = ["displayName", "username", "email", "password", "consent"];
 const FIELD_ID: Record<Field, string> = {
   username: "signup-username",
   displayName: "signup-display-name",
+  email: "signup-email",
   password: "signup-password",
   consent: "signup-consent",
 };
@@ -198,9 +187,15 @@ const describedBy = (...ids: (string | false | null | undefined)[]) =>
 function Signup({ registration }: { registration: Registration }) {
   const router = useRouter();
   const { online } = useSyncSnapshot();
-  const [username, setUsername] = useState("");
-  const [nameDraft, setNameDraft] = useState<string | null>(null);
-  const displayName = nameDraft ?? displayNameFromUsername(username);
+  const [displayName, setDisplayName] = useState("");
+  // Until the person types a username, one is made from their name; a taken one gets a number.
+  const [usernameDraft, setUsernameDraft] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(1);
+  const suggesting = usernameDraft === null;
+  const username = usernameDraft ?? suggestUsername(displayName, attempt);
+  // A real provider signs people in by email address; the demo has nowhere to send one.
+  const needsEmail = registration.mode === "provider";
+  const [email, setEmail] = useState("");
   const passkey = registration.methods.includes("passkey");
   const [method, setMethod] = useState<RegistrationMethod>(passkey ? "passkey" : "password");
   const [password, setPassword] = useState("");
@@ -220,17 +215,19 @@ function Signup({ registration }: { registration: Registration }) {
 
   // Live availability, 400ms after typing stops; a newer keystroke cancels the old check.
   useEffect(() => {
-    if (!isValidUsername(username)) {
-      setCheck("idle");
-      return;
-    }
-    setCheck("checking");
+    setCheck("idle");
+    if (!isValidUsername(username)) return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
+      // Said once typing pauses, not at every letter.
+      setCheck("checking");
       latest.current.checkUsername(username, controller.signal).then(
         (result) => {
           // A late answer for an older username must not label the current one.
-          if (!controller.signal.aborted) setCheck(result);
+          if (controller.signal.aborted) return;
+          if (result === "taken" && suggesting && attempt < USERNAME_ATTEMPTS)
+            setAttempt(attempt + 1);
+          else setCheck(result);
         },
         () => {
           if (!controller.signal.aborted) setCheck("error");
@@ -241,7 +238,7 @@ function Signup({ registration }: { registration: Registration }) {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [username]);
+  }, [username, suggesting, attempt]);
 
   // Each active step runs once; Retry re-activates only the step that failed.
   useEffect(() => {
@@ -281,10 +278,12 @@ function Signup({ registration }: { registration: Registration }) {
     // Never submit a revealed password from a text field (form history and autofill).
     setShowPassword(false);
     const found: Errors = {};
-    const problem = usernameProblem(username);
-    if (problem) found.username = problem;
     const nameProblem = displayNameProblem(displayName);
     if (nameProblem) found.displayName = nameProblem;
+    const problem = usernameProblem(username);
+    if (problem) found.username = problem;
+    const addressProblem = needsEmail ? emailProblem(email) : null;
+    if (addressProblem) found.email = addressProblem;
     const secretProblem = method === "password" ? passwordProblem(password) : null;
     if (secretProblem) found.password = secretProblem;
     if (!consent) found.consent = "Confirm you've read how your data is stored.";
@@ -313,6 +312,7 @@ function Signup({ registration }: { registration: Registration }) {
       username,
       displayName: displayName.trim(),
       method,
+      ...(needsEmail ? { email: email.trim() } : {}),
       ...(method === "password" ? { password } : {}),
     };
     if (registration.run) {
@@ -325,10 +325,9 @@ function Signup({ registration }: { registration: Registration }) {
     dispatch({ type: "start" });
   };
 
-  const rules = usernameRules(username);
   const status = usernameStatus(username, check);
   const preview = isValidUsername(username) ? registration.previewUrls(username) : null;
-  const strength = passwordStrength(password, [username, displayName]);
+  const strength = passwordStrength(password, [username, displayName, email]);
   const showForm = progress.phase === "idle" && !providerStarted;
   const notice =
     registration.notice ??
@@ -345,38 +344,59 @@ function Signup({ registration }: { registration: Registration }) {
             from exactly what the person sees. */}
         <fieldset className={styles.lock} disabled={submitting}>
           <div className={styles.field}>
+            <Label htmlFor={FIELD_ID.displayName}>Your name</Label>
+            <Input
+              id={FIELD_ID.displayName}
+              name="displayName"
+              autoComplete="name"
+              value={displayName}
+              aria-invalid={errors.displayName ? true : undefined}
+              aria-describedby={describedBy(
+                "signup-display-name-hint",
+                errors.displayName && "signup-display-name-error",
+              )}
+              onChange={(event) => {
+                setDisplayName(event.target.value);
+                setAttempt(1);
+                clearError("displayName");
+                if (suggesting) clearError("username");
+              }}
+            />
+            <p id="signup-display-name-hint" className={styles.hint}>
+              How people see you when you share things. You can change it later.
+            </p>
+            {errors.displayName && (
+              <p id="signup-display-name-error" className={styles.error}>
+                {errors.displayName}
+              </p>
+            )}
+          </div>
+
+          <div className={styles.field}>
             <Label htmlFor={FIELD_ID.username}>Username</Label>
             <Input
               id={FIELD_ID.username}
               name="username"
-              autoComplete="username"
+              // With an email field, that is the one a password manager should keep.
+              autoComplete={needsEmail ? "off" : "username"}
               autoCapitalize="none"
               spellCheck={false}
               value={username}
               aria-invalid={errors.username ? true : undefined}
               aria-describedby={describedBy(
-                "signup-username-rules",
+                "signup-username-hint",
                 errors.username ? "signup-username-error" : "signup-username-status",
                 preview && "signup-username-preview",
               )}
               onChange={(event) => {
-                setUsername(event.target.value);
+                setUsernameDraft(event.target.value);
                 clearError("username");
               }}
             />
-            <ul id="signup-username-rules" className={styles.rules} aria-label="Username rules">
-              {rules.map((rule) => (
-                <li key={rule.id} data-met={rule.met}>
-                  {rule.met ? (
-                    <Check aria-hidden="true" size={16} />
-                  ) : (
-                    <Circle aria-hidden="true" size={16} />
-                  )}
-                  {rule.label}
-                  <span className="suite-sr-only">{rule.met ? " (met)" : " (not met yet)"}</span>
-                </li>
-              ))}
-            </ul>
+            <p id="signup-username-hint" className={styles.hint}>
+              Part of your pod's web address, so it can't change later. Use {USERNAME_MIN} to{" "}
+              {USERNAME_MAX} lowercase letters, numbers or hyphens.
+            </p>
             {errors.username ? (
               <p id="signup-username-error" className={styles.error}>
                 {errors.username}
@@ -392,43 +412,45 @@ function Signup({ registration }: { registration: Registration }) {
               </p>
             )}
             {preview && (
-              <div id="signup-username-preview" className={styles.preview}>
-                <p>
-                  Your pod will be at <span className={styles.url}>{preview.pod}</span>
-                </p>
-                <p>
-                  Your account ID: <span className={styles.url}>{preview.accountId}</span>
-                </p>
-              </div>
-            )}
-          </div>
-
-          <div className={styles.field}>
-            <Label htmlFor={FIELD_ID.displayName}>Display name</Label>
-            <Input
-              id={FIELD_ID.displayName}
-              name="displayName"
-              autoComplete="name"
-              value={displayName}
-              aria-invalid={errors.displayName ? true : undefined}
-              aria-describedby={describedBy(
-                "signup-display-name-hint",
-                errors.displayName && "signup-display-name-error",
-              )}
-              onChange={(event) => {
-                setNameDraft(event.target.value);
-                clearError("displayName");
-              }}
-            />
-            <p id="signup-display-name-hint" className={styles.hint}>
-              How people see you when you share things.
-            </p>
-            {errors.displayName && (
-              <p id="signup-display-name-error" className={styles.error}>
-                {errors.displayName}
+              <p id="signup-username-preview" className={styles.preview}>
+                Your pod will be at <span className={styles.url}>{preview.pod}</span>
               </p>
             )}
           </div>
+
+          {needsEmail && (
+            <div className={styles.field}>
+              <Label htmlFor={FIELD_ID.email}>Email</Label>
+              <Input
+                id={FIELD_ID.email}
+                name="email"
+                type="email"
+                inputMode="email"
+                autoComplete="email"
+                autoCapitalize="none"
+                spellCheck={false}
+                value={email}
+                aria-invalid={errors.email ? true : undefined}
+                aria-describedby={describedBy(
+                  "signup-email-hint",
+                  errors.email && "signup-email-error",
+                )}
+                onChange={(event) => {
+                  setEmail(event.target.value);
+                  clearError("email");
+                }}
+              />
+              <p id="signup-email-hint" className={styles.hint}>
+                You sign in with it at {registration.providerHost}. It's sent only there, and isn't
+                put in your pod.
+              </p>
+              {errors.email && (
+                <p id="signup-email-error" className={styles.error}>
+                  {errors.email}
+                </p>
+              )}
+            </div>
+          )}
 
           <fieldset className={styles.fieldset}>
             <legend>Security</legend>

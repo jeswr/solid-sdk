@@ -111,6 +111,7 @@ export function joinItems(
     classify(url: string): Classification | undefined;
     nameOf?(url: string): string | undefined;
     truncated?: boolean;
+    unread?: ReadonlySet<string>;
   },
 ): void {
   const urls = nodes.map((node) => node.url);
@@ -175,9 +176,13 @@ export function joinItems(
       item.kind === "room"
         ? roleForModes(joined.modes)
         : roleIn(joined, `${item.url.slice(0, -4)}/`);
-    // Each member writes in a folder of their own, which the check may not have reached.
-    if (inChat && ctx.truncated && joined.role === "viewer" && joined.item)
-      joined.item.unsure = true;
+    // Each member writes in a folder of their own, which the check may not have reached or read.
+    const missed =
+      ctx.truncated ||
+      [...(ctx.unread ?? [])].some(
+        (url) => url === item.url || url.startsWith(`${item.url}members/`),
+      );
+    if (inChat && missed && joined.role === "viewer" && joined.item) joined.item.unsure = true;
     row.lines = row.lines
       .map((line) => (line === first ? joined : line))
       .filter((line) => !rest.includes(line));

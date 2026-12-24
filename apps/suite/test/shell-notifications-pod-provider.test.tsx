@@ -422,6 +422,7 @@ it("reads access requests with a credential-free fetch for profiles outside the 
   await options?.publicFetch?.("https://profiles.example/owner", { method: "GET" });
   expect(network).toHaveBeenCalledExactlyOnceWith("https://profiles.example/owner", {
     method: "GET",
+    cache: "no-cache",
     credentials: "omit",
   });
   expect(options?.publicFetch).not.toBe(options?.fetch);

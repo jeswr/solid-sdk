@@ -65,11 +65,23 @@ one is made for the owner alone, and `privateTypeIndex.ttl` and `prefs.ttl` are 
 (the app sees 403) while others can read them. The demo pod skips both. Health, Money and other
 apps with only private data use `ownerOnlyContainers` (`src/lib/private-container.ts`).
 
+## Browser tests
+
+`e2e/<app>` drives each app in the demo pod, on a production build with fixtures. A pull request runs
+the specs of the apps it touches at 1280 and 375 px; the nightly run covers 375, 768 and 1280 px in
+light and dark. So check these before you call a spec done:
+
+- Below 1024 px the sidebar is a drawer: press "Toggle sidebar" first.
+- Phones are narrower than 768 px. Tablets get the desktop layout with the drawer.
+- Write files to `artifacts/`, never next to the specs.
+
+`e2e/shell-css` runs the shell against a Community Solid Server under `next dev`, nightly only.
+
 ## Journeys on a real server
 
 `e2e/live` walks a production build beside a real Community Solid Server, both over HTTPS on this
 machine: signing up, making and reopening something in every app that keeps something of yours (not
-Home or Insights), asking about it, two people sharing, and what someone who isn't signed in can read. The demo pod grants its owner everything and answers in memory, so it hides sign-in, access and save bugs.
+Home or Insights), asking about it, two people sharing and working together, and what someone who isn't signed in can read. The demo pod grants its owner everything and answers in memory, so it hides sign-in, access and save bugs.
 
 ```sh
 pnpm run build:live      # a production build whose own provider is the local server
@@ -78,13 +90,18 @@ pnpm run test:e2e:live   # starts the servers, runs the journeys, stops them
 
 A page fails its test on an uncaught error, or when its owner's own pod answers 401 or 403.
 `SUITE_LIVE_REUSE=1` uses a stack already started with `node e2e/live/stack.mjs`;
-`SUITE_E2E_CHROMIUM` names another Chromium. Run them with `--trace off`: a trace would hold the
+`SUITE_E2E_CHROMIUM` names another Chromium, and `SUITE_LIVE_BROWSER` is `firefox` or `webkit` for
+those browsers. Run them with `--trace off`: a trace would hold the
 throwaway accounts' sign-in.
 
 `documents-together.spec.ts` puts two people in one document, spreadsheet, presentation and form at the same
 time, takes one of them offline or closes their tab, and takes their access away. The suite can't
 subscribe to this server's notifications (it answers 401), so an open item is looked at every 3
 seconds.
+
+`SUITE_E2E_PHONE=1` runs the same journeys on a phone's screen (390 by 844) with touch; they
+run nightly. Where the phone layout reaches something another way, such
+as Share in a menu, the journey takes that way under `PHONE` (`e2e/live/people.ts`).
 
 `accounts.spec.ts` repeats signing in and saving over the ways an account can be set up: several
 storages on one WebID, a WebID away from its pod, a profile that does not name its storage, several
@@ -99,7 +116,7 @@ set-ups with ACP; the nightly gate runs every journey on all five combinations b
 | `SUITE_CSS_ACCESS` | WAC by default. `acp` with the server's root passing nothing on, as in its ready-made `file-acp.json`; `acp-open` as `default.json` comes when ACP is switched on in it, where everyone can read every pod and the suite refuses to save |
 | `SUITE_CSS_PODS` | `subdomain` gives each pod its own hostname |
 
-Nightly: 7, 7 with ACP, 7 with subdomains, 8, and 8 with ACP. `e2e/live/known-gaps.ts` lists what is
+Nightly: 7, 7 with ACP, 7 with subdomains, 8, and 8 with ACP, and 7 in Firefox, in WebKit and on a phone's screen. `e2e/live/known-gaps.ts` lists what is
 expected to fail where. Such a journey still runs, and fails the run once it passes, so remove its
 entry with the fix. Node Solid Server is not in the list: no suite app can sign in there
 (`scripts/sign-in-live/README.md` says why).
@@ -350,7 +367,9 @@ on ACP, LWS and unknown access models.
 
 Drive/Docs and the shared Tasks/Sheets dialogs offer groups with member counts, preserve
 symbolic group grants when people are edited, and send each member one inbox Announce
-attempt per group/resource. Removing a group from a multi-resource item (a Tasks project)
+attempt per group/resource, with the item's name and the sharer's message, or none when "Notify
+people" is unticked. On a pod that can't share with groups the dialog leaves them out and Settings
+says so. Removing a group from a multi-resource item (a Tasks project)
 removes the data folder first, and the dialog keeps listing a group while any backing resource
 still holds it. Permissions displays groups and expandable membership.
 Removing a member ends group-derived access when the server next checks membership;

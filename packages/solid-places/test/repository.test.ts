@@ -579,9 +579,9 @@ it("verifies containers once per operation, reuses sealed month folders and stil
   const heads = vi.mocked(f.storage.head);
   const reads = vi.mocked(f.storage.read);
   const month = `${root}places/visits/2026/11/`;
-  // Initial HEAD, post-create HEAD, the sealing helper's two discovery HEADs (served by the
-  // same transport), then the shared proof: independent of record count.
-  expect(heads.mock.calls.filter(([url]) => url === month)).toHaveLength(5);
+  // Initial HEAD, post-create HEAD, the sealing helper's discovery HEAD (served by the same
+  // transport), then the shared proof: independent of record count.
+  expect(heads.mock.calls.filter(([url]) => url === month)).toHaveLength(4);
   for (const loads of [1, 2]) {
     const headCount = heads.mock.calls.length;
     const readCount = reads.mock.calls.length;
@@ -594,9 +594,9 @@ it("verifies containers once per operation, reuses sealed month folders and stil
       newHeads.filter((url) => url === month),
       `load ${loads}`,
     ).toHaveLength(1);
-    expect(newHeads.filter((url) => url === `${month}.acl`)).toHaveLength(1);
     expect(newReads.filter((url) => url === `${month}.acl`)).toHaveLength(1);
-    expect(newHeads.filter((url) => url.endsWith(".ttl.acl"))).toHaveLength(27);
+    expect(newReads.filter((url) => url.endsWith(".ttl.acl"))).toHaveLength(27);
+    expect(newHeads.filter((url) => url.endsWith(".acl"))).toHaveLength(0);
   }
   const rootReads = () => reads.mock.calls.filter(([url]) => url === `${root}places/.acl`).length;
   const beforeInitialize = rootReads();
@@ -1056,7 +1056,8 @@ it("re-exposes live and replayed access reads with buffered accessors over the r
         .filter(([url]) => url === month),
     ).toHaveLength(1);
     expect(seen.filter((url) => url === month)).toHaveLength(2);
-    expect(seen).not.toContain(untyped);
+    // Asked for ahead with the folders above, and its missing type decides nothing.
+    expect(seen).toContain(untyped);
   } finally {
     vi.mocked(checkOwnerOnly).mockImplementation(actual.checkOwnerOnly);
   }

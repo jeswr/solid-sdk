@@ -3,6 +3,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import AxeBuilder from "@axe-core/playwright";
 import { test as base, expect, type Page } from "@playwright/test";
+import { fadedIn } from "../axe-results";
 import { seedDemoSession } from "../demo-session";
 
 // Each test gets Playwright's fresh browser storage and a remembered demo account.
@@ -74,6 +75,7 @@ export async function searchContacts(page: Page, query: string) {
 export async function accessible(page: Page) {
   await expect(page).toHaveTitle(/^(.+ · )?Contacts · Solid Suite$/);
   await page.evaluate(() => document.fonts.ready);
+  await fadedIn(page);
   const result = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
     .analyze();

@@ -35,6 +35,7 @@ it("draws every app's floating create button the same, with messages clear of it
 it("lets the create button scroll with the page on a very short screen", () => {
   const short = shell.slice(shell.indexOf("(max-width: 767px) and (max-height: 480px)"));
   expect(short).toMatch(/\[class\*="-fab"\]:not\([^{]*\{\s*position: absolute;/);
+  expect(short.split(".hlt-main-action").length - 1).toBe(2);
   // The slots move, not the buttons in them, and Music's keeps its own place above the player.
   document.body.innerHTML =
     '<i class="tsk-fab"></i><i class="drv-fab-slot"><i class="drv-fab"></i></i><i class="mus-fab-slot"><i class="mus-fab"></i></i>';
@@ -43,6 +44,15 @@ it("lets the create button scroll with the page on a very short screen", () => {
     "tsk-fab",
     "drv-fab-slot",
   ]);
+});
+
+it("keeps Photos' button, which the header draws, off the header on a very short screen", () => {
+  const short = shell.slice(shell.indexOf("(max-width: 767px) and (max-height: 480px)"));
+  expect(short).toMatch(
+    /\.suite-topbar \.pho-upload-mobile \{\s*inset-block: calc\(100dvh - 40px - var\(--space-2\)\) auto;/,
+  );
+  // Messages leave room for the smaller button.
+  expect(short).toMatch(/\[data-sonner-toaster\][^{]*\{\s*bottom: calc\(40px \+ 2 \* var/);
 });
 
 /** What a rule in the shell's stylesheet says, by the media query it is in and a word in it. */
@@ -105,7 +115,16 @@ it("draws the round buttons in high-contrast mode, and leaves them off paper", (
   // A smaller size from the top bar, where Photos' button is made, doesn't win.
   expect(ruleOf("screen and (max-width: 1023px)", "width: 56px")).toContain("min-width: 56px");
   const paper = ruleOf("@media print {\n  /* Nothing", ".suite-in-sidebar");
-  for (const button of [".con-new-contact", ".media-add", ".pho-upload-mobile"])
+  for (const button of [
+    ".con-new-contact",
+    ".media-add",
+    ".pho-upload-mobile",
+    ".sld-new",
+    ".notes-capture-collapsed",
+    ".tsk-add-row > .tsk-ghost",
+    ".tsk-add-section",
+    ".tsk-empty-add",
+  ])
     expect(paper).toContain(button);
   expect(paper).toContain("display: none");
 });

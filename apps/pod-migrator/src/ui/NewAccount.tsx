@@ -91,7 +91,7 @@ export function NewAccountChoices({
                 Your new profile has no {has.replace("and", "or")} yet.{" "}
                 {profile.name && `The name is “${profile.name}”. Anyone can see it there. `}
                 {profile.photo &&
-                  "The photo shows to people who may open the copied picture. Its permissions stay as they are."}
+                  "The photo shows to people who may open the copied picture. Who can open it does not change."}
               </small>
             </span>
           </label>

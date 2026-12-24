@@ -1,4 +1,10 @@
 /* AUTHORED-BY Codex GPT-6.1-Sol */
+/* What only a keyboard can use has no place in a phone's menus. */
+@media (max-width: 767px) and (pointer: coarse) {
+  .shell-for-keyboards {
+    display: none;
+  }
+}
 .shell-public {
   min-height: 100dvh;
   display: flex;
@@ -72,6 +78,66 @@
 .shell-error-page {
   min-height: 100dvh;
   padding: var(--space-6);
+}
+/* The shell's outline before the shell itself; the measures are those of `.suite-shell`. */
+.shell-boot {
+  display: grid;
+  height: 100dvh;
+  overflow: hidden;
+  grid-template-columns: var(--rail-w) var(--sidebar-w) minmax(0, 1fr);
+  grid-template-rows: var(--topbar-h) minmax(0, 1fr);
+  grid-template-areas: "rail sidebar topbar" "rail sidebar main";
+  background: var(--background);
+}
+.shell-boot[data-sidebar="none"] {
+  --sidebar-w: 0px;
+}
+.shell-boot-rail {
+  grid-area: rail;
+  background: var(--rail);
+}
+.shell-boot-sidebar {
+  grid-area: sidebar;
+  background: var(--surface);
+  border-inline-end: 1px solid var(--border);
+}
+.shell-boot-topbar {
+  grid-area: topbar;
+  border-bottom: 1px solid var(--border);
+}
+.shell-boot-main {
+  grid-area: main;
+  min-width: 0;
+  padding: var(--space-5) var(--space-6) var(--space-6);
+}
+.shell-boot-tabs {
+  display: none;
+}
+@media (max-width: 1023px) {
+  .shell-boot {
+    grid-template-columns: var(--rail-w) minmax(0, 1fr);
+    grid-template-areas: "rail topbar" "rail main";
+  }
+  .shell-boot-sidebar {
+    display: none;
+  }
+}
+@media (max-width: 767px) {
+  .shell-boot {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: var(--topbar-h-mobile) minmax(0, 1fr) auto;
+    grid-template-areas: "topbar" "main" "tabs";
+  }
+  .shell-boot-rail {
+    display: none;
+  }
+  .shell-boot-tabs {
+    display: block;
+    grid-area: tabs;
+    height: 56px;
+    border-top: 1px solid var(--border);
+    background: var(--surface);
+  }
 }
 .shell-error-page {
   display: flex;
@@ -237,7 +303,18 @@
 @media print {
   /* Nothing can be made on paper. */
   .suite-shell.suite-shell
-  :is(.suite-in-sidebar, .con-new-contact, .media-add, .pho-upload-mobile, .hm-get-started) {
+  :is(
+    .suite-in-sidebar,
+    .con-new-contact,
+    .media-add,
+    .pho-upload-mobile,
+    .hm-get-started,
+    .sld-new,
+    .notes-capture-collapsed,
+    .tsk-add-row > .tsk-ghost,
+    .tsk-add-section,
+    .tsk-empty-add
+  ) {
     display: none;
   }
 }
@@ -283,6 +360,7 @@
     .docs-fab,
     .drv-fab,
     .fm-fab,
+    .hlt-main-action,
     .jn-fab,
     .mail-compose-button,
     .media-add,
@@ -294,6 +372,7 @@
     .sht-fab,
     .sld-fab,
     .tsk-fab,
+    .wallet-fab,
     .wb-fab
   ) {
     width: 56px;
@@ -356,6 +435,7 @@
           .docs-fab,
           .drv-fab,
           .fm-fab,
+          .hlt-main-action,
           .jn-fab,
           .mail-compose-button,
           .media-add,
@@ -367,6 +447,7 @@
           .sht-fab,
           .sld-fab,
           .tsk-fab,
+          .wallet-fab,
           .wb-fab
         )
     )
@@ -388,6 +469,7 @@
       [class*="-fab"]:not([class*="mus-"], [class*="-fab-slot"] > *),
       .con-new-contact,
       .create-button-phone,
+      .hlt-main-action,
       .mail-compose-button,
       .media-add,
       .pho-upload-mobile
@@ -395,11 +477,16 @@
     position: absolute;
     bottom: var(--space-2);
   }
+  /* Photos' is drawn in the header, which it would be placed by: count down from the top. */
+  .suite-shell.suite-shell .suite-topbar .pho-upload-mobile {
+    inset-block: calc(100dvh - 40px - var(--space-2)) auto;
+  }
   .suite-shell.suite-shell
     :is(
       [class*="-fab"]:not([class*="-fab-slot"]),
       .con-new-contact,
       .create-button-phone,
+      .hlt-main-action,
       .mail-compose-button,
       .media-add,
       .pho-upload-mobile > button
@@ -410,7 +497,7 @@
     min-height: 40px;
   }
   html:has(.suite-shell .suite-main) [data-sonner-toaster][data-y-position="bottom"] {
-    bottom: var(--space-2);
+    bottom: calc(40px + 2 * var(--space-2));
   }
 }
 /* An iPhone zooms the page into any field with smaller text, whatever an app's own rule says of it.

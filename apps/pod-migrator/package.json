@@ -54,7 +54,7 @@
     "vite": "8.1.7",
     "vitest": "4.1.12",
     "@vitest/coverage-v8": "4.1.12",
-    "@playwright/test": "1.60.0",
+    "@playwright/test": "1.61.1",
     "@solid/community-server": "7.2.0"
   }
 }

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { createRequire } from "node:module";
 import { act as reactAct } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -53,6 +54,7 @@ vi.mock("../src/shell/lib/connectivity", async (original) => ({
   },
 }));
 
+import { walletCacheKey } from "../src/apps/wallet/state/offline-cache-key";
 import { createLocalOutbox, type Outbox } from "../src/shell/lib/outbox";
 import {
   localOutboxFactory,
@@ -131,6 +133,25 @@ it("honours opt-out before recording, clears history when disabled and leaves ot
   await tick();
   expect(localStorage.getItem("suite.recent.v1.one")).toBeNull();
   expect(fixture.remember).not.toHaveBeenCalled();
+});
+
+// Only an open Wallet used to notice, so its cards stayed on the device until it was next opened.
+it("removes the apps' saved copies when Offline is turned off, wherever the person is", async () => {
+  const webId = "https://example.org/#me";
+  const wallet = walletCacheKey(webId, "https://example.org/");
+  const other = walletCacheKey(webId, "https://second.example/");
+  Object.assign(fixture.account.active, { webId });
+  fixture.pathname = "/settings/offline";
+  for (const key of [wallet, other]) localStorage.setItem(key, "{}");
+  const view = render(h(OfflineProvider, { children: h(Snapshot) }));
+  await tick();
+  expect(localStorage.getItem(wallet)).toBe("{}");
+  fixture.settings.preferences.offline = false;
+  view.rerender(h(OfflineProvider, { children: h(Snapshot) }));
+  await tick();
+  expect(localStorage.getItem(wallet)).toBeNull();
+  expect(localStorage.getItem(other)).toBe("{}");
+  Reflect.deleteProperty(fixture.account.active, "webId");
 });
 
 it("records a route's title after navigation and disconnects the previous title observer", async () => {

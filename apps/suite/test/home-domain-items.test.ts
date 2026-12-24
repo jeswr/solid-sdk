@@ -19,6 +19,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 async function setup(liveUpdates = true) {
@@ -566,6 +567,33 @@ describe("Home session discovery cache", () => {
     await vi.waitFor(() => expect(cold.getSnapshot().status).toBe("offline"));
     expect(cold.getSnapshot().items).toEqual([]);
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("shows what the phone app saved when it opens offline, without dating it", async () => {
+    vi.stubEnv("NEXT_PUBLIC_SUITE_TARGET", "native");
+    const { session, fetch } = await setup();
+    vi.stubGlobal("navigator", { onLine: false });
+    // The phone's page cache answers in the session's own fetch.
+    const cold = domainStore({ ...session, mode: "solid" as const });
+    await cold.refresh();
+    expect(cold.getSnapshot().status).toBe("ready");
+    expect(cold.getSnapshot().items.length).toBeGreaterThan(0);
+    expect(cold.getSnapshot().loadedAt).toBeUndefined();
+    // Asking again offline would say the same.
+    fetch.mockClear();
+    await cold.refresh();
+    expect(fetch).not.toHaveBeenCalled();
+    // Nothing saved, whether the reads fail one by one or all at once.
+    for (const failing of [
+      vi.fn<typeof globalThis.fetch>().mockRejectedValue(new TypeError("Failed to fetch")),
+      vi.fn<typeof globalThis.fetch>(() => {
+        throw new TypeError("Failed to fetch");
+      }),
+    ]) {
+      const empty = domainStore({ ...session, mode: "solid" as const, fetch: failing });
+      await empty.refresh();
+      expect(empty.getSnapshot().status).toBe("offline");
+    }
   });
 
   it("settles an offline network cold open without reading the network or another account's cards", async () => {

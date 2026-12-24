@@ -133,7 +133,7 @@ describe("two app-session cores", () => {
     );
     const connections = [connectionFor("source", auth), fakeConnections()[1]] as const;
     render(<App connections={connections} />);
-    const source = within(screen.getByRole("region", { name: "source connection" }));
+    const source = within(screen.getByRole("region", { name: "Your old pod" }));
     fireEvent.click(await source.findByRole("button", { name: /source.example/ }));
     expect(await source.findByText("Choose the provider for source.example")).toBeVisible();
     fireEvent.click(source.getByRole("button", { name: /one.example/ }));

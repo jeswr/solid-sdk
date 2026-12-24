@@ -322,8 +322,8 @@ const identity = await registration.register(
 The hook delegates [pod-auth's CSS v7 registration API](../pod-auth/README.md#self-registration-registration-sdk-app-05).
 No options defaults to accountApi:null; `available()` is asynchronous. Optional `podHost`, pristine
 `fetch`, and `allowInsecureLoopback` have the same meaning as the core client. `methods` contains
-only password. CSS's username-only login identifier is `<username>@registration.invalid`, not a
-recovery email; show `created.loginId` when manual password sign-in is needed. The existing
+only password. The login identifier is the request's `email`, else `<username>@registration.invalid`, which is
+not a recovery email; show `created.loginId` when manual password sign-in is needed. The existing
 provider owns OIDC UI and the resulting session. RegistrationError and the public registration
 types are re-exported; errors retain their step and confirmed public progress, never credentials.
 

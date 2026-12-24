@@ -36,6 +36,12 @@ export function canonicalAcpModeIris(values: Iterable<string>): string[] {
  * so those activate no source grant. Editable RDF cannot select a dialect.
  */
 const ESS_MODES = ["Read", "Write", "Append", "Control"].map((name) => ACL + name);
+/** What only an ACR says: which rules apply to its resource and to what is in it. */
+const ATTACHES = new Set(
+  ["accessControl", "memberAccessControl", "memberAccess", "accessMembers"].map(
+    (name) => ACP + name,
+  ),
+);
 function product(left: Subject[][], right: Subject[][]): Subject[][] {
   if (left.length * right.length > 64) throw policyTooComplex("ACP policy exceeds 64 clauses");
   return left.flatMap((a) => right.map((b) => [...a, ...b]));
@@ -87,8 +93,9 @@ function matcherClauses(matcher: Matcher, dialect?: AcpDialect, negative = false
  * CSS 7.2 AcpReader + AuthAuxiliaryReader use acl:* modes and resource Control.
  * The explicit ESS dialect accepts the separately documented PodSpaces forms: a typed root
  * without acp:resource, and Read+Write on the ACR itself as Control, written as acp:access (and
- * acp:memberAccess, or its older name acp:accessMembers) on the root, or as acp:access on one of
- * its access controls. Editable RDF is not evidence that a server implements these forms.
+ * acp:memberAccess) on the root, or as acp:access on one of its access controls. The older name
+ * acp:accessMembers only restricts there: grants under it are left out and reported. Editable RDF
+ * is not evidence that a server implements these forms.
  * Unknown/CSS source grants using them fail closed; denials use their broadest
  * plausible scope. Target reads use the widest plausible permissions: unsupported
  * matchers reject the path rather than silently removing a possible grant.
@@ -126,15 +133,19 @@ export function readAcp(
     roots.set(key(q.subject), q.subject);
   const acr = DataFactory.namedNode(url);
   const essSource = dialect === "ess" && !target;
-  // Inrupt's client types neither the ACR nor what it is for, so its own address has to do.
-  if (essSource && !roots.size && dataset.match(acr).size) roots.set(key(acr), acr);
-  // Rules kept in another document may well apply, and nothing here says what they are.
+  // Inrupt's client types neither the ACR nor what it is for, so its own address counts as well,
+  // whatever else in the document looks like an ACR.
+  if (essSource && [...dataset.match(acr)].some((quad) => quad.predicate.value.startsWith(ACP)))
+    roots.set(key(acr), acr);
+  const saysItself = essSource && roots.has(key(acr));
+  // Rules kept in another document may well apply. Statements about them here need not be all
+  // there is: a denial or an exception may only be there.
   const requireLocal = (node: { value: string }) => {
     if (
-      essSource &&
+      !target &&
+      dialect !== "css" &&
       /^https?:/i.test(node.value) &&
-      node.value.split("#")[0] !== url &&
-      !dataset.match(DataFactory.namedNode(node.value)).size
+      node.value.split("#")[0] !== url
     )
       throw new TypeError("ACP rules in another document are not read");
   };
@@ -155,12 +166,18 @@ export function readAcp(
     if (resources.length > 1) throw new TypeError("Ambiguous ACP resource scope");
     const own = !resources.length || resources[0] === resource;
     const auxiliary = resources[0] === url;
+    // Inrupt's server says what applies at the ACR's own address. Where that has a say, a grant on
+    // another node may count for nothing, even one typed as an ACR or bound to this resource.
+    // Rules for the ACR itself (acp:resource names it) are a form of their own.
+    const atAcr = term.termType === "NamedNode" && term.value === url;
+    const elsewhere = saysItself && !atAcr && !auxiliary;
     function addPolicy(
       policy: Policy,
       appliesTo: Grant["appliesTo"],
       control = false,
       foreign = false,
       fallback = false,
+      restrictsOnly = false,
     ): void {
       visit(policy, ["allow", "deny", "allOf", "anyOf", "noneOf"]);
       requireLocal(policy);
@@ -206,16 +223,26 @@ export function readAcp(
         ["denials", policy.deny],
       ] as const) {
         const rawModes = [...values];
+        // What an unknown mode takes away is not known either.
+        if (
+          field === "denials" &&
+          !target &&
+          dialect !== "css" &&
+          canonicalAcpModeIris(rawModes).some((mode) => !ESS_MODES.includes(mode))
+        )
+          throw new TypeError("Unknown ACP mode in a denial");
         // Establish source activation before normalizing vocabularies: ESS does
         // not grant acp:* modes. Denials keep both plausible vocabularies.
         const establishedModes =
           !target && dialect === "ess" && field === "grants"
-            ? rawModes.filter((mode) => ESS_MODES.includes(mode))
+            ? rawModes.filter((mode) => !restrictsOnly && ESS_MODES.includes(mode))
             : rawModes;
         if (establishedModes.length !== rawModes.length)
           onInactive?.(
             policy.value,
-            "Source grant modes were omitted: only established acl:* modes activate ESS grants.",
+            restrictsOnly
+              ? "A source grant was omitted: Inrupt's current client does not use acp:accessMembers."
+              : "Source grant modes were omitted: only established acl:* modes activate ESS grants.",
           );
         const modes = convert(establishedModes);
         const uncertain =
@@ -295,7 +322,7 @@ export function readAcp(
             "Inactive ESS resource Control was ignored; ESS controls ACR access through access/memberAccess policies.",
           );
         }
-        if (modes.size && foreign && field === "grants")
+        if (modes.size && (foreign || elsewhere) && field === "grants")
           throw new TypeError("Cannot safely place grants from another ACP resource node");
         const denialMatchers = [...policy.noneOf].filter(
           (matcher) => dialect !== "ess" || (!matcher.issuer.size && !matcher.vc.size),
@@ -382,11 +409,18 @@ export function readAcp(
           // other subject's placement is not established as enforced.
           !own || term.termType !== "NamedNode" || term.value !== url,
           !resources.length,
+          // The older name may still restrict. Whether it still opens anything is not established.
+          essSource && predicate === "accessMembers",
         );
   }
   for (const quad of dataset) {
     // Inrupt's client leaves policies and matchers behind that nothing links to: they do nothing.
-    if (essSource && !semanticNodes.has(key(quad.subject))) continue;
+    // Something that attaches rules is not one of those, wherever it is.
+    if (essSource && !semanticNodes.has(key(quad.subject)) && !ATTACHES.has(quad.predicate.value))
+      continue;
+    // Text where a node belongs would be read as nothing at all.
+    if (quad.predicate.value.startsWith(ACP) && quad.object.termType === "Literal")
+      throw new TypeError("ACP statements need nodes, not text");
     if (
       (quad.predicate.value.startsWith(ACP) &&
         !visited.has(`${key(quad.subject)}:${quad.predicate.value}`)) ||

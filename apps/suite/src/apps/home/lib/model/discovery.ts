@@ -59,22 +59,30 @@ const SETTINGS_TYPES = new Set([
   "http://www.w3.org/ns/pim/space#ConfigurationFile",
 ]);
 
+const isSettingsAddress = (url: string, storage: string) =>
+  (inStorage(url, storage) && url.slice(storage.length).startsWith("settings/")) ||
+  /\/(?:prefs|preferences|(?:public|private)-?type-?index)(?:\.ttl)?$/i.test(url);
+
 /** Settings and type indexes: files that apps keep for themselves, not something a person made. */
 export function isSettingsFile(item: DomainItem, storage: string): boolean {
   return (
-    (inStorage(item.url, storage) && item.url.slice(storage.length).startsWith("settings/")) ||
-    /\/(?:prefs|preferences|(?:public|private)-?type-?index)(?:\.ttl)?$/i.test(item.url) ||
+    isSettingsAddress(item.url, storage) ||
     subjectOf(item.dataset, item.subject).types.some((type) => SETTINGS_TYPES.has(type))
+  );
+}
+
+/** Whether a file at this address is one that every new account comes with. */
+export function isSetUpFile(url: string, storage: string, webId: string): boolean {
+  return (
+    isSettingsAddress(url, storage) ||
+    resourceUrl(url) === resourceUrl(webId) ||
+    /^(?:README|robots|favicon)(?:\.\w+)?$/i.test(url.slice(storage.length))
   );
 }
 
 /** Something the person made or added, not what every new account comes with. */
 export function isOwnItem(item: DomainItem, storage: string, webId: string): boolean {
-  return (
-    !isSettingsFile(item, storage) &&
-    resourceUrl(item.url) !== resourceUrl(webId) &&
-    !/^(?:README|robots|favicon)(?:\.\w+)?$/i.test(item.url.slice(storage.length))
-  );
+  return !isSettingsFile(item, storage) && !isSetUpFile(item.url, storage, webId);
 }
 
 /** Multiple records can share a document; profile views can also share a subject. */
@@ -252,6 +260,11 @@ interface Visit {
 function isOtherFile(url: string, error: unknown): boolean {
   // A server that mislabels a data file has hidden a record, which is worth reporting.
   if (/\.(ttl|nt|nq|trig|n3|jsonld)$/i.test(new URL(url).pathname)) return false;
+  // Asked for linked data, a server refuses a drawing or a photo: 406, or Community Solid
+  // Server's 501.
+  // Without an extension it may be a record that the server failed to send.
+  const refused = error instanceof RdfFetchError && [406, 501].includes(Number(error.status));
+  if (refused && /\.[a-z\d]+$/i.test(new URL(url).pathname)) return true;
   if (!(error instanceof RdfFetchError) || error.status !== undefined || error.code) return false;
   const type = error.contentType && extractMediaType(error.contentType);
   return (

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it } from "vitest";
 import {
   buildReport,
@@ -145,6 +146,12 @@ describe("buildReport", () => {
     expect(report.net.percent).toBe(43);
     expect(report.months).toEqual([{ month: "2026-11", amount: "125.50", minor: 12550, days: 14 }]);
   });
+  // £756 left over became £113 short, and the report said "Down 115%".
+  it("gives no percentage when what was left over becomes a shortfall", () => {
+    const short = [...rows, tx("2026-11-07", "-2000")];
+    const { net } = buildReport(short, categories, "GBP", "month", "2026-11-14");
+    expect(net).toMatchObject({ amount: "-625.50", previous: "960.00", percent: null });
+  });
   it("orders categories by spend with shares of spending", () => {
     const report = buildReport(rows, categories, "GBP", "month", "2026-11-14");
     expect(report.categories.map((row) => [row.label, row.amount])).toEqual([
@@ -177,6 +184,27 @@ describe("buildReport", () => {
     ]);
     expect(report.expense.percent).toBe(-67);
     expect(report.income.percent).toBeNull();
+  });
+  it("says whether there are records of all, part or none of the time before", () => {
+    const from = (date: string, extra: Partial<Transaction> = {}) => {
+      const { recorded, since } = buildReport(
+        [tx(date, "-1", extra), tx("2026-11-02", "-1")],
+        [],
+        "GBP",
+        "year",
+        "2026-11-14",
+      );
+      return [recorded, since];
+    };
+    expect(from("2024-06-01")).toEqual(["all", "2024-06-01"]);
+    // The first days of a month often have nothing in them.
+    expect(from("2025-01-07")).toEqual(["all", "2025-01-07"]);
+    expect(from("2025-01-08")).toEqual(["part", "2025-01-08"]);
+    expect(from("2025-11-14", { debitAccount: `${B}savings` })).toEqual(["part", "2025-11-14"]);
+    expect(from("2025-11-15")).toEqual(["none", "2025-11-15"]);
+    // Another currency's records say nothing about this one's.
+    expect(from("2024-06-01", { currency: "EUR" })).toEqual(["none", "2026-11-02"]);
+    expect(buildReport([], [], "GBP", "year", "2026-11-14")).toMatchObject({ recorded: "none" });
   });
   it("gives categories no share when nothing was spent", () => {
     const zero = buildReport(

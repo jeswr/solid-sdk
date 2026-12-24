@@ -1,6 +1,9 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import { expect, test } from "@playwright/test";
 
+// The weight typed is in kilograms, which an American browser would take for pounds.
+test.use({ locale: "en-GB" });
 test("demo sign-in opens Health and saves a measurement across reload", async ({ page }) => {
   await page.goto("/signin");
   await page.getByRole("button", { name: "Try it with a demo pod", exact: true }).click();

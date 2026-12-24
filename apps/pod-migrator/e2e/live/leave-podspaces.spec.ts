@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
-// Inrupt PodSpaces is closing, so somebody takes their pod to solidcommunity.net. Everything goes
+// Somebody leaves Inrupt PodSpaces and takes their pod to solidcommunity.net. Everything goes
 // through the screens as they would do it, against stand-ins for both services under their real
 // names (podspaces.ts, solidcommunity.ts). What arrived is checked from outside the app, as the
 // owner, a friend, somebody else with an account, and somebody with none.
@@ -66,7 +66,9 @@ async function picture(page: Page, name: string) {
 
 /** Picks the service in this side's card, then completes that service's own login and consent. */
 async function signIn(page: Page, side: "source" | "target", provider: RegExp, person: Person) {
-  const card = page.getByRole("region", { name: `${side} connection` });
+  const card = page.getByRole("region", {
+    name: side === "source" ? "Your old pod" : "Your new pod",
+  });
   const [popup] = await Promise.all([
     context.waitForEvent("page"),
     card.getByRole("button", { name: provider }).click(),
@@ -95,7 +97,7 @@ async function plan(page: Page, name: string, old: Person, next: Person) {
   await picture(page, `${name}-3-both-pods`);
   await page.getByRole("button", { name: /^Continue/ }).click();
   await picture(page, `${name}-4-options`);
-  await page.getByRole("button", { name: /^Create .*plan/ }).click();
+  await page.getByRole("button", { name: /^Make the plan/ }).click();
   await expect(page.getByRole("button", { name: /^Start / })).toBeVisible({
     timeout: 60_000,
   });
@@ -111,10 +113,12 @@ async function plan(page: Page, name: string, old: Person, next: Person) {
 /** Takes every suggestion that is left, as most people would, and starts. */
 async function start(page: Page, name: string, suggested = true) {
   if (!suggested) await page.getByRole("radio", { name: /^Leave them as they are/ }).check();
-  else
-    for (const item of await page.getByRole("radio", { name: /Suggested/ }).all())
-      await item.check();
-  await page.getByRole("checkbox", { name: /I have reviewed/ }).check();
+  else {
+    const all = page.getByRole("button", { name: "Use all suggestions" });
+    await all.click();
+    await expect(all).toBeHidden();
+  }
+  await page.getByRole("checkbox", { name: /I have checked/ }).check();
   await picture(page, `${name}-6-answered`);
   await page.getByRole("button", { name: /^Start / }).click();
 }
@@ -124,7 +128,7 @@ const status = async (who: Person["fetch"], url: string, init?: RequestInit) =>
 
 test("someone leaving PodSpaces takes everything to solidcommunity.net", async () => {
   test.setTimeout(240_000);
-  const me = await podSpacesPerson(service, "alice", []);
+  const me = await podSpacesPerson(service, "alice", ["alice"]);
   const mine = await communityPerson(stack.fetch, "alice");
   const oldPod = await service.createPod(me.webId);
   const { pod } = mine;
@@ -142,6 +146,19 @@ test("someone leaving PodSpaces takes everything to solidcommunity.net", async (
     "street/meeting.txt": ["Thursday at seven.\n", "text/plain"],
     "letters/contract.txt": ["Signed by both.\n", "text/plain"],
     "letters/reference.txt": ["Bob could read this once.\n", "text/plain"],
+    // The new pod has these places already: one that everyone reads, one that everyone adds to,
+    // and a different file.
+    "public/plans.txt": ["Not for everyone yet.\n", "text/plain"],
+    "public/drafts/poem.txt": ["Roses are red.\n", "text/plain"],
+    "inbox/hello.txt": ["Hello Alice, this is Bob.\n", "text/plain"],
+    README: ["My old pod.\n", "text/plain"],
+    // Community Solid Server keeps this ending for itself. PodSpaces does not.
+    "notes/backup.meta": ["A file of mine.\n", "text/plain"],
+  };
+  const renamed: Record<string, string> = {
+    "inbox/hello.txt": "inbox-from-old-pod/hello.txt",
+    README: "README-from-old-pod",
+    "notes/backup.meta": "notes/backup.meta.txt",
   };
   const rules: Record<string, string> = {
     "photos/garden.jpg": "public-reads",
@@ -174,18 +191,26 @@ test("someone leaving PodSpaces takes everything to solidcommunity.net", async (
   const before = service.snapshot(oldPod);
   service.writes.length = 0;
   const newProfile = await (await stranger(mine.webId)).text();
+  const newReadme = await (await mine.fetch(`${pod}README`)).text();
 
   const page = await context.newPage();
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await plan(page, "all", me, mine);
+  await expect(page.getByRole("region", { name: "Suggested answers" })).toContainText(
+    "all your files are in the new pod",
+  );
   await start(page, "all");
-  await expect(page.getByRole("heading", { name: /^Migration / })).toBeVisible({ timeout: 90_000 });
+  await expect(page.getByRole("heading", { name: /move/i })).toBeVisible({ timeout: 90_000 });
   await picture(page, "all-7-result");
   await expect(
-    page.getByRole("heading", { name: "Migration finished", exact: true }),
+    page.getByRole("heading", { name: "Your move is finished", exact: true }),
   ).toBeVisible();
-  await expect(page.getByText("Verification passed", { exact: true })).toBeVisible();
+  await expect(page.getByText("The copies are checked", { exact: true })).toBeVisible();
+  await expect(page.getByText("inbox/ is now inbox-from-old-pod/")).toBeVisible();
+  await expect(page.getByText("README is now README-from-old-pod")).toBeVisible();
+  await expect(page.getByText("notes/backup.meta is now notes/backup.meta.txt")).toBeVisible();
+  await expect(page.getByText(/stayed only in your old pod/)).toBeHidden();
   expect(errors).toEqual([]);
 
   // Everything is there, and each person can do what they could do before.
@@ -198,7 +223,7 @@ test("someone leaving PodSpaces takes everything to solidcommunity.net", async (
     "street/meeting.txt": [200, 200, 401],
   };
   for (const [path, [body]] of Object.entries(files)) {
-    const url = pod + encoded(path).replace(":", "%3A");
+    const url = pod + encoded(renamed[path] ?? path).replace(":", "%3A");
     const copy = await mine.fetch(url);
     expect.soft(copy.status, path).toBe(200);
     expect.soft(Buffer.from(await copy.arrayBuffer()).equals(Buffer.from(body)), path).toBe(true);
@@ -207,11 +232,19 @@ test("someone leaving PodSpaces takes everything to solidcommunity.net", async (
     expect
       .soft(got, `${path} for the friend, someone else, a stranger`)
       .toEqual(allowed[path] ?? [403, 403, 401]);
+    // The account they leave gets nothing that somebody else would not get.
+    expect
+      .soft(await status(me.fetch, url), `${path} for the old account`)
+      .toBe((allowed[path]?.[1] ?? 403) as number);
     expect.soft(await status(stranger, url, change), `${path} changed by a stranger`).toBe(401);
     expect.soft(await status(other.fetch, url, change), `${path} changed by someone`).toBe(403);
     if (!path.startsWith("house move/"))
       expect.soft(await status(friend.fetch, url, change), `${path} changed by Bob`).toBe(403);
   }
+  // What the new pod had is as it was, and strangers can add nothing to the old messages.
+  expect.soft(await (await mine.fetch(`${pod}README`)).text()).toBe(newReadme);
+  const post = { ...change, method: "POST" };
+  expect.soft(await status(friend.fetch, `${pod}inbox-from-old-pod/`, post)).toBe(403);
   // The folder the friend works in still works for them, old files and new ones.
   const moving = `${pod}house%20move/`;
   expect.soft(await status(friend.fetch, `${moving}budget.csv`, change)).toBe(205);
@@ -254,8 +287,9 @@ test("a new pod that is too small says what arrived and what to do", async () =>
   const files: [string, Buffer][] = [
     ["a-letter.txt", Buffer.from("Dear Bob,\n")],
     ["b-film.bin", film],
-    ["c-song.bin", film],
-    ["d-note.txt", Buffer.from("Buy milk.\n")],
+    ["c-note.txt", Buffer.from("Buy milk.\n")],
+    ["d-song.bin", film.subarray(2_000)],
+    ["e-list.txt", Buffer.from("Eggs.\n")],
   ];
   for (const [name, body] of files)
     await service.seed(
@@ -274,8 +308,12 @@ test("a new pod that is too small says what arrived and what to do", async () =>
   // One plain reason, not a failure for every file that no longer fits.
   const reason = page.getByRole("region", { name: "The new pod is full" });
   await expect(reason).toContainText("Your old pod still has everything.");
-  await expect(reason).toContainText("b-film.bin");
-  await expect(page.getByText("Verification passed", { exact: true })).toBeHidden();
+  // The film alone said nothing about the rest. The song, which is smaller, did.
+  await expect(reason).toContainText("1 file was too big.");
+  await expect(reason).toContainText("d-song.bin");
+  await expect(page.getByText("3 files stayed only in your old pod.")).toBeVisible();
+  await expect(page.getByText(/^b-film\.bin: It is too big/)).toBeVisible();
+  await expect(page.getByText("The copies are checked", { exact: true })).toBeHidden();
   // What the result calls copied is whole, private, and nothing half-written is left behind.
   let arrived = 0;
   for (const [name, body] of files) {
@@ -287,6 +325,7 @@ test("a new pod that is too small says what arrived and what to do", async () =>
     expect.soft(body.equals(Buffer.from(await copy.arrayBuffer())), name).toBe(true);
     expect.soft(await status(stranger, url), name).toBe(401);
   }
+  expect(arrived).toBe(2);
   await expect(reason).toContainText(`${arrived} ${arrived === 1 ? "file" : "files"} arrived`);
   expect(service.snapshot(oldPod)).toEqual(before);
 });
@@ -315,11 +354,11 @@ test("files the new pod already has under the same names are kept or replaced as
   }
   const page = await context.newPage();
   await plan(page, "names", me, mine);
-  // Their answers: keep what is there, except for one file, and use the new pod's public folder.
+  // Their answers: keep what is there, except for one file, and use the new pod's folders.
   const question = (place: string) =>
     page.getByRole("article").filter({ has: page.getByRole("group", { name: place }) });
   const same = question("README");
-  await same.getByRole("radio", { name: /^Keep what is already there/ }).check();
+  await same.getByRole("radio", { name: /^Keep only what is already there/ }).check();
   await same.getByText(/^Choose one by one/).click();
   await same
     .getByRole("combobox", { name: /notes\/list\.txt$/ })
@@ -329,10 +368,14 @@ test("files the new pod already has under the same names are kept or replaced as
     .all())
     await folders.check();
   await start(page, "names", false);
-  await expect(page.getByRole("heading", { name: /^Migration / })).toBeVisible({ timeout: 90_000 });
+  await expect(page.getByRole("heading", { name: "Copied, except 2 files" })).toBeVisible({
+    timeout: 90_000,
+  });
   await picture(page, "names-7-result");
+  await expect(page.getByText("2 files stayed only in your old pod.")).toBeVisible();
+  await expect(page.getByText(/^public\/hello\.txt: /)).toBeVisible();
   const body = async (path: string) => (await mine.fetch(mine.pod + path)).text();
-  await expect(page.getByText("Verification passed", { exact: true })).toBeVisible();
+  await expect(page.getByText("The copies are checked", { exact: true })).toBeVisible();
   expect.soft(await body("notes/list.txt")).toBe("Old notes/list.txt");
   expect.soft(await status(stranger, `${mine.pod}notes/list.txt`)).toBe(401);
   expect.soft(await body("public/hello.txt")).toBe("New public/hello.txt");

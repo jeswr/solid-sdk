@@ -15,7 +15,12 @@ export const isSettingsPage = ({ id }: SearchPlace) => id.startsWith("settings:"
 export function usePlaces(): SearchPlace[] {
   const t = useT();
   const { NEXT_PUBLIC_SHOW_BACKLOG_APPS: showBacklog } = useSuiteEnvironment();
-  return useMemo(() => searchPlaces(t, visibleApps(showBacklog)), [t, showBacklog]);
+  return useMemo(() => {
+    const places = searchPlaces(t, visibleApps(showBacklog));
+    // A phone's menus leave out what only a keyboard can use (`.shell-for-keyboards`).
+    const phone = globalThis.matchMedia?.("(max-width: 767px) and (pointer: coarse)").matches;
+    return phone ? places.filter(({ id }) => id !== "settings:shortcuts") : places;
+  }, [t, showBacklog]);
 }
 
 /** The apps and pages of Settings that match what is typed. */

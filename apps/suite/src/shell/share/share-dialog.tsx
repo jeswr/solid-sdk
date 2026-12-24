@@ -41,7 +41,9 @@ import {
 } from "@jeswr/suite-ui";
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { shortWebId } from "@/lib/profile/display-name";
+import { canTell, MESSAGE_LIMIT, tellShared } from "@/lib/shared/tell";
 import { useDateFormat } from "@/lib/use-date-format";
+import { refusalMessage } from "@/lib/wac-view";
 import type { GroupsSession } from "../groups/client";
 import { GroupSharing, type GroupSharingHandle } from "../groups/group-sharing";
 import { useBackLayer } from "../lib/back-layer";
@@ -54,7 +56,12 @@ import {
 } from "../lib/share-options";
 import { useDisplayPreferences } from "../settings/display";
 import { RequiresOnline, useNeedsConnection } from "../sync/requires-online";
-import { bounded, SAVE_WRITE_TIMEOUT_MS, ShareTimeoutError } from "./bounded";
+import {
+  bounded,
+  SAVE_RELOAD_TIMEOUT_MS,
+  SAVE_WRITE_TIMEOUT_MS,
+  ShareTimeoutError,
+} from "./bounded";
 import { inheritedFrom } from "./inherited";
 import { clearInside, type InsideOptions } from "./inside-access";
 import { MissingAccounts } from "./missing-accounts";
@@ -138,8 +145,6 @@ function isNarrowed(state: SharingState, { agent, role }: Narrowing): boolean {
 }
 /** The dialog's toasts render in its own region, inside the modal's focus trap. */
 const SHARE_TOASTER = "share-dialog";
-/** AUTHORED-BY Claude Opus 5.5: how long the reload that confirms a write may take. */
-export const SAVE_RELOAD_TIMEOUT_MS = 15_000;
 /**
  * The confirming reload after a write, bounded: a hung reload would otherwise hold the dialog
  * open (the save guard blocks closing) and lock every control. Rejects on timeout even when the
@@ -285,7 +290,13 @@ function SharingContent({
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<SharingPerson[]>([]);
   const [role, setRole] = useState<ShareRole>("viewer");
-  const [notify, setNotify] = useState(caps.notifyAgents);
+  const [notify, setNotify] = useState(true);
+  /** An app with its own notices sends them; for the others, the dialog does. */
+  const tells = caps.notifyAgents && (!!adapter.notify || canTell(session));
+  /** People who were given access but could not be told about it. */
+  const [untold, setUntold] = useState<readonly string[]>([]);
+  /** An app's own notices failed. Apart from `error`, which goes when the list loads again. */
+  const [noticesFailed, setNoticesFailed] = useState(false);
   /** Who a typed name turned out to be: shown for a check before anything is shared. */
   const [found, setFound] = useState("");
   const foundAt = useRef(0);
@@ -389,10 +400,11 @@ function SharingContent({
       (cause) => {
         if (controller.signal.aborted) return;
         setError(
-          cause instanceof ShareError &&
+          refusalMessage(cause) ??
+            (cause instanceof ShareError &&
             (cause.code === "forbidden" || cause.code === "unsupported")
-            ? cause.message
-            : "Can't load sharing. Try again.",
+              ? cause.message
+              : "Can't load sharing. Try again."),
         );
       },
     );
@@ -404,7 +416,10 @@ function SharingContent({
   }, [adapter, url, attempt]);
   const nameOf = useShareNames(
     session,
-    state?.people.filter((person) => !person.name).map((person) => person.webId) ?? [],
+    [
+      ...(state?.people ?? []).filter((person) => !person.name).map((person) => person.webId),
+      ...untold,
+    ],
     contacts.people,
   );
   // Everyone by name; a row falls back to the address only when no name is known.
@@ -420,6 +435,8 @@ function SharingContent({
   ];
   const isGroup = (person: SharingPerson) => groupIds.has(addressOf(person.webId));
   const groupsRoot = groupSession?.storageUrl && new URL("groups/", groupSession.storageUrl).href;
+  /** This pod can't share with groups: the dialog doesn't mention them. */
+  const [groupsUnsupported, setGroupsUnsupported] = useState(false);
   const onGroups = useCallback((choices: SharingPerson[], shared: SharingPerson[]) => {
     setGroups(choices);
     setSharedGroups(shared);
@@ -452,7 +469,7 @@ function SharingContent({
   const roles = shareRoleOptions(kind, caps, !!state?.canManage, adapter.supportsCommenter).filter(
     (entry) => !allowedRoles || allowedRoles.includes(entry),
   );
-  const canAddGroups = !!groupSession && !groupsRemoveOnly;
+  const canAddGroups = !!groupSession && !groupsRemoveOnly && !groupsUnsupported;
   // A group can hold only these two roles; the one role choice narrows while a group is picked.
   const groupRoles = roles.filter((entry) => entry === "viewer" || entry === "editor");
   const addRoles = selected.some(isGroup) ? groupRoles : roles;
@@ -490,6 +507,8 @@ function SharingContent({
     setSaving(row);
     setError("");
     setAnnouncement("");
+    setNoticesFailed(false);
+    setUntold([]);
     let wrote = false;
     let unknown = false;
     let refused = false;
@@ -529,13 +548,14 @@ function SharingContent({
         return;
       }
       setError(
-        cause instanceof ShareError
-          ? cause.message
-          : unknown
-            ? "Saving is taking too long. Check who has access before trying again."
-            : wrote
-              ? "Access was saved, but the latest sharing couldn't be loaded. Try again."
-              : "Couldn't change sharing. Try again.",
+        (!wrote && refusalMessage(cause)) ||
+          (cause instanceof ShareError
+            ? cause.message
+            : unknown
+              ? "Saving is taking too long. Check who has access before trying again."
+              : wrote
+                ? "Access was saved, but the latest sharing couldn't be loaded. Try again."
+                : "Couldn't change sharing. Try again."),
       );
       if (cause instanceof ShareError && cause.code === "forbidden")
         setState((before) => before && { ...before, readOnly: "forbidden" });
@@ -706,13 +726,25 @@ function SharingContent({
     const epoch = generation.current;
     const active = () => alive.current && generation.current === epoch;
     const added: string[] = [];
+    /** Whose access was being saved when the add stopped. */
+    const attempt = { webId: "" };
     if (pickedPeople.length) await addPeople();
+    // Whoever was given access hears of it, also when the next one failed or the dialog closed.
+    tell(added);
+    let complete = added.length === pickedPeople.length;
     // Groups are written by their own library, after the people: one save at a time.
-    if (pickedGroups.length && added.length === pickedPeople.length && active() && !guard.busy())
-      await groupSharing.current?.share(
+    if (pickedGroups.length && complete && active() && !guard.busy()) {
+      const grouped = await groupSharing.current?.share(
         pickedGroups.map((group) => addressOf(group.webId)),
         newRole === "editor" ? "editor" : "viewer",
       );
+      // Someone added by name and in a group too hears of it once. An app's own notices are for
+      // people it lists by name, which a group's members are not.
+      tellFromHere((grouped?.members ?? []).filter((member) => !added.includes(member)));
+      complete = !!grouped?.complete;
+    } else if (pickedGroups.length) complete = false;
+    // Written for these people: nobody added later gets it. Those who failed still can.
+    if (complete && notify) setMessage((now) => (now === message ? "" : now));
     async function addPeople() {
       await act(
         "add",
@@ -724,11 +756,13 @@ function SharingContent({
             const address = addressOf(person.webId);
             if (current.current?.people.some((entry) => addressOf(entry.webId) === address))
               throw new Error("Already shared");
+            attempt.webId = person.webId;
             await adapter.setPerson(url, person.webId, newRole, {
               ...(expires ? { expires } : {}),
               ...(caps.grantPurpose && purpose.trim() ? { purpose: purpose.trim() } : {}),
               signal,
             });
+            attempt.webId = "";
             added.push(person.webId);
             inside.regained(person.webId, person.displayName ?? person.webId);
             if (active())
@@ -737,13 +771,6 @@ function SharingContent({
         },
         () => {
           if (added.length) onPeopleAdded?.(added.length);
-          if (notify && caps.notifyAgents && adapter.notify)
-            void adapter.notify(url, added, message || undefined).catch(() => {
-              if (active())
-                setError(
-                  "Access was saved, but people couldn't be notified. Try notifying them separately.",
-                );
-            });
         },
         () => added.length > 0,
         undefined,
@@ -751,6 +778,31 @@ function SharingContent({
           // On to the new person: back in the box, its list would open over the result.
           const last = added.at(-1);
           if (refocus.current && last) refocus.current.row = last;
+        },
+      );
+      // Access can be saved although its answer was lost: they had none before, so look for it.
+      if (attempt.webId) {
+        const now = await reloadWithin(adapter, url).catch(() => undefined);
+        if (now?.people.some((entry) => addressOf(entry.webId) === addressOf(attempt.webId))) {
+          added.push(attempt.webId);
+          if (active())
+            setSelected((before) => before.filter((entry) => entry.webId !== attempt.webId));
+        }
+      }
+    }
+    function tell(webIds: readonly string[]) {
+      if (!adapter.notify) tellFromHere(webIds);
+      else if (webIds.length && notify && tells)
+        void adapter.notify(url, [...webIds], message || undefined).catch(() => {
+          if (alive.current) setNoticesFailed(true);
+        });
+    }
+    function tellFromHere(webIds: readonly string[]) {
+      if (!webIds.length || !notify || !tells || !session || !canTell(session)) return;
+      void tellShared(session, { url, name, role: newRole, people: webIds, message }).then(
+        (missed) => {
+          // Not `active()`: saving a group's access reloads the list, for this same item.
+          if (alive.current) setUntold((before) => [...new Set([...before, ...missed])]);
         },
       );
     }
@@ -794,6 +846,11 @@ function SharingContent({
           position={mobile ? "top-center" : "bottom-right"}
         />
       </div>
+      {noticesFailed && (
+        <p role="alert">
+          Access was saved, but people couldn't be notified. Copy the link and send it to them.
+        </p>
+      )}
       {(error || warning) && <p role="alert">{error || warning}</p>}
       <InsideNotices
         entries={inside.entries}
@@ -890,7 +947,7 @@ function SharingContent({
                 onChange={setRole}
                 disabled={grantsDisabled}
               />
-              {caps.notifyAgents && (
+              {tells && (
                 <>
                   <label className={styles.check}>
                     <input
@@ -906,6 +963,8 @@ function SharingContent({
                       <Input
                         id={`${id}-message`}
                         value={message}
+                        maxLength={MESSAGE_LIMIT}
+                        placeholder="Optional"
                         onChange={(event) => setMessage(event.target.value)}
                       />
                     </>
@@ -1136,9 +1195,12 @@ function SharingContent({
               disabled={disabled}
               ref={groupSharing}
               onChoices={onGroups}
+              onUnsupported={() => setGroupsUnsupported(true)}
               hold={guard.acquire}
               onShared={(group) => inside.regained(group.id, group.name)}
               onRemoved={(group, unclear) => {
+                // They may not be able to open it any more.
+                setUntold([]);
                 const folders = groupTargets ?? [url];
                 if (!folders.some((target) => target.endsWith("/"))) return;
                 const walk = {
@@ -1279,6 +1341,11 @@ function SharingContent({
         >
           {additionalAction.label}
         </Button>
+      )}
+      {untold.length > 0 && (
+        <p role="status" className="text-sm">
+          {`${new Intl.ListFormat("en").format(untold.map((webId) => people.find((person) => person.webId === webId)?.name ?? nameOf(webId) ?? shortWebId(webId)))} can open this, but couldn't be told. Copy the link and send it to them.`}
+        </p>
       )}
       <div className={styles.footer}>
         <Button

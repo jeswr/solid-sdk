@@ -17,13 +17,15 @@ const item = (path: string, size?: number) => ({
   ...(size === undefined ? {} : { size }),
 });
 const resources = [
-  ...["", "contacts/", "documents/", "photos/", "photos/summer/", "settings/"].map((path) =>
-    item(path),
+  ...["", "contacts/", "documents/", "photos/", "photos/summer/", "public/", "settings/"].map(
+    (path) => item(path),
   ),
+  { ...item("inbox/"), targetUrl: `${target}inbox-from-old-pod/` },
   ...files.flatMap(([path, count, size]) =>
     Array.from({ length: count }, (_, index) => item(`${path}${index + 1}`, size)),
   ),
   item("photos/film.mp4", 38_000_000),
+  { ...item("README", 900), besideUrl: `${target}README-from-old-pod` },
 ];
 const moving = resources.filter((entry) => entry.kind === "resource");
 
@@ -53,12 +55,26 @@ export async function planMigration({ onProgress }: { onProgress?: (progress: un
         "The target root and target WebID document are protected. Root merging preserves existing member controls and requires a safety proof.",
         ["skip", "merge", "abort"],
       ),
-      ...["contacts/", "profile/", "settings/"].map((path) =>
-        reportItem("target-exists", root + path, "This target path already exists.", [
+      ...["contacts/", "public/", "settings/"].map((path) => ({
+        ...reportItem("target-exists", root + path, "This target path already exists.", [
           "per-resource",
           "skip",
           "abort",
         ]),
+        ...(path === "public/" ? { widerFolder: true } : {}),
+      })),
+      reportItem("target-exists", `${root}README`, "A different file is at this path.", [
+        "per-resource",
+        "skip",
+        "overwrite",
+        "abort",
+      ]),
+      reportItem(
+        "target-exists",
+        `${root}inbox/`,
+        `${target}inbox/ would let other people do more with this folder than before.`,
+        ["acknowledge"],
+        "moved",
       ),
       {
         ...reportItem(
@@ -70,13 +86,11 @@ export async function planMigration({ onProgress }: { onProgress?: (progress: un
           "@prefix acp: <http://www.w3.org/ns/solid/acp#>. <#m> acp:client <https://app.example/id>.",
         ),
       },
-      ...Array.from({ length: 128 }, (_, index) =>
-        reportItem(
-          "source-owner-kept",
-          `${root}documents/note-${index}.ttl`,
-          "The source owner's WebID is kept verbatim.",
-          ["acknowledge"],
-        ),
+      reportItem(
+        "source-owner-dropped",
+        root,
+        "https://id.inrupt.com/alice gets no access of its own.",
+        ["acknowledge"],
       ),
     ],
   };
@@ -111,8 +125,13 @@ export async function executeMigration(
   return {
     copied: full ? arrived.slice(0, 84) : arrived,
     skipped: full
-      ? moving.slice(85).map((entry) => ({ url: entry.sourceUrl, reason: "The new pod is full" }))
-      : [{ url: `${root}settings/`, reason: "Already at the destination; kept as it is" }],
+      ? moving.slice(85).map((entry) => ({
+          url: entry.sourceUrl,
+          reason: entry.sourceUrl.endsWith(".mp4")
+            ? "It is too big for the room that is left, or for the new service"
+            : "The new pod is full",
+        }))
+      : [{ url: `${root}settings/`, reason: "It is already in the new pod" }],
     failed: full ? [{ url: arrived[84], error: "Pod request failed (413)" }] : [],
     ...(full ? { stopped: "quota" } : { oldLinks: [`${target}documents/note-7`] }),
     aclWritten: [`${target}documents/.acl`],

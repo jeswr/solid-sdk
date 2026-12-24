@@ -128,7 +128,7 @@ export async function withSignal<T>(
  * modes are never trusted as permissions. Missing evidence only ever withholds a WAC
  * `private: true` verdict; it never hides a non-owner grant.
  */
-export const hasWacEvidence = (head: Head) => Boolean(head.allow);
+export const hasWacEvidence = (head: Pick<Head, "allow">) => Boolean(head.allow);
 
 /** What the folders above an ACP pod give the public inside it. */
 export type AboveThePod = "closed" | "public" | "unknown";
@@ -141,8 +141,6 @@ export interface OwnerOnlySweep {
   readonly documents: Map<string, Promise<Awaited<ReturnType<typeof loadAccessDocument>>>>;
   /** @internal */
   readonly above: Map<string, Promise<AboveThePod>>;
-  /** Headers asked for ahead of the document, a 404 included. @internal */
-  readonly documentHeads: Map<string, Promise<Head>>;
 }
 
 /** Read `url` once per sweep; after a failure, read it again. */
@@ -164,33 +162,25 @@ export const walkReads = (): OwnerOnlySweep => ({
   heads: new Map(),
   documents: new Map(),
   above: new Map(),
-  documentHeads: new Map(),
 });
 
 /**
- * Ask for the headers of `urls` and of their access documents at once, for a walk that is about
- * to need them one after another. It decides nothing and reads no policy: the walk still takes
- * each answer in its own order, through the same checks, and reads only the document it reaches.
+ * Ask for the headers of `urls` and for their access documents at once, for a walk that is about
+ * to need them one after another. It decides nothing: the walk still takes each answer in its own
+ * order, through the same checks. A failure is not kept, so the walk asks again if it gets there.
  */
 export function readAhead(storage: Storage, urls: Iterable<string>, reads: OwnerOnlySweep): void {
   for (const url of urls)
     void shared(reads.heads, url, () => storage.head(url, { revalidate: true }))
       .then(async (head) => {
         const found = locate(head, storage, storage.root);
-        if ("problem" in found || reads.documents.has(found.endpoint)) return;
-        const { endpoint } = found;
-        const asked =
-          reads.documentHeads.get(endpoint) ?? storage.head(endpoint, { revalidate: true });
-        reads.documentHeads.set(endpoint, asked);
-        // Only an answer is kept, absence included: after any other failure the walk asks again.
-        asked.catch((error: unknown) => {
-          if (!(error instanceof StorageError && error.status === 404))
-            reads.documentHeads.delete(endpoint);
-        });
-        await asked;
+        if ("problem" in found) return;
+        await shared(reads.documents, found.endpoint, () =>
+          loadAccessDocument(storage, found.endpoint),
+        );
       })
       .catch(() => {
-        // An absent access document, or a failure the walk refuses if it gets here.
+        // The walk refuses, or asks again, if it gets here.
       });
 }
 
@@ -232,39 +222,29 @@ export function locate(
 }
 
 /**
- * Revalidate then read one access document through the storage view: a strong or weak validator
- * must bind the body, the body is drained through the 1 MiB cap and parsed with `@jeswr/fetch-rdf`
- * (at most 10,000 quads). `undefined` only when a revalidated HEAD is 404; every other failure
- * throws, and a GET failure after an existing HEAD is never absence.
+ * Read one access document through the storage view, past any HTTP cache: a strong or weak
+ * validator must come with the body, which is drained through the 1 MiB cap and parsed with
+ * `@jeswr/fetch-rdf` (at most 10,000 quads). `undefined` only when this revalidated read answers
+ * 404; every other failure throws and is never absence. One request, so what it says about the
+ * document (`WAC-Allow` included) and the policy itself are the same version.
  */
 export async function loadAccessDocument(
   storage: Storage,
   endpoint: string,
-  ahead?: OwnerOnlySweep["documentHeads"],
-): Promise<{ dataset: DatasetCore; head: Head } | undefined> {
-  let head: Head;
+): Promise<{ dataset: DatasetCore; head: Pick<Head, "allow"> } | undefined> {
+  let read: Awaited<ReturnType<Storage["read"]>>;
   try {
-    // Taken once: a later attempt to load this document asks for its headers again.
-    const asked = ahead?.get(endpoint);
-    ahead?.delete(endpoint);
-    head = await (asked ?? storage.head(endpoint, { revalidate: true }));
+    read = await storage.read(endpoint, { accept: RDF_ACCEPT, revalidate: true });
   } catch (error) {
     if (error instanceof StorageError && error.status === 404) return undefined;
     throw error;
   }
-  if (
-    head.url !== endpoint ||
-    head.status !== 200 ||
-    head.etag === null ||
-    !STRONG_OR_WEAK_ETAG.test(head.etag)
-  )
-    throw new TypeError("Unusable access document");
-  const read = await storage.read(endpoint, { accept: RDF_ACCEPT });
   const text = await boundedBody(read, endpoint);
   if (
     read.url !== endpoint ||
     read.status !== 200 ||
-    read.etag !== head.etag ||
+    read.etag === null ||
+    !STRONG_OR_WEAK_ETAG.test(read.etag) ||
     read.contentType === null
   )
     throw new TypeError("Unusable access document");
@@ -272,7 +252,7 @@ export async function loadAccessDocument(
     baseIRI: endpoint,
     maxQuads: MAX_QUADS,
   });
-  return { dataset, head };
+  return { dataset, head: read };
 }
 
 /**
@@ -384,7 +364,7 @@ export async function detect(
       const found = locate(head, storage, root);
       if ("problem" in found) return undecided(found.problem);
       const document = await shared(sweep.documents, found.endpoint, () =>
-        loadAccessDocument(storage, found.endpoint, sweep.documentHeads),
+        loadAccessDocument(storage, found.endpoint),
       );
       if (!document) {
         if (found.acpLink) return undecided("no-access-document");

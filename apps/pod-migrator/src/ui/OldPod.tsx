@@ -2,37 +2,36 @@
 /** The one question that decides what is suggested in the rest of the move. */
 export function OldPodChoice({
   leaving,
-  closing,
+  suggested,
   onChange,
 }: {
   leaving: boolean;
-  /** The old pod is with a service that is known to be closing. */
-  closing: boolean;
+  /** The first answer was chosen for the person. */
+  suggested: boolean;
   onChange: (leaving: boolean) => void;
 }) {
   return (
     <fieldset className="old-pod-choice">
-      <legend>What happens to your old pod?</legend>
-      {closing && (
+      <legend>Are you leaving this service?</legend>
+      {suggested && (
         <p className="muted">
-          Your old account is with Inrupt PodSpaces, which is expected to close, so the first answer
-          is chosen for you.
+          The first answer is chosen for you. Change it if you are keeping your old pod.
         </p>
       )}
       <label className="radio-option">
         <input type="radio" name="old-pod" checked={leaving} onChange={() => onChange(true)} />
         <span>
-          <strong>I’m leaving it</strong>
+          <strong>Yes, I’m leaving it</strong>
           <small>
-            Its service is closing, or you will stop using it. Links in your data will lead to the
-            new pod, and you get a list of what to do after the move.
+            Links in your data will lead to the new pod, your old account gets no access to the
+            copies, and you get a list of what to do after the move.
           </small>
         </span>
       </label>
       <label className="radio-option">
         <input type="radio" name="old-pod" checked={!leaving} onChange={() => onChange(false)} />
         <span>
-          <strong>I’m keeping it</strong>
+          <strong>No, I’m keeping it</strong>
           <small>You get a copy in the new pod. The old pod stays in use.</small>
         </span>
       </label>

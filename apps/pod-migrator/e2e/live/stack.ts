@@ -27,6 +27,8 @@ export type Site = {
   origin: string;
   /** Every name below this one is the same service, as when each pod has its own hostname. */
   subdomains?: boolean;
+  /** A larger request is refused before the service sees it, in words a page can't read. */
+  maxBody?: number;
 } & (
   | {
       /** A configuration file, or the text of one. */
@@ -109,6 +111,7 @@ export async function startStack(sites = twoProviders): Promise<Stack> {
     );
 
     const upstream = new Map<string, number>();
+    const limits = new Map<number, number>();
     const portOf = (host: string) =>
       upstream.get(host) ?? upstream.get(host.replace(/^[^.]+/, "*"));
     const serveApp = async (path: string, response: import("node:http").ServerResponse) => {
@@ -128,6 +131,10 @@ export async function startStack(sites = twoProviders): Promise<Stack> {
           return void serveApp(new URL(request.url ?? "/", APP_ORIGIN).pathname, response);
         const port = portOf(host);
         if (!port) return void response.writeHead(421).end();
+        if (Number(request.headers["content-length"]) > (limits.get(port) ?? Infinity)) {
+          request.resume();
+          return void response.writeHead(413).end();
+        }
         const out = httpRequest(
           {
             ...{ host: "127.0.0.1", port, method: request.method, path: request.url },
@@ -156,6 +163,7 @@ export async function startStack(sites = twoProviders): Promise<Stack> {
     const listening = (site: Site, sitePort: number) => {
       const { host } = new URL(site.origin);
       upstream.set(host, sitePort);
+      if (site.maxBody) limits.set(sitePort, site.maxBody);
       if (site.subdomains) upstream.set(`*.${host}`, sitePort);
     };
     await Promise.all(

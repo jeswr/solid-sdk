@@ -254,12 +254,20 @@ export class TaskStore {
     if (this.options.typeIndex === false) return;
     await this.index.register(this.registrations(stateStore));
   }
-  private async protectTasks(url?: string, sweep?: OwnerOnlySweep): Promise<void> {
+  /** Before anything is created or repaired: the app's folder exists, and both are the owner's alone. */
+  private async protectFolders(): Promise<void> {
+    const root = new URL("tasks/", this.options.storage).href;
+    if (!this.options.ensurePrivateTasksAccess)
+      throw new TypeError("A Tasks ACL/ACP access verifier is required.");
+    // Only an empty app root may be created before protection is established.
+    await this.io.folder(root);
+    // Two whole checks, neither with a sweep, side by side. The first refusal is reported.
+    for (const check of await readEach([root, this.projects], (url) => this.protectTasks(url)))
+      if (check.status === "rejected") throw check.reason;
+  }
+  private async protectTasks(target: string, sweep?: OwnerOnlySweep): Promise<void> {
     const verify = this.options.ensurePrivateTasksAccess;
     if (!verify) throw new TypeError("A Tasks ACL/ACP access verifier is required.");
-    const target = url ?? new URL("tasks/", this.options.storage).href;
-    // Only an empty app root may be created before protection is established.
-    if (url === undefined) await this.io.container(target);
     const { webId } = this.options;
     const confirmed = await (sweep ? verify(target, webId, sweep) : verify(target, webId));
     if (confirmed !== true) throw new ModelError(403, target);
@@ -303,13 +311,20 @@ export class TaskStore {
       if (check.status === "rejected") throw check.reason;
     return (await registering) ? { ...existing, tracker } : undefined;
   }
-  async bootstrapInbox(): Promise<StoredProject> {
+  /**
+   * The Inbox, made or repaired if need be. With `later`, a new Inbox is returned as soon as tasks
+   * can be saved in it. Adding it to the Type Index, which only helps other apps find it, is then
+   * still going on, and `later` receives the finished Inbox or why that failed. Until it has
+   * finished, the next open goes through the repair above, which registers it.
+   */
+  async bootstrapInbox(
+    later?: (finishing: Promise<StoredProject>) => void,
+  ): Promise<StoredProject> {
     if (!this.pendingCleanup.has(`${this.projects}inbox.ttl`)) {
       const ready = await this.openInbox();
       if (ready) return ready;
     }
-    await this.protectTasks();
-    await this.protectTasks(this.projects);
+    await this.protectFolders();
     await this.retryCleanup("Inbox", true);
     const url = `${this.projects}inbox.ttl`;
     for (let attempt = 0; ; attempt++) {
@@ -333,8 +348,7 @@ export class TaskStore {
           // The tracker coordinates adoption and cleanup; existing LDP containers
           // cannot be replaced with PUT on Community Solid Server.
           let resource = await this.claimResource(project, project.tracker.id);
-          await this.taskContainer(stateStore);
-          await this.register(stateStore);
+          await this.openTaskFolder(stateStore, true);
           // Finished: the next open can skip these fences.
           resource = await this.claimResource(resource, project.tracker.id, true);
           return {
@@ -342,7 +356,10 @@ export class TaskStore {
             tracker: new TaskTracker(project.tracker.id, resource.dataset, DataFactory),
           };
         }
-        return await this.createProject("Inbox", true);
+        // The folders were checked just above; a later attempt checks them again.
+        return attempt === 0
+          ? await this.startProject("Inbox", true, undefined, later)
+          : await this.createProject("Inbox", true);
       } catch (error) {
         // A concurrent first-use client won the reservation. Re-read and repair it.
         if (!(error instanceof ModelError && error.status === 412 && attempt < 2)) throw error;
@@ -355,12 +372,21 @@ export class TaskStore {
     operation: ProjectCreation = { owner: crypto.randomUUID() },
   ): Promise<StoredProject> {
     requireTitle(title);
-    await this.protectTasks();
-    await this.protectTasks(this.projects);
+    await this.protectFolders();
+    return this.startProject(title, inbox, operation);
+  }
+  /** Create a project; the caller has just called `protectFolders()`. */
+  private async startProject(
+    title: string,
+    inbox: boolean,
+    operation: ProjectCreation = { owner: crypto.randomUUID() },
+    later?: (finishing: Promise<StoredProject>) => void,
+  ): Promise<StoredProject> {
     // Retry recoverable failures only for this project, never block unrelated titles.
     await this.retryCleanup(title, inbox);
-    await this.io.container(this.projects);
-    const used = (await this.io.list(this.projects)).map((url) => {
+    // A folder this call has just made holds nothing yet.
+    const made = await this.io.folder(this.projects);
+    const used = (made ? [] : await this.io.list(this.projects)).map((url) => {
       const path = url.replace(/\/$/, "");
       return path.slice(path.lastIndexOf("/") + 1).replace(/\.ttl$/, "");
     });
@@ -370,8 +396,12 @@ export class TaskStore {
       const url = `${this.projects}${name}.ttl`;
       const stateStore = `${this.projects}${name}/`;
       // Auxiliary documents can outlive a deleted project. Never adopt their old grants.
-      for (const resource of [url, stateStore]) {
-        const acl = await this.io.optional(`${resource}.acl`);
+      const targets = [url, stateStore];
+      const leftover = await readEach(targets, (resource) => this.io.optional(`${resource}.acl`));
+      for (const [index, read] of leftover.entries()) {
+        if (read.status === "rejected") throw read.reason;
+        const acl = read.value;
+        const resource = targets[index] as string;
         if (!acl) continue;
         if (reservation) throw new ModelError(409, acl.url, acl.etag);
         if (inbox) await this.repairInboxAcl(resource, acl);
@@ -415,8 +445,18 @@ export class TaskStore {
       }
       let container: Resource | undefined;
       try {
-        container = await this.taskContainer(stateStore);
-        await this.register(stateStore);
+        if (later) {
+          await this.taskContainer(stateStore);
+          const finishing = this.finishInbox(url, stateStore);
+          // Whoever asked for it reports a failure.
+          finishing.catch(() => {});
+          later(finishing);
+          const tracker = new TaskTracker(`${url}#this`, resource.dataset, DataFactory);
+          return { ...resource, tracker };
+        }
+        await this.openTaskFolder(stateStore, inbox, (made) => {
+          container = made;
+        });
         // Finalize only while this attempt still owns its tracker revision.
         resource = await this.claimResource(resource, `${url}#this`, true);
       } catch (error) {
@@ -478,6 +518,35 @@ export class TaskStore {
     // CSS ignores PUT bodies and generates its own creation/modification metadata.
     node(url, dataset).setText(initializationOwner, crypto.randomUUID());
     return this.io.container(url, dataset);
+  }
+  /**
+   * Make a project's task folder and register it. The Inbox always has the same folder, so what
+   * registering it adds stays right even if making the folder fails and is tried again; both are
+   * then done at once. Any other project is registered only once its folder is there.
+   */
+  private async openTaskFolder(
+    stateStore: string,
+    inbox: boolean,
+    onMade?: (container: Resource | undefined) => void,
+  ): Promise<void> {
+    const making = this.taskContainer(stateStore).then(onMade);
+    if (!inbox) await making;
+    // Neither is left running when the other fails: a clean-up would race with it.
+    for (const step of await Promise.allSettled([making, this.register(stateStore)]))
+      if (step.status === "rejected") throw step.reason;
+  }
+  /** Register an Inbox that is already in use, then mark it ready over whatever it says by now. */
+  private async finishInbox(url: string, stateStore: string): Promise<StoredProject> {
+    await this.register(stateStore);
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const resource = await this.claimResource(await this.io.read(url), `${url}#this`, true);
+        const tracker = new TaskTracker(`${url}#this`, resource.dataset, DataFactory);
+        return { ...resource, tracker };
+      } catch (error) {
+        if (!(error instanceof ModelError && error.status === 412 && attempt < 2)) throw error;
+      }
+    }
   }
   private async resumeCleanup(resource: Resource, title: string, inbox: boolean): Promise<void> {
     const marker = node(`${resource.url}#this`, resource.dataset);

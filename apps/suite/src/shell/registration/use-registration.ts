@@ -17,12 +17,15 @@ import {
 } from "../lib/registration-fixture";
 import {
   chooseRegistrationProvider,
-  handOffUrl,
+  firstAccountChoices,
   isLoopbackHost,
   providerHost,
+  type SignUpChoice,
+  signUpChoices,
 } from "../lib/registration-provider";
 import { type RegistrationStepId, stepFailureMessage } from "../lib/registration-steps";
 import { useAccounts } from "../session/accounts-provider";
+import type { SuiteAccount } from "../session/types";
 import { DemoRegistrationBackend } from "./demo-backend";
 import { type ProviderRegistration, providerRegistrationFor } from "./provider-run";
 import {
@@ -95,7 +98,7 @@ export function selectRegistrationBackend(fixture: RegistrationFixture): Registr
   return new DemoRegistrationBackend({ failOnce: fixture.failOnce });
 }
 
-export type RegistrationMode = "demo" | "provider" | "hand-off";
+export type RegistrationMode = "demo" | "provider" | "hand-off" | "choose";
 
 export interface Registration {
   /** False until browser-only inputs have been read and the provider has been asked. */
@@ -104,13 +107,16 @@ export interface Registration {
   /**
    * "demo": the in-memory preview; "provider": the provider's account API creates
    * the account here; "hand-off": the provider has no such API, so /signup sends
-   * the person to the provider's own sign-up page. Null when unavailable.
+   * the person to the provider's own sign-up page; "choose": this deployment has no
+   * provider of its own, so the person picks a known one. Null when unavailable.
    */
   mode: RegistrationMode | null;
   /** The provider's host name ("pods.example"), for provider and hand-off modes. */
   providerHost: string | null;
-  /** The provider's own sign-up page (hand-off mode). */
-  handOffUrl: string | null;
+  /** Providers with a sign-up page of their own (hand-off and choose modes). */
+  choices: readonly SignUpChoice[];
+  /** Sign in to an account made on the provider's own page; the page then moves to first run. */
+  signInAt(issuer: string, signal: AbortSignal): Promise<void>;
   /** The account-API run (provider mode); it outlives the page remount on sign-in. */
   run: ProviderRegistration | null;
   methods: readonly RegistrationMethod[];
@@ -129,7 +135,7 @@ const unavailable = () => Promise.reject(new RegistrationError("check", SIGNUP_U
 
 export function useRegistration(): Registration {
   const env = useSuiteEnvironment();
-  const { signInWith, signIn, fetchFor } = useAccounts();
+  const { signInWith, signIn, fetchFor, updateAccountDisplay } = useAccounts();
   const [inputs, setInputs] = useState<BrowserInputs | null>(null);
   useEffect(() => setInputs(readBrowserInputs()), []);
   const fixture = inputs?.fixture ?? NO_FIXTURE;
@@ -143,8 +149,9 @@ export function useRegistration(): Registration {
     [demoAvailable, fixture],
   );
   // A real provider is asked only outside the demo preview, and never when a test forces it off.
+  const offered = env.SUITE_TEST_CAPS.selfRegistration !== false;
   const provider =
-    inputs && !demoAvailable && env.SUITE_TEST_CAPS.selfRegistration !== false
+    inputs && !demoAvailable && offered
       ? chooseRegistrationProvider({
           requested: inputs.requested,
           configured: env.NEXT_PUBLIC_SUITE_IDP,
@@ -159,6 +166,17 @@ export function useRegistration(): Registration {
     },
     [fetchFor],
   );
+  const showName = useCallback(
+    (account: SuiteAccount, name: string) => updateAccountDisplay?.(account.id, { name }),
+    [updateAccountDisplay],
+  );
+  const saveName = useCallback(
+    async (account: SuiteAccount, name: string) => {
+      const { loadProfileEditor } = await import("../onboarding/profile");
+      await (await loadProfileEditor(account, fetchForAccount(account))).saveName?.(name);
+    },
+    [fetchForAccount],
+  );
   const run = useMemo(
     () =>
       provider
@@ -167,9 +185,11 @@ export function useRegistration(): Registration {
             allowLoopbackHttp: inputs?.allowLoopbackHttp ?? false,
             signIn,
             fetchFor: fetchForAccount,
+            showName,
+            saveName,
           })
         : null,
-    [provider, inputs, signIn, fetchForAccount],
+    [provider, inputs, signIn, fetchForAccount, showName, saveName],
   );
   const [api, setApi] = useState<{ provider: string; available: boolean } | null>(null);
   useEffect(() => {
@@ -183,14 +203,19 @@ export function useRegistration(): Registration {
     };
   }, [run]);
   const providerAnswer = run && api?.provider === run.provider ? api.available : undefined;
-  const handOff =
-    provider && providerAnswer === false ? handOffUrl(provider, KNOWN_PROVIDERS) : null;
+  const known = env.NEXT_PUBLIC_SUITE_KNOWN_PROVIDERS;
+  const choices = useMemo(() => {
+    if (provider) return providerAnswer === false ? signUpChoices([provider], KNOWN_PROVIDERS) : [];
+    return inputs && !demoAvailable && offered ? firstAccountChoices(known, KNOWN_PROVIDERS) : [];
+  }, [provider, providerAnswer, inputs, demoAvailable, offered, known]);
   const mode: RegistrationMode | null = backend
     ? "demo"
     : providerAnswer
       ? "provider"
-      : handOff
-        ? "hand-off"
+      : choices.length > 0
+        ? provider
+          ? "hand-off"
+          : "choose"
         : null;
   // The pod step starts a fresh record, so a retry or a second signup never reuses old results.
   const created = useRef<RegistrationProgressData>({});
@@ -224,13 +249,27 @@ export function useRegistration(): Registration {
     [backend, signInWith],
   );
 
+  const signInAt = useCallback(
+    async (issuer: string, signal: AbortSignal) => {
+      signedInFromRegistration = true;
+      try {
+        await signIn({ issuer }, { signal });
+      } catch (cause) {
+        signedInFromRegistration = false;
+        throw cause;
+      }
+    },
+    [signIn],
+  );
+
   const liveRun = mode === "provider" ? run : null;
   return {
     ready: inputs !== null && (provider === null || providerAnswer !== undefined),
     available: mode !== null,
     mode,
     providerHost: provider && mode !== "demo" ? providerHost(provider) : null,
-    handOffUrl: mode === "hand-off" ? handOff : null,
+    choices,
+    signInAt,
     run: liveRun,
     methods: backend?.methods ?? liveRun?.methods ?? [],
     notice: backend?.notice,

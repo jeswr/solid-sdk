@@ -32,7 +32,7 @@ describe("server identity on connection cards", () => {
     ["css", "Community Solid Server (CSS)"],
     ["ess", "Enterprise Solid Server (ESS)"],
     ["nss", "Node Solid Server (NSS)"],
-    [undefined, "Unknown"],
+    [undefined, "the server does not say"],
   ] as const)("shows %s on both connection roles", (implementation, label) => {
     for (const side of ["source", "target"] as const) {
       const view = render(
@@ -43,8 +43,8 @@ describe("server identity on connection cards", () => {
           disabled={false}
         />,
       );
-      expect(screen.getByText("Server type")).toBeVisible();
-      expect(screen.getByText(label)).toBeVisible();
+      // For support only, so it is folded away.
+      expect(screen.getByText(`Software of the server: ${label}`)).not.toBeVisible();
       view.unmount();
     }
   });
@@ -65,11 +65,12 @@ describe("server identity on connection cards", () => {
         disabled={false}
       />,
     );
-    const notice = screen.queryByText(/This pod uses ACP permissions/);
+    const notice = screen.queryByRole("status");
     if (blocked) {
       expect(notice).toBeVisible();
-      expect(notice).toHaveTextContent(/Ask your provider to expose the X-Powered-By/);
-      expect(notice).toHaveTextContent(/reconnect, or choose another target/);
+      expect(notice).toHaveTextContent(/can’t move files into this pod/);
+      expect(notice).toHaveTextContent(/Choose another pod/);
+      expect(within(notice as HTMLElement).getByText(/X-Powered-By/)).not.toBeVisible();
     } else expect(notice).not.toBeInTheDocument();
   });
 
@@ -200,10 +201,8 @@ describe("server identity on connection cards", () => {
         onChange={() => {}}
       />,
     );
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      /Go back to options to reconnect or choose another target/,
-    );
+    expect(screen.getByRole("alert")).toHaveTextContent(/Go back and choose another pod/);
     expect(screen.getAllByRole("radio")).toHaveLength(1);
-    expect(screen.getByRole("radio", { name: /Stop the migration/ })).toBeVisible();
+    expect(screen.getByRole("radio", { name: /Stop the move/ })).toBeVisible();
   });
 });

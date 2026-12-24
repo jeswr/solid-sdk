@@ -2039,8 +2039,8 @@ importers:
         specifier: 2.5.0
         version: 2.5.0
       '@playwright/test':
-        specifier: 1.60.0
-        version: 1.60.0
+        specifier: 1.61.1
+        version: 1.61.1
       '@rdfjs/types':
         specifier: 2.0.1
         version: 2.0.1
@@ -2971,6 +2971,9 @@ importers:
       zod:
         specifier: 4.6.6
         version: 4.6.6
+      zxing-wasm:
+        specifier: 3.1.1
+        version: 3.1.1(@types/emscripten@1.41.5)
     devDependencies:
       '@axe-core/playwright':
         specifier: ^4.11.1
@@ -4919,6 +4922,9 @@ importers:
       '@jeswr/model-runtime':
         specifier: workspace:*
         version: link:../model-runtime
+      '@jeswr/pod-access':
+        specifier: workspace:*
+        version: link:../pod-access
       '@jeswr/storage-capabilities':
         specifier: workspace:*
         version: link:../storage-capabilities

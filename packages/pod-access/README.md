@@ -326,7 +326,7 @@ ACR (`Link: <x.acr>; rel="acl"`), the link becomes `x.acl` and that address answ
 
 ### Inheritance, as implemented
 
-A WAC resource's own ACL decides when it exists, and only a revalidated HEAD 404 means absent.
+A WAC resource's own ACL decides when it exists, and only a revalidated 404 for its address means absent.
 Otherwise the nearest ancestor ACL decides and only its `acl:default` rules apply; its
 `acl:accessTo`-only rules are ignored for descendants, and an ancestor ACL with no applicable
 `acl:default` refuses (`unknown`) rather than reporting private. This was already how
@@ -366,9 +366,9 @@ revalidated HEAD must advertise `Link: <http://www.w3.org/ns/pim/space#Storage>;
 otherwise the check refuses with `not-storage-root`. ACP always reaches the root, so ACP checks
 need a storage client rooted at the real pim:Storage. WAC reaches it only when no nearer ACL
 exists, because the nearest existing ACL is authoritative.
-Each access document needs a usable ETag matching a revalidated HEAD; missing or changed
+Each access document is read in one revalidated GET and needs a usable ETag; missing or unusable
 validators refuse with `unknown`, so stale cached RDF cannot establish privacy. Only a
-revalidated WAC HEAD 404 permits inheritance; a later GET 404 refuses instead.
+revalidated 404 on WAC permits inheritance.
 
 Every non-owner grant is refused, including partial modes such as Control-only, Write-only,
 Append-only and public Read+Append. Write implies Append in the offline readers' diagnostics.
@@ -775,9 +775,13 @@ Patching shared JavaScript built-ins or dependencies directly is outside this tr
 Server dialects are trusted caller assertions, never inferred from editable RDF. An ESS source is read
 as Inrupt's client writes it: `acl:*` modes, `acp:anyOf` matchers, management through `acp:access` on the
 ACR or on one of its access controls, and an ACR without a type or `acp:resource`. Policies nothing links
-to, and matchers that name nobody, have no effect; rules kept in another document refuse. Clauses that only
+to, and matchers that name nobody, have no effect; rules kept in another document, or on a node the ACR's
+own address does not lead to, refuse. `acp:accessMembers` counts for denials only and its grants are
+reported. Clauses that only
 an access grant can satisfy are reported with `accessGrant`, and conditions on the source or target owner's
-own access are dropped without a report item, because the owner has full access anyway. Source readers
+own access are dropped without a report item, because the owner has full access anyway. With
+`dropSourceOwner`, for a person who stops using the source WebID, that WebID gets nothing in the target.
+Source readers
 retain conservative permissions; target readers use the widest established interpretation and refuse
 unsupported restrictions. Non-CSS ACP targets must fit the closed target allowlist. Unsupported
 conditions and denials retain the migrator's narrowing decisions; group expansion needs an explicitly

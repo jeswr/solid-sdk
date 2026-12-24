@@ -81,10 +81,16 @@ describe("Home header access seam", () => {
     expect(none).toContain("Nobody else has access to the parts checked so far.");
   });
   it("says calmly that a new account's profile is public", () => {
-    const fresh = render({ access: { apps: 0, people: 0, publicItems: 2, publicSetUp: 2 } });
+    const fresh = render({
+      access: { apps: 0, people: 0, publicItems: 2, publicSetUp: 2, publicProfile: true },
+    });
     expect(fresh).toContain("Your profile is public so people can find you.");
     expect(fresh).toContain("You haven&#x27;t shared anything");
     expect(fresh).not.toContain("hm-warning");
+    // Only a README or the top folder's listing: the profile isn't mentioned.
+    const listing = render({ access: { apps: 0, people: 0, publicItems: 1, publicSetUp: 1 } });
+    expect(listing).not.toContain("profile");
+    expect(listing).toContain("The only public parts of your pod are ones it was set up with.");
     const more = render({ access: { apps: 0, people: 0, publicItems: 3, publicSetUp: 2 } });
     expect(more.replaceAll("<!-- -->", "")).toContain("Anyone with the link can see 1 item");
   });

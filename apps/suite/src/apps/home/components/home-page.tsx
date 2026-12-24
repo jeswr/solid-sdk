@@ -27,7 +27,7 @@ import { AppHeading } from "@/shell/app-frame";
 import { useOptionalPreferences } from "@/shell/settings/preferences";
 import { OFFLINE_PAGE } from "@/shell/sync/offline-words";
 import { shownCounts } from "../lib/model/app-summaries";
-import { domainItemKey, isOwnItem, nameFromUrl } from "../lib/model/discovery";
+import { domainItemKey, nameFromUrl } from "../lib/model/discovery";
 import "@/lib/shared/shared.css";
 import { encodeRef } from "../../../lib/refs";
 import { DOMAINS, UNCATEGORISED, visibleDomains } from "../lib/model/domains";
@@ -58,7 +58,7 @@ import { HomeToday } from "./home-today";
 import { AddManuallySheet } from "./item/add-manually-sheet";
 import { itemShortcut } from "./item/shortcuts";
 import { useItemActions } from "./item/use-item-actions";
-import { HomeAgentPermissions } from "./permissions/home-agent-permissions";
+import { LazyAgentPermissions } from "./permissions/lazy-agent-permissions";
 import { useHomeLabels } from "./use-home-labels";
 
 /** One domain's records. The /home landing page also shows today, above the Personal records. */
@@ -147,12 +147,7 @@ export function HomePage({
   }, [keep, session]);
   const retry = () => void data.refresh();
   // Only once everything was read: a pod that is slow to answer isn't an empty one.
-  const newcomer =
-    landing &&
-    online &&
-    !mayMissToday(loaded) &&
-    !data.apps.length &&
-    !loaded.items.some((item) => isOwnItem(item, session.storageUrl, session.webId));
+  const newcomer = landing && online && !mayMissToday(loaded) && loaded.untouched;
   const nothingRead = !online && !data.items.length && data.status !== "ready";
   const saved = useMemo(
     () => (landing && nothingRead ? readTodayCopy(session) : undefined),
@@ -227,7 +222,7 @@ export function HomePage({
             now={now}
             onRetry={retry}
           />
-          <HomeAgentPermissions />
+          <LazyAgentPermissions />
         </>
       ) : null}
       <DomainNavigation

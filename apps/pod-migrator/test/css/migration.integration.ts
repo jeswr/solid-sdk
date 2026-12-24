@@ -4,6 +4,8 @@ import { parseRdf } from "@jeswr/fetch-rdf";
 import { Container } from "@solid/object";
 import { DataFactory } from "n3";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { type CssAccount, createAccount } from "../../e2e/support/account.js";
+import { boundedFetch } from "../../e2e/support/auth.js";
 import {
   executeMigration,
   finalizePlan,
@@ -17,8 +19,6 @@ import {
 } from "../../src/engine/index.js";
 import { readResourceBytes } from "../../src/engine/resource-body.js";
 import { rewriteLinks } from "../../src/engine/rewrite.js";
-import { type CssAccount, createAccount } from "./account.js";
-import { boundedFetch } from "./auth.js";
 import {
   fixtureAccess,
   ownerRule,

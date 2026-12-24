@@ -124,8 +124,8 @@ beforeEach(() => {
   );
   desktop = true;
   update.mockClear();
-  vi.stubGlobal("matchMedia", () => ({
-    matches: desktop,
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: desktop && query !== "(hover: none)",
     addEventListener: (_: string, listener: () => void) => listeners.add(listener),
     removeEventListener: (_: string, listener: () => void) => listeners.delete(listener),
   }));

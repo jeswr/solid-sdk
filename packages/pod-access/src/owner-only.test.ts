@@ -28,7 +28,7 @@ const FILE = `${FOLDER}secret.ttl`;
 const OWNER = "https://alice.example/#me";
 const BOB = "https://bob.example/#me";
 const PIM_STORAGE = "http://www.w3.org/ns/pim/space#Storage";
-const ACCEPT = { accept: "text/turtle, application/ld+json;q=0.9" };
+const ACCEPT = { accept: "text/turtle, application/ld+json;q=0.9", revalidate: true };
 const PREFIX = `@prefix acl: <${ACL}>. @prefix acp: <${ACP}>.
 @prefix foaf: <http://xmlns.com/foaf/0.1/>.`;
 
@@ -181,14 +181,16 @@ describe("WAC effective grants without role projection", () => {
 
   test.each([false, true])("resolves the nearest default (public=%s)", async (publicGrant) => {
     const selector = publicGrant ? "acl:agentClass foaf:Agent" : `acl:agent <${OWNER}>`;
-    const { options, storage, endpoints } = await fixture("wac", {
+    const { options } = await fixture("wac", {
       [FILE]: undefined,
       [FOLDER]: wac(FOLDER, selector, "acl:Read", "acl:default") + wac(FOLDER),
       [ROOT]: wac(ROOT, "acl:agentClass foaf:Agent", "acl:Control", "acl:default"),
     });
-    expect((await checkOwnerOnly(options)).private).toBe(!publicGrant);
-    expect(vi.mocked(storage.read).mock.calls.map(([url]) => url)).not.toContain(
-      endpoints.get(ROOT),
+    // The root's own rules, public Control among them, are replaced by the nearer folder's.
+    expect(await checkOwnerOnly(options)).toEqual(
+      publicGrant
+        ? { private: false, reasons: [{ subject: "public", modes: ["read"], reason: "non-owner" }] }
+        : { private: true },
     );
   });
 
@@ -222,7 +224,8 @@ describe("WAC effective grants without role projection", () => {
       [ROOT]: wac(ROOT, "acl:agentClass foaf:Agent", "acl:Read", "acl:default"),
     });
     expect(await checkOwnerOnly(options)).toEqual({ private: true });
-    expect(storage.head).toHaveBeenCalledTimes(2);
+    expect(storage.head).toHaveBeenCalledTimes(1);
+    expect(storage.read).toHaveBeenCalledTimes(1);
   });
 
   test("checks member defaults for containers, while file checks select resource scope", async () => {
@@ -586,35 +589,29 @@ test.each(["Read", "Write"])("ESS partial ACR management %s is unrepresentable",
 });
 
 describe("discovery and transport fail closed", () => {
-  test("a GET 404 after a present ACL HEAD never falls back to private defaults", async () => {
-    const { storage, options } = await fixture("wac", {
-      [FILE]: wac(FILE),
-      [FOLDER]: wac(FOLDER, `acl:agent <${OWNER}>`, "acl:Read", "acl:default"),
-    });
-    vi.mocked(storage.read).mockRejectedValue(
-      new StorageError("not-found", {
-        url: FILE,
-        method: "GET",
-        status: 404,
-      }),
-    );
-    expect(await checkOwnerOnly(options)).toEqual(refusal("unknown"));
-    expect(storage.head).not.toHaveBeenCalledWith(FOLDER, { revalidate: true });
-  });
-
-  test("an unreadable ACL HEAD never falls back to private defaults", async () => {
+  test("an unreadable ACL never falls back to private defaults", async () => {
     const { storage, options, endpoints } = await fixture("wac", {
       [FILE]: wac(FILE),
       [FOLDER]: wac(FOLDER, `acl:agent <${OWNER}>`, "acl:Read", "acl:default"),
     });
-    const head = await storage.head(FILE);
-    vi.mocked(storage.head).mockImplementation(async (url) => {
+    const read = vi.mocked(storage.read).getMockImplementation() as StorageClient["read"];
+    vi.mocked(storage.read).mockImplementation(async (url, opts) => {
       if (url === endpoints.get(FILE))
-        throw new StorageError("forbidden", { url, method: "HEAD", status: 403 });
-      return head;
+        throw new StorageError("forbidden", { url, method: "GET", status: 403 });
+      return read(url, opts);
     });
     expect(await checkOwnerOnly(options)).toEqual(refusal("unknown"));
-    expect(storage.read).not.toHaveBeenCalled();
+    expect(storage.read).toHaveBeenCalledTimes(1);
+    expect(storage.head).not.toHaveBeenCalledWith(FOLDER, { revalidate: true });
+  });
+
+  test("an access document is asked for past the HTTP cache, its absence included", async () => {
+    const { storage, options } = await fixture("wac", {
+      [FOLDER]: wac(FOLDER, `acl:agent <${OWNER}>`, "acl:Read", "acl:default"),
+    });
+    expect(await checkOwnerOnly(options)).toEqual({ private: true });
+    expect(storage.read).toHaveBeenCalledWith(`${FILE}.missing.acl`, ACCEPT);
+    for (const [, opts] of vi.mocked(storage.read).mock.calls) expect(opts).toEqual(ACCEPT);
   });
 
   test.each([
@@ -623,33 +620,14 @@ describe("discovery and transport fail closed", () => {
     " ",
     "*",
     "bad-validator",
-  ])("refuses unusable access HEAD validator %s", async (etag) => {
+  ])("refuses unusable access validator %s", async (etag) => {
     const { options, storage, endpoints } = await fixture();
-    const ownHead = await storage.head(FILE);
-    const accessHead = await storage.head(endpoints.get(FILE) as string);
-    vi.mocked(storage.head).mockImplementation(async (url) =>
-      url === FILE ? ownHead : { ...accessHead, etag },
-    );
-    expect(await checkOwnerOnly(options)).toEqual(refusal("unknown"));
-    expect(storage.read).not.toHaveBeenCalled();
-  });
-
-  test.each(["redirect", "partial"])("refuses %s access document HEAD", async (issue) => {
-    const { options, storage, endpoints } = await fixture();
-    const ownHead = await storage.head(FILE);
-    const accessHead = await storage.head(endpoints.get(FILE) as string);
-    vi.mocked(storage.head).mockImplementation(async (url) =>
-      url === FILE
-        ? ownHead
-        : {
-            ...accessHead,
-            ...(issue === "redirect" ? { url: ROOT } : { status: 206 as const }),
-          },
-    );
+    const read = await storage.read(endpoints.get(FILE) as string);
+    vi.mocked(storage.read).mockResolvedValue({ ...read, etag });
     expect(await checkOwnerOnly(options)).toEqual(refusal("unknown"));
   });
 
-  test.each([401, 403, 404, 410, 500])("unreadable ACL status %s", async (status) => {
+  test.each([401, 403, 410, 500])("unreadable ACL status %s", async (status) => {
     const { storage, options } = await fixture();
     vi.mocked(storage.read).mockRejectedValue(
       new StorageError("forbidden", { url: "urn:redacted", method: "GET", status }),
@@ -818,7 +796,6 @@ describe("discovery and transport fail closed", () => {
     "not-rdf",
     "invalid-utf8",
     "too-many-quads",
-    "stale-etag",
   ])("refuses %s representations", async (issue) => {
     const { options, storage, endpoints } = await fixture();
     let read = await storage.read(endpoints.get(FILE) as string);
@@ -833,7 +810,6 @@ describe("discovery and transport fail closed", () => {
       const objects = Array.from({ length: 10_001 }, (_, i) => `<urn:o${i}>`).join(", ");
       read = withBody(read, `${PREFIX}${wac(FILE)} <urn:s> <urn:p> ${objects}.`);
     }
-    if (issue === "stale-etag") read.etag = '"stale-private-policy"';
     vi.mocked(storage.read).mockResolvedValue(read);
     expect(await checkOwnerOnly(options)).toEqual(refusal("unknown"));
   });
@@ -879,7 +855,7 @@ describe("discovery and transport fail closed", () => {
     const url = `${ROOT}${"child/".repeat(65)}file`;
     const { options, storage } = await fixture("wac", {}, "css", url);
     expect(await checkOwnerOnly(options)).toEqual(refusal("unknown"));
-    expect(storage.head).toHaveBeenCalledTimes(128);
+    expect(storage.head).toHaveBeenCalledTimes(64);
   });
 });
 
@@ -973,7 +949,11 @@ describe("what a new member of a container would inherit (forNewMember)", () => 
       refusal("unknown"),
     );
     const silent = await at(listed);
-    headOf(silent.storage, silent.endpoints.get(ROOT) as string, { allow: null } as never);
+    const read = vi.mocked(silent.storage.read).getMockImplementation() as StorageClient["read"];
+    vi.mocked(silent.storage.read).mockImplementation(async (...args) => ({
+      ...(await read(...args)),
+      allow: null,
+    }));
     expect(await checkOwnerOnly({ ...silent.options, forNewMember: true })).toEqual(
       refusal("no-wac-evidence"),
     );
@@ -1144,7 +1124,7 @@ describe("rules above a CSS-dialect ACP pod", () => {
     ).rejects.toThrow("stop");
   });
 
-  test("is asked once per sweep, and never about a non-owner grant, WAC or ESS", async () => {
+  test("is asked once per sweep, and never about WAC or ESS", async () => {
     const publicFetch = answering(401);
     const { options } = await fixture("acp", { [FILE]: acp(FILE, "css") });
     const sweep = createOwnerOnlySweep();
@@ -1152,8 +1132,6 @@ describe("rules above a CSS-dialect ACP pod", () => {
       expect((await checkOwnerOnly({ ...options, url, sweep, publicFetch })).private).toBe(true);
     expect(publicFetch).toHaveBeenCalledOnce();
     publicFetch.mockClear();
-    const shared = await fixture("acp", { [FILE]: acp(FILE, "css", `acp:agent <${BOB}>`) });
-    await checkOwnerOnly({ ...shared.options, publicFetch });
     await checkOwnerOnly({ ...(await fixture()).options, publicFetch });
     const ess = await fixture("acp", { [FILE]: acp(FILE, "ess") }, "ess");
     await checkOwnerOnly({ ...ess.options, publicFetch });

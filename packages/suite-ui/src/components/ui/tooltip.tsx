@@ -35,7 +35,9 @@ const MOVING = /^(Tab|Arrow|Home|End|F6)/;
 let movedByKey = true;
 if (typeof window !== "undefined") {
   const note = (event: Event) => {
-    movedByKey = event instanceof KeyboardEvent && MOVING.test(event.key);
+    // A touch screen's own keyboard also sends keys, but only its Tab moves the focus.
+    const moving = window.matchMedia?.("(hover: none)").matches ? /^Tab$/ : MOVING;
+    movedByKey = event instanceof KeyboardEvent && moving.test(event.key);
   };
   window.addEventListener("pointerdown", note, true);
   window.addEventListener("keydown", note, true);

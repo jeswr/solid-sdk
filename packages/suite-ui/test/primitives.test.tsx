@@ -87,6 +87,21 @@ it.each([
   await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
   await waitFor(() => expect(document.activeElement).toBe(trigger));
 });
+it("opens no tooltip where nothing can hover, though a touch keyboard sends keys", async () => {
+  Object.assign(window, {
+    matchMedia: (query: string) => ({ matches: query === "(hover: none)" }),
+  });
+  try {
+    render(<IconButton label="Search">+</IconButton>);
+    fireEvent.keyDown(document.body, { key: "a" });
+    fireEvent.focus(screen.getByRole("button", { name: "Search" }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  } finally {
+    Reflect.deleteProperty(window, "matchMedia");
+    fireEvent.keyDown(document.body, { key: "Tab" });
+  }
+});
 it("IconButton pairs its name with a keyboard tooltip and prevents disabled activation", async () => {
   const onClick = vi.fn();
   render(

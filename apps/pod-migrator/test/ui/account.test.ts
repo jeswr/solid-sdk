@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -12,6 +13,7 @@ import {
   readOldAccount,
 } from "../../src/auth/account.js";
 import type { MigrationPlan, MigrationResult, PodSide } from "../../src/engine/index.js";
+import { reasons } from "../../src/engine/places.js";
 import { createPodHttp } from "../../src/engine/pod-http.js";
 
 const client = vi.hoisted(() => ({ create: vi.fn() }));
@@ -73,17 +75,51 @@ describe("the old account", () => {
       name: "Alice",
       photo: `${old}photos/me.jpg`,
       registrations: [
+        // The profile calls this list public, but only its owner can read it.
         {
           forClass: book,
           location: `${old}contacts/index.ttl#this`,
           folder: false,
-          index: "public",
+          index: "private",
         },
         { forClass: task, location: `${old}tasks/`, folder: true, index: "private" },
       ],
     });
     // The sign-in goes to the old pod only, whatever the profile links to.
     expect(asked.every((url) => url === me || url.startsWith(old))).toBe(true);
+  });
+
+  const linked = {
+    [me]: `<${me}> rdfs:seeAlso <${old}about>.`,
+    [`${old}about`]: `<${me}> solid:publicTypeIndex <${old}lists/open>; solid:privateTypeIndex <${old}lists/open>.`,
+    [`${old}lists/open`]: `<#1> a solid:TypeRegistration; solid:forClass <${book}>; solid:instance <${old}book>.`,
+  };
+  it.each([
+    ["public", "everyone can read it and what leads to it", []],
+    ["private", "only its owner can read it", [`${old}lists/open`]],
+    ["private", "only its owner can read the document that names it", [`${old}about`]],
+    ["private", "only its owner can read the account's own page", [me]],
+  ])("calls a list %s when %s", async (index, _why, closed) => {
+    const open = Object.entries(linked).filter(([url]) => !closed.includes(url));
+    const { reader, source } = oldService(Object.fromEntries(open), linked);
+    const { registrations } = await readOldAccount(reader, source);
+    expect(registrations).toEqual([
+      { forClass: book, location: `${old}book`, folder: false, index },
+    ]);
+  });
+
+  it("calls a list private when it can't be asked who reads it, unless the person stopped", async () => {
+    const { reader, source } = oldService(linked, linked);
+    const { publicFetch } = reader;
+    const stop = new AbortController();
+    const offline: typeof fetch = async (input, init) => {
+      if (input === `${old}lists/open`) throw new TypeError("offline");
+      return publicFetch(input, init);
+    };
+    const read = () => readOldAccount({ ...reader, publicFetch: offline }, source, stop.signal);
+    expect((await read()).registrations).toMatchObject([{ index: "private" }]);
+    stop.abort(new Error("stop"));
+    await expect(read()).rejects.toThrow();
   });
 
   it("finds a profile that says it is about the person, and offers nothing when lists are missing", async () => {
@@ -135,21 +171,26 @@ describe("where things are now", () => {
     expect(arrived(plan, result({ copied: [`${fresh}tasks/1`] }), `${fresh}tasks/`)).toBe(true);
     expect(arrived(plan, result({}), `${fresh}empty/`)).toBe(true);
     expect(arrived(plan, result({}), `${fresh}unknown/`)).toBe(false);
+    const file = plan.resources.find(({ targetUrl }) => targetUrl === `${fresh}a%3Ab`);
+    const resumed = (reason: string) =>
+      result({ skipped: [{ url: file?.sourceUrl as string, reason }] });
+    expect(arrived(plan, resumed(reasons.already), `${fresh}a%3Ab#it`)).toBe(true);
+    expect(arrived(plan, resumed(reasons.tooBig), `${fresh}a%3Ab#it`)).toBe(false);
     const skipped = (reason: string) => result({ skipped: [{ url: `${old}tasks/`, reason }] });
-    expect(
-      arrived(plan, skipped("Already at the destination; kept as it is"), `${fresh}tasks/`),
-    ).toBe(true);
-    expect(arrived(plan, skipped("You left it out"), `${fresh}tasks/`)).toBe(false);
+    expect(arrived(plan, skipped(reasons.already), `${fresh}tasks/`)).toBe(true);
+    expect(arrived(plan, skipped(reasons.leftOut), `${fresh}tasks/`)).toBe(false);
   });
 });
 
 describe("the new account", () => {
   let storage: ReturnType<typeof createMemoryStorage>;
-  const account = { root: fresh, webId: newMe, fetch: vi.fn<typeof fetch>() };
+  const publicFetch = vi.fn<typeof fetch>();
+  const account = { root: fresh, webId: newMe, fetch: vi.fn<typeof fetch>(), publicFetch };
   const put = (url: string, body: string) =>
     storage.write(url, prefixes + body, { contentType: "text/turtle", ifMatch: "*" });
   const text = async (url: string) => (await storage.read(url)).text();
   beforeEach(async () => {
+    publicFetch.mockReset().mockResolvedValue(new Response(null, { status: 401 }));
     storage = createMemoryStorage({ root: fresh });
     client.create.mockReset().mockImplementation(async () => ({
       storage,
@@ -196,6 +237,28 @@ describe("the new account", () => {
     expect(open).not.toContain("tasks/");
     expect(secret).toContain("tasks/");
     expect(secret).not.toContain("contacts/");
+  });
+
+  it("puts no private place in a new list that everyone could read", async () => {
+    const list = `${fresh}settings/privateTypeIndex.ttl`;
+    const { etag } = await storage.head(list);
+    await storage.delete(list, { ifMatch: etag as string });
+    publicFetch.mockResolvedValue(new Response(null));
+    expect(await addRegistrations(account, [tasks, contacts])).toEqual({
+      added: [contacts],
+      failed: [tasks],
+    });
+    publicFetch.mockResolvedValue(new Response(null, { status: 401 }));
+    expect(await addRegistrations(account, [tasks])).toEqual({ added: [tasks], failed: [] });
+  });
+
+  it("puts no private place in a list that is there and that everyone can read", async () => {
+    publicFetch.mockResolvedValue(new Response(null));
+    expect(await addRegistrations(account, [tasks, contacts])).toEqual({
+      added: [contacts],
+      failed: [tasks],
+    });
+    expect(await text(`${fresh}settings/privateTypeIndex.ttl`)).not.toContain("tasks/");
   });
 
   it("reports what could not be added, and everything when the account cannot be reached", async () => {

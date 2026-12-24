@@ -62,6 +62,7 @@ export function CollectionPlaceholder({
           (onRetry &&
             state.kind !== "reauth" &&
             state.kind !== "unreachable" &&
+            state.kind !== "quota" &&
             !hasErrorRecovery && (
               <button type="button" className="suite-async-action" onClick={onRetry}>
                 Retry
