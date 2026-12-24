@@ -44,7 +44,9 @@ it("names what was not saved and stays through a move to another app until it is
   page.rerender(regions(false));
   fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
   await waitFor(() => expect(retry).toHaveBeenCalledTimes(1));
-  await screen.findByText("We couldn't save your trip Lisbon.");
+  // A message that is dismissed goes a frame later, and must not take its successor along.
+  await new Promise((done) => setTimeout(done, 400));
+  screen.getByText("We couldn't save your trip Lisbon.");
   fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
   await screen.findByText("Saved your trip Lisbon");
   expect(screen.queryByText("We couldn't save your trip Lisbon.")).toBeNull();

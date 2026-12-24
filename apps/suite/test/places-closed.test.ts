@@ -314,3 +314,19 @@ it("never deletes a visit that has changed since its place was deleted", async (
   expect(records.has(park.url)).toBe(true);
   expect(records.get(walk.url)?.data).toMatchObject({ notes: "Theirs" });
 });
+
+it("deletes what the person changed just before, once both are tried again", async () => {
+  for (const remove of ["removeVisit", "removePlace"] as const) {
+    const { controller, at, leave, lost, records } = await setup();
+    at.mode = "offline";
+    void controller.saveVisit(walk, { notes: "Mine" });
+    void controller.save(park, { name: "My park" });
+    if (remove === "removeVisit") void controller.removeVisit(walk);
+    else void controller.removePlace(park);
+    await leave(3);
+    at.mode = "online";
+    for (const unsaved of lost) expect(await again(unsaved)).toBeUndefined();
+    expect(records.has(walk.url)).toBe(false);
+    expect(records.has(park.url)).toBe(remove === "removeVisit");
+  }
+});

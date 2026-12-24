@@ -250,6 +250,7 @@ export function placesController(
     const write = async (known: RecordValue<PlaceData> | undefined, change: PlacePatch) => {
       // A refresh can miss a place that a form is open on; the repository checks its version.
       const written = await repository.savePlace(known ?? place, change);
+      replaced.set(`${place.url} ${(known ?? place).etag}`, written.etag);
       own.saved(place.url, change, at);
       confirmed = {
         ...confirmed,
@@ -389,6 +390,7 @@ export function placesController(
     const at = own.begin();
     const save = async (on: RecordValue<VisitData>, change: VisitPatch) => {
       const written = await repository.saveVisit(on, change);
+      replaced.set(`${on.url} ${on.etag}`, written.etag);
       own.saved(visit.url, change, at);
       confirmed = {
         ...confirmed,
@@ -407,19 +409,30 @@ export function placesController(
       "Could not change this visit. Reload in case it changed elsewhere, then try again.",
     );
   };
-  /** Whether a record is still there to delete. One that has changed since is not. */
+  /**
+   * The versions this page replaced with its own saves, by address and version. A deletion that is
+   * tried again after them is of what the person saw.
+   */
+  const replaced = new Map<string, string | null | undefined>();
+  const isSame = (now: RecordValue<unknown>, seen: RecordValue<unknown>) => {
+    let { etag } = seen;
+    for (let key = `${now.url} ${etag}`; replaced.has(key); key = `${now.url} ${etag}`)
+      etag = replaced.get(key) as typeof etag;
+    return now.etag === etag;
+  };
+  /** The record to delete, if it is still there. One changed since by someone else is refused. */
   const stillThere = <T>(
     records: readonly RecordValue<T>[],
     seen: RecordValue<T>,
     kind: "Place" | "Visit" | "Journey",
   ) => {
     const now = records.find(({ url }) => url === seen.url);
-    if (now && now.etag !== seen.etag) throw new PlacesChangedError(kind);
-    return !!now;
+    if (now && !isSame(now, seen)) throw new PlacesChangedError(kind);
+    return now;
   };
   const removeVisit = (visit: RecordValue<VisitData>) => {
-    const work = async () => {
-      const deleted = await repository.removeVisit(visit);
+    const work = async (now = visit) => {
+      const deleted = await repository.removeVisit(now);
       confirmed = { ...confirmed, visits: without(confirmed.visits, visit.url) };
       return [deleted];
     };
@@ -428,7 +441,10 @@ export function placesController(
         what: visitName(visit.data.place),
         act: "delete",
         work,
-        again: async () => stillThere(confirmed.visits, visit, "Visit") && work(),
+        again: async () => {
+          const now = stillThere(confirmed.visits, visit, "Visit");
+          if (now) await work(now);
+        },
       },
       "Could not delete this visit. Reload in case it changed elsewhere, then try again.",
     );
@@ -476,8 +492,8 @@ export function placesController(
     const again = async () => {
       if (!stillThere(confirmed.places, seen.place, "Place")) return;
       // A visit that came or changed since would go too, and the person hasn't seen it.
-      const known = ({ url, etag }: RecordValue<VisitData>) =>
-        seen.visits.some((old) => old.url === url && old.etag === etag);
+      const known = (visit: RecordValue<VisitData>) =>
+        seen.visits.some((old) => old.url === visit.url && isSame(visit, old));
       if (!visits().every(known)) throw new PlacesChangedError("Place");
       await work();
     };

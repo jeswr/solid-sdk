@@ -110,8 +110,10 @@ export function createPendingSaves() {
       if (queue.status !== "error" && queue.status !== "conflict") return;
       told = true;
       // What couldn't be saved stays queued, so there is something to tell.
-      withdraw?.();
+      const old = withdraw;
       withdraw = service.onUnsaved?.(lost() as Unsaved);
+      // After the new one, so that a message they share stays.
+      old?.();
     }
     const releaseIdle = () => {
       settle();

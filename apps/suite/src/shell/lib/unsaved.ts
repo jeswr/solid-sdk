@@ -152,9 +152,9 @@ async function again(id: string, notice: Notice): Promise<void> {
     left.push(entry);
   }
   retrying.delete(id);
-  // Something else about it may have been lost meanwhile, which has the message now.
-  if (!notices.has(id)) toast.dismiss(id);
-  if (!inUse(session)) return;
-  if (!left.length) toast.success(`${DONE[act]} your ${what}`);
   for (const entry of left) show(entry);
+  // Only now: a message ends a frame after it is dismissed, and would take a new one with its id
+  // along. Something else about it may also have been lost meanwhile, and have the message.
+  if (!notices.has(id)) toast.dismiss(id);
+  if (!left.length && inUse(session)) toast.success(`${DONE[act]} your ${what}`);
 }

@@ -81,8 +81,10 @@ export class FormDraft {
     await this.flush(true);
     const lost = this.lost();
     if (!lost || this.listeners.size) return;
-    this.withdraw?.();
+    const old = this.withdraw;
     this.withdraw = tell(lost);
+    // After the new one, so that a message they share stays.
+    old?.();
   }
   private lost(): Unsaved | undefined {
     const { model, status } = this.state;

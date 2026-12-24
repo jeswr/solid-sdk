@@ -3,7 +3,7 @@
 // @vitest-environment jsdom
 // sst-tyyj: the Suite shows Trips' shared folders and a failed Type Index registration.
 // sst-lxmv: trip covers from other hosts load on click.
-import type { TripsRegistration } from "@jeswr/solid-trips";
+import { type TripsRegistration, TypeIndexSetupError } from "@jeswr/solid-trips";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
@@ -35,6 +35,19 @@ it("renders nothing when folders are private and registration succeeded", async 
     retryRegistration: vi.fn(),
   });
   expect(host.textContent).toBe("");
+});
+
+it("doesn't trouble a new account, which has no Type Index yet", async () => {
+  const store = (cause: Error) => ({
+    registration: { status: "failed" as const, message: cause.message, cause },
+    sharedFolders: [],
+    retryRegistration: vi.fn(),
+  });
+  await show(store(new TypeIndexSetupError("There is none", true)));
+  expect(host.textContent).toBe("");
+  await act(() => root?.unmount());
+  await show(store(new TypeIndexSetupError("It is shared")));
+  expect(host.textContent).toContain("It is shared");
 });
 
 it("says a shared folder refuses private writes and that Trips did not change it", async () => {

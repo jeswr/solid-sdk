@@ -366,3 +366,16 @@ it("never deletes a booking that has changed since it was seen", async () => {
     expect(bookings.get(hotel.id)?.location).toBe("Their street");
   }
 });
+
+it("never deletes a booking that was added to a deleted trip since", async () => {
+  const { state, leave, lost, at, trips, bookings, elsewhere } = setup();
+  state.removeTrip(lisbon.id);
+  await leave();
+  at.mode = "online";
+  const flight = { ...hotel, id: "https://pod.example/trips/reservations/2#it", title: "Flight" };
+  bookings.set(flight.id, flight);
+  elsewhere(lisbon.id, { reservations: [hotel.id, flight.id] });
+  expect(await again(lost[0])).toMatchObject({ act: "delete", changed: true });
+  expect(trips.has(lisbon.id)).toBe(true);
+  expect(bookings.size).toBe(2);
+});

@@ -713,8 +713,12 @@ export function createTripsState(
           trips: snapshot.trips.filter((trip) => !is(trip, id)),
         }),
         again: async (snapshot) => {
-          if (!snapshot.trips.some((trip) => trip.id === actual(id))) return snapshot;
+          const now = snapshot.trips.find((trip) => trip.id === actual(id));
+          if (!now) return snapshot;
           unchanged();
+          // A booking added since would go too, and the person hasn't seen it.
+          const seen = new Set(shown?.reservations.map(actual));
+          if (now.reservations.some((item) => !seen.has(item))) throw new ChangedSinceOpenedError();
           return operation.persist(snapshot);
         },
         persist: async (snapshot) => {
