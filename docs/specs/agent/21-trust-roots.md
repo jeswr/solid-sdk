@@ -9,53 +9,25 @@ proposed trust-root configuration version. Until it is adopted, the existing cla
 15, 16, 16b, 19, 20 and 40 remain in force, and no existing configuration, profile id or trace
 changes.
 
-Five decisions remain open in `sst-ans.342`.
+Revised 24 December 2026: the five decisions this draft left open and the six design gaps
+found on 16 December 2026 are now answered in clauses. The table says where. Nothing here is
+in force until the new configuration versions of TA-15 exist.
 
-1. How a profile authenticates a root on first resolution.
-2. How fresh evidence must be during an outage.
-3. What first-contact approval adds and what its retry can use.
-4. What evidence is kept for checking a recorded item after rotation.
-5. How configurations are versioned and legacy bindings migrated.
+| Question | Answered in |
+|---|---|
+| 1. How a profile authenticates a root on first resolution | TA-2 |
+| 2. How fresh evidence must be during an outage | TA-8 |
+| 3. What first-contact approval adds, and what its retry can use | TA-11 |
+| 4. What evidence is kept for checking a recorded item after rotation | TA-13 |
+| 5. How configurations are versioned and legacy bindings migrated | TA-15 |
+| 6. What a gate does when a known party's key changes and nothing signed says so | TA-18 |
+| 7. How long a revoked key can still be honoured | TA-7 |
+| 8. What happens when the preferred route is down and a weaker one answers | TA-10 |
+| 9. What a gate may fetch before it has verified anything | TA-19 |
+| 10. What a person accepts at first contact | TA-11, TA-18 |
+| 11. Whether a message refused because a lookup was down can be sent again | TA-20 |
 
-The review of 16 December 2026 found further design gaps. This draft states no rule for
-them yet. Each is an open question.
-
-6. **Key continuity.** With roots only, authenticating a WebID or `did:web` root comes down
-   to the HTTPS origin, and a pin is only a cache entry. A lapsed and re-registered
-   domain, a DNS takeover or a mis-issued certificate can then replace a root's or a
-   direct contact's key without the gate noticing. What a gate does with a key that changes
-   without an authenticated statement of supersession is not settled, nor whether a root
-   entry may constrain how it is authenticated. This is the main decision left within
-   question 1. The `pinned-key` paragraph of [Identity](12-identity.md) keys an approval pin
-   by both the party and the exact key, which treats a pin as a stored fact. Which reading
-   wins, that one or this draft's (§2, TA-6), is part of this question.
-7. **A bound on revocation delay.** TA-7 ends reuse at the earliest expiry on the path or the
-   local freshness limit, but nothing requires a profile to set that limit, and a `did:web`
-   document or a WebID profile carries no expiry. A revoked key is then honoured for as long
-   as the cache entry lives, and longer under TA-8 if an attacker can make the lookup
-   unavailable. Whether a profile must state a maximum cache lifetime for each kind of
-   evidence, and so a worst-case revocation delay, is open.
-8. **Route downgrade.** TA-10 asks a profile to order its routes but does not say what
-   happens when the preferred route is unreachable and a weaker one answers. Whether an
-   unreachable route counts as absent is open. Configuration downgrade is the subject of
-   BL-9 in [Baseline](20-baseline.md).
-9. **Fetch before integrity.** For a direct party or a first contact, the identifier in the
-   message is the address fetched before any proof is checked. That is a request chosen by
-   an unauthenticated sender, which can point inside the receiver's network, makes the
-   receiver do work before CORE-IN-18's limits apply, and tells the sender's host that the
-   message arrived. Which addresses resolution may fetch, when resolution for an identifier
-   no accepted root covers may happen, how it is rate-limited, and what each lookup reveals
-   (TF-9) are open.
-10. **What first-contact approval accepts.** The prompt of TA-11 shows a verified
-    fingerprint, but the root added is the identifier, and later messages verify against
-    whatever key the identifier then resolves to. How the prompt says this ties to question 6.
-11. **A lookup that failed at integrity.** A message refused because a lookup was down
-    (`indeterminate` with `lookup-failed`) would, under CORE-IN-2a of
-    [Decision Semantics](06-decision-semantics.md), be an identical retry when sent again and
-    so never be evaluated again. Whether such a message records a replay key is open.
-
-Each recommendation is marked `Proposed` with its open question number in the clause that
-depends on it. Clause ids in this draft start with `TA-` (trust anchor).
+Clause ids in this draft start with `TA-` (trust anchor).
 
 ## 1. Terms
 
@@ -79,6 +51,9 @@ gate can reuse while their bindings, scope and freshness still hold.
 **Direct party.** A person or organization the principal accepts by identifier for a stated
 scope. Its acceptance comes directly from the principal.
 
+**Continuity record.** The verification methods a gate last verified for a party, by role, and
+when. It is evidence that a key changed. It is not a trust root and authenticates nothing.
+
 ## 2. What the trust anchor store holds, and what it does not
 
 The store holds root entries only. Each entry names the root and the purposes and kinds of
@@ -88,7 +63,10 @@ it, when they added it and the approval they acted on.
 Resolved public keys, including any retained pins, and cached lookup answers belong in the
 resolution cache when they are eligible for reuse. Evidence kept for historical verification
 belongs with the record. Vetoes on parties, routes or keys belong in policy beside the store.
-The agent's own keys are held in separate local key custody.
+The agent's own keys are held in separate local key custody. The continuity record is kept
+apart from all of these. A pin that a person's approval creates under the `pinned-key` profile
+([Identity](12-identity.md)) keeps its meaning in the configurations that select that profile.
+Under this draft the same fact is an entry in the continuity record.
 
 ## 3. Resolution at check time
 
@@ -102,7 +80,7 @@ The agent's own keys are held in separate local key custody.
   configuration cannot change that cap. A lookup that would need a fourth reply gives
   `indeterminate` with `lookup-failed`, never acceptance (TF-7). Roots, including provisional roots, resolution
   caches, pending holds and first-contact approvals MUST be isolated between principals.
-- **TA-2. Authenticating the root.** **Proposed** (open question 1). A profile MUST state how it
+- **TA-2. Authenticating the root.** A profile MUST state how it
   authenticates each supported kind of root. For WebID or `did:web`, it MUST authenticate the
   configured HTTPS origin and verify the binding to the expected identifier under the profile's
   retrieval rules. For other explicitly supported DID methods it MUST follow the method's own
@@ -127,6 +105,36 @@ The agent's own keys are held in separate local key custody.
   recipient, including any registration for the data to be released. A direct party's acceptance
   extends only to its recorded scope. The domain profile's requirements for regulated authority still
   apply.
+- **TA-18. A key that changes.** The gate MUST keep a continuity record for each party it has
+  verified. When resolution gives a method for a known party and role that the record does not
+  hold, the gate MUST look for authenticated evidence of the change: a statement signed with
+  an earlier method of that party that the gate had verified, that is not blocked, and that was
+  still valid when the gate received the statement, or a
+  current signed answer, from a register that an accepted root covers, that binds the party to
+  the new method. With such evidence the gate uses the new method and updates the record.
+  Without it, control of the address is all that has been shown, and a person who took over the
+  address would show the same. The gate MUST NOT admit content or act on the new method alone.
+  Where the mandate or the domain profile lets the principal decide, the trust framework check
+  on a message, or the recipient check on an action, gives `ask-principal` with
+  `source-unknown`. For a message, TA-11 applies. For an action, step-up authorization applies
+  (CORE-OUT-7). The question MUST say that the key of a known party changed and that nothing
+  signed explains it, and MUST show both fingerprints and when the earlier one was last
+  verified. After a yes, the new method enters the continuity record when the renewed evaluation
+  passes, and not before. Where nobody may decide, the check gives `fail` with `source-unknown`. A profile
+  MUST say how long the continuity record is kept. When it no longer holds a party, the party is
+  a first contact again.
+- **TA-19. Fetching for a sender who is not yet verified.** Until integrity passes, an address
+  taken from a message was chosen by someone unknown. The limits of CORE-IN-18 MUST be applied
+  before anything is fetched. The gate MUST fetch over HTTPS, and only from public addresses. It
+  MUST check the address it is about to connect to, after name resolution and after every
+  redirect. A deployment for a closed network MAY list further addresses it allows. The request
+  MUST carry no credentials and nothing about the message beyond the identifier being resolved.
+  The profile MUST bound the number of fetches for one sender and to one host in a stated
+  period. The sender is not verified yet, so someone else can use up that bound in a sender's
+  name. Reaching it MUST NOT stop the gate from using a method it already holds for that party.
+  A lookup that a bound or an address rule prevents is one that could not be made:
+  `indeterminate` with `lookup-failed`. The profile MUST say what the host that is asked learns
+  (TF-9), which includes that a message naming the identifier arrived.
 
 ## 4. The resolution cache
 
@@ -139,11 +147,16 @@ The agent's own keys are held in separate local key custody.
   status assertion or verification method on the path, or the local freshness limit. The gate MUST
   apply current vetoes on every use and invalidate affected entries on a known change to the root,
   scope, key or status. Authenticated supersession of any path element MUST invalidate the
-  affected entries. For example, a root may replace its delegation to a register. The gate
+  affected entries. For example, a root may replace its delegation to a register. A profile MUST
+  state, for each kind of evidence it lets a gate reuse, the longest time the gate may reuse it,
+  whatever expiry the evidence carries or lacks. It MUST also state what follows from that: the
+  longest time a key or an acceptance can still be honoured after it was withdrawn, reuse
+  during an outage included (TA-8). A configuration or a domain profile MAY shorten these
+  times and MUST NOT lengthen them. The gate
   MUST NOT reuse a superseded route, even during an outage. It MUST recheck mutable conditions
   before an action with lasting effect under CORE-S-2. Historical receipt evidence MUST be kept
   apart from evidence eligible for a fresh decision.
-- **TA-8. Reuse during an outage.** **Proposed** (open question 2). When a lookup is unavailable,
+- **TA-8. Reuse during an outage.** When a lookup is unavailable,
   the gate MAY reuse a still-current verified entry only if the domain profile permits it and TA-6 and
   TA-7 are satisfied. Current denials, withdrawals and unresolved conflicts MUST take precedence
   over cached positive answers, even during an outage. Their verdicts follow TA-9 and TA-10.
@@ -165,7 +178,11 @@ The agent's own keys are held in separate local key custody.
   | An authenticated answer denies the requested authority or shows it was withdrawn. | `fail` with `source-not-authoritative` for a denial or `status-withdrawn` for withdrawal. Apply `prohibited` for a current policy veto. |
 
 - **TA-10. Conflict and the gate boundary.** A profile MUST define the order of routes and how to
-  handle conflicting answers. If conflicting authenticated answers remain unresolved under those
+  handle conflicting answers. A route that cannot be reached is not a route that does not
+  exist. When a route cannot be reached, the gate MUST NOT accept a party, a key or a scope on
+  the answer of a route that comes after it in that order. A denial, a block or a withdrawal
+  from a later route still counts (TA-8). Otherwise the check gives `indeterminate` with `lookup-failed`, unless
+  TA-8 allows the gate to reuse a current entry from the route that is down. If conflicting authenticated answers remain unresolved under those
   rules, the check MUST give `indeterminate` with `indeterminate-policy`. When required resolution
   fails or is indeterminate, the gate MUST withhold the affected content from the core and memory
   and prevent admission or release that depends on it. Inbound integrity must pass for later
@@ -177,9 +194,15 @@ cache during an outage gives `indeterminate` and `lookup-failed` on the check it
 integrity when it needs that lookup. Nothing is admitted or released on that result. The existing
 reason codes cover these cases.
 
+- **TA-20. A lookup that failed at integrity.** When integrity gives `indeterminate` with
+  `lookup-failed`, no sender has been established, so the message has no replay key
+  (CORE-IN-2a). The gate MUST NOT record one. The same message sent again inside its time window
+  is a first delivery and is evaluated. The gate MAY keep the digest of the message, to count
+  attempts against the bounds of TA-19 and for nothing else.
+
 ## 6. First contact
 
-- **TA-11. First-contact approval.** **Proposed** (open question 3). First contact is the hold
+- **TA-11. First-contact approval.** First contact is the hold
   of CORE-IN-19, and the hold rules of CORE-C-7 in
   [Decision Semantics](06-decision-semantics.md) and CORE-E-14 in [Core](01-core.md) apply to
   it unchanged: the message is held and reaches neither the core nor memory, the gate builds
@@ -190,7 +213,9 @@ reason codes cover these cases.
   of the identifier independently of the held message, and MUST verify the held message's
   proof using that independently established method. The question shows the principal the
   identifier, the verified fingerprint, the expiry, and the scope the principal is asked to
-  accept. Where the scope or any description of the sender comes from the held message, the
+  accept. The question MUST say in plain words that a yes accepts whoever controls that
+  identifier, for that scope and until that expiry, and that a later change of key which
+  nothing signed explains is asked about again (TA-18). Where the scope or any description of the sender comes from the held message, the
   question shows it as what the sender says (CORE-C-7). The record MUST name
   `source-unknown` and the question put to the principal.
 
@@ -214,7 +239,7 @@ reason codes cover these cases.
 
 ## 7. Historical evidence
 
-- **TA-13. Checking the exact recorded item.** **Proposed** (open question 4). The receipt record
+- **TA-13. Checking the exact recorded item.** The receipt record
   MUST bind the item's digest and local first receipt or recording time to the principal, the
   configuration in force and the authenticated path. The record MUST retain the principal's root
   acceptance in effect at that time, the public verification method and its validity, and the
@@ -236,7 +261,7 @@ reason codes cover these cases.
 
 ## 9. Configuration versions
 
-- **TA-15. Adoption and migration.** **Proposed** (open question 5). Adoption MUST publish a new
+- **TA-15. Adoption and migration.** Adoption MUST publish a new
   baseline configuration version and a new direct-contact configuration version, with conformance
   claims for each. The direct-contact configuration uses the `direct-contact` trust framework
   profile in place of `pinned-list`. It resolves the methods of parties the principal has accepted
@@ -250,10 +275,10 @@ reason codes cover these cases.
 |---|---|---|
 | Section 6, CORE-K-1 to CORE-K-4, CORE-E-14 | [Core](01-core.md) | K-1 scopes direct roots. K-2 separates verified lookup evidence from its reuse in a cache. K-3 puts party and route vetoes in policy. K-4 extends principal isolation to roots, caches, pending holds and first-contact approvals. The hold of a first-contact message is a hold under CORE-E-14; this draft adds the approval bindings of TA-11 to it. |
 | CORE-E-1, CORE-E-4, CORE-S-1 and CORE-S-2, section 9 | [Core](01-core.md) | What is established before content is admitted or an action is taken includes the resolved signer and its path. Status, expiry and policy changes govern evidence and reuse. The reasons distinguish no route, missing key, unavailable or invalid resolution, and verified denial or withdrawal. |
-| CORE-IN-19, CORE-IN-22, CORE-C-7 | [Decision Semantics](06-decision-semantics.md) | First contact is the hold of CORE-IN-19 under CORE-C-7. Its approval binds the receiving principal, sender's actor and party, held digest, verified fingerprint, exact scope and expiry. The successful retry consumes the approval and publishes the root atomically. A hold under CORE-IN-22 adds no root. |
+| CORE-IN-2a, CORE-IN-18, CORE-IN-19, CORE-IN-22, CORE-C-7, CORE-OUT-3 | [Decision Semantics](06-decision-semantics.md) | First contact is the hold of CORE-IN-19 under CORE-C-7. Its approval binds the receiving principal, sender's actor and party, held digest, verified fingerprint, exact scope and expiry. The successful retry consumes the approval and publishes the root atomically. CORE-IN-19 also covers a known party whose key changed with no authenticated evidence of the change (TA-18). CORE-IN-2a records no replay key for a message whose integrity check gave `lookup-failed` (TA-20). A hold under CORE-IN-22 adds no root. |
 | CORE-IN-1, CORE-IN-3 to CORE-IN-7, CORE-OUT-3, CORE-C-1 | [Decision Semantics](06-decision-semantics.md) | Integrity resolves the signer independently and keeps failed content from the core and memory. Source acceptance is decided for each claim, subject and purpose, and acceptance cannot carry to another kind of claim. Records show both paths and their freshness and the key used. Mandate issuers and actual outbound recipients use the same binding rules. |
 | TF-2 to TF-7, opening definition, checks and profiles | [Trust framework](16-trust-framework.md) | TF-2 records scoped direct-party roots. TF-3 authenticates root identifiers. TF-4 authenticates each delegation and discovers the next method. TF-5 binds the signed party, scope, status, validity and method. An authenticated register may serve a method under the profile. TF-6 records identity and authority evidence and freshness per hop. TF-7 covers conflict, outage and cache use. The register-chain steps and North Bank example follow the register's binding to the bank's key. The new direct-contact profile replaces `pinned-list` in the new configuration. Presented federation chains use the same root bootstrap. For `trusted-index`, the index signs for its own properties and each source signature has its own path. |
-| ID-1 to ID-5, ID-8, `pinned-key`, `webid`, `did`, `email-endpoint` | [Identity](12-identity.md) | The `pinned-key` paragraph on what is keyed by the party's address and what by the key's thumbprint keys an approval pin by both; whether that pin is a stored fact or a cache entry is open question 6. Parties are named by identifiers, with `kid` selecting a method within an authenticated binding. The new baseline uses resolvable methods and their validity history. Exact historical items use local receipt time and current key blocks. First-contact fingerprint evidence applies to one approval and retry. Record-key delegations have independently verified provisioning records. For legacy undated Turtle and JSON, the verifier checks the signer at local load time and logs a setup warning. The profiles state accepted DID methods, WebID retrieval rules and evidence that binds a mailbox to an identity. |
+| ID-1 to ID-5, ID-8, `pinned-key`, `webid`, `did`, `email-endpoint` | [Identity](12-identity.md) | The `pinned-key` paragraph on what is keyed by the party's address and what by the key's thumbprint keys an approval pin by both; in the new configuration that pin is an entry in the continuity record (TA-18), and never authenticates a key by itself. Parties are named by identifiers, with `kid` selecting a method within an authenticated binding. The new baseline uses resolvable methods and their validity history. Exact historical items use local receipt time and current key blocks. First-contact fingerprint evidence applies to one approval and retry. Record-key delegations have independently verified provisioning records. For legacy undated Turtle and JSON, the verifier checks the signer at local load time and logs a setup warning. The profiles state accepted DID methods, WebID retrieval rules and evidence that binds a mailbox to an identity. |
 | AY-4 and AY-7, introduction, `jws`, `data-integrity`, `origin-hosted` | [Authenticity](15-authenticity.md) | Results include the resolved method and evidence path, fingerprint and verification time. Unavailable resolution and invalid bindings have distinct outcomes. JWS and Data Integrity resolve keys independently of message-supplied keys or URLs. Origin-hosted verification fetches the address authenticated by the register and records that path. |
 | RL-8 and the certifier example | [Reliance](16b-reliance.md) | A direct contact is accepted within the approved scope. Approval to rely on a particular statement still covers one action. A certifier's authority comes from the applicable framework path. |
 | AC-10 and AC-14, witnessed ranges and ledger inputs | [Accountability](19-accountability.md) | The forum independently resolves role-bound methods for the witness, subject actor, dedicated gate key and segment proofs. Ledger inputs identify the resolution evidence. The verifier keeps historical key and delegation evidence for ranges checked after ordinary rotation. Witness independence and actor and party checks still apply. |
@@ -281,3 +306,10 @@ reason codes cover these cases.
   evidence, including an outage without a usable cache. That outline MUST require
   `indeterminate` with `lookup-failed` on the affected check and show that no dependent content
   was stored and no dependent action released.
+
+## Open questions
+
+- Whether a root entry may fix how the root is authenticated, for example by naming the one key
+  that may authenticate it.
+- The times a profile states under TA-7 and TA-18, and the bounds under TA-19. Each profile
+  version that adopts this draft has to choose them.
