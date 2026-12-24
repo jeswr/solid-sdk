@@ -1,0 +1,266 @@
+// AUTHORED-BY Claude Opus 5.6
+/**
+ * Filters written as text: `(today | overdue) & #Work & !@waiting`. `&` is and, `|` is or, `!` is
+ * not, and brackets group. Everything between those signs is one condition.
+ */
+import { inputLocale } from "../format/locale";
+import { parseQuickAdd } from "../quickadd";
+import { addDays, localDayKey } from "./days";
+import { type LabelProject, labelUnion } from "./labels";
+import { matchesText } from "./search";
+import { taskDayKey } from "./today";
+import type { TaskView } from "./types";
+
+export interface QueryProject extends LabelProject {
+  sections?: readonly { id: string; name: string }[];
+}
+export interface QueryContext {
+  now: Date;
+  webId: string;
+  projects: readonly QueryProject[];
+}
+/** Decides one task; built once per list so that names are looked up only once. */
+type Test = (task: TaskView) => boolean;
+type Condition = (ctx: QueryContext) => Test;
+export type ParsedQuery = { matches: Condition; error?: undefined } | { error: string };
+
+export const MAX_QUERY = 500;
+
+const day = (test: (key: string | undefined, today: string, now: Date) => boolean): Condition => {
+  return ({ now }) => {
+    const today = localDayKey(now);
+    return (task) => test(taskDayKey(task), today, now);
+  };
+};
+const within = (days: number): Condition =>
+  day(
+    (key, today, now) => key !== undefined && key >= today && key < localDayKey(addDays(now, days)),
+  );
+
+const fixed = new Map<string, Condition>(
+  Object.entries({
+    all: () => () => true,
+    today: day((key, today) => key === today),
+    tomorrow: day((key, _, now) => key === localDayKey(addDays(now, 1))),
+    yesterday: day((key, _, now) => key === localDayKey(addDays(now, -1))),
+    overdue: day((key, today) => key !== undefined && key < today),
+    "no date": day((key) => key === undefined),
+    recurring: () => (task) => task.recurring,
+    "no priority": () => (task) => task.priority === 4,
+    "no labels": () => (task) => task.labelIds.length === 0,
+    "no section": () => (task) => task.sectionId === undefined,
+    subtask: () => (task) => task.parentId !== undefined,
+    "assigned to me":
+      ({ webId }) =>
+      (task) =>
+        task.assignee === webId,
+    "assigned to others":
+      ({ webId }) =>
+      (task) =>
+        task.assignee !== undefined && task.assignee !== webId,
+    assigned: () => (task) => task.assignee !== undefined,
+    unassigned: () => (task) => task.assignee === undefined,
+  } satisfies Record<string, Condition>),
+);
+/** Other ways people write the same thing, Todoist's among them. */
+const aliases = new Map(
+  Object.entries({
+    "view all": "all",
+    "over due": "overdue",
+    od: "overdue",
+    "no due date": "no date",
+    "no due": "no date",
+    repeating: "recurring",
+    "no label": "no labels",
+    "sub-task": "subtask",
+    "sub-tasks": "subtask",
+    subtasks: "subtask",
+    "assigned to: me": "assigned to me",
+    "assigned to: others": "assigned to others",
+  }),
+);
+
+/** `work*` matches every name that starts with "work". */
+function nameMatcher(pattern: string): (name: string) => boolean {
+  const parts = pattern.toLowerCase().split("*");
+  if (parts.length === 1) return (name) => name.toLowerCase() === parts[0];
+  const [first = "", ...rest] = parts;
+  const last = rest.pop() as string;
+  return (name) => {
+    const text = name.toLowerCase();
+    if (!text.startsWith(first)) return false;
+    let at = first.length;
+    for (const part of rest) {
+      const found = text.indexOf(part, at);
+      if (found < 0) return false;
+      at = found + part.length;
+    }
+    return text.length - last.length >= at && text.endsWith(last);
+  };
+}
+
+function dayOf(phrase: string, now: Date): string | undefined {
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const { due, title, recurrence } = parseQuickAdd(phrase, { now, tz, locale: inputLocale() });
+  if (!due || title || recurrence) return undefined;
+  return due.kind === "date" ? due.date : localDayKey(new Date(due.dateTime));
+}
+
+/** A date is read again each time, so "due before: friday" keeps meaning the next Friday. */
+function dated(phrase: string, test: (key: string, wanted: string) => boolean): Condition {
+  if (!dayOf(phrase, new Date())) throw new Error(`"${phrase}" is not a date Tasks can read.`);
+  return ({ now }) => {
+    // Checked above. On a day when it can't be read, no comparison with it holds.
+    const wanted = dayOf(phrase, now) as string;
+    return (task) => {
+      const key = taskDayKey(task);
+      return key !== undefined && test(key, wanted);
+    };
+  };
+}
+
+function condition(text: string): Condition {
+  const term = text.toLowerCase().replace(/\s+/g, " ");
+  const known = fixed.get(aliases.get(term) ?? term);
+  if (known) return known;
+  const priority = /^(?:p|priority )([1-4])$/.exec(term);
+  if (priority) return () => (task) => task.priority === Number(priority[1]);
+  const days = /^(?:next )?(\d{1,3}) days?$/.exec(term);
+  if (days) return within(Number(days[1]));
+  const search = /^search:\s*(.+)$/i.exec(text);
+  if (search) return () => (task) => matchesText(task, search[1] as string);
+  const name = text.slice(1).trim();
+  if (/^[@#/]/.test(text) && !name)
+    throw new Error(
+      `Write a ${text[0] === "@" ? "label" : text[0] === "#" ? "project" : "section"} name after ${text[0]}.`,
+    );
+  if (text.startsWith("@"))
+    return ({ projects }) => {
+      const matches = nameMatcher(name);
+      const ids = new Set(
+        labelUnion(projects, [])
+          .filter((label) => matches(label.name))
+          .flatMap((label) =>
+            label.members.map((member) => `${member.projectUrl} ${member.labelId}`),
+          ),
+      );
+      return (task) => task.labelIds.some((id) => ids.has(`${task.projectUrl} ${id}`));
+    };
+  if (text.startsWith("#"))
+    return ({ projects }) => {
+      const matches = nameMatcher(name);
+      const urls = new Set(
+        projects.filter((project) => matches(project.title)).map((project) => project.url),
+      );
+      return (task) => urls.has(task.projectUrl);
+    };
+  if (text.startsWith("/"))
+    return ({ projects }) => {
+      const matches = nameMatcher(name);
+      const ids = new Set(
+        projects.flatMap((project) =>
+          (project.sections ?? [])
+            .filter((section) => matches(section.name))
+            .map((section) => section.id),
+        ),
+      );
+      return (task) => task.sectionId !== undefined && ids.has(task.sectionId);
+    };
+  const bound = /^(?:due |date )?(before|after):?\s+(.+)$/.exec(term);
+  if (bound)
+    return dated(
+      bound[2] as string,
+      bound[1] === "before" ? (key, wanted) => key < wanted : (key, wanted) => key > wanted,
+    );
+  const on = /^(?:(?:due|date):?\s+)?(.+)$/.exec(term)?.[1] as string;
+  if (dayOf(on, new Date())) return dated(on, (key, wanted) => key === wanted);
+  throw new Error(`Tasks doesn't know "${text}". To look for words, write "search: ${text}".`);
+}
+
+/** Operators split conditions; `\` before one keeps it as part of a name. */
+function tokens(text: string): string[] {
+  const result: string[] = [];
+  let word = "";
+  const end = () => {
+    if (word.trim()) result.push(`=${word.trim()}`);
+    word = "";
+  };
+  for (let at = 0; at < text.length; at++) {
+    const char = text[at] as string;
+    if (char === "\\" && at + 1 < text.length) word += text[++at];
+    else if ("&|()".includes(char) || (char === "!" && !word.trim())) {
+      end();
+      result.push(char);
+    } else word += char;
+  }
+  end();
+  return result;
+}
+
+/** Never throws: text that cannot be read comes back with a sentence that says why. */
+export function parseQuery(text: string): ParsedQuery {
+  const list = tokens(text);
+  let at = 0;
+  const either = (): Condition => {
+    const parts = [both()];
+    while (list[at] === "|") {
+      at++;
+      parts.push(both());
+    }
+    if (parts.length === 1) return parts[0] as Condition;
+    return (ctx) => {
+      const tests = parts.map((part) => part(ctx));
+      return (task) => tests.some((test) => test(task));
+    };
+  };
+  const both = (): Condition => {
+    const parts = [one()];
+    while (list[at] === "&") {
+      at++;
+      parts.push(one());
+    }
+    if (parts.length === 1) return parts[0] as Condition;
+    return (ctx) => {
+      const tests = parts.map((part) => part(ctx));
+      return (task) => tests.every((test) => test(task));
+    };
+  };
+  const one = (): Condition => {
+    const token = list[at++];
+    if (token === "!") {
+      const inner = one();
+      return (ctx) => {
+        const test = inner(ctx);
+        return (task) => !test(task);
+      };
+    }
+    if (token === "(") {
+      const inner = either();
+      if (list[at++] !== ")") throw new Error("A bracket is not closed.");
+      return inner;
+    }
+    if (token?.startsWith("=")) return condition(token.slice(1));
+    throw new Error(
+      token === undefined
+        ? "Something is missing at the end."
+        : `Something is missing before "${token}".`,
+    );
+  };
+  try {
+    if (!list.length) throw new Error("Write what to look for, such as today & p1.");
+    if (text.length > MAX_QUERY) throw new Error(`Keep the filter under ${MAX_QUERY} characters.`);
+    const matches = either();
+    if (at < list.length)
+      throw new Error(
+        list[at] === ")"
+          ? "There is a closing bracket too many."
+          : "Join conditions with & (and) or | (or).",
+      );
+    return { matches };
+  } catch (error) {
+    return { error: (error as Error).message };
+  }
+}
+
+/** Keeps a name's own signs from being read as operators. */
+export const quoteName = (name: string) => name.replace(/[&|()\\]/g, "\\$&");

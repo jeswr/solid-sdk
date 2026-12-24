@@ -378,18 +378,21 @@ describe("Upcoming", () => {
       host.querySelector('.tsk-day-cell[data-day-key="2026-11-02"]')?.getAttribute("aria-label"),
     ).toContain("1 task");
     expect(host.querySelector(".tsk-day-cell[data-today]")).not.toBeNull();
-    expect([...host.querySelectorAll("h2")].map((heading) => heading.textContent)).not.toContain(
-      "Overdue",
-    );
+    // What is late still needs a day, so the week that holds today starts with it.
+    expect(titles(region(host, "Overdue"))).toEqual(["Late"]);
     expect(titles(host)).not.toContain("Future");
-    expect(titles(host)).not.toContain("Late");
     await click(host.querySelector('[aria-label="Next week"]') as Element);
+    expect(titles(host)).not.toContain("Late");
     expect(host.querySelector(".tsk-day-cell")?.getAttribute("data-day-key")).toBe("2026-11-08");
     await click(host.querySelector('[aria-label="Previous week"]') as Element);
     expect(host.querySelector(".tsk-day-cell")?.getAttribute("data-day-key")).toBe("2026-11-01");
     await click(button("Today", host));
     expect(host.querySelector(".tsk-day-cell")?.getAttribute("data-day-key")).toBe("2026-11-02");
-    expect(titles(host)).not.toContain("Late");
+    expect(titles(region(host, "Overdue"))).toEqual(["Late"]);
+    expect(host.querySelector('h2[data-day-key="2026-11-02"]')?.textContent).toMatch(/^Today · /);
+    expect(host.querySelector('h2[data-day-key="2026-11-03"]')?.textContent).toMatch(
+      /^Tomorrow · /,
+    );
     const cell = host.querySelector('.tsk-day-cell[data-day-key="2026-11-04"]') as HTMLElement;
     cell.scrollIntoView = vi.fn();
     await click(cell);

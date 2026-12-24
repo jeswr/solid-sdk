@@ -1,7 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { requireHttp } from "../model/rdf";
 import { addDays, localDayKey } from "./days";
-import { type LabelProject, labelUnion } from "./labels";
+import { labelUnion } from "./labels";
+import { parseQuery, type QueryProject, quoteName } from "./query";
 import { matchesText } from "./search";
 import { taskDayKey } from "./today";
 import type { PriorityLevel, TaskView } from "./types";
@@ -17,6 +18,12 @@ export interface FilterQuery {
   text?: string;
   includeCompleted?: boolean;
 }
+/** A filter written as text (see query.ts). Releases that only know version 1 skip it. */
+export interface WrittenFilter {
+  v: 2;
+  text: string;
+}
+export type AnyFilter = FilterQuery | WrittenFilter;
 const fields = new Set([
   "v",
   "projects",
@@ -30,9 +37,13 @@ const fields = new Set([
 const dueValues = ["overdue", "today", "next7", "none", "any"];
 
 /** Stored pod data is untrusted. Unsupported versions and malformed queries are skipped. */
-export function parseFilterQuery(payload: string): FilterQuery | undefined {
+export function parseFilterQuery(payload: string): AnyFilter | undefined {
   try {
     const value = JSON.parse(payload);
+    if (value?.v === 2)
+      return typeof value.text === "string" && !parseQuery(value.text).error
+        ? { v: 2, text: value.text }
+        : undefined;
     if (
       !value ||
       typeof value !== "object" ||
@@ -64,7 +75,7 @@ export function parseFilterQuery(payload: string): FilterQuery | undefined {
   }
 }
 
-export function serializeFilterQuery(query: FilterQuery): string {
+export function serializeFilterQuery(query: AnyFilter): string {
   const payload = JSON.stringify(query);
   if (!parseFilterQuery(payload)) throw new TypeError("Invalid filter query.");
   return payload;
@@ -73,7 +84,7 @@ export function serializeFilterQuery(query: FilterQuery): string {
 export interface SavedFilter {
   iri: string;
   name: string;
-  query: FilterQuery;
+  query: AnyFilter;
 }
 export function savedFilters(
   views: readonly { iri: string; name: string; payload: string }[],
@@ -87,11 +98,17 @@ export function savedFilters(
 /** AND across fields, OR within each list. Next 7 days includes today through day + 6. */
 export function filterTasks(
   tasks: readonly TaskView[],
-  query: FilterQuery,
-  projects: readonly LabelProject[],
+  query: AnyFilter,
+  projects: readonly QueryProject[],
   now: Date,
   webId: string,
 ): TaskView[] {
+  if (query.v === 2) {
+    const parsed = parseQuery(query.text);
+    if (parsed.error !== undefined) return [];
+    const matches = parsed.matches({ now, webId, projects });
+    return tasks.filter((task) => task.state === "open" && matches(task));
+  }
   const today = localDayKey(now);
   const end = localDayKey(addDays(now, 7));
   const labels = labelUnion(projects, tasks).filter((label) =>
@@ -127,4 +144,29 @@ export function filterTasks(
         return true;
     }
   });
+}
+
+/** The ticked choices as text, so someone can start from them and refine. */
+export function writeFilter(query: FilterQuery, projects: readonly QueryProject[]): string {
+  const any = (terms: string[]) => (terms.length > 1 ? [`(${terms.join(" | ")})`] : terms);
+  const due: Record<FilterDue, string[]> = {
+    any: [],
+    overdue: ["overdue"],
+    today: ["today"],
+    next7: ["7 days"],
+    none: ["no date"],
+  };
+  return [
+    ...any(
+      (query.projects ?? []).flatMap((url) => {
+        const project = projects.find((project) => project.url === url);
+        return project ? [`#${quoteName(project.title)}`] : [];
+      }),
+    ),
+    ...any((query.labels ?? []).map((name) => `@${quoteName(name)}`)),
+    ...any((query.priorities ?? []).map((priority) => `p${priority}`)),
+    ...due[query.due ?? "any"],
+    ...(query.assignedToMe ? ["assigned to me"] : []),
+    ...(query.text?.trim() ? [`search: ${quoteName(query.text.trim())}`] : []),
+  ].join(" & ");
 }

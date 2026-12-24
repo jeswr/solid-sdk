@@ -22,17 +22,87 @@ import { useId, useRef, useState } from "react";
 import { useRoutePathname } from "@/lib/route-params";
 import { unionLabels } from "../lib/model/tracker";
 import {
+  type AnyFilter,
   type FilterDue,
   type FilterQuery,
+  filterTasks,
   type SavedFilter,
   savedFilters,
+  writeFilter,
 } from "../lib/views/filter-query";
+import { parseQuery } from "../lib/views/query";
+import { queryProjects } from "../lib/views/query-projects";
 import type { PriorityLevel } from "../lib/views/types";
+import { useNow } from "../state/clock";
 import { deleteFilter } from "../state/delete-with-undo";
 import { useTasks } from "../state/tasks-context";
 import "./filters.css";
 
 export const filterHref = (iri: string) => `/tasks/filters/${iri.split("#view-")[1]}`;
+
+const EXAMPLES = [
+  ["(today | overdue) & p1", "urgent and due now"],
+  ["7 days & !@waiting", "this week, without a label"],
+  ["#Work & no date", "one project's undated tasks"],
+  ["assigned to me & due before: friday", "yours, soon"],
+] as const;
+
+/** The filter as text, with what it finds as it is typed. */
+function WrittenQuery({
+  id,
+  text,
+  onChange,
+}: {
+  id: string;
+  text: string;
+  onChange: (text: string) => void;
+}) {
+  const tasks = useTasks();
+  const now = useNow();
+  const error = parseQuery(text).error;
+  const count = error
+    ? 0
+    : filterTasks(tasks.views, { v: 2, text }, queryProjects(tasks.projects), now, tasks.webId)
+        .length;
+  return (
+    <div className="tsk-filter-written">
+      <label htmlFor={`${id}-query`}>
+        Show tasks that match
+        <Input
+          id={`${id}-query`}
+          name="query"
+          autoFocus
+          autoCapitalize="none"
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="today & p1"
+          value={text}
+          aria-invalid={Boolean(text.trim() && error) || undefined}
+          aria-describedby={`${id}-found`}
+          onChange={(event) => onChange(event.target.value)}
+        />
+      </label>
+      <p id={`${id}-found`} role="status" data-error={Boolean(text.trim() && error) || undefined}>
+        {error ?? `${count} ${count === 1 ? "task matches" : "tasks match"} now`}
+      </p>
+      <p>
+        Use <code>&amp;</code> for and, <code>|</code> for or, <code>!</code> for not, and brackets
+        to group. <code>#</code> is a project, <code>@</code> a label and <code>/</code> a section.
+        Only open tasks are shown.
+      </p>
+      <ul aria-label="Examples">
+        {EXAMPLES.map(([example, meaning]) => (
+          <li key={example}>
+            <button type="button" onClick={() => onChange(example)}>
+              <code>{example}</code>
+            </button>{" "}
+            {meaning}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
 
 /** Uncontrolled form values remain editable drafts until a validated conditional write. */
 function FilterDialog({
@@ -55,7 +125,9 @@ function FilterDialog({
   );
   const router = useRouter();
   const id = useId();
-  const query = filter?.query ?? { v: 1 };
+  const query: FilterQuery = filter?.query.v === 1 ? filter.query : { v: 1 };
+  const [written, setWritten] = useState(filter?.query.v === 2 ? filter.query.text : undefined);
+  const form = useRef<HTMLFormElement>(null);
   const labels = new Map(
     [...unionLabels(tasks.projects.map((project) => project.tracker))].map(([key, categories]) => [
       key,
@@ -65,6 +137,16 @@ function FilterDialog({
   for (const name of query.labels ?? []) labels.set(name.toLowerCase(), name);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
+  const chosen = (data: FormData): FilterQuery => ({
+    v: 1,
+    projects: data.getAll("projects").map(String),
+    labels: data.getAll("labels").map(String),
+    priorities: data.getAll("priorities").map(Number) as PriorityLevel[],
+    due: String(data.get("due")) as FilterDue,
+    text: String(data.get("text")),
+    assignedToMe: data.has("assignedToMe"),
+    includeCompleted: data.has("includeCompleted"),
+  });
   const title = renameOnly ? "Rename filter" : filter ? "Edit filter" : "New filter";
   return (
     <Dialog
@@ -85,6 +167,7 @@ function FilterDialog({
           <DialogDescription>Name a query to reopen from Filters.</DialogDescription>
         </DialogHeader>
         <form
+          ref={form}
           className="tsk-filter-form"
           onSubmit={(event) => {
             event.preventDefault();
@@ -92,18 +175,16 @@ function FilterDialog({
             const data = new FormData(event.currentTarget);
             const name = String(data.get("name")).trim();
             if (!name) return;
-            const next: FilterQuery = renameOnly
-              ? query
-              : {
-                  v: 1,
-                  projects: data.getAll("projects").map(String),
-                  labels: data.getAll("labels").map(String),
-                  priorities: data.getAll("priorities").map(Number) as PriorityLevel[],
-                  due: String(data.get("due")) as FilterDue,
-                  text: String(data.get("text")),
-                  assignedToMe: data.has("assignedToMe"),
-                  includeCompleted: data.has("includeCompleted"),
-                };
+            const next: AnyFilter =
+              renameOnly && filter
+                ? filter.query
+                : written === undefined
+                  ? chosen(data)
+                  : { v: 2, text: written.trim() };
+            if (next.v === 2 && parseQuery(next.text).error) {
+              form.current?.querySelector<HTMLElement>('[name="query"]')?.focus();
+              return;
+            }
             setBusy(true);
             setError(false);
             void tasks.cache
@@ -124,7 +205,10 @@ function FilterDialog({
               Filter name
               <Input id={`${id}-name`} name="name" required defaultValue={filter?.name ?? ""} />
             </label>
-            {!renameOnly && (
+            {!renameOnly && written !== undefined && (
+              <WrittenQuery id={id} text={written} onChange={setWritten} />
+            )}
+            {!renameOnly && written === undefined && (
               <>
                 <fieldset className="tsk-filter-projects">
                   <legend>Projects</legend>
@@ -205,6 +289,22 @@ function FilterDialog({
                   />
                   Include completed
                 </label>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="tsk-filter-switch"
+                  onClick={() => {
+                    if (form.current)
+                      setWritten(
+                        writeFilter(
+                          chosen(new FormData(form.current)),
+                          queryProjects(tasks.projects),
+                        ),
+                      );
+                  }}
+                >
+                  Write it as text, with and, or and not
+                </Button>
               </>
             )}
           </fieldset>

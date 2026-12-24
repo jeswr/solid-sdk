@@ -25,7 +25,7 @@ import { archivedFamily, archivedProjects } from "../lib/views/archived";
 import { runBulk } from "../lib/views/bulk";
 import { completedHistoryToKeep, completedParentsToKeep } from "../lib/views/clear-completed";
 import { type CompletionPlan, planComplete, planUndo } from "../lib/views/completion";
-import { type FilterQuery, serializeFilterQuery } from "../lib/views/filter-query";
+import { type AnyFilter, serializeFilterQuery } from "../lib/views/filter-query";
 import { type DropPosition, positionForDrop } from "../lib/views/positions";
 import { projectColour } from "../lib/views/project-colours";
 import { compareTasks } from "../lib/views/project-groups";
@@ -2158,7 +2158,7 @@ export class TasksCache {
     return run;
   }
   /** Personal filters always live on the user's Inbox, including when a shared project is open. */
-  saveFilter(name: string, query: FilterQuery, iri?: string, original?: SavedViewDef) {
+  saveFilter(name: string, query: AnyFilter, iri?: string, original?: SavedViewDef) {
     const payload = serializeFilterQuery(query);
     const inbox = this.snapshot.projects.find((project) => project.url === this.inboxUrl);
     if (!inbox) return Promise.resolve(undefined);
