@@ -9,6 +9,7 @@ export type TasksCommand =
   | { type: "focus" | "reorder" | "extend"; direction: -1 | 1 }
   | { type: "priority"; level: PriorityLevel }
   | { type: "reschedule"; days: 1 | 7 }
+  | { type: "nest"; outdent: boolean }
   | {
       type:
         | "open"
@@ -38,6 +39,10 @@ interface KeyInput {
 /** The Tasks scope deliberately reserves Space/x for selection. */
 export function tasksCommand(key: KeyInput): TasksCommand | undefined {
   if (key.editable || key.isComposing) return;
+  // Tab always leaves the list, so nesting has keys of its own. `]` needs AltGr on some keyboards,
+  // which is why the arrows do it too.
+  if (key.ctrlKey && !key.metaKey && !key.altKey && !key.shiftKey && /^[[\]]$/.test(key.key))
+    return { type: "nest", outdent: key.key === "[" };
   if (key.ctrlKey || key.metaKey)
     return !key.altKey && !key.shiftKey && key.key.toLowerCase() === "a"
       ? { type: "selectAll" }
@@ -45,6 +50,8 @@ export function tasksCommand(key: KeyInput): TasksCommand | undefined {
   if (key.altKey) {
     if (!key.shiftKey && (key.key === "ArrowUp" || key.key === "ArrowDown"))
       return { type: "reorder", direction: key.key === "ArrowUp" ? -1 : 1 };
+    if (key.shiftKey && (key.key === "ArrowLeft" || key.key === "ArrowRight"))
+      return { type: "nest", outdent: key.key === "ArrowLeft" };
     return;
   }
   if (key.shiftKey) {

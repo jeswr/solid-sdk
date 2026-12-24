@@ -97,6 +97,14 @@ function projectTasks(project: StoredProject, items: StoredTask[]) {
   }
   return { items: valid, views, warningCount };
 }
+/** A task read again with nothing changed stays the object it was, so nothing redraws for it. */
+function sameItems(previous: StoredTask[] | undefined, items: StoredTask[]): StoredTask[] {
+  const before = new Map(previous?.map((item) => [item.url, item]));
+  return items.map((item) => {
+    const known = before.get(item.url);
+    return known && item.etag !== null && known.etag === item.etag ? known : item;
+  });
+}
 interface Pending {
   apply: Patch;
   urls: string[];
@@ -118,6 +126,14 @@ const LOADING_REPORT_MS = 200;
 const replaceProject = (state: TasksSnapshot, project: StoredProject): TasksSnapshot => ({
   ...state,
   projects: [...state.projects.filter((item) => item.url !== project.url), project],
+});
+/** A project just made has no tasks to wait for, so it can be typed into at once. */
+const newProject = (state: TasksSnapshot, project: StoredProject): TasksSnapshot => ({
+  ...replaceProject(state, project),
+  tasks: {
+    ...state.tasks,
+    [project.url]: state.tasks[project.url] ?? { status: "ready", items: [] },
+  },
 });
 function replaceTask(
   state: TasksSnapshot,
@@ -176,6 +192,10 @@ export class TasksCache {
   /** Where each task moved by this session went (original URL → its copy's URL). */
   private movedTasks = new Map<string, string>();
   private hiddenTasks = new Set<string>();
+  /** Deleted on screen, with its Undo still open. */
+  isHidden(url: string): boolean {
+    return this.hiddenTasks.has(url);
+  }
   /** Failed commit-time reads block queued completed deletes until an explicit strict refresh. */
   private completedDeletionBlocked = true;
   private undoOperations = new WeakMap<CompletionPlan, () => Promise<boolean | undefined>>();
@@ -582,7 +602,10 @@ export class TasksCache {
     if (background) this.emitSoon();
     else this.emit();
     try {
-      const items = await this.store.listTasks(stateStore, { strict, reuse: !strict });
+      const items = sameItems(
+        this.baseline.tasks[project.url]?.items,
+        await this.store.listTasks(stateStore, { strict, reuse: !strict }),
+      );
       if (!isCurrent()) return;
       if (epoch !== this.epoch) {
         this.dirtyReads.add(project.url);
@@ -713,6 +736,46 @@ export class TasksCache {
     }
   }
   /** Where a project's tasks live. A tracker that names another folder says nothing about that one. */
+  /**
+   * Look for other people's changes in the shared project that is open. Nothing is redrawn unless
+   * something did change, and a failed read leaves what is on screen. Resolves false when a read
+   * failed.
+   */
+  async pollOpen(url: string): Promise<boolean> {
+    if (this.pending.length) await this.tail;
+    const known = () => this.baseline.projects.find((project) => project.url === url);
+    const project = known();
+    const load = this.baseline.tasks[url];
+    if (
+      !project ||
+      load?.status !== "ready" ||
+      this.projectFailures.has(url) ||
+      this.reads.has(url) ||
+      !this.sharedProjectUrls().includes(url)
+    )
+      return true;
+    try {
+      const { etag } = await this.store.readProject(url);
+      if (etag !== project.etag && known()?.etag === project.etag) await this.refreshProjects();
+      const { items } = projectTasks(
+        project,
+        await this.store.listTasks(project.tracker.stateStore as string, { reuse: true }),
+      );
+      const before = this.baseline.tasks[url]?.items ?? [];
+      const etags = new Map(before.map((item) => [item.url, item.etag]));
+      const current = known();
+      // Read once more through the fences that keep it from undoing a change made here meanwhile.
+      if (
+        current &&
+        (items.length !== before.length ||
+          items.some((item) => !etags.has(item.url) || etags.get(item.url) !== item.etag))
+      )
+        await this.loadTasks(current, true);
+      return true;
+    } catch {
+      return false;
+    }
+  }
   private ownFolder({ url, tracker }: StoredProject): string {
     return this.projectFailures.get(url) instanceof ProjectFolderError || !tracker.stateStore
       ? projectFolder(url)
@@ -805,6 +868,16 @@ export class TasksCache {
     });
     this.tail = run;
     return run;
+  }
+  private readonly savedAddresses = new Map<string, string>();
+  /** Where a project is now: a new one moves to its own address once it is saved. */
+  addressOf(url: string): string {
+    return this.savedAddresses.get(url) ?? url;
+  }
+  /** The address a project of this session had first, which names it before and after its save. */
+  firstAddressOf(url: string): string {
+    for (const [first, saved] of this.savedAddresses) if (saved === url) return first;
+    return url;
   }
   /** Projects this tab has started to create, by the address each has until it is saved. */
   private readonly creating = new Map<string, Promise<StoredProject | undefined>>();
@@ -2114,9 +2187,10 @@ export class TasksCache {
       attemptSignal?: AbortSignal,
     ): Promise<StoredProject | undefined> =>
       this.mutate(
-        (state) => replaceProject(state, created ?? optimistic),
+        (state) => newProject(state, created ?? optimistic),
         async () => {
           created ??= await this.store.createProject(title, false, operation);
+          this.savedAddresses.set(url, created.url);
           const current = retry ? await this.store.readProject(created.url) : created;
           let project = current;
           try {
@@ -2129,7 +2203,12 @@ export class TasksCache {
             if (!onPositionFailure) throw error;
             onPositionFailure();
           }
-          return { result: project, commit: (state) => replaceProject(state, project) };
+          // Its empty folder is read after all, so that there is a copy of it offline.
+          this.dirtyReads.add(project.url);
+          return {
+            result: project,
+            commit: (state) => newProject(state, project),
+          };
         },
         onRetry ?? (() => void run()),
         [url],

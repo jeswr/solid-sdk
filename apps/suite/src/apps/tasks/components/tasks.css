@@ -225,6 +225,18 @@
 .tsk-due[data-overdue] {
   color: var(--destructive);
 }
+.tsk-due .tsk-late {
+  display: inline-block;
+  margin-inline-end: 3px;
+  vertical-align: -2px;
+}
+.tsk-meta > .tsk-priority {
+  gap: 2px;
+  font-weight: 500;
+}
+.tsk-priority[data-priority="1"] {
+  color: var(--destructive);
+}
 .tsk-project-row {
   display: flex;
   align-items: center;
@@ -1039,7 +1051,12 @@ button.tsk-due:hover {
   display: flex;
   align-items: center;
   gap: 4px;
-  width: min(240px, 50vw);
+  width: min(320px, 50vw);
+}
+.tsk-view-search-count {
+  flex: none;
+  color: var(--foreground-muted);
+  font-size: var(--text-xs);
 }
 /* The field has its own clear button. */
 .tsk-view-search input::-webkit-search-cancel-button {

@@ -115,7 +115,7 @@ export function Composer({
   const { cache, projects, webId } = useTasks();
   const mobile = usePhone();
   const [now, setNow] = useState(() => new Date());
-  const [defaults] = useState<ComposeContext["defaults"]>(() => ({
+  const [first] = useState<NonNullable<ComposeContext["defaults"]>>(() => ({
     projectUrl: project.url,
     ...(sectionId
       ? {
@@ -126,13 +126,16 @@ export function Composer({
       : {}),
     ...(due ? { due } : {}),
   }));
+  // A project that was new when this opened has its own address by now.
+  const defaults = { ...first, projectUrl: cache.addressOf(first.projectUrl as string) };
   // Each place to add from keeps its own words, so a reload gives them back where they were typed.
-  const [storageKey] = useState(() =>
-    draftKey(
-      webId,
-      modal ? "quick-add" : `${project.url} ${sectionId ?? ""} ${due?.allDay ?? ""}`.trim(),
-    ),
+  const [day] = useState(due?.allDay ?? "");
+  const storageKey = draftKey(
+    webId,
+    modal ? "quick-add" : `${project.url} ${sectionId ?? ""} ${day}`.trim(),
   );
+  const latestKey = useRef(storageKey);
+  latestKey.current = storageKey;
   const [restored] = useState(() => readDraft(storageKey));
   const [text, setText] = useState(restored.title ?? "");
   const [description, setDescription] = useState(restored.description ?? "");
@@ -140,7 +143,10 @@ export function Composer({
   const [added, setAdded] = useState("");
   const [keepText, setKeepText] = useState(new Set<ChipId>());
   const [initial] = useState<ComposeOverrides>(() => (labels?.length ? { labels } : {}));
-  const [controls, setControls] = useState<ComposeOverrides>(initial);
+  const [chosen, setControls] = useState<ComposeOverrides>(initial);
+  const controls = chosen.projectUrl
+    ? { ...chosen, projectUrl: cache.addressOf(chosen.projectUrl) }
+    : chosen;
   const [discard, setDiscard] = useState(false);
   const [batch, setBatch] = useState<PasteBatch>();
   const [confirmPaste, setConfirmPaste] = useState(false);
@@ -277,8 +283,9 @@ export function Composer({
             target = await createProject();
           }
         } else if (!target) {
-          const targetUrl =
-            draft.project?.kind === "existing" ? draft.project.url : defaults?.projectUrl;
+          const targetUrl = cache.addressOf(
+            draft.project?.kind === "existing" ? draft.project.url : defaults.projectUrl,
+          );
           target =
             snapshot.projects.find((item) => item.url === targetUrl) ??
             (targetUrl === project.url ? project : undefined);
@@ -364,7 +371,7 @@ export function Composer({
         reset();
         setAdded(prepared.draft.title);
       }
-      if (saved && !mounted.current) dropSentDraft(storageKey, prepared.typed);
+      if (saved && !mounted.current) dropSentDraft(latestKey.current, prepared.typed);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Couldn't add task");
     } finally {

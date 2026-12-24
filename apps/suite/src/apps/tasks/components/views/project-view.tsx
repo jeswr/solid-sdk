@@ -38,7 +38,7 @@ import { ProjectError } from "./project-error";
 import { ProjectForbidden } from "./project-forbidden";
 
 export function ProjectView({
-  projectUrl,
+  projectUrl: address,
   inbox = false,
 }: {
   projectUrl?: string | undefined;
@@ -52,6 +52,8 @@ export function ProjectView({
   const viewId = useRoutePathname();
   const params = useSearchParams();
   const router = useRouter();
+  // A project opened while it was being created keeps this view when it gets its own address.
+  const projectUrl = address && tasks.cache.addressOf(address);
   const url = inbox ? tasks.inboxUrl : projectUrl;
   const project = tasks.projects.find((project) => project.url === url);
   const load = url ? tasks.tasks[url] : undefined;

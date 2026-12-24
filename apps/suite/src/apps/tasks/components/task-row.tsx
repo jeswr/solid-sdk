@@ -42,6 +42,7 @@ import { encodeRef } from "@/lib/refs";
 import type { DropContainer } from "../lib/dnd/types";
 import { formatDue, isOverdue } from "../lib/format/due";
 import { formatTime } from "../lib/format/locale";
+import { rowName } from "../lib/format/row-name";
 import { attachmentCount } from "../lib/views/attachments";
 import { addDays, localDayKey } from "../lib/views/days";
 import { labelColour } from "../lib/views/label-colours";
@@ -74,6 +75,7 @@ import { MoveMenuItems, moveDown, moveUp, useTaskMoves } from "./move-menu";
 import { ProjectDot } from "./project-dot";
 import { RowProperties } from "./row-properties";
 import { TaskCheck, useCompleting } from "./task-check";
+import { DueText, PriorityTag } from "./task-signs";
 import { TaskProgress, TreeToggle } from "./tree-controls";
 import { useRowSwipe } from "./use-row-swipe";
 import { ReschedulePopover } from "./views/reschedule-popover";
@@ -153,6 +155,7 @@ export function TaskRow({
   const { issue, readOnly } = useIssueAccess(task);
   const pending = readOnly || !storedTask(tasks.tasks[task.projectUrl]?.items, task.url)?.etag;
   const now = useNow();
+  const overdue = isOverdue(task, now) && task.state === "open";
   const moves = useTaskMoves(task);
   const toggleSelected = () => {
     if (!focus) return;
@@ -206,7 +209,8 @@ export function TaskRow({
       (showProject && task.projectTitle) ||
       task.completedAt ||
       task.derivedFrom ||
-      task.assignee,
+      task.assignee ||
+      task.priority < 4,
   );
   const selectedTasks = () => {
     if (!focus?.selection.size) return [];
@@ -231,6 +235,14 @@ export function TaskRow({
     if (command.type === "section" || command.type === "project") {
       submenu.current = command.type;
       return setMenuOpen(true);
+    }
+    if (command.type === "nest") {
+      if (depthPlan(command.outdent)) return changeDepth(command.outdent);
+      return focus?.announce(
+        command.outdent
+          ? `'${task.title}' is not a sub-task that can move out`
+          : `'${task.title}' has no task above it to go under`,
+      );
     }
     if (pending) return;
     if (command.type === "complete") {
@@ -294,6 +306,7 @@ export function TaskRow({
       data-task-url={task.url}
       data-depth={depth}
       style={{ "--tsk-depth": depth } as CSSProperties}
+      aria-label={rowName(task, now)}
       aria-level={tree ? taskLevel(task, tasks.views) : undefined}
       aria-expanded={tree?.hasChildren ? tree.expanded : undefined}
       data-selecting={selecting || undefined}
@@ -317,11 +330,6 @@ export function TaskRow({
           !event.metaKey &&
           !event.altKey
         ) {
-          if (event.key === "Tab" && depthPlan(event.shiftKey)) {
-            event.preventDefault();
-            changeDepth(event.shiftKey);
-            return;
-          }
           if (event.key === "ArrowRight" && tree.hasChildren) {
             event.preventDefault();
             if (tree.expanded) onMove(1);
@@ -397,6 +405,7 @@ export function TaskRow({
           <TreeToggle
             title={task.title}
             expanded={tree.expanded}
+            tabIndex={tabIndex}
             onToggle={() => tree.setExpanded(task.id, !tree.expanded)}
           />
         )}
@@ -469,15 +478,17 @@ export function TaskRow({
               <button
                 type="button"
                 className="tsk-due"
+                tabIndex={tabIndex}
                 disabled={pending || completing}
                 // The accessible name must contain the visible due text (WCAG 2.5.3).
-                aria-label={`${formatDue(task, now)}, reschedule '${task.title}'`}
+                aria-label={`${overdue ? "Overdue, " : ""}${formatDue(task, now)}, reschedule '${task.title}'`}
                 onClick={() => setRescheduleOpen(true)}
-                data-overdue={isOverdue(task, now) || undefined}
+                data-overdue={overdue || undefined}
               >
-                {formatDue(task, now)}
+                <DueText task={task} now={now} />
               </button>
             )}
+            <PriorityTag priority={task.priority} />
             {task.recurring && (
               <span title="Recurring task">
                 <Repeat2 size={14} aria-label="Recurring task" />

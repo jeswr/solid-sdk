@@ -72,13 +72,16 @@ export function TreeToggle({
   title,
   expanded,
   onToggle,
+  tabIndex,
 }: {
   title: string;
   expanded: boolean;
   onToggle: () => void;
+  tabIndex?: number;
 }) {
   return (
     <IconButton
+      tabIndex={tabIndex}
       className="tsk-tree-toggle"
       label={`${expanded ? "Collapse" : "Expand"} '${title}'`}
       variant="ghost"

@@ -269,3 +269,25 @@ it("shows productivity stats from completed tasks", async () => {
   expect(host.textContent).toContain("Days in a row2");
   expect(host.textContent).toContain("1 by this day last week");
 });
+
+// Only "no match" was said; a filter that did match was silent (a11y T5).
+it("says how many tasks the filter shows, once typing pauses", async () => {
+  await cache.createTask(frame.inbox, { title: "Pay rent" });
+  await cache.createTask(frame.inbox, { title: "Pay gas" });
+  await cache.createTask(frame.inbox, { title: "Call plumber" });
+  await mount(app(h(ProjectView, { inbox: true })));
+  await key(document.body, "f");
+  await frames();
+  const pause = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 450)));
+  const said = () => document.querySelector(".tsk-view-search-count")?.textContent;
+  await type("pay");
+  expect(said()).toBe("");
+  await pause();
+  expect(said()).toBe("2 tasks");
+  await type("gas");
+  await pause();
+  expect(said()).toBe("1 task");
+  await type("nothing");
+  await pause();
+  expect(said()).toBe("");
+});

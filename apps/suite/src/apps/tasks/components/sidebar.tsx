@@ -21,6 +21,7 @@ import {
   EditableText,
   IconButton,
   Input,
+  toast,
 } from "@jeswr/suite-ui";
 import {
   Archive,
@@ -764,8 +765,17 @@ export function TasksSidebar() {
               const title = name.trim();
               setCreating(false);
               setName("");
+              const from = location.pathname;
               void tasks.createProject(title).then((project) => {
-                if (project) router.push(`/tasks/p/${encodeRef(project.url)}`);
+                if (!project) return;
+                const open = () => router.push(`/tasks/p/${encodeRef(project.url)}`);
+                // Saving took a moment. Whoever has gone elsewhere or is typing a task stays there.
+                if (location.pathname === from && !document.activeElement?.closest(".tsk-composer"))
+                  open();
+                else if (!location.pathname.includes(encodeRef(project.url)))
+                  toast.success(`Created '${title}'`, {
+                    action: { label: "Open", onClick: open },
+                  });
               });
             }}
           >

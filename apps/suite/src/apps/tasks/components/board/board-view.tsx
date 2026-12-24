@@ -21,7 +21,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { encodeRef } from "@/lib/refs";
 import { useConnectionState } from "../../../../shell/sync/connection-state";
 import { boardLanes, inLane, type Swimlane } from "../../lib/board/swimlanes";
-import { formatDue, isOverdue } from "../../lib/format/due";
+import { isOverdue } from "../../lib/format/due";
 import { classifyError } from "../../lib/model/errors";
 import type { StoredProject } from "../../lib/model/store";
 import type { Category } from "../../lib/model/tracker";
@@ -46,6 +46,7 @@ import { ProjectDot } from "../project-dot";
 import { ProjectBreadcrumb } from "../project-nesting";
 import { TaskCheck, useCompleting } from "../task-check";
 import { SectionEnd, SectionHeader } from "../task-list";
+import { DueText, PriorityTag } from "../task-signs";
 import { TaskProgress } from "../tree-controls";
 import { NoTaskMatches } from "../view-search";
 import { ViewToolsSlot } from "../view-tools";
@@ -148,10 +149,14 @@ function BoardCard({
       </div>
       <div className="tsk-meta">
         {(task.due || task.allDay) && (
-          <span className="tsk-due" data-overdue={isOverdue(task, now) || undefined}>
-            {formatDue(task, now)}
+          <span
+            className="tsk-due"
+            data-overdue={(task.state === "open" && isOverdue(task, now)) || undefined}
+          >
+            <DueText task={task} now={now} />
           </span>
         )}
+        <PriorityTag priority={task.priority} />
         {task.recurring && (
           <span title="Recurring task">
             <Repeat2 size={14} aria-label="Recurring task" />
@@ -166,7 +171,6 @@ function BoardCard({
           />
         ))}
         {labels.length > 3 && <span>+{labels.length - 3}</span>}
-        {task.priority < 4 && <span className="tsk-sr-only">Priority P{task.priority}</span>}
         <AssigneeAvatar task={task} />
       </div>
     </li>
@@ -297,8 +301,9 @@ function AddColumn({ project }: { project: StoredProject }) {
  * a leading No section column when needed, drag between columns (section)
  * and within one (position); cards' ⋯ menus carry the keyboard moves.
  */
-export function BoardView({ projectUrl }: { projectUrl: string }) {
+export function BoardView({ projectUrl: address }: { projectUrl: string }) {
   const tasks = useTasks();
+  const projectUrl = tasks.cache.addressOf(address);
   const offline = useConnectionState() !== "online";
   const { preferences } = useTasksPreferences();
   const grouping = preferences.boardGrouping[encodeRef(projectUrl)] ?? "none";
