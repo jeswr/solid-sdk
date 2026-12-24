@@ -14,6 +14,9 @@ from a negative one, which needs complete inputs. The draft number is unchanged,
 Answerable Core's is: configurations name Answerable Core, of which this document is part,
 by its draft number.
 
+Revised 28 December 2026: DER-13a gives the outcome and the reason when a record assured
+`attested` arrives for a request that accepts only `proved`.
+
 **Question: when an agent conveys an answer instead of the records behind it, why should the
 receiver believe the answer, and what follows from it?**
 
@@ -138,17 +141,20 @@ rely on besides the sources and the rule.
   that each input's terms permit the derivation (DER-22). The receiver MUST verify the proof
   against the rule digest in the record. Showing some claims of a statement and
   withholding others is the simplest case: the rule is a projection.
-- **DER-13a. A proof that binds less.** Some proofs establish that the output is the
-  rule's result on some inputs, and do not establish that every input carries a valid
-  proof from a named issuer, or that the inputs are about the subject named. Such a proof
-  is not `proved`. The record MUST state the assurance `attested`, with the holder as the
-  deriver, and MAY carry the proof with a `proofBinds` list that names what it does
-  establish: `rule`, `issuers`, `subject`, `fresh`, `complete`. A record that states
-  `proved` MUST list at least `rule`, `issuers` and `subject`. The receiver treats the
-  weaker record under DER-15: unless the holder is accepted to attest derivations of this
-  kind, the claim has the method `reported-by-subject`. A domain profile MAY accept `attested`
-  with a stated `proofBinds` for a purpose. It MUST NOT count it as `proved`, and a request
-  that accepts only `proved` (DER-16) is answered by disclosing the inputs or not at all.
+- **DER-13a. A proof that binds less.** Some proofs establish that the output is the rule's
+  result on some inputs, and do not establish that every input carries a valid proof from a
+  named issuer, or that the inputs are about the subject named. Such a proof is not `proved`.
+  The record MUST state the assurance `attested`, with the holder as the deriver, and MAY carry
+  the proof with a `proofBinds` list that names what it does establish: `rule`, `issuers`,
+  `subject`, `fresh`, `complete`. A record that states `proved` MUST list at least `rule`,
+  `issuers` and `subject`. The receiver treats the weaker record under DER-15: unless the
+  holder is accepted to attest derivations of this kind, the claim has the method
+  `reported-by-subject`. A domain profile MAY accept `attested` with a stated `proofBinds` for
+  a purpose. It MUST NOT count it as `proved`, and a request that accepts only `proved`
+  (DER-16) is answered by disclosing the inputs or not at all. A receiver that is offered an
+  `attested` record for such a request MUST NOT admit it. It asks for more, names `proved` as
+  what it accepts, and gives the reason `assurance-insufficient`. Under Answerable Decision
+  Semantics the reliance check gives that verdict.
 - **DER-14. `joint`.** Each holder MUST sign an input attestation as the data access
   layer defines (DA-9). The record names the computing parties and the assumption, and
   carries the attestations and the question. The receiver MUST verify every attestation:

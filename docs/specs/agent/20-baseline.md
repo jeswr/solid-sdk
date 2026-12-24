@@ -17,9 +17,10 @@ draft number is unchanged, as for the other documents revised on those dates.
 
 Revised 28 December 2026: BL-1 says which configuration its scenarios are run under, and what a
 configuration made from the baseline for one domain is. BL-9 has a representation verified
-before the capacity of the configuration memory is checked. The changes to BL-9 bind a
-configuration published after them, and `baseline/0.1` as published is unchanged (CORE-L-15).
-BL-1 is a rule about claims, and applies to every claim to the baseline made from this date.
+before the capacity of the configuration memory is checked, and gives the code for a step down.
+The changes to BL-9 bind a configuration published after them, and `baseline/0.1` as published
+is unchanged (CORE-L-15). BL-1 is a rule about claims, and applies to every claim to the
+baseline made from this date.
 
 ## Why there is a baseline
 
@@ -209,37 +210,37 @@ run the reference agent.
   engine and pilot discover capabilities through signed `describe` and `description` messages.
   If selection differs from the configuration used for discovery, they refuse it with
   `unsupported-configuration`.
-- **BL-9.** Once two parties have exchanged messages under a configuration, an agent MUST
-  NOT accept a message under a weaker one in the same conversation, and MUST ask its
-  principal before accepting one in a new conversation with a party whose stronger
-  configuration it remembers. An offer unordered with a remembered configuration also
-  requires approval in a new conversation. An approval applies to the offered message
-  and does not lower the party's remembered floor. The per-party memory survives restarts
-  and uses the configured replay-set capacity as its size limit. The reference engine
-  requires this capacity to be a positive safe integer. Time alone never expires
-  an entry. When the memory is full and a new verified
-  party needs an entry, the agent evicts only the least recently seen entry older than the
-  replay window (the maximum message lifetime plus two clock-skew allowances). If no entry
-  qualifies, the agent refuses with `capacity` before asking for configuration approval.
-  The agent records each eviction with the party, its configuration floor, its last-seen
-  time and the eviction time. It separately retains the most recent evicted parties and
-  their floors across restarts, up to the replay-set capacity. A party with neither an active
-  entry nor a retained eviction has no remembered floor. A retained eviction supplies the
-  same floor as an active entry. An eviction without a configuration supplies an unknown floor.
-  An offer from a key bound to that party requires approval in a new conversation while the floor
-  is unknown. The first approved offer eligible to update the memory establishes the party's floor.
-  When a party returns to the active memory, the agent carries its known floor forward and removes
-  the eviction from the list. The agent leaves the configuration field absent when recording an
-  eviction of an unknown floor.
-  It records when an eviction supplied the floor for an approval request. On upgrade, the reference
-  engine seeds a missing list from retained eviction records. If ledger verification fails, it
-  warns before saving the migration. A record with no trusted head of its own restores floors
-  and seeds any missing eviction budget from the self-consistent rows before the first failing
-  row. Under a trusted head no row counts as verified, because the head authenticates only the
-  whole chain. The remaining rows may supply unknown floors for identifiable parties only in
-  spare slots.
-  These floors leave active floors, verified evictions and the eviction budget intact. The
-  agent discards them first when later evictions need room.
+- **BL-9.** Once two parties have exchanged messages under a configuration, an agent MUST NOT
+  accept a message under a weaker one in the same conversation, and MUST ask its principal
+  before accepting one in a new conversation with a party whose stronger configuration it
+  remembers. An offer unordered with a remembered configuration also requires approval in a new
+  conversation. A message refused because its configuration is weaker than the one in force in
+  the conversation, or unordered with it, is refused with `configuration-mismatch`. An approval
+  applies to the offered message and does not lower the party's remembered floor. The per-party
+  memory survives restarts and uses the configured replay-set capacity as its size limit. The
+  reference engine requires this capacity to be a positive safe integer. Time alone never
+  expires an entry. When the memory is full and a new verified party needs an entry, the agent
+  evicts only the least recently seen entry older than the replay window (the maximum message
+  lifetime plus two clock-skew allowances). If no entry qualifies, the agent refuses with
+  `capacity` before asking for configuration approval. The agent records each eviction with the
+  party, its configuration floor, its last-seen time and the eviction time. It separately
+  retains the most recent evicted parties and their floors across restarts, up to the
+  replay-set capacity. A party with neither an active entry nor a retained eviction has no
+  remembered floor. A retained eviction supplies the same floor as an active entry. An eviction
+  without a configuration supplies an unknown floor. An offer from a key bound to that party
+  requires approval in a new conversation while the floor is unknown. The first approved offer
+  eligible to update the memory establishes the party's floor. When a party returns to the
+  active memory, the agent carries its known floor forward and removes the eviction from the
+  list. The agent leaves the configuration field absent when recording an eviction of an
+  unknown floor. It records when an eviction supplied the floor for an approval request. On
+  upgrade, the reference engine seeds a missing list from retained eviction records. If ledger
+  verification fails, it warns before saving the migration. A record with no trusted head of
+  its own restores floors and seeds any missing eviction budget from the self-consistent rows
+  before the first failing row. Under a trusted head no row counts as verified, because the
+  head authenticates only the whole chain. The remaining rows may supply unknown floors for
+  identifiable parties only in spare slots. These floors leave active floors, verified
+  evictions and the eviction budget intact. The agent discards them first when later evictions
+  need room.
 
   The agent caps evictions in a rolling replay window and records an alert when the configured
   burst threshold is reached. The configured cap MUST be a positive integer below the

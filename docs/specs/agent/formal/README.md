@@ -117,16 +117,15 @@ whatever the mandate allows (CORE-OUT-9a). The model applies "curability comes f
 every inbound check, not only to needed kinds of claim; that is its reading. Rows with one
 precedence give one outcome at each gate, so no mixture of verdicts has two.
 
-`ans:curable` asks whether the sender can cure the cause of one verdict. `ans:canApprove`
-asks whether the mandate lets an approver decide one verdict. Both are properties of each
-verdict, not of the evaluation. A trace supplies neither fact. The checker completes them
-for each verdict independently (two verdicts with the same check and verdict may differ) and
-compares against the union of winning outcomes. The nine candidate reasons classify
-**items** under §5.2. A candidate is replaceable only when the rules in force accept some
-statement the sender could supply; neither membership in the list nor its absence decides
-that. The graph records the order of the item cases (curability, configured cases, a needed
-replaceable failure, coverage, a failed precondition, other failures) and of uncovered-kind
-reasons.
+`ans:curable` asks whether the sender can cure the cause of one verdict. `ans:canApprove` asks
+whether the mandate lets an approver decide one verdict. Both are properties of each verdict,
+not of the evaluation. A trace supplies neither fact. The checker completes them for each
+verdict independently (two verdicts with the same check and verdict may differ) and compares
+against the union of winning outcomes. The ten candidate reasons classify **items** under §5.2.
+A candidate is replaceable only when the rules in force accept some statement the sender could
+supply; neither membership in the list nor its absence decides that. The graph records the
+order of the item cases (curability, configured cases, a needed replaceable failure, coverage,
+a failed precondition, other failures) and of uncovered-kind reasons.
 
 Reason applicability inherits through SKOS groups and refinements. These are positive
 associations from the questions, Core §9 and the evidence maps. There is no complete
