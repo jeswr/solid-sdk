@@ -99,11 +99,13 @@ export function SheetNotFound() {
 }
 
 /** Why a spreadsheet can't be edited here, when the plain "view only" would not say enough. */
-export type ViewOnlyReason = "own" | "viewer" | "maybe-editor" | "lost";
+export type ViewOnlyReason = "own" | "viewer" | "maybe-editor" | "unsent" | "lost";
 const VIEW_ONLY: Record<ViewOnlyReason, string> = {
   own: "View only. Your account can read this spreadsheet but not change it.",
   viewer: "View only. You can read, copy and download it. Ask its owner if you need to edit.",
   "maybe-editor": "View only. If its owner made you an editor, open it with your account to edit.",
+  unsent:
+    "This device has changes of yours that its owner's storage never received. They're shown here: open it with your account to send them, or keep them in a copy of your own.",
   lost: "You can't edit this spreadsheet any more, so your latest changes aren't saved. They're still here: keep them in a copy of your own, or download them.",
 };
 
@@ -124,7 +126,10 @@ export function SheetsAccessNotice({
 }) {
   if (!offline && !readOnly && !offlineCopy) return null;
   return (
-    <div className="sht-access-notice" role={reason === "lost" ? "alert" : "status"}>
+    <div
+      className="sht-access-notice"
+      role={reason === "lost" || reason === "unsent" ? "alert" : "status"}
+    >
       {offlineCopy ? (
         <p>
           Offline copy. You're viewing the version saved on this device on{" "}

@@ -17,12 +17,12 @@ import {
 } from "@jeswr/y-solid/local";
 import * as Y from "yjs";
 import type { Snapshot } from "../contract";
+import { showUnsentEdits } from "./device-copies";
 import { type MergedSnapshot, mergeSnapshots } from "./merge";
+import { workbookMirrorName } from "./mirror-name";
 import { type Axes, checkpoint, SEED_ORIGIN, seedSheets, sheetStates, snapshotAxes } from "./model";
 
-export function workbookMirrorName(webId: string, workbook: string, instanceId?: string) {
-  return `suite.sheets.workbook:${JSON.stringify(instanceId === undefined ? [webId, workbook] : [webId, workbook, instanceId])}`;
-}
+export { workbookMirrorName };
 
 export async function clearWorkbookMirrors(webId: string, workbook: string) {
   try {
@@ -128,6 +128,8 @@ export class WorkbookCollaboration {
   private readonly storedListeners = new Set<(revision: string) => void>();
   private busyUntil = 0;
   localMirrorUnavailable = false;
+  /** A view-only workbook shows edits made here earlier that never reached its owner's pod. */
+  unsent = false;
   /** Log members that could not be read or decoded and were skipped. Non-blocking. */
   skippedUpdates = 0;
   private skipCause: Error | undefined;
@@ -398,6 +400,7 @@ export class WorkbookCollaboration {
       if (this.skipCause) throw this.skipCause;
       if (this.readOnly) {
         // Legacy view-only workbooks render their snapshot without creating a log.
+        await this.showUnsent(snapshot);
         return;
       }
       const seed = new Y.Doc();
@@ -492,11 +495,26 @@ export class WorkbookCollaboration {
     if (failed !== undefined) throw failed;
   }
 
+  /** Someone who could edit this workbook before may have edits here that it now refuses. */
+  private async showUnsent(snapshot: Snapshot, confirmed?: Uint8Array) {
+    if (!this.webId || !this.instance?.foreign || typeof snapshot.id !== "string") return;
+    this.unsent = await showUnsentEdits(
+      this.webId,
+      this.instance.workbook,
+      snapshot.id,
+      this.doc,
+      // As if read from the log, so nothing tries to send them.
+      this.provider,
+      this.skippedUpdates ? undefined : confirmed,
+    );
+  }
+
   private async openMirror(snapshot: Snapshot) {
     const confirmed = Y.encodeStateAsUpdate(this.doc);
     this.confirmedVector = checkpoint(this.doc).stateVector;
     // Public/shared viewers never consume the owner's pending local updates.
-    if (!this.webId || this.readOnly) return;
+    if (this.readOnly) return this.showUnsent(snapshot, confirmed);
+    if (!this.webId) return;
     if (typeof indexedDB === "undefined") {
       this.localMirrorUnavailable = true;
       return;

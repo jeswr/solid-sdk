@@ -287,6 +287,7 @@ export function createPendingSaves() {
         // Restored Write resumes with the registry's current connectivity.
         queue.setOnline(readOnly ? false : online);
         if (readOnly) void queue.flush();
+        publish();
       },
       rename(next: string) {
         if (opened.readOnly) return;

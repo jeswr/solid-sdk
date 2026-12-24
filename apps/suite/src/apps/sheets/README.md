@@ -103,8 +103,18 @@ guarded save, so both people's changes merge. An editor of someone else's workbo
 - cannot manage sharing, and nothing is written to either person's Type Index.
 
 When Write is withdrawn while editing, the grid locks and the unsaved edits stay on screen with
-"Save my copy", which writes a new workbook in the person's own storage, and a download.
-"Make a copy" does the same for any shared workbook. Anonymous views never acquire a
+"Keep my changes as a copy", which writes a new workbook in the person's own storage, and a
+download. The same is offered when the workbook is opened again later and this device still holds
+edits its owner's pod never received (`showUnsentEdits` in `lib/collaboration/device-copies.ts`):
+they are shown in the view-only grid, and this device drops them once they are in a copy. Only
+cells are held between visits. A workbook the account can no longer read at all shows an error,
+and its edits stay on the device until it can.
+
+Opening someone else's workbook does not change its file. One made before workbooks had an instance
+id is edited without a log until the first save here gives it one, and the grid then reopens on
+that log. If the first write is refused, the workbook opens view only.
+
+"Make a copy" writes a new workbook from any shared one. Anonymous views never acquire a
 writer or consume another account's pending edits. The demo session cannot grant access to
 another person's storage, so its shared workbook stays view-only.
 
@@ -456,5 +466,8 @@ database left under the earlier `suite.sheets.offline:` name. When an own workbo
 editor opens that copy view only, labelled "Offline copy" with the time it was stored, without
 opening the collaboration log or comments, and shows edits still queued from an earlier visit.
 It reloads from the pod when the connection returns, including when the connection returned
-while the copy was being read. Shared workbooks are not stored. As with the collaborative
-mirror, copies are not cleared on sign-out.
+while the copy was being read. Shared workbooks are not stored. Copies of the person's own
+workbooks, and their collaborative mirrors, are not cleared on sign-out. For other people's
+workbooks, sign-out removes the list of those opened and their mirrors
+(`forgetOthersWorkbooks`), except for one that holds edits never sent: this device has the only
+copy of those.

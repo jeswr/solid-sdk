@@ -151,12 +151,17 @@ export interface CreateFromCsvInput {
 export interface WorkbookService {
   /** Pod-backed JSON snapshots, independent of the workbook RDF model. */
   versions?(container: string): import("./versions").VersionHistory;
-  /** Hydrate the append-only cell log before mounting a grid. */
+  /**
+   * Hydrate the append-only cell log before mounting a grid. Undefined for someone else's
+   * workbook that has no log of its own yet: its first save gives it one.
+   */
   collaborate?(
     container: string,
     snapshot: Snapshot,
     readOnly: boolean,
-  ): Promise<WorkbookCollaboration>;
+  ): Promise<WorkbookCollaboration | undefined>;
+  /** Drop the edits this device held for a workbook that refuses them, once they are in a copy. */
+  dropUnsent?(container: string): Promise<void>;
   /** `<storage>/sheets/` */
   readonly root: string;
   /** The signed-in account, which scopes this browser's offline copies. */

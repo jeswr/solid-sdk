@@ -206,6 +206,8 @@ export function useWorkbook(container: string) {
     isUnsaved: () => writer.current?.dirty === true,
     /** The edits on screen can't be saved here any more, and the edit log would undo them. */
     stranded,
+    /** The owner's pod refused this account's first write: the workbook is view only. */
+    refuse: () => writer.current?.setReadOnly(true),
     /** Someone else's save is on the pod but not on screen: call `catchUp` when it suits. */
     behind,
     catchUp: (show: (snapshot: Snapshot, revision: string) => Snapshot) =>

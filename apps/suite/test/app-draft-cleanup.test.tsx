@@ -4,6 +4,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
+import { openedWorkbooks, rememberWorkbook } from "../src/apps/sheets/lib/opened-shared";
 import {
   AppDraftCleanup,
   isAccountDraftKey,
@@ -59,8 +60,10 @@ it("runs on sign-out once mounted, and not after unmounting", async () => {
   const root = createRoot(host);
   await act(async () => root.render(<AppDraftCleanup />));
   localStorage.setItem(mine[0] as string, "{}");
+  rememberWorkbook(account.webId, "https://bob.example/sheets/plan/", "Bob's plan");
   await beforeSignOut(account);
   expect(localStorage.getItem(mine[0] as string)).toBeNull();
+  expect(openedWorkbooks(account.webId)).toEqual([]);
   localStorage.setItem(mine[0] as string, "{}");
   const blocked = vi.spyOn(globalThis, "localStorage", "get").mockImplementation(() => {
     throw new Error("blocked");

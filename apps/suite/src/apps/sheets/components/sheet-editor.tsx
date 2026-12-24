@@ -119,6 +119,16 @@ function applyLock(engine: SheetEngine, readOnly: boolean, locked: boolean) {
   else engine.setReadOnly(readOnly);
 }
 
+/** What opening the edit log found. */
+interface LogAccess {
+  /** The owner's pod refused the first write. */
+  refused: boolean;
+  /** Edits from an earlier visit that it refused too. */
+  unsent: boolean;
+  /** Someone else's workbook that has no log until it is saved. */
+  unlogged: boolean;
+}
+
 function Grid({
   container,
   snapshot,
@@ -136,6 +146,7 @@ function Grid({
   onMounted,
   onStale,
   onStored,
+  onAccess,
 }: {
   container: string;
   snapshot: Snapshot;
@@ -162,6 +173,7 @@ function Grid({
   onStale: () => void;
   /** The workbook file changed on the pod; `revision` identifies the new one. */
   onStored: (revision: string) => void;
+  onAccess: (found: LogAccess) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   useEffect(() => (host.current ? nameButtons(host.current).dispose : undefined), []);
@@ -249,7 +261,15 @@ function Grid({
           ? await service.collaborate?.(container, latestSnapshot.current.snapshot, viewer)
           : undefined;
       // A superseded mount that resolves late must not overwrite the live mount's value.
-      if (live) builtReadOnly.current = collaboration ? viewer : undefined;
+      const unlogged = collaborative && !viewer && !stored.current && !collaboration;
+      if (live) {
+        builtReadOnly.current = collaboration ? viewer || collaboration.readOnly : undefined;
+        onAccess({
+          refused: !viewer && collaboration?.readOnly === true,
+          unsent: collaboration?.unsent === true,
+          unlogged,
+        });
+      }
       // Write arrived while the viewer's collaboration was opening.
       if (live && viewer && collaboration && !access.current) {
         builtReadOnly.current = undefined;
@@ -259,7 +279,8 @@ function Grid({
         await collaboration?.destroy();
         return;
       }
-      setLocalMirrorUnavailable(collaboration?.localMirrorUnavailable === true);
+      // Without a log, edits have no copy on this device either.
+      setLocalMirrorUnavailable(unlogged || collaboration?.localMirrorUnavailable === true);
       const skipped = collaboration?.skippedUpdates ?? 0;
       setSkippedUpdates(skipped);
       if (skipped > 0 && !access.current) {
@@ -339,6 +360,7 @@ function Grid({
     onReady,
     onFollow,
     onStored,
+    onAccess,
     attempt,
     collaborative,
   ]);
@@ -445,6 +467,20 @@ export function SheetEditor({ container }: { container: string }) {
   const mountedId = useRef<string | undefined>(undefined);
   const mountedLog = useRef(false);
   const [storedId, setStoredId] = useState<string>();
+  // Edits from an earlier visit are on screen, and this workbook no longer takes them.
+  const [unsent, setUnsent] = useState(false);
+  const refuse = useRef(state.refuse);
+  refuse.current = state.refuse;
+  // Someone else's workbook that has no edit log yet, by the version it was opened at.
+  const savedAs = state.version?.snapshotEtag;
+  const revision = useRef(savedAs);
+  revision.current = savedAs;
+  const [unlogged, setUnlogged] = useState<string>();
+  const onAccess = useCallback((found: LogAccess) => {
+    setUnsent(found.unsent);
+    setUnlogged(found.unlogged ? revision.current : undefined);
+    if (found.refused) refuse.current();
+  }, []);
   const history = useMemo(
     () => (state.workbook?.container === container ? service.versions?.(container) : undefined),
     [service, container, state.workbook?.container],
@@ -550,6 +586,19 @@ export function SheetEditor({ container }: { container: string }) {
     const timer = setInterval(show, 1000);
     return () => clearInterval(timer);
   }, [behind, state.status, chartEngine]);
+  // The first save here gave it a log. Open the grid on that log before anything more is typed:
+  // someone else's grid would take the log's cells over a later save that is not in it.
+  useEffect(() => {
+    if (!state.shared || !unlogged || savedAs === unlogged || state.status !== "saved") return;
+    const reopen = () => {
+      if (engine.current?.isEditing?.()) return;
+      setUnlogged(undefined);
+      setGrid((current) => ({ container, revision: (current?.revision ?? 0) + 1 }));
+    };
+    reopen();
+    const timer = setInterval(reopen, 1000);
+    return () => clearInterval(timer);
+  }, [unlogged, savedAs, state.shared, state.status, container]);
   const catchUpRef = useRef(catchUp);
   catchUpRef.current = catchUp;
   const conflicted = state.status === "conflict" && !state.readOnly;
@@ -701,7 +750,11 @@ export function SheetEditor({ container }: { container: string }) {
     action(async () => {
       if (!engine.current) return;
       const copy = await service.create({ title: name, snapshot: engine.current.snapshot() });
-      if (leaving) state.discard();
+      if (leaving) {
+        state.discard();
+        // The copy has them now.
+        if (state.shared && state.readOnly) await service.dropUnsent?.(container).catch(() => {});
+      }
       router.push(workbookHref(copy.container));
     });
   const locked = state.readOnly || commentsLoading;
@@ -771,13 +824,16 @@ export function SheetEditor({ container }: { container: string }) {
     },
   ];
   const viewOnly: ViewOnlyReason =
-    state.readOnly && state.isUnsaved()
-      ? "lost"
+    state.readOnly && (state.isUnsaved() || unsent)
+      ? state.openWithAccount
+        ? "unsent"
+        : "lost"
       : !state.shared
         ? "own"
         : state.openWithAccount
           ? "maybe-editor"
           : "viewer";
+  const keeping = viewOnly === "lost" || viewOnly === "unsent";
   const shareReason = sharingConnection.disabled
     ? sharingConnection.reason
     : state.shared
@@ -929,7 +985,7 @@ export function SheetEditor({ container }: { container: string }) {
         >
           {viewOnly !== "own" && (
             <div className="sht-access-actions">
-              {viewOnly === "maybe-editor" && (
+              {(viewOnly === "maybe-editor" || viewOnly === "unsent") && (
                 <Button size="sm" onClick={() => setDialog("account")}>
                   Open with your account
                 </Button>
@@ -939,13 +995,10 @@ export function SheetEditor({ container }: { container: string }) {
                 variant="outline"
                 disabled={busy || !chartEngine}
                 onClick={() =>
-                  void saveCopy(
-                    viewOnly === "lost" ? `${title} (my copy)` : `${title} (copy)`,
-                    viewOnly === "lost",
-                  )
+                  void saveCopy(keeping ? `${title} (my copy)` : `${title} (copy)`, keeping)
                 }
               >
-                {viewOnly === "lost" ? "Save my copy" : "Make a copy"}
+                {keeping ? "Keep my changes as a copy" : "Make a copy"}
               </Button>
               <Button
                 size="sm"
@@ -991,6 +1044,7 @@ export function SheetEditor({ container }: { container: string }) {
                 onMounted={onMounted}
                 onStale={onStale}
                 onStored={state.refresh}
+                onAccess={onAccess}
               />
               <Suspense fallback={null}>
                 <ChartWorkspace

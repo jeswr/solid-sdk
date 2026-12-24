@@ -146,7 +146,7 @@ it.each([
 
 // AUTHORED-BY Claude Opus 5.6
 it("says why a shared spreadsheet can't be edited, and what to do about it", () => {
-  const notice = (reason: "viewer" | "maybe-editor" | "lost", offline = false) => (
+  const notice = (reason: "viewer" | "maybe-editor" | "unsent" | "lost", offline = false) => (
     <SheetsAccessNotice offline={offline} readOnly reason={reason}>
       <button type="button">Do it</button>
     </SheetsAccessNotice>
@@ -157,6 +157,8 @@ it("says why a shared spreadsheet can't be edited, and what to do about it", () 
   view.rerender(notice("maybe-editor"));
   expect(screen.getByRole("status").textContent).toContain("open it with your account to edit");
   // Work at risk interrupts: it is announced at once.
+  view.rerender(notice("unsent"));
+  expect(view.getByRole("alert").textContent).toContain("never received");
   view.rerender(notice("lost"));
   expect(screen.getByRole("alert").textContent).toContain("your latest changes aren't saved");
 });

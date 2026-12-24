@@ -73,6 +73,9 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
 
   // How each of other people's workbooks was last opened here. Absent: without the account.
   const accountAccess = new Map<string, "read" | "write">();
+  // Other people's workbooks whose file has no instance id, with the one its first save here
+  // gives it. Opening a workbook never changes it.
+  const unnamed = new Map<string, string>();
   // Folders on other pods the person agreed to use this account with, until sign-out.
   const grants = new Map<string, SessionResourceGrant>();
   /** Ends one permission. A newer one, given while an older read was still out, stays. */
@@ -263,7 +266,12 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
       // Creation already assigns a UUID. Give snapshots without an ID one before the first
       // collaborative mount, with the exact snapshot validator we just read.
       let snapshotEtag = strongEtag(snapshot.etag, layout.snapshot);
-      if (!viewOnly && !isInstanceId(snapshot.value.id)) {
+      if (isInstanceId(snapshot.value.id)) unnamed.delete(container);
+      else if (!viewOnly && source !== storage) {
+        const id = unnamed.get(container) ?? crypto.randomUUID();
+        unnamed.set(container, id);
+        snapshot.value = { ...snapshot.value, id };
+      } else if (!viewOnly) {
         const value = { ...snapshot.value, id: crypto.randomUUID() };
         try {
           const published = await source.saveSnapshot(container, value, { ifMatch: snapshotEtag });
@@ -388,6 +396,7 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
     const publishedSnapshot = await io.authoritative(container, () =>
       storage.saveSnapshot(container, snapshot, { ifMatch: snapshotMatch }),
     );
+    unnamed.delete(container);
     // Pruning lists and reads every sidecar: run it after the save, never inside it, so a
     // closed tab cannot leave the projections and index behind the new snapshot.
     const captured = acknowledgeVersion?.();
@@ -583,7 +592,7 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
     return result.sort((a, b) => b.modified.getTime() - a.modified.getTime());
   }
 
-  return {
+  const service: WorkbookService = {
     root,
     webId: options.webId,
     versions,
@@ -596,6 +605,8 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
         const opened = await open(container);
         snapshot = { ...snapshot, id: opened.snapshot.id as string };
       }
+      // A log is kept under the id in the workbook's file, and this one has none until it is saved.
+      if (!viewer && unnamed.get(container) === snapshot.id) return undefined;
       const { WorkbookCollaboration } = await import("../collaboration/persistence");
       const transport = theirs?.transport ?? options.fetch;
       const instanceId = isInstanceId(snapshot.id) ? snapshot.id : undefined;
@@ -616,7 +627,7 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
         transport,
         viewer,
         undefined,
-        own || !viewer ? options.webId : undefined,
+        options.webId,
         {
           workbook: container,
           foreign: !own,
@@ -640,7 +651,16 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
           },
         },
       );
-      await collaboration.open(snapshot);
+      try {
+        await collaboration.open(snapshot);
+      } catch (error) {
+        // The edit log has its own error type, with the same field.
+        const { status } = Object(error) as { status?: unknown };
+        if (!theirs || viewer || (status !== 401 && status !== 403)) throw error;
+        // Its server never said this account may only read, and then refused the first write.
+        accountAccess.set(container, "read");
+        return service.collaborate?.(container, snapshot, true);
+      }
       collaborations.set(container, collaboration);
       merging.set(container, collaboration);
       const onLog = writers.get(log) ?? new Set();
@@ -698,5 +718,15 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
       return create({ title, snapshot: { ...snapshot, name: title } });
     },
     remove,
+    async dropUnsent(container) {
+      container = sharedLink(container);
+      await collaborations
+        .get(container)
+        ?.destroy()
+        .catch(() => {});
+      const { clearWorkbookMirrors } = await import("../collaboration/persistence");
+      await clearWorkbookMirrors(options.webId, container);
+    },
   };
+  return service;
 }

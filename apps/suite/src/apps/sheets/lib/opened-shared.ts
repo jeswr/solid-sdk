@@ -35,7 +35,8 @@ export function openedWorkbooks(account: string): OpenedWorkbook[] {
 
 const save = (account: string, books: OpenedWorkbook[]) => {
   try {
-    localStorage.setItem(place(account), JSON.stringify(books.slice(0, LIMIT)));
+    if (books.length) localStorage.setItem(place(account), JSON.stringify(books.slice(0, LIMIT)));
+    else localStorage.removeItem(place(account));
   } catch {
     // The spreadsheet still opens from its link.
   }

@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 "use client";
 import { useEffect } from "react";
+import { forgetOthersWorkbooks } from "@/apps/sheets/lib/collaboration/device-copies";
 import { onBeforeSignOut } from "@/shell/session/sign-out-cleanup";
 import type { SuiteAccount } from "@/shell/session/types";
 
@@ -43,8 +44,8 @@ export function purgeAccountDrafts(
   for (const key of keys) storage.removeItem(key);
 }
 
-/** Mounted once in the shell: unsaved app drafts and reply receipts must not outlive the
- * account's session on a shared device. */
+/** Mounted once in the shell: unsaved app drafts, reply receipts and other people's spreadsheets
+ * must not outlive the account's session on a shared device. */
 export function AppDraftCleanup() {
   useEffect(
     () =>
@@ -56,6 +57,7 @@ export function AppDraftCleanup() {
           /* Private browsing may block storage. */
         }
         purgeAccountDrafts(storage, account);
+        await forgetOthersWorkbooks(account);
       }),
     [],
   );
