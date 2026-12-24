@@ -134,11 +134,11 @@ test("several pictures share a slide, and each is resized, layered, duplicated a
   // Side by side, not one on the other.
   expect(first.x + first.width).toBeLessThanOrEqual(second.x + 1);
   await pictures.nth(1).click();
-  await drag(page, page.locator('.sld-grip[data-grip="nw"]'), 60, 30);
+  await drag(page, page.locator('.sld-grip[data-grip="nw"]'), -60, -30);
   await page.mouse.up();
-  const small = await place(page, pictures.nth(1));
-  expect(small.width).toBeLessThan(second.width - 20);
-  expect(small.width / small.height).toBeCloseTo(2, 1);
+  const large = await place(page, pictures.nth(1));
+  expect(large.width).toBeGreaterThan(second.width + 40);
+  expect(large.width / large.height).toBeCloseTo(2, 1);
   await pictures.nth(1).press("ControlOrMeta+d");
   await expect(pictures).toHaveCount(3);
   await expect(pictures.nth(2)).toBeFocused();

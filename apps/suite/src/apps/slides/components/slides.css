@@ -387,9 +387,12 @@
 .sld-select {
   position: absolute;
   outline: 2px solid var(--primary);
+  /* Seen on slides of any colour. */
+  box-shadow: 0 0 0 3px rgb(255 255 255 / 0.65);
 }
 .sld-select[data-line] {
   outline: 0;
+  box-shadow: none;
 }
 .sld-grip,
 .sld-turn {

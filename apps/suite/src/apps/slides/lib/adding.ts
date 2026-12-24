@@ -44,16 +44,23 @@ const isEmpty = ({ title, body, secondBody, image, drawing, objects }: Slide) =>
 const takesPicture = ({ layout, image, objects }: Slide) =>
   !image && (layout === "image" || (layout === "title-and-body" && !objects?.length));
 
+/** The least that the longer side of a placed picture measures, so that it can be got hold of. */
+const HANDY = 64;
+function handy(picture: AddedPicture): AddedPicture {
+  const scale = Math.max(1, HANDY / Math.max(picture.width, picture.height));
+  return { ...picture, width: picture.width * scale, height: picture.height * scale };
+}
 /**
  * A slide with pictures added: the first beside its text where the layout has room, and otherwise
  * placed freely, at `at` or in the middle. Several are laid out side by side.
  */
 export function withPictures(
   slide: Slide,
-  pictures: readonly AddedPicture[],
+  added: readonly AddedPicture[],
   aspectRatio: Deck["aspectRatio"],
   at?: Point,
 ): Slide {
+  const pictures = added.map(handy);
   const [first] = pictures as [AddedPicture];
   const height = slideHeight(aspectRatio);
   const objects = slide.objects ?? [];

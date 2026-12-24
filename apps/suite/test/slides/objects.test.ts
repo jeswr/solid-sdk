@@ -350,6 +350,14 @@ describe("adding pictures", () => {
     expect(withReplaced(without, "a", picture(100, 100, "b")).image).toBeUndefined();
     expect(withReplaced(newSlide("s"), "", picture(9, 9))).toMatchObject({ layout: "image" });
   });
+  it("makes a tiny picture large enough to get hold of", () => {
+    const { objects } = withPictures(
+      { ...newSlide("s"), layout: "blank" },
+      [picture(10, 5)],
+      "16:9",
+    );
+    expect(objects?.[0]).toMatchObject({ width: 64, height: 32 });
+  });
   it("measures a file, or takes a guess when it can't be read", async () => {
     const revoke = vi.fn();
     vi.stubGlobal("URL", { createObjectURL: () => "blob:one", revokeObjectURL: revoke });
