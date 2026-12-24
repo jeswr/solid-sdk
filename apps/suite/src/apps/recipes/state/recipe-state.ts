@@ -375,6 +375,8 @@ export function createRecipeState(
             // The recipe is gone whatever happens here; a plan that can't be saved shows a gap.
             plans.push(changes ? await store.savePlan(changes, plan).catch(() => plan) : plan);
           }
+          // Nobody can undo it once Recipes has closed.
+          if (!alive) await tidyPicture(original.data.image, without(value));
           return { recipes: without(value), plans };
         },
       });

@@ -204,9 +204,18 @@ function Connected({ controller, session }: { controller: PlacesController; sess
     const timer = setTimeout(() => keepFocus());
     return () => clearTimeout(timer);
   }, [open]);
+  const left = useRef(false);
+  useEffect(() => {
+    left.current = false;
+    return () => {
+      left.current = true;
+    };
+  }, []);
   // Next.js keeps useSearchParams in step with the history API; a router push to the same path
   // would ask the server for a page that never changes.
   const move = (next: Partial<PlacesRoute>) => {
+    // A save can end after the person has gone to another app, whose address this then is.
+    if (left.current) return;
     // From the address, not this render: a deletion can end after the person has moved on.
     const now = readRoute(new URLSearchParams(window.location.search));
     const href = routeHref(pathname, { ...now, ...next });

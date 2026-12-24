@@ -226,6 +226,24 @@ it("asks before the page closes while something deleted is put back, also after 
   await act(async () => finish());
   expect(asks()).toBe(false);
 });
+it("leaves the address of another app alone when a visit is saved after leaving", async () => {
+  const repo = setup();
+  let finish = () => {};
+  repo.addVisit.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve(visit);
+      }),
+  );
+  const { unmount } = await openApp();
+  await click(named("New visit"));
+  await submit();
+  expect(repo.addVisit).toHaveBeenCalledOnce();
+  await unmount();
+  window.history.replaceState(null, "", "/trips?view=past");
+  await act(async () => finish());
+  expect(`${window.location.pathname}${window.location.search}`).toBe("/trips?view=past");
+});
 it("asks before an edit is lost to another page or the close button", async () => {
   setup();
   await openApp();

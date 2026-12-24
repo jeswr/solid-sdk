@@ -736,6 +736,15 @@ describe("recipe pictures and deletion", () => {
     state.dispose();
     expect(store.removePicture).toHaveBeenLastCalledWith(PICTURE);
   });
+  it("deletes the picture of a recipe whose deletion ends after Recipes has closed", async () => {
+    const { state, store, busy } = setup();
+    vi.mocked(store.list).mockResolvedValueOnce({ recipes: [pictured], plans: [], skipped: [] });
+    await state.refresh();
+    state.remove(pictured.url, () => {});
+    state.dispose();
+    await vi.waitFor(() => expect(busy).toHaveBeenLastCalledWith(false));
+    expect(store.removePicture).toHaveBeenCalledExactlyOnceWith(old);
+  });
   // Undoing the second used to bring back a recipe without its picture.
   it("keeps a picture for a deleted copy that can still be put back", async () => {
     const { state, store } = setup();
