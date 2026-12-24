@@ -8,7 +8,7 @@ const PAUSE_MS = 250;
 /**
  * Puts the page's heading in front of `suffix` in the tab's title, so that a folder, an album and
  * a playlist can be told apart in the tab bar, in history and by a screen reader. A title that the
- * page sets itself wins. Does nothing without a suffix.
+ * page sets itself wins. A heading that is not the page's name has `data-page-title="off"`. Does nothing without a suffix.
  */
 export function useHeadingTitle(suffix: string | undefined, pathname: string): void {
   // biome-ignore lint/correctness/useExhaustiveDependencies: each address has its own title.
@@ -19,11 +19,14 @@ export function useHeadingTitle(suffix: string | undefined, pathname: string): v
     let shown: string | undefined;
     const read = () => {
       timer = undefined;
-      const heading = main.querySelector("h1")?.textContent?.replace(/\s+/g, " ").trim();
-      if (!heading || heading === shown) return;
+      const found = main.querySelector<HTMLElement>("h1:not([contenteditable] *)");
+      // While something is selected or loading, the title stays as it was.
+      if (found?.dataset.pageTitle === "off") return;
+      const heading = found?.textContent?.replace(/\s+/g, " ").trim() ?? "";
+      if (heading === (shown ?? "")) return;
       shown = heading;
       setDocumentTitle(
-        suffix.startsWith(`${heading} ·`) ? suffix : `${heading} · ${suffix}`,
+        !heading || suffix.startsWith(`${heading} ·`) ? suffix : `${heading} · ${suffix}`,
         document,
         "shell",
       );

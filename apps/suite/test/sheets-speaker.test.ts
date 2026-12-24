@@ -193,6 +193,9 @@ it("says a range with its sum, but adds up neither dates, nor text, nor too much
   expect(await said()).toEqual(["B2 to B3 selected, 2 cells, sum 1,500"]);
   select("C2:C3");
   expect(await said()).toEqual(["C2 to C3 selected, 2 cells"]);
+  // A number that is followed by a date.
+  select("B2:C2");
+  expect(await said()).toEqual(["B2 to C2 selected, 2 cells"]);
   select("A2:B3");
   expect(await said()).toEqual(["A2 to B3 selected, 4 cells"]);
   select("D4:E4");
@@ -335,6 +338,13 @@ it("keeps someone else's edit to itself, and does not mistake it for a change he
   select("A3");
   theirs("Lima");
   expect(await said()).toEqual(["Bergen, A3"]);
+  // Theirs while I am in the toolbar: coming back describes what is there now.
+  select("A2");
+  await said();
+  (document.activeElement as HTMLElement).blur();
+  theirs("Quito");
+  expect(await said()).toEqual([]);
+  expect(here).toHaveBeenLastCalledWith("Quito, A2");
 });
 
 it("is silent for a chart or anything outside, and describes itself to who comes back", async () => {

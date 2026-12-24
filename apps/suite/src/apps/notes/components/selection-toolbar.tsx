@@ -80,7 +80,7 @@ export function NotesSelectionToolbar({
   ];
   return (
     <div className="notes-selection-heading" ref={root}>
-      <h1>{selected.length} selected</h1>
+      <h1 data-page-title="off">{selected.length} selected</h1>
       <Toolbar label="Selected notes" actions={actions} />
       {!online && (
         <p role="status">

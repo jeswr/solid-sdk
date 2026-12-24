@@ -119,7 +119,7 @@ test("Escape in the header's search goes back to where the person was", async ({
 
 test("one Escape closes a dialog that opens on a button with a tip", async ({ page }) => {
   await page.goto("/whiteboard");
-  await press(main(page).getByRole("link", { name: /Garden beds/ }));
+  await press(main(page).getByRole("button", { name: /Garden beds/ }));
   await page
     .getByRole("application", { name: "Whiteboard canvas" })
     .or(page.getByLabel("Whiteboard canvas"))

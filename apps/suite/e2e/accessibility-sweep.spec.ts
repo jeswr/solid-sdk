@@ -96,5 +96,12 @@ for (const path of PAGES)
     expect(await page.locator("h1").filter({ visible: true }).count()).toBeLessThanOrEqual(1);
     expect(await page.title()).toMatch(/Solid Suite$/);
     // Text at 400% is a page 320 px wide: nothing but tables and canvases may scroll sideways.
-    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
+    await page.setViewportSize({ width: 320, height: 640 });
+    const wider = () =>
+      page.evaluate(() =>
+        [document.documentElement, document.querySelector("main") as Element].map(
+          (el) => el.scrollWidth - el.clientWidth,
+        ),
+      );
+    await expect.poll(wider).toEqual([0, 0]);
   });

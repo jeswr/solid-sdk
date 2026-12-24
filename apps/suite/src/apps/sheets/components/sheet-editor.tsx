@@ -400,7 +400,9 @@ function Grid({
         <span id={GRID_NOTE}>
           Use the arrow keys, Tab and Enter to move between cells. The value and address of each
           cell are read out.{" "}
-          {readOnly ? "You can read this spreadsheet but not change it." : "Type to edit a cell."}{" "}
+          {readOnly || locked || held
+            ? "You can read this spreadsheet but not change it."
+            : "Type to edit a cell."}{" "}
           To leave the grid, press Escape and then Tab, or Shift and Tab to go back.
         </span>
       </p>

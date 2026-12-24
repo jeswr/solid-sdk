@@ -262,3 +262,123 @@ it("never takes focus from an autofocused field", () => {
   pageMoved();
   expect(focused()).toBe("name");
 });
+
+/** Rows whose only control acts at once, as in a group's members or a message's attachments. */
+const removable = (tag: string) =>
+  draw(
+    `<h1 id="title">Members</h1><div id="rows">${["x", "y", "z"]
+      .map(
+        (name) => `<${tag} id="row-${name}">${name}<button id="${name}">Remove</button></${tag}>`,
+      )
+      .join("")}</div>`,
+  );
+it("reads out the next row where Remove is all there is, so a second Enter removes nobody", async () => {
+  removable("li");
+  get("x").focus();
+  get("row-x").remove();
+  await settle();
+  expect(focused()).toBe("row-y");
+  get("title").tabIndex = -1;
+  get("title").focus();
+  expect(get("row-y").hasAttribute("tabindex")).toBe(false);
+});
+it("does not take another item's Remove for the one that went, in a list without rows", async () => {
+  removable("div");
+  get("x").focus();
+  get("row-x").remove();
+  await settle();
+  expect(focused()).toBe("title");
+});
+it("does not take the page back to a row that went after the person scrolled on", async () => {
+  const scroll = vi.fn();
+  HTMLElement.prototype.scrollIntoView = scroll;
+  fireEvent.keyDown(document.body, { key: "Tab" });
+  get("more-b").focus();
+  fireEvent.wheel(document.body);
+  get("row-b").remove();
+  await settle();
+  expect(focused()).toBe("more-c");
+  expect(scroll).not.toHaveBeenCalled();
+  fireEvent.keyDown(get("more-c"), { key: "Enter" });
+  get("row-c").remove();
+  await settle();
+  expect(focused()).toBe("more-a");
+  expect(scroll).toHaveBeenCalledTimes(1);
+  Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+});
+it("leaves alone who let go of something that goes away later", async () => {
+  get("more-b").focus();
+  get("more-b").blur();
+  await settle(2_000);
+  get("row-b").remove();
+  await settle();
+  expect(focused()).toBe("BODY");
+});
+it("leaves alone who pressed an empty part of the page", async () => {
+  get("more-b").focus();
+  get("more-b").blur();
+  fireEvent.pointerDown(document.body);
+  get("row-b").remove();
+  await settle();
+  expect(focused()).toBe("BODY");
+});
+it("moves from the heading of a loading page to the real one", async () => {
+  draw(`<h1 id="loading" tabindex="-1">Opening Money</h1>`);
+  get("loading").focus();
+  draw(`<button id="import">Import</button><h1 id="title">Money</h1>`);
+  await settle();
+  expect(focused()).toBe("title");
+});
+it("goes to the heading when a link, not Back, leads to a page seen before", async () => {
+  const drive = get("main-content").innerHTML;
+  get("open-b").focus();
+  go("/tasks");
+  draw(`<h1 id="tasks">Tasks</h1>`);
+  pageMoved();
+  await settle();
+  get("rail").focus();
+  go("/drive");
+  draw(drive);
+  fireEvent.click(get("rail"));
+  (document.activeElement as HTMLElement).blur();
+  pageMoved();
+  expect(focused()).toBe("title");
+});
+it("and to the item when it is Back, from another app too", async () => {
+  const drive = get("main-content").innerHTML;
+  get("open-b").focus();
+  go("/tasks");
+  draw(`<h1 id="tasks">Tasks</h1>`);
+  await settle();
+  expect(focused()).toBe("tasks");
+  go("/drive");
+  fireEvent.popState(window);
+  draw(drive);
+  await settle();
+  expect(focused()).toBe("open-b");
+});
+it("gives focus back on a page that never stops changing", async () => {
+  get("new").focus();
+  const box = dialog();
+  get("ok").focus();
+  box.remove();
+  for (let at = 0; at < 5; at++) {
+    get("rail").textContent = `Home ${at}`;
+    await settle(20);
+  }
+  expect(focused()).toBe("new");
+});
+it("keeps to the list when the row had put itself in the address", async () => {
+  get("more-b").focus();
+  go("/drive?selected=b");
+  get("row-b").remove();
+  await settle();
+  expect(focused()).toBe("more-c");
+});
+it("does not take a heading in an editor for the page's", async () => {
+  draw(`<div contenteditable="true"><h1 id="written">My words</h1></div><h1 id="title">Page</h1>`);
+  fireEvent.keyDown(document.body, { key: "d" });
+  go("/publish");
+  pageMoved();
+  expect(focused()).toBe("title");
+});

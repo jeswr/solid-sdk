@@ -8,7 +8,8 @@
  * always wins. In order it tries:
  * - after a move to another page: the item left there, when coming back; otherwise the heading;
  * - the same control, when a list was drawn again;
- * - the next row, the previous one, or what is beside it;
+ * - the next row, the previous one, or what is beside it, but never a button that a second Enter
+ *   would press, such as the next "Remove": then the row itself;
  * - what had focus before, such as the button that opened a dialog.
  */
 const TOASTS = "[data-sonner-toaster]";
@@ -18,12 +19,18 @@ const ROW = 'tr, li, article, [role="row"], [role="option"], [role="treeitem"], 
 const FOCUSABLE =
   'a[href], button, input:not([type="hidden"]), select, textarea, summary, [tabindex], [contenteditable="true"]';
 const TYPED = 'input, textarea, select, [contenteditable="true"]';
+/** Buttons that act at once. A menu's button only opens it. */
+const ACTS = "button:not([aria-haspopup]), [role='button']:not([aria-haspopup])";
+const REMOVES =
+  /^(remove|delete|discard|clear|take|leave|revoke|stop|cancel|unpin|unlike|archive|undo|×|✕)\b/i;
 const REMEMBERED = 20;
 /** Long enough for an app's own timers and frames to have put focus somewhere. */
 const SETTLE_MS = 50;
 const POLL_MS = 100;
 /** How long a page may take to draw its heading, or the list that is being returned to. */
 const PATIENCE_MS = 2_000;
+/** A field that is still there this long after it lost focus was left on purpose. */
+const LET_GO_MS = 150;
 
 /** Where a removed element was, from the record of the removal. */
 interface Hole {
@@ -44,8 +51,12 @@ interface Place {
 
 const address = () => location.pathname + location.search;
 const nothingFocused = () => !document.activeElement || document.activeElement === document.body;
+const appOf = (url: string) => url.split(/[/?]/)[1];
 const short = (text: string | null | undefined) =>
   (text ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
+
+const nameOf = (el: Element) => short(el.getAttribute("aria-label") ?? el.textContent);
+const firstWord = (el: Element) => nameOf(el).split(" ")[0];
 
 /** Recognises an element that was drawn again. Radix ids and class names change; these don't. */
 function signatureOf(el: Element): string {
@@ -54,8 +65,8 @@ function signatureOf(el: Element): string {
     el.tagName,
     el.getAttribute("role"),
     el.getAttribute("href"),
-    short(el.getAttribute("aria-label") ?? el.textContent),
-    row && row !== el ? short(row.getAttribute("aria-label") ?? row.textContent) : "",
+    nameOf(el),
+    row && row !== el ? nameOf(row) : "",
   ].join("|");
 }
 
@@ -85,12 +96,18 @@ export function keepFocus(): () => void {
   let trail = [address()];
   const left = new Map<string, string>();
   let returning = false;
+  /** The address that Back or Forward has just led to. */
+  let popped: string | undefined;
+  /** The person moved off the last place themselves, so its going away takes nothing from them. */
+  let letGo = false;
+  let leaving: ReturnType<typeof setTimeout> | undefined;
   let input: "key" | "touch" | "mouse" = "mouse";
   /** The last press was a key or on a link, so whoever is here wants to be on the new page. */
   let following = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
-  const focus = (el: HTMLElement, scroll = true): boolean => {
+  // The page stays put under a mouse or a finger: whoever scrolled on would be thrown back.
+  const focus = (el: HTMLElement, scroll = input === "key"): boolean => {
     // A field would raise the keyboard on a phone.
     if (!usable(el) || (input === "touch" && el.matches(TYPED))) return false;
     el.focus({ preventScroll: true });
@@ -101,18 +118,50 @@ export function keepFocus(): () => void {
 
   const noteAddress = () => {
     const url = address();
-    if (trail.at(-1) === url) return;
-    const before = trail.indexOf(url);
-    returning = before >= 0;
+    const back = popped === url;
+    popped = undefined;
+    const last = trail.at(-1);
+    if (last === url) return;
+    const before = trail.lastIndexOf(url);
+    // A link to the page before, such as "All trips", also goes back. One to another app doesn't.
+    returning =
+      before >= 0 && (back || (before === trail.length - 2 && appOf(url) === appOf(last ?? "")));
     trail = returning ? trail.slice(0, before + 1) : [...trail, url].slice(-REMEMBERED);
   };
 
   const twin = (signature: string | undefined) => {
     if (signature === undefined) return undefined;
     const main = document.querySelector("main");
+    // In a list without rows, another item's "Remove" looks the same.
+    const mistakable = (el: Element) =>
+      el.matches(ACTS) && REMOVES.test(nameOf(el)) && !el.closest(ROW);
     return [...(main?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])].find(
-      (el) => signatureOf(el) === signature && usable(el),
+      (el) => signatureOf(el) === signature && usable(el) && !mistakable(el),
     );
+  };
+
+  /** Whether a second Enter, meant for the control that was lost, would do something here. */
+  const unsafe = (control: Element, { el, hole }: Place) => {
+    if (!control.matches(ACTS)) return false;
+    const row = control.closest(ROW);
+    if (row && !row.contains(hole?.parent ?? null)) return true;
+    return (
+      REMOVES.test(nameOf(control)) || (el.matches(ACTS) && firstWord(el) === firstWord(control))
+    );
+  };
+
+  /** Focuses a row as a whole, for as long as it has focus. A screen reader reads all of it. */
+  const focusRow = (row: Element | null): boolean => {
+    if (!(row instanceof HTMLElement) || row.closest("thead")) return false;
+    if (row.hasAttribute("tabindex")) return focus(row);
+    row.tabIndex = -1;
+    const done = () => row.removeAttribute("tabindex");
+    if (!focus(row)) {
+      done();
+      return false;
+    }
+    row.addEventListener("blur", done, { once: true });
+    return true;
   };
 
   /** The control in `within` that best stands in for the one that was lost. */
@@ -120,7 +169,7 @@ export function keepFocus(): () => void {
     const controls = [...within.querySelectorAll<HTMLElement>(FOCUSABLE)];
     const own = within instanceof HTMLElement && within.matches(FOCUSABLE) ? [within] : [];
     const { el } = place;
-    // Only a link or a menu: a second Enter on another row's Delete would delete that too.
+    // Only a link or a menu: see `unsafe`.
     const same =
       place.hole?.root !== el && el.matches("a[href], [aria-haspopup]")
         ? controls.filter(
@@ -130,7 +179,13 @@ export function keepFocus(): () => void {
           )
         : [];
     const inTabOrder = controls.filter((control) => control.tabIndex >= 0);
-    return [...same.slice(0, 1), ...own, ...inTabOrder].some((control) => focus(control));
+    const safe = [...same.slice(0, 1), ...own, ...inTabOrder].filter(
+      (control) => !unsafe(control, place),
+    );
+    return (
+      safe.some((control) => focus(control)) ||
+      focusRow(within.matches(ROW) ? within : within.querySelector(ROW))
+    );
   };
 
   const beside = (place: Place): boolean => {
@@ -161,7 +216,10 @@ export function keepFocus(): () => void {
     nothingFocused() || (!!place?.overlay && document.activeElement === place.overlay);
 
   const toHeading = (): boolean => {
-    const heading = document.querySelector<HTMLElement>("main h1, h1");
+    // Not one that is being written in an editor.
+    const heading = [...document.querySelectorAll<HTMLElement>("h1")].find(
+      (el) => !el.closest("[contenteditable]"),
+    );
     if (!heading || !usable(heading) || !heading.textContent?.trim()) return false;
     if (!heading.hasAttribute("tabindex")) heading.tabIndex = -1;
     return focus(heading, false);
@@ -169,6 +227,7 @@ export function keepFocus(): () => void {
 
   const arrive = (until = Date.now() + PATIENCE_MS) => {
     clearTimeout(timer);
+    timer = undefined;
     if (!nothingFocused()) return;
     const back = returning ? twin(left.get(address())) : undefined;
     if (back && focus(back)) return;
@@ -176,22 +235,37 @@ export function keepFocus(): () => void {
     // The list that is being returned to may still be loading; its heading is there already.
     if (!(returning && waiting && left.has(address())) && toHeading()) return;
     if (waiting) timer = setTimeout(() => arrive(until), POLL_MS);
-    else document.querySelector<HTMLElement>("main")?.focus({ preventScroll: true });
+    else {
+      timer = undefined;
+      document.querySelector<HTMLElement>("main")?.focus({ preventScroll: true });
+    }
   };
 
   const recover = () => {
     timer = undefined;
     const place = places.at(-1);
-    if (!place || (place.el.isConnected && !place.el.matches(":disabled")) || !adrift(place))
+    if (
+      !place ||
+      letGo ||
+      (place.el.isConnected && !place.el.matches(":disabled")) ||
+      !adrift(place)
+    )
       return;
     noteAddress();
     const here = address();
-    if (place.url !== here) return arrive();
+    // A row can put itself in the address while it is selected, and leaves the same list behind.
+    const samePage =
+      place.url === here ||
+      (!!place.hole?.root.matches(ROW) &&
+        place.hole.parent.isConnected &&
+        place.url.split("?")[0] === location.pathname);
+    // A heading that goes was only there while the page loaded.
+    if (!samePage || place.el.matches("h1")) return arrive();
     // It is only busy, and is given focus again when it is ready.
     if (place.el.isConnected) return;
     if (!place.overlay && focus(twin(place.signature) ?? place.el)) return;
     for (const earlier of [...places].reverse()) {
-      if (earlier.url !== here) break;
+      if (earlier.url !== place.url) break;
       if (focus(earlier.el) || beside(earlier)) return;
     }
     if (nothingFocused()) toHeading();
@@ -216,35 +290,56 @@ export function keepFocus(): () => void {
       }
     }
     const busy = records.some(({ type, target }) => type === "attributes" && target === current.el);
-    if (busy && usable(current.el) && nothingFocused() && current.url === address())
+    if (busy && !letGo && usable(current.el) && nothingFocused() && current.url === address())
       current.el.focus({ preventScroll: true });
-    if (!current.el.isConnected && adrift(current)) {
-      clearTimeout(timer);
-      timer = setTimeout(recover, SETTLE_MS);
-    }
+    // Not put off by later changes: a page that never stops changing would never get there.
+    if (!letGo && !current.el.isConnected && adrift(current))
+      timer ??= setTimeout(recover, SETTLE_MS);
   });
 
+  const stay = () => {
+    clearTimeout(timer);
+    timer = undefined;
+  };
   const onFocusIn = ({ target }: FocusEvent) => {
     if (!(target instanceof HTMLElement)) return;
     const last = places.at(-1);
     if (last && !last.el.isConnected && target === last.overlay) return;
-    clearTimeout(timer);
+    stay();
+    clearTimeout(leaving);
+    letGo = false;
     noteAddress();
     const url = address();
     const overlay = target.closest(OVERLAY);
     const area = target.closest(AREA);
     const signature = signatureOf(target);
     places = [
-      ...places.filter(({ el }) => el !== target).slice(1 - REMEMBERED),
+      ...places.filter((place) => place.el !== target && place.url === url).slice(1 - REMEMBERED),
       { el: target, url, overlay, area, signature },
     ];
     if (!overlay && area?.matches("main") && target.matches(FOCUSABLE) && !target.matches("h1"))
       left.set(url, signature);
+    if (left.size > 100) left.delete([...left.keys()][0] as string);
+  };
+  const onFocusOut = ({ target, relatedTarget }: FocusEvent) => {
+    clearTimeout(leaving);
+    if (relatedTarget || !(target instanceof HTMLElement)) return;
+    const check = () => {
+      if (nothingFocused() && usable(target)) letGo = true;
+    };
+    leaving = setTimeout(check, LET_GO_MS);
   };
   const onPointerDown = (event: PointerEvent) => {
     input = event.pointerType === "touch" ? "touch" : "mouse";
     following = false;
-    clearTimeout(timer);
+    stay();
+    if (nothingFocused()) letGo = true;
+  };
+  const onWheel = () => {
+    input = "mouse";
+  };
+  const onPopState = () => {
+    popped = address();
   };
   const onKeyDown = () => {
     input = "key";
@@ -272,14 +367,21 @@ export function keepFocus(): () => void {
   document.addEventListener("pointerdown", onPointerDown, true);
   document.addEventListener("keydown", onKeyDown, true);
   document.addEventListener("click", onClick, true);
+  document.addEventListener("focusout", onFocusOut, true);
+  document.addEventListener("wheel", onWheel, { capture: true, passive: true });
+  window.addEventListener("popstate", onPopState, true);
   return () => {
     clearTimeout(timer);
+    clearTimeout(leaving);
     moved = undefined;
     observer.disconnect();
     document.removeEventListener("focusin", onFocusIn, true);
     document.removeEventListener("pointerdown", onPointerDown, true);
     document.removeEventListener("keydown", onKeyDown, true);
     document.removeEventListener("click", onClick, true);
+    document.removeEventListener("focusout", onFocusOut, true);
+    document.removeEventListener("wheel", onWheel, true);
+    window.removeEventListener("popstate", onPopState, true);
   };
 }
 

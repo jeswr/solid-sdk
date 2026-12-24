@@ -242,8 +242,9 @@ function SearchBox({
             setActive(-1);
           }}
           onFocus={({ relatedTarget }) => {
-            // Within the search itself (its scope chip, a result) the way back stays the same.
-            if (!root.current?.contains(relatedTarget))
+            // Within the search itself (its scope chip, a result), or back from another tab of the
+            // browser, the way back stays the same.
+            if (!root.current?.contains(relatedTarget) && (relatedTarget || !expanded))
               cameFrom.current = relatedTarget as HTMLElement | null;
             setExpanded(true);
           }}

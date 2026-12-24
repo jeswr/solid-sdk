@@ -424,6 +424,25 @@ describe("messages that offer Undo without filing it", () => {
     expect(leaving).not.toHaveBeenCalled();
     expect(state.notify).toHaveBeenCalledWith("Undoing: Deleted 'b'", { duration: 3_000 });
   });
+  it("passes over a message that is older than the last change here, or only for its button", async () => {
+    render(tree());
+    const [older, access] = [vi.fn(), vi.fn()];
+    message("Couldn't change access", 0, access).classList.add("suite-undo-button-only");
+    await keyboard(document.body, { key: "z", ctrlKey: true });
+    expect(access).not.toHaveBeenCalled();
+    const item = message("Deleted 'a'", 1, older);
+    const undone = vi.fn();
+    act(() => {
+      actions.push({ id: "newer", label: "Moved", undo: undone, redo: vi.fn() });
+    });
+    expect(item.dataset.undoOlder).toBe("");
+    await keyboard(document.body, { key: "z", ctrlKey: true });
+    expect(undone).toHaveBeenCalledOnce();
+    expect(older).not.toHaveBeenCalled();
+    // With that undone, the message is the last change left.
+    await keyboard(document.body, { key: "z", ctrlKey: true });
+    expect(older).toHaveBeenCalledOnce();
+  });
   it("leaves the key to a text field", async () => {
     render(tree());
     const undo = vi.fn();

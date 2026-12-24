@@ -622,7 +622,12 @@ export function DeckEditor({
         </div>
       }
     >
-      <div ref={root} className="sld-editor" data-read-only={readOnly || undefined}>
+      <div
+        ref={root}
+        data-undo-scope="native"
+        className="sld-editor"
+        data-read-only={readOnly || undefined}
+      >
         {notice}
         {!readOnly && (
           <EditorToolbar

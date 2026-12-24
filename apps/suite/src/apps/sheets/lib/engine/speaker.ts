@@ -44,11 +44,9 @@ function total(sheet: Sheet, area: SpokenArea): number | undefined {
       if (!filled(cell)) continue;
       if (typeof cell?.v !== "number" || cell.t === CellValueType.BOOLEAN) return undefined;
       // Dates are numbers too, and adding them up means nothing.
-      if (
-        count++ === 0 &&
-        numfmt.isDateFormat(raw.getComposedCellStyle(row, column)?.n?.pattern ?? "")
-      )
-        return undefined;
+      const pattern = raw.getComposedCellStyle(row, column)?.n?.pattern;
+      if (pattern && numfmt.isDateFormat(pattern)) return undefined;
+      count++;
       sum += cell.v;
     }
   return count > 1 ? sum : undefined;
@@ -166,7 +164,10 @@ export function createSpeaker({
     changed,
     /** Someone else's edit arrived. Nobody asked to hear it, but it is not news later either. */
     elsewhere() {
-      if (timer === undefined && !editing()) before = reader.selection();
+      if (timer !== undefined || editing()) return;
+      before = reader.selection();
+      // Whoever comes back to the grid hears what is there now.
+      if (before && !inCells()) speech.here(selectionText(before));
     },
     opened(byKey: boolean) {
       if (byKey) speech.say(editingText(reader.content()));

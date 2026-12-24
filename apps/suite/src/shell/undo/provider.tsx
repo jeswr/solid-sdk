@@ -12,6 +12,8 @@ export type ScopedUndoEntry = Omit<UndoEntry, "scope">;
 export const SHELL_UNDO_SCOPE = "shell";
 /** Marks the messages of this history, which say themselves what was undone. */
 export const HISTORY_TOAST = "suite-undo-history";
+/** Marks a message whose Undo is only for its button, never for Ctrl+Z. */
+export const BUTTON_ONLY_TOAST = "suite-undo-button-only";
 export interface UndoActions {
   push(entry: ScopedUndoEntry): string;
   /** File an entry under the shell scope, which every route's shortcut also consults. */
@@ -113,6 +115,9 @@ export function UndoProvider({ children }: { children: ReactNode }) {
         push(entry: UndoEntry) {
           if (!usable()) return "";
           const id = stack.push(entry);
+          // Ctrl+Z goes by age, and these messages are now older than this change.
+          for (const older of document.querySelectorAll<HTMLElement>("[data-sonner-toast]"))
+            older.dataset.undoOlder = "";
           const toastId = show("message", entry.label, {
             className: HISTORY_TOAST,
             action: {

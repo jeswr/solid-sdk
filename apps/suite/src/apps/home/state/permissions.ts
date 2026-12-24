@@ -10,6 +10,7 @@ import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { demoPublicFetch } from "@/lib/demo-pod/constants";
 import type { PodSession } from "@/lib/session/types";
 import { groupDirectory } from "@/shell/groups/client";
+import { BUTTON_ONLY_TOAST } from "@/shell/undo/provider";
 import { useHomeSession } from "../components/home-app";
 import { httpUrl, inStorage, subjectOf } from "../lib/model/rdf";
 import { readTypeIndexes } from "../lib/model/type-index";
@@ -743,6 +744,8 @@ export function usePermissions() {
           sessionCache.undos.set(token, undoEntry(error.undo, plan, session.storageUrl));
           toast.error(message, {
             duration: Infinity,
+            // It stays until it is answered, and Ctrl+Z on another page must not give access back.
+            className: BUTTON_ONLY_TOAST,
             description: "Some changes were saved. Undo them or refresh before trying again.",
             action: { label: "Undo", onClick: (click) => void undo(token, click) },
           });

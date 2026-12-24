@@ -5,7 +5,7 @@
 import { toast } from "@jeswr/suite-ui";
 import { UNDO_SHORTCUTS } from "../lib/shortcut-settings";
 import { useShortcut } from "../shortcuts/provider";
-import { HISTORY_TOAST, type UndoActions, useOptionalUndo } from "./provider";
+import { BUTTON_ONLY_TOAST, HISTORY_TOAST, type UndoActions, useOptionalUndo } from "./provider";
 
 /** Surfaces with their own undo (whiteboard, spreadsheet grid) opt out with this ancestor attribute. */
 export const NATIVE_UNDO_SELECTOR = '[data-undo-scope="native"]';
@@ -19,10 +19,15 @@ const ownsUndo = () => {
   return !!document.querySelector(NATIVE_UNDO_SELECTOR);
 };
 
-/** The newest message on screen that offers Undo, whoever showed it. */
-function offeredUndo(): { message: HTMLElement; button: HTMLElement } | undefined {
+/**
+ * The newest message on screen that offers Undo, whoever showed it. With `newer`, only one that
+ * came after the last change in the shell's history.
+ */
+function offeredUndo(newer: boolean): { message: HTMLElement; button: HTMLElement } | undefined {
   const offers = [
-    ...document.querySelectorAll<HTMLElement>('[data-sonner-toast]:not([data-removed="true"])'),
+    ...document.querySelectorAll<HTMLElement>(
+      `[data-sonner-toast]:not([data-removed="true"], .${BUTTON_ONLY_TOAST})${newer ? ":not([data-undo-older])" : ""}`,
+    ),
   ].flatMap((message) => {
     const button = [...message.querySelectorAll<HTMLElement>("[data-button]")].find(
       ({ textContent }) => textContent === "Undo",
@@ -35,8 +40,8 @@ function offeredUndo(): { message: HTMLElement; button: HTMLElement } | undefine
 }
 
 /** Presses that message's Undo, so the key does exactly what the button does. */
-function takeOffer(): boolean {
-  const offer = offeredUndo();
+function takeOffer(newer: boolean): boolean {
+  const offer = offeredUndo(newer);
   if (!offer) return false;
   const label = offer.message.querySelector("[data-title]")?.textContent?.trim();
   offer.button.click();
@@ -56,10 +61,10 @@ function RegisteredUndoShortcuts({ actions }: { actions: UndoActions }) {
   useShortcut({
     ...UNDO_SHORTCUTS.undo,
     run: () => {
-      if (!takeOffer()) void undo();
+      if (!takeOffer(canUndo())) void undo();
     },
     // Nothing to undo, or an app surface with its own undo, leaves the key alone.
-    when: () => (canUndo() || !!offeredUndo()) && !ownsUndo(),
+    when: () => (canUndo() || !!offeredUndo(false)) && !ownsUndo(),
     allowInEditable: false,
   });
   useShortcut({
