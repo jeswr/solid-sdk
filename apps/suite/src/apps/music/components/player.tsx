@@ -675,7 +675,7 @@ function NowPlaying({ trigger }: { trigger: ReactNode }) {
 function PlayerMessage() {
   const player = usePlayer();
   const [slow, setSlow] = useState(false);
-  const { loading, error } = player.audio;
+  const { loading, error, arrived, reconnecting } = player.audio;
   // Most songs start at once; only a wait worth explaining is mentioned.
   useEffect(() => {
     if (!loading) return;
@@ -694,9 +694,16 @@ function PlayerMessage() {
         </Button>
       </p>
     );
+  if (reconnecting)
+    return (
+      <p className="mus-player-message" role="status">
+        No connection to your pod. Trying again…
+      </p>
+    );
   return loading && slow ? (
-    <p className="mus-player-message" role="status">
-      Loading song…
+    <p className="mus-player-message">
+      <span role="status">Loading song…</span>
+      {arrived ? <span aria-hidden="true"> {Math.round(arrived * 100)}%</span> : null}
     </p>
   ) : null;
 }

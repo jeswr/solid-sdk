@@ -13,7 +13,7 @@ import {
   mediaPlaybackState,
   mediaSession,
 } from "../lib/browser/audio";
-import { acquireCoverUrl } from "../lib/browser/object-url";
+import { acquireCoverUrl, pixelCover } from "../lib/browser/object-url";
 import { coverImage } from "../lib/cover";
 import { type Library, type MusicTrack, musicRoot } from "../lib/data/library";
 import { recordOwnedPlay, shouldRecordPlay } from "../lib/data/playback";
@@ -115,6 +115,8 @@ const item = (track: MusicTrack): QueueItem => ({ id: crypto.randomUUID(), track
 /** The timer lowers the sound over this long instead of cutting it off. */
 const SLEEP_FADE_MS = 8_000;
 const REMEMBER_EVERY_MS = 5_000;
+/** The next song is fetched once this one is really being listened to, not just skipped through. */
+const AHEAD_AFTER_S = 3;
 
 /** What the player uses of a song; its heart is always read from the library. */
 const USED = [
@@ -157,6 +159,10 @@ export function createPlayer({
   let endMedia: (() => void) | undefined;
   let sleeping: ReturnType<typeof setTimeout> | undefined;
   let rememberedAt = 0;
+  /** Songs that had to be passed over since one last played, so that a queue of them ends. */
+  const passed = new Set<string>();
+  /** Whether the queue reached this song by itself, rather than someone asking for it. */
+  let moved = false;
 
   const update = (change: Partial<PlayerState>) => {
     if (disposed) return;
@@ -197,7 +203,10 @@ export function createPlayer({
         const stopped = state.active && !active;
         update({ audio, active });
         if (stopped) remember();
+        if (audio.playing) passed.clear();
+        else if (audio.broken && moved && passOver()) return;
       }
+      if (audio.playing && at >= AHEAD_AFTER_S) engine.prepare(following()?.contentUrl);
       if (
         occurrence &&
         !occurrence.saved &&
@@ -246,6 +255,33 @@ export function createPlayer({
     else void engine.load(track.contentUrl);
     loadedUrl = track.contentUrl;
   }
+  /** The song that follows this one, unless the music stops here or begins this song again. */
+  let follows: { queue: PlayerState["queue"]; track: MusicTrack | undefined } | undefined;
+  function following(): MusicTrack | undefined {
+    const { queue, sleep } = state;
+    if (sleep.kind === "song") return undefined;
+    // Asked several times a second, while a queue can hold thousands of songs.
+    if (follows?.queue !== queue) {
+      const { currentId } = reducePlayQueue(queue, { type: "ended" });
+      const next = queue.entries.find((entry) => entry.id === currentId);
+      follows = { queue, track: currentId === queue.currentId ? undefined : next?.track };
+    }
+    return follows.track;
+  }
+  /** Go on after a song that can't be played, instead of leaving someone in silence. */
+  function passOver(): boolean {
+    const { currentId, entries } = state.queue;
+    const current = entries.find((entry) => entry.id === currentId);
+    if (!current) return false;
+    passed.add(current.id);
+    const next = reducePlayQueue(state.queue, { type: "skip" });
+    if (!next.currentId || passed.has(next.currentId)) return false;
+    toast.error(`“${current.track.title}” can’t be played, so it was skipped.`);
+    show(next);
+    start();
+    remember();
+    return true;
+  }
   /** The current song has finished: it stays, and Play begins it again. */
   function rest(): void {
     waiting = { at: 0 };
@@ -271,7 +307,10 @@ export function createPlayer({
       if (action.type === "ended") rest();
     } else {
       show(queue);
-      if (moves) start();
+      if (moves) {
+        moved = action.type !== "previous";
+        start();
+      }
     }
     remember();
   }
@@ -295,6 +334,8 @@ export function createPlayer({
     remember();
   }
   function begin(queue: PlayQueue<QueueItem>): void {
+    moved = false;
+    passed.clear();
     show(queue);
     start();
     remember();
@@ -348,6 +389,17 @@ export function createPlayer({
       (!local && preferences && artworkUrl(track.imageUrl, preferences)) ||
         coverImage(track.albumId),
     );
+    // Lock screens want a picture made of pixels, which a drawn cover is not.
+    let pixels: string | undefined;
+    if (!local && !(preferences && artworkUrl(track.imageUrl, preferences)))
+      void pixelCover(coverImage(track.albumId)).then(
+        (url) => {
+          if (!live) return URL.revokeObjectURL(url);
+          pixels = url;
+          tell(url);
+        },
+        () => {},
+      );
     const cover = local ? acquireCoverUrl(fetch, storageUrl, local) : undefined;
     cover?.promise.then(
       (url) => {
@@ -358,6 +410,7 @@ export function createPlayer({
     endMedia = () => {
       live = false;
       end();
+      if (pixels) URL.revokeObjectURL(pixels);
       cover?.release();
     };
   }

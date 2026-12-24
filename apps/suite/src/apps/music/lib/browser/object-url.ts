@@ -1,8 +1,9 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6 (covers for lock screens)
 
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
-import { imageBlobUrl } from "@jeswr/suite-ui/blob-url";
+import { imageBlobUrl, rasterBlobUrl } from "@jeswr/suite-ui/blob-url";
 /** Caller owns revocation, including results that arrive after cancellation. */
 export async function podImageUrl(
   fetch: typeof globalThis.fetch,
@@ -13,6 +14,20 @@ export async function podImageUrl(
   const response = await createPodScopedFetch(storage, { fetch })(url, { signal });
   if (!response.ok) throw new Error("File unavailable");
   return imageBlobUrl(await response.blob());
+}
+
+/** A drawn cover as pixels, for lock screens and other places that can't show a drawing. */
+export async function pixelCover(drawing: string, size = 512): Promise<string> {
+  const image = new Image();
+  image.src = drawing;
+  await image.decode();
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  canvas.getContext("2d")?.drawImage(image, 0, 0, size, size);
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+  if (!blob) throw new Error("The cover could not be drawn");
+  return rasterBlobUrl(blob);
 }
 
 interface SharedObjectUrl {

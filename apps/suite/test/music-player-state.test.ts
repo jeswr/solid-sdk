@@ -21,6 +21,7 @@ const audio = vi.hoisted(() => ({
   pause: vi.fn(),
   stop: vi.fn(),
   volume: vi.fn(),
+  prepare: vi.fn(),
   dispose: vi.fn(),
   update: (_status: AudioStatus) => {},
   ended: () => {},

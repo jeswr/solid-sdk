@@ -68,3 +68,25 @@ it("does not share cover bytes between authenticated sessions and releases faile
   expect(denied).toHaveBeenCalledOnce();
   expect(other).toHaveBeenCalledOnce();
 });
+
+it("draws a cover in pixels for the lock screen, or says that it could not", async () => {
+  const { pixelCover } = await import("../src/apps/music/lib/browser/object-url");
+  vi.stubGlobal(
+    "Image",
+    class {
+      src = "";
+      decode = async () => {};
+    },
+  );
+  const drawImage = vi.fn();
+  const canvas = vi.mocked(window.HTMLCanvasElement.prototype);
+  vi.spyOn(canvas, "getContext").mockReturnValue({ drawImage } as never);
+  let drawn: Blob | null = new Blob(["pixels"], { type: "image/png" });
+  vi.spyOn(canvas, "toBlob").mockImplementation((done) => done(drawn));
+  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:pixels");
+  expect(await pixelCover("data:image/svg+xml,x", 64)).toBe("blob:pixels");
+  expect(drawImage).toHaveBeenCalledWith(expect.anything(), 0, 0, 64, 64);
+  drawn = null;
+  await expect(pixelCover("data:image/svg+xml,x")).rejects.toThrow("could not be drawn");
+  vi.unstubAllGlobals();
+});

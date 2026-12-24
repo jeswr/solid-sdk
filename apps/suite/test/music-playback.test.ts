@@ -2,6 +2,7 @@
 // biome-ignore-all assist/source/organizeImports: Establish the DOM before the player is loaded.
 import "./drive-ui-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "@jeswr/suite-ui";
 import type { AudioStatus } from "../src/apps/music/lib/browser/audio";
 import type { MusicTrack } from "../src/apps/music/lib/data/library";
 import { announceSignOut, queueKey, queueMemory } from "../src/apps/music/playback/memory";
@@ -17,6 +18,7 @@ const audio = vi.hoisted(() => ({
   play: vi.fn(),
   pause: vi.fn(),
   stop: vi.fn(),
+  prepare: vi.fn(),
   volume: vi.fn(),
   dispose: vi.fn(),
   update: (_status: Partial<AudioStatus>) => {},
@@ -293,6 +295,55 @@ describe("a queue whose songs go", () => {
     const { queue } = player.getState();
     player.follow(library([{ ...renamed, loved: true }, first], [{ tracks: [second] }]));
     expect(player.getState().queue).toBe(queue);
+  });
+});
+
+describe("going on by itself", () => {
+  const broken = { playing: false, wantsPlay: false, error: "No", broken: true } as const;
+  const loaded = () => audio.load.mock.calls.at(-1)?.[0];
+
+  it("fetches the next song while this one plays, and only the one that will follow", () => {
+    const player = open();
+    player.playTracks(list);
+    audio.update({ elapsed: 1 });
+    expect(audio.prepare).not.toHaveBeenCalled();
+    audio.update({ elapsed: 3 });
+    expect(audio.prepare).toHaveBeenLastCalledWith(list[1]?.contentUrl);
+    player.dispatch({ type: "remove", id: player.getState().queue.entries[1]?.id as string });
+    audio.update({ elapsed: 4 });
+    expect(audio.prepare).toHaveBeenLastCalledWith(list[2]?.contentUrl);
+    player.setSleep({ kind: "song" });
+    audio.update({ elapsed: 5 });
+    expect(audio.prepare).toHaveBeenLastCalledWith(undefined);
+    player.setSleep({ kind: "off" });
+    player.dispatch({ type: "repeat", mode: "one" });
+    audio.update({ elapsed: 6 });
+    expect(audio.prepare).toHaveBeenLastCalledWith(undefined);
+  });
+
+  it("passes over a song that can't be played instead of falling silent", () => {
+    const player = open();
+    player.playTracks(list);
+    audio.update({});
+    audio.ended();
+    audio.update(broken);
+    expect(loaded()).toBe(list[2]?.contentUrl);
+    expect(toast.error).toHaveBeenCalledWith("“b” can’t be played, so it was skipped.");
+    for (const status of [{}, broken, {}, broken]) audio.update(status);
+    // Nothing is left after the last one, so it stays and says what is wrong.
+    expect(player.getState().current?.title).toBe("d");
+    expect(player.getState().audio.error).toBe("No");
+  });
+
+  it("stays on a song that someone asked for, and ends a queue in which none can be played", () => {
+    const player = open();
+    player.playTracks(list, { from: 1 });
+    audio.update(broken);
+    expect(player.getState().current?.title).toBe("b");
+    player.dispatch({ type: "repeat", mode: "all" });
+    player.next();
+    for (let i = 0; i < 10; i++) audio.update({ ...broken, error: `No ${i}` });
+    expect(toast.error).toHaveBeenCalledTimes(3);
   });
 });
 

@@ -70,6 +70,7 @@ vi.mock("../src/apps/music/lib/browser/audio", () => ({
       seek: vi.fn(),
       stop: () => mocks.audio({ playing: false, wantsPlay: false }),
       volume: vi.fn(),
+      prepare: vi.fn(),
       dispose: vi.fn(),
     };
   },
