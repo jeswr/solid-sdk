@@ -71,6 +71,7 @@ import { confidenceFitness } from "../suites/reliance-confidence.js";
 import { corroborateIncome } from "../suites/reliance-corroboration.js";
 import { checkIndexReceipt } from "../suites/trust-index.js";
 import {
+  attemptSubject,
   type GateSubject,
   type MessageDigestBasis,
   messageSubject,
@@ -1432,6 +1433,8 @@ export class InboundGate {
     fresh: ReadonlySet<string> = new Set(),
     at = this.deps.now(),
     retentionDays?: number,
+    /** Filled with the statements a better source has replaced for this purpose. */
+    superseded?: string[],
   ): string | undefined {
     const { reliance } = this.deps.gate;
     const { memory } = this.deps;
@@ -1567,6 +1570,7 @@ export class InboundGate {
             `${fact.id} is retained but superseded by ${winner.id} for this purpose.`,
             { reason: "superseded-by-better-source" },
           );
+          superseded?.push(fact.id);
         }
       }
     }
@@ -2090,6 +2094,47 @@ export class InboundGate {
       record: this.deps.record,
     });
     return accepted ? certificate.policy.certifier : undefined;
+  }
+
+  /**
+   * Evaluate signed statements that arrive outside a message, such as the key bindings of a
+   * joint session: one gate run with one decision. Within a message's evaluation the same
+   * check is one more verdict of that run, and this is not used.
+   */
+  async evaluateStatements<T>(
+    check: () => Promise<T>,
+    accepted: (result: T) => boolean = Boolean,
+  ): Promise<T> {
+    const held: (() => void)[] = [];
+    const outer = this.deferredTrace;
+    // These statements are not the message the gate evaluated last.
+    this.recordSubject = attemptSubject("evaluate-statements", this.deps.identity.actor);
+    this.deferredTrace = held;
+    let result: T;
+    try {
+      result = await check();
+    } finally {
+      this.deferredTrace = outer;
+    }
+    this.deps.gate.sink?.beginRun?.("inbound-gate");
+    const ok = accepted(result);
+    if (ok) this.verdictEvent("integrity", "pass", "Every signature verifies with a pinned key.");
+    for (const emit of held) emit();
+    if (!ok) {
+      this.decisionEvent("refuse", "The statements are not relied on.", "derivation-not-verified");
+      return result;
+    }
+    this.verdictEvent("authority", "not-applicable", "The statements ask for nothing.", {
+      reason: NOT_APPLICABLE.noAction,
+    });
+    this.verdictEvent("terms", "not-applicable", "The statements carry no data to keep.", {
+      reason: NOT_APPLICABLE.noData,
+    });
+    this.verdictEvent("fitness", "not-applicable", "No claim is taken from the statements.", {
+      reason: NOT_APPLICABLE.noClaims,
+    });
+    this.decisionEvent("admit", "The statements are accepted for this session only.");
+    return result;
   }
 
   /** Source, terms and fitness of one claim: one event each. Returns whether all passed. */
@@ -3552,13 +3597,23 @@ export class InboundGate {
       }
     }
     for (const finish of finishBatch) await finish();
+    const superseded: string[] = [];
     const conflict = this.resolvePrecedence(
       opts.purpose,
       this.deps.gate.taskId ?? opts.taskId ?? "*",
       fresh,
+      undefined,
+      undefined,
+      superseded,
     );
     this.recordSubject = batchSubject;
+    // Comparing what is now held is an evaluation of its own, after each statement's (CORE-C-1d).
     if (conflict) this.decisionEvent("ask-more", conflict, "completeness-not-established");
+    else if (superseded.length)
+      this.decisionEvent(
+        "admit",
+        "Both statements stay on record. The better source is used for this purpose.",
+      );
     return { admitted, refused };
   }
 }

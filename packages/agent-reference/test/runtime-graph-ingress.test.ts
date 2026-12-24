@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f)
@@ -756,4 +757,28 @@ it("signs fresh message IDs, the exact audience and a 15-minute clock window", a
     ids.add(out.id);
   }
   expect(ids.size).toBe(2);
+});
+
+// CORE-E-1a, CORE-IN-1 and CORE-IN-2a give one order: the audience, then the time window.
+it("refuses a public request for another agent as wrong-audience, even when it has expired", async () => {
+  const { gate, request } = await unsignedRequestFixture();
+  const verify = async (message: Partial<typeof request> | Record<string, unknown>) =>
+    gate.verifyIntegrity(
+      await writeMessagePacket(MessageNode.toNode({ ...request, ...message } as typeof request), {
+        unsigned: true,
+      }),
+      {},
+      () => false,
+    );
+  const old = { createdAt: "2026-11-13T07:00:00.000Z", expiresAt: "2026-11-13T08:00:00.000Z" };
+  const elsewhere = { to: { actor: "urn:test:someone-else" } };
+  expect(await verify(old)).toMatchObject({ ok: false, reason: "expired" });
+  expect(await verify(elsewhere)).toMatchObject({ ok: false, reason: "wrong-audience" });
+  expect(await verify({ ...old, ...elsewhere })).toMatchObject({
+    ok: false,
+    reason: "wrong-audience",
+  });
+  expect(
+    await verify({ ...old, ...elsewhere, from: { operator: "urn:test:operator" } }),
+  ).toMatchObject({ ok: false, reason: "unsigned-not-allowed" });
 });

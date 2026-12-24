@@ -1,0 +1,148 @@
+// AUTHORED-BY Claude Opus 5.6
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { readdirSync, readFileSync } from "fs";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { join } from "path";
+import { describe, expect, it } from "vitest";
+import { assertGateRuns, gateRunProblems } from "../src/engine/gate-runs.js";
+import type { TraceEvent, TraceFile } from "../src/trace/types.js";
+
+const root = join(import.meta.dirname, "..");
+const read = (file: string) => JSON.parse(readFileSync(join(root, file), "utf8"));
+
+/**
+ * Recordings made before gate runs were sound, which need proof adapters that cannot be
+ * installed here: the paths in scripts/blocked-adapter-paths.json and the recorded joint paths
+ * of scripts/recorded-joint.mjs. Each one still breaks a rule. Recording it again with the
+ * adapters makes the second assertion fail until it is taken off this list.
+ */
+const RECORDED_BEFORE = [
+  "age-check--baseline.json",
+  "cohort-count--baseline.json",
+  "cohort-count--branch-1--baseline.json",
+  "cohort-count--branch-2--baseline.json",
+  "introduction--baseline.json",
+  "mortgage-deposit--baseline.json",
+  "mortgage-deposit--missing-completeness--baseline.json",
+  "mortgage-deposit--wrong-subject--baseline.json",
+  "mortgage-deposit-missing-attestation--baseline.json",
+  "platform-income--baseline.json",
+  "right-to-work--hidden-validity-proof--baseline.json",
+  "salary-benchmark--baseline.json",
+  "salary-benchmark--branch-1--baseline.json",
+  "tenancy-application--baseline.json",
+  "visa-application--baseline.json",
+];
+
+it("every scenario records sound gate runs: one evaluation, one decision, and no go over an ask", () => {
+  const unsound = new Map<string, string[]>();
+  let files = 0;
+  for (const file of readdirSync(join(root, "traces"))) {
+    if (!file.endsWith(".json") || file === "index.json") continue;
+    files++;
+    const trace: TraceFile = read(`traces/${file}`);
+    const problems = gateRunProblems(trace.events);
+    if (problems.length) unsound.set(file, problems);
+  }
+  // Every path the manifest says runs has its trace here, so none is left out in silence.
+  const manifest: { paths: { status: string; trace?: string }[] } = read("scenario-runs.json");
+  expect(files).toBe(manifest.paths.filter((path) => path.trace).length);
+  expect(files).toBeGreaterThan(300);
+  for (const file of RECORDED_BEFORE) {
+    expect(unsound.has(file), `${file} is sound now: take it off the list`).toBe(true);
+    unsound.delete(file);
+  }
+  expect(Object.fromEntries(unsound)).toEqual({});
+});
+
+type Event = Parameters<typeof gateRunProblems>[0][number];
+const event = (over: Partial<TraceEvent>): Event => ({
+  agent: "a",
+  part: "outbound-gate",
+  kind: "check",
+  gateRun: 1,
+  ...over,
+});
+const out = (check: string, verdict = "pass", gateRun = 1) =>
+  event({ check, verdict, gateRun } as Partial<TraceEvent>);
+const into = (check: string, verdict = "pass", gateRun = 1) =>
+  event({ part: "inbound-gate", check, verdict, gateRun } as Partial<TraceEvent>);
+const decide = (outcome: string, over: Partial<TraceEvent> = {}) =>
+  event({ kind: "decision", outcome, ...over } as Partial<TraceEvent>);
+const action = ["mandate", "recipient", "disclosure", "data-terms", "limits-approval"];
+
+describe("the rules for a gate run", () => {
+  it("accepts both stages of an action, a settlement check, and two runs side by side", () => {
+    expect(
+      gateRunProblems([
+        ...action.map((check) => out(check)),
+        into("integrity"),
+        out("disclosure"),
+        out("P1"),
+        out("data-terms"),
+        out("evidence"),
+        decide("go"),
+        into("source"),
+        decide("admit", { part: "inbound-gate" }),
+        out("mandate", "pass", 2),
+        decide("stop", { gateRun: 2 }),
+        event({ part: "core", kind: "propose" } as Partial<TraceEvent>),
+        event({ kind: "message-out", gateRun: undefined } as Partial<TraceEvent>),
+      ]),
+    ).toEqual([]);
+    expect(() => assertGateRuns("a", [out("mandate"), decide("go")])).not.toThrow();
+  });
+  it.each([
+    ["fail", "go"],
+    ["indeterminate", "go"],
+    ["ask-more", "go"],
+    ["ask-principal", "go"],
+    ["fail", "ask-principal"],
+    ["ask-more", "ask-principal"],
+    ["fail", "ask-more"],
+  ])("finds an action with a verdict %s that ends in %s", (verdict, outcome) => {
+    const events = [out("mandate"), out("fitness", verdict), decide(outcome)];
+    expect(gateRunProblems(events)).toEqual([
+      `event 2: a outbound-gate run 1 ends in ${outcome} over ${verdict}`,
+    ]);
+    expect(() => assertGateRuns("scenario/main", events)).toThrow(
+      /scenario\/main: gate runs are not sound\n {2}event 2/,
+    );
+  });
+  it("finds a message admitted over a question for the principal, and allows a failed item", () => {
+    const admit = decide("admit", { part: "inbound-gate" });
+    expect(gateRunProblems([into("source", "ask-principal"), admit])).toHaveLength(1);
+    expect(gateRunProblems([into("source"), into("source", "fail"), admit])).toEqual([]);
+  });
+  it("finds a run that starts again, goes on after its decision, or never decides", () => {
+    expect(gateRunProblems([out("recipient"), out("mandate"), decide("go")])).toEqual([
+      "event 1: a outbound-gate run 1 goes back to mandate",
+    ]);
+    expect(gateRunProblems([out("mandate"), decide("go"), out("recipient")])).toEqual([
+      "event 2: a outbound-gate run 1 has a check after its decision",
+    ]);
+    expect(gateRunProblems([out("mandate"), decide("stop"), decide("go")])).toHaveLength(1);
+    expect(gateRunProblems([out("mandate")])).toEqual([
+      "a outbound-gate run 1 has verdicts and no decision",
+    ]);
+  });
+  it("finds a check after integrity failed, and an event with no run", () => {
+    const refuse = decide("refuse", { part: "inbound-gate" });
+    expect(gateRunProblems([into("integrity", "fail"), into("source"), refuse])).toEqual([
+      "event 1: a inbound-gate run 1 checks source after integrity failed",
+    ]);
+    expect(gateRunProblems([event({ gateRun: undefined })])).toEqual([
+      "event 0: a check of the a outbound-gate names no gate run",
+    ]);
+  });
+  it("allows a decision without a verdict only where nothing goes ahead", () => {
+    const alone = (outcome: string, reason: string) =>
+      gateRunProblems([decide(outcome, { reason } as Partial<TraceEvent>)]);
+    expect(alone("stop", "approval-denied")).toEqual([]);
+    expect(alone("refuse", "approval-denied")).toEqual([]);
+    // DA-13: a holder's refusal of a query does not show which check gave it.
+    expect(alone("refuse", "rule-not-accepted")).toEqual([]);
+    expect(alone("stop", "not-authorised")).toHaveLength(1);
+    expect(alone("go", "approval-denied")).toHaveLength(1);
+  });
+});

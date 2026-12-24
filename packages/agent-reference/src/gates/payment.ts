@@ -3,36 +3,35 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 // AUTHORED-BY Claude Opus 5.5
+
 import { z } from "zod";
+import { minorUnits } from "../core/money.js";
 import { instantAtOrBefore, instantBefore } from "../core/schema.js";
 import type { ActionIntent } from "../core/types.js";
 import type { AdmittedFact, GateMemory } from "./common.js";
 import { evaluateItemTerms } from "./quality.js";
-export const paymentSchema = z.strictObject({
-  payee: z.string(),
-  amount: z.union([
-    z
-      .string()
-      .regex(/^(0|[1-9]\d*)(\.\d{1,2})?$/)
-      .refine((s) => Number(s) > 0),
-    z
-      .number()
-      .positive()
-      .finite()
-      .refine(
-        (n) =>
-          Number.isSafeInteger(Math.round(n * 100)) &&
-          Math.abs(n * 100 - Math.round(n * 100)) < 1e-7,
-      ),
-  ]),
-  currency: z.string().regex(/^[A-Z]{3}$/),
-  reference: z.string(),
-  account: z.string().optional(),
-  agreement: z.string().optional(),
-  instalment: z.number().int().positive().optional(),
-  onceKey: z.string().optional(),
-  validUntil: z.string().optional(),
-});
+export const paymentSchema = z
+  .strictObject({
+    payee: z.string(),
+    amount: z.union([
+      z
+        .string()
+        .regex(/^(0|[1-9]\d*)(\.\d+)?$/)
+        .refine((s) => Number(s) > 0),
+      z.number().positive().finite(),
+    ]),
+    currency: z.string().regex(/^[A-Z]{3}$/),
+    reference: z.string(),
+    account: z.string().optional(),
+    agreement: z.string().optional(),
+    instalment: z.number().int().positive().optional(),
+    onceKey: z.string().optional(),
+    validUntil: z.string().optional(),
+  })
+  .refine((payment) => minorUnits(payment.amount, payment.currency) !== undefined, {
+    message: "the amount is not a whole number of the currency's minor units",
+    path: ["amount"],
+  });
 export interface PaymentLimit {
   perAction: number;
   perPeriod: number;
