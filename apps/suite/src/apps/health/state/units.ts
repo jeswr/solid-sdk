@@ -2,8 +2,8 @@
 "use client";
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import type { HealthStore } from "../lib/data/metrics";
-import { loadUnits, saveUnits } from "../lib/data/unit-settings";
-import { chosenUnits, setChosenUnits, subscribeUnits, type Units } from "../lib/display-units";
+import { loadUnits, saveUnits, type UnitChanges } from "../lib/data/unit-settings";
+import { chosenUnits, setChosenUnits, subscribeUnits } from "../lib/display-units";
 
 /** Renders the component again when another unit is chosen. */
 export function useUnitRefresh(): void {
@@ -33,9 +33,8 @@ export function useSaveUnits(
   mutate: <T>(write: () => Promise<T>, message?: string) => Promise<T>,
 ) {
   return useCallback(
-    async (units: Partial<Units>) => {
-      await mutate(() => saveUnits(store, units), "Units saved");
-      setChosenUnits(units);
+    async (changes: UnitChanges) => {
+      setChosenUnits(await mutate(() => saveUnits(store, changes), "Units saved"));
     },
     [store, mutate],
   );

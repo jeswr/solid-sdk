@@ -1018,14 +1018,16 @@ it("opens the entry an address asks for in its own week, once, and says when it 
   }
   await view.unmount();
 });
-it("says so when the entry an address asks for can't be read", async () => {
+// It said to try again, with nothing to press.
+it("tries again when the entry an address asks for can't be read", async () => {
   const { session, diary } = await setup();
   const [entry] = await diary.list();
   if (!entry) throw new Error("No entry");
+  let down = true;
   const failing: PodSession = {
     ...session,
     fetch: async (input, init) =>
-      String(input) === entry.url
+      down && String(input) === entry.url
         ? new Response(null, { status: 503 })
         : session.fetch(input, init),
   };
@@ -1034,5 +1036,13 @@ it("says so when the entry an address asks for can't be read", async () => {
   await eventually(() =>
     expect(view.host.textContent).toContain("Couldn't open that entry. Check your connection"),
   );
+  const again = () =>
+    click(button("Try again", view.host.querySelector('[role="alert"]') ?? undefined));
+  await again();
+  await eventually(() => expect(view.host.textContent).toContain("Couldn't open that entry."));
+  down = false;
+  await again();
+  await eventually(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull());
+  expect(view.host.textContent).not.toContain("Couldn't open that entry.");
   await view.unmount();
 });

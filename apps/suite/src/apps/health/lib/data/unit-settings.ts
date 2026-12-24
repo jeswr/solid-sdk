@@ -12,7 +12,7 @@ import {
 } from "@rdfjs/wrapper";
 import { DataFactory } from "n3";
 import { UNIT_OPTIONS, UNIT_SETTINGS, type UnitSetting, type Units } from "../display-units";
-import { METRICS } from "../model";
+import { type HealthDocument, METRICS } from "../model";
 import { changeShard, type HealthStore, readShard } from "./metrics";
 
 const FILE = "units.ttl";
@@ -54,28 +54,41 @@ class UnitFields extends TermWrapper {
 /** The units somebody chose. A missing one follows their language. */
 export async function loadUnits(store: HealthStore): Promise<Partial<Units>> {
   const found = await readShard(store, FILE);
-  if (!found) return {};
+  return found ? unitsIn(store, found.document) : {};
+}
+const fieldsOf = (store: HealthStore, document: HealthDocument, setting: UnitSetting) =>
+  new UnitFields(`${store.base}${FILE}#${setting}`, document, DataFactory);
+function unitsIn(store: HealthStore, document: HealthDocument): Partial<Units> {
   return Object.fromEntries(
     UNIT_SETTINGS.flatMap((setting) => {
-      const code = new UnitFields(`${store.base}${FILE}#${setting}`, found.document, DataFactory)
-        .unit;
+      const code = fieldsOf(store, document, setting).unit;
       // A unit this version doesn't know leaves the choice to the language.
       const unit = UNIT_OPTIONS[setting].find((option) => codeOf(option) === code);
       return unit ? [[setting, unit]] : [];
     }),
   );
 }
-/** Kept with Health's owner-only, conditional writes, like the goals. */
-export async function saveUnits(store: HealthStore, units: Partial<Units>): Promise<void> {
+/** The settings to change, and no others. An undefined one follows the language again. */
+export type UnitChanges = { readonly [Setting in UnitSetting]?: Units[Setting] | undefined };
+/**
+ * Kept with Health's owner-only, conditional writes, like the goals. Only what is in `changes` is
+ * written, also when the file changed meanwhile, so that what another tab chose stays. Returns
+ * every choice as it is saved now.
+ */
+export async function saveUnits(store: HealthStore, changes: UnitChanges): Promise<Partial<Units>> {
+  let saved: Partial<Units> = {};
   await changeShard(store, FILE, (document) => {
-    for (const setting of UNIT_SETTINGS) {
-      const fields = new UnitFields(`${store.base}${FILE}#${setting}`, document, DataFactory);
-      const unit = units[setting];
+    const changed = UNIT_SETTINGS.filter((setting) => Object.hasOwn(changes, setting));
+    for (const setting of changed) {
+      const fields = fieldsOf(store, document, setting);
+      const unit = changes[setting];
       if (unit) fields.types.add(`${NS.SCHEMA}PropertyValue`);
       else fields.types.delete(`${NS.SCHEMA}PropertyValue`);
       fields.measure = unit && MEASURED[setting];
       fields.unit = unit && codeOf(unit);
     }
-    return true;
+    saved = unitsIn(store, document);
+    return changed.length > 0;
   });
+  return saved;
 }

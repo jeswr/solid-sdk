@@ -31,7 +31,9 @@ import { createContext, type ReactNode, useContext, useState } from "react";
 import { useRoutePathname } from "@/lib/route-params";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
+import { useAppSearchItems } from "@/shell/search/search-context";
 import { CATALOGUE, type MetricId } from "../lib/data/metrics";
+import { measureSuggestions } from "../lib/measure-pages";
 import type { Measurement } from "../lib/model";
 import { pageHeading } from "../lib/page-heading";
 import { HealthProvider, useHealth } from "../state/health-context";
@@ -186,7 +188,9 @@ function Opening({ label }: { label: string }) {
   );
 }
 function Chrome({ children }: { children: ReactNode }) {
-  const { boot, retryBoot, saving, store } = useHealth();
+  const { boot, retryBoot, saving, session, store } = useHealth();
+  // The storage has readings, and no document that is a measure's page.
+  useAppSearchItems(session.webId, "health", measureSuggestions(session.webId), true);
   const pathname = useRoutePathname();
   const knowledge = pathname === "/health/knowledge";
   const [measurement, setMeasurement] = useState<{

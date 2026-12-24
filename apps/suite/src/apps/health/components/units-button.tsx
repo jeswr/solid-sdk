@@ -43,7 +43,7 @@ export function UnitsButton() {
     setOpening(true);
     setFailed(false);
     try {
-      // What is saved now, so that saving puts back nothing that was changed elsewhere.
+      // What is saved now, which is what a change is told apart from.
       setStored(await loadUnits(store));
     } catch {
       setFailed(true);
@@ -81,11 +81,13 @@ function UnitsSheet({ stored, onClose }: { stored: Partial<Units>; onClose(): vo
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
   const usual = localeUnits(dateLocale());
+  const changed = UNIT_SETTINGS.filter((setting) => units[setting] !== stored[setting]);
   const submit = async () => {
     setSaving(true);
     setFailed(false);
     try {
-      await save(units);
+      // Only what was changed here: another tab or device may have changed the others since.
+      await save(Object.fromEntries(changed.map((setting) => [setting, units[setting]])));
       finish();
     } catch {
       setFailed(true);
@@ -97,7 +99,7 @@ function UnitsSheet({ stored, onClose }: { stored: Partial<Units>; onClose(): vo
       title="Units"
       description="How Health shows your readings and workouts. What is saved doesn't change."
       onClose={onClose}
-      unsaved={UNIT_SETTINGS.some((setting) => units[setting] !== stored[setting])}
+      unsaved={changed.length > 0}
     >
       {(close) => (
         <form

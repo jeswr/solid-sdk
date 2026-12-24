@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+import { readFile } from "node:fs/promises";
 import { afterEach, expect, it, vi } from "vitest";
 import { loadUnits, saveUnits } from "../src/apps/health/lib/data/unit-settings";
 import { setChosenUnits } from "../src/apps/health/lib/display-units";
@@ -21,6 +22,7 @@ vi.mock("../src/apps/health/components/health-app", () => ({
 }));
 const { MetricView } = await import("../src/apps/health/components/metric-view");
 const { MeasurementSheet } = await import("../src/apps/health/components/measurement-sheet");
+const { ImportView } = await import("../src/apps/health/components/import-view");
 const { WorkoutsView } = await import("../src/apps/health/components/workouts-view");
 const { WorkoutSheet } = await import("../src/apps/health/components/workout-sheet");
 
@@ -134,6 +136,152 @@ it("fills in a reading to change in the units it is shown in, and keeps an untou
   await submit();
   await eventually(() => expect(onClose).toHaveBeenCalled());
   expect(await stored()).toEqual([72.1234]);
+});
+// Two tabs: the later save put the other's setting back to what it was when its form opened.
+it("saves only the units that were changed in the form", async () => {
+  const { store, show } = await setup("weight", 72);
+  const { host } = await show(h(MetricView, { metric: "weight" }));
+  await says(host, "72 kg");
+  await click(control("Units"));
+  await eventually(() => field("Blood glucose"));
+  await act(async () => {
+    await saveUnits(store, { weight: "st" });
+  });
+  await fill(field("Blood glucose"), "mg/dL");
+  await submit();
+  await eventually(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+  expect(await loadUnits(store)).toEqual({ weight: "st", glucose: "mg/dL" });
+  await says(host, "11 st 4.7 lb");
+});
+/** The form with a saved reading in it, or empty, and what is stored after a save. */
+async function form(kind: "weight" | "height", value?: number) {
+  const ui = await healthUi(ROOT);
+  if (value !== undefined)
+    await ui.store.addObservation(`r1-${kind}`, { kind, value, at, source: "Test" });
+  const stored = () =>
+    ui.store.metric(kind, { start: new Date(at.getTime() - 86_400_000), end: new Date() });
+  const editing = value === undefined ? undefined : await stored();
+  const onClose = vi.fn();
+  await ui.show(h(MeasurementSheet, { metric: kind, editing, onClose }));
+  await eventually(() => field("Unit"));
+  const saved = async () => {
+    await submit();
+    await eventually(() => expect(onClose).toHaveBeenCalled());
+    return (await stored()).map((entry) => entry.value);
+  };
+  const texts = (...names: string[]) => names.map((name) => field(name).value);
+  return { onClose, saved, texts };
+}
+const alerts = () =>
+  [...document.querySelectorAll('[role="dialog"] [role="alert"]')]
+    .map(({ textContent }) => textContent)
+    .join("");
+// 72.1 kg, shown as 11 st 5 lb, was saved as 11 lb when the unit was changed to see it that way.
+it("converts a saved weight when another unit is picked, and keeps it exact", async () => {
+  setChosenUnits({ weight: "st" });
+  const { saved, texts, onClose } = await form("weight", 72.1234);
+  expect(texts("Stones", "Pounds")).toEqual(["11", "5"]);
+  await fill(field("Unit"), "lb");
+  expect(texts("Value")).toEqual(["159"]);
+  await fill(field("Unit"), "kg");
+  expect(texts("Value")).toEqual(["72.12"]);
+  // Seeing it in another unit is nothing to lose.
+  await click(control("Cancel"));
+  expect(onClose).toHaveBeenCalled();
+  await fill(field("Unit"), "st");
+  expect(texts("Stones", "Pounds")).toEqual(["11", "5"]);
+  await fill(field("Unit"), "lb");
+  expect(await saved()).toEqual([72.1234]);
+});
+it("converts a saved height between centimetres and feet, and keeps it exact", async () => {
+  const { saved, texts } = await form("height", 180.4);
+  await fill(field("Unit"), "ft");
+  expect(texts("Feet", "Inches")).toEqual(["5", "11"]);
+  await fill(field("Unit"), "cm");
+  expect(texts("Value")).toEqual(["180.4"]);
+  await fill(field("Unit"), "ft");
+  expect(await saved()).toEqual([180.4]);
+});
+it("saves a correction typed after the unit was changed", async () => {
+  const after = await form("weight", 72.1);
+  await fill(field("Unit"), "lb");
+  await fill(field("Value"), "160");
+  expect((await after.saved())[0]).toBeCloseTo(72.5748, 3);
+});
+it("keeps the one number typed for a new reading when its unit is then corrected", async () => {
+  const added = await form("weight");
+  await fill(field("Value"), "160");
+  await fill(field("Unit"), "lb");
+  expect(added.texts("Value")).toEqual(["160"]);
+  expect((await added.saved())[0]).toBeCloseTo(72.5748, 3);
+});
+it("keeps a number typed over a saved one when its unit is then corrected", async () => {
+  const { saved, texts } = await form("weight", 72.1);
+  await fill(field("Value"), "160");
+  await fill(field("Unit"), "lb");
+  expect(texts("Value")).toEqual(["160"]);
+  expect((await saved())[0]).toBeCloseTo(72.5748, 3);
+});
+it.each([
+  ["weight", "st", ["Stones", "Pounds"], ["11", "7"], "kg", "73.03"],
+  ["height", "ft", ["Feet", "Inches"], ["5", "11"], "cm", "180.34"],
+] as const)("converts a new %s typed in two parts, which no single number can keep", async (kind, unit, names, typed, other, text) => {
+  const { texts } = await form(kind);
+  // One number typed first stays, as the first part.
+  await fill(field("Value"), typed[0]);
+  await fill(field("Unit"), unit);
+  expect(texts(...names)).toEqual([typed[0], ""]);
+  await fill(field(names[1]), typed[1]);
+  await fill(field("Unit"), other);
+  expect(texts("Value")).toEqual([text]);
+  await fill(field("Unit"), unit);
+  expect(texts(...names)).toEqual(typed);
+});
+it("leaves what isn't a number for the person to correct", async () => {
+  const { texts } = await form("weight", 72.1);
+  await fill(field("Value"), "a lot");
+  await fill(field("Unit"), "lb");
+  expect(texts("Value")).toEqual(["a lot"]);
+  await submit();
+  await eventually(() => expect(alerts()).toContain("Enter a positive number"));
+});
+// Health filled in 0 stones itself, and then refused it.
+it("saves a baby's weight in stones that Health filled in", async () => {
+  setChosenUnits({ weight: "st" });
+  const edited = await form("weight", 5);
+  expect(edited.texts("Stones", "Pounds")).toEqual(["0", "11"]);
+  await fill(field("Note (optional)"), "At the clinic");
+  expect(await edited.saved()).toEqual([5]);
+});
+it("needs some weight, and says how to give none of the first part", async () => {
+  setChosenUnits({ weight: "st" });
+  const { saved, onClose } = await form("weight");
+  await fill(field("Pounds"), "11");
+  await submit();
+  await eventually(() => expect(alerts()).toContain("Enter stones, or 0 for none"));
+  await fill(field("Stones"), "0");
+  await fill(field("Pounds"), "0");
+  await submit();
+  await eventually(() => expect(alerts()).toContain("Enter a positive number"));
+  expect(onClose).not.toHaveBeenCalled();
+  await fill(field("Pounds"), "11");
+  expect((await saved())[0]).toBeCloseTo(4.9895, 3);
+});
+// The preview was in kilometres whatever was chosen.
+it("previews a route file in the chosen units", async () => {
+  const ui = await healthUi(ROOT);
+  await saveUnits(ui.store, { distance: "mi" });
+  const { host } = await ui.show(h(ImportView));
+  await eventually(() => host.querySelector("#hlt-gpx-files"));
+  const route = await readFile(new URL("../e2e/health/fixtures/route.gpx", import.meta.url));
+  const input = host.querySelector("#hlt-gpx-files") as HTMLInputElement;
+  Object.defineProperty(input, "files", { value: [new File([route], "run.gpx")] });
+  await act(async () => input.dispatchEvent(new Event("change", { bubbles: true })));
+  await eventually(() =>
+    expect(host.querySelector(".hlt-import-preview li")?.textContent).toMatch(
+      /points · [\d.]+ mi · \d+ ft elevation gain/,
+    ),
+  );
 });
 it("counts workouts in miles", async () => {
   const ui = await healthUi(ROOT);
