@@ -237,7 +237,11 @@ test("8: Send becomes available only after verified permissions name its binding
   await expect(page.getByText("Your permissions have been saved.", { exact: true })).toBeVisible();
   await page.goto("/agent/accounts/gmail");
   await expect(send).toBeEnabled();
+  // The sample account may send already. Exercise both directions.
+  await expect(send).toBeChecked();
   await send.focus();
+  await page.keyboard.press("Space");
+  await expect(send).not.toBeChecked();
   await page.keyboard.press("Space");
   await expect(send).toBeChecked();
   for (const [name, field] of [

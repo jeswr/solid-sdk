@@ -113,3 +113,52 @@ test("two tabs give one answer", async ({ page, context }) => {
   await expect(log(page).locator("[data-role]")).toHaveCount(before + 2);
   await expect(log(other).locator("[data-role]")).toHaveCount(before + 2);
 });
+
+test("messages sent quickly are all answered, and typing goes on where it was", async ({
+  page,
+}, info) => {
+  await page.goto("/agent/chat?new=1");
+  const composer = page.getByRole("textbox", { name: "Message your agent" });
+  await composer.fill("Reply to Dana");
+  await composer.press("Enter");
+  await composer.pressSequentially("Change: thanks", { delay: 40 });
+  // Sending the first message gave the conversation an address of its own meanwhile.
+  await expect(page).toHaveURL(/\/agent\/chat\/c\//);
+  await expect(composer).toHaveValue("Change: thanks");
+  await expect(composer).toBeFocused();
+  await composer.press("Enter");
+  await composer.fill("Remind me to call Carol");
+  await composer.press("Enter");
+  await expect(answer(page)).toContainText("I can't set reminders in this demo", {
+    timeout: 15_000,
+  });
+  // Only the version with the change in it waits for a decision.
+  await expect(log(page).getByRole("button", { name: "Approve", exact: true })).toHaveCount(1);
+  await expect(log(page).locator(".agent-inline-proposal").last()).toContainText("Thanks.");
+  await agentScreenshot(page, info, "demo-quick");
+});
+
+test("a message waits while sending is switched off, and goes once it is on", async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.goto("/agent/accounts/gmail");
+  const send = page.getByRole("switch", { name: "Send messages for Personal Gmail", exact: true });
+  await expect(send).toBeChecked();
+  await send.click();
+  const setup = page.getByRole("dialog").getByRole("button", { name: "Set up this device" });
+  await setup.click();
+  await expect(send).not.toBeChecked();
+  await page.goto("/agent/chat?new=1");
+  await say(page, "Reply to Dana");
+  await answer(page).getByRole("button", { name: "Approve", exact: true }).click();
+  await expect(answer(page)).toContainText("sending is switched off for Personal Gmail", {
+    timeout: 15_000,
+  });
+  const conversation = page.url();
+  await page.goto("/agent/accounts/gmail");
+  await send.click();
+  await expect(send).toBeChecked();
+  await page.goto(conversation);
+  await expect(log(page).getByText("Sent to Dana.", { exact: false })).toBeVisible({
+    timeout: 15_000,
+  });
+});

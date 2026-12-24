@@ -5,6 +5,7 @@ import { Button } from "@jeswr/suite-ui";
 import { useState } from "react";
 import {
   approvalKind,
+  gateFacts,
   isEmailProposal,
   proposalSentence,
   readablePreview,
@@ -32,7 +33,7 @@ export function RequestPreview({
     ["To", preview.to],
     ["Goes to", preview.destination.join(", ")],
     ["Subject", preview.subject && !shown.includes(preview.subject) ? preview.subject : ""],
-    ["Your agent's check", preview.gate],
+    ...gateFacts(preview),
   ].filter(([, value]) => value);
   return (
     <div className="agent-request-preview">

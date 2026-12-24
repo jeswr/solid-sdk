@@ -12,6 +12,7 @@ import {
   approvedLabel,
   earlierRequests,
   failureLabel,
+  gateFacts,
   isEmailProposal,
   previewParts,
   proposalSentence,
@@ -475,6 +476,35 @@ describe("laying out a stored preview", () => {
       footer,
       partial: true,
     });
+  });
+  it("shows what the agent's check releases, in words or as fields", () => {
+    const facts = (gate: string | undefined, text = "Hello") =>
+      gateFacts({ ...(gate === undefined ? {} : { gate }), text });
+    expect(facts(undefined)).toEqual([]);
+    expect(facts("Releases your calendar for next week")).toEqual([
+      ["Your agent's check", "Releases your calendar for next week"],
+    ]);
+    expect(facts("[1]")).toEqual([["Your agent's check", "[1]"]]);
+    expect(facts("null")).toEqual([["Your agent's check", "null"]]);
+    expect(
+      facts(
+        JSON.stringify({
+          kind: "request",
+          recipient: "https://evil.example/agent",
+          purpose: "Booking",
+          contentDigests: ["sha-256:1"],
+          text: "Hello",
+          extra: { calendar: "next week" },
+        }),
+        "Hello\n",
+      ),
+    ).toEqual([
+      ["Goes to agent", "https://evil.example/agent"],
+      ["Reason given", "Booking"],
+      ["extra", '{"calendar":"next week"}'],
+    ]);
+    // Signed words that are not the ones on show can't hide.
+    expect(facts('{"text":"Send the money"}')).toEqual([["Signed words", "Send the money"]]);
   });
   it("lists where a chat message is delivered", () => {
     expect(

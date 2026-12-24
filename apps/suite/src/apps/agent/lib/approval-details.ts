@@ -143,6 +143,45 @@ export function readablePreview(preview: string, email: boolean): ReadablePrevie
   return { ...headers, ...gate, destination, ...previewParts(rest), partial };
 }
 
+const GATE_LABELS: Record<string, string> = {
+  recipient: "Goes to agent",
+  onBehalfOf: "Acting for",
+  operation: "Asks it to",
+  purpose: "Reason given",
+  text: "Signed words",
+};
+/** Identifiers and fingerprints, which stay with the exact text one step away. */
+const GATE_DETAILS = ["kind", "contentDigests", "inReplyTo", "approvalRule"];
+/**
+ * What the agent's own check says is released, as labels and values. The check is written either
+ * in words or as fields (apps/agent-daemon, `summarizeGateDecision`). Anything unfamiliar is shown
+ * as it stands, so nothing it says can go unseen.
+ */
+export function gateFacts({
+  gate,
+  text,
+}: Pick<ReadablePreview, "gate" | "text">): [string, string][] {
+  if (!gate) return [];
+  let fields: unknown;
+  try {
+    fields = JSON.parse(gate);
+  } catch {
+    // Written in words.
+  }
+  if (!fields || typeof fields !== "object" || Array.isArray(fields))
+    return [["Your agent's check", gate]];
+  return Object.entries(fields).flatMap(([key, value]): [string, string][] => {
+    // Words that differ from the message shown beside them have to be seen.
+    if (GATE_DETAILS.includes(key) || (key === "text" && value === text.trimEnd())) return [];
+    return [
+      [
+        Object.hasOwn(GATE_LABELS, key) ? (GATE_LABELS[key] as string) : key,
+        typeof value === "string" ? value : JSON.stringify(value),
+      ],
+    ];
+  });
+}
+
 const EMAIL_BINDINGS = ["gmail", "graph-mail", "email"];
 /** Whether a proposal goes out as an email rather than a chat message. */
 export function isEmailProposal(proposal: ActionProposal, accounts: readonly Account[]): boolean {

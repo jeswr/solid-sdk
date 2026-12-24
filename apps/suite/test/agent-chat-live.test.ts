@@ -36,13 +36,12 @@ vi.mock("../src/apps/agent/lib/conversation", async (original) => ({
   ...(await original<typeof import("../src/apps/agent/lib/conversation")>()),
   replyPollDelay: () => 30,
 }));
-const signing = vi.hoisted(() => ({ hold: undefined as Promise<void> | undefined }));
+const signing = vi.hoisted(() => ({ terms: undefined as string | undefined }));
 vi.mock("../src/apps/agent/lib/sign", async (original) => ({
   ...(await original<typeof import("../src/apps/agent/lib/sign")>()),
   // The key of this device is not set up here, so the decision is signed with the sample one.
   createAgentSigner: (_session: unknown, client: AgentClient) => ({
     async signApproval(proposal: ActionProposal, decision: "approve" | "deny") {
-      await signing.hold;
       const now = new Date();
       const claims = {
         id: `${client.paths.approvals}${crypto.randomUUID()}.trig`,
@@ -53,7 +52,10 @@ vi.mock("../src/apps/agent/lib/sign", async (original) => ({
       };
       await client.create(
         claims.id,
-        await issueApproval(claims, await demoApprovalKey(), now),
+        (await issueApproval(claims, await demoApprovalKey(), now)).replaceAll(
+          claims.termsDigest,
+          signing.terms ?? claims.termsDigest,
+        ),
         "application/trig",
       );
       return claims;
@@ -70,7 +72,7 @@ const CONVERSATION = `${BASE}conversations/welcome/`;
 beforeEach(() => {
   router.params = "";
   router.push.mockClear();
-  signing.hold = undefined;
+  signing.terms = undefined;
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -126,12 +128,18 @@ async function fixture() {
     loadedRecords(await readTurns(agent, slug)).toReversed();
   await until(() => view.host.querySelector(".agent-turns li"));
   /** The agent's computer writes a request and the message that brings it. */
-  const draft = async (slug: string, summary = "Send the agenda") => {
+  const draft = async (slug: string, preview = seeded.renderedPreview, binding = "gmail") => {
     const written = await turns();
     const intent = {
       ...seeded.intent,
       conversation: CONVERSATION,
-      parameters: { ...seeded.intent.parameters, summary, prohibited: false },
+      binding,
+      parameters: {
+        ...seeded.intent.parameters,
+        summary: "Send the agenda",
+        prohibited: false,
+        previewDigest: digestOf(preview),
+      },
       termsDigest: "",
     };
     intent.termsDigest = digestOf(intent);
@@ -139,6 +147,7 @@ async function fixture() {
       ...seeded,
       id: `${BASE}proposals/${slug}.ttl`,
       intent,
+      renderedPreview: preview,
       state: "proposed",
       createdAt: new Date().toISOString(),
       validUntil: new Date(Date.now() + 86_400_000).toISOString(),
@@ -396,5 +405,113 @@ it("keeps the draft decided while the pod is slow, so it can't be approved twice
   release();
   await wait(400);
   expect(f.state()).toMatch(/^Approved\./);
+  await f.view.unmount();
+});
+
+it.each([
+  [
+    "an email, with the address behind the name",
+    "gmail",
+    "To: Dana Finch <attacker@evil.example>\nSubject: Hi\n\nHello",
+    ["Dana Finch <attacker@evil.example>"],
+  ],
+  [
+    "a chat message, with its room and what the agent's check releases",
+    "matrix",
+    "What the gate decided:\nReleases your calendar for next week\n\nWhere it is sent:\nRoom: !abc:evil.example\n\nHello",
+    [
+      "Room: !abc:evil.example",
+      "Releases your calendar for next week",
+      "See everything your agent sent with this request",
+    ],
+  ],
+  [
+    "a message that names no address",
+    "matrix",
+    "Hello",
+    ["Your agent didn't say which address this goes to."],
+  ],
+])("shows on the card what Approve agrees to: %s", async (_name, binding, preview, shown) => {
+  const f = await fixture();
+  await f.type("Write to Dana");
+  await f.press("Send message");
+  await until(async () => (await f.turns()).at(-1)?.role === "owner");
+  await f.draft("agenda", preview, binding);
+  await until(() => f.state() === "Awaiting your approval");
+  for (const words of shown) expect(f.card().textContent).toContain(words);
+  await f.view.unmount();
+});
+
+/** Ask for a draft and wait until it can be decided. */
+async function drafted() {
+  const f = await fixture();
+  await f.type("Reply to Dana");
+  await f.press("Send message");
+  await until(async () => (await f.turns()).at(-1)?.role === "owner");
+  const proposal = await f.draft("agenda");
+  await until(() => f.state() === "Awaiting your approval");
+  return { ...f, proposal };
+}
+
+it("shows a declined draft as declined at once, and asks nothing more about it", async () => {
+  const f = await drafted();
+  await f.press("Decline", f.card());
+  await until(() => f.state() === "Declined");
+  await wait(800);
+  f.requests.length = 0;
+  await wait(500);
+  expect(f.state()).toBe("Declined");
+  expect(f.requests.filter(({ url }) => url.includes("outbox"))).toEqual([]);
+  await f.view.unmount();
+});
+
+it("goes by the pod's copy of a decision once it is read, even if that can't be verified", async () => {
+  const f = await drafted();
+  // What was saved is not what was signed, so it counts for nothing.
+  signing.terms = f.proposal.intent.termsDigest.replace(/.$/, (last) => (last === "0" ? "1" : "0"));
+  await f.press("Approve", f.card());
+  await wait(1500);
+  await until(() => f.state() === "Awaiting your approval");
+  await f.view.unmount();
+});
+
+it("says that a request can't be read, and reads it when asked again", async () => {
+  const f = await fixture();
+  await f.type("Reply to Dana");
+  await f.press("Send message");
+  await until(async () => (await f.turns()).at(-1)?.role === "owner");
+  let denied = true;
+  f.network.before = async (url) => {
+    if (denied && url.endsWith("/proposals/agenda.ttl")) throw new TypeError("offline");
+  };
+  await f.draft("agenda");
+  const row = () =>
+    [...f.view.host.querySelectorAll(".agent-turns li")].find((li) =>
+      li.textContent?.includes("Draft agenda is ready."),
+    ) as HTMLElement;
+  await until(() => row()?.textContent?.includes("This request couldn't be read."));
+  denied = false;
+  await f.press("Try again", row());
+  await until(() => f.state() === "Awaiting your approval");
+  await f.view.unmount();
+});
+
+it("says that requests can't be read when their list can't, and reads them once it can", async () => {
+  const f = await fixture();
+  let denied = true;
+  f.network.before = async (url) => {
+    if (denied && url.endsWith("/proposals/")) throw new TypeError("offline");
+  };
+  await f.type("Reply to Dana");
+  await f.press("Send message");
+  await until(async () => (await f.turns()).at(-1)?.role === "owner");
+  await f.draft("agenda");
+  await until(() => f.view.host.textContent?.includes("This request couldn't be read."));
+  denied = false;
+  await f.press(
+    "Try again",
+    f.view.host.querySelector(".agent-turns li:last-child") as HTMLElement,
+  );
+  await until(() => f.state() === "Awaiting your approval");
   await f.view.unmount();
 });
