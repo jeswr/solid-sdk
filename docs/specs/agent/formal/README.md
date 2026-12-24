@@ -3,7 +3,8 @@
 # Answerable formal model
 
 This proof of concept covers the numbered clauses of [Core 0.7](../01-core.md) and
-[Decision Semantics 0.1](../06-decision-semantics.md), as revised on 17 December 2026.
+[Decision Semantics 0.1](../06-decision-semantics.md), as revised on 17 December 2026, with
+the revisions proposed on 24 December 2026 that each document lists at its end.
 The drafts remain authoritative.
 A finding asks for review of a rule, an outline or the limits of the projection. The
 report makes no conformance claim about an agent.
@@ -84,8 +85,8 @@ fails on any `ans:` or `awp:` IRI in the formal graphs that no loaded graph decl
 Only terms that the loader, the checker, the shapes or the tests read are declared. A
 condition that needs facts a trace does not carry (a configured floor, a domain profile's
 list of kinds, the fields of a grant) is stated in the `rdfs:comment` of its rule and is
-not checked. Rules and clauses keep IRIs under `…/ns/rule/` and `…/ns/clause/`, forms that
-MW-1a does not list; whether to add them is a maintainer decision.
+not checked. Rules and clauses have IRIs under `…/ns/rule/` and `…/ns/clause/`, the forms
+MW-1a proposes for them.
 
 ## Reading the data
 

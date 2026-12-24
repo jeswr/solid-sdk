@@ -14,7 +14,7 @@ request carries its context in the document; the `describe` example is rewritten
 published message context. The draft number is unchanged, as for the other documents revised
 on those dates.
 
-Revised 24 December 2026: MW-13a gives the limits their numbers, MW-15a says when a proof may
+Revised 24 December 2026: MW-1a lists the IRIs of clauses and rules, MW-13a gives the limits their numbers, MW-15a says when a proof may
 leave its payload out, and the section "Layout on the wire" (MW-23 to MW-26) says how a
 message holds its parts and its proofs. They write down what the reference implementation
 already does and what a second reader of its messages had to learn from its code. It differs
@@ -78,6 +78,8 @@ tool may fold it out of sight.
   | A parameter | `https://answerableagents.org/ns/parameter/<parameter>` |
   | A configuration | `https://answerableagents.org/ns/config/<configuration>/<version>` |
   | A version of a specification | `https://answerableagents.org/ns/spec/<document>/<version>` |
+  | A numbered clause of a specification | `https://answerableagents.org/ns/clause/<clause>` |
+  | A rule of the formal model | `https://answerableagents.org/ns/rule/<rule>` |
 
   Things that are described one at a time have an IRI with a path and no fragment, so that
   each can be fetched on its own. The last part of the path is always the identifier the
