@@ -27,7 +27,7 @@ import {
   type RestoredRecord,
   sameImportedRecord,
 } from "../src/repository.js";
-import { parseGoogleTimeline } from "../src/timeline.js";
+import { parseGoogleTimeline, parsePlacesFile } from "../src/timeline.js";
 
 const actual = await vi.importActual<typeof import("@jeswr/pod-access")>("@jeswr/pod-access");
 // A pass-through spy, so a test can observe the reads the shared helper receives.
@@ -1151,9 +1151,8 @@ describe("registration is best-effort discovery metadata (C14, C15)", () => {
       ifMatch: card.etag ?? "missing",
       contentType: "text/turtle",
     });
-    await expect(f.repo.initialize()).resolves.toMatchObject({
-      registrationWarning: expect.any(String),
-    });
+    // A new account has no index to be missing from, so there is nothing to warn about.
+    await expect(f.repo.initialize()).resolves.toEqual({});
     expect(
       vi.mocked(f.storage.create).mock.calls.some(([parent]) => parent === `${root}settings/`),
     ).toBe(false);
@@ -1163,6 +1162,37 @@ describe("registration is best-effort discovery metadata (C14, C15)", () => {
     expect(
       await checkOwnerOnly({ storage: f.storage, url: `${root}places/`, ownerWebId: owner }),
     ).toEqual({ private: true });
+  });
+  const Prefs = `${root}settings/prefs.ttl`;
+  it.each([
+    [
+      "name an index",
+      `<${owner}> <http://www.w3.org/ns/solid/terms#privateTypeIndex> <${root}settings/privateTypeIndex.ttl>.`,
+      true,
+    ],
+    ["name none", `<${owner}> <http://xmlns.com/foaf/0.1/name> "Alice".`, false],
+    ["are gone", undefined, false],
+  ])("warns about an unusable index only if there is one: preferences that %s", async (_name, body, warns) => {
+    const f = await fixture();
+    const card = await f.memory.read(`${root}profile/card`);
+    await f.memory.write(
+      `${root}profile/card`,
+      `<${owner}> <http://www.w3.org/ns/pim/space#preferencesFile> <${Prefs}>.`,
+      { ifMatch: card.etag ?? "missing", contentType: "text/turtle" },
+    );
+    if (body)
+      await f.memory.create(`${root}settings/`, body, {
+        name: "prefs.ttl",
+        contentType: "text/turtle",
+      });
+    vi.mocked(f.storage.writeRdf).mockRejectedValue(new Error("Refused"));
+    vi.mocked(f.storage.create).mockImplementation(async (parent, ...rest) => {
+      if (parent === `${root}settings/`) throw new Error("Refused");
+      return f.memory.create(parent, ...rest);
+    });
+    expect(await f.repo.initialize()).toEqual(
+      warns ? { registrationWarning: expect.stringContaining("Type Index") } : {},
+    );
   });
   it("reports no warning when registration succeeds", async () => {
     const f = await fixture();
@@ -1254,6 +1284,20 @@ describe("documents name the server-assigned location (C18)", () => {
     expect(again.visits.map((p) => p.url)).toEqual(first.visits.map((p) => p.url));
     expect(again.journeys.map((p) => p.url)).toEqual(first.journeys.map((p) => p.url));
     expect(again.skipped).toBe(0);
+  });
+  // sst-e4d4: a place was recognised by its name, so one that had been given another came twice.
+  it("knows an imported place again after it was renamed and moved", async () => {
+    const f = await renamed();
+    const saved = parsePlacesFile(
+      `<gpx version="1.1"><wpt lat="52.26" lon="1.59"><name>Heath bothy</name></wpt></gpx>`,
+    );
+    await f.repo.importTimeline(saved);
+    const [place] = (await f.repo.load()).places;
+    if (!place) throw new Error("Missing place");
+    expect(place.data.externalId).toMatch(/^import:[0-9a-f]{64}$/);
+    await f.repo.savePlace(place, { name: "Our bothy", latitude: 52.27 });
+    await f.repo.importTimeline(saved);
+    expect((await f.repo.load()).places.map(({ data }) => data.name)).toEqual(["Our bothy"]);
   });
   it("ignores unreadable and foreign files while looking for server-named records", async () => {
     const f = await renamed();
@@ -1872,6 +1916,12 @@ describe("sameImportedRecord (sst-5o1d)", () => {
       sameImportedRecord("Place", { ...place, externalId: "a" }, { ...place, externalId: "a" }),
     ).toBe(true);
     expect(sameImportedRecord("Place", { ...place, externalId: "a" }, place)).toBe(false);
+    const imported = { ...place, externalId: "import:a" };
+    expect(sameImportedRecord("Place", { ...imported, name: "Pond" }, imported)).toBe(true);
+    expect(sameImportedRecord("Place", { ...place, externalId: "import:b" }, imported)).toBe(false);
+    // Imported before places kept where they came from.
+    expect(sameImportedRecord("Place", place, imported)).toBe(true);
+    expect(sameImportedRecord("Place", { ...place, name: "Pond" }, imported)).toBe(false);
     expect(
       sameImportedRecord("Place", place, { ...place, name: "PARK", latitude: 50.100001 }),
     ).toBe(true);

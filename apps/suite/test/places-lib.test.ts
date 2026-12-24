@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { placeKey, readRoute, routeHref } from "../src/apps/places/lib/address";
 import {
   addDays,
+  brief,
   capital,
   clock,
   dayTitle,
@@ -25,8 +26,14 @@ import {
 } from "../src/apps/places/lib/format";
 import { currentPosition } from "../src/apps/places/lib/locate";
 import { addressLookup, lookup } from "../src/apps/places/lib/lookup";
-import { formatPosition, nearestPlaces, parsePosition } from "../src/apps/places/lib/position";
+import {
+  directions,
+  formatPosition,
+  nearestPlaces,
+  parsePosition,
+} from "../src/apps/places/lib/position";
 import { shiftPeriod, summarise } from "../src/apps/places/lib/stats";
+import { allTags, hasTag, splitTags } from "../src/apps/places/lib/tags";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -49,6 +56,9 @@ describe("pasted positions", () => {
     ["https://www.google.com/maps/search/?api=1&query=51.0543%2C3.7205", ghent],
     ["https://www.google.com/maps/dir/?api=1&destination=51.0543,3.7205", ghent],
     ["https://maps.apple.com/?ll=51.0543,3.7205", ghent],
+    ["geo:0,0?q=51.0543,3.7205(Graslei)", ghent],
+    ["geo:0,0?z=9&q=51.0543%2C3.7205", ghent],
+    ["Graslei\nhttps://www.google.com/maps/@51.0543,3.7205,17z", ghent],
   ])("reads %s", (text, expected) => {
     const parsed = parsePosition(text);
     if (!("position" in parsed)) throw new Error(parsed.problem);
@@ -67,6 +77,47 @@ describe("pasted positions", () => {
     ["Ghent", "couldn’t read that"],
   ])("explains %s", (text, problem) => {
     expect(parsePosition(text)).toEqual({ problem: expect.stringContaining(problem) });
+  });
+  it.each([
+    ["Fern+%26+Finch%20caf%C3%A9", "Fern & Finch café"],
+    ["Fern&Finch", "Fern&Finch"],
+    ["%zz", "%zz"],
+    ["x".repeat(300), "x".repeat(256)],
+    ["51.05,3.72", undefined],
+    [`51°3'15.5"N+3°43'13.8"E`, undefined],
+  ])("takes the name from the link of a place: %s", (part, name) => {
+    const link = `https://www.google.com/maps/place/${part}/@51.0543,3.7205,17z`;
+    expect(parsePosition(link)).toEqual({
+      position: { latitude: 51.0543, longitude: 3.7205 },
+      ...(name ? { name } : {}),
+    });
+  });
+  it("asks the way with the position and nothing else", () => {
+    expect(directions({ latitude: 51.0543, longitude: -3.7 }).map(({ href }) => href)).toEqual([
+      "https://www.google.com/maps/dir/?api=1&destination=51.0543%2C-3.7",
+      "https://maps.apple.com/?daddr=51.0543%2C-3.7",
+      "https://www.openstreetmap.org/directions?to=51.0543%2C-3.7",
+    ]);
+  });
+  it("finds tags in notes, whatever their case, and nothing that only looks like one", () => {
+    const notes = "#Sea-side at no. #4, a#b, see https://x.example/#top and #été!";
+    expect(splitTags(notes)).toEqual([
+      { text: "#Sea-side", tag: "#sea-side" },
+      { text: " at no. #4, a#b, see https://x.example/#top and " },
+      { text: "#été", tag: "#été" },
+      { text: "!" },
+    ]);
+    expect(splitTags("Quiet")).toEqual([{ text: "Quiet" }]);
+    expect(splitTags("ends with #sea")).toHaveLength(2);
+    expect([hasTag(notes, "#sea-side"), hasTag(notes, "#sea"), hasTag(undefined, "#x")]).toEqual([
+      true,
+      false,
+      false,
+    ]);
+    const place = (notes?: string) => ({ data: { notes } });
+    expect(
+      allTags({ places: [place("#b #A"), place("#a"), place()] } as unknown as PlacesSnapshot),
+    ).toEqual(["#a", "#b"]);
   });
   it("writes a position and finds the nearest places", () => {
     expect(formatPosition({ latitude: 51.05430004, longitude: -3.7 })).toBe("51.0543, -3.7");
@@ -259,6 +310,10 @@ describe("words for dates, times and amounts", () => {
       "101 km",
     ]);
     expect(journeyTitle({ activityType: "cycling", distance: 1500 }, gb)).toBe("Cycled 1.5 km");
+  });
+  it("shortens only a very long name", () => {
+    expect(brief("Heron bridge")).toBe("Heron bridge");
+    expect(brief("word ".repeat(40))).toBe(`${"word ".repeat(12).trimEnd()}…`);
   });
   it("mentions confidence only when there is reason to doubt", () => {
     expect(doubt({ confidence: 0.32 } as VisitData)).toBe("Uncertain: 32% likely to be this place");
