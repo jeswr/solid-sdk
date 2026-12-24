@@ -101,6 +101,7 @@ import {
   unsettledFormulas,
 } from "./sort-plan";
 import { sheetsTheme } from "./theme";
+import { gridView } from "./view";
 
 /**
  * `formula.*` mutations are background calculation traffic, except these, which
@@ -863,6 +864,11 @@ export const mountUniver: MountEngine = async (container, options) => {
     snapshotCursors.set(data, { generation: logGeneration, cursor: structuralLog.length });
     return data;
   };
+  const withLiveCharts = (data: Snapshot): Snapshot => ({
+    ...data,
+    ...(charts === undefined ? {} : { charts }),
+  });
+  let view: ReturnType<typeof gridView> | undefined;
   const load = (data: Snapshot, newerSnapshot = true, revision?: string) => {
     serializeSnapshot(data);
     loading = true;
@@ -1118,6 +1124,11 @@ export const mountUniver: MountEngine = async (container, options) => {
       }
       charts = JSON.parse(JSON.stringify(value));
       notify();
+    },
+    peek: () => withLiveCharts(workbook.getWorkbook().getSnapshot() as unknown as Snapshot),
+    view() {
+      view ??= gridView(container, univerAPI, injector, () => workbook);
+      return view;
     },
     selection() {
       const sheet = workbook.getActiveSheet();
@@ -1388,6 +1399,7 @@ export const mountUniver: MountEngine = async (container, options) => {
     dispose() {
       disposed = true;
       stopDateOrder();
+      view?.dispose();
       collaboration?.dispose();
       ++generation;
       subscription.dispose();

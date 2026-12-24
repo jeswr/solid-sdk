@@ -452,13 +452,6 @@ export function SheetEditor({ container }: { container: string }) {
   const chartsToggle = useRef<HTMLButtonElement>(null);
   const narrow = useMedia(NARROW);
   const phone = useMedia("(max-width: 639px)");
-  // Charts a workbook already has are shown when it opens, where there is room beside the grid.
-  const chartsOffered = useRef(false);
-  const offerCharts = useCallback((count: number) => {
-    if (count === 0 || chartsOffered.current) return;
-    chartsOffered.current = true;
-    if (!globalThis.matchMedia?.(NARROW).matches) setPanel((open) => open ?? "charts");
-  }, []);
   const [mode, setMode] = useState<"new-sheet" | "replace-active">("new-sheet");
   const [csvFile, setCsvFile] = useState<File>();
   const [importError, setImportError] = useState<string>();
@@ -1074,7 +1067,7 @@ export function SheetEditor({ container }: { container: string }) {
                     setPanel(undefined);
                     chartsToggle.current?.focus();
                   }}
-                  onCount={offerCharts}
+                  onOpen={() => setPanel("charts")}
                   actions={charts}
                 />
               </Suspense>

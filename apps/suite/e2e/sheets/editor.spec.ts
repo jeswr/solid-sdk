@@ -149,9 +149,9 @@ test("creates formulas and formatting, adds a sheet and chart, exports CSV/XLSX 
       }),
     )
     .toBe("1\r\n2\r\n3\r\n6\r\n");
-  // Beside the grid straight away where there is room; a phone keeps the cells in view.
-  if ((page.viewportSize()?.width ?? 0) < 1024) await chooseFrom(page, "View", "Show charts");
+  // On the sheet straight away, at every width; the panel lists and edits it.
   await expect(page.getByRole("img", { name: /^Totals/ })).toBeVisible();
+  await chooseFrom(page, "View", "Show charts");
   await page.getByRole("button", { name: "Edit chart", exact: true }).click();
   await page.getByLabel("Chart type").selectOption("bar");
   await page.getByRole("button", { name: "Apply", exact: true }).click();

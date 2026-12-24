@@ -13,9 +13,22 @@ The editor has one header (back, name, save state, comments, charts, Share), one
 1024 px the menus fold into one Menu button and the toolbar is hidden; every toolbar action is
 also in a menu. `components/sheet-data-menus.tsx` lists the entries and
 `lib/engine/commands.ts` maps each to a Univer command. An entry runs after its menu has
-closed and focus is back in the grid, so the command sees the person's selection. Charts and
-comments open in one side panel each, never both; on a phone the panel covers the grid.
+closed and focus is back in the grid, so the command sees the person's selection. The list of
+charts and comments open in one side panel each, never both; on a phone the panel covers the grid.
 `lib/engine/theme.ts` gives Univer the suite's colours.
+
+Charts lie on their sheet, over the cells (`components/chart-layer.tsx`). `engine.view()`
+(`lib/engine/view.ts`) says where the cells are on screen and lends an element between the
+engine's canvas and its cell editor and menus, and `engine.peek()` reads the live cells without
+copying the workbook. A chart's `place` in `workbook.json` is the cell under its corner, the
+offset into that cell, and its size; inserted and deleted rows and columns move it. A chart
+without a place (older workbooks) gets a free one beside its cells, which is saved only when
+somebody moves or sizes it: opening a workbook never writes. Charts scroll under frozen rows and
+columns, move by mouse, finger or arrow keys, resize from the corner or with Shift+arrows, and
+download as a PNG. Someone who can only view a workbook can download charts and no more. Deleting
+a chart offers Undo; Ctrl+Z on a chart takes back its last move or resize here, and is separate
+from the cells' undo. A drag of a finger scrolls the cells (`lib/engine/touch.ts`), except from
+the selected cells, where it extends the selection.
 
 Univer holds what is typed in a cell until Enter or a press on another cell.
 `hooks/use-keep-typing.ts` puts it in the workbook, and starts saving it, as soon as a press or
