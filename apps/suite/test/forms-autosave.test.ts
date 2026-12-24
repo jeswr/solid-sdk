@@ -1,7 +1,15 @@
 // AUTHORED-BY Claude Opus 5.6
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { FormChangedError, type StoredForm } from "../src/apps/forms/lib/data/store";
-import { newForm } from "../src/apps/forms/lib/questions";
+import {
+  addQuestion,
+  addSection,
+  type FieldDescriptor,
+  type FormModel,
+  newForm,
+  newQuestion,
+  replaceQuestion,
+} from "../src/apps/forms/lib/questions";
 import { AUTOSAVE_MS, FormDraft } from "../src/apps/forms/state/autosave";
 import type { Unsaved } from "../src/shell/lib/unsaved";
 
@@ -172,4 +180,81 @@ it("doesn't replace another version from a closed page, and leaves an open page 
   await draft.leave(tell);
   expect(tell).toHaveBeenCalledOnce();
   expect(spy).toHaveBeenCalledOnce();
+});
+
+it("takes back changes one at a time, and typing in one go", async () => {
+  const { draft, change, spy } = setup(async (_stored, model) => at(model.label as string));
+  const label = () => draft.getState().model.label;
+  expect(draft.getState()).toMatchObject({ canUndo: false, canRedo: false });
+  draft.undo();
+  draft.redo();
+  expect(spy).not.toHaveBeenCalled();
+  change("T");
+  vi.advanceTimersByTime(100);
+  change("Te");
+  vi.advanceTimersByTime(100);
+  change("Tea");
+  // A pause starts a new step, and so does another part of the form.
+  await vi.advanceTimersByTimeAsync(2000);
+  change("Tea party");
+  draft.change({ ...draft.getState().model, thanks: "Ta" });
+  draft.undo();
+  expect(draft.getState().model).not.toHaveProperty("thanks");
+  expect(label()).toBe("Tea party");
+  draft.undo();
+  expect(label()).toBe("Tea");
+  draft.redo();
+  expect(label()).toBe("Tea party");
+  draft.undo();
+  draft.undo();
+  expect(label()).toBe("start");
+  expect(draft.getState()).toMatchObject({ canUndo: false, canRedo: true });
+  // What was taken back is saved like any other change.
+  await vi.advanceTimersByTimeAsync(AUTOSAVE_MS);
+  expect(spy.mock.calls.at(-1)?.[1].label).toBe("start");
+  // Going on from here leaves the other way behind.
+  change("Coffee");
+  expect(draft.getState().canRedo).toBe(false);
+});
+it("takes back each added, removed or reworded part on its own", () => {
+  const { draft } = setup(async (_stored, model) => at(model.label as string));
+  const edit = (next: (model: FormModel) => FormModel) =>
+    draft.change(next(draft.getState().model));
+  edit((form) => addQuestion(form, newQuestion("1")));
+  edit((form) => addQuestion(form, newQuestion("2")));
+  edit((form) => addSection(form, "s"));
+  for (const words of ["A", "Ab"])
+    edit((form) => ({ ...form, groups: form.groups.map((group) => ({ ...group, label: words })) }));
+  for (const words of ["N", "Na"])
+    edit((form) => replaceQuestion(form, { ...(form.fields[0] as FieldDescriptor), label: words }));
+  // Two parts at once, as moving a question changes.
+  edit((form) => ({ ...form, label: "x", description: "y" }));
+  for (const expected of [
+    { label: "start", first: "Na", group: "Ab" },
+    { first: undefined, group: "Ab" },
+    { group: "New section" },
+    { groups: 0, fields: 2 },
+    { fields: 1 },
+    { fields: 0 },
+  ]) {
+    draft.undo();
+    const { label, fields, groups } = draft.getState().model;
+    if ("label" in expected) expect(label).toBe(expected.label);
+    if ("first" in expected) expect(fields[0]?.label).toBe(expected.first);
+    if ("group" in expected) expect(groups[0]?.label).toBe(expected.group);
+    if (expected.groups !== undefined) expect(groups).toHaveLength(expected.groups);
+    if (expected.fields !== undefined) expect(fields).toHaveLength(expected.fields);
+  }
+  expect(draft.getState().canUndo).toBe(false);
+});
+it("forgets earlier steps once another version was chosen", async () => {
+  const latest = at("theirs");
+  const { draft, change } = setup(async () => {
+    throw new FormChangedError(latest);
+  });
+  change("mine");
+  await vi.advanceTimersByTimeAsync(AUTOSAVE_MS);
+  expect(draft.getState().status).toBe("changed");
+  await draft.settle("theirs");
+  expect(draft.getState()).toMatchObject({ model: latest.model, canUndo: false, canRedo: false });
 });

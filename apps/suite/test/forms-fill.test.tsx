@@ -49,6 +49,7 @@ beforeEach(() => {
   opening.mockReset().mockResolvedValue({ model: form, route: "visitor" });
   sending.mockReset().mockResolvedValue(undefined);
   vi.mocked(openForms).mockReset();
+  Element.prototype.scrollIntoView ??= () => {};
 });
 afterEach(cleanup);
 
@@ -145,4 +146,78 @@ it("uses the person's account at another storage only after they agree", async (
     ["https://alice.example/forms/tea.ttl"],
     ["https://alice.example/forms/tea-answers/"],
   ]);
+});
+
+/** Two pages: the second only for people who are coming. */
+const paged = () => {
+  const group = `${SHAPE.split("#")[0]}#food`;
+  const model = buildForm(SHAPE, { label: "Tea" }, [
+    ["boolean", "Coming?", { minCount: 1 }],
+    [
+      "choice",
+      "Eating?",
+      { group, minCount: 1, other: true, options: [{ value: "Cake", termType: "Literal" }] },
+    ],
+  ]);
+  const when = { question: model.fields[0]?.path as string, answers: ["true"] };
+  return { ...model, thanks: "See you there!", groups: [{ iri: group, label: "Food", when }] };
+};
+it("takes people through the form a page at a time, and thanks them in the author's words", async () => {
+  opening.mockResolvedValue({ model: paged(), route: "visitor" });
+  render(<FillView />);
+  const next = () => fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  fireEvent.click(await screen.findByRole("radio", { name: "Yes" }));
+  expect(screen.getByRole("group", { name: "Page 1 of 2" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Send answers" })).toBeNull();
+  next();
+  const page = await screen.findByRole("group", { name: "Page 2 of 2" });
+  expect(document.activeElement).toBe(page);
+  // Leaving out what this page needs keeps people on it, and says why.
+  fireEvent.click(send());
+  await screen.findByText("One answer needs another look.");
+  fireEvent.click(screen.getByRole("radio", { name: "Other" }));
+  fireEvent.click(send());
+  await screen.findByText(/Write your own answer beside “Other”/);
+  fireEvent.change(screen.getByRole("textbox", { name: "Your own answer to Eating?" }), {
+    target: { value: "Soup" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Back" }));
+  expect((await screen.findByRole("radio", { name: "Yes" })).getAttribute("aria-checked")).toBe(
+    "true",
+  );
+  next();
+  expect(
+    ((await screen.findByRole("textbox", { name: /^Your own answer/ })) as HTMLInputElement).value,
+  ).toBe("Soup");
+  fireEvent.click(send());
+  await sent();
+  expect(new Set(Object.values(sending.mock.calls[0]?.[1] ?? {}))).toEqual(
+    new Set([true, "Other", "Soup"]),
+  );
+  screen.getByText("See you there!");
+});
+it("finishes on the first page for someone the rest isn't for", async () => {
+  opening.mockResolvedValue({ model: paged(), route: "visitor" });
+  render(<FillView />);
+  fireEvent.click(await screen.findByRole("radio", { name: "No" }));
+  expect(screen.queryByText(/^Page 1/)).toBeNull();
+  fireEvent.click(send());
+  await sent();
+  expect(Object.values(sending.mock.calls[0]?.[1] ?? {})).toEqual([false]);
+});
+it("says that the last day for answers has passed, and shows the author what others see", async () => {
+  const model = { ...form, closes: "2020-05-01" };
+  opening.mockResolvedValue({ model, route: "visitor" });
+  const page = render(<FillView />);
+  await screen.findByText(/took answers until 1 May 2020|took answers until May 1, 2020/);
+  expect(screen.queryByRole("textbox")).toBeNull();
+  page.unmount();
+  state.session = { webId: "https://alice.example/me", storageUrl: "https://alice.example/" };
+  vi.mocked(openForms).mockResolvedValue({
+    access: { read: async () => ({ status: "open", audience: { kind: "anyone" } }) },
+  } as never);
+  opening.mockResolvedValue({ model, route: "own" });
+  render(<FillView />);
+  await screen.findByText(/last day for answers has passed, so other people can't send any/);
+  expect((send() as HTMLButtonElement).disabled).toBe(true);
 });

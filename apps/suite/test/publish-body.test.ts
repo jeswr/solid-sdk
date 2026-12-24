@@ -134,6 +134,7 @@ describe("a stored page opened in the editor", () => {
       },
       { type: "codeBlock", attrs: { language: null }, content: [text("x\n\n  y")] },
       { type: "horizontalRule" },
+      table([cell("tableHeader", ["h"])], [cell("tableCell", ["1"])]),
     ].map(normalised);
     const definition = opened.content.findIndex((n) => JSON.stringify(n).includes("/tides \\"));
     expect(definition).toBeGreaterThan(0);
@@ -141,7 +142,7 @@ describe("a stored page opened in the editor", () => {
       const nodes = opened.content.slice();
       for (let change = 0; change < 1 + random(4); change++) {
         const at = random(nodes.length);
-        const [taken] = random(2) ? nodes.splice(at, 1) : [additions[random(5)] as JSONContent];
+        const [taken] = random(2) ? nodes.splice(at, 1) : [additions[random(6)] as JSONContent];
         if (random(3)) nodes.splice(random(nodes.length + 1), 0, taken as JSONContent);
       }
       const markdown = closeBody(nodes, opened);
@@ -165,7 +166,7 @@ describe("a stored page opened in the editor", () => {
       "bulletList",
       "orderedList",
       "orderedList",
-      "source",
+      "table",
       "source",
       "picture",
       "picture",
@@ -193,6 +194,9 @@ describe("a stored page opened in the editor", () => {
       "a <b>crossed <i>over</b></i>",
       "&#0; &#xd800; &#x110000;",
       "- ```\n  code first\n  ```",
+      "- a\n\n  | a |\n  |---|\n  | 1 |",
+      "> | a |\n> |---|\n> | 1 |",
+      "| a |\n|---|\n| ![x](a.png) |",
       "# ![in a heading](a.png)",
       "[![linked](a.png)](https://example.org)",
       "![&nope;](a.png)",
@@ -207,6 +211,50 @@ describe("a stored page opened in the editor", () => {
   });
 });
 
+const cell = (type: string, content: (string | JSONContent)[] = [], align?: string) => ({
+  type,
+  attrs: { align: align ?? null },
+  content: [content.length ? p(...content) : { type: "paragraph" }],
+});
+const table = (...rows: JSONContent[][]) => ({
+  type: "table",
+  content: rows.map((content) => ({ type: "tableRow", content })),
+});
+describe("tables", () => {
+  it("are plain Markdown tables, with a heading row and columns that line up", () => {
+    expect(
+      roundTrip(
+        table(
+          [cell("tableHeader", ["Day"]), cell("tableHeader", ["Tide"], "right")],
+          [cell("tableCell", [text("Sun", "bold")]), cell("tableCell", ["14:20"], "right")],
+          [cell("tableCell"), cell("tableCell", ["a|b \\", { type: "hardBreak" }, "c"], "right")],
+        ),
+      ),
+    ).toBe("| Day | Tide |\n| --- | ---: |\n| **Sun** | 14:20 |\n|  | a\\|b \\\\<br>c |");
+  });
+  it("keep code, links and words that look like Markdown", () => {
+    roundTrip(
+      table(
+        [cell("tableHeader", [text("a|b", "code")]), cell("tableHeader", [], "center")],
+        [
+          cell("tableCell", [text("x", link("https://example.org/a|b"))]),
+          cell("tableCell", ["# - 1. | --- |"], "center"),
+        ],
+      ),
+    );
+  });
+  it("change only when one of their own cells does", () => {
+    const opened = openBody("Before\n\n| a|b |\n|:-:|---|\n|1|2|\n\nAfter");
+    const nodes = structuredClone(opened.content);
+    nodes[2] = p("Later");
+    expect(closeBody(nodes, opened)).toBe("Before\n\n| a|b |\n|:-:|---|\n|1|2|\n\nLater");
+    const first = nodes[1]?.content?.[1]?.content?.[0];
+    if (first) first.content = [p("one")];
+    expect(closeBody(nodes, opened)).toBe(
+      "Before\n\n| a | b |\n| :---: | --- |\n| one | 2 |\n\nLater",
+    );
+  });
+});
 describe("what the editor makes", () => {
   it("is plain, ordinary Markdown", () => {
     expect(

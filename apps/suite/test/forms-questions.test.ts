@@ -1,10 +1,14 @@
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
+import { DataFactory, Store } from "n3";
+import { decodeQR } from "qr/decode.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   type Answer,
   answerable,
   answerTexts,
+  formFor,
+  MAX_OWN,
   problems,
   sentText,
   shortNumber,
@@ -12,6 +16,7 @@ import {
   toValues,
 } from "../src/apps/forms/lib/answers";
 import { answersCsv, csvName } from "../src/apps/forms/lib/csv";
+import { addExtras, readExtras } from "../src/apps/forms/lib/data/extras";
 import { validate } from "../src/apps/forms/lib/data/store";
 import { dropDraft, keepDraft, loadDraft } from "../src/apps/forms/lib/device-draft";
 import {
@@ -22,21 +27,29 @@ import {
   formUrl,
   NoAnswersFolderError,
 } from "../src/apps/forms/lib/form-url";
+import { qrPath } from "../src/apps/forms/lib/qr";
 import {
   addQuestion,
   addSection,
   asked,
   atAddress,
   changeType,
+  conditionFor,
+  decides,
   duplicateQuestion,
   type FieldDescriptor,
   type FormModel,
+  hasClosed,
   inSection,
   moveQuestion,
   newForm,
   newQuestion,
+  OTHER,
+  offered,
+  otherField,
   placeQuestion,
   type QuestionType,
+  questionsBefore,
   questionType,
   questionTypes,
   removeQuestion,
@@ -44,9 +57,11 @@ import {
   replaceQuestion,
   scaleSteps,
   sections,
+  shapeOf,
   storable,
   unfinished,
 } from "../src/apps/forms/lib/questions";
+import { countNew, markSeen } from "../src/apps/forms/lib/seen";
 import { buildForm, templates } from "../src/apps/forms/lib/templates";
 import { formatDay } from "../src/lib/dates";
 import { allowDeviceWrites, discardUnsavedKeys } from "../src/lib/session/device-storage";
@@ -286,6 +301,277 @@ describe("questions", () => {
       expect(template.build(SHAPE).fields[0]?.key).not.toBe(built.fields[0]?.key);
     }
   });
+});
+
+/** "Coming?" decides the first section, and a question in that one decides the second. */
+function branching(): FormModel {
+  const [food, bus] = [`${SHAPE.split("#")[0]}#food`, `${SHAPE.split("#")[0]}#bus`];
+  const model = form(
+    ["boolean", "Coming?"],
+    ["text", "Name"],
+    ["choice", "Eating?", { group: food, minCount: 1, other: true, ...literal("Yes", "No") }],
+    ["scale", "How hungry?", { group: food }],
+    ["text", "Stop", { group: bus, minCount: 1 }],
+  );
+  const path = (at: number) => model.fields[at]?.path as string;
+  return {
+    ...model,
+    groups: [
+      { iri: food, label: "Food", order: 0, when: { question: path(0), answers: ["true"] } },
+      { iri: bus, label: "Bus", order: 1, when: { question: path(2), answers: ["Yes", OTHER] } },
+    ],
+  };
+}
+describe("sections that depend on an answer", () => {
+  const asks = (inputs: Parameters<typeof formFor>[1]) => labels(formFor(branching(), inputs));
+  it("asks only what someone's earlier answers call for", () => {
+    expect(asks({})).toEqual(["Coming?", "Name"]);
+    expect(asks({ q_1: "false" })).toEqual(["Coming?", "Name"]);
+    expect(asks({ q_1: "true" })).toEqual(["Coming?", "Name", "Eating?", "How hungry?"]);
+    expect(asks({ q_1: "true", q_3: "Yes" })).toContain("Stop");
+    expect(asks({ q_1: "true", q_3: OTHER })).toContain("Stop");
+    expect(asks({ q_1: "true", q_3: "No" })).not.toContain("Stop");
+    // An answer to a question that is no longer asked decides nothing.
+    expect(asks({ q_1: "false", q_3: "Yes" })).toEqual(["Coming?", "Name"]);
+  });
+  it("doesn't ask for, or send, what was left out", () => {
+    const inputs = { q_1: "false", q_2: "Ash", q_3: "Yes", q_5: "Mill Road" };
+    const model = formFor(branching(), inputs);
+    expect(problems(model, inputs, validate)).toEqual({});
+    expect(toValues(model, inputs)).toEqual({ q_1: false, q_2: "Ash" });
+  });
+  it("shows a section whose condition is about something never asked before it", () => {
+    const model = branching();
+    const [food, bus] = model.groups;
+    if (!food || !bus) throw new Error("No sections");
+    const odd = { ...model, groups: [{ ...food, when: { question: "urn:x", answers: ["a"] } }] };
+    expect(labels(formFor(odd, {}))).toContain("Eating?");
+    // The other section comes later, so it can't be waited for.
+    const early = { ...bus, order: -1 };
+    expect(labels(formFor({ ...model, groups: [food, early] }, {}))).toContain("Stop");
+    expect(conditionFor({ ...model, groups: [food, early] }, bus.iri)).toBeUndefined();
+  });
+  it("offers only earlier questions with a fixed set of answers to decide by", () => {
+    const model = branching();
+    const [food, bus] = model.groups.map(({ iri }) => iri) as [string, string];
+    const names = (iri: string) => questionsBefore(model, iri).map(({ label }) => label);
+    expect(names(food)).toEqual(["Coming?"]);
+    expect(names(bus)).toEqual(["Coming?", "Eating?", "How hungry?"]);
+    const [coming, , eating, hungry] = model.fields as [
+      FieldDescriptor,
+      FieldDescriptor,
+      FieldDescriptor,
+      FieldDescriptor,
+    ];
+    expect(offered(coming).map(({ label }) => label)).toEqual(["Yes", "No"]);
+    expect(offered(eating).map(({ value }) => value)).toEqual(["Yes", "No", OTHER]);
+    expect(offered(hungry)).toHaveLength(5);
+    const { options: _none, other: _own, ...bare } = eating;
+    expect(offered(bare)).toEqual([]);
+  });
+  it("follows a choice that is reworded, and says when nothing is left to go by", () => {
+    const model = branching();
+    const [, , eating] = model.fields as [FieldDescriptor, FieldDescriptor, FieldDescriptor];
+    const bus = model.groups[1]?.iri as string;
+    const reworded = replaceQuestion(model, { ...eating, ...literal("Yes please ", "No") });
+    expect(conditionFor(reworded, bus)?.answers).toEqual(["Yes please", OTHER]);
+    expect(reworded.groups[0]).toBe(model.groups[0]);
+    const { other: _own, ...without } = eating;
+    const removed = replaceQuestion(model, { ...without, ...literal("No") });
+    expect(conditionFor(removed, bus)).toBeUndefined();
+    expect(storable(removed).groups[1]).not.toHaveProperty("when");
+    expect(unfinished(removed)).toEqual([{ message: "Choose when to show the section “Bus”." }]);
+    const nameless = removed.groups.map(({ label: _label, ...group }) => group);
+    expect(unfinished({ ...removed, groups: nameless })[0]?.message).toContain("Untitled section");
+    // A question the form doesn't have changes nothing, and one of an unusual kind decides nothing.
+    expect(replaceQuestion(model, { ...eating, key: "q_9" })).toEqual(model);
+    expect(decides({ ...eating, kind: "node" as FieldDescriptor["kind"] })).toBe(false);
+    // The questions it leans on may go as well.
+    expect(unfinished(removeQuestion(model, "q_1"))).toHaveLength(1);
+  });
+});
+describe("answers of people's own", () => {
+  const model = form(["choices", "Bring", { other: true, ...literal("Cake", "Tea") }]);
+  const field = model.fields[0] as FieldDescriptor;
+  it("are asked for beside “Other”, and sent only while it is chosen", () => {
+    const words = { "q_1-other": " Jam " };
+    expect(problems(model, { q_1: [OTHER] }, validate).q_1).toContain("Write your own answer");
+    expect(problems(model, { q_1: [OTHER], ...words }, validate)).toEqual({});
+    expect(toValues(model, { q_1: ["Cake", OTHER], ...words })).toEqual({
+      q_1: ["Cake", OTHER],
+      "q_1-other": "Jam",
+    });
+    expect(toValues(model, { q_1: ["Cake"], ...words })).toEqual({ q_1: ["Cake"] });
+  });
+  it("are shown in place of “Other”, and listed below its bar", () => {
+    const sent = new Date(0);
+    const given = (values: Answer["values"]): Answer => ({
+      urls: ["u"],
+      sent,
+      sender: undefined,
+      values,
+    });
+    expect(answerTexts(field, { q_1: ["Cake", OTHER], "q_1-other": ["Jam"] })).toEqual([
+      "Cake",
+      "Jam",
+    ]);
+    expect(answerTexts(field, { q_1: [OTHER] })).toEqual([OTHER]);
+    const one = given({ q_1: [OTHER], "q_1-other": "Jam" });
+    expect(summarise(model, [one, given({ q_1: ["Tea"] })])[0]).toMatchObject({
+      bars: [
+        { label: "Cake", count: 0 },
+        { label: "Tea", count: 1 },
+        { label: OTHER, count: 1 },
+      ],
+      own: [{ text: "Jam", sent }],
+    });
+    const [many] = summarise(model, Array(MAX_OWN + 5).fill(one));
+    expect(many?.kind === "bars" && many.own).toHaveLength(MAX_OWN);
+  });
+  it("keep their place, and say what is wrong beside the question they answer", () => {
+    const plain = { ...field, order: 3 };
+    expect(otherField(plain)).toMatchObject({ order: 3, label: "Bring (Other)" });
+    const { label: _label, options: _options, order: _order, ...bare } = field;
+    expect(otherField(bare).label).toBe("Question (Other)");
+    expect(otherField(bare)).not.toHaveProperty("order");
+    expect(shapeOf({ ...model, fields: [bare] }).fields[0]?.options).toHaveLength(1);
+    const refuse: Parameters<typeof problems>[2] = () => ({
+      ...validate(model, {}),
+      issues: [
+        { key: "q_1-other", path: "", severity: "violation" as const, message: "" },
+        { key: "elsewhere", path: "", severity: "violation" as const, message: "" },
+      ],
+    });
+    expect(Object.keys(problems(model, { q_1: [OTHER], "q_1-other": "x" }, refuse))).toEqual([
+      "q_1",
+    ]);
+  });
+  it("stay when the kind of choice changes, and can't be mixed up with a choice of that name", () => {
+    expect(changeType(field, "choice").other).toBe(true);
+    expect(changeType(field, "text")).not.toHaveProperty("other");
+    const twice = form(["choice", "Bring", { other: true, ...literal("Cake", OTHER) }]);
+    expect(unfinished(twice)[0]?.message).toContain("“Other” is there already");
+    expect(storable(twice).fields[0]?.options).toHaveLength(1);
+  });
+});
+describe("the last day for answers", () => {
+  it("ends when that day does, wherever the person is", () => {
+    expect(hasClosed({}, new Date())).toBe(false);
+    expect(hasClosed({ closes: "2027-05-01" }, new Date(2027, 4, 1, 23, 59))).toBe(false);
+    expect(hasClosed({ closes: "2027-05-01" }, new Date(2027, 4, 2))).toBe(true);
+    expect(hasClosed({ closes: "2027-13-99" }, new Date())).toBe(false);
+  });
+  it("has to be changed before the form is opened again", () => {
+    expect(unfinished({ ...form(["text", "Name"]), closes: "2020-01-01" })[0]?.message).toContain(
+      "has passed",
+    );
+    expect(storable({ ...form(), closes: "soon", thanks: " " })).not.toHaveProperty("closes");
+    expect(storable({ ...form(), closes: "soon", thanks: " " })).not.toHaveProperty("thanks");
+  });
+});
+describe("what a form says beside its shape", () => {
+  const said = (model: FormModel) => {
+    const store = new Store();
+    addExtras(store, model);
+    return store;
+  };
+  const read = (store: Store) =>
+    readExtras(
+      store,
+      SHAPE,
+      branching().groups.map(({ iri }) => iri),
+    );
+  it("reads back as it was written", () => {
+    const model = { ...branching(), thanks: "See you\nthere", closes: "2027-05-01" };
+    const { when, ...rest } = read(said(model));
+    expect(rest).toEqual({ thanks: "See you\nthere", closes: "2027-05-01" });
+    expect([...when.values()]).toEqual(model.groups.map((group) => group.when));
+    expect(said(form())).toHaveProperty("size", 0);
+    // A section for everyone says nothing about who sees it.
+    const everyone = { ...branching(), groups: [{ iri: "urn:g", label: "G" }] };
+    expect(said(everyone)).toHaveProperty("size", 0);
+  });
+  it("leaves out what a stranger's form says in some other way", () => {
+    const store = said({ ...branching(), thanks: "Hi", closes: "2027-05-01" });
+    for (const quad of store.getQuads(null, null, null, null)) {
+      if (!/expires|dependingOn|#for/.test(quad.predicate.value)) continue;
+      store.removeQuad(quad);
+      // The wrong kind of value, or none.
+      if (/expires/.test(quad.predicate.value))
+        store.addQuad(quad.subject, quad.predicate, quad.subject);
+    }
+    const { when, ...rest } = read(store);
+    expect(rest).toEqual({ thanks: "Hi" });
+    expect(when.size).toBe(0);
+    const odd = said(branching());
+    for (const quad of odd.getQuads(null, null, null, null)) {
+      if (!quad.predicate.value.endsWith("#case")) continue;
+      odd.removeQuad(quad);
+      odd.addQuad(quad.subject, quad.predicate, DataFactory.literal("a case"));
+    }
+    expect(read(odd).when.size).toBe(0);
+    // Only a question in the form can decide, not words.
+    const words = said(branching());
+    for (const quad of words.getQuads(null, null, null, null)) {
+      if (!quad.predicate.value.endsWith("dependingOn")) continue;
+      words.removeQuad(quad);
+      words.addQuad(quad.subject, quad.predicate, DataFactory.literal("a question"));
+    }
+    expect(read(words).when.size).toBe(0);
+  });
+});
+describe("new answers", () => {
+  const [me, url] = ["https://a.example/#me", "https://a.example/forms/a.ttl"];
+  const day = (at: number) => new Date(at * 1000);
+  afterEach(() => {
+    localStorage.clear();
+    vi.restoreAllMocks();
+  });
+  it("are those that arrived since the person last looked on this device", () => {
+    // What was there the first time is not new, however much it is.
+    expect(countNew(me, url, [day(2), day(1)])).toBe(0);
+    expect(countNew(me, url, [day(4), day(3), day(2), undefined])).toBe(2);
+    markSeen(me, url, [day(4)]);
+    expect(countNew(me, url, [day(4), day(3)])).toBe(0);
+    // Deleting the newest doesn't make an older one new.
+    markSeen(me, url, [day(1)]);
+    expect(countNew(me, url, [day(3), day(1)])).toBe(0);
+    expect(countNew(me, "https://a.example/forms/b.ttl", [])).toBe(0);
+    expect(countNew(me, "https://a.example/forms/b.ttl", [day(1)])).toBe(1);
+  });
+  it("are never invented where the device keeps nothing", () => {
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("full");
+    });
+    expect(countNew(me, url, [day(1)])).toBe(0);
+    expect(countNew(me, url, [day(2)])).toBe(0);
+    vi.restoreAllMocks();
+    for (const odd of ["{", "null", "3", JSON.stringify({ [url]: "x" })]) {
+      localStorage.setItem(`forms:seen:1:${me}`, odd);
+      expect(countNew(me, url, [day(1)])).toBe(0);
+    }
+  });
+  it("leave nothing behind once the person signs out", () => {
+    discardUnsavedKeys(me);
+    markSeen(me, url, [day(1)]);
+    expect(localStorage).toHaveLength(0);
+    allowDeviceWrites({ webId: me });
+  });
+});
+it("draws a QR code that a phone reads as the link", () => {
+  const link = fillLink("https://suite.example", SHAPE);
+  const { size, path } = qrPath(link);
+  // Draw it the way the page does, at four pixels for each square.
+  const scale = 4;
+  const side = size * scale;
+  const data = new Uint8ClampedArray(side * side * 4).fill(255);
+  for (const [, x, y] of path.matchAll(/M(\d+) (\d+)h1v1h-1z/g))
+    for (let row = 0; row < scale; row++)
+      for (let column = 0; column < scale; column++) {
+        const at = ((Number(y) * scale + row) * side + Number(x) * scale + column) * 4;
+        data.fill(0, at, at + 3);
+      }
+  expect(decodeQR({ width: side, height: side, data })).toBe(link);
 });
 
 const all = () =>
@@ -540,6 +826,17 @@ describe("CSV", () => {
     expect(cellOf("a+b = c, -d")).toContain('"a+b = c, -d"');
     // Plain numbers stay numbers.
     expect(cellOf("a")).toContain('"3; -2"');
+  });
+  it("gives Sheets the words as they are, as it never runs them", () => {
+    const sent = new Date(2027, 4, 1, 14, 30);
+    const answer = { urls: ["u"], sent, sender: undefined, values: { q_1: ["=1+1"] } };
+    const model = form(["text", "Words"]);
+    expect(answersCsv(model, [answer], { forSheets: true })).toContain(
+      '"2027-05-01 14:30","","=1+1"',
+    );
+    expect(answersCsv(model, [{ ...answer, sent: undefined }], { forSheets: true })).toContain(
+      '"",""',
+    );
   });
   it("names the file after the form", () => {
     expect(csvName(form())).toBe("tea-answers.csv");

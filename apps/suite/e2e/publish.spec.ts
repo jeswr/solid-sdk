@@ -359,3 +359,77 @@ test("keeps writing on this device while offline and saves it after reconnecting
   await expect(text(page)).toContainText("Written while offline.");
   await audit(page);
 });
+
+test("every size of screen has one button in view for a new site and a new post", async ({
+  page,
+}) => {
+  for (const [width, height] of [
+    [1280, 900],
+    [1024, 768],
+    [820, 1180],
+    [768, 1024],
+    [600, 960],
+    [375, 812],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await open(page, "/publish");
+    await expect(button(page, "New site"), `${width}`).toHaveCount(1);
+    await expect(button(page, "New site"), `${width}`).toBeInViewport({ ratio: 1 });
+    await open(page, "/publish?site=field-journal");
+    await expect(button(page, "New post"), `${width}`).toHaveCount(1);
+    await expect(button(page, "New post"), `${width}`).toBeInViewport({ ratio: 1 });
+  }
+  await button(page, "New post").click();
+  await expect(title(page)).toBeFocused();
+});
+
+test("a site of pages alone opens on its first page, with a table readers can use", async ({
+  page,
+}) => {
+  await createSite(page, "Village hall");
+  await button(page, "New page").click();
+  await title(page).fill("Opening hours");
+  await title(page).press("Enter");
+  await button(page, "Table").click();
+  // The table starts with its headings, and Tab goes from cell to cell and on to a new row.
+  const table = text(page).getByRole("table");
+  await expect(table.getByRole("row")).toHaveCount(3);
+  for (const words of ["Day", "From", "To", "Monday", "9:00", "17:00"]) {
+    await page.keyboard.type(words);
+    await page.keyboard.press("Tab");
+  }
+  await expect(table.getByRole("columnheader")).toHaveText(["Day", "From", "To"]);
+  await button(page, "Change table").click();
+  await audit(page);
+  await page.getByRole("menuitem", { name: "Delete row", exact: true }).click();
+  await expect(table.getByRole("row")).toHaveCount(2);
+  await saved(page);
+  await audit(page);
+  await open(page);
+  await expect(table.getByRole("cell")).toHaveText(["Monday", "9:00", "17:00"]);
+  await button(page, "Publish").click();
+  await button(page, "Publish now").click();
+  await button(page, "Go to the site").click();
+  const card = page.getByRole("region", { name: "Pages" }).getByRole("listitem");
+  await expect(card).toContainText("front page");
+  await button(page, "Preview Village hall").click();
+  await expect(preview(page).getByRole("heading", { name: "Opening hours" })).toBeVisible();
+  await expect(preview(page).getByRole("cell", { name: "17:00", exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await open(page);
+
+  // The next page can start from this one, and stays private until it is published.
+  await button(page, "More for Opening hours").click();
+  await page.getByRole("menuitem", { name: "Duplicate", exact: true }).click();
+  await expect(title(page)).toHaveValue("Copy of Opening hours");
+  await expect(table.getByRole("cell").first()).toHaveText("Monday");
+  await expect(button(page, "Publish")).toBeEnabled();
+  await button(page, "Back to Village hall").click();
+  await expect(
+    page.getByRole("region", { name: "Drafts" }).getByRole("link", {
+      name: "Copy of Opening hours",
+      exact: true,
+    }),
+  ).toBeVisible();
+  await audit(page);
+});

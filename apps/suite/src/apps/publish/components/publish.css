@@ -569,6 +569,29 @@
 .pub-body pre[data-markdown] {
   border: 1px dashed var(--border);
 }
+.pub-body .tableWrapper {
+  overflow-x: auto;
+}
+.pub-body table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.95rem;
+}
+.pub-body :is(th, td) {
+  position: relative;
+  min-width: 5rem;
+  padding: 0.45rem 0.7rem;
+  border: 1px solid var(--border);
+  text-align: start;
+  vertical-align: top;
+}
+.pub-body th {
+  background: var(--surface-2);
+  font-weight: 650;
+}
+.pub-body .selectedCell {
+  background: var(--app-publish-soft);
+}
 .pub-body hr {
   border: 0;
   border-top: 1px solid var(--border);
@@ -822,20 +845,26 @@
     display: none;
   }
 }
-@media (max-width: 767px) {
+@media (max-width: 1023px) {
   .pub-workspace:has(~ .pub-fab) {
     padding-bottom: 88px;
   }
   .pub-fab[data-slot] {
     position: fixed;
-    right: 16px;
-    bottom: calc(72px + var(--phone-bottom, 0px));
+    right: 24px;
+    bottom: calc(24px + var(--phone-bottom, 0px));
     z-index: 10;
     display: inline-flex;
     width: 56px;
     height: 56px;
     border-radius: 50%;
     box-shadow: var(--shadow-2);
+  }
+}
+@media (max-width: 767px) {
+  .pub-fab[data-slot] {
+    right: 16px;
+    bottom: calc(72px + var(--phone-bottom, 0px));
   }
   /* One header row: back, saved or not, More, Publish. Preview is in the menu, the button's own
      word says whether there is something to publish, and the bell is a tap away elsewhere. */

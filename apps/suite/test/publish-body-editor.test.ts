@@ -34,12 +34,44 @@ describe("the editor", () => {
     expect(editor.getHTML()).toContain('<img data-picture="https://a.example/x.png" alt="A gate"');
   });
   it("carries kept Markdown through copy and paste", () => {
-    edit({ type: "doc", content: openBody("| a | b |\n|---|---|\n| 1 | 2 |").content });
+    edit({ type: "doc", content: openBody("- [x] a\n- [ ] b").content });
     const copied = editor.getHTML();
     expect(copied).toContain("<pre data-markdown");
     editor.destroy();
     edit(copied);
-    expect(markdown()).toBe("| a | b |\n|---|---|\n| 1 | 2 |");
+    expect(markdown()).toBe("- [x] a\n- [ ] b");
+  });
+  it("makes a table, adds to it and takes away from it", () => {
+    edit("<p>Tides</p><p></p>");
+    editor.commands.focus("end");
+    editor.commands.insertTable({ rows: 2, cols: 2, withHeaderRow: true });
+    editor.commands.insertContent("Day");
+    editor.commands.goToNextCell();
+    editor.commands.insertContent("High");
+    // A row above the headings takes their place, as the first row always is one.
+    editor.commands.addRowBefore();
+    expect(markdown()).toBe("Tides\n\n|  |  |\n| --- | --- |\n| Day | High |\n|  |  |");
+    editor.commands.goToPreviousCell();
+    editor.chain().deleteRow().addColumnAfter().run();
+    expect(editor.getHTML().match(/<th/g)).toHaveLength(3);
+    editor.commands.deleteTable();
+    expect(markdown()).toBe("Tides");
+  });
+  it("starts a new line in a cell on Enter, which Markdown can store", () => {
+    edit({ type: "doc", content: openBody("| a |\n|---|\n| b |").content });
+    editor.commands.focus("end");
+    const press = new KeyboardEvent("keydown", { key: "Enter" });
+    editor.view.someProp("handleKeyDown", (handle) => handle(editor.view, press));
+    editor.commands.insertContent("c");
+    expect(markdown()).toBe("| a |\n| --- |\n| b<br>c |");
+  });
+  it("squares up a pasted table, with each cell as lines of one paragraph", () => {
+    edit(
+      "<table><tr><td colspan=2> <p>Both <b>of</b></p> <p>them</p><ul><li><p>x</p></li></ul></td></tr><tr><th>1</th><td>2</td></tr></table>",
+    );
+    // Any change squares the table up.
+    editor.commands.insertContentAt(editor.state.doc.content.size, "<p>End</p>");
+    expect(markdown()).toBe("| Both **of**<br>them<br>x |  |\n| --- | --- |\n| 1 | 2 |\n\nEnd");
   });
   it("combines bold with code", () => {
     edit("<p>x</p>");

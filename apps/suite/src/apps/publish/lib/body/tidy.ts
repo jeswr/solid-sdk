@@ -25,6 +25,19 @@ export function tidy(nodes: readonly JSONContent[]): JSONContent[] {
       const content = tidy(node.content ?? []);
       return content.length ? [{ ...node, content }] : [];
     }
+    if (node.type === "table")
+      return [
+        {
+          ...node,
+          content: (node.content as JSONContent[]).map((row) => ({
+            ...row,
+            content: (row.content as JSONContent[]).map((cell) => {
+              const [words = { type: "paragraph" }] = tidy(cell.content as JSONContent[]);
+              return { ...cell, content: [words] };
+            }),
+          })),
+        },
+      ];
     if (isList(node))
       return [
         {

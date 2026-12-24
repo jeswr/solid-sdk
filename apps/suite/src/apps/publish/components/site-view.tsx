@@ -22,7 +22,7 @@ import { formatDay } from "@/lib/dates";
 import { AppHeading } from "@/shell/app-frame";
 import { useNeedsConnection } from "@/shell/sync/requires-online";
 import { pageIdOf, siteKeyOf } from "../lib/address";
-import { working } from "../lib/editor";
+import { copyOf, working } from "../lib/editor";
 import { previewPages } from "../lib/preview";
 import { usePublish } from "../state/publish-context";
 import { Confirm, type Question, questions } from "./confirm";
@@ -124,6 +124,18 @@ export function SiteView({ site, pages }: { site: StoredSite; pages: StoredPage[
     if (await workspace.deletePage(site.url, page.url))
       toast.success(`Deleted “${page.data.title}”`);
   }
+  /** A private draft with the same words and pictures, to start another from. */
+  async function duplicate(page: StoredPage) {
+    const copy = copyOf(working(page), pages);
+    const { url, saved } = workspace.createPage(site.url, crypto.randomUUID(), copy);
+    if (await saved)
+      toast.success(`Made “${copy.title}”`, {
+        action: {
+          label: "Open",
+          onClick: () => goTo({ site: siteKeyOf(site.url), page: pageIdOf(url) }),
+        },
+      });
+  }
   async function removeSite() {
     goTo({}, "replace");
     if (await workspace.deleteSite(site.url)) toast.success(`Deleted “${site.data.name}”`);
@@ -182,6 +194,9 @@ export function SiteView({ site, pages }: { site: StoredSite; pages: StoredPage[
                 </DropdownMenuItem>
               </>
             )}
+            <DropdownMenuItem disabled={offline.disabled} onSelect={() => void duplicate(page)}>
+              Duplicate
+            </DropdownMenuItem>
             <DropdownMenuItem
               variant="destructive"
               disabled={offline.disabled}
@@ -321,7 +336,9 @@ export function SiteView({ site, pages }: { site: StoredSite; pages: StoredPage[
               {menu.map((page, index) =>
                 row(
                   page,
-                  "In the menu",
+                  !posts.length && index === 0 && !find.trim()
+                    ? "In the menu, and your front page until you publish a post"
+                    : "In the menu",
                   menu.length > 1 && !find.trim() && (
                     <div className="pub-order">
                       <IconButton

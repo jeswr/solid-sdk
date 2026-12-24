@@ -82,14 +82,20 @@
   }
   .fm-fab[data-slot] {
     position: fixed;
-    bottom: 72px;
-    right: 16px;
+    bottom: 24px;
+    right: 24px;
     z-index: 10;
     width: 56px;
     height: 56px;
     display: inline-flex;
     border-radius: 50%;
     box-shadow: var(--shadow-2);
+  }
+}
+@media (max-width: 767px) {
+  .fm-fab[data-slot] {
+    bottom: 72px;
+    right: 16px;
   }
 }
 .fm-sidebar ul {

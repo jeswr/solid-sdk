@@ -103,7 +103,18 @@ function pictureUrl(value: string | undefined, publicUrl: string): string | unde
     return undefined;
   }
 }
-export function renderMarkdown(markdown: string, publicUrl: string): string {
+/** Which column its Markdown lined a cell up with; nothing else about a cell is kept. */
+const aligned = (_tag: string, { align, scope }: Record<string, string>) => ({
+  ...(scope ? { scope } : {}),
+  ...(align === "center" || align === "right" ? { align } : {}),
+});
+/**
+ * `elsewhere`: the text is shown at another address than its own, `publicUrl`, so what it points
+ * to beside itself is spelled out.
+ */
+export function renderMarkdown(markdown: string, publicUrl: string, elsewhere = false): string {
+  const placed = (address: string | undefined) =>
+    address && elsewhere ? new URL(address, publicUrl).href : address;
   return sanitizeHtml(marked.parse(markdown, { async: false, gfm: true }), {
     allowedTags: [
       "p",
@@ -139,7 +150,8 @@ export function renderMarkdown(markdown: string, publicUrl: string): string {
     allowedAttributes: {
       a: ["href", "title", "rel"],
       img: ["src", "alt", "title", "loading"],
-      th: ["scope"],
+      th: ["scope", "align"],
+      td: ["align"],
       ol: ["start"],
     },
     allowedSchemes: ["https", "http", "mailto"],
@@ -148,7 +160,7 @@ export function renderMarkdown(markdown: string, publicUrl: string): string {
     transformTags: {
       h1: "h2",
       a: (_tag, attributes) => {
-        const href = safeContentUrl(attributes.href ?? "");
+        const href = placed(safeContentUrl(attributes.href ?? ""));
         const external = href && new URL(href, publicUrl).origin !== new URL(publicUrl).origin;
         return {
           tagName: "a",
@@ -160,12 +172,14 @@ export function renderMarkdown(markdown: string, publicUrl: string): string {
         };
       },
       img: (_tag, attributes) => {
-        const src = pictureUrl(attributes.src, publicUrl);
+        const src = placed(pictureUrl(attributes.src, publicUrl));
         return {
           tagName: "img",
           attribs: { ...(src ? { src } : {}), alt: attributes.alt ?? "", loading: "lazy" },
         };
       },
+      th: (tagName, attributes) => ({ tagName, attribs: aligned(tagName, attributes) }),
+      td: (tagName, attributes) => ({ tagName, attribs: aligned(tagName, attributes) }),
     },
   });
 }
@@ -324,6 +338,18 @@ export function renderPage(
     ...(post ? { article: page } : {}),
   });
 }
+/** The page that is a site's front page: the first in its menu, until the site has a post. */
+export function frontPage(pages: readonly PageData[]): PageData | undefined {
+  return publishedPosts(pages).length
+    ? undefined
+    : publishedPages(pages).find((p) => p.kind === "page");
+}
+/** A page on the front of its site, where the site's own name is the main heading. */
+function onFront(site: RenderSite, page: PageData): string {
+  const shown = page.image !== undefined && page.body.includes(page.image);
+  const url = pageUrl(site, page);
+  return `<article class="post"><h2 class="title">${escapeHtml(page.title)}</h2>${shown ? "" : pictureTag(site, page, "cover")}<div class="body">${renderMarkdown(page.body, url, true)}</div></article>`;
+}
 export function renderIndex(
   site: RenderSite,
   pages: readonly PageData[],
@@ -331,6 +357,7 @@ export function renderIndex(
   fingerprint?: string,
 ): string {
   const posts = publishedPosts(pages);
+  const first = frontPage([...pages, ...navigation]);
   const known = topics(posts);
   const link = (p: PageData) =>
     `<a href="${escapeHtml(pageUrl(site, p))}">${escapeHtml(p.title)}</a>`;
@@ -349,11 +376,11 @@ export function renderIndex(
     .join("");
   return document(site, {
     title: site.name,
-    description: site.description,
+    description: site.description || (first ? first.summary || excerpt(first.body) : ""),
     url: new URL("index.html", baseUrl(site)).href,
-    content: `${entries ? `<div class="entries">${entries}</div>` : '<p class="empty">There are no posts to read yet.</p>'}${list ? `<section class="topics" aria-labelledby="topics"><h2 id="topics">Topics</h2><dl>${list}</dl></section>` : ""}`,
+    content: `${entries ? `<div class="entries">${entries}</div>` : first ? onFront(site, first) : '<p class="empty">There are no posts to read yet.</p>'}${list ? `<section class="topics" aria-labelledby="topics"><h2 id="topics">Topics</h2><dl>${list}</dl></section>` : ""}`,
     pages: navigation,
-    image: posts.find((p) => p.image)?.image,
+    image: first ? first.image : posts.find((p) => p.image)?.image,
     front: { fingerprint },
   });
 }
@@ -370,7 +397,7 @@ export function renderFeed(site: RenderSite, pages: readonly PageData[]): string
 }
 const FINGERPRINT = "publish-version";
 /** Raised whenever the published HTML changes, so that existing sites are brought up to date. */
-const RENDER_VERSION = 4;
+const RENDER_VERSION = 5;
 /**
  * Names everything the public files are made from: the site's settings, its published pages and
  * this renderer. The front page carries it and is written last, so a public copy whose

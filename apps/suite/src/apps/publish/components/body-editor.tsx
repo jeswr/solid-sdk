@@ -5,6 +5,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
   IconButton,
   Input,
@@ -16,6 +17,7 @@ import {
 } from "@jeswr/suite-ui";
 import { Placeholder } from "@tiptap/extensions";
 import {
+  type ChainedCommands,
   type Editor,
   EditorContent,
   type NodeViewProps,
@@ -39,6 +41,7 @@ import {
   Redo2,
   Star,
   Strikethrough,
+  Table as TableIcon,
   Trash2,
   Undo2,
 } from "lucide-react";
@@ -313,6 +316,7 @@ function EditorTools({
       quote: e.isActive("blockquote"),
       code: e.isActive("code"),
       codeBlock: e.isActive("codeBlock"),
+      table: e.isActive("table"),
       undo: e.can().undo(),
       redo: e.can().redo(),
     }),
@@ -416,6 +420,13 @@ function EditorTools({
           )}
           <span className="pub-tools-gap" />
           {tool("Add picture", <ImagePlus {...size} />, () => file.current?.click())}
+          {state.table ? (
+            <TableMenu run={run} />
+          ) : (
+            tool("Table", <TableIcon {...size} />, () =>
+              run().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(),
+            )
+          )}
           {tool("Divider", <Minus {...size} />, () => run().setHorizontalRule().run())}
           <span className="pub-tools-gap" />
           {tool("Undo", <Undo2 {...size} />, () => run().undo().run(), undefined, !state.undo)}
@@ -439,6 +450,35 @@ function EditorTools({
         <LinkForm editor={editor} close={() => setLinking(false)} />
       </PopoverContent>
     </Popover>
+  );
+}
+/** What can be done with the table the caret is in. */
+function TableMenu({ run }: { run: () => ChainedCommands }) {
+  const item = (label: string, action: (chain: ChainedCommands) => ChainedCommands) => (
+    // After the menu has given focus back.
+    <DropdownMenuItem onSelect={() => setTimeout(() => action(run()).run())}>
+      {label}
+    </DropdownMenuItem>
+  );
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="sm" aria-label="Change table">
+          <TableIcon size={17} aria-hidden="true" />
+          <ChevronDown size={14} aria-hidden="true" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" onCloseAutoFocus={(event) => event.preventDefault()}>
+        {item("Add row above", (chain) => chain.addRowBefore())}
+        {item("Add row below", (chain) => chain.addRowAfter())}
+        {item("Add column before", (chain) => chain.addColumnBefore())}
+        {item("Add column after", (chain) => chain.addColumnAfter())}
+        <DropdownMenuSeparator />
+        {item("Delete row", (chain) => chain.deleteRow())}
+        {item("Delete column", (chain) => chain.deleteColumn())}
+        {item("Delete table", (chain) => chain.deleteTable())}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 function LinkForm({ editor, close }: { editor: Editor; close: () => void }) {

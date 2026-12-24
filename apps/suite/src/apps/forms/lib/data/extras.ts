@@ -55,7 +55,7 @@ class Reply extends Said {
     return this.text(`${SCHEMA}description`);
   }
   set words(value: string | undefined) {
-    this.setNode(RDF_TYPE, value === undefined ? undefined : `${SCHEMA}ReplyAction`);
+    this.setNode(RDF_TYPE, `${SCHEMA}ReplyAction`);
     this.setText(`${SCHEMA}description`, value);
   }
 }
@@ -132,13 +132,15 @@ export function readExtras(
   const when = new Map<string, Condition>();
   for (const iri of sections) {
     const options = new Options(optionsOf(iri), dataset, DataFactory);
-    const question = attempt(() => options.question);
-    const cases = attempt(() => [...options.cases]) ?? [];
-    const answers = cases
-      .slice(0, MAX_ANSWERS)
-      .sort((a, b) => a.value.localeCompare(b.value, "en", { numeric: true }))
-      .flatMap((one) => attempt(() => one.answer) ?? []);
-    if (question && answers.length) when.set(iri, { question, answers });
+    const found = attempt(() => ({
+      question: options.question,
+      answers: [...options.cases]
+        .slice(0, MAX_ANSWERS)
+        .sort((a, b) => a.value.localeCompare(b.value, "en", { numeric: true }))
+        .flatMap((one) => attempt(() => one.answer) ?? []),
+    }));
+    if (found?.question && found.answers.length)
+      when.set(iri, { question: found.question, answers: found.answers });
   }
   return {
     ...(thanks?.trim() ? { thanks: thanks.slice(0, MAX_WORDS) } : {}),

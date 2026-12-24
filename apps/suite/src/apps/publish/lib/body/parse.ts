@@ -182,9 +182,24 @@ function block(entry: Token): JSONContent[] {
 export function normalised(node: JSONContent): JSONContent {
   return bodySchema.nodeFromJSON(node).toJSON() as JSONContent;
 }
+/** Only a table that stands on its own: inside a list or a quotation it stays as its source. */
+function table({ header, rows }: Tokens.Table): JSONContent {
+  const row = (cells: readonly Tokens.TableCell[], type: string) => ({
+    type: "tableRow",
+    content: cells.map(({ tokens, align }) => ({
+      type,
+      attrs: { align },
+      content: [paragraph(tokens)],
+    })),
+  });
+  return {
+    type: "table",
+    content: [row(header, "tableHeader"), ...rows.map((cells) => row(cells, "tableCell"))],
+  };
+}
 function blocksOf(token: Token): JSONContent[] {
   try {
-    const blocks = tidy(block(token));
+    const blocks = tidy(token.type === "table" ? [table(token as Tokens.Table)] : block(token));
     if (!blocks.length) throw new NoControls();
     for (const node of blocks) bodySchema.nodeFromJSON(node).check();
     return blocks.map(normalised);

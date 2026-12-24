@@ -70,6 +70,7 @@ export function shapeOf(form: FormModel): ShapeForm {
     ),
   };
 }
+type ShapeOptions = NonNullable<ShapeField["options"]>;
 /** The questions of a shape, with each "Other" answer put back beside the choices it belongs to. */
 function fieldsOf(shape: ShapeForm): FieldDescriptor[] {
   const paths = new Map(shape.fields.map((field) => [field.path, field]));
@@ -83,7 +84,9 @@ function fieldsOf(shape: ShapeForm): FieldDescriptor[] {
   return shape.fields
     .filter((field) => !written.has(field.path))
     .map((field) =>
-      own(field) ? { ...field, options: field.options?.slice(0, -1) ?? [], other: true } : field,
+      own(field)
+        ? { ...field, options: (field.options as ShapeOptions).slice(0, -1), other: true }
+        : field,
     );
 }
 
@@ -230,7 +233,7 @@ export function replaceQuestion(form: FormModel, field: FieldDescriptor): FormMo
 function reworded(groups: GroupDescriptor[], old: FieldDescriptor, field: FieldDescriptor) {
   if (old.options === field.options || old.options?.length !== field.options?.length) return groups;
   const names = new Map(
-    old.options?.map((option, index) => [option.value, field.options?.[index]?.value ?? ""]),
+    old.options?.map((option, index) => [option.value, field.options?.[index]?.value]),
   );
   return groups.map((group) =>
     group.when?.question === old.path

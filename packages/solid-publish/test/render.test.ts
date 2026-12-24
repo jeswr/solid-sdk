@@ -223,6 +223,54 @@ describe("safe standalone output", () => {
     expect(renderFeed(site, undated)).toContain("undated-b/index.html");
   });
 });
+describe("a site of pages, without a post", () => {
+  const about = {
+    ...post,
+    kind: "page" as const,
+    title: "About <us>",
+    slug: "about",
+    position: 2,
+    summary: "",
+    image: "https://photos.example/hut.jpg",
+    body: "Read [the plan](../plan/index.html).\n\n![Hut](images/hut.png)\n\n[Mail](mailto:a@example.org)",
+  };
+  const first = { ...about, title: "Welcome", slug: "welcome", position: 1, body: "Come in." };
+  it("opens on the first page of its menu", () => {
+    const html = renderIndex(site, [about, first], [about, first]);
+    expect(html).toContain('<h2 class="title">Welcome</h2>');
+    expect(html).toContain("Come in.");
+    expect(html).not.toContain("no posts");
+    expect(html).toContain('<meta property="og:image" content="https://photos.example/hut.jpg">');
+    // The menu still names it, so its own address stays easy to find.
+    expect(html).toContain(">Welcome</a>");
+  });
+  it("points at what lies beside the page from the front as well", () => {
+    const html = renderIndex(site, [about], [about]);
+    expect(html).toContain('<h2 class="title">About &lt;us&gt;</h2>');
+    expect(html).toContain(`href="${site.publicUrl}plan/index.html"`);
+    expect(html).toContain(`src="${site.publicUrl}about/images/hut.png"`);
+    expect(html).toContain('href="mailto:a@example.org"');
+    expect(renderIndex({ ...site, description: "" }, [about])).toContain(
+      '<meta name="description" content="Read the plan.',
+    );
+  });
+  it("goes back to a list once there is a post, and never shows a draft", () => {
+    expect(renderIndex(site, [about, post], [about, post])).not.toContain('class="title"');
+    expect(renderIndex(site, [{ ...about, status: "draft" }])).toContain("There are no posts");
+    const shown = { ...about, image: undefined, body: "x" };
+    expect(renderIndex(site, [shown])).not.toContain('class="cover"');
+  });
+});
+it("lines up the columns of a table, and keeps nothing else of a cell", () => {
+  const html = renderMarkdown(
+    '| a | b | c |\n|:-:|--:|:--|\n| 1 | 2 | 3 |\n\n<table><tr><th scope="col" align="x" onclick="y">h</th></tr></table>',
+    site.publicUrl,
+  );
+  expect(html).toContain('<th align="center">a</th>');
+  expect(html).toContain('<td align="right">2</td>');
+  expect(html).toContain("<td>3</td>");
+  expect(html).toContain('<th scope="col">h</th>');
+});
 describe("a site worth reading", () => {
   const posts = [
     { ...post, slug: "one", title: "One", published: new Date("2026-01-02"), keywords: ["Tea"] },

@@ -668,6 +668,11 @@ function TitleField({
   onDone: () => void;
 }) {
   const field = useRef<HTMLTextAreaElement>(null);
+  // A new page is ready to write in.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only when the page opens
+  useEffect(() => {
+    if (!value) field.current?.focus();
+  }, []);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a longer title needs more lines
   useEffect(() => {
     const element = field.current;

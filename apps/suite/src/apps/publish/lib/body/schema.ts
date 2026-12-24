@@ -4,7 +4,15 @@
  * what a page stores; anything else in a page is kept as a block of its own Markdown.
  */
 
-import { type AnyExtension, getSchema, mergeAttributes, Node } from "@tiptap/react";
+import { Table, TableCell, TableHeader, TableRow } from "@tiptap/extension-table";
+import { Plugin } from "@tiptap/pm/state";
+import {
+  type AnyExtension,
+  Node as Block,
+  Extension,
+  getSchema,
+  mergeAttributes,
+} from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { isSafeContentLink } from "./links";
 
@@ -15,7 +23,7 @@ export const pictureSource = (image: Element) =>
  * A picture on a line of its own. `title` is its caption. Written out as HTML it has no `src`:
  * the browser would ask for it without signing in, and a draft's picture answers nobody else.
  */
-export const Picture = Node.create({
+export const Picture = Block.create({
   name: "picture",
   group: "block",
   atom: true,
@@ -41,8 +49,89 @@ export const Picture = Node.create({
   renderHTML: ({ HTMLAttributes }) => ["img", mergeAttributes(HTMLAttributes)],
 });
 
-/** Markdown the editor has no controls for (a table, HTML), kept word for word. */
-export const SourceBlock = Node.create({
+/** A pasted cell's paragraphs and lists as lines of one paragraph, so that nothing is lost. */
+function oneParagraph(cell: Node): HTMLElement {
+  const copy = cell.cloneNode(true) as HTMLElement;
+  const { ownerDocument } = copy;
+  for (const block of copy.querySelectorAll(
+    "p,div,ul,ol,li,h1,h2,h3,h4,h5,h6,blockquote,pre,table,thead,tbody,tr,td,th",
+  )) {
+    block.before(ownerDocument.createElement("br"));
+    block.replaceWith(...block.childNodes);
+  }
+  const words = ownerDocument.createElement("p");
+  for (const node of [...copy.childNodes]) {
+    if (node.nodeType === 3 && !node.textContent?.trim()) continue;
+    // Never two new lines in a row, nor one before the first words.
+    if (node.nodeName === "BR" && (words.lastChild?.nodeName ?? "BR") === "BR") continue;
+    words.append(node);
+  }
+  const whole = ownerDocument.createElement("div");
+  whole.append(words);
+  return whole;
+}
+/** A pasted row with an empty cell for each one that a wide cell covered. */
+function oneByOne(row: Node): HTMLElement {
+  const copy = row.cloneNode(true) as HTMLElement;
+  for (const cell of copy.querySelectorAll<HTMLTableCellElement>(":scope > td, :scope > th"))
+    for (let extra = 1; extra < Math.min(cell.colSpan, MAX_COLUMNS); extra++)
+      cell.after(copy.ownerDocument.createElement(cell.tagName));
+  return copy;
+}
+const MAX_COLUMNS = 50;
+const cellRule = (tag: string) => () => [{ tag, contentElement: oneParagraph }];
+/** A cell holds one paragraph, and is never joined to another: Markdown can say no more. */
+const alone = {
+  content: "paragraph",
+  addAttributes(this: { parent?: (() => object) | undefined }) {
+    const single = { default: 1, parseHTML: () => 1, rendered: false };
+    return {
+      ...this.parent?.(),
+      colspan: single,
+      rowspan: single,
+      colwidth: { default: null, parseHTML: () => null, rendered: false },
+    };
+  },
+};
+/** The first row of a table in Markdown is its headings, and no other row has any. */
+const HeadingRow = Extension.create({
+  name: "headingRow",
+  addProseMirrorPlugins: () => [
+    new Plugin({
+      appendTransaction(transactions, _before, { doc, tr, schema }) {
+        if (!transactions.some((transaction) => transaction.docChanged)) return null;
+        const { tableHeader, tableCell } = schema.nodes;
+        doc.forEach((table, at) => {
+          if (table.type.name !== "table") return;
+          table.forEach((row, rowAt, index) => {
+            row.forEach((cell, cellAt) => {
+              const type = index === 0 ? tableHeader : tableCell;
+              if (cell.type !== type) tr.setNodeMarkup(at + rowAt + cellAt + 2, type, cell.attrs);
+            });
+          });
+        });
+        return tr.docChanged ? tr : null;
+      },
+    }),
+  ],
+  // A new line inside a cell, as Enter would otherwise do nothing there.
+  addKeyboardShortcuts() {
+    return {
+      Enter: ({ editor }) => editor.isActive("table") && editor.commands.setHardBreak(),
+    };
+  },
+});
+/** Tables stand on their own, never inside a list or a quotation. */
+const tables = [
+  Table.extend({ group: "" }).configure({ resizable: false }),
+  TableRow.extend({ parseHTML: () => [{ tag: "tr", contentElement: oneByOne }] }),
+  TableHeader.extend({ ...alone, parseHTML: cellRule("th") }),
+  TableCell.extend({ ...alone, parseHTML: cellRule("td") }),
+  HeadingRow,
+];
+
+/** Markdown the editor has no controls for (a checklist, HTML), kept word for word. */
+export const SourceBlock = Block.create({
   name: "source",
   group: "block",
   content: "text*",
@@ -72,6 +161,7 @@ const Kit = StarterKit.configure({
         return extension.extend({
           addAttributes: () => ({ href: { default: null }, title: { default: null } }),
         });
+      if (extension.name === "doc") return extension.extend({ content: "(block | table)+" });
       // `**`code`**` is bold code; by default the editor would refuse the pair.
       if (extension.name === "code") return extension.extend({ excludes: "" });
       if (extension.name === "orderedList")
@@ -88,5 +178,5 @@ const Kit = StarterKit.configure({
   },
 });
 
-export const bodyExtensions = [Kit, Picture, SourceBlock];
+export const bodyExtensions = [Kit, Picture, SourceBlock, ...tables];
 export const bodySchema = getSchema(bodyExtensions);

@@ -2,12 +2,15 @@
 // AUTHORED-BY Claude Opus 5.6
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { fadedIn } from "./axe-results";
 import { seedDemoSession } from "./demo-session";
 
 test.beforeEach(({ page }) => seedDemoSession(page));
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
-const accessible = async (page: Page) =>
+const accessible = async (page: Page) => {
+  await fadedIn(page);
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+};
 const saved = (page: Page) =>
   expect(page.getByRole("status").filter({ hasText: /^Saved$/ })).toBeVisible();
 async function list(page: Page) {
@@ -253,4 +256,160 @@ test("someone with no account can open the answer page, and other links are expl
     timeout: 60_000,
   });
   await context.close();
+});
+
+/** The page fits the screen it is on. */
+const fits = async (page: Page) =>
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+
+test("an invitation asks only people who are coming, takes own answers, and thanks them", async ({
+  page,
+}) => {
+  await start(page, /^Event RSVP/);
+  await page.getByLabel("Form title", { exact: true }).fill("Midwinter supper");
+  // The section is only for some answers, and the author can see and change which.
+  const needs = page.getByRole("region", { name: "Section: If you're coming" });
+  await expect(needs.getByRole("combobox", { name: "Who sees this section" })).toContainText(
+    "Can you come?",
+  );
+  await expect(needs.getByRole("checkbox", { name: "Yes", exact: true })).toBeChecked();
+  await expect(needs.getByRole("checkbox", { name: "No", exact: true })).not.toBeChecked();
+  await page.getByLabel("Thank-you message (optional)").fill("See you on the 21st!");
+  await accessible(page);
+  await fits(page);
+  await button(page, "Share").click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Open for answers", exact: true }).click();
+  const link = await dialog.getByLabel("Link to send people", { exact: true }).inputValue();
+  await dialog.getByRole("button", { name: "Show QR code", exact: true }).click();
+  await expect(dialog.getByRole("img", { name: /^QR code of the link/ })).toBeVisible();
+  await accessible(page);
+  await fits(page);
+  const picture = page.waitForEvent("download");
+  await dialog.getByRole("button", { name: "Save as a picture", exact: true }).click();
+  expect((await picture).suggestedFilename()).toBe("form-qr-code.png");
+
+  await page.goto(link);
+  const name = page.getByRole("textbox", { name: /^Your name/ });
+  await page.getByRole("radio", { name: "No", exact: true }).click();
+  await expect(button(page, "Send answers")).toBeVisible();
+  await page.getByRole("radio", { name: "Yes", exact: true }).click();
+  await expect(page.getByText("Page 1 of 2")).toBeVisible();
+  await name.fill("Ash");
+  await accessible(page);
+  await fits(page);
+  await button(page, "Next").click();
+  await expect(page.getByRole("group", { name: "Page 2 of 2" })).toBeFocused();
+  await page.getByRole("checkbox", { name: "Nuts", exact: true }).click();
+  await page.getByRole("checkbox", { name: "Other", exact: true }).click();
+  await page.getByRole("textbox", { name: /^Your own answer/ }).fill("Celery");
+  await accessible(page);
+  await fits(page);
+  await button(page, "Back").click();
+  await expect(name).toHaveValue("Ash");
+  await button(page, "Next").click();
+  await button(page, "Send answers").click();
+  await expect(page.getByText("See you on the 21st!")).toBeVisible();
+  await accessible(page);
+  // Someone who can't come is asked two things, and nothing about food.
+  await button(page, "Send another answer").click();
+  await page.getByRole("radio", { name: "No", exact: true }).click();
+  await name.fill("Robin");
+  await button(page, "Send answers").click();
+  await expect(page.getByText("See you on the 21st!")).toBeVisible();
+
+  await list(page);
+  await expect(page.getByText("2 new", { exact: true })).toBeVisible();
+  await accessible(page);
+  await page.getByRole("link", { name: /^2 answers to Midwinter supper/ }).click();
+  await expect(page.getByRole("heading", { name: "Their own answers" })).toBeVisible();
+  await expect(page.getByText("Celery", { exact: true })).toBeVisible();
+  await accessible(page);
+  await list(page);
+  await expect(page.getByText("2 new", { exact: true })).toBeHidden();
+
+  // The answers open as a spreadsheet, with a column for each question.
+  await page.getByRole("link", { name: "2 answers to Midwinter supper", exact: true }).click();
+  await button(page, "Open in Sheets").click();
+  await expect(page).toHaveURL(/\/sheets\/s\//, { timeout: 60_000 });
+  await expect(page.getByLabel(/^(Spreadsheet name|Title|Name)/).first()).toHaveValue(
+    /Midwinter supper/,
+    { timeout: 60_000 },
+  );
+});
+
+test("changes to a form can be taken back and made again, also after a pause", async ({ page }) => {
+  await start(page, /^Blank form/);
+  const title = page.getByLabel("Form title", { exact: true });
+  await title.fill("Lunch");
+  await saved(page);
+  await button(page, "Add question").click();
+  await page.getByLabel("Question", { exact: true }).fill("Soup?");
+  await saved(page);
+  await page.keyboard.press("Escape");
+  await expect(button(page, "Edit question 2: Soup?")).toBeVisible();
+  await page.getByRole("button", { name: /^Undo/ }).click();
+  await expect(button(page, "Edit question 2: Soup?")).toBeHidden();
+  await page.getByRole("button", { name: /^Redo/ }).click();
+  await expect(button(page, "Edit question 2: Soup?")).toBeVisible();
+  await title.focus();
+  while (await page.getByRole("button", { name: /^Undo/ }).isEnabled())
+    await page.keyboard.press("ControlOrMeta+z");
+  await expect(title).toHaveValue("Untitled form");
+  await expect(button(page, "Edit question 2: Soup?")).toBeHidden();
+  await fits(page);
+  // What was taken back is taken back in storage too.
+  await saved(page);
+  await page.reload();
+  await expect(title).toHaveValue("Untitled form");
+});
+
+test("a form with a last day closes by itself", async ({ page }) => {
+  await start(page, /^Feedback/);
+  await page.getByLabel("Form title", { exact: true }).fill("Harvest survey");
+  const day = (ahead: number) => {
+    const date = new Date(Date.now() + ahead * 86_400_000);
+    const two = (part: number) => String(part).padStart(2, "0");
+    return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
+  };
+  await page.getByLabel("Last day for answers (optional)").fill(day(1));
+  await saved(page);
+  await button(page, "Share").click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Open for answers", exact: true }).click();
+  const link = await dialog.getByLabel("Link to send people", { exact: true }).inputValue();
+  await expect(dialog.getByText(/Open to anyone until/)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await list(page);
+  const card = page
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("heading", { name: "Harvest survey", exact: true }) });
+  await expect(card).toContainText("Open to anyone until");
+  // Two days later nobody has done anything, and the form has closed.
+  await page.clock.setSystemTime(new Date(Date.now() + 2 * 86_400_000));
+  await list(page);
+  await expect(card).toContainText("Closed");
+  await expect(card).not.toContainText("until");
+  await page.goto(link);
+  await expect(page.getByText(/The last day for answers has passed/)).toBeVisible();
+  await expect(button(page, "Send answers")).toBeDisabled();
+  await accessible(page);
+});
+
+test("every size of screen has one button in view for a new form", async ({ page }) => {
+  for (const [width, height] of [
+    [1280, 900],
+    [1024, 768],
+    [820, 1180],
+    [768, 1024],
+    [600, 960],
+    [375, 812],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await list(page);
+    await expect(button(page, "New form"), `${width}`).toHaveCount(1);
+    await expect(button(page, "New form"), `${width}`).toBeInViewport({ ratio: 1 });
+  }
+  await button(page, "New form").click();
+  await expect(page.getByLabel("Form title", { exact: true })).toBeVisible();
 });

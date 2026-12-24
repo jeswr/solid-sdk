@@ -29,9 +29,10 @@ import { BOB, createWacPod } from "./forms-pod";
 import { clearMessages, messages, tryAgain } from "./unsaved-toasts";
 
 const at = vi.hoisted(() => ({ query: "" }));
+const push = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(at.query),
-  useRouter: () => ({ push: vi.fn() }),
+  useRouter: () => ({ push }),
 }));
 const contacts = vi.hoisted(() => vi.fn());
 vi.mock("@/shell/share/contacts", () => ({ readContacts: contacts }));
@@ -356,3 +357,103 @@ it("says that a form wasn't saved after leaving Forms, until it is or the accoun
   signOut();
   expect(messages()).toEqual([]);
 });
+
+const addressOf = (url: string, folder: string, view: string) =>
+  `form=${encodeURIComponent(formParam(url, folder))}&view=${view}`;
+it("closes a form for good once its last day has passed, and says so", async () => {
+  const { session, access, store, form } = await setup();
+  await access.open(form.model.shape, { kind: "anyone" });
+  const later = await store.save(form, { ...form.model, closes: "2099-05-01" });
+  const page = show(session);
+  await screen.findByText(/^Open to anyone until .*2099$/);
+  page.unmount();
+  await store.save(later, { ...form.model, closes: "2020-05-01" });
+  const close = vi.spyOn(access, "close").mockRejectedValueOnce(new Error("offline"));
+  // Until it can be closed, the list says what people who follow the link see.
+  const again = show(session);
+  await screen.findByText(/^Closed after .*2020$/);
+  expect((await access.read(form.model.shape)).status).toBe("open");
+  again.unmount();
+  show(session);
+  await screen.findByText("Closed");
+  expect(close).toHaveBeenCalledTimes(2);
+  expect((await access.read(form.model.shape)).status).toBe("closed");
+  // It can't be opened again by mistake, and a copy starts without the old day.
+  const more = screen.getByRole("button", { name: "More for Tea" });
+  fireEvent.keyDown(more, { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Share" }));
+  const dialog = await screen.findByRole("dialog");
+  await within(dialog).findByText(/The last day for answers has passed/);
+  expect(
+    within(dialog).getByRole("button", { name: "Open for answers" }).hasAttribute("disabled"),
+  ).toBe(true);
+  fireEvent.keyDown(dialog, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.keyDown(more, { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Duplicate" }));
+  await screen.findByRole("link", { name: "Copy of Tea" });
+  const { forms } = await store.list();
+  expect(forms.map(({ model }) => model.closes).sort()).toEqual(["2020-05-01", undefined]);
+});
+it("counts the answers that are new, until they have been looked at", async () => {
+  localStorage.clear();
+  const { session, access, store, form, answer } = await setup();
+  await access.open(form.model.shape, { kind: "anyone" });
+  await answer("a", "Robin");
+  const first = show(session);
+  await screen.findByText("1 answer");
+  expect(screen.queryByText(/ new$/)).toBeNull();
+  first.unmount();
+  // The storage's clock counts in whole seconds.
+  await new Promise((resolve) => setTimeout(resolve, 1100));
+  await answer("b", "Ash");
+  const second = show(session);
+  await screen.findByText("1 new");
+  second.unmount();
+  at.query = addressOf(form.url, store.formsFolder, "answers");
+  const read = show(session);
+  await screen.findByRole("heading", { name: "2 answers" });
+  read.unmount();
+  at.query = "";
+  show(session);
+  await screen.findByText("2 answers");
+  expect(screen.queryByText(/ new$/)).toBeNull();
+});
+it("takes back changes with the buttons or the keyboard, but not in a dialog", async () => {
+  const { session, store, form } = await setup();
+  at.query = addressOf(form.url, store.formsFolder, "questions");
+  show(session);
+  const title = (await screen.findByLabelText("Form title")) as HTMLInputElement;
+  fireEvent.change(title, { target: { value: "Tea party" } });
+  const undo = screen.getByRole("button", { name: /^Undo/ });
+  fireEvent.click(undo);
+  expect(title.value).toBe("Tea");
+  fireEvent.click(screen.getByRole("button", { name: /^Redo/ }));
+  expect(title.value).toBe("Tea party");
+  fireEvent.keyDown(title, { key: "z", ctrlKey: true });
+  expect(title.value).toBe("Tea");
+  fireEvent.keyDown(title, { key: "Z", ctrlKey: true, shiftKey: true });
+  expect(title.value).toBe("Tea party");
+  fireEvent.keyDown(title, { key: "z", metaKey: true });
+  fireEvent.keyDown(title, { key: "y", ctrlKey: true });
+  expect(title.value).toBe("Tea party");
+  for (const more of [{}, { altKey: true, ctrlKey: true }])
+    fireEvent.keyDown(title, { key: "z", ...more });
+  fireEvent.keyDown(title, { key: "a", ctrlKey: true });
+  const elsewhere = document.body.appendChild(document.createElement("input"));
+  fireEvent.keyDown(elsewhere, { key: "z", ctrlKey: true, bubbles: true });
+  elsewhere.remove();
+  expect(title.value).toBe("Tea party");
+});
+it("puts the answers in a spreadsheet of their own", async () => {
+  const { session, access, store, form, answer } = await setup();
+  await access.open(form.model.shape, { kind: "anyone" });
+  await answer("a", "=1+1");
+  at.query = addressOf(form.url, store.formsFolder, "answers");
+  show(session);
+  const button = await screen.findByRole("button", { name: "Open in Sheets" });
+  fireEvent.click(button);
+  await waitFor(() => expect(push).toHaveBeenCalledWith(expect.stringMatching(/^\/sheets\/s\//)), {
+    timeout: 10_000,
+  });
+}, 20_000);

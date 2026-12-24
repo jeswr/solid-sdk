@@ -5,7 +5,7 @@ import dns from "node:dns/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { StorageError } from "@jeswr/storage-client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { toValues } from "../src/apps/forms/lib/answers";
+import { answerTexts, toValues } from "../src/apps/forms/lib/answers";
 import {
   type Audience,
   createFormAccess,
@@ -23,12 +23,16 @@ import {
   readingModel,
   type StoredForm,
   TooManyAnswersError,
+  writeAnswer,
 } from "../src/apps/forms/lib/data/store";
 import { answersFolder, formDocument } from "../src/apps/forms/lib/form-url";
 import {
+  addQuestion,
+  addSection,
   asked,
   type FormModel,
   type FormValues,
+  newQuestion,
   unfinished,
 } from "../src/apps/forms/lib/questions";
 import { buildForm, templates } from "../src/apps/forms/lib/templates";
@@ -100,6 +104,51 @@ describe("keeping forms", () => {
     }
     expect((await store.list()).forms).toHaveLength(templates.length);
     expect((await as()(store.formsFolder)).status).toBe(401);
+  });
+  it("keeps own answers, conditions, the thank-you message and the last day in the form itself", async () => {
+    const { store, access, as } = await setup();
+    const rsvp = templates.find(({ id }) => id === "rsvp") ?? templates[0];
+    if (!rsvp) throw new Error("No template");
+    const made = await store.create(rsvp.build("https://x.example/new.ttl#form"));
+    const travelling = addSection(made.model, "travel");
+    const travel = { ...newQuestion("bus", "text"), group: travelling.groups[1]?.iri as string };
+    const model = {
+      ...addQuestion(travelling, { ...travel, name: travel.key, label: "Which bus?" }),
+      thanks: "See you there",
+      closes: "2099-05-01",
+    };
+    const saved = await store.save(made, model);
+    expect(saved.model).toEqual(model);
+    expect(saved.model.groups[0]?.when?.answers).toEqual(["Yes", "Not sure yet"]);
+    // Everyone who may answer gets all of it with the form, and it stays a shape other tools read.
+    await access.open(model.shape, anyone);
+    const body = await (await as()(formDocument(model.shape))).text();
+    expect(body).toContain("NodeShape");
+    // An own answer comes back in the author's words, also after "Other" is no longer offered.
+    const [coming, name, , food] = asked(model) as [
+      FormModel["fields"][number],
+      FormModel["fields"][number],
+      unknown,
+      FormModel["fields"][number],
+    ];
+    const inputs = {
+      [coming.key]: "Yes",
+      [name.key]: "Ash",
+      [food.key]: ["Nuts", "Other"],
+      [`${food.key}-other`]: "Celery",
+    };
+    const given = toValues(model, inputs);
+    const url = `${answersFolder(model.shape)}one.ttl`;
+    const { body: answer } = await writeAnswer(model, `${url}#it`, given);
+    await as()(answersFolder(model.shape), {
+      method: "POST",
+      headers: { ...TTL, slug: "one.ttl" },
+      body: answer.replaceAll(`${url}#it`, "#it"),
+    });
+    const { answers, unreadable } = await store.answers(model);
+    expect(unreadable).toEqual([]);
+    expect(answerTexts(food, answers[0]?.values ?? {})).toEqual(["Nuts", "Celery"]);
+    expect(await store.arrivals(model)).toEqual([answers[0]?.sent]);
   });
   it("never shows a question's own id in place of the words it still lacks", async () => {
     const { store } = await setup();

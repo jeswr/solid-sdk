@@ -46,23 +46,30 @@ export const templates: readonly FormTemplate[] = [
     about: "Who is coming, and what they need",
     build(shape) {
       const group = `${shape.split("#")[0]}#section-needs`;
-      return {
-        ...buildForm(
-          shape,
-          { label: "Event RSVP", description: "Let us know if you can make it." },
+      const form = buildForm(
+        shape,
+        { label: "Event RSVP", description: "Let us know if you can make it." },
+        [
+          ["choice", "Can you come?", { ...required, ...choices("Yes", "No", "Not sure yet") }],
+          ["text", "Your name", required],
+          ["integer", "How many of you?", { group, minInclusive: 1, maxInclusive: 20 }],
           [
-            ["text", "Your name", required],
-            ["choice", "Can you come?", { ...required, ...choices("Yes", "No", "Not sure yet") }],
-            ["integer", "How many of you?", { minInclusive: 1, maxInclusive: 20 }],
-            [
-              "choices",
-              "Anything you don't eat?",
-              { group, ...choices("Meat", "Fish", "Dairy", "Gluten", "Nuts") },
-            ],
-            ["multiline", "Anything else we should know?", { group }],
+            "choices",
+            "Anything you don't eat?",
+            { group, other: true, ...choices("Meat", "Fish", "Dairy", "Gluten", "Nuts") },
           ],
-        ),
-        groups: [{ iri: group, label: "Food and access", order: 0 }],
+          ["multiline", "Anything else we should know?", { group }],
+        ],
+      );
+      // Someone who can't come isn't asked what they eat.
+      const when = {
+        question: form.fields[0]?.path as string,
+        answers: ["Yes", "Not sure yet"],
+      };
+      return {
+        ...form,
+        thanks: "Thanks for letting us know!",
+        groups: [{ iri: group, label: "If you're coming", order: 0, when }],
       };
     },
   },

@@ -98,8 +98,7 @@ function Sketch({ field }: { field: FieldDescriptor }) {
         {[...choices, ...(field.other ? [{ value: OTHER }] : [])].map((option, index) => (
           // biome-ignore lint/suspicious/noArrayIndexKey: two choices can read the same while written
           <span key={index} className="fm-sketch-choice">
-            <Mark aria-hidden="true" size={16} />{" "}
-            {option.label || option.value || "Empty choice"}
+            <Mark aria-hidden="true" size={16} /> {option.label || option.value || "Empty choice"}
           </span>
         ))}
       </span>

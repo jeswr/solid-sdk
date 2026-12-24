@@ -108,6 +108,19 @@ function list(node: JSONContent, tags: boolean, other: boolean): string {
     })
     .join(tight ? "\n" : "\n\n");
 }
+const RULES: Record<string, string> = { left: ":---", center: ":---:", right: "---:" };
+/** The first row is the headings, and says how each column is lined up. */
+function table(node: JSONContent, tags: boolean): string {
+  const rows = (node.content as JSONContent[]).map((row) => row.content as JSONContent[]);
+  const line = (cells: readonly string[]) => `| ${cells.join(" | ")} |`;
+  const words = (cell: JSONContent) =>
+    inline(cell.content?.[0]?.content ?? [], tags)
+      .replace(/\\\n/g, "<br>")
+      .replace(/\|/g, "\\|");
+  const [headings, ...others] = rows.map((cells) => line(cells.map(words)));
+  const rule = line((rows[0] as JSONContent[]).map((cell) => RULES[cell.attrs?.align] ?? "---"));
+  return [headings, rule, ...others].join("\n");
+}
 function write(node: JSONContent, tags: boolean, otherMarker = false): string {
   switch (node.type) {
     case "heading":
@@ -135,6 +148,8 @@ function write(node: JSONContent, tags: boolean, otherMarker = false): string {
     case "bulletList":
     case "orderedList":
       return list(node, tags, otherMarker);
+    case "table":
+      return table(node, tags);
     case "picture": {
       const { src, alt, title } = node.attrs as Record<"src" | "alt" | "title", string>;
       return `![${escapeText(alt.replace(/\n+/g, " "))}](${destination(src)}${title ? quoted(title.replace(/\n+/g, " ")) : ""})`;
