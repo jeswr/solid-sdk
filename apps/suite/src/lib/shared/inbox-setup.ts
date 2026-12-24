@@ -8,12 +8,13 @@ import { parseRdf } from "@jeswr/fetch-rdf";
 import { refuseRedirects } from "@jeswr/guarded-fetch";
 import { createAccessClient } from "@jeswr/pod-access";
 import { type PrincipalModes, readAccessModes, setGrants } from "@jeswr/pod-access/roles";
+import { createMemoryCache } from "@jeswr/storage-capabilities/cache";
+import { createPodClient } from "@jeswr/storage-client";
 import type { DatasetCore } from "@rdfjs/types";
 import { DataFactory } from "n3";
 import { type FieldSpec, normaliseField } from "@/apps/home/lib/forms/field-types";
 import { saveFormEdits } from "@/apps/home/lib/forms/write";
 import { containerExists } from "@/lib/existing-container";
-import { openPodClient } from "@/lib/session/pod-client";
 import type { PodSession } from "@/lib/session/types";
 import { refusalMessage, wacView } from "@/lib/wac-view";
 
@@ -91,7 +92,13 @@ async function profileOf(session: PodSession) {
 async function folderAccess(session: PodSession, url: string) {
   const { webId, storageUrl: root } = session;
   const fetch = refuseRedirects(wacView(session.fetch, root));
-  const { storage } = await openPodClient(session, { send: fetch });
+  // Its own cache: seen through `wacView` an ACP pod looks like a WAC one, and what the apps share
+  // (`openPodClient`) decides how every one of them checks a private folder.
+  const { storage } = await createPodClient({
+    fetch,
+    storage: root,
+    capabilities: createMemoryCache(),
+  });
   const roles = { fetch, root, webId, kind: "folder" as const };
   // The role functions below refuse whatever isn't Web Access Control before this client writes.
   const grants = createAccessClient({

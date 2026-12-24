@@ -3,6 +3,7 @@
 // An inbox other people can add to, made only when asked for and private to its owner.
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { afterEach, expect, it, vi } from "vitest";
+import { openPodClient } from "../src/lib/session/pod-client";
 import type { PodSession } from "../src/lib/session/pod-session";
 import {
   canHaveInbox,
@@ -111,6 +112,24 @@ it.each([
   await turnOffInbox(session);
   await setUpInbox(session);
   expect((await notice(world.bob)).status).toBe(201);
+});
+
+it("leaves the other apps knowing that the pod uses ACP", async () => {
+  // Looking at the inbox first told them all it was Web Access Control, so they refused to save.
+  const world = await person();
+  vi.stubGlobal("fetch", world.stranger);
+  const pod = overAcp(world.session.fetch);
+  const acp = "http://www.w3.org/ns/solid/acp#AccessControlResource";
+  // As Community Solid Server marks its own rules documents.
+  const fetch: PodSession["fetch"] = async (input, init) => {
+    const response = await pod(input, init);
+    if (String(input).endsWith(".acr")) response.headers.append("link", `<${acp}>; rel="type"`);
+    return response;
+  };
+  const session = { ...world.session, fetch, publicFetch: overAcp(world.stranger) } as PodSession;
+  await setUpInbox(session);
+  const { features } = await openPodClient(session);
+  expect(features.accessControl.detail.model).toBe("acp");
 });
 
 it("needs a profile in the account's own storage", async () => {
