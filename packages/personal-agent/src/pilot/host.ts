@@ -88,7 +88,10 @@ export interface HostInterface {
 /** A call was not admitted (nothing ran against the agent). */
 export class HostRefusal extends Error {}
 
-/** Most prepared outbound renderings kept in memory (a cache; the outbox itself is durable). */
+/**
+ * Most prepared outbound renderings an AgentHost keeps in memory by default (a cache; the outbox
+ * itself is durable).
+ */
 export const MAX_PREPARED_CACHE = 200;
 
 export class AgentHost {
@@ -104,6 +107,7 @@ export class AgentHost {
   constructor(
     readonly agent: OpenAgent,
     readonly now: () => Date,
+    readonly preparedCacheLimit: number = MAX_PREPARED_CACHE,
   ) {
     const ctx: OperationContext = {
       rt: agent.rt,
@@ -192,13 +196,13 @@ export class AgentHost {
   }
 
   /**
-   * The ONE insertion path into the prepared-rendering cache, bounded to MAX_PREPARED_CACHE
+   * The ONE insertion path into the prepared-rendering cache, bounded to preparedCacheLimit
    * (oldest evicted). Eviction loses nothing: pending messages stay in the durable outbox and
    * are re-prepared on demand by `listOutbound`.
    */
   #remember(items: readonly ProcessedOutbound[]): void {
     for (const i of items) this.#prepared.set(i.id, i);
-    while (this.#prepared.size > MAX_PREPARED_CACHE)
+    while (this.#prepared.size > this.preparedCacheLimit)
       this.#prepared.delete(this.#prepared.keys().next().value as string);
   }
 

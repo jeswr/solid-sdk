@@ -30,7 +30,7 @@ import {
 } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { Adapter, approvalPrompts, recordMirror } from "../src/adapter.js";
 import { answerBinding, answerDigest, requestHash, verifyRequest } from "../src/approvals.js";
 
@@ -262,6 +262,16 @@ async function harness(existing?: { root: string; engine: Engine }) {
     void hold(input, id);
     return new Promise(() => undefined);
   };
+  /** An operation that throws after the engine held the action, before its state is saved. */
+  const throwAfterHold = async (
+    input: Record<string, unknown>,
+    id: string,
+  ): Promise<StepResult> => {
+    const saved = engine.saved.head;
+    await hold(input, id);
+    engine.saved.head = saved;
+    throw new Error("cannot save state snapshot");
+  };
   let n = 0;
   const adapter = new Adapter({
     runtime,
@@ -271,6 +281,8 @@ async function harness(existing?: { root: string; engine: Engine }) {
     operations: new Map([
       ["hold", hold],
       ["hang", hang],
+      ["throwAfterHold", throwAfterHold],
+      ["throw", () => Promise.reject(new Error("no hold was made"))],
     ]),
     carry: async (_runtime, out) => {
       sent.push(out.id);
@@ -606,6 +618,66 @@ test("a submission that fails after the engine consumed it ends as unknown", asy
     reason: "approval-outcome-unknown",
   });
   expect(h.sent).toEqual([]);
+});
+
+test("a proposal whose operation throws after the engine held it still follows that hold", async () => {
+  const h = await harness();
+  await h.adapter.propose("hold", { digest: D2, prompt: "May I send the first?" });
+  const failed = await h.adapter.propose("throwAfterHold", {
+    digest: D1,
+    prompt: "May I send it?",
+  });
+  // The hold is not on the saved record yet, so it is neither presented nor reported as stopped.
+  expect(failed).toEqual({
+    id: failed.id,
+    outcome: "unknown",
+    reason: "approval-outcome-unknown",
+  });
+  expect(existsSync(h.requestFile(D1))).toBe(false);
+  expect(await h.adapter.status(failed.id)).toEqual(failed);
+  // Once the engine saves its state the request is presented and the status asks for it.
+  h.commit();
+  expect(await h.adapter.status(failed.id)).toEqual({
+    id: failed.id,
+    outcome: "ask-principal",
+    requestId: D1,
+  });
+  // An approved release is reported, never hidden behind the earlier error.
+  h.approve(D1);
+  expect(await h.adapter.status(failed.id)).toMatchObject({
+    outcome: "go",
+    receipt: { messages: [`urn:fixture:released:${D1.slice(-4)}`], delivery: "completed" },
+  });
+});
+
+test("a hold left by a throwing operation keeps its own conversation across a restart", async () => {
+  const h = await harness();
+  const failed = await h.adapter.propose("throwAfterHold", {
+    digest: D1,
+    prompt: "May I send it?",
+    conversation: "urn:fixture:earlier",
+  });
+  h.commit();
+  expect(await h.adapter.status(failed.id)).toMatchObject({ outcome: "ask-principal" });
+  h.approve(D1);
+  h.hooks.hangAfter = true;
+  void h.adapter.pollApprovals();
+  await vi.waitFor(() => expect(h.submitted).toEqual([D1]));
+  const restarted = await harness({ root: h.root, engine: restartEngine(h.engine, []) });
+  expect(await restarted.adapter.status(failed.id)).toMatchObject({
+    outcome: "go",
+    receipt: { conversation: "urn:fixture:earlier" },
+  });
+});
+
+test("a proposal whose operation throws without a new hold stops", async () => {
+  const h = await harness();
+  await h.adapter.propose("hold", { digest: D1, prompt: "May I send it?" });
+  const failed = await h.adapter.propose("throw", {});
+  expect(failed).toEqual({ id: failed.id, outcome: "stop", reason: "adapter-error" });
+  h.approve(D1);
+  await h.adapter.pollApprovals();
+  expect(await h.adapter.status(failed.id)).toEqual(failed);
 });
 
 test("an answer filed under another digest is removed without being submitted", async () => {
