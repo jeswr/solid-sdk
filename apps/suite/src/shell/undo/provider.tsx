@@ -10,6 +10,8 @@ import { useAccounts } from "../session/accounts-provider";
 export type ScopedUndoEntry = Omit<UndoEntry, "scope">;
 /** Shell-level actions (the notification tray) are undoable from any app. */
 export const SHELL_UNDO_SCOPE = "shell";
+/** Marks the messages of this history, which say themselves what was undone. */
+export const HISTORY_TOAST = "suite-undo-history";
 export interface UndoActions {
   push(entry: ScopedUndoEntry): string;
   /** File an entry under the shell scope, which every route's shortcut also consults. */
@@ -112,6 +114,7 @@ export function UndoProvider({ children }: { children: ReactNode }) {
           if (!usable()) return "";
           const id = stack.push(entry);
           const toastId = show("message", entry.label, {
+            className: HISTORY_TOAST,
             action: {
               label: "Undo",
               onClick: () => {

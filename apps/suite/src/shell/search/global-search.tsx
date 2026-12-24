@@ -77,6 +77,8 @@ function SearchBox({
   const [outcome, setOutcome] = useState<SearchOutcome | null>(null);
   const root = useRef<HTMLElement>(null);
   const input = useRef<HTMLInputElement>(null);
+  /** Where the person was before `/` or a click brought them here, for Escape to return to. */
+  const cameFrom = useRef<HTMLElement | null>(null);
   const id = useId();
   const term = query.trim();
   const app = scopeEnabled ? scope?.app : undefined;
@@ -157,6 +159,7 @@ function SearchBox({
       event.preventDefault();
       close();
       input.current?.blur();
+      if (cameFrom.current?.isConnected) cameFrom.current.focus();
     } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       setExpanded(true);
@@ -238,7 +241,12 @@ function SearchBox({
             setExpanded(true);
             setActive(-1);
           }}
-          onFocus={() => setExpanded(true)}
+          onFocus={({ relatedTarget }) => {
+            // Within the search itself (its scope chip, a result) the way back stays the same.
+            if (!root.current?.contains(relatedTarget))
+              cameFrom.current = relatedTarget as HTMLElement | null;
+            setExpanded(true);
+          }}
           onKeyDown={keydown}
         />
       </div>

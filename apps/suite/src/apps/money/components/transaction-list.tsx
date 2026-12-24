@@ -199,7 +199,11 @@ export function TransactionList({
                             className="mon-chip"
                             data-empty={!category || undefined}
                             disabled={locked}
-                            aria-label={`Category for ${title}: ${label(category) ?? "none"}`}
+                            aria-label={
+                              !category && guess
+                                ? `Other category for ${title}`
+                                : `Category for ${title}: ${label(category) ?? "none"}`
+                            }
                             onClick={() => setPicking(row)}
                           >
                             {label(category) ?? (guess ? "Other" : "Add category")}

@@ -1184,7 +1184,7 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     const view = await setup();
     const restoreFrames = withFrames();
     try {
-      await click(view.host.querySelector('[aria-label="Jump to a letter"]') as Element);
+      await click(view.host.querySelector('[aria-label="A–Z: jump to a letter"]') as Element);
       const letters = document.querySelector(".con-letters") as Element;
       await click(button(letters, "M"));
       await settle(() => expect(document.querySelector(".con-letters")).toBeNull());

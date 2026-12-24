@@ -350,3 +350,10 @@ test("translations keep the classified heading and action semantics", () => {
     "/settings",
   );
 });
+
+test("says nothing about files under a heading of the page's own", () => {
+  const { container, rerender } = render(<EmptyState title="No tasks match 'zzz'" />);
+  expect(container.textContent).toBe("No tasks match 'zzz'");
+  rerender(<EmptyState title="No tasks match 'zzz'" body="Try fewer words" />);
+  expect(screen.getByText("Try fewer words")).toBeTruthy();
+});

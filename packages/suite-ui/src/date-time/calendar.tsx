@@ -15,6 +15,12 @@ function pickerLocale(locale: string) {
   return monthFirst(locale) ? enUS : enGB;
 }
 
+/** "Tuesday, December 29, 2026": the number on the button is a word of its name, to be said aloud. */
+function dayName(date: Date, { today, selected }: Record<string, unknown>, locale: string) {
+  const day = date.toLocaleDateString(locale, { dateStyle: "full" });
+  return `${today ? "Today, " : ""}${day}${selected ? ", selected" : ""}`;
+}
+
 /** Minimal single-month shadcn Calendar anatomy, backed by React DayPicker. */
 export function Calendar({ accountLocale, ...props }: DayPickerProps & { accountLocale: string }) {
   return (
@@ -22,6 +28,12 @@ export function Calendar({ accountLocale, ...props }: DayPickerProps & { account
       showOutsideDays
       locale={pickerLocale(accountLocale)}
       className="suite-calendar"
+      labels={
+        // The picker's own words for "today" and "selected" are translated in other languages.
+        new Intl.Locale(accountLocale).language === "en"
+          ? { labelDayButton: (date, modifiers) => dayName(date, modifiers, accountLocale) }
+          : {}
+      }
       components={{
         Chevron: ({ orientation }) =>
           orientation === "left" ? (

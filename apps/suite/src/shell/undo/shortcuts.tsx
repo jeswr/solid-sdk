@@ -1,9 +1,11 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
 "use client";
+import { toast } from "@jeswr/suite-ui";
 import { UNDO_SHORTCUTS } from "../lib/shortcut-settings";
 import { useShortcut } from "../shortcuts/provider";
-import { type UndoActions, useOptionalUndo } from "./provider";
+import { HISTORY_TOAST, type UndoActions, useOptionalUndo } from "./provider";
 
 /** Surfaces with their own undo (whiteboard, spreadsheet grid) opt out with this ancestor attribute. */
 export const NATIVE_UNDO_SELECTOR = '[data-undo-scope="native"]';
@@ -17,6 +19,33 @@ const ownsUndo = () => {
   return !!document.querySelector(NATIVE_UNDO_SELECTOR);
 };
 
+/** The newest message on screen that offers Undo, whoever showed it. */
+function offeredUndo(): { message: HTMLElement; button: HTMLElement } | undefined {
+  const offers = [
+    ...document.querySelectorAll<HTMLElement>('[data-sonner-toast]:not([data-removed="true"])'),
+  ].flatMap((message) => {
+    const button = [...message.querySelectorAll<HTMLElement>("[data-button]")].find(
+      ({ textContent }) => textContent === "Undo",
+    );
+    return button ? [{ message, button }] : [];
+  });
+  return offers.sort(
+    (a, b) => Number(a.message.dataset.index) - Number(b.message.dataset.index),
+  )[0];
+}
+
+/** Presses that message's Undo, so the key does exactly what the button does. */
+function takeOffer(): boolean {
+  const offer = offeredUndo();
+  if (!offer) return false;
+  const label = offer.message.querySelector("[data-title]")?.textContent?.trim();
+  offer.button.click();
+  // The shell's own history says what it undid; an app's Undo may say nothing.
+  if (!offer.message.classList.contains(HISTORY_TOAST))
+    toast(label ? `Undoing: ${label}` : "Undoing the last change", { duration: 3_000 });
+  return true;
+}
+
 /** Register inside ShortcutsProvider, alongside the shell's other global commands. */
 export function UndoShortcuts() {
   const actions = useOptionalUndo();
@@ -27,10 +56,10 @@ function RegisteredUndoShortcuts({ actions }: { actions: UndoActions }) {
   useShortcut({
     ...UNDO_SHORTCUTS.undo,
     run: () => {
-      void undo();
+      if (!takeOffer()) void undo();
     },
-    // An empty history, or an app surface with its own undo, leaves the key alone.
-    when: () => canUndo() && !ownsUndo(),
+    // Nothing to undo, or an app surface with its own undo, leaves the key alone.
+    when: () => (canUndo() || !!offeredUndo()) && !ownsUndo(),
     allowInEditable: false,
   });
   useShortcut({
