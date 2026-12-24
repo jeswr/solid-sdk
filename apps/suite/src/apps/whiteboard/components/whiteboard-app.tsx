@@ -70,6 +70,7 @@ import {
   type WhiteboardRepository,
 } from "../lib/repository";
 import { sharedBoardFiles } from "../lib/shared-board";
+import { COPY_GAP } from "../lib/shared-draft";
 import { canShare } from "../lib/sharing";
 import { UNDO_MS } from "../lib/undo-time";
 import type { Arrival, BoardAutosave } from "../state/autosave";
@@ -85,8 +86,6 @@ const ShareBoard = lazy(() =>
 const SharedBoardView = lazy(() =>
   import("./shared-board").then(({ SharedBoardView }) => ({ default: SharedBoardView })),
 );
-/** The least time between copies of a large board in this browser. */
-const COPY_GAP = 1000;
 const LOCAL = "local:";
 /** Runs one tab at a time for each new board. */
 const onlyOnce = <T,>(id: string, run: () => Promise<T>): Promise<T> =>

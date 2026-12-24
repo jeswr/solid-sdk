@@ -416,7 +416,8 @@ test.describe("two people", () => {
     await page.getByRole("button", { name: "Share", exact: true }).click();
     const dialog = page.getByRole("dialog");
     await shareWithBob(page, dialog, "Editor");
-    const theirs = await openShared(await copiedLink(page, dialog));
+    const link = await copiedLink(page, dialog);
+    const theirs = await openShared(link);
     await expect(shape(theirs, /rectangle at/)).toHaveCount(1);
     // Bob draws and leaves a comment on Alice's board, in her pod.
     await add(theirs, "o");
@@ -436,10 +437,28 @@ test.describe("two people", () => {
     await theirs.bringToFront();
     await expect(theirs.getByText("Yes, two metres across")).toBeVisible();
     await expect(shape(theirs, /diamond at/)).toHaveCount(1);
+    // Alice's pod stops answering while Bob draws, and he leaves the board: he keeps his drawing.
+    await theirs.route("**/*.excalidraw", (route) => route.abort());
+    await add(theirs, "n");
+    await theirs.keyboard.type("Compost here");
+    await theirs.keyboard.press("Escape");
+    await theirs.getByRole("button", { name: "All boards", exact: true }).click();
+    await expect(theirs.getByText(/last changes to “Plot plan” aren't saved yet/)).toBeVisible();
+    await theirs.unroute("**/*.excalidraw");
+    await theirs.goto(link);
+    await theirs.getByRole("button", { name: "Open with your account", exact: true }).click();
+    await expect(shape(theirs, /sticky note “Compost here”/)).toHaveCount(1);
+    await expect(theirs.locator(".wb-save")).toHaveText("Saved");
     // Neither lost anything to the other.
     await page.bringToFront();
     await page.reload();
-    for (const name of [/rectangle at/, /ellipse at/, /diamond at/, /^Comment by .*, 1 reply$/])
+    for (const name of [
+      /rectangle at/,
+      /ellipse at/,
+      /diamond at/,
+      /sticky note “Compost here”/,
+      /^Comment by .*, 1 reply$/,
+    ])
       await expect(shape(page, name)).toHaveCount(1);
     await theirs.close();
     await page.close();

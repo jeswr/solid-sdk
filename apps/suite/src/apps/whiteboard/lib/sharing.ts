@@ -1,6 +1,11 @@
 // AUTHORED-BY Claude Opus 5.5
 import { DependentSharingAdapter } from "../../../shell/share/dependent-adapter";
-import { ShareError, type SharingAdapter, type SharingState } from "../../../shell/share/types";
+import {
+  ShareError,
+  type ShareRole,
+  type SharingAdapter,
+  type SharingState,
+} from "../../../shell/share/types";
 import { VerifiedWacSharingAdapter } from "../../../shell/share/verified-wac-adapter";
 import type { Board } from "./drawing-io";
 
@@ -26,6 +31,9 @@ export const canShare = ({ descriptor, blob }: Pick<Board, "descriptor" | "blob"
  */
 export class BoardSharingAdapter extends DependentSharingAdapter {
   private readonly files: SharingAdapter;
+  private readonly board: string;
+  /** Canvases that could not be put back after a change that failed. */
+  private readonly loose = new Set<string>();
   constructor(
     board: Pick<Board, "descriptor" | "blob">,
     session: Session,
@@ -42,17 +50,45 @@ export class BoardSharingAdapter extends DependentSharingAdapter {
       access,
     );
     this.files = access;
+    this.board = board.descriptor;
   }
-  /** Lets a new editor write the canvas. The policy is read first, as the write is based on it. */
+  override async load(...args: Parameters<DependentSharingAdapter["load"]>) {
+    const state = await super.load(...args);
+    if (!this.loose.size) return state;
+    const warning = `Someone may still be able to change the drawing: ${[...this.loose].join(", ")}`;
+    return { ...state, updateWarning: state.updateWarning ?? warning };
+  }
+  /**
+   * Lets a new editor write the canvas, then shares the board. The policy is read first, as the
+   * write is based on it. When the board can't be shared the canvas goes back to how it was, since
+   * the owner sees only the board's people and could not tell that someone may write it.
+   */
   private async widenCanvases(
     needed: (state: SharingState) => boolean,
     widen: (url: string) => Promise<void>,
+    restore: (url: string, before: SharingState) => Promise<void>,
+    share: () => Promise<void>,
     signal: AbortSignal = new AbortController().signal,
   ) {
+    const widened: [string, SharingState][] = [];
     for (const url of this.dependents) {
       const state = await this.files.load(url, signal);
       if (state.readOnly || !state.canManage) throw new ShareError("dependents-unavailable");
-      if (needed(state)) await widen(url);
+      if (needed(state)) widened.push([url, state]);
+    }
+    try {
+      for (const [url] of widened) await widen(url);
+      await share();
+      this.loose.clear();
+    } catch (error) {
+      // An answer that got lost can hide a change that was made.
+      const board = await this.files
+        .load(this.board, new AbortController().signal)
+        .catch(() => null);
+      if (!board || needed(board))
+        for (const [url, before] of widened)
+          await restore(url, before).catch(() => this.loose.add(url));
+      throw error;
     }
   }
   override async setPerson(...args: Parameters<DependentSharingAdapter["setPerson"]>) {
@@ -60,9 +96,16 @@ export class BoardSharingAdapter extends DependentSharingAdapter {
     if (role === "editor" && !options?.narrowOnly) {
       // Checked before any write: a board that can't be shared leaves its canvas as it was.
       await this.load(url, options?.signal ?? new AbortController().signal);
-      await this.widenCanvases(
+      return this.widenCanvases(
         ({ people }) => people.find((person) => person.webId === webId)?.role !== "editor",
         (canvas) => this.files.setPerson(canvas, webId, "editor", options),
+        (canvas, { people }) => {
+          const role = people.find((person) => person.webId === webId)?.role;
+          return this.files.setPerson(canvas, webId, (role as ShareRole) ?? null, {
+            narrowOnly: true,
+          });
+        },
+        () => super.setPerson(...args),
         options?.signal,
       );
     }
@@ -72,9 +115,11 @@ export class BoardSharingAdapter extends DependentSharingAdapter {
     const [url, general, options] = args;
     if (general.mode === "link" && general.role === "editor" && !options?.narrowOnly) {
       await this.load(url, options?.signal ?? new AbortController().signal);
-      await this.widenCanvases(
+      return this.widenCanvases(
         (state) => state.general.mode !== "link" || state.general.role !== "editor",
         (canvas) => this.files.setGeneral(canvas, general, options),
+        (canvas, before) => this.files.setGeneral(canvas, before.general, { narrowOnly: true }),
+        () => super.setGeneral(...args),
         options?.signal,
       );
     }

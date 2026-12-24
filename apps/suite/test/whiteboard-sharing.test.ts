@@ -135,3 +135,64 @@ it("offers sharing only for a board whose canvas has its own name", () => {
   expect(canShare({ descriptor: BOARD, blob: `${POD}whiteboards/b2.excalidraw` })).toBe(false);
   expect(canShare({ descriptor: "", blob: "" })).toBe(false);
 });
+
+it("takes back the canvas access it gave when the board itself could not be shared", async () => {
+  const access = new FakeAccess();
+  const adapter = new BoardSharingAdapter({ descriptor: BOARD, blob: CANVAS }, session, access);
+  const refuse = (url: string) => {
+    if (url === BOARD) throw new ShareError("network");
+  };
+  const { setPerson, setGeneral } = access;
+  access.setPerson = async (...args) => {
+    refuse(args[0]);
+    await setPerson.apply(access, args);
+  };
+  access.setGeneral = async (...args) => {
+    refuse(args[0]);
+    await setGeneral.apply(access, args);
+  };
+  await expect(adapter.setPerson(BOARD, BOB, "editor")).rejects.toMatchObject({ code: "network" });
+  expect(access.state(CANVAS).people.map(({ webId }) => webId)).toEqual([OWNER]);
+  const byLink = adapter.setGeneral(BOARD, { mode: "link", role: "editor" });
+  await expect(byLink).rejects.toMatchObject({ code: "network" });
+  expect(access.state(CANVAS).general).toEqual({ mode: "restricted" });
+  // Someone who could already see the drawing still can, and no more than that.
+  access.state(CANVAS).people.push({ webId: BOB, role: "viewer" });
+  await expect(adapter.setPerson(BOARD, BOB, "editor")).rejects.toThrow();
+  expect(access.state(CANVAS).people.at(-1)).toEqual({ webId: BOB, role: "viewer" });
+  expect((await adapter.load(BOARD, signal())).updateWarning).toBeUndefined();
+});
+
+it("names a canvas it could not put back, until sharing works again", async () => {
+  const access = new FakeAccess();
+  const adapter = new BoardSharingAdapter({ descriptor: BOARD, blob: CANVAS }, session, access);
+  const { setPerson, load } = access;
+  let offline = false;
+  access.setPerson = async (...args) => {
+    if (args[0] === BOARD) offline = true;
+    if (offline) throw new ShareError("network");
+    await setPerson.apply(access, args);
+  };
+  access.load = async (url) => {
+    if (offline) throw new ShareError("network");
+    return load.call(access, url);
+  };
+  await expect(adapter.setPerson(BOARD, BOB, "editor")).rejects.toMatchObject({ code: "network" });
+  offline = false;
+  access.setPerson = setPerson;
+  expect((await adapter.load(BOARD, signal())).updateWarning).toContain(CANVAS);
+  await adapter.setPerson(BOARD, BOB, "editor");
+  expect((await adapter.load(BOARD, signal())).updateWarning).toBeUndefined();
+});
+
+it("leaves the canvas alone when the board was shared after all, though the answer was lost", async () => {
+  const access = new FakeAccess();
+  const adapter = new BoardSharingAdapter({ descriptor: BOARD, blob: CANVAS }, session, access);
+  const { setPerson } = access;
+  access.setPerson = async (...args) => {
+    await setPerson.apply(access, args);
+    if (args[0] === BOARD) throw new ShareError("network");
+  };
+  await expect(adapter.setPerson(BOARD, BOB, "editor")).rejects.toMatchObject({ code: "network" });
+  expect(access.state(CANVAS).people.at(-1)).toEqual({ webId: BOB, role: "editor" });
+});

@@ -26,10 +26,12 @@ import {
   withoutComments,
 } from "../src/apps/whiteboard/lib/comments";
 import { Deletions } from "../src/apps/whiteboard/lib/deletions";
+import type { BoardDrafts } from "../src/apps/whiteboard/lib/drafts";
 import { LOOK_MS, lookOften } from "../src/apps/whiteboard/lib/look";
 import { mergeScenes } from "../src/apps/whiteboard/lib/merge";
 import { addNotes, afterNote, linesForNotes, makeNote } from "../src/apps/whiteboard/lib/notes";
 import type { Board } from "../src/apps/whiteboard/lib/repository";
+import { COPY_GAP, SharedDraft } from "../src/apps/whiteboard/lib/shared-draft";
 import {
   carryStickers,
   isSticker,
@@ -338,6 +340,46 @@ describe("boards on their way out", () => {
       throw new Error("Full");
     };
     expect(() => list.add(board)).not.toThrow();
+  });
+});
+
+describe("a drawing on someone else's board that could not be sent", () => {
+  afterEach(() => vi.useRealTimers());
+  const board = { id: "b1", scene: plan } as Board;
+  const store = (written: boolean | "fenced" = true) => {
+    const drafts = { read: vi.fn(() => [board]), write: vi.fn(() => written), remove: vi.fn() };
+    return { drafts, draft: new SharedDraft(drafts as unknown as BoardDrafts, "b1") };
+  };
+  it("is kept in this browser until the pod has it", () => {
+    const { drafts, draft } = store();
+    expect(draft.read()).toBe(board);
+    expect(draft.unsent).toBeNull();
+    draft.keep(board, true);
+    expect(drafts.write).toHaveBeenCalledWith(board);
+    expect([draft.unsent, draft.atRisk]).toEqual([board, false]);
+    draft.keep(board, false);
+    expect(drafts.remove).toHaveBeenCalledWith("b1");
+    expect([draft.unsent, draft.atRisk]).toEqual([null, false]);
+    draft.write();
+    expect(drafts.write).toHaveBeenCalledOnce();
+  });
+  it("is known to be at risk when it can't be kept, or not yet", () => {
+    vi.useFakeTimers();
+    const full = store(false).draft;
+    full.keep(board, true);
+    expect(full.atRisk).toBe(true);
+    const none = new SharedDraft(null, "b1");
+    none.keep(board, true);
+    expect([none.read(), none.atRisk]).toEqual([undefined, true]);
+    none.keep(board, false);
+    expect(none.atRisk).toBe(false);
+    const { drafts, draft } = store();
+    const large = { ...board, scene: addElement(plan, text(0, 0, "x".repeat(300_000))) };
+    draft.keep(large, true);
+    draft.keep(large, true);
+    expect([draft.atRisk, drafts.write.mock.calls.length]).toEqual([true, 0]);
+    vi.advanceTimersByTime(COPY_GAP);
+    expect([draft.atRisk, drafts.write.mock.calls.length]).toEqual([false, 1]);
   });
 });
 

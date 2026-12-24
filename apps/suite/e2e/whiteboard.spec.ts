@@ -836,7 +836,9 @@ test("the map shows the whole board and goes where it is pressed", async ({ page
   // Shift and 2 goes back to what is chosen.
   await canvasOf(page).focus();
   await page.keyboard.press("Shift+Digit2");
-  const [x] = await middleOf(canvasOf(page));
+  // In the middle of what the style panel leaves clear, on a screen wide enough to have one.
+  const [middle] = await middleOf(canvasOf(page));
+  const x = middle + ((page.viewportSize()?.width ?? 0) > 900 ? 128 : 0);
   await expect
     .poll(async () => Math.abs((await middleOf(page.locator(".wb-svg rect").first()))[0] - x))
     .toBeLessThan(3);
@@ -976,7 +978,7 @@ test("a box of words has the browser's own menu, and a comment being corrected i
   await page.keyboard.press("End");
   await page.keyboard.type(", I think");
   // Closed by accident, the correction is still there.
-  await page.mouse.click(...((await middleOf(canvas)).map((n) => n + 130) as [number, number]));
+  await talk.getByRole("button", { name: /^Close/ }).click();
   await expect(talk).toHaveCount(0);
   await pin(page, /^Comment by/).click();
   await expect(talk.getByRole("textbox").first()).toHaveValue("Too wde, I think");
