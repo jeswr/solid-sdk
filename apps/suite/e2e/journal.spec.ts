@@ -37,7 +37,7 @@ async function accessible(page: Page) {
 }
 const saved = (page: Page) => expect(page.locator(".jn-saving")).toHaveText("");
 /** The sidebar's links, or the row of buttons that stands in for a closed sidebar. */
-async function show(page: Page, view: "Entries" | "Calendar" | "Moods") {
+async function show(page: Page, view: "Entries" | "Calendar" | "Photos" | "Moods") {
   const link = page
     .getByRole("navigation", { name: "Journal views", exact: true })
     .getByRole("link", { name: view, exact: true });
@@ -395,4 +395,119 @@ test("fits every width in both themes, words first on a phone", async ({ page })
   await expect(
     editor(page).getByRole("button", { name: "Save entry", exact: true }),
   ).toBeInViewport();
+});
+
+test("takes a photo too large to keep as it is, and shows every photo by month", async ({
+  page,
+}) => {
+  await start(page);
+  await show(page, "Photos");
+  const wall = page.getByRole("region", { name: "Photos", exact: true });
+  await expect(wall.getByText("7 photos", { exact: true })).toBeVisible();
+  await page.keyboard.press("c");
+  await editor(page).getByLabel("Your words").fill("The whole bay from the top");
+  // Noise barely compresses: this is a real picture of more than 10 MB, as a phone's best are.
+  const large = Buffer.from(
+    await page.evaluate(async () => {
+      const canvas = new OffscreenCanvas(2600, 1800);
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("No canvas");
+      const pixels = context.createImageData(2600, 1800);
+      for (let at = 0; at < pixels.data.length; at += 65_536)
+        crypto.getRandomValues(
+          new Uint8Array(pixels.data.buffer, at, Math.min(65_536, pixels.data.length - at)),
+        );
+      for (let at = 3; at < pixels.data.length; at += 4) pixels.data[at] = 255;
+      context.putImageData(pixels, 0, 0);
+      const bytes = new Uint8Array(await (await canvas.convertToBlob()).arrayBuffer());
+      let text = "";
+      for (let at = 0; at < bytes.length; at += 8192)
+        text += String.fromCharCode(...bytes.subarray(at, at + 8192));
+      return btoa(text);
+    }),
+    "base64",
+  );
+  expect(large.length).toBeGreaterThan(10 * 1024 * 1024);
+  await editor(page)
+    .getByLabel("Attach photos")
+    .setInputFiles([
+      { name: "bay.png", mimeType: "image/png", buffer: large },
+      { name: "hills.png", mimeType: "image/png", buffer: Buffer.from(HILLS_PNG) },
+      { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("Not a photo") },
+    ]);
+  await expect(editor(page).getByText("“notes.txt” couldn't be added.")).toBeVisible();
+  await expect(
+    editor(page).getByRole("list", { name: "Photos" }).getByRole("listitem"),
+  ).toHaveCount(2);
+  await editor(page).getByRole("button", { name: "Save entry", exact: true }).click();
+  await saved(page);
+  await page.reload();
+  await expect(wall.getByText("9 photos", { exact: true })).toBeVisible();
+  await expect(wall.getByRole("heading", { name: "November 2026" })).toBeVisible();
+  // The two just added, above those of the weeks before.
+  await expect(
+    wall.getByRole("region", { name: "November 2026" }).getByRole("listitem").nth(1).locator("img"),
+  ).toBeVisible();
+  await expect
+    .poll(() =>
+      wall
+        .locator("img")
+        .evaluateAll((images: HTMLImageElement[]) => images.every((image) => image.naturalWidth)),
+    )
+    .toBe(true);
+  await accessible(page);
+  await wall.getByRole("button", { name: /^Photo 1 from “The whole bay from the top”/ }).click();
+  await expect(page.getByRole("dialog")).toContainText("The whole bay from the top");
+  await page.goBack();
+  await expect(wall).toBeVisible();
+});
+
+test("offers back a draft written before the account moved to another storage", async ({
+  page,
+}) => {
+  await start(page);
+  await page.getByRole("button", { name: "New entry", exact: true }).click();
+  await editor(page).getByLabel("Your words").fill("Written before the move");
+  await expect(editor(page).getByText("Draft kept in this browser")).toBeVisible();
+  await page.keyboard.press("Escape");
+  // As it would be had the draft been written while the account used its earlier storage.
+  await page.evaluate(() => {
+    const prefix = "journal:draft:1:";
+    for (const key of Object.keys(localStorage).filter((name) => name.startsWith(prefix))) {
+      const [webId, , id] = JSON.parse(key.slice(prefix.length));
+      const value = localStorage.getItem(key) ?? "";
+      localStorage.removeItem(key);
+      localStorage.setItem(
+        prefix + JSON.stringify([webId, "https://earlier.example/me/", id]),
+        value,
+      );
+    }
+  });
+  await page.reload();
+  const notice = page.getByRole("region", { name: "Drafts from your earlier storage" });
+  await expect(notice).toContainText("Written before the move");
+  await expect(notice).toContainText("Written for earlier.example");
+  await accessible(page);
+  await notice.getByRole("button", { name: "Continue as a new entry" }).click();
+  await expect(editor(page).getByLabel("Your words")).toHaveValue("Written before the move");
+  await editor(page).getByRole("button", { name: "Save entry", exact: true }).click();
+  await saved(page);
+  await page.reload();
+  await expect(
+    page.getByRole("button", { name: "Written before the move", exact: true }),
+  ).toBeVisible();
+  await expect(notice).toHaveCount(0);
+});
+
+test("the row of views fits across a phone", async ({ page }) => {
+  // "Moods" was cut off at the edge once there were four.
+  await page.setViewportSize({ width: 360, height: 740 });
+  await start(page);
+  const views = page.getByRole("group", { name: "Journal view", exact: true });
+  for (const name of ["Entries", "Calendar", "Photos", "Moods"]) {
+    const button = views.getByRole("button", { name, exact: true });
+    const box = await button.boundingBox();
+    expect((box?.x ?? 0) + (box?.width ?? 999)).toBeLessThanOrEqual(360);
+    expect(await button.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+  }
 });

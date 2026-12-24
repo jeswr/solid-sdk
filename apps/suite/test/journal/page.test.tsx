@@ -705,6 +705,36 @@ it("offers a draft from the storage the account left, and saves nothing by itsel
   expect(state.controller.save).not.toHaveBeenCalled();
 });
 
+it("keeps the photos it can read, names the ones it can't, and saves only when all are ready", async () => {
+  await render();
+  await click("New entry");
+  await type(words(), "A walk");
+  let fail = () => {};
+  vi.stubGlobal(
+    "createImageBitmap",
+    vi.fn(
+      () =>
+        new Promise((_, reject) => {
+          fail = () => reject(new Error("Not a picture"));
+        }),
+    ),
+  );
+  const input = document.querySelector<HTMLInputElement>('input[type="file"][aria-label]');
+  const raw = new File(["raw"], "beach.dng", { type: "image/x-adobe-dng" });
+  await act(async () => {
+    Object.defineProperty(input, "files", { value: [photo("one.png"), raw] });
+    input?.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Adding photos…");
+  expect((button("Save entry") as HTMLButtonElement).disabled).toBe(true);
+  await act(async () => fail());
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+    "“beach.dng” couldn't be added. This browser can't read it as a photo.",
+  );
+  await click("Save entry");
+  expect(vi.mocked(state.controller.save).mock.calls[0]?.[2]).toMatchObject([{ name: "one.png" }]);
+});
+
 it("shows every photo by month, and opens the entry a photo belongs to", async () => {
   state.entries = [{ ...entry, images: ["https://pod.example/journal/photos/a.jpg"] }];
   state.photo = () => new Promise(() => {});

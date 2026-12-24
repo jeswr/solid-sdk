@@ -913,7 +913,12 @@
   }
   .jn-tabs button {
     flex: 1;
-    padding-inline: var(--space-2);
+    min-width: 0;
+    padding-inline: var(--space-1);
+  }
+  /* Four names fit across a phone, but not with their icons. */
+  .jn-tabs svg {
+    display: none;
   }
   .jn-chip {
     min-height: 40px;

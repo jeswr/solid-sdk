@@ -326,6 +326,52 @@ test("the browser button brings a page's link, title and chosen words, and waits
   expect(asked.filter((url) => /reading\.example|bread/i.test(url))).toEqual([]);
 });
 
+test("a link shared from an Android phone's share sheet arrives ready to save", async ({
+  page,
+  context,
+}) => {
+  await page.goto("/bookmarks");
+  await expect(page.locator(".bkm-item")).toHaveCount(6);
+  await page.waitForFunction(() => !!navigator.serviceWorker?.controller);
+  const asked: string[] = [];
+  context.on("request", (request) => asked.push(`${request.url()} ${request.postData() ?? ""}`));
+  // What the phone sends: many apps put the address among the words, and no address of its own.
+  const [shared] = await Promise.all([
+    page.waitForEvent("framenavigated"),
+    page.evaluate(() => {
+      const form = document.createElement("form");
+      form.method = "POST";
+      form.action = "/bookmarks";
+      form.enctype = "multipart/form-data";
+      const sent = {
+        title: "A quiet page",
+        text: "Look at this https://reading.example/quiet",
+        url: "",
+      };
+      for (const [name, value] of Object.entries(sent)) {
+        const field = document.createElement("input");
+        field.name = name;
+        field.value = value;
+        form.append(field);
+      }
+      document.body.append(form);
+      form.submit();
+    }),
+  ]);
+  expect(shared.parentFrame()).toBeNull();
+  await expect(page.getByLabel("Link to save")).toHaveValue("https://reading.example/quiet");
+  await expect(page.getByLabel("Title", { exact: true })).toHaveValue("A quiet page");
+  await expect(page).toHaveURL(/\/bookmarks$/);
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("link", { name: "A quiet page", exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("link", { name: "A quiet page", exact: true })).toBeVisible();
+  // The site never hears of it.
+  expect(
+    asked.filter((url) => new URL(url.split(" ")[0] ?? "").host === "reading.example"),
+  ).toEqual([]);
+});
+
 test("Undo remains available while its toast is hovered", async ({ page }) => {
   await page.goto("/bookmarks");
   await expect(page.locator(".bkm-item")).toHaveCount(6);

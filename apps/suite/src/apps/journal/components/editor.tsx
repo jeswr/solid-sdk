@@ -8,7 +8,6 @@ import {
   MOODS,
   type Mood,
   validateEntry,
-  validatePhoto,
   wordCount,
 } from "@jeswr/solid-journal";
 import {
@@ -42,6 +41,7 @@ import { escapeSuggestionsFirst, TagField } from "@/apps/bookmarks/components/ta
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { dayName, entryPlaces, entryTags, promptFor, timeOfDay } from "../lib/entries";
 import { applyStyle, continueLine, type TextEdit, type TextStyle } from "../lib/format";
+import { preparePhoto } from "../lib/prepare-photo";
 import { useJournal } from "../state/journal-context";
 import { MoodIcon, moodName } from "./mood";
 import { Photo } from "./photo";
@@ -131,6 +131,8 @@ export function Editor({
     start ? fieldsOf(start, new Date(start.created)) : opening,
   );
   const [photos, setPhotos] = useState<File[]>(startPhotos);
+  /** Choices of photos still being made ready. */
+  const [preparing, setPreparing] = useState(0);
   const [preview, setPreview] = useState(false);
   const [dating, setDating] = useState(false);
   const [error, setError] = useState("");
@@ -231,19 +233,33 @@ export function Editor({
     const field = words.current;
     if (field) applyEdit(applyStyle(field.value, field.selectionStart, field.selectionEnd, chosen));
   };
-  const addPhotos = (chosen: File[]) => {
-    try {
-      for (const file of chosen) validatePhoto(file);
-    } catch {
-      setError("Choose JPG, PNG, WebP or GIF photos up to 10 MB each.");
-      return;
-    }
+  const addPhotos = async (chosen: File[]) => {
+    if (!chosen.length) return;
     setError("");
-    setPhotos((current) => [
-      ...new Map([...current, ...chosen].map((file) => [photoKey(file), file])).values(),
-    ]);
+    setPreparing((count) => count + 1);
+    const refused: string[] = [];
+    try {
+      // One at a time: several large photos decoded together can exhaust a phone's memory.
+      for (const file of chosen) {
+        const ready = await preparePhoto(file);
+        if (!ready) {
+          refused.push(`“${file.name}”`);
+          continue;
+        }
+        setPhotos((current) => [
+          ...new Map([...current, ready].map((item) => [photoKey(item), item])).values(),
+        ]);
+      }
+    } finally {
+      setPreparing((count) => count - 1);
+    }
+    if (refused.length)
+      setError(
+        `${new Intl.ListFormat("en").format(refused)} couldn't be added. This browser can't read ${refused.length === 1 ? "it as a photo" : "them as photos"}.`,
+      );
   };
   const save = () => {
+    if (preparing) return;
     // A tag still being typed is added when its field loses focus.
     flushSync(() => (document.activeElement as HTMLElement | null)?.blur());
     const { fields, photos } = latest.current;
@@ -303,7 +319,7 @@ export function Editor({
         onDrop={(event) => {
           if (!event.dataTransfer.files.length) return;
           event.preventDefault();
-          addPhotos([...event.dataTransfer.files]);
+          void addPhotos([...event.dataTransfer.files]);
         }}
       >
         <form
@@ -318,15 +334,17 @@ export function Editor({
               Close
             </Button>
             <p role="status" className="jn-muted jn-kept">
-              {kept === false
-                ? "This browser can't keep a draft. Save before you leave."
-                : forked
-                  ? "Also changed in another tab. Your words here are now a separate draft."
-                  : kept
-                    ? photos.length
-                      ? "Draft kept without photos"
-                      : "Draft kept in this browser until you sign out"
-                    : ""}
+              {preparing > 0
+                ? "Adding photos…"
+                : kept === false
+                  ? "This browser can't keep a draft. Save before you leave."
+                  : forked
+                    ? "Also changed in another tab. Your words here are now a separate draft."
+                    : kept
+                      ? photos.length
+                        ? "Draft kept without photos"
+                        : "Draft kept in this browser until you sign out"
+                      : ""}
             </p>
             <Button
               type="button"
@@ -336,7 +354,9 @@ export function Editor({
             >
               {preview ? "Write" : "Preview"}
             </Button>
-            <Button type="submit">Save entry</Button>
+            <Button type="submit" disabled={preparing > 0}>
+              Save entry
+            </Button>
           </header>
           <div className="jn-sheet">
             <DialogTitle className="sr-only">{entry ? "Edit entry" : "New entry"}</DialogTitle>
@@ -444,7 +464,7 @@ export function Editor({
                   );
                   if (!pasted.length) return;
                   event.preventDefault();
-                  addPhotos(pasted);
+                  void addPhotos(pasted);
                 }}
               />
             )}
@@ -572,10 +592,10 @@ export function Editor({
                   className="sr-only"
                   aria-label="Attach photos"
                   tabIndex={-1}
-                  accept="image/jpeg,image/png,image/webp,image/gif"
+                  accept="image/*"
                   multiple
                   onChange={(event) => {
-                    addPhotos([...(event.target.files ?? [])]);
+                    void addPhotos([...(event.target.files ?? [])]);
                     event.target.value = "";
                   }}
                 />
