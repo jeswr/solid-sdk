@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // @vitest-environment jsdom
+import { toast } from "@jeswr/suite-ui";
 import { Editor, EditorContent, getSchema } from "@tiptap/react";
 import { prosemirrorJSONToYDoc, yDocToProsemirrorJSON } from "@tiptap/y-tiptap";
 import { DataFactory, Store } from "n3";
@@ -304,6 +305,24 @@ it("explains unsaved, offline and empty selection actions; reports permission an
   fireEvent.click(button("Add comment"));
   binding.mockRestore();
   expect(screen.getByRole("alert").textContent).toBe("anchor failed");
+});
+// Someone may comment without being allowed to read the others' comments.
+it("says that a comment was added when the list can't be read", async () => {
+  runtime.readOnly = false;
+  vi.spyOn(DocumentCommentStore.prototype, "list").mockRejectedValue(
+    new ResourceWriteError(resource, 403),
+  );
+  vi.spyOn(DocumentCommentStore.prototype, "create").mockResolvedValue(root);
+  vi.spyOn(commentAccess, "afterCommentPosted").mockResolvedValue(undefined);
+  const said = vi.spyOn(toast, "success");
+  render(<Harness />);
+  await act(async () => editor.commands.setTextSelection({ from: 8, to: 12 }));
+  fireEvent.click(button("Add comment"));
+  fireEvent.change(screen.getByRole("textbox", { name: "Add comment" }), {
+    target: { value: "Discuss" },
+  });
+  fireEvent.click(button("Comment"));
+  await waitFor(() => expect(said).toHaveBeenCalledWith("Comment added"));
 });
 it("checks a posted reply against the document and ignores warnings after sign-out", async () => {
   let active = true;

@@ -355,6 +355,18 @@ describe("store creation and scope", () => {
       status: 507,
     });
   });
+  // Community Solid Server answers 409 for a folder that is there already. A 409 for anything
+  // else must not look like a name that is taken, or creating would try new names for ever.
+  it("reports a conflict that isn't a folder already there", async () => {
+    const s = await server();
+    const f: typeof fetch = async (url, init) =>
+      String(url).endsWith("/updates/")
+        ? new Response(null, { status: init?.method === "PUT" ? 409 : 404 })
+        : s.fetchImpl(url, init);
+    await expect(new DocsStore(POD, WEBID, f).create({ title: "Fail" })).rejects.toMatchObject({
+      status: 409,
+    });
+  });
   it("permits legacy reads but rejects writes and foreign resources before fetch", async () => {
     const s = await server();
     const legacy = `${POD}pod-docs/old.ttl`;
