@@ -103,13 +103,17 @@ export function insertTable(editor: Editor) {
   editor.view.dispatch(tr.setSelection(TextSelection.create(tr.doc, start + 4)).scrollIntoView());
   editor.view.focus();
 }
+/** Deleting the only row or column leaves nothing of the table, so the table goes. */
+function deleteFromTable(editor: Editor, part: "deleteRow" | "deleteColumn") {
+  if (!editor.chain().focus()[part]().run()) editor.chain().focus().deleteTable().run();
+}
 /** What can be done to the table around the cursor, in the words Docs uses. */
 export const TABLE_ACTIONS: readonly [label: string, run: (editor: Editor) => void][] = [
   ["Add row above", (editor) => editor.chain().focus().addRowBefore().run()],
   ["Add row below", (editor) => editor.chain().focus().addRowAfter().run()],
   ["Add column left", (editor) => editor.chain().focus().addColumnBefore().run()],
   ["Add column right", (editor) => editor.chain().focus().addColumnAfter().run()],
-  ["Delete row", (editor) => editor.chain().focus().deleteRow().run()],
-  ["Delete column", (editor) => editor.chain().focus().deleteColumn().run()],
+  ["Delete row", (editor) => deleteFromTable(editor, "deleteRow")],
+  ["Delete column", (editor) => deleteFromTable(editor, "deleteColumn")],
   ["Delete table", (editor) => editor.chain().focus().deleteTable().run()],
 ];

@@ -2,12 +2,19 @@
 /** The editor's schema: exactly what a slide can show, nothing more. */
 import { renderSlideMarkdown } from "@jeswr/solid-slides";
 import { Table, TableCell, TableHeader, TableRow } from "@tiptap/extension-table";
-import { Fragment, type NodeType, Slice, type Node as TextDocument } from "@tiptap/pm/model";
-import { Plugin, TextSelection } from "@tiptap/pm/state";
+import {
+  DOMSerializer,
+  Fragment,
+  type NodeType,
+  Slice,
+  type Node as TextDocument,
+} from "@tiptap/pm/model";
+import { type EditorState, Plugin, TextSelection, type Transaction } from "@tiptap/pm/state";
+import { TableMap } from "@tiptap/pm/tables";
 import type { EditorView } from "@tiptap/pm/view";
 import { type Extensions, mergeAttributes, Node } from "@tiptap/react";
 import { StarterKit } from "@tiptap/starter-kit";
-import { isSlideLink } from "./markdown";
+import { isSlideLink, shownTable } from "./markdown";
 
 /** A block Slides keeps as it was written: shown as on the slide, moved or deleted as one. */
 export const Verbatim = Node.create({
@@ -29,6 +36,12 @@ export const Verbatim = Node.create({
       dom.dataset.sldVerbatim = "";
       dom.contentEditable = "false";
       const source = node.attrs.source as string;
+      const table = shownTable(source);
+      if (table) {
+        const { schema } = node.type;
+        dom.append(DOMSerializer.fromSchema(schema).serializeNode(schema.nodeFromJSON(table)));
+        return { dom };
+      }
       // The model's helper sanitises with a strict allowlist: no images, styles or scripts.
       dom.innerHTML = renderSlideMarkdown(source);
       if (!dom.textContent?.trim()) dom.textContent = source;
@@ -107,9 +120,35 @@ function lineBeside(view: EditorView, end: boolean): true {
   view.dispatch(tr.setSelection(TextSelection.create(tr.doc, at + 1)).scrollIntoView());
   return true;
 }
+/**
+ * Markdown makes a table's first row its heading and aligns whole columns, so the editor does too
+ * as soon as rows and columns come or go: what is typed looks as it will on the slide.
+ */
+function tidyTables(state: EditorState): Transaction | undefined {
+  const { doc, schema, tr } = state;
+  doc.forEach((table, offset) => {
+    if (table.type.name !== "table") return;
+    const map = TableMap.get(table);
+    const cells = [...new Set(map.map)].map((at) => {
+      const cell = table.nodeAt(at) as TextDocument;
+      return { at: offset + 1 + at, cell, ...map.findCell(at) };
+    });
+    for (const { at, cell, top, left } of cells) {
+      const type = schema.nodes[top ? "tableCell" : "tableHeader"] as NodeType;
+      const side = cells.find((other) => other.left === left && other.cell.attrs.align)?.cell.attrs
+        .align;
+      const align = side === "center" || side === "right" ? side : null;
+      if (cell.type !== type || cell.attrs.align !== align)
+        tr.setNodeMarkup(at, type, { ...cell.attrs, align });
+    }
+  });
+  return tr.docChanged ? tr : undefined;
+}
 /** A table that opens or ends the text would otherwise leave no way to write beside it. */
 const beside = () =>
   new Plugin({
+    appendTransaction: (changes, _, state) =>
+      changes.some(({ docChanged }) => docChanged) ? tidyTables(state) : undefined,
     props: {
       transformPastedHTML: linesInCells,
       transformPasted: linesForCell,

@@ -14,6 +14,9 @@ import {
 } from "../../src/apps/slides/lib/text/markdown";
 import "../drive-ui-dom";
 
+// Not among the globals the shared harness sets up.
+Object.assign(globalThis, { DOMParser: (window as Window & typeof globalThis).DOMParser });
+
 const schema = getSchema(slideTextExtensions());
 const types = (markdown: string) =>
   parseSlideMarkdown(markdown).blocks.map(({ node }) => node.type);
@@ -170,7 +173,6 @@ describe("what the editor models", () => {
     "text <strong>open",
     "text <strong>wrong</em>",
     "text <u>u</u>",
-    "&copy; 2026",
     "&#0; nul",
     "![a](https://x.example/a.png)",
     "#### Four",
@@ -336,6 +338,36 @@ describe("writing edited blocks", () => {
       "table",
       "c\n\n- d",
     ]);
+  });
+  it.each([
+    ["&copy; 2026", "\u00a9 2026"],
+    ["&euro;5 &euro;6", "\u20ac5 \u20ac6"],
+    ["H<sub>2</sub>O", "H2O"],
+    ["<u>x</u>", "x"],
+    ["![A map](https://x.example/a.png)", "A map"],
+    ["[Plan](plan.html)", "Plan"],
+    ["<script>1</script>", ""],
+    ["&wibble; to know", "&wibble; to know"],
+  ])("shows a table as one, with %j in a cell", (cell, words) => {
+    // One symbol or picture used to undo the whole table.
+    const markdown = `| ${cell} |\n| :-: |\n| 1 |`;
+    const [table, ...others] = slideParts(markdown) as TextNode[];
+    expect(others).toEqual([]);
+    expect(table?.type).toBe("table");
+    const [head] = table?.content?.[0]?.content ?? [];
+    expect(head?.attrs).toEqual({ align: "center" });
+    const said = head?.content?.[0]?.content ?? [];
+    expect(said.map(({ text }) => text).join("")).toBe(words);
+    // The deck still holds what its author wrote.
+    const text = new SlideText(schema);
+    expect(text.write(doc(text.read(markdown)))).toBe(markdown);
+  });
+  it("finds the address of a link that is written on the other side of a table", () => {
+    const [before, , after] = slideParts(
+      "See [the site][s].\n\n| a |\n| - |\n\n[s]: https://example.org\n\nEnd",
+    ) as string[];
+    expect(renderSlideMarkdown(before as string)).toContain('href="https://example.org"');
+    expect(renderSlideMarkdown(after as string).trim()).toBe("<p>End</p>");
   });
   it("uses another marker straight after a list", () => {
     const list: TextNode = { type: "bulletList", content: [item(paragraph(text("b")))] };
