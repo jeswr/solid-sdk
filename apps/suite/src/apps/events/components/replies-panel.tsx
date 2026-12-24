@@ -77,6 +77,19 @@ export function RepliesPanel({
               Not counted above, because the accounts aren't checked: {tallyText(unchecked)}.
             </p>
           )}
+          {tally.additionalGuests > 0 && (
+            <p className="ev-muted">
+              {tally.attending} going, including {count(tally.additionalGuests, "extra guest")}.
+            </p>
+          )}
+          {/* A guest is told only what every reply was counted for. */}
+          {!organiser && !!event.capacity && summary.remaining !== null && allRead(state) && (
+            <p className="ev-muted">
+              {summary.remaining
+                ? `${count(summary.remaining, "place")} left of ${event.capacity}.`
+                : "All places are taken. The host may still have room, so reply anyway."}
+            </p>
+          )}
           {organiser && summary.remaining !== null && (
             <p className="ev-muted">
               {summary.overCapacity > 0

@@ -154,6 +154,11 @@ it("duplicates an event onto the same weekday and time in the future, moving its
   expect(next.startDate).toEqual(new Date(2026, 11, 12, 19));
   expect(next).not.toHaveProperty("endDate");
   expect(next).not.toHaveProperty("rsvpDeadline");
+  // An image on another website serves both; the event's own photo is copied as a file.
+  const elsewhere = "https://images.example/a.jpg";
+  expect(duplicateOf({ ...event, image: elsewhere }, now).image).toBe(elsewhere);
+  const image = `https://host.example/events/a/cover-${"a".repeat(32)}.png`;
+  expect(duplicateOf({ ...event, image }, now)).not.toHaveProperty("image");
 });
 it("partitions upcoming, past, draft, cancelled and postponed invitations", () => {
   const now = new Date("2026-11-11T12:00:00Z");

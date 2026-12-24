@@ -54,6 +54,7 @@ function fixture() {
     registerInTypeIndex: vi.fn(),
     reshare: vi.fn(),
     unshare: vi.fn(),
+    openToLink: vi.fn(),
     isShared: vi.fn(),
     addInvitees: vi.fn(),
     removeInvitee: vi.fn(),
@@ -179,6 +180,7 @@ it("can update a supplied invitation before the initial list has returned", asyn
   expect(repository.update).toHaveBeenCalledWith(
     event,
     expect.objectContaining({ name: "Revised" }),
+    undefined,
   );
 });
 it.each([
@@ -386,8 +388,8 @@ it("puts a deleted draft back at its own address with its guests, as often as it
   expect(controller.saved(event.url)).toEqual(draft);
   const { url: _url, etag: _etag, ...data } = draft;
   expect(repository.create.mock.calls).toEqual([
-    [data, [guest], "e"],
-    [data, [guest], "e"],
+    [data, [guest], "e", undefined],
+    [data, [guest], "e", undefined],
   ]);
 });
 it("keeps the last known version of an event that couldn't be read just now", async () => {
@@ -472,7 +474,7 @@ it("changes guests before the details, and saves no details when that fails", as
   await expect(controller.submit(saved, changes, event)).resolves.toEqual(saved);
   expect(repository.removeInvitee).toHaveBeenLastCalledWith(event, "https://cleo.example/me");
   expect(repository.addInvitees).toHaveBeenCalledWith(event, changes.added);
-  expect(repository.update).toHaveBeenCalledWith(event, saved);
+  expect(repository.update).toHaveBeenCalledWith(event, saved, undefined);
 });
 it("resolves a new event to what was saved, at the address it was given", async () => {
   const { repository, controller } = fixture();
@@ -483,7 +485,7 @@ it("resolves a new event to what was saved, at the address it was given", async 
   await expect(
     controller.submit(event, { added: [guest], removed: [] }, undefined, "picnic"),
   ).resolves.toMatchObject({ url });
-  expect(repository.create).toHaveBeenCalledWith(event, [guest], "picnic");
+  expect(repository.create).toHaveBeenCalledWith(event, [guest], "picnic", undefined);
   await controller.submit(event, { added: [], removed: [] });
   expect(repository.create.mock.lastCall?.[2]).toMatch(/^[\da-f-]{36}$/);
 });
@@ -639,4 +641,47 @@ it("remembers the guests that a deletion took before it stopped, until they are 
   expect(await controller.guestsToKeep(event)).toEqual([tavi, ann]);
   await controller.restore(event, [tavi, ann]);
   expect(await controller.guestsToKeep(event)).toEqual([]);
+});
+it("stores a chosen photo with the event, and says when guests can't see it yet", async () => {
+  const { repository } = fixture();
+  const warn = vi.fn();
+  const controller = new EventsController(repository, vi.fn(), warn);
+  await controller.refresh();
+  const cover = new Blob([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])]);
+  repository.update.mockResolvedValueOnce({ ...event, etag: '"two"', coverWarning: "Not shared" });
+  await controller.submit(event, { added: [], removed: [], cover }, event);
+  const [, data, photo] = repository.update.mock.lastCall ?? [];
+  expect(photo).toBe(cover);
+  expect(data.image).toMatch(/^https:\/\/host\.example\/events\/e\/cover-[\da-f]{32}\.png$/);
+  expect(warn).toHaveBeenCalledWith("Not shared");
+  await controller.restore(event, [], cover);
+  expect(repository.create.mock.lastCall?.slice(1)).toEqual([[], "e", cover]);
+});
+it("shares a photo again when the event was saved but the answer was lost", async () => {
+  const { repository, controller } = fixture();
+  await controller.refresh();
+  const cover = new Blob([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])]);
+  let stored = event;
+  repository.update.mockImplementationOnce(async (current, data) => {
+    stored = { ...current, ...data, etag: '"two"' };
+    throw new Error("offline");
+  });
+  const changes = { added: [], removed: [], cover };
+  await expect(controller.submit(event, changes, event)).rejects.toThrow();
+  repository.read.mockImplementation(async () => stored);
+  repository.update.mockImplementation(async (current) => current);
+  await controller.submit(event, changes, event);
+  expect(repository.update).toHaveBeenCalledTimes(2);
+  expect(repository.update.mock.lastCall?.[2]).toBe(cover);
+});
+it("opens an event to its link through the repository, and says when that failed", async () => {
+  const { repository, controller, failure } = fixture();
+  await controller.refresh();
+  const opened = { ...event, etag: '"two"' };
+  repository.openToLink.mockResolvedValueOnce(opened).mockRejectedValueOnce(new Error("offline"));
+  repository.list.mockResolvedValue([opened]);
+  await expect(controller.openToLink(event)).resolves.toBe(true);
+  expect(repository.openToLink).toHaveBeenCalledWith(event);
+  await expect(controller.openToLink(opened)).resolves.toBe(false);
+  expect(failure).toHaveBeenCalledOnce();
 });

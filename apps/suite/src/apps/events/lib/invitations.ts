@@ -9,11 +9,22 @@ import { isWithinPodScope } from "@jeswr/guarded-fetch";
 import type { InboxNotification } from "@jeswr/pod-access/notify";
 import {
   EVENT_STATUS,
+  type EventData,
   eventDocumentUrl,
   type Invitation,
   RSVP_RESPONSE,
   type RsvpData,
 } from "@jeswr/solid-events";
+
+import { type WhenWhere, whenWhere } from "./changes";
+
+/** What a host's notice says, word for word. An inbox may be readable by others, so it names
+ * neither the event nor its date; the guest reads those by opening it. */
+export const NOTICES = {
+  changed: "An event you were invited to has changed",
+  cancelled: "An event you were invited to is cancelled",
+} as const;
+export type News = keyof typeof NOTICES;
 
 const MAX_ADDRESS = 2000;
 /** Where an event's document is in its pod: `events/<id>/<document>`. */
@@ -50,11 +61,17 @@ export function inOrganisersPod({ url, organizer }: Pick<Invitation, "url" | "or
   );
 }
 
+/** The folder that holds one event and nothing else, for an event that is where events are kept. */
+export const eventFolder = (document: string): string | undefined =>
+  EVENT_PATH.test(new URL(document).pathname) ? new URL(".", document).href : undefined;
+
 /** One claim that an event was offered. */
 export interface Claim {
   url: string;
   sender: string | undefined;
   received: Date | undefined;
+  /** What it says has happened to the event since. */
+  news?: News | undefined;
 }
 /** For `projectInbox`: the same sender offering an event again is one claim, another sender's is not. */
 export function claimOf(
@@ -64,12 +81,16 @@ export function claimOf(
   const url = offeredEvent(notification.object, storage);
   if (!url) return null;
   const received = new Date(notification.published ?? "");
+  const news = (Object.keys(NOTICES) as News[]).find(
+    (key) => NOTICES[key] === notification.summary?.trim(),
+  );
   return {
     key: JSON.stringify([url, notification.actor ?? ""]),
     value: {
       url,
       sender: notification.actor,
       received: Number.isFinite(+received) ? received : undefined,
+      ...(news && { news }),
     },
   };
 }
@@ -84,8 +105,10 @@ export interface KnownInvitation {
   organizer: string;
   cancelled: boolean;
   hidden: boolean;
+  /** When the person last opened it. */
+  seen?: Date | undefined;
 }
-export function knownFrom(event: Invitation): KnownInvitation {
+export function knownFrom(event: Invitation, now = new Date()): KnownInvitation {
   return {
     url: event.url,
     name: event.name,
@@ -95,6 +118,7 @@ export function knownFrom(event: Invitation): KnownInvitation {
     organizer: event.organizer,
     cancelled: event.eventStatus === EVENT_STATUS.cancelled,
     hidden: false,
+    seen: now,
   };
 }
 
@@ -103,12 +127,12 @@ const knownKey = (webId: string) => `events:reply:${webId}:@known`;
 export const receiptKey = (webId: string | undefined, url: string) =>
   `events:reply:${webId ?? "anonymous"}:${url}`;
 
+const date = (input: unknown) => {
+  const parsed = typeof input === "string" ? new Date(input) : undefined;
+  return parsed && Number.isFinite(+parsed) ? parsed : undefined;
+};
 function parseKnown(value: unknown): KnownInvitation | undefined {
   const row = value as Record<string, unknown> | null;
-  const date = (input: unknown) => {
-    const parsed = typeof input === "string" ? new Date(input) : undefined;
-    return parsed && Number.isFinite(+parsed) ? parsed : undefined;
-  };
   const startDate = date(row?.startDate);
   if (
     !row ||
@@ -127,6 +151,7 @@ function parseKnown(value: unknown): KnownInvitation | undefined {
     organizer: row.organizer,
     cancelled: row.cancelled === true,
     hidden: row.hidden === true,
+    seen: date(row.seen),
   };
 }
 /** Unreadable or absent storage is an empty memory: invitations still open from the inbox. */
@@ -179,13 +204,17 @@ export interface Receipt {
   displayName?: string;
   additionalGuests?: number;
   comment?: string;
+  /** When and where the event was to be, when they answered. */
+  about?: WhenWhere;
 }
 export function readReceipt(webId: string | undefined, url: string): Receipt | undefined {
   try {
     const value = JSON.parse(localStorage.getItem(receiptKey(webId, url)) ?? "null");
     if (!value || typeof value !== "object") return undefined;
-    const text = (key: string) =>
-      typeof value[key] === "string" ? { [key]: value[key] as string } : {};
+    const text = (key: string, from = value) =>
+      typeof from[key] === "string" ? { [key]: from[key] as string } : {};
+    const about = Object(value.about);
+    const startDate = date(about.startDate);
     return {
       ...text("guestKey"),
       ...text("displayName"),
@@ -196,14 +225,33 @@ export function readReceipt(webId: string | undefined, url: string): Receipt | u
       ...(Number.isSafeInteger(value.additionalGuests) && value.additionalGuests >= 0
         ? { additionalGuests: value.additionalGuests }
         : {}),
+      ...(startDate
+        ? {
+            about: {
+              startDate,
+              endDate: date(about.endDate),
+              ...text("location", about),
+              ...text("address", about),
+              ...text("onlineUrl", about),
+            },
+          }
+        : {}),
     };
   } catch {
     return undefined;
   }
 }
-export function writeReceipt(webId: string | undefined, url: string, reply: RsvpData): void {
+export function writeReceipt(
+  webId: string | undefined,
+  url: string,
+  reply: RsvpData,
+  event?: EventData,
+): void {
   try {
-    localStorage.setItem(receiptKey(webId, url), JSON.stringify(reply));
+    localStorage.setItem(
+      receiptKey(webId, url),
+      JSON.stringify(event ? { ...reply, about: whenWhere(event) } : reply),
+    );
   } catch {
     /* The reply is already with the host. */
   }
@@ -218,7 +266,11 @@ export interface InvitedRow {
   response: RsvpData["response"] | undefined;
   /** Whether the event is over or called off, as far as this device knows. */
   over: boolean;
+  /** What a notice says has happened since the person last opened it. */
+  news?: News | undefined;
 }
+/** A sender's clock may be a little ahead; a notice from further ahead would never grow old. */
+const CLOCK_SKEW = 5 * 60_000;
 /** Offers and remembered invitations as one list: unanswered first, then upcoming, then over. */
 export function invitedRows(
   claims: readonly Claim[],
@@ -232,6 +284,10 @@ export function invitedRows(
     const about = details.get(url);
     if (about?.hidden) return [];
     const offers = claims.filter((claim) => claim.url === url);
+    const latest = offers.find(
+      ({ news, received }) =>
+        news && received && about?.seen && received > about.seen && +received < +now + CLOCK_SKEW,
+    );
     return [
       {
         url,
@@ -240,10 +296,12 @@ export function invitedRows(
         known: about,
         response: response(url),
         over: !!about && (about.cancelled || (about.endDate ?? about.startDate) < now),
+        news: latest?.news,
       },
     ];
   });
-  const rank = (row: InvitedRow) => (row.over ? 2 : row.response ? 1 : 0);
+  // An answer given before a change may no longer be right, so it is asked for again.
+  const rank = (row: InvitedRow) => (row.over ? 2 : row.response && !row.news ? 1 : 0);
   // Something not opened yet has no date, so it comes first among those that need an answer.
   const start = (row: InvitedRow) => +(row.known?.startDate ?? 0);
   return rows.sort(

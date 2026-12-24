@@ -4,7 +4,9 @@
 // AUTHORED-BY Codex GPT-6
 import {
   AddressTakenError,
+  coverAddress,
   type createEventsRepository,
+  EarlierRepliesError,
   type EventData,
   type Invitation,
   type InviteeData,
@@ -41,6 +43,7 @@ const isChange = (error: unknown) => {
 };
 const EXPLAINED = [
   AddressTakenError,
+  EarlierRepliesError,
   PublicationError,
   RepliesClosedError,
   UnshareError,
@@ -66,6 +69,8 @@ const together = (...lists: (readonly InviteeData[] | undefined)[]): InviteeData
 export interface GuestListChanges {
   added: readonly InviteeData[];
   removed: readonly string[];
+  /** A photo of the person's own to store with the event and show on it. */
+  cover?: Blob | undefined;
 }
 
 type Repository = ReturnType<typeof createEventsRepository>;
@@ -203,11 +208,13 @@ export class EventsController {
         if (existing) {
           result = await this.revise(existing, data, guests);
         } else {
-          result = await this.repository.create(data, guests.added, id);
+          result = await this.repository.create(data, guests.added, id, guests.cover);
           this.succeed(null, result);
         }
         if ("registrationWarning" in result && typeof result.registrationWarning === "string")
           this.onWarning(result.registrationWarning);
+        if ("coverWarning" in result && typeof result.coverWarning === "string")
+          this.onWarning(result.coverWarning);
         onSaved(result);
       },
       onFailure,
@@ -218,9 +225,10 @@ export class EventsController {
   private async revise(
     existing: Invitation,
     data: EventData,
-    { added, removed }: GuestListChanges,
+    { added, removed, cover }: GuestListChanges,
   ): Promise<Invitation> {
     const { url } = existing;
+    const wanted = cover ? { ...data, image: await coverAddress(url, cover) } : data;
     const versions = () => this.versions.get(url) ?? 0;
     // "Try again" on an old message would undo what was saved after it.
     if ((this.failedAt.get(data) ?? versions()) !== versions()) throw new EventChangedError();
@@ -236,13 +244,15 @@ export class EventsController {
         if (added.length) await this.repository.addInvitees(current, added);
         // Published by an earlier attempt, perhaps before any guest was let in.
         const published = current.publication === "published" && existing.publication === "draft";
-        if (!found && !published) return this.repository.update(current, data);
+        if (!found && !published) return this.repository.update(current, wanted, cover);
         // Wanted as a draft since.
         if (published && data.publication === "draft")
           current = await this.repository.unshare(current);
-        const saved = sameEvent(current, data)
-          ? current
-          : await this.repository.update(current, data);
+        // The photo is shared after the rest is saved, so that may not have happened.
+        const saved =
+          !cover && sameEvent(current, wanted)
+            ? current
+            : await this.repository.update(current, wanted, cover);
         return published && data.publication === "published"
           ? this.repository.reshare(saved)
           : saved;
@@ -252,7 +262,7 @@ export class EventsController {
       result = await attempt();
     } catch (error) {
       this.failedAt.set(data, versions());
-      const sent = [...(this.unanswered.get(url) ?? []), data];
+      const sent = [...(this.unanswered.get(url) ?? []), wanted];
       this.unanswered.set(url, sent);
       // The others say what was saved and what wasn't.
       if (isExplained(error) && !(error instanceof EventChangedError)) throw error;
@@ -322,7 +332,14 @@ export class EventsController {
   unshare(existing: Invitation): Promise<boolean> {
     return this.sharing(existing, "unshare");
   }
-  private async sharing(existing: Invitation, action: "reshare" | "unshare"): Promise<boolean> {
+  /** Let anyone with the link open a published event for named guests, whose access is replaced. */
+  openToLink(existing: Invitation): Promise<boolean> {
+    return this.sharing(existing, "openToLink");
+  }
+  private async sharing(
+    existing: Invitation,
+    action: "reshare" | "unshare" | "openToLink",
+  ): Promise<boolean> {
     const done = await this.queued(existing, async (current) => {
       this.succeed(current.etag, await this.repository[action](current));
       return true;
@@ -380,14 +397,15 @@ export class EventsController {
     );
     return done ?? false;
   }
-  /** Put a draft that was deleted, or only in part, back where it was with its whole guest list:
-   * false when that failed, and then it can be tried again. */
+  /** Put a draft that was deleted, or only in part, back where it was with its whole guest list
+   * and its photo: false when that failed, and then it can be tried again. */
   async restore(
     { url, etag: _etag, ...data }: Invitation,
     invitees: readonly InviteeData[],
+    cover?: Blob,
   ): Promise<boolean> {
     const id = new URL(".", url).pathname.split("/").at(-2);
-    return this.submit(data, { added: invitees, removed: [] }, undefined, id).then(
+    return this.submit(data, { added: invitees, removed: [], cover }, undefined, id).then(
       () => {
         this.kept.delete(url);
         return true;

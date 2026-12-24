@@ -98,8 +98,11 @@ describe.each(["wac", "acp"] as const)("on %s", (model) => {
     const event = await pod.repository.create(eventData(), [], "supper", photo(1));
     const cover = ownCover(event) as string;
     expect(await pod.modes(cover)).toEqual({ public: ["read"] });
-    const draft = await pod.repository.unshare(event);
-    expect(await pod.modes(cover)).toEqual({});
+    const changed = await pod.repository.update(event, event, photo(2));
+    const next = ownCover(changed) as string;
+    expect(await pod.modes(next)).toEqual({ public: ["read"] });
+    const draft = await pod.repository.unshare(changed);
+    expect(await pod.modes(next)).toEqual({});
     expect(await pod.repository.isShared(draft)).toBe(false);
   });
 
@@ -444,7 +447,7 @@ it("refuses a photo that the pod renames or gives no version", async () => {
     const result = await head(at, ...rest);
     return /cover-.*png$/.test(at) ? { ...result, etag: null } : result;
   };
-  await expect(pod.repository.create(named(), [], "supper", photo(1))).rejects.toThrow("version");
+  await expect(pod.repository.create(named(), [], "tea", photo(1))).rejects.toThrow("version");
 });
 
 it("still says what was saved when the photo that was replaced can't be deleted", async () => {

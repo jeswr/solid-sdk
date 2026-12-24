@@ -17,8 +17,10 @@ export function InviteInstead({
   if (event.visibility !== "link")
     return (
       <p>
-        Only people with an account can open this event. To invite {person.displayName}, duplicate
-        the event and choose "Anyone with the link".
+        Only people with an account can open this event. To invite {person.displayName},{" "}
+        {event.publication === "draft"
+          ? 'edit the event and choose "Anyone with the link".'
+          : 'choose "Let anyone with the link open it" under More actions on the event.'}
       </p>
     );
   if (event.publication === "draft")

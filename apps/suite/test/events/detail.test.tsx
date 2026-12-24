@@ -37,7 +37,12 @@ vi.mock("@jeswr/solid-events", async (original) => ({
   readReplies: vi.fn(),
   readInvitation: read.invitation,
 }));
-const notices = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn() }));
+const notices = vi.hoisted(() => ({
+  success: vi.fn(),
+  error: vi.fn(),
+  warning: vi.fn(),
+  info: vi.fn(),
+}));
 // Portals and pointer menus are suite-ui's own; these tests need what they contain.
 vi.mock("@jeswr/suite-ui", async (original) => {
   const box =
@@ -88,10 +93,12 @@ vi.mock("@/shell/app-frame", () => ({
 vi.mock("@/apps/calendar/components/add-to-calendar", () => ({
   AddToCalendar: () => h("button", { type: "button" }, "Add to calendar"),
 }));
-const after = vi.hoisted(() => ({ cancelling: vi.fn() }));
+const after = vi.hoisted(() => ({ cancelling: vi.fn(), changing: vi.fn(), email: vi.fn() }));
 vi.mock("../../src/apps/events/components/send-invitations", async (original) => ({
   ...(await original<typeof import("../../src/apps/events/components/send-invitations")>()),
   afterCancelling: after.cancelling,
+  afterChanging: after.changing,
+  emailGuests: after.email,
 }));
 const context = vi.hoisted(() => ({ value: {} as Record<string, unknown> }));
 vi.mock("../../src/apps/events/state/events-context", () => ({ useEvents: () => context.value }));
@@ -136,24 +143,28 @@ const press = async (host: ParentNode, label: string) => {
 beforeEach(() => {
   vi.mocked(readReplies).mockReset().mockResolvedValue(page);
   read.invitation.mockReset();
-  after.cancelling.mockReset();
+  for (const mock of Object.values(after)) mock.mockReset();
   for (const notice of Object.values(notices)) notice.mockReset();
   localStorage.clear();
 });
 
 it("renders validated cover images with private referrers, lazily and on click for guests", async () => {
-  const view = await mount(h(EventHeader, { event, own: true }));
+  const view = await mount(h(EventHeader, { event, fetch: vi.fn(), own: true }));
   const image = view.host.querySelector("img");
   expect(image?.src).toBe(event.image);
   expect(image?.getAttribute("referrerpolicy")).toBe("no-referrer");
   expect(image?.getAttribute("loading")).toBe("lazy");
   // A guest's view waits for a click before contacting the image host (C-9, sst-lxmv).
-  const guestView = await mount(h(EventHeader, { event }));
+  const guestView = await mount(h(EventHeader, { event, fetch: vi.fn() }));
   expect(guestView.host.querySelector("img")).toBeNull();
   await press(guestView.host, "Load cover image from images.example");
   expect(guestView.host.querySelector("img")?.src).toBe(event.image);
   await view.render(
-    h(EventHeader, { event: { ...event, image: "javascript:alert(1)" }, own: true }),
+    h(EventHeader, {
+      event: { ...event, image: "javascript:alert(1)" },
+      fetch: vi.fn(),
+      own: true,
+    }),
   );
   expect(view.host.querySelector("img")).toBeNull();
 });
@@ -334,7 +345,7 @@ it("never offers other guests a list of raw replies on a link invitation", async
   expect(readReplies).not.toHaveBeenCalled();
   expect(view.host.textContent).toContain("Only the host can see your reply.");
 });
-it("asks before it uses the person's account at the host, naming both addresses", async () => {
+it("asks before it uses the person's account at the host, naming the address", async () => {
   const denied = Object.assign(new Error("no"), { status: 403 });
   read.invitation.mockRejectedValueOnce(denied).mockResolvedValue(event);
   const grantResource = vi.fn().mockResolvedValue({});
@@ -342,13 +353,25 @@ it("asks before it uses the person's account at the host, naming both addresses"
   const session = solid({ grantResource });
   const view = await mount(h(GuestInvitation, { url: event.url, session, onOpened }));
   expect(view.host.textContent).toContain("only for invited guests");
-  expect(view.host.textContent).toContain("host.example/events/e/index.ttl");
-  expect(view.host.textContent).toContain("host.example/events/e/rsvps/");
+  // The event's own folder, for its details, its photo and its replies.
+  expect([...view.host.querySelectorAll("li")].map((row) => row.textContent)).toEqual([
+    "host.example/events/e/",
+  ]);
   expect(grantResource).not.toHaveBeenCalled();
   await press(view.host, "Open with your account");
-  expect(grantResource.mock.calls).toEqual([[event.url], ["https://host.example/events/e/rsvps/"]]);
+  expect(grantResource.mock.calls).toEqual([["https://host.example/events/e/"]]);
   await vi.waitFor(() => expect(onOpened).toHaveBeenCalledWith(event));
   expect(view.host.querySelector("h1")?.textContent).toBe("Supper");
+});
+it("asks for no more than the event and its replies where its folder may hold other things", async () => {
+  read.invitation
+    .mockRejectedValueOnce(Object.assign(new Error("no"), { status: 403 }))
+    .mockResolvedValue(event);
+  const grantResource = vi.fn().mockResolvedValue({});
+  const url = "https://host.example/papers/supper.ttl";
+  const view = await mount(h(GuestInvitation, { url, session: solid({ grantResource }) }));
+  await press(view.host, "Open with your account");
+  expect(grantResource.mock.calls).toEqual([[url], ["https://host.example/papers/rsvps/"]]);
 });
 it("explains an invitation that cannot be opened, without offering what would not help", async () => {
   read.invitation.mockRejectedValue(Object.assign(new Error("no"), { status: 401 }));
@@ -836,8 +859,8 @@ it("deletes a draft at once, and offers Undo until it has worked", async () => {
   await act(async () => again.action.onClick());
   expect(notices.success).toHaveBeenLastCalledWith("'Supper' is back");
   expect(restore.mock.calls).toEqual([
-    [draft, guests],
-    [draft, guests],
+    [draft, guests, undefined],
+    [draft, guests, undefined],
   ]);
 });
 // Nothing offered to bring back the guests that a deletion had taken before it failed.
@@ -860,7 +883,7 @@ it("offers Undo for an event that was deleted only in part, with the guests it h
   const [message, offer] = notices.error.mock.lastCall as [string, Undo];
   expect(message).toContain("or only part of it");
   await act(async () => offer.action.onClick());
-  expect(restore).toHaveBeenCalledWith(draft, guests);
+  expect(restore).toHaveBeenCalledWith(draft, guests, undefined);
   expect(notices.success).toHaveBeenCalledWith("'Supper' is back");
   expect(onDeleted).not.toHaveBeenCalled();
   // A refusal took nothing, so there is nothing to undo.
@@ -930,7 +953,15 @@ it("holds a date and time pair for each end, with nothing repeated under them", 
   expect(leave()).toBe(true);
   await change(field("End time"), "");
   await submitForm(view.host, "Save changes");
-  expect(view.host.querySelector('[role="alert"]')?.textContent).toBe("Add a time to the end.");
+  const wrong = view.host.querySelector('[role="alert"]') as HTMLElement;
+  expect(wrong.textContent).toBe("Add a time to the end.");
+  // The message belongs to the end's fields, for whoever hears the form.
+  expect(document.activeElement).toBe(field("End date"));
+  for (const label of ["End date", "End time"]) {
+    expect(field(label)?.getAttribute("aria-invalid")).toBe("true");
+    expect(field(label)?.getAttribute("aria-describedby")).toBe(wrong.id);
+  }
+  expect(field("Start date")?.getAttribute("aria-invalid")).not.toBe("true");
   await change(field("End date"), "");
   await submitForm(view.host, "Save changes");
   expect(save.mock.lastCall?.[0]).toMatchObject({ startDate: new Date("2099-02-03T18:00:00Z") });
@@ -989,4 +1020,178 @@ it("needs a guest before it publishes to invited people, but not to save a draft
     expect.objectContaining({ added: [] }),
     expect.any(Function),
   );
+});
+
+const moved = (patch: Partial<Invitation>) => ({ ...event, etag: '"two"', ...patch });
+const telling = (host: ParentNode) => host.querySelector(".ev-tell");
+/** Save an edit whose outcome is `saved`, as the list then shows it. */
+async function save(
+  view: Awaited<ReturnType<typeof mount>>,
+  controller: ReturnType<typeof organise>,
+  saved: Invitation,
+) {
+  await press(view.host, "Edit");
+  controller.submit.mockResolvedValueOnce(saved);
+  await submitForm(view.host, "Save changes");
+  await view.render(detail(saved));
+}
+it("asks whether to tell guests when the time or place changed, and tells nobody until then", async () => {
+  const guests = [guest("cleo", "Cleo"), guest("maya", "Maya")];
+  const controller = organise({}, guests);
+  const view = await mount(detail());
+  await save(view, controller, moved({ name: "Dinner" }));
+  // A new name doesn't change anybody's plans.
+  expect(telling(view.host)).toBeNull();
+  const later = moved({ name: "Dinner", startDate: new Date("2099-02-01T19:00:00Z") });
+  await save(view, controller, later);
+  expect(telling(view.host)?.textContent).toContain("You changed the time.");
+  expect(view.host.querySelector('.sr-only[role="status"]')?.textContent).toContain(
+    "haven't been told",
+  );
+  const both = { ...later, location: "The long barn" };
+  await save(view, controller, both);
+  expect(telling(view.host)?.textContent).toContain("You changed the time and place.");
+  expect(after.changing).not.toHaveBeenCalled();
+  expect(controller.repository.notify).not.toHaveBeenCalled();
+  await press(view.host, "Tell 2 guests");
+  expect(after.changing).toHaveBeenCalledWith(expect.anything(), both, {
+    // As it was before the first change that nobody has heard of.
+    before: expect.objectContaining({ startDate: event.startDate }),
+    guests,
+    rest: undefined,
+  });
+  expect(telling(view.host)).toBeNull();
+});
+it("stops asking when the guests aren't to be told, or the change was taken back", async () => {
+  const controller = organise({}, [guest("cleo", "Cleo")]);
+  const view = await mount(detail());
+  await save(view, controller, moved({ onlineUrl: "https://meet.example/a" }));
+  expect(telling(view.host)?.textContent).toContain("You changed the online link.");
+  await press(view.host, "Email guests");
+  expect(after.email).toHaveBeenCalledOnce();
+  expect(telling(view.host)).not.toBeNull();
+  await save(view, controller, moved({}));
+  expect(telling(view.host)).toBeNull();
+  await save(view, controller, moved({ location: "Elsewhere" }));
+  await press(view.host, "Not now");
+  expect(telling(view.host)).toBeNull();
+  expect(after.changing).not.toHaveBeenCalled();
+});
+it("doesn't ask about a draft, an event that is over, or one that nobody knows of", async () => {
+  const controller = organise({}, [guest("cleo", "Cleo")]);
+  const view = await mount(detail({ ...event, publication: "draft" }));
+  await press(view.host, "Edit");
+  const draft = moved({ publication: "draft", location: "Elsewhere" });
+  controller.submit.mockResolvedValueOnce(draft);
+  await submitForm(view.host.querySelector("form.ev-form")?.parentElement as Element, "Save draft");
+  await view.render(detail(draft));
+  expect(telling(view.host)).toBeNull();
+  const past = { ...event, startDate: new Date("2020-02-01T18:00:00Z") };
+  const over = await mount(detail(past));
+  await save(over, controller, { ...past, location: "Elsewhere" });
+  expect(telling(over.host)).toBeNull();
+  const alone = organise();
+  const empty = await mount(detail());
+  await save(empty, alone, moved({ location: "Elsewhere" }));
+  expect(telling(empty.host)).toBeNull();
+});
+it("lets a published event be opened to its link only after asking", async () => {
+  const openToLink = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+  organise({ openToLink }, [guest("cleo", "Cleo")]);
+  const view = await mount(detail());
+  const ask = async () => {
+    await press(view.host, "Let anyone with the link open it");
+    return view.host.querySelector('[role="dialog"]') as Element;
+  };
+  expect((await ask()).textContent).toContain("without an account");
+  // Raw replies are never listed for everyone, so what guests can see of each other goes.
+  expect((await ask()).textContent).toContain("no longer see each other's replies");
+  expect(openToLink).not.toHaveBeenCalled();
+  await press(await ask(), "Let anyone open it");
+  expect(openToLink).toHaveBeenCalledWith(event);
+  expect(notices.success).not.toHaveBeenCalled();
+  await press(await ask(), "Let anyone open it");
+  expect(notices.success.mock.lastCall?.[0]).toBe("Anyone with the link can open it now");
+  const link = await mount(detail({ ...event, visibility: "link" }));
+  expect(buttonIn(link.host, "Let anyone with the link open it")).toBeUndefined();
+});
+const PNG = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+const cover = `https://host.example/events/e/cover-${"a".repeat(32)}.png`;
+/** The host's pod answers for the photo as long as it is there. */
+function pod(photo: { there: boolean }) {
+  const { session } = context.value as { session: PodSession };
+  const fetch = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+    photo.there
+      ? new Response(PNG, { headers: { "content-type": "text/html" } })
+      : new Response(null, { status: 404 }),
+  );
+  context.value = { ...context.value, session: { ...session, mode: "demo", fetch } };
+  return fetch;
+}
+it("keeps the photo of a deleted draft for Undo, and gives a duplicate one of its own", async () => {
+  const guests = [guest("cleo", "Cleo")];
+  const restore = vi.fn().mockResolvedValue(true);
+  organise({ remove: vi.fn().mockResolvedValue(true), restore }, guests);
+  const photo = { there: true };
+  pod(photo);
+  const draft = { ...event, publication: "draft" as const, image: cover };
+  const onDuplicate = vi.fn();
+  const view = await mount(detail(draft, { onDuplicate }));
+  await press(view.host, "Duplicate");
+  await vi.waitFor(() => expect(onDuplicate).toHaveBeenCalledWith(draft, guests, expect.any(Blob)));
+  await press(view.host, "Delete");
+  await vi.waitFor(() => expect(notices.success).toHaveBeenCalled());
+  photo.there = false;
+  const [, offer] = notices.success.mock.lastCall as [string, Undo];
+  await act(async () => offer.action.onClick());
+  expect(restore.mock.lastCall?.[2]).toBeInstanceOf(Blob);
+  expect(restore.mock.lastCall?.[2].size).toBe(PNG.length);
+});
+it("says when a duplicate couldn't take the photo along", async () => {
+  organise();
+  pod({ there: false });
+  const onDuplicate = vi.fn();
+  const about = { ...event, image: cover };
+  const view = await mount(detail(about, { onDuplicate }));
+  await press(view.host, "Duplicate");
+  await vi.waitFor(() => expect(onDuplicate).toHaveBeenCalledWith(about, [], undefined));
+  expect(notices.warning.mock.lastCall?.[0]).toContain("couldn't be copied");
+});
+it("emails everyone who was invited or replied, and copies who is coming", async () => {
+  organise({}, [guest("cleo", "Cleo")]);
+  vi.mocked(readReplies).mockResolvedValue({
+    ...page,
+    total: 1,
+    replies: [reply("Tavi", { agent: "https://tavi.example/me", additionalGuests: 1 })],
+  });
+  const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("no"));
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  const view = await mount(detail({ ...event, visibility: "link" }));
+  await press(view.host, "Email guests");
+  expect(after.email.mock.lastCall?.[1]).toEqual([
+    "https://cleo.example/me",
+    "https://tavi.example/me",
+  ]);
+  await press(view.host, "Copy guest list");
+  expect(writeText.mock.lastCall?.[0]).toContain("- Tavi +1");
+  await vi.waitFor(() => expect(notices.success).toHaveBeenCalledWith("Guest list copied"));
+  await press(view.host, "Copy guest list");
+  await vi.waitFor(() => expect(notices.error).toHaveBeenCalledOnce());
+});
+it("says how many extra guests are coming, and tells guests how many places are left", async () => {
+  const replies = [
+    reply("cleo", { agent: "https://cleo.example/me", additionalGuests: 2 }),
+    reply("maya", { agent: "https://maya.example/me" }),
+  ];
+  const guests = [guest("cleo", "Cleo"), guest("maya", "Maya")];
+  vi.mocked(readReplies).mockResolvedValue({ ...page, total: 2, replies });
+  const about = { ...event, capacity: 7 };
+  const host = await mount(h(Replies, { about, fetch: vi.fn(), invitees: guests }));
+  expect(host.host.textContent).toContain("4 going, including 2 extra guests.");
+  const mine = await mount(h(Replies, { about, fetch: vi.fn(), organiser: false }));
+  expect(mine.host.textContent).toContain("3 places left of 7.");
+  // One reply that can't be read makes the count a guess, so nothing is said.
+  vi.mocked(readReplies).mockResolvedValue({ ...page, total: 3, invalid: 1, replies });
+  const unsure = await mount(h(Replies, { about, fetch: vi.fn(), organiser: false }));
+  expect(unsure.host.textContent).not.toContain("places left");
 });

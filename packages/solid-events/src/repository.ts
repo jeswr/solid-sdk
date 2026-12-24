@@ -44,7 +44,7 @@ import {
   sharing,
   withdrawReplyRead,
 } from "./access.js";
-import { describeCover, isCoverOf, ownCover } from "./cover.js";
+import { coverAddress, describeCover, isCoverOf, ownCover } from "./cover.js";
 import {
   EVENT_STATUS,
   type EventData,
@@ -921,7 +921,7 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
   ): Promise<UpdatedInvitation> {
     data = { ...data };
     existing = { ...existing };
-    if (cover) data.image = new URL((await describeCover(cover)).name, existing.url).href;
+    if (cover) data.image = await coverAddress(existing.url, cover);
     if (existing.publication === "draft" && !guestListAvailable(data))
       data.guestListVisible = false;
     validateEvent(data);
@@ -1116,7 +1116,7 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
       // invitation content is never written under public inheritance.
       await container(storage, storageRoot, "events");
       const { url: folder, isNew } = await container(storage, base, id);
-      if (cover) data.image = new URL((await describeCover(cover)).name, folder).href;
+      if (cover) data.image = await coverAddress(folder, cover);
       const earlier = attempts.get(id) ?? [];
       const tries = [...earlier, { data, invitees }];
       attempts.set(id, tries);

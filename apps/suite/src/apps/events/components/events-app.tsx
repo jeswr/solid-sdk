@@ -92,6 +92,7 @@ function EventsWorkspace() {
     id: string;
     template?: Partial<Invitation>;
     invitees?: readonly InviteeData[];
+    cover?: Blob | undefined;
   }>();
   const create = (from: Omit<NonNullable<typeof creating>, "id"> = {}) =>
     setCreating({ ...from, id: crypto.randomUUID() });
@@ -134,6 +135,7 @@ function EventsWorkspace() {
         cancelled: lists.cancelled.length,
       };
   const waiting = invited.rows.filter((row) => !row.response && !row.over).length;
+  const changed = invited.rows.filter((row) => row.response && row.news && !row.over).length;
   const open = place.invitation ?? place.event;
   // Opening moves focus to the event's title, and Back returns it to the card it came from.
   const last = useRef(open);
@@ -197,8 +199,8 @@ function EventsWorkspace() {
             event={event}
             back={back(filterOf(event, now), labelOf(filterOf(event, now)))}
             focus={arrived.current}
-            onDuplicate={(source, invitees) =>
-              create({ template: duplicateOf(source, now), invitees })
+            onDuplicate={(source, invitees, cover) =>
+              create({ template: duplicateOf(source, now), invitees, cover })
             }
             onEditing={setEditing}
             onDeleted={() => router.replace(eventsHref({ view: place.view }))}
@@ -234,6 +236,13 @@ function EventsWorkspace() {
               <p className="ev-notice">
                 <Link href={eventsHref({ view: "invited" })}>
                   {count(waiting, "invitation is", "invitations are")} waiting for your reply
+                </Link>
+              </p>
+            )}
+            {place.view === "upcoming" && changed > 0 && (
+              <p className="ev-notice">
+                <Link href={eventsHref({ view: "invited" })}>
+                  {count(changed, "event", "events")} you replied to may have changed
                 </Link>
               </p>
             )}
@@ -291,11 +300,12 @@ function EventsWorkspace() {
           onClose={() => setCreating(undefined)}
           template={creating.template}
           invitees={creating.invitees}
-          onSave={async (data, { added, send }, isOpen) => {
+          cover={creating.cover}
+          onSave={async (data, { added, send, cover }, isOpen) => {
             const { id } = creating;
             let saved: Invitation;
             try {
-              saved = await controller.submit(data, { added, removed: [] }, undefined, id);
+              saved = await controller.submit(data, { added, removed: [], cover }, undefined, id);
             } catch (error) {
               if (!(error instanceof PublicationError)) throw error;
               // The event is in the pod: only sharing it failed, which its own page can repeat.

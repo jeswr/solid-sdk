@@ -330,3 +330,60 @@ it("has no invitations to show for someone without an inbox, which is not an err
   await vi.waitFor(() => expect(invited.status).toBe("ready"));
   expect(invited.rows).toEqual([]);
 });
+it("puts an answered invitation first when a later notice says that it changed", () => {
+  const seen = (id: string) => {
+    const [row] = remember(ME, event(id));
+    if (!row) throw new Error("Not remembered");
+    return { ...row, seen: new Date("2027-01-01T10:00:00Z") };
+  };
+  const known = [seen("a"), seen("b"), seen("c")];
+  const notice = (id: string, summary: string | undefined, published: string) =>
+    claimOf(
+      {
+        url: `${STORAGE}inbox/${id}`,
+        types: [],
+        object: event(id).url,
+        actor: `${HOST}me`,
+        published,
+        ...(summary && { summary }),
+      } as InboxNotification,
+      STORAGE,
+    )?.value as Claim;
+  const changed = "An event you were invited to has changed";
+  const rows = (claims: Claim[]) =>
+    invitedRows(claims, known, () => RSVP_RESPONSE.yes, now).map(({ url, news }) => [
+      url.split("/")[4],
+      news,
+    ]);
+  expect(
+    rows([
+      notice("c", changed, "2027-01-01T11:00:00Z"),
+      notice("b", "An event you were invited to is cancelled", "2027-01-01T11:00:00Z"),
+      notice("a", "Anything else", "2027-01-01T11:00:00Z"),
+    ]),
+  ).toEqual([
+    ["b", "cancelled"],
+    ["c", "changed"],
+    ["a", undefined],
+  ]);
+  // Opened since, or dated further ahead than a clock is out.
+  for (const when of ["2027-01-01T09:00:00Z", "2027-02-01T11:00:00Z"])
+    expect(rows([notice("c", changed, when)]).map(([, news]) => news)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+});
+it("keeps when and where an event was to be with the reply, and drops what isn't a date", () => {
+  const about = event("a", { location: "The hall", endDate: new Date("2027-02-01T20:00:00Z") });
+  writeReceipt(ME, about.url, { response: RSVP_RESPONSE.yes } as never, about);
+  expect(readReceipt(ME, about.url)?.about).toEqual({
+    startDate: about.startDate,
+    endDate: about.endDate,
+    location: "The hall",
+  });
+  for (const broken of [null, 1, {}, { startDate: "soon" }]) {
+    localStorage.setItem(`events:reply:${ME}:${about.url}`, JSON.stringify({ about: broken }));
+    expect(readReceipt(ME, about.url)).toEqual({});
+  }
+});

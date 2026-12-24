@@ -10,6 +10,7 @@ import { hostOf, moment, period } from "../lib/format";
 import { type InvitedRow, responseText, senderText } from "../lib/invitations";
 import { replyOverview, tallyText } from "../lib/overview";
 import { useReplies } from "../state/replies";
+import { EventPhoto } from "./event-photo";
 import { statusOf } from "./event-view";
 
 function Card({
@@ -18,6 +19,7 @@ function Card({
   href,
   date,
   children,
+  photo,
   aside,
 }: {
   /** The event's address, by which focus finds the card again after Back. */
@@ -26,6 +28,7 @@ function Card({
   href: string;
   date?: Date | undefined;
   children: ReactNode;
+  photo?: ReactNode;
   aside?: ReactNode;
 }) {
   return (
@@ -48,6 +51,7 @@ function Card({
         </h2>
         {children}
       </div>
+      {photo}
       {aside}
     </article>
   );
@@ -75,7 +79,13 @@ export function EventCard({
   );
   const { tally, replies } = replyOverview(summary, [], false);
   return (
-    <Card id={event.url} name={event.name} href={href} date={event.startDate}>
+    <Card
+      id={event.url}
+      name={event.name}
+      href={href}
+      date={event.startDate}
+      photo={<EventPhoto event={event} fetch={fetch} className="ev-card-photo" />}
+    >
       <p>{period(event, now, false)}</p>
       <p>{event.location ?? (event.onlineUrl ? "Online" : "No place set yet")}</p>
       <p className="ev-card-foot">
@@ -143,10 +153,17 @@ export function InvitedCard({
         ) : row.over ? (
           <Badge variant="secondary">Ended</Badge>
         ) : null}
+        {row.news && !row.over && (
+          <span className="ev-news">
+            {row.news === "changed"
+              ? "A message says this has changed. Open it to see."
+              : "A message says this is cancelled. Open it to check."}
+          </span>
+        )}
         {row.response ? (
           <span>You replied: {responseText(row.response)}</span>
         ) : known ? (
-          !row.over && <span>You haven't replied yet</span>
+          !row.over && !row.news && <span>You haven't replied yet</span>
         ) : (
           <span>Open it to see what it is and reply</span>
         )}

@@ -188,8 +188,8 @@ invitation is saved and fully usable, and `registerInTypeIndex(invitation)` retr
 
 `publicEventFetch` wraps the caller's credential-bounded transport with guarded-fetch and refuses redirects.
 Foreign URLs are read only in the browser. Node consumers must inject a DNS-pinned transport according to
-guarded-fetch's contract. Remote descriptions are plain text. Validated HTTP(S) cover images load only on the organiser
-detail and invite page, with lazy loading and no referrer.
+guarded-fetch's contract. Remote descriptions are plain text. A validated HTTP(S) cover image on another website is
+only an address here: the app loads it when the reader asks, lazily and with no referrer.
 
 ### Cover photo
 

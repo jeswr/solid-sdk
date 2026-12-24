@@ -15,6 +15,7 @@ import { Button, Input, Label, Textarea, toast } from "@jeswr/suite-ui";
 import { Check, CircleHelp, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
+import { changedText, changesBetween, type WhenWhere, whenWhere } from "../lib/changes";
 import { moment } from "../lib/format";
 import { readReceipt, responseText, writeReceipt } from "../lib/invitations";
 
@@ -42,6 +43,8 @@ export function RsvpPanel({
   const [response, setResponse] = useState<RsvpData["response"]>(RSVP_RESPONSE.yes);
   const [sent, setSent] = useState<RsvpData["response"]>();
   const [sending, setSending] = useState(false);
+  /** When and where the event was to be, when this person last answered. */
+  const [answered, setAnswered] = useState<WhenWhere>();
   const [name, setName] = useState(session?.displayName ?? "");
   const [extra, setExtra] = useState("0");
   const [comment, setComment] = useState("");
@@ -57,6 +60,7 @@ export function RsvpPanel({
       setResponse(receipt.response);
       setSent(receipt.response);
       confirmed.current = receipt.response;
+      setAnswered(receipt.about);
     }
     if (receipt?.displayName !== undefined) setName(receipt.displayName);
     if (receipt?.additionalGuests !== undefined) setExtra(String(receipt.additionalGuests));
@@ -68,6 +72,7 @@ export function RsvpPanel({
   }, [event.url, session?.webId]);
   const closed = event.eventStatus !== EVENT_STATUS.scheduled || event.publication !== "published";
   const over = (event.endDate ?? event.startDate) < new Date();
+  const changes = !own && sent && answered && !over ? changesBetween(answered, event) : [];
   const deadlinePassed = event.rsvpDeadline && event.rsvpDeadline < new Date();
   return (
     <section className="ev-rsvp ev-panel" aria-labelledby={`${id}-title`}>
@@ -117,7 +122,8 @@ export function RsvpPanel({
                 confirmed.current = response;
                 if (generation !== revision.current) return;
                 setSending(false);
-                writeReceipt(session?.webId, event.url, reply);
+                writeReceipt(session?.webId, event.url, reply, event);
+                setAnswered(whenWhere(event));
                 onReply(result);
                 toast.success(own ? "You're on the list" : "Your reply has been sent");
               },
@@ -130,6 +136,21 @@ export function RsvpPanel({
             );
           }}
         >
+          {changes.length > 0 && (
+            <div className="ev-notice ev-changed">
+              <p>
+                <strong>The host changed {changedText(changes)} since you replied.</strong> Is your
+                answer still right?
+              </p>
+              <ul>
+                {changes.map(({ what, was }) => (
+                  <li key={what}>
+                    {was ? `The ${what} was ${was}.` : `There was no ${what} before.`}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           <fieldset className="ev-response" aria-label="Your answer">
             {RESPONSES.map(([value, Icon]) => (
               <Button

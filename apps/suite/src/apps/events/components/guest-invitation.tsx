@@ -18,7 +18,7 @@ import { useDisplayNames } from "@/lib/profile/use-display-names";
 import type { PodSession } from "@/lib/session/pod-session";
 import { calendarEntry } from "../lib/calendar";
 import { hostOf } from "../lib/format";
-import { inOrganisersPod } from "../lib/invitations";
+import { eventFolder, inOrganisersPod } from "../lib/invitations";
 import { calendarFileName } from "../lib/links";
 import { useReplies } from "../state/replies";
 import { invitationFetch } from "../state/transport";
@@ -122,7 +122,10 @@ export function GuestInvitation({
       />
     );
   const document = eventDocumentUrl(url);
-  const addresses = [document, new URL("rsvps/", document).href];
+  // The event's own folder holds its details, its photo and its replies. An event that isn't where
+  // events are kept may share a folder with anything, so only its own two addresses are asked for.
+  const folder = eventFolder(document);
+  const addresses = folder ? [folder] : [document, new URL("rsvps/", document).href];
   return (
     <section className="ev-panel ev-consent">
       <h1>This invitation is only for invited guests</h1>
@@ -130,7 +133,7 @@ export function GuestInvitation({
         url={addresses}
         kind="invitation"
         open={async () => {
-          // Both grants start in the click; the browser's user activation covers them together.
+          // The grants start in the click; the browser's user activation covers them together.
           await Promise.all(addresses.map((address) => grant(address)));
           try {
             show(await read());
@@ -174,6 +177,7 @@ function ReadyInvitation({
       {notice}
       <EventHeader
         event={event}
+        fetch={fetch}
         focus={focus}
         host={
           vouched

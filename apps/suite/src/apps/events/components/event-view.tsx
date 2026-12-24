@@ -1,11 +1,13 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { EVENT_STATUS, type Invitation, validateHttpUrl } from "@jeswr/solid-events";
+import { EVENT_STATUS, type Invitation, ownCover, validateHttpUrl } from "@jeswr/solid-events";
 import { Badge, Button } from "@jeswr/suite-ui";
 import { CalendarDays, Globe2, MapPin, UserRound } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { AppHeading } from "@/shell/app-frame";
 import { period } from "../lib/format";
+import { mapHref } from "../lib/links";
+import { EventPhoto } from "./event-photo";
 
 /** What an event's state is called, or undefined for one that is simply on. */
 export function statusOf(event: Invitation, now = new Date()): string | undefined {
@@ -14,9 +16,10 @@ export function statusOf(event: Invitation, now = new Date()): string | undefine
   if (event.publication === "draft") return "Draft";
   return (event.endDate ?? event.startDate) < now ? "Ended" : undefined;
 }
-function coverOf(event: Invitation): string | undefined {
+/** An image on another website. The event's own photo is no such thing. */
+function elsewhere(event: Invitation): string | undefined {
   try {
-    return event.image ? validateHttpUrl(event.image).href : undefined;
+    return event.image && !ownCover(event) ? validateHttpUrl(event.image).href : undefined;
   } catch {
     /* Invalid images are never requested. */
     return undefined;
@@ -26,12 +29,15 @@ function coverOf(event: Invitation): string | undefined {
 /** The top of an event for its organiser and its guests alike: what, when, where and actions. */
 export function EventHeader({
   event,
+  fetch,
   own = false,
   host,
   actions,
   focus = false,
 }: {
   event: Invitation;
+  /** What read the event, which also reads its photo. */
+  fetch: typeof globalThis.fetch;
   /** The organiser's own event, whose cover image they chose. */
   own?: boolean;
   host?: ReactNode;
@@ -44,10 +50,11 @@ export function EventHeader({
   useEffect(() => {
     if (focus) title.current?.focus();
   }, [focus]);
-  const image = coverOf(event);
+  const image = elsewhere(event);
   const status = statusOf(event);
   return (
     <header className="ev-head">
+      <EventPhoto event={event} fetch={fetch} className="ev-cover-image" />
       {image && (own || showImage) && (
         // biome-ignore lint/performance/noImgElement: foreign pod images must load in the browser without a server image proxy
         <img
@@ -72,7 +79,15 @@ export function EventHeader({
         {(event.location || event.address) && (
           <li>
             <MapPin size={18} aria-hidden="true" />
-            <span>{[event.location, event.address].filter(Boolean).join(", ")}</span>
+            <span>
+              {event.location && <span className="ev-place">{event.location}</span>}
+              {event.address && (
+                <a href={mapHref(event.address)} target="_blank" rel="noreferrer">
+                  {event.address}
+                  <span className="sr-only"> (opens a map)</span>
+                </a>
+              )}
+            </span>
           </li>
         )}
         {event.onlineUrl && (

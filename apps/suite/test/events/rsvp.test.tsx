@@ -104,3 +104,41 @@ it("limits additional guests to twenty in the RSVP form", async () => {
     "20",
   );
 });
+it("says what the host changed since the reply, until it is answered again", async () => {
+  localStorage.clear();
+  const fetch = vi.fn(async (input: RequestInfo | URL) => {
+    const location = new URL("one.ttl", String(input)).href;
+    return new Response(null, { status: 201, headers: { location } });
+  });
+  const onReply = vi.fn();
+  const send = async (view: Awaited<ReturnType<typeof mount>>) => {
+    await act(() => submit(view.host.querySelector("form") as HTMLFormElement));
+    await vi.waitFor(() => expect(onReply).toHaveBeenCalled());
+    onReply.mockClear();
+  };
+  const props = { fetch, onReply, session: undefined };
+  localStorage.setItem(
+    `events:reply:anonymous:${event.url}`,
+    JSON.stringify({ guestKey: "k", displayName: "Tavi" }),
+  );
+  const first = await mount(h(RsvpPanel, { ...props, event: { ...event, location: "The hall" } }));
+  await send(first);
+  expect(first.host.querySelector(".ev-changed")).toBeNull();
+  await first.unmount();
+  const changed = {
+    ...event,
+    location: "The long barn",
+    onlineUrl: "https://meet.example/a",
+  };
+  const again = await mount(h(RsvpPanel, { ...props, event: changed }));
+  const said = again.host.querySelector(".ev-changed")?.textContent;
+  expect(said).toContain("The host changed the place and online link since you replied.");
+  expect(said).toContain("The place was The hall.");
+  expect(said).toContain("There was no online link before.");
+  await send(again);
+  expect(again.host.querySelector(".ev-changed")).toBeNull();
+  await again.unmount();
+  // The host made the change, and doesn't need to hear of it.
+  const own = await mount(h(RsvpPanel, { ...props, event, own: true }));
+  expect(own.host.querySelector(".ev-changed")).toBeNull();
+});

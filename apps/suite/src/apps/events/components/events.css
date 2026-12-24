@@ -199,6 +199,95 @@
   object-fit: cover;
   border-radius: var(--radius-lg);
 }
+/* An event's own photo. Its box is there before it has loaded, so that nothing moves. */
+.ev-photo {
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
+}
+.ev-photo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.ev-photo.ev-cover-image {
+  aspect-ratio: 5 / 2;
+}
+.ev-photo.ev-card-photo {
+  flex: none;
+  align-self: stretch;
+  width: 5.5rem;
+  max-height: 6.5rem;
+  border-radius: var(--radius-md);
+}
+.ev-photo-field {
+  display: grid;
+  gap: var(--space-2);
+}
+.ev-photo.ev-photo-preview {
+  aspect-ratio: 5 / 2;
+  max-height: 10rem;
+  width: 100%;
+}
+.ev-photo-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.ev-form .ev-file {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--control-h);
+  margin: 0;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--input);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  font-weight: 500;
+  cursor: pointer;
+}
+.ev-form .ev-file:hover {
+  background: var(--surface-2);
+}
+.ev-file:has(input:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.ev-camera {
+  display: none;
+}
+@media (pointer: coarse) {
+  .ev-form .ev-camera {
+    display: inline-flex;
+  }
+}
+@media (pointer: fine) {
+  .ev-form .ev-camera {
+    display: none;
+  }
+}
+.ev-place:not(:last-child)::after {
+  content: ", ";
+}
+.ev-tell {
+  margin-bottom: var(--space-5);
+  border-color: var(--primary);
+}
+.ev-news {
+  color: var(--primary);
+  font-weight: 500;
+}
+.ev-changed {
+  margin: 0;
+}
+.ev-changed ul {
+  margin: var(--space-1) 0 0;
+  padding-inline-start: var(--space-5);
+  list-style: disc;
+}
 .ev-facts {
   display: grid;
   gap: var(--space-2);
@@ -388,6 +477,7 @@
   width: 100%;
 }
 .ev-dialog {
+  --ev-dialog-pad: 1.5rem;
   max-height: calc(100dvh - var(--space-8));
   overflow-y: auto;
 }
@@ -405,22 +495,37 @@
   gap: var(--space-4);
   align-items: start;
 }
-.ev-when {
+/* What a field is for, beside it. */
+.ev-row {
   display: grid;
-  grid-template-columns: 4.25rem minmax(0, 1fr) minmax(7.375rem, 0.7fr);
+  grid-template-columns: 4.25rem minmax(0, 1fr);
   align-items: center;
   gap: var(--space-2);
 }
+.ev-form .ev-row > label {
+  margin: 0;
+  font-weight: 400;
+}
+.ev-when {
+  grid-template-columns: 4.25rem minmax(0, 1fr) minmax(7.375rem, 0.7fr);
+}
+.ev-when > .ev-error {
+  grid-column: 2 / -1;
+}
+.ev-add {
+  justify-self: start;
+  margin-inline-start: 4.25rem;
+}
 .ev-section {
   display: grid;
-  gap: var(--space-4);
+  gap: var(--space-2);
   min-width: 0;
   margin: 0;
   padding: var(--space-4) 0 0;
   border: 0;
   border-top: 1px solid var(--border);
 }
-.ev-section > legend {
+.ev-section > legend:not(.sr-only) {
   float: left;
   width: 100%;
   padding: 0;
@@ -481,7 +586,19 @@
 }
 .ev-form-buttons {
   justify-content: end;
-  padding-top: var(--space-2);
+}
+/* In reach however far the form is scrolled. */
+.ev-form-foot {
+  position: sticky;
+  bottom: calc(-1 * var(--ev-dialog-pad));
+  z-index: 1;
+  display: grid;
+  gap: var(--space-2);
+  margin: 0 calc(-1 * var(--ev-dialog-pad)) calc(-1 * var(--ev-dialog-pad));
+  padding: var(--space-3) var(--ev-dialog-pad);
+  padding-bottom: max(var(--space-3), env(safe-area-inset-bottom));
+  border-top: 1px solid var(--border);
+  background: var(--surface);
 }
 
 .ev-public {

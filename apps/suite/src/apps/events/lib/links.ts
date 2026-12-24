@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import type { Invitation } from "@jeswr/solid-events";
 import { decodeRef, encodeRef } from "@/lib/refs";
+import { placeOf, type WhenWhere } from "./changes";
 import { period } from "./format";
 import type { EventFilter } from "./forms";
 
@@ -44,6 +45,10 @@ export function readPlace(query: Pick<URLSearchParams, "get">): Place {
   };
 }
 
+/** A street address, or a place's name when that is all there is, on a map. */
+export const mapHref = (place: string): string =>
+  `https://www.openstreetmap.org/search?${new URLSearchParams({ query: place })}`;
+
 /** The page a guest opens, signed in or not. */
 export function guestPage(url: string, origin: string): string {
   const page = new URL("/events/view", origin);
@@ -68,7 +73,7 @@ export function invitationEmail(
   link: string,
   to: readonly string[] = [],
 ): string {
-  const place = [event.location, event.address].filter(Boolean).join(", ");
+  const place = placeOf(event);
   return addressed(to, `Invitation: ${event.name}`, [
     `You're invited to ${event.name}.`,
     `When: ${period(event)}`,
@@ -84,6 +89,28 @@ export function cancellationEmail(event: Invitation, to: readonly string[] = [])
     `${event.name} is cancelled.`,
     `It was planned for: ${period(event)}`,
   ]);
+}
+/** The same, to say what is new about when and where it is. */
+export function changeEmail(
+  event: Invitation,
+  before: WhenWhere,
+  link: string,
+  to: readonly string[] = [],
+): string {
+  const now = placeOf(event);
+  const [when, then] = [period(event), period(before)];
+  return addressed(to, `Changed: ${event.name}`, [
+    `${event.name} has changed.`,
+    `When: ${when}${when === then ? "" : `\n(It was: ${then})`}`,
+    now &&
+      `Where: ${now}${placeOf(before) && placeOf(before) !== now ? `\n(It was: ${placeOf(before)})` : ""}`,
+    event.onlineUrl && `Online: ${event.onlineUrl}`,
+    `Is your reply still right? You can change it here:\n${link}`,
+  ]);
+}
+/** An empty message to the guests, for whatever the host wants to say. */
+export function guestsEmail(event: Invitation, link: string, to: readonly string[] = []): string {
+  return addressed(to, event.name, [`\n\n${event.name}\n${period(event)}\n${link}`]);
 }
 /** A file name for an event's calendar file, on any system. */
 export function calendarFileName(name: string): string {

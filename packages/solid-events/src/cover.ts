@@ -53,6 +53,11 @@ export async function describeCover(cover: Blob): Promise<{ name: string; type: 
   return { name: `cover-${name.join("")}.${EXTENSIONS[type]}`, type };
 }
 
+/** Where a photo goes when it is saved as the cover of the event at `eventUrl`. */
+export async function coverAddress(eventUrl: string, cover: Blob): Promise<string> {
+  return new URL((await describeCover(cover)).name, eventUrl).href;
+}
+
 /** Read an event's own cover through the transport that reads the event. The bytes decide whether
  * it is a picture; what the server calls it is not believed. */
 export async function readCover(
