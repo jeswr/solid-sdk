@@ -31,8 +31,11 @@ export function MoneySelect({
   options,
   disabled = false,
   placeholder = "",
+  error,
 }: {
   label: string;
+  /** What is wrong with the choice. The field takes focus when this appears. */
+  error?: string | undefined;
   /** Shown while nothing is chosen. */
   placeholder?: string;
   value: string;
@@ -41,11 +44,18 @@ export function MoneySelect({
   disabled?: boolean | undefined;
 }) {
   const id = useId();
+  useEffect(() => {
+    if (error) document.getElementById(id)?.focus();
+  }, [error, id]);
   return (
     <div className="mon-field">
       <label htmlFor={id}>{label}</label>
       <Select value={value} onValueChange={onChange} disabled={disabled}>
-        <SelectTrigger id={id} aria-label={label}>
+        <SelectTrigger
+          id={id}
+          aria-label={label}
+          {...(error && { "aria-invalid": true, "aria-describedby": `${id}-error` })}
+        >
           <SelectValue placeholder={placeholder} />
         </SelectTrigger>
         <SelectContent>
@@ -57,6 +67,11 @@ export function MoneySelect({
           ))}
         </SelectContent>
       </Select>
+      {error && (
+        <p id={`${id}-error`} className="mon-rules-error" role="alert">
+          {error}
+        </p>
+      )}
     </div>
   );
 }

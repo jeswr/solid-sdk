@@ -26,7 +26,17 @@ import {
   statementId,
 } from "@/apps/money/lib/data/import";
 import { importRules, loadRules } from "@/apps/money/lib/data/rules";
-import { importOfx } from "@/apps/money/lib/import";
+import {
+  type FinishedImport,
+  type UndoneImport,
+  undoImport,
+} from "@/apps/money/lib/data/undo-import";
+import {
+  type CategoryRule,
+  categoriseTransactions,
+  importCsv,
+  importOfx,
+} from "@/apps/money/lib/import";
 import { MAX_STATEMENT_BYTES, readStatementText } from "@/apps/money/lib/import/statement-text";
 import { ReportsError } from "@/apps/money/lib/reports";
 import { alreadyStored } from "./statement-matching";
@@ -425,6 +435,23 @@ export interface StatementResult {
   readonly added: number;
   /** Transactions Money already had. */
   readonly already: number;
+  /** What was made, in order, for `undoStatements`. */
+  readonly imports: readonly FinishedImport[];
+}
+
+/** Take back what one run added; what the person has changed since stays. */
+export async function undoStatements(
+  client: MoneyClient,
+  imports: readonly FinishedImport[],
+): Promise<UndoneImport> {
+  let removed = 0;
+  let kept = 0;
+  for (const one of imports) {
+    const undone = await undoImport(client, one);
+    removed += undone.removed;
+    kept += undone.kept;
+  }
+  return { removed, kept };
 }
 
 /** Add every part to its account. Money skips transactions and statements it already has. */
@@ -434,9 +461,10 @@ export async function importStatementParts(
   signal: AbortSignal,
   onProgress: (done: number, total: number) => void,
 ): Promise<StatementResult> {
-  const rules = await filingRules(client);
+  const { rules } = await statementFiling(client);
   let added = 0;
   let already = 0;
+  const imports: FinishedImport[] = [];
   // Several files can go into one new account, which then opens before the first of them.
   const opens = new Map<string, string>();
   for (const { part, account } of targets)
@@ -513,7 +541,7 @@ export async function importStatementParts(
         date: opens.get(account.key) as string,
       });
     signal.throwIfAborted();
-    const { count } = await commitImport(
+    const { count, source, transactions } = await commitImport(
       client,
       id,
       currency,
@@ -525,20 +553,53 @@ export async function importStatementParts(
       resuming,
     );
     added += count;
+    if (count) imports.push({ source, transactions });
     already += rows.filter((row) => row.duplicate).length;
   }
-  return { added, already };
+  return { added, already, imports };
 }
 
+/** How Money files what arrives, with the names of its categories. */
+export interface StatementFiling {
+  readonly rules: readonly CategoryRule[];
+  readonly names: ReadonlyMap<string, string>;
+}
 /** The person's own filing rules; without them the transactions simply arrive unfiled. */
-async function filingRules(client: MoneyClient) {
+export async function statementFiling(client: MoneyClient): Promise<StatementFiling> {
   try {
     const [{ rules }, { categories }] = await Promise.all([
       loadRules(client),
       loadCategories(client),
     ]);
-    return importRules(rules, categories);
+    return {
+      rules: importRules(rules, categories),
+      names: new Map(categories.map(({ id, label }) => [id, label])),
+    };
   } catch {
-    return [];
+    return { rules: [], names: new Map() };
   }
+}
+
+/** The categories a part's transactions will get, to show before they are saved. */
+export interface FiledPart {
+  /** By row of the part's sample. */
+  readonly sample: readonly { readonly category: string; readonly suggested: boolean }[];
+  /** How many of all its transactions get a guess, not something the person's rules say. */
+  readonly suggested: number;
+}
+export function filedPart(
+  { format, text, sample }: StatementPart,
+  { rules, names }: StatementFiling,
+): FiledPart {
+  const rows = categoriseTransactions(
+    format === "csv" ? importCsv(text, CSV_OPTIONS) : importOfx(text),
+    rules,
+  );
+  return {
+    sample: rows.slice(0, sample.length).map(({ category, suggested }) => ({
+      category: names.get(category as string) ?? "",
+      suggested: !!suggested,
+    })),
+    suggested: rows.filter(({ suggested }) => suggested).length,
+  };
 }

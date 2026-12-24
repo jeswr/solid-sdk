@@ -29,6 +29,7 @@ import {
   saveRules,
   stillUncategorised,
 } from "../src/apps/money/lib/data/rules";
+import { categoriseTransactions } from "../src/apps/money/lib/import";
 import type { Category, Transaction } from "../src/apps/money/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 
@@ -163,8 +164,8 @@ describe("categorisation rules", () => {
       importRules([rule("a", "Tesco", "groceries"), rule("b", "x", "gone", "equals")], categories),
     ).toEqual([
       { category: "groceries", description: { match: "contains", value: "Tesco" } },
-      { category: "groceries", description: { match: "contains", value: "Groceries" } },
-      { category: "travel", description: { match: "contains", value: "Travel" } },
+      { category: "groceries", guess: true, description: { match: "word", value: "Groceries" } },
+      { category: "travel", guess: true, description: { match: "word", value: "Travel" } },
     ]);
   });
 
@@ -289,6 +290,33 @@ describe("categorisation rules", () => {
       importRules([rule("a", "tesco", "groceries")], categories),
     );
     expect(rows.map((row) => row.category)).toEqual(["groceries", "travel"]);
+    // The person's own rule is certain; a category's name in the text is only a guess.
+    expect(rows.map((row) => row.suggested)).toEqual([undefined, true]);
+  });
+
+  it("guesses from a category's name only where it is a word of its own", () => {
+    const named = (id: string, label: string) => ({ ...categories[0], id, label }) as Category;
+    const rules = importRules(
+      [],
+      [named("rent", "Rent"), named("fun", "Fun"), named("cafe", "Café")],
+    );
+    const guess = (description: string) =>
+      categoriseTransactions([{ date: "2026-12-01", amount: "-1", description }], rules)[0];
+    for (const text of [
+      "Refund Green Lane",
+      "Fundraiser Hospital",
+      "Trent Water",
+      "current",
+      "Cafés",
+    ])
+      expect(guess(text), text).not.toHaveProperty("category");
+    for (const [text, category] of [
+      ["RENT", "rent"],
+      ["Trent rent, May", "rent"],
+      ["fun/fair", "fun"],
+      ["Le Café 2", "cafe"],
+    ])
+      expect(guess(text as string), text).toMatchObject({ category, suggested: true });
   });
 
   it("categorises existing transactions from the latest ledger, month by month", async () => {

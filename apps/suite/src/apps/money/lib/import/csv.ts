@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-import { assertImportSize } from "./errors";
-import type { Column, CsvOptions, Delimiter, ImportedTransaction } from "./types";
+import { assertImportSize, DateFormatError, type UnclearDate } from "./errors";
+import type { Column, CsvOptions, DateFormat, Delimiter, ImportedTransaction } from "./types";
 import { parseAmount, parseDate, sniffDateFormat } from "./values";
 
 /** RFC 4180 quoting with CRLF/LF/CR, escaped quotes, BOM and blank-line support. */
@@ -66,6 +66,26 @@ export function sniffDelimiter(text: string): Delimiter {
   return matches[0] as Delimiter;
 }
 
+/** How every date is written; asks when they could mean different days. */
+function dateFormatOf(dates: readonly string[]): DateFormat {
+  const found = sniffDateFormat(dates);
+  if (found) return found;
+  let read: UnclearDate[];
+  try {
+    read = dates.map((written) => ({
+      written,
+      dayFirst: parseDate(written, "DD/MM/YYYY"),
+      monthFirst: parseDate(written, "MM/DD/YYYY"),
+    }));
+  } catch {
+    throw new DateFormatError(undefined);
+  }
+  const unclear = read.find(({ dayFirst, monthFirst }) => dayFirst !== monthFirst);
+  if (unclear) throw new DateFormatError(unclear);
+  // Such as 02/02/2026: the same day either way.
+  return "DD/MM/YYYY";
+}
+
 /** Fail atomically on malformed rows, mappings or ambiguous dates. No rows are silently skipped. */
 export function importCsv(text: string, options: CsvOptions): ImportedTransaction[] {
   const rows = parseCsv(text, options.delimiter ?? sniffDelimiter(text));
@@ -101,8 +121,8 @@ export function importCsv(text: string, options: CsvOptions): ImportedTransactio
   if (data.some((row) => row.length !== header.length))
     throw new Error("Inconsistent CSV row width");
   if (data.length === 0) return [];
-  const format = options.dateFormat ?? sniffDateFormat(data.map((row) => row[dateIndex] as string));
-  if (!format) throw new Error("Choose a CSV date format");
+  const dates = data.map((row) => (row[dateIndex] as string).trim());
+  const format = options.dateFormat ?? dateFormatOf(dates);
   return data.map((row) => {
     const cell = (index: number) => (row[index] as string).trim();
     let amount: string;

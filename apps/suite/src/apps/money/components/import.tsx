@@ -7,6 +7,7 @@ import { Check, FileUp } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { formatDay } from "@/lib/dates";
 import { encodeRef } from "@/lib/refs";
 import {
   commitImport,
@@ -17,13 +18,20 @@ import {
   suggestMapping,
 } from "../lib/data/import";
 import { importRules } from "../lib/data/rules";
-import type { CsvOptions, DateFormat } from "../lib/import";
+import { type FinishedImport, type UndoneImport, undoImport } from "../lib/data/undo-import";
+import { type CsvOptions, type DateFormat, DateFormatError } from "../lib/import";
 import { MAX_STATEMENT_BYTES, readStatementText } from "../lib/import/statement-text";
 import { useMoney } from "../state/money-context";
 import { AccountDialog, Amount, CategorySelect, MoneySelect } from "./money-forms";
 
 type Step = "choose" | "map" | "preview" | "import" | "done";
 const steps = ["Choose file", "Map columns", "Preview", "Import", "Done"];
+const transactionsText = (count: number) =>
+  `${count.toLocaleString()} ${count === 1 ? "transaction" : "transactions"}`;
+const dateQuestion = ({ unclear }: DateFormatError) =>
+  unclear
+    ? `Is ${unclear.written} ${formatDay(unclear.dayFirst)} or ${formatDay(unclear.monthFirst)}? Choose the format that is right.`
+    : "These dates couldn't be read. Choose their format, or another date column.";
 export function ImportScreen() {
   const money = useMoney();
   const params = useSearchParams();
@@ -39,9 +47,11 @@ export function ImportScreen() {
   });
   const [rows, setRows] = useState<PreviewRow[]>([]);
   const [error, setError] = useState("");
+  const [dateProblem, setDateProblem] = useState("");
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState({ done: 0, total: 0 });
-  const [count, setCount] = useState(0);
+  const [made, setMade] = useState<FinishedImport>();
+  const [undone, setUndone] = useState<UndoneImport>();
   const [recover, setRecover] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const generation = useRef(0);
@@ -58,6 +68,7 @@ export function ImportScreen() {
     setRows([]);
     setRecover(false);
     setError("");
+    setDateProblem("");
     setBusy(false);
   };
   const chooseAccount = (id: string) => {
@@ -137,7 +148,9 @@ export function ImportScreen() {
       setStep("preview");
     } catch (failure) {
       if (request !== generation.current) return;
-      setError(failure instanceof Error ? failure.message : "Couldn't parse this statement");
+      // Trying again can't answer this one, so it is asked where it can be answered.
+      if (failure instanceof DateFormatError) setDateProblem(dateQuestion(failure));
+      else setError(failure instanceof Error ? failure.message : "Couldn't parse this statement");
     } finally {
       if (request === generation.current) setBusy(false);
     }
@@ -318,6 +331,7 @@ export function ImportScreen() {
               />
               <MoneySelect
                 label="Date format"
+                error={dateProblem}
                 value={options.dateFormat ?? "auto"}
                 onChange={(value) =>
                   changeOptions({
@@ -400,6 +414,12 @@ export function ImportScreen() {
               Possible duplicates are excluded by default. Review categories before importing into{" "}
               {account?.label}.
             </p>
+            {rows.some((row) => row.include && row.suggested) && (
+              <p className="mon-hint">
+                Categories marked Suggested are guesses from the payment&apos;s text. Change any
+                that are wrong.
+              </p>
+            )}
             {recover && (
               <p role="status" className="mon-hint">
                 Resume uses your original mapping and row selection. Rows already saved stay
@@ -441,7 +461,7 @@ export function ImportScreen() {
                           }
                         />
                       </td>
-                      <td>{entry.row.date}</td>
+                      <td>{formatDay(entry.row.date)}</td>
                       <td>
                         {entry.row.description}
                         {entry.duplicate && (
@@ -456,11 +476,12 @@ export function ImportScreen() {
                           onChange={(value) =>
                             setRows((current) =>
                               current.map((row, i) =>
-                                i === index ? { ...row, category: value } : row,
+                                i === index ? { ...row, category: value, suggested: false } : row,
                               ),
                             )
                           }
                         />
+                        {entry.suggested && <span className="mon-suggested-label">Suggested</span>}
                       </td>
                       <td>
                         <Amount
@@ -499,7 +520,8 @@ export function ImportScreen() {
                       (done, total) => setProgress({ done, total }),
                       recover,
                     );
-                    setCount(result.count);
+                    setMade(result);
+                    setUndone(undefined);
                   });
                   if (saved) setStep("done");
                   else {
@@ -539,11 +561,17 @@ export function ImportScreen() {
         {step === "done" && (
           <div className="mon-import-done">
             <Check size={36} aria-hidden="true" />
-            <h3>Statement imported</h3>
+            <h3>{undone ? "Import undone" : "Statement imported"}</h3>
             <p role="status">
-              {count} transactions added to {account?.label}.
+              {undone
+                ? `${transactionsText(undone.removed)} removed from ${account?.label}.`
+                : `${transactionsText(made?.transactions.length ?? 0)} added to ${account?.label}.`}
+              {!!undone?.kept &&
+                ` ${transactionsText(undone.kept)} changed since the import, so ${undone.kept === 1 ? "it is" : "they are"} still there.`}
             </p>
-            <p className="mon-hint">Your original statement is saved with these transactions.</p>
+            {!undone && (
+              <p className="mon-hint">Your original statement is saved with these transactions.</p>
+            )}
             <div className="mon-wizard-actions">
               <Button asChild>
                 <Link href={`/money/a/${encodeRef(accountId)}`}>View ledger</Link>
@@ -558,6 +586,19 @@ export function ImportScreen() {
               >
                 Import another statement
               </Button>
+              {made && !undone && (
+                <Button
+                  variant="ghost"
+                  disabled={money.saving}
+                  onClick={() =>
+                    void money.mutate(async () => {
+                      setUndone(await undoImport(money.session, made));
+                    })
+                  }
+                >
+                  Undo this import
+                </Button>
+              )}
             </div>
           </div>
         )}

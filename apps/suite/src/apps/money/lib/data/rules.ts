@@ -189,7 +189,8 @@ export async function saveRules(
 
 /**
  * The rules an import applies, first match wins: the user's rules in order (skipping
- * any whose category was deleted), then a leaf category's name found in the description.
+ * any whose category was deleted), then a leaf category's name found as a whole word in the
+ * description, which is only a suggestion.
  */
 function ownRules(saved: readonly SavedRule[], categories: readonly Category[]): CategoryRule[] {
   const known = new Set(categories.map((category) => category.id));
@@ -212,7 +213,8 @@ export function importRules(
     ...ownRules(saved, categories),
     ...leaves.map((category) => ({
       category: category.id,
-      description: { match: "contains" as const, value: category.label },
+      guess: true,
+      description: { match: "word" as const, value: category.label },
     })),
   ];
 }
