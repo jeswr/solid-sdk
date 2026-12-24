@@ -435,7 +435,7 @@ rule:record a ans:CheckRule ; ans:atCheck check:evidence ;
     rdfs:comment "Write the decision to the record before the action and the result after. A write that fails gives no verdict; the gate may wait, bounded by the profile, the action's window and every expiry a verdict relied on. A later success starts a new gate run; no success gives indeterminate with record-unavailable and stop (CORE-OUT-9a)." ;
     ans:recordReason r:record-unavailable .
 rule:stopped a ans:CheckRule ; ans:outcome o:stop ; ans:recordReason r:stopped-by-principal ;
-    rdfs:comment "The principal stopped the agent." .
+    rdfs:comment "The principal stopped the agent. An action that only ends access the agent gave itself is not stopped by this rule (CORE-E-11)." .
 rule:outgoing a ans:CheckRule ; ans:mandatoryCheck check:recipient, check:disclosure, check:evidence ;
     ans:onlyIfNoPrincipalData check:disclosure, check:data-terms ;
     rdfs:comment "Every message that leaves, whether or not it asks for anything." .

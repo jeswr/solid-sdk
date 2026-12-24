@@ -636,7 +636,12 @@ CORE-OUT-7. A prohibition still stops the action.
   and ends in go. A conformance test makes the record fail once and then succeed, lets
   an approval expire during the wait, and asserts a new gate run that does not end in go.
 - **CORE-OUT-10.** The principal MUST be able to stop the agent. A stopped agent takes no
-  action, and says so in its record.
+  action, and says so in its record. The one exception is ending access that the agent gave
+  itself, as CORE-E-11 states it. That is an action like any other: it has a gate run of its
+  own. The first part of the mandate check gives `pass` on the mandate the grant was made
+  under, also when it has expired or been withdrawn, and the limits part gives `pass`. Both
+  cite CORE-E-11. Every
+  other action of a stopped agent gives `fail` with `stopped-by-principal`.
 - **CORE-OUT-11.** A claim sent to another party MUST carry its quality information. A claim
   that was derived, estimated or reported by the principal MUST NOT be presented as a
   first-hand statement from an authority.
@@ -809,3 +814,10 @@ the reason given under 14 December.
 - CORE-C-3a puts the hold of a message before an ask for more. The text of 24 December had
   them the other way round. The clause now also says which reason holds when several verdicts
   give the outcome, and that a hold under CORE-IN-19 ends the run.
+- CORE-IN-1 gives the order of failure codes that CORE-E-1a and CORE-IN-2a give: the audience
+  before the time window. It gave the reverse, so a public request that was both late and
+  meant for another agent had two right answers. The reference engine already checks the
+  audience first.
+- CORE-C-3 says which outcome holds when the verdicts of one gate run lead to several. That
+  closes the first open question of this document.
+- CORE-OUT-10 lets a stopped agent end access that it gave itself (CORE-E-11).

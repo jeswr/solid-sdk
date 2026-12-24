@@ -336,7 +336,7 @@ tool, changing who can read something, making a payment, accepting an offer.
   statements the one that shows the fewest parties the least (DER-21). An action that needs
   exact-action approval is taken only after that approval. An action the mandate prohibits
   is not taken, whatever else allows it. No action is taken after the principal has stopped
-  the agent. The decision to take an action MUST be written to the record before the action
+  the agent, except to end access as CORE-E-11 allows. The decision to take an action MUST be written to the record before the action
   is taken, and the result after. If the record cannot be written, the action MUST NOT be
   taken.
 - **CORE-E-13.** A grant in a mandate covers an action only as far as it names it: the kind
@@ -350,6 +350,17 @@ tool, changing who can read something, making a payment, accepting an offer.
 - **CORE-E-11.** An agent MUST enforce limits on spend, on the rate of actions and on the
   number of steps in one task. Loops of asking for more MUST be bounded. The principal MUST
   be able to stop the agent. A stopped agent takes no action, and says so in its record.
+  There is one exception, because a stop should not leave access open longer than the principal
+  agreed to. A stopped agent MAY still withdraw or delete a grant of access that it made
+  itself, when that grant has reached its end, when the action it was made for did not
+  complete, or when the principal asks for it to end. The code
+  that checks actions decides this, from the record of the grant and the rules in force, and
+  never because a message from another party or the part of the agent that proposes actions asks for it. The
+  action MUST only take access away. It goes only to the place that holds the grant, and it
+  carries nothing of the principal's beyond what names the grant. The mandate the grant was made
+  under is authority enough to end it, even when that mandate has expired or been withdrawn.
+  The rest of CORE-E-4 applies: the decision is written to the record before, and the result
+  after.
 - **CORE-E-5.** CORE-E-4 applies to every action, whichever part of the agent proposed it,
   and to the action as it would be carried out, not as it was described. Sending a message
   is an action, whether or not the message asks for anything. A read that contacts another
@@ -848,3 +859,10 @@ The draft number stays at 0.7 until the configurations that name this document
 - Section 9 no longer ties `unsigned-public-request` to a new version of the message
   context. Pass codes are recorded and never sent, so the code waits only on a registry
   version that lists it, pinned by `public-read/0.2`.
+
+## Revisions proposed on 24 December 2026
+
+Proposed. Each needs the maintainer's decision before it is in force.
+
+- CORE-E-11 lets a stopped agent end access that it gave itself, and nothing else. CORE-E-4
+  points to it.
