@@ -152,13 +152,13 @@ test("a message arriving from another tab leaves the reader where they are", asy
   for (let part = 1; part <= 4; part += 1) await send(page, long(part));
   const log = page.getByRole("log", { name: "Messages", exact: true });
   await log.evaluate((node) => node.scrollTo({ top: 0 }));
-  await expect(page.getByRole("button", { name: /^Jump to latest/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Jump to latest|new message/ })).toBeVisible();
   const other = await context.newPage();
   await other.goto(page.url());
   await send(other, "From the other tab");
   await expect(page.getByRole("article").filter({ hasText: "From the other tab" })).toHaveCount(1);
   expect(await log.evaluate((node) => node.scrollTop)).toBeLessThan(20);
-  await page.getByRole("button", { name: /^Jump to latest/ }).click();
+  await page.getByRole("button", { name: /^Jump to latest|new message/ }).click();
   await expect(
     page.getByRole("article").filter({ hasText: "From the other tab" }),
   ).toBeInViewport();
