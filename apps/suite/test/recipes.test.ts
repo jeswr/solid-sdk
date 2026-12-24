@@ -77,7 +77,8 @@ function setup() {
     removePicture: vi.fn(async () => {}),
   };
   const errors = vi.fn();
-  return { store, errors, state: createRecipeState(store, errors) };
+  const busy = vi.fn();
+  return { store, errors, busy, state: createRecipeState(store, errors, busy) };
 }
 describe("recipe view helpers", () => {
   it.each([
@@ -316,6 +317,47 @@ describe("recipe optimistic state", () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(state.getSnapshot()).toBe(before);
+  });
+  // Only the first of these used to be saved; the others were dropped, unseen.
+  it("finishes the changes that were waiting when Recipes closed, and takes no more", async () => {
+    const { state, store, busy, errors } = setup();
+    await state.refresh();
+    let removed: RemovedRecipe | undefined;
+    state.remove(record.url, (value) => {
+      removed = value;
+    });
+    await vi.waitFor(() => expect(state.getSnapshot().pending).toBe(0));
+    busy.mockClear();
+    const slow = deferred<Awaited<ReturnType<RecipeStore["savePlan"]>>>();
+    vi.mocked(store.savePlan).mockReturnValueOnce(slow.promise);
+    const week = "2026-12-21";
+    state.arrange(week, { monday: "https://pod.example/recipes/b#it" });
+    state.arrange(week, { tuesday: "https://pod.example/recipes/c#it" });
+    removed?.restore();
+    state.dispose();
+    expect(busy.mock.calls).toEqual([[true]]);
+    const plan = { name: week, monday: "https://pod.example/recipes/b#it" };
+    const saved = { url: `${record.url}plan`, etag: '"1"', data: plan };
+    slow.resolve(saved);
+    await vi.waitFor(() => expect(busy.mock.calls).toEqual([[true], [false]]));
+    expect(store.savePlan).toHaveBeenCalledTimes(2);
+    expect(store.savePlan).toHaveBeenLastCalledWith(
+      { ...plan, tuesday: "https://pod.example/recipes/c#it" },
+      saved,
+    );
+    expect(store.create).toHaveBeenCalledExactlyOnceWith(data, "a", undefined);
+    state.arrange(week, { monday: undefined });
+    expect(store.savePlan).toHaveBeenCalledTimes(2);
+    expect(errors).not.toHaveBeenCalled();
+  });
+  it("says that it is no longer busy after a failed change", async () => {
+    const { state, store, busy } = setup();
+    await state.refresh();
+    vi.mocked(store.update).mockRejectedValueOnce(new Error("offline"));
+    state.favourite(record.url);
+    expect(busy.mock.calls).toEqual([[true]]);
+    await vi.waitFor(() => expect(state.getSnapshot().pending).toBe(0));
+    expect(busy.mock.calls).toEqual([[true], [false]]);
   });
   it("ignores an older rejected refresh after a newer read succeeds", async () => {
     const { state, store } = setup();
@@ -693,6 +735,15 @@ describe("recipe pictures and deletion", () => {
     expect(store.removePicture).toHaveBeenCalledOnce();
     state.dispose();
     expect(store.removePicture).toHaveBeenLastCalledWith(PICTURE);
+  });
+  it("deletes the picture of a recipe whose deletion ends after Recipes has closed", async () => {
+    const { state, store, busy } = setup();
+    vi.mocked(store.list).mockResolvedValueOnce({ recipes: [pictured], plans: [], skipped: [] });
+    await state.refresh();
+    state.remove(pictured.url, () => {});
+    state.dispose();
+    await vi.waitFor(() => expect(busy).toHaveBeenLastCalledWith(false));
+    expect(store.removePicture).toHaveBeenCalledExactlyOnceWith(old);
   });
   // Undoing the second used to bring back a recipe without its picture.
   it("keeps a picture for a deleted copy that can still be put back", async () => {
