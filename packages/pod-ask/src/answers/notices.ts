@@ -212,6 +212,9 @@ export const whoHas: Answerer = (context) => {
 
 const IS_OFF =
   /^(?:is|was|are|were|has|have) (?:the |my |our )?(?!(?:anything|something|any)\b)(.{2,40}?) (?:been )?(?:cancell?ed|called off|postponed|(moved|rescheduled))$/u;
+/** "Is the match on?", which its own title can answer. */
+const IS_ON =
+  /^(?:is|are) (?:the |my |our )?(.{2,40}?) (?:still )?(?:on|going ahead|happening|taking place)$/u;
 const OFF_WORDS =
   /\b(?:cancell?ed|called off|postponed|rescheduled)\b|\bmoved (?:to|from) (?:\d|next|the|mon|tue|wed|thu|fri|sat|sun|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/iu;
 const says = (one: string) =>
@@ -221,7 +224,8 @@ export const isOff: Answerer = (context) => {
   const { corpus, reading } = context;
   const { period } = reading;
   const text = reading.text.trim().replace(/[\s?.!,]+$/u, "");
-  const [, said = "", moved] = IS_OFF.exec(text) ?? [];
+  const on = IS_ON.exec(text);
+  const [, said = "", moved] = on ?? IS_OFF.exec(text) ?? [];
   const terms = corpus.stemsOf(said);
   // "Has Josh moved?" is about where he lives.
   if (!terms.length || (moved && reading.mentions.length)) return undefined;
@@ -259,6 +263,7 @@ export const isOff: Answerer = (context) => {
   if (!event) return undefined;
   const { entry, span } = event;
   if (moved && !normalise(entry.item.title).endsWith(said)) return undefined;
+  if (on && !OFF_WORDS.test(entry.item.title)) return undefined;
   context.claims.all();
   const title = quote(titleOf(entry.item), 80);
   const when = whenOf(span, corpus);

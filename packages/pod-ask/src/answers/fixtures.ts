@@ -8,7 +8,7 @@ import { CANCELLED } from "./shifts.js";
 
 const VERSUS = /\s(?:v|vs|versus)\.?\s/iu;
 const COURT =
-  /\b(?:hearing|court|trial|case|tribunal)\b|\b(?:debate|talk|lecture|webinar|seminar|workshop|comparison|review|article)$/iu;
+  /\b(?:hearing|court|trial|case|tribunal)\b|\b(?:debate|talk|lecture|webinar|seminar|workshop|comparison|review|article|meeting)$|^(?:(?:online|team|zoom) )?(?:debate|talk|lecture|webinar|seminar|workshop|meeting|review)\b/iu;
 const GAME = "(?:match|game|fixture)";
 const OPPONENT =
   /^who (?:are|is|do|did|were|does) (?:(?:we|i)|(?:the )?(.{2,30}?)) (?:playing|play)(?: against)?(?: next)?$/u;
@@ -92,7 +92,7 @@ export const fixtures: Answerer = (context) => {
     );
   return result(
     "fact",
-    `${capital(title)} ${over ? "was" : "is"} ${when}${placeOf(item)}.${note}${which === PLAYED ? " Your calendar doesn't mark it as cancelled." : ""}`,
+    `${capital(title)} ${over ? "was" : "is"} ${when}${placeOf(item)}.${note}${which === PLAYED && !/\b(?:cancell?ed|postponed|called off)\b/iu.test(item.title) ? " Your calendar doesn't mark it as cancelled." : ""}`,
     sources,
     about,
     [found],

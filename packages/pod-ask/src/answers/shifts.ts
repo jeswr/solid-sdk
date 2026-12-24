@@ -24,7 +24,7 @@ interface Shift {
 const SHIFT = /\bshifts?\b/iu;
 /** "Shift the sofa" and "Swap shift with Jo?" are things to do, unless they take all day. */
 const TO_DO =
-  /^shift \p{L}|^(?:swap|ask|request|change|book|check|plan|sort|discuss|arrange|email|e-mail|call|ring|text|message|tell|remind)\b|\?\s*$/iu;
+  /^shift (?!(?:at|in|on|with|for|work|lead|one|two)\b)\p{L}|^swap\b|^(?:ask|request|change|book|check|plan|sort|discuss|arrange|email|e-mail|call|ring|text|message|tell|remind)\b(?! (?!(?:my|the|a|our)\b)\p{L}+ shifts?$)|\?\s*$/iu;
 /** "Am I on nights?" asks for one kind of shift: by its name, or by its hours. */
 const KINDS: readonly (readonly [RegExp, RegExp, (from: string, over: boolean) => boolean])[] = [
   [/\bon nights$/u, /\bnights?\b/iu, (from, over) => from >= "18:00" && over],
@@ -73,7 +73,7 @@ export function isOfOthers(title: string, corpus: Corpus): boolean {
 }
 /** "Cancelled: yoga" and "Yoga (postponed)", and not "Cancelled flight refund call". */
 export const CANCELLED =
-  /^\W*(?:CANCELL?ED|POSTPONED)\b|^\W*[Cc]ancell?ed \S+$|\s(?:[Cc]ancell?ed|CANCELL?ED|[Pp]ostponed|POSTPONED)\W*$|[-–—:]\s*(?:[Cc]ancell?ed|[Pp]ostponed) by\b.*$|^\W*(?:[Cc]ancell?ed|[Pp]ostponed)\s*(?:[-–—:)\]]|$)|[([]\s*(?:[Cc]ancell?ed|CANCELL?ED|[Pp]ostponed|POSTPONED)\s*[)\]]|[-–—:]\s*(?:[Cc]ancell?ed|CANCELL?ED|[Pp]ostponed|POSTPONED)\W*$|\S\s(?:cancell?ed|postponed|called off)(?:,| (?:due|because|owing|to|until|till|by|this|for)\b|\W*$)/u;
+  /^\W*(?:CANCELL?ED|POSTPONED)\b|^\W*[Cc]ancell?ed \S+$|(?<!\b(?:not|never|longer|isn['’]t))\s(?:[Cc]ancell?ed|CANCELL?ED|[Pp]ostponed|POSTPONED)\W*$|[-–—:]\s*(?:[Cc]ancell?ed|[Pp]ostponed) by\b.*$|^\W*(?:[Cc]ancell?ed|[Pp]ostponed)\s*(?:[-–—:)\]]|$)|[([]\s*(?:[Cc]ancell?ed|CANCELL?ED|[Pp]ostponed|POSTPONED)\s*[)\]]|[-–—:]\s*(?:[Cc]ancell?ed|CANCELL?ED|[Pp]ostponed|POSTPONED)\W*$/u;
 
 const YES =
   /^(?:am|are) (?:i|we) (?:working|(?:back )?(?:at|in) work|on (?:shift|duty|call|nights|days|earlies|lates|a shift))$|^(?:do|will) (?:i|we) (?:have to |need to |have |got )?(?:work|(?:a |any )?shifts?)$|^have (?:i|we) got (?:a |any )?shifts?$/u;

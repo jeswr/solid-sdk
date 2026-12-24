@@ -328,11 +328,16 @@ export function swapped(
   if (things.length) {
     const whole = swap(result, things.map(({ word }) => word).join(" "), thing);
     // After "Is swimming cancelled?", "And the MOT?" is no "Is the MOT?".
+    const last = things.at(-1)?.word ?? "";
     const bare =
       things.length > 1 &&
-      /^(?:is|are|was|were|has|have|did|will) (.+)$/iu
-        .exec(whole?.replace(/[\s?.!,]+$/u, "") ?? "")?.[1]
-        ?.replace(/^(?:the|my|our|an?) /iu, "") === thing.replace(/^(?:the|my|our|an?) /iu, "");
+      ((/^(?:is|are|was|were|has|have)\b/iu.test(result) &&
+        /^(?:cancell?ed|moved|postponed|rescheduled|booked|fixed|done|paid|finished|sorted|off|full|busy|free|open|closed|broken|late|ready)$/iu.test(
+          last,
+        )) ||
+        /^(?:is|are|was|were|has|have|did|will) (.+)$/iu
+          .exec(whole?.replace(/[\s?.!,]+$/u, "") ?? "")?.[1]
+          ?.replace(/^(?:the|my|our|an?) /iu, "") === thing.replace(/^(?:the|my|our|an?) /iu, ""));
     if (bare) {
       const before = things.slice(0, -1).map(({ word }) => word);
       const kept = swap(result, before.join(" "), thing);

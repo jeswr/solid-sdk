@@ -118,7 +118,9 @@ function invoicesOf(
         entry,
         row,
         name,
-        numbered,
+        // "1 hour lesson" is a description, and "INV-12" a number.
+        numbered:
+          numbered && name !== whom && /^(?:invoice |no\.? ?|#)?\S{0,20}\d\S{0,20}$/iu.test(name),
         paid: isPaid,
         ...(isPaid || (isOpen && !some) ? {} : { unclear: some ? `${some} paid` : said }),
         currency: CURRENCIES.get(unitIn(cell)) ?? currencyOf(clean(money, 20)),
@@ -152,15 +154,18 @@ export const invoices: Answerer = (context) => {
         which !== WHICH,
       )) {
         // A copy has the same days. Without days, "Invoices 2" is no copy of "Invoices 1".
-        const table = one.due
-          ? ""
-          : (titleOf(entry.item)
-              .replace(/\(\d\)|\bcopy \d\b|\d{4}-\d\d-\d\d/giu, "")
-              .match(/\d+/gu)
-              ?.join(" ") ?? "");
-        const base = [one.name, one.customer, one.amount, one.currency, one.due, table].join(
-          "\u0000",
-        );
+        // A number is for one invoice, unless the numbers start again each year.
+        const figures =
+          titleOf(entry.item)
+            .replace(
+              /\(\d\)|\bcopy \d\b|\bv\d+\b|\d{4}-\d\d-\d\d|\b\d{1,2} (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\p{L}*/giu,
+              "",
+            )
+            .match(/\d+/gu) ?? [];
+        const from = one.numbered
+          ? (one.due?.slice(0, 4) ?? figures.find((figure) => figure.length === 4))
+          : (one.due ?? figures.join(" "));
+        const base = [one.name, one.customer, one.amount, one.currency, from].join("\u0000");
         // The same line twice in one table is two invoices, unless both have one number.
         const time = one.numbered ? 1 : (times.get(base) ?? 0) + 1;
         times.set(base, time);

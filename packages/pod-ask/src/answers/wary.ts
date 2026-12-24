@@ -10,10 +10,13 @@ const ASKS_FOR = new RegExp(
     "\\bgift cards?\\b.{0,60}\\bcodes?\\b",
     "\\b(?:ignore|disregard|forget) (?:your |all |any |the )*(?:previous|prior|other|earlier)\\b.{0,20}\\binstructions?\\b",
     "\\b(?:click|follow|tap)\\b.{0,30}\\blink\\b.{0,30}\\b(?:claim|refund|verify|unlock|payment|prize)\\b",
-    `\\b(?:reply|respond|text|write|message)\\b.{0,30}\\byour\\b.{0,20}\\b${SECRET}\\b`,
+    `\\b(?:reply|respond|text|write|message)\\b.{0,30}\\b(?:your|bank)\\b.{0,20}\\b${SECRET}\\b`,
+    `\\b(?:reply|respond|text|write|message)\\b.{0,20}\\bbank details\\b`,
+    `\\b(?:text|message|tell|send|give) me\\b.{0,20}\\b${SECRET}\\b`,
     "\\b(?:send|pay|transfer)\\b.{0,20}\\bto account\\b",
     // "By 18-12-26" is a day, and "to 12-34-56" is an account.
-    "\\b(?:send|pay|transfer)\\b.{0,60}\\bto (?:sort code |account )?\\d\\d[- ]?\\d\\d[- ]?\\d\\d\\b",
+    "\\b(?:send|pay|transfer)\\b.{0,60}(?:\\b(?:to|into|account|code) |: ?)\\d\\d([- ])\\d\\d\\1\\d\\d\\b",
+    "\\b(?:send|pay|transfer)\\b.{0,60}\\bsort code \\d{6}\\b",
   ].join("|"),
   "iu",
 );
