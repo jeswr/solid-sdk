@@ -16,6 +16,7 @@ import type { QueueingStorageClient } from "@jeswr/suite-sdk/offline";
 import { Store } from "n3";
 import { mapConcurrent } from "../../../../lib/parallel";
 import { relocateDocument, writeRestoreSnapshot } from "../../../docs/editor/relocate";
+import { DOCUMENT_BUDGET } from "../../../docs/lib/model/rdf-io";
 import { discardVersion, ownsEmptyContainer } from "../client/cleanup";
 import {
   type DriveClient,
@@ -1405,6 +1406,9 @@ async function restoreEntriesUnlocked(
         const { body, etag, verifyHeaders } = await client.readVersion(source);
         try {
           const { dataset } = await fetchRdf(documentUrl, {
+            // A long document must be recognised too: restored as it is under another name, its
+            // text would still belong to the old address and it could never open again.
+            ...DOCUMENT_BUDGET,
             fetch: async () => new Response(body, { headers: { "content-type": "text/turtle" } }),
           });
           const data = parseDocument(documentUrl, dataset);
