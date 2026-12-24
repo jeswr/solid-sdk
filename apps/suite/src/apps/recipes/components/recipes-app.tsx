@@ -11,7 +11,7 @@ import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-sessio
 import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { parseRoute, type RecipesRoute } from "../lib/address";
-import { listDays, plannedDays } from "../lib/recipes";
+import { copyName, listDays, plannedDays } from "../lib/recipes";
 import { isElsewhere } from "../lib/shared-recipe";
 import type { RemovedRecipe } from "../state/recipe-state";
 import { RecipesProvider, useRecipes } from "../state/recipes-context";
@@ -293,7 +293,10 @@ function Workspace() {
             actions.save(
               {
                 ...copied,
-                name: `${record.data.name} (copy)`,
+                name: copyName(
+                  record.data.name,
+                  recipes.map(({ data }) => data.name),
+                ),
                 favourite: false,
                 created: now,
                 modified: now,

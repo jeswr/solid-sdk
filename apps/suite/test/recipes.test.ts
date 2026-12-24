@@ -16,6 +16,7 @@ import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { describe, expect, it, vi } from "vitest";
 import { ensureSample, SAMPLE_RECIPES } from "../src/apps/recipes/demo/sample";
 import {
+  copyName,
   dayAndMonth,
   facet,
   filterRecipes,
@@ -205,6 +206,11 @@ describe("recipe view helpers", () => {
         subject,
       ),
     ).toEqual(["2026-12-21", "2027-01-03"]);
+  });
+  it("names a copy after the recipe, and a copy of a copy too", () => {
+    expect(copyName("Soup", ["Soup"])).toBe("Soup (copy)");
+    expect(copyName("Soup (copy)", ["Soup", "Soup (copy)"])).toBe("Soup (copy 2)");
+    expect(copyName("Soup (copy 2)", ["Soup (copy)", "Soup (copy 2)"])).toBe("Soup (copy 3)");
   });
   it("adds up the total, and shows one only when it differs", () => {
     const form = new FormData();

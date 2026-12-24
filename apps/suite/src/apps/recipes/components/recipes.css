@@ -214,11 +214,17 @@
 .recipes-card-body {
   display: flex;
   flex: 1;
+  min-width: 0;
   flex-direction: column;
   gap: var(--space-1);
   padding: var(--space-3) var(--space-4) var(--space-4);
 }
 .recipes-card h2 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
   font-size: var(--text-md);
   font-weight: 600;
   line-height: 1.35;
@@ -440,7 +446,7 @@
   gap: var(--space-10);
 }
 .recipes-columns h2,
-.recipes-shopping h2 {
+.recipes-shopping-meals h2 {
   margin: 0 0 var(--space-3);
   font-size: var(--text-xl);
   font-weight: 600;

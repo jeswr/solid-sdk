@@ -195,3 +195,12 @@ export function recipeFromForm(
   validateRecipe(data);
   return data;
 }
+
+/** What to call a copy: "Soup (copy)", then "Soup (copy 2)", also for a copy of a copy. */
+export function copyName(name: string, names: readonly string[]): string {
+  const base = name.replace(/ \(copy(?: \d+)?\)$/, "");
+  const taken = new Set(names);
+  let copy = `${base} (copy)`;
+  for (let count = 2; taken.has(copy); count++) copy = `${base} (copy ${count})`;
+  return copy;
+}

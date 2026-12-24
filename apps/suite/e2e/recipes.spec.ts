@@ -271,6 +271,7 @@ test("plans a recipe from its page beside what is there, and lists today's dishe
   await page.getByRole("button", { name: "Plan", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Which day?" });
   await expect(dialog.getByRole("radio", { name: "Breakfast" })).toBeChecked();
+  await expect(dialog.getByRole("radio", { name: "Breakfast" })).toBeFocused();
   const first = dialog.getByRole("button", { name: /^Today/ });
   await expect(first).toContainText(STEW);
   await expect(first).toContainText("Red lentil dal");
@@ -416,6 +417,33 @@ test("shops without a connection, and saves it once there is one", async ({ page
   await page.reload();
   await expect(item(page, "2 pints milk")).toBeChecked();
   await expect(page.getByRole("checkbox", { name: "Ice", exact: true })).toBeVisible();
+});
+
+test("opens this week's meals and the list after a reload without a connection", async ({
+  page,
+  context,
+}) => {
+  await open(page, "/recipes?view=shopping");
+  await expect(item(page, "2 pints milk")).toBeVisible();
+  // The second visit is served from this device.
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await page.reload();
+  await expect(item(page, "2 pints milk")).toBeVisible();
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.getByText("You can go on ticking and adding things.")).toBeVisible();
+  await item(page, "2 pints milk").click();
+  await expect(item(page, "2 pints milk")).toBeChecked();
+  await checkPage(page);
+  await view(page, "Meal plan");
+  await expect(page.getByRole("button", { name: /^Add a meal on/ }).first()).toBeDisabled();
+  await page.getByRole("link", { name: STEW }).first().click();
+  await expect(page.getByText("2 tbsp olive oil", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Edit", exact: true })).toBeDisabled();
+  await context.setOffline(false);
+  await expect(page.getByRole("button", { name: "Edit", exact: true })).toBeEnabled();
+  await page.goto("/recipes?view=shopping");
+  await expect(item(page, "2 pints milk")).toBeChecked();
 });
 
 test("adds a recipe that isn't planned to the shopping list, for as many as wanted", async ({

@@ -726,7 +726,7 @@ export function ShoppingList({
             ) : (
               <EmptyState
                 headingLevel={2}
-                title="Nothing to buy this week"
+                title="Nothing to buy yet"
                 body="Add an item above, or plan some meals and their ingredients are added up here."
                 primaryAction={
                   <Button variant="outline" onClick={() => go({ view: "plan" })}>

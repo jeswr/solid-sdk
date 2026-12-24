@@ -117,7 +117,16 @@ export function StarInput({
 }
 
 /** Breakfast, lunch or dinner, side by side. */
-export function MealChoice({ value, onChange }: { value: Meal; onChange: (meal: Meal) => void }) {
+export function MealChoice({
+  value,
+  onChange,
+  focused = false,
+}: {
+  value: Meal;
+  onChange: (meal: Meal) => void;
+  /** A dialog that opens starts at its first control, which need not be the chosen one. */
+  focused?: boolean;
+}) {
   const name = useId();
   return (
     <fieldset className="recipes-meal-choice">
@@ -129,6 +138,8 @@ export function MealChoice({ value, onChange }: { value: Meal; onChange: (meal: 
             name={name}
             className="sr-only"
             checked={meal === value}
+            // biome-ignore lint/a11y/noAutofocus: a dialog has to put the focus somewhere.
+            autoFocus={focused && meal === value}
             onChange={() => onChange(meal)}
           />
           {MEAL_NAMES[meal]}

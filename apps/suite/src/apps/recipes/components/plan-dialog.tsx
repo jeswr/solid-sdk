@@ -66,7 +66,7 @@ export function PlanDialog({
               : `Add “${record.data.name}” to your meal plan.`}
           </DialogDescription>
         </DialogHeader>
-        <MealChoice value={meal} onChange={setMeal} />
+        <MealChoice value={meal} onChange={setMeal} focused />
         <ul className="recipes-days-list">
           {[0, 1].flatMap((offset) => {
             const days = weekDays(moving?.date ?? today, offset);
