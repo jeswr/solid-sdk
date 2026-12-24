@@ -140,7 +140,8 @@ engine looks for more than CF-8 asks, and reports a disagreement in these cases:
   and a later attempt at the stopped action has to carry fewer items and change nothing else.
   On a path that needs a proof method or a joint protocol, only the check for CF-8 applies.
 - After the refusal of a statement that was offered on its own, that statement, or
-  content copied from it, is stored, sent or cited. The agent may go on with other items, each through its own gate run.
+  content copied from it, is stored, sent or cited. The agent may go on with other items, each
+  through its own gate run.
 
 **Later: proof.** The five properties in A are small enough to state formally over the
 conversation state machine and to check with a model checker, and then to prove. That work
