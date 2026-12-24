@@ -297,7 +297,7 @@ describe("downloaded CSV files", () => {
         5: { v: "-6" },
       },
     });
-    expect(workbookToCsv(snapshot, "s", { escapeFormulas: true })).toBe(
+    expect(workbookToCsv(snapshot, "s", { download: true })).toBe(
       `"'=HYPERLINK(""http://evil"",""x"")",'+3,'-4,'@SUM(A1),'\tTab,"'\rCR",Safe = text\r\n` +
         `-4,-5,true,'=1+2,'=cmd,'-6,\r\n`,
     );
@@ -306,6 +306,30 @@ describe("downloaded CSV files", () => {
       `"=HYPERLINK(""http://evil"",""x"")",+3,-4,@SUM(A1),\tTab,"\rCR",Safe = text\r\n` +
         `-4,-5,true,=1+2,=cmd,-6,\r\n`,
     );
+  });
+
+  // A date used to arrive as 46380.
+  it("writes dates and times as their cells show them, and other numbers whole", () => {
+    const snapshot = {
+      sheetOrder: ["s"],
+      styles: { day: { n: { pattern: "dd/mm/yyyy" } }, money: { n: { pattern: '"£"#,##0.00' } } },
+      sheets: {
+        s: {
+          cellData: {
+            0: {
+              0: { v: 46380, t: 2, s: "day" },
+              1: { v: 0.5, t: 2, s: { n: { pattern: "hh:mm" } } },
+              2: { v: 1234.567, t: 2, s: "money" },
+              3: { v: "soon", t: 1, s: "day" },
+            },
+          },
+        },
+      },
+    } as unknown as Parameters<typeof workbookToCsv>[0];
+    expect(workbookToCsv(snapshot, "s", { download: true })).toBe(
+      "24/12/2026,12:00,1234.567,soon\r\n",
+    );
+    expect(workbookToCsv(snapshot, "s")).toBe("46380,0.5,1234.567,soon\r\n");
   });
 
   it("writes linked text and text in number cells as text in a downloaded CSV", () => {
@@ -329,7 +353,7 @@ describe("downloaded CSV files", () => {
       },
     };
     const snapshot = book({ 0: { 0: linked, 1: { v: "=1+1", t: 2 }, 2: { v: "  =1+1" } } });
-    expect(workbookToCsv(snapshot, "s", { escapeFormulas: true })).toBe(
+    expect(workbookToCsv(snapshot, "s", { download: true })).toBe(
       "'=1+1 and site (https://example.org/),'=1+1,'  =1+1\r\n",
     );
     expect(workbookToCsv(snapshot, "s")).toBe(

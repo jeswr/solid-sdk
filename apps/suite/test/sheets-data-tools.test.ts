@@ -61,6 +61,7 @@ vi.mock("@univerjs/preset-sheets-core", () => ({
   },
   ILayoutService: "layout",
   IShortcutService: "shortcuts",
+  IEditorService: "editors",
 }));
 vi.mock("@univerjs/preset-sheets-data-validation", () => ({
   ...headless.sheetsValidation,

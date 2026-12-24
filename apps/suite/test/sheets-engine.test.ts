@@ -89,6 +89,7 @@ const mock = vi.hoisted(() => {
   };
   const commandService = {
     registerCommand: vi.fn(() => ({ dispose: vi.fn() })),
+    onCommandExecuted: vi.fn(() => ({ dispose: vi.fn() })),
     beforeCommandExecuted: vi.fn(() => ({ dispose: vi.fn() })),
     syncExecuteCommand: vi.fn((_id: string, _params: object) => true),
     executeCommand: vi.fn(async (_id: string, _params?: object) => true),
@@ -174,6 +175,7 @@ vi.mock("@univerjs/preset-sheets-core", () => ({
   },
   ILayoutService: "layout",
   IShortcutService: "shortcuts",
+  IEditorService: "editors",
   IEditorBridgeService: "editor-bridge",
   ISheetClipboardService: "clipboard",
   BaseFunction: class {},

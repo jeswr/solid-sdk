@@ -19,6 +19,7 @@ import UniverPresetSheetsConditionalFormattingEnUS from "@univerjs/preset-sheets
 import {
   IDescriptionService,
   IEditorBridgeService,
+  IEditorService,
   ILayoutService,
   ISheetClipboardService,
   IShortcutService,
@@ -118,7 +119,7 @@ import {
   totalRows,
   unsettledFormulas,
 } from "./sort-plan";
-import { commonFirst } from "./suggestions";
+import { commonFirst, finishByTab } from "./suggestions";
 import { keepNumbersAsText, markNumbersAsText } from "./text-numbers";
 import { sheetsTheme } from "./theme";
 import { typeWithoutColour } from "./typed-colour";
@@ -776,7 +777,14 @@ export const mountUniver: MountEngine = async (container, options) => {
   });
   const kept = keepNumbersAsText(injector, commands);
   const hiding = hideFromAnyCell(injector, commands, () => workbook);
-  const keys = freeKeys(commands, injector.get(IShortcutService, Quantity.OPTIONAL));
+  const shortcuts = injector.get(IShortcutService, Quantity.OPTIONAL);
+  const keys = freeKeys(commands, shortcuts);
+  const finishing = finishByTab({
+    commands,
+    shortcuts,
+    editor: () => injector.get(IEditorService).getFocusEditor(),
+    search: injector.get(IDescriptionService),
+  });
   const textNumbers = markNumbersAsText(injector, interceptors, () => {
     const sheet = workbook.getActiveSheet();
     const cell = workbook.getActiveCell();
@@ -1551,6 +1559,7 @@ export const mountUniver: MountEngine = async (container, options) => {
       tools.dispose();
       textNumbers.dispose();
       keys.dispose();
+      finishing.dispose();
       hiding.dispose();
       kept.dispose();
       selections.clear();

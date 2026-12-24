@@ -44,6 +44,7 @@ vi.mock("@univerjs/preset-sheets-core", () => ({
   },
   ILayoutService: "layout",
   IShortcutService: "shortcuts",
+  IEditorService: "editors",
   BaseFunction: headless.formula.BaseFunction,
   FormulaDataModel: headless.formula.FormulaDataModel,
   NumberValueObject: headless.formula.NumberValueObject,

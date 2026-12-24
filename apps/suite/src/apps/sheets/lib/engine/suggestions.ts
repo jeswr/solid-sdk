@@ -1,5 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 /** The functions that the engine suggests while a formula is typed, commonest first. */
+import { CommandType, type ICommandService, type IDisposable } from "@univerjs/core";
+import type { IShortcutService } from "@univerjs/preset-sheets-core";
 
 /** The functions most formulas use, most used first. */
 const COMMON = (
@@ -30,4 +32,107 @@ export function commonFirst<T extends Suggestion>(search: FunctionSearch<T>): vo
       return find(text).sort((a, b) => rank(a) - rank(b));
     };
   }
+}
+
+/** The engine waits this long after a key before it looks for functions, and then has to draw them. */
+const LOOKING_MS = 350;
+const TAB = 9;
+const FINISH = "suite.operation.finish-function";
+const TYPED = "doc.mutation.rich-text-editing";
+
+interface Editor {
+  getEditorId(): string;
+  getDocumentData(): { body?: { dataStream: string } | undefined };
+  getSelectionRanges(): { startOffset: number; collapsed: boolean }[];
+  replaceText(
+    text: string,
+    caret: { startOffset: number; endOffset: number; collapsed: boolean }[],
+  ): void;
+}
+
+/** What a formula becomes when its half-typed function is finished, and where the caret goes. */
+export function finished(
+  text: string,
+  caret: number,
+  search: FunctionSearch & { hasDefinedNameDescription(name: string): boolean },
+): { text: string; caret: number } | undefined {
+  const before = text.slice(0, caret);
+  const after = text.slice(caret);
+  const word = /[a-z][\w.]*$/i.exec(before)?.[0];
+  if (!before.startsWith("=") || !word || /^[\w.!:]/.test(after)) return undefined;
+  const start = caret - word.length;
+  if (
+    // Part of a sheet's name, a range or some text.
+    /[\w.!:'$#\]]$/.test(before.slice(0, start)) ||
+    (before.split('"').length - 1) % 2 === 1 ||
+    // Something that is whole already.
+    /^([a-z]{1,3}\d+|true|false)$/i.test(word) ||
+    search.hasDefinedNameDescription(word)
+  )
+    return undefined;
+  const name = search.getSearchListByNameFirstLetter(word)[0]?.name;
+  if (!name) return undefined;
+  const open = after.startsWith("(") ? "" : "(";
+  return {
+    text: `${text.slice(0, start)}${name}${open}${after}`,
+    caret: start + name.length + 1,
+  };
+}
+
+/**
+ * Tab takes the first suggestion. Somebody who types fast presses it before the engine shows any,
+ * and was left with "=su" and #NAME?, or with what fitted the letters before the last ones.
+ */
+export function finishByTab({
+  commands,
+  shortcuts,
+  editor,
+  search,
+}: {
+  commands: Pick<ICommandService, "registerCommand" | "onCommandExecuted">;
+  /** Null where nothing is drawn. */
+  shortcuts: Pick<IShortcutService, "registerShortcut"> | null;
+  /** The one with the caret, in a cell or the formula bar. */
+  editor: () => Editor | null | undefined;
+  search: Parameters<typeof finished>[2];
+}): IDisposable {
+  if (!shortcuts) return { dispose() {} };
+  let typed = 0;
+  const next = () => {
+    const now = editor();
+    const [range, ...more] = now?.getSelectionRanges() ?? [];
+    if (!now || !range?.collapsed || more.length > 0) return undefined;
+    const text = now.getDocumentData().body?.dataStream.replace(/\r\n$/, "") ?? "";
+    const done = finished(text, range.startOffset, search);
+    return done && { ...done, editor: now };
+  };
+  const all = [
+    commands.onCommandExecuted(({ id }) => {
+      if (id === TYPED) typed = Date.now();
+    }),
+    commands.registerCommand({
+      id: FINISH,
+      type: CommandType.OPERATION,
+      handler: () => {
+        const done = next();
+        const at = done && { startOffset: done.caret, endOffset: done.caret, collapsed: true };
+        if (at) done.editor.replaceText(done.text, [at]);
+        return !!done;
+      },
+    }),
+    // The engine's own list takes the key at 1000: ours goes first only while that list is behind.
+    ...(
+      [
+        [1001, () => Date.now() - typed < LOOKING_MS && !!next()],
+        [999, () => !!next()],
+      ] as const
+    ).map(([priority, preconditions]) =>
+      shortcuts.registerShortcut({ id: FINISH, binding: TAB, priority, preconditions }),
+    ),
+  ];
+  return {
+    dispose() {
+      for (const each of all) each.dispose();
+    },
+  };
 }

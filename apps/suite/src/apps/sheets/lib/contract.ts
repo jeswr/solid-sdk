@@ -432,9 +432,9 @@ export interface SheetEngine {
   onChange(listener: (origin?: "here" | "elsewhere") => void): () => void;
   /**
    * CSV of one sheet (default: the active sheet), cached formula results as values. Pass
-   * `escapeFormulas` for a file the user downloads (see `workbookToCsv`).
+   * `download` for a file the user downloads (see `workbookToCsv`).
    */
-  exportCsv(sheetId?: string, options?: { readonly escapeFormulas?: boolean }): string;
+  exportCsv(sheetId?: string, options?: { readonly download?: boolean }): string;
   activeSheet(): ActiveSheet;
   /**
    * Adds the cells of a comma, semicolon or tab separated file (see `readDelimited`), or

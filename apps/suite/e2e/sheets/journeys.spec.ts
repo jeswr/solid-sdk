@@ -100,6 +100,23 @@ test("writes a total by typing a few letters and pointing at cells, then fills i
   await expect.poll(() => csv(page)).toBe("1,10|2,20|3,30|6,");
 });
 
+// Tab came before the suggestions did, and left "=su" and #NAME? in the cell.
+test("finishes a function for somebody who types faster than the suggestions", async ({ page }) => {
+  await open(page, [[1], [2], [3]]);
+  await press(page, "A4");
+  await page.keyboard.type("=su");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("A1:A3)");
+  await page.keyboard.press("Tab");
+  await expect.poll(() => csv(page)).toBe("1|2|3|6");
+  await press(page, "B1");
+  await page.keyboard.type("=max");
+  await page.keyboard.press("Tab");
+  await drag(page, await at(page, "A1"), await at(page, "A3"));
+  await page.keyboard.press("Enter");
+  await expect.poll(() => csv(page)).toBe("1,3|2,|3,|6,");
+});
+
 test("shows the sum, count and average of the selected cells at a glance", async ({ page }) => {
   await open(page, SALES);
   await drag(page, await at(page, "C2"), await at(page, "C5"));

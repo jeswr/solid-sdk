@@ -1,8 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
 import "./drive-ui-dom";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { easeLists } from "../src/apps/sheets/lib/engine/lists";
-import { commonFirst } from "../src/apps/sheets/lib/engine/suggestions";
+import { commonFirst, finishByTab, finished } from "../src/apps/sheets/lib/engine/suggestions";
 
 beforeEach(() => document.body.replaceChildren());
 
@@ -17,6 +17,109 @@ describe("suggested functions", () => {
     expect(found("su").map(({ name }) => name)).toEqual(["SUM", "SUMIF", "SUBTOTAL", "SUMSQ"]);
     expect(found(" sumsq ")[0]?.name).toBe("SUMSQ");
     expect(search.getSearchListByNameFirstLetter("s")[0]?.name).toBe("SUM");
+  });
+});
+
+describe("Tab in a formula", () => {
+  const names = ["SUM", "SUMIF", "SUBTOTAL", "COUNT", "TRUE", "TODAY"];
+  const search = {
+    getSearchListByName: () => [],
+    getSearchListByNameFirstLetter: (text: string) =>
+      names.filter((name) => name.startsWith(text.toUpperCase())).map((name) => ({ name })),
+    hasDefinedNameDescription: (name: string) => name === "costs",
+  };
+  const tabbed = (text: string) => {
+    const caret = text.indexOf("|");
+    const done = finished(text.replace("|", ""), caret, search);
+    return done && `${done.text.slice(0, done.caret)}|${done.text.slice(done.caret)}`;
+  };
+
+  it.each([
+    ["=su|", "=SUM(|"],
+    ["=A1+cou|", "=A1+COUNT(|"],
+    ["=SUM(A1,sumi|)", "=SUM(A1,SUMIF(|)"],
+    // A bracket that is there already is not written again.
+    ["=su|(A1)", "=SUM(|A1)"],
+    ['=IF(A1="x",tod|', '=IF(A1="x",TODAY(|'],
+  ])("finishes %s", (typed, done) => expect(tabbed(typed)).toBe(done));
+
+  it.each([
+    "su|",
+    "=|",
+    "=A1|",
+    "=s|um",
+    "=zz|",
+    "=true|",
+    "=costs|",
+    '="su|',
+    "=Sheet1!su|",
+    "=A1:su|",
+    "=1su|",
+  ])("leaves %s to move on", (typed) => expect(tabbed(typed)).toBeUndefined());
+
+  it("goes before the engine's list only while that is behind, and after it otherwise", () => {
+    vi.useFakeTimers();
+    try {
+      type Shortcut = { priority: number; preconditions: () => boolean };
+      const registered: Shortcut[] = [];
+      let executed: (command: { id: string }) => void = () => {};
+      let handler: () => boolean = () => false;
+      const dispose = vi.fn();
+      const editor = {
+        getEditorId: () => "cell",
+        getDocumentData: () => ({ body: { dataStream: "=su\r\n" } }),
+        getSelectionRanges: vi.fn(() => [{ startOffset: 3, collapsed: true }]),
+        replaceText: vi.fn(),
+      };
+      const focused = vi.fn((): typeof editor | null => editor);
+      const tab = finishByTab({
+        commands: {
+          onCommandExecuted: (listener: typeof executed) => {
+            executed = listener;
+            return { dispose };
+          },
+          registerCommand: (command: { handler: typeof handler }) => {
+            handler = command.handler;
+            return { dispose };
+          },
+        } as never,
+        shortcuts: {
+          registerShortcut: (shortcut: Shortcut) => {
+            registered.push(shortcut);
+            return { dispose };
+          },
+        } as never,
+        editor: focused,
+        search,
+      });
+      const [first, last] = registered as [Shortcut, Shortcut];
+      expect([first.priority > 1000, last.priority < 1000]).toEqual([true, true]);
+      expect([first.preconditions(), last.preconditions()]).toEqual([false, true]);
+      executed({ id: "sheet.command.scroll-view" });
+      expect(first.preconditions()).toBe(false);
+      executed({ id: "doc.mutation.rich-text-editing" });
+      expect(first.preconditions()).toBe(true);
+      vi.advanceTimersByTime(400);
+      expect(first.preconditions()).toBe(false);
+      expect(handler()).toBe(true);
+      expect(editor.replaceText).toHaveBeenCalledWith("=SUM(", [
+        { startOffset: 5, endOffset: 5, collapsed: true },
+      ]);
+      editor.getSelectionRanges.mockReturnValue([{ startOffset: 1, collapsed: false }]);
+      expect(handler()).toBe(false);
+      focused.mockReturnValue(null);
+      expect(last.preconditions()).toBe(false);
+      tab.dispose();
+      expect(dispose).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does nothing where nothing is drawn", () => {
+    const commands = { onCommandExecuted: vi.fn(), registerCommand: vi.fn() };
+    finishByTab({ commands, shortcuts: null, editor: () => null, search }).dispose();
+    expect(commands.registerCommand).not.toHaveBeenCalled();
   });
 });
 

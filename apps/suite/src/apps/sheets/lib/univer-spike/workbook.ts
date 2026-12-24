@@ -1,7 +1,13 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
-import { CellValueType, type ICellData, type IWorkbookData, LocaleType } from "@univerjs/core";
+import {
+  CellValueType,
+  type ICellData,
+  type IWorkbookData,
+  LocaleType,
+  numfmt,
+} from "@univerjs/core";
 import { getCellValue } from "@univerjs/sheets";
 import { csvPlainText } from "@/lib/csv-formula";
 import { linkedCellCsvText, linkPlainText } from "../hyperlinks";
@@ -78,18 +84,27 @@ export interface CsvExportOptions {
    * For a file the user downloads (not the pod's projection, which must round-trip): prefix
    * text cells that start like a formula with `'` (see `csvPlainText`), linked cells included,
    * so Excel or LibreOffice shows them as text instead of running them.
-   * Number and boolean cells are written unchanged, so negative numbers stay numbers.
+   * Dates and times are written as the cell shows them, not as the days the engine counts.
+   * Other numbers and boolean cells are written unchanged, so negative numbers stay numbers.
    */
-  readonly escapeFormulas?: boolean;
+  readonly download?: boolean;
+}
+
+/** A date or time in its cell's own format; undefined for any other cell. */
+function shownDate({ v, s }: ICellData, styles: IWorkbookData["styles"]): string | undefined {
+  const pattern = (typeof s === "string" ? styles[s] : s)?.n?.pattern;
+  return typeof v === "number" && pattern && numfmt.isDateFormat(pattern)
+    ? numfmt.format(pattern, v, { locale: "en", throws: false })
+    : undefined;
 }
 
 /** CSV is a value projection: cached formulas, plain rich text, no style metadata. */
 export function workbookToCsv(
   snapshot: IWorkbookData,
   sheetId: string,
-  { escapeFormulas = false }: CsvExportOptions = {},
+  { download = false }: CsvExportOptions = {},
 ): string {
-  const text = (value: string) => (escapeFormulas ? csvPlainText(value) : value);
+  const text = (value: string) => (download ? csvPlainText(value) : value);
   if (!Object.hasOwn(snapshot.sheets, sheetId)) throw new RangeError("Unknown sheet ID");
   const sheet = snapshot.sheets[sheetId];
   if (!sheet) throw new TypeError("Missing sheet data");
@@ -119,6 +134,8 @@ export function workbookToCsv(
           if (cell.t === CellValueType.BOOLEAN) {
             return getCellValue(CellValueType.BOOLEAN, cell) ? "true" : "false";
           }
+          const date = download && shownDate(cell, snapshot.styles);
+          if (date) return text(date);
           // A cell marked as a number may still hold other text; only a real number is exempt.
           return typeof cell.v === "string" &&
             (cell.t !== CellValueType.NUMBER || !Number.isFinite(Number(cell.v)))

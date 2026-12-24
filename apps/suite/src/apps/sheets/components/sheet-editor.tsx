@@ -637,7 +637,7 @@ export function SheetEditor({ container }: { container: string }) {
     if (!engine.current) return;
     void saveFile(
       `${title} - ${engine.current.activeSheet().name}.csv`,
-      [engine.current.exportCsv(undefined, { escapeFormulas: true })],
+      [engine.current.exportCsv(undefined, { download: true })],
       "text/csv;charset=utf-8",
     );
   };
@@ -653,7 +653,7 @@ export function SheetEditor({ container }: { container: string }) {
       const data = csvArchive(
         book.sheetOrder.map((id) => ({
           name: book.sheets[id]?.name ?? "Sheet",
-          csv: current.exportCsv(id, { escapeFormulas: true }),
+          csv: current.exportCsv(id, { download: true }),
         })),
       );
       await saveFile(`${title}.zip`, [new Uint8Array(data)], "application/zip");
