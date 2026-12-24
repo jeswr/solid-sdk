@@ -374,12 +374,13 @@ export interface ProofSignOptions {
 export interface ProofSuite {
     readonly cryptosuite: string;
     sign(documentQuads: readonly Quad[], options: ProofSignOptions): Promise<DataIntegrityProof>;
+    readonly signedMembers?: readonly string[];
     verify(documentQuads: readonly Quad[], proof: DataIntegrityProof, options: ProofVerifyOptions): Promise<boolean>;
 }
 
 // @public
 export interface ProofVerifyOptions {
-    resolveKey(verificationMethod: string): Promise<CryptoKey | undefined> | CryptoKey | undefined;
+    resolveKey(verificationMethod: string, proofPurpose?: string): Promise<CryptoKey | undefined> | CryptoKey | undefined;
 }
 
 // @public
@@ -430,12 +431,15 @@ export interface ResolvedWebIdKey {
     readonly verificationMethod: string;
 }
 
+// Warning: (ae-forgotten-export) The symbol "ResolveOneWebIdKeyOptions" needs to be exported by the entry point index.d.ts
+//
 // @public
-export function resolveWebIdKey(webId: string, keyId: string, options?: ResolveWebIdKeyOptions): Promise<ResolvedWebIdKey | undefined>;
+export function resolveWebIdKey(webId: string, keyId: string, options?: ResolveOneWebIdKeyOptions): Promise<ResolvedWebIdKey | undefined>;
 
 // @public
 export interface ResolveWebIdKeyOptions {
     readonly fetch?: typeof globalThis.fetch;
+    readonly now?: Date;
 }
 
 // @public
@@ -576,7 +580,8 @@ export function verifyCredential(vc: VerifiableCredential, options: VerifyCreden
 
 // @public
 export interface VerifyCredentialOptions extends VerifyOptions {
-    readonly isControlledBy?: (verificationMethod: string, issuer: string) => boolean | Promise<boolean>;
+    readonly allowUncheckedStatus?: boolean;
+    readonly isControlledBy?: (verificationMethod: string, issuer: string, proofPurpose?: string) => boolean | Promise<boolean>;
     readonly presentedResources?: Readonly<Record<string, PresentedResourceContent>>;
     readonly registry?: SuiteRegistry;
     readonly resolveKey: ProofVerifyOptions["resolveKey"];
@@ -595,9 +600,12 @@ export function verifyRelatedResources(credential: Credential_2, presentedResour
 
 // @public
 export interface WebIdKeyResolver {
-    readonly isControlledBy: (verificationMethod: string, issuer: string) => Promise<boolean>;
-    readonly resolveKey: (verificationMethod: string) => Promise<CryptoKey | undefined>;
+    readonly isControlledBy: (verificationMethod: string, issuer: string, proofPurpose?: string) => Promise<boolean>;
+    readonly resolveKey: (verificationMethod: string, proofPurpose?: string) => Promise<CryptoKey | undefined>;
 }
+
+// @public
+export function withoutEmptyMembers(credential: Credential_2): Credential_2;
 
 // @public
 export function withStatusBit(credential: Credential_2 | VerifiableCredential, index: number, value: boolean): Promise<Credential_2>;
