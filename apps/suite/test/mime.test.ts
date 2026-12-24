@@ -95,7 +95,9 @@ describe("RFC 5322 and MIME parsing", () => {
     const message = await parseMimeMessage(await fixture("html-only"));
     expect(message.text).toBe("");
     expect(message.html).toContain("<p>Hello <strong>Dana</strong> &amp; Kit.</p>");
-    expect(message.html).toContain('<a href="https://example.org/read">Read more</a>');
+    expect(message.html).toContain(
+      '<a href="https://example.org/read" title="https://example.org/read">Read more</a>',
+    );
     expect(message.html).not.toMatch(
       /<script|<style|<iframe|<object|<svg|<form|<input|<base|<link|<meta|src=|srcset=|onload=|onerror=|style=|ping=|javascript:|Sentinel/,
     );
@@ -634,7 +636,7 @@ describe("safe reading HTML", () => {
 
   it("keeps basic reading structure, table semantics and safe user-activated links", () => {
     const html =
-      '<h2>Title</h2><blockquote><em>Quoted</em></blockquote><ul><li>One</li></ul><pre><code>x &lt; y</code></pre><table><caption>Data</caption><tbody><tr><th scope="row">Row</th><td colspan="2">Value</td></tr></tbody></table><a href="mailto:fictional@example.org" title="Email">Write</a><a href="#part">Jump</a>';
+      '<h2>Title</h2><blockquote><em>Quoted</em></blockquote><ul><li>One</li></ul><pre><code>x &lt; y</code></pre><table><caption>Data</caption><tbody><tr><th scope="row">Row</th><td colspan="2">Value</td></tr></tbody></table><a href="mailto:fictional@example.org" title="mailto:fictional@example.org">Write</a>';
     expect(sanitizeMessageHtml(html)).toBe(html);
   });
 

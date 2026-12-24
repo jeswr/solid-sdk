@@ -46,13 +46,18 @@ function mbox(mails: Mail[]): string {
       [
         "From sender@example.org Thu Jan 01 00:00:00 2026",
         `Message-ID: <${m.id}@example.org>`,
-        ...(m.deliveredTo ? [`Delivered-To: ${m.deliveredTo}`] : []),
+        `X-Gmail-Labels: ${m.labels}`,
+        ...(m.deliveredTo
+          ? [
+              `Delivered-To: ${m.deliveredTo}`,
+              "Received: from mx.example.org by mx.example.net; Sun, 01 Mar 2026 10:00:00 +0000",
+            ]
+          : []),
         `From: ${m.from}`,
         `To: ${m.to}`,
         ...(m.cc ? [`Cc: ${m.cc}`] : []),
         `Date: ${new Date(Date.UTC(2026, 2, 1, m.date)).toUTCString()}`,
         `Subject: ${m.subject}`,
-        `X-Gmail-Labels: ${m.labels}`,
         ...(m.inReplyTo
           ? [
               `In-Reply-To: <${m.inReplyTo}@example.org>`,

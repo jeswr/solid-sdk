@@ -14,6 +14,7 @@ import { mailBodyText } from "./htmlText.js";
 import { filing, folderNamed, type MailHints, sentDate } from "./import-hints.js";
 import { MailError, type MailStore } from "./io.js";
 import { MailboxDataset } from "./mailbox.js";
+import type { Message } from "./message.js";
 import {
   attachmentUrl,
   documentOf,
@@ -167,7 +168,11 @@ export interface ImportedMail {
   /** The stored HTML-derived body is capped; full HTML and raw source remain available. */
   bodyTruncated?: true;
   attachments: { url: string; name: string; contentType: string; content: ArrayBuffer }[];
-  /** Bare addresses from Delivered-To headers: the mailbox owner's own addresses. */
+  /** The same message under a name made from its content, when another one has the name it gives. */
+  renamed: () => Promise<ImportedMail>;
+  /** One message saved by itself, which says nothing sure about whose mailbox this is. */
+  opened?: true;
+  /** Bare addresses from the Delivered-To headers the person's own server wrote. */
   deliveredTo: string[];
 }
 /** MIME decoding is delegated to the browser-safe postal-mime parser. HTML remains inert data. */
@@ -180,7 +185,7 @@ export async function parseEmail(
 ): Promise<ImportedMail> {
   const root = mailRoot(storage, account);
   const email = await PostalMime.parse(raw, { attachmentEncoding: "arraybuffer" });
-  const id = email.messageId || fallbackId;
+  const id = (!hints.renamed && email.messageId) || fallbackId;
   const references =
     email.headers.find((h) => h.key === "references")?.value.match(/<[^>]+>/g) ?? [];
   const threadId = references[0] || email.inReplyTo || id;
@@ -207,7 +212,11 @@ export async function parseEmail(
   message.encoding = url.replace(/\.ttl$/, ".eml");
   message.partOfThread = `${mailDocument(root, "threads", threadId)}#it`;
   if (email.inReplyTo) message.inReplyTo = `${mailDocument(root, "messages", email.inReplyTo)}#it`;
-  const gmailHeaders = email.headers.filter((h) => h.key === "x-gmail-labels");
+  // The person's own server and their export write above the first Received line; what is below it
+  // came with the message, from whoever sent it.
+  const received = email.headers.findIndex((h) => h.key === "received");
+  const ownHeaders = received < 0 ? email.headers : email.headers.slice(0, received);
+  const gmailHeaders = ownHeaders.filter((h) => h.key === "x-gmail-labels");
   const labels = new Set(
     gmailHeaders
       .map((h) => h.value)
@@ -216,7 +225,8 @@ export async function parseEmail(
       .map((s) => decodeWords(s.trim()))
       .filter(Boolean),
   );
-  const deliveredTo = email.headers
+  // A message with no Received line was never delivered, and one saved by itself may come from anyone.
+  const deliveredTo = (received < 0 || hints.opened ? [] : ownHeaders)
     .filter((h) => h.key === "delivered-to")
     .map((h) => h.value.trim().replace(/^<(.*)>$/, "$1"))
     .filter((value) => /^[^\s@<>]+@[^\s@<>]+$/.test(value));
@@ -269,6 +279,8 @@ export async function parseEmail(
     ...(body.truncated ? { bodyTruncated: true as const } : {}),
     attachments,
     deliveredTo,
+    ...(hints.opened ? { opened: true as const } : {}),
+    renamed: () => parseEmail(raw, storage, account, fallbackId, { ...hints, renamed: true }),
   };
 }
 /** A file to import: a mailbox, or one message saved by itself (`.eml`). */
@@ -405,6 +417,21 @@ export class AlreadyImportedError extends MailError {
     super("conflict", 412);
   }
 }
+/** Another message with this name is in the account already. */
+export class OtherMessageError extends MailError {
+  constructor() {
+    super("conflict", 409);
+  }
+}
+/** Exports add lines and change labels, so what counts is who wrote what, under which subject. */
+function sameMessage(one: Message, other: Message): boolean {
+  const words = (value: string | undefined) => (value ?? "").replace(/\s+/g, " ").trim();
+  return (
+    words(one.sender).toLowerCase() === words(other.sender).toLowerCase() &&
+    words(one.subjectLine) === words(other.subjectLine) &&
+    words(one.body) === words(other.body)
+  );
+}
 /** Lists a message in its conversation and folders, where it isn't yet. */
 async function listImported(
   store: MailStore,
@@ -460,7 +487,8 @@ async function createOnce(
  * Sequential conditional writes; no multi-document atomicity is implied. Nothing stored is ever
  * overwritten: a message that is there already fails with {@link AlreadyImportedError}, after the
  * conversation and folders an interrupted import left out have been given it. Importing again
- * therefore finishes what an earlier import didn't.
+ * therefore finishes what an earlier import didn't. A different message with the same name fails
+ * with {@link OtherMessageError}; it can be stored as {@link ImportedMail.renamed}.
  */
 export async function persistImportedMail(store: MailStore, item: ImportedMail): Promise<void> {
   const url = documentOf(item.message);
@@ -470,6 +498,7 @@ export async function persistImportedMail(store: MailStore, item: ImportedMail):
     const { mailbox } = await store.recall(url, true);
     const stored = mailbox.findMessage(item.message);
     if (stored) {
+      if (!sameMessage(stored, message)) throw new OtherMessageError();
       const folders = item.folders.filter(({ iri }) => stored.folderIris.has(iri));
       await listImported(store, item, stored.partOfThread, folders);
       throw new AlreadyImportedError();

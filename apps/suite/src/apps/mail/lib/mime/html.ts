@@ -24,6 +24,16 @@ export function webImageUrl(value: string): string | undefined {
   }
 }
 
+/** The full address of a link that leaves the message; anything else would open a page of ours. */
+function linkTarget(value: string | undefined): string | undefined {
+  try {
+    const url = new URL((value ?? "").trim());
+    return ["https:", "http:", "mailto:"].includes(url.protocol) ? url.href : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** What the checks decide is always written here, never taken from the message. */
 const DECIDED = new Set([
   "style",
@@ -127,17 +137,24 @@ export function readMessageHtml(html: string): { html: string; webImages: string
         const quoted = quoteMark(tagName, attributes);
         const cid = tagName === "img" ? contentIdFromUrl(attributes.src ?? "") : undefined;
         const web = tagName === "img" ? webImageUrl(attributes.src ?? "") : undefined;
-        const attribs = {
+        const target = tagName === "a" ? linkTarget(attributes.href) : undefined;
+        const attribs: Record<string, string> = {
           ...Object.fromEntries(Object.entries(attributes).filter(([name]) => !DECIDED.has(name))),
           ...(tagName === "img"
             ? { alt: attributes.alt ?? "", title: attributes.title ?? "" }
             : undefined),
+          // Pointing at a link shows where it goes, never what the sender wrote about it.
+          ...(tagName === "a" ? { href: target ?? "", title: target ?? "" } : undefined),
           ...safeLayout(attributes),
           ...(style ? { style } : undefined),
           ...(quoted ? { "data-quoted": quoted } : undefined),
           ...(cid ? { "data-inline-cid": cid } : undefined),
           ...(web ? { "data-web-image": String(webImages.push(web) - 1) } : undefined),
         };
+        if (tagName === "a" && !target) {
+          delete attribs.href;
+          delete attribs.title;
+        }
         return { tagName, attribs };
       },
     },

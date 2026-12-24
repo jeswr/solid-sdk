@@ -76,7 +76,7 @@ let messages: MessageView[];
 const ready = <T>(data: T) => ({ status: "ready", data, loadedVersion: 0, retry: vi.fn() });
 
 import { eventTime, invitedEvent } from "../src/apps/mail/components/invitation";
-import { foldQuotes, placeImages } from "../src/apps/mail/components/message-frame";
+import { foldQuotes, placeImages, showLinkHosts } from "../src/apps/mail/components/message-frame";
 import { ThreadList } from "../src/apps/mail/components/thread-list";
 import { ComposeKey } from "../src/apps/mail/components/thread-shortcuts";
 import { FolderPage, ThreadPage } from "../src/apps/mail/components/views";
@@ -383,7 +383,8 @@ it("asks before images from the web, and then changes only where images may come
   expect(after.getAttribute("sandbox")).toBe(before.getAttribute("sandbox"));
   expect(after.getAttribute("sandbox")).not.toContain("allow-scripts");
   expect(after.getAttribute("referrerpolicy")).toBe("no-referrer");
-  expect(after.hasAttribute("credentialless")).toBe(true);
+  // The React in Next takes an empty string for "no".
+  expect(after.getAttribute("credentialless")).toBe("true");
   expect(view.host.textContent).not.toContain("Images from the web");
   // Asked again the next time the conversation is opened.
   mocks.params = new URLSearchParams({ t: encodeRef(thread("B")) });
@@ -460,6 +461,7 @@ it.each([
 it.each([
   "<div class=gmail_quote>Only this</div>",
   "<blockquote type=cite>Old</blockquote><p>Answer below</p>",
+  "<p>Below</p><div class=moz-cite-prefix>Rae wrote:</div><blockquote type=cite>When?</blockquote>At seven<blockquote type=cite>Bring?</blockquote>The deeds",
   "<p>See:</p><div class=gmail_quote>---------- Forwarded message ---------<br>News</div>",
   "<p>Yes</p><blockquote>A poem</blockquote>",
 ])("leaves %s as it is", (html) => {
@@ -467,6 +469,41 @@ it.each([
   const before = doc.body.innerHTML;
   foldQuotes(doc);
   expect(doc.body.innerHTML).toBe(before);
+});
+it("folds the history of a message full of empty quotes in one reading", () => {
+  const doc = document.implementation.createHTMLDocument("");
+  const empty = '<blockquote data-quoted="own"></blockquote>'.repeat(3000);
+  doc.body.innerHTML = `${empty}Yes<blockquote data-quoted="own">Old</blockquote>${empty}`;
+  const ranges = vi.spyOn(doc, "createRange");
+  foldQuotes(doc);
+  expect(doc.querySelector("details")?.textContent).toBe("Show quoted textOld");
+  // Only the move itself takes a copy of anything.
+  expect(ranges).toHaveBeenCalledTimes(1);
+});
+it("says where a link goes when its words name another place", () => {
+  const link = (words: string, to = "https://www.shop.example/a") =>
+    `<p><a href="${to}">${words}</a></p>`;
+  const doc = parsed(
+    [
+      link("https://bank.example/login"),
+      link("www.bank.example"),
+      link("shop.example/sale"),
+      link("Our sale"),
+      link("v2.10"),
+      link("me@bank.example"),
+      link("bank.example", "mailto:me@shop.example"),
+    ].join(""),
+  );
+  showLinkHosts(doc);
+  expect([...doc.querySelectorAll("p")].map((p) => p.textContent)).toEqual([
+    "https://bank.example/login (opens shop.example)",
+    "www.bank.example (opens shop.example)",
+    "shop.example/sale",
+    "Our sale",
+    "v2.10",
+    "me@bank.example",
+    "bank.example",
+  ]);
 });
 it("fills in images that may be shown and describes the others", () => {
   const doc = parsed(

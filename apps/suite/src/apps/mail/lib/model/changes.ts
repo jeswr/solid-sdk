@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { createConcurrentMapper } from "@/lib/parallel";
+import { isAppDraft } from "./drafts.js";
 import { type LoadedMail, MailError, type MailStore } from "./io.js";
 import type { Message } from "./message.js";
 import { documentOf, systemFolderDocument } from "./paths.js";
@@ -141,7 +142,9 @@ function planFor(root: string, message: Message, change: MessageChange): Plan {
   const plan: Plan = { on: new Set(), off: new Set(), read: change.read };
   // An unsent draft stays only in Drafts: a write to it would conflict with an open Compose.
   // Taking it out of Drafts still works.
-  const drafts = isUnsentDraft(root, message) && systemFolder(root, "drafts");
+  // One that came with an import is mail like any other.
+  const drafts =
+    isAppDraft(root, message.value) && isUnsentDraft(root, message) && systemFolder(root, "drafts");
   if (change.places && !drafts)
     for (const place of PLACES)
       plan[change.places.includes(place) ? "on" : "off"].add(systemFolder(root, place));

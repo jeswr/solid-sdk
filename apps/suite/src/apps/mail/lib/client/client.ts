@@ -44,6 +44,7 @@ import {
   type MessageChange,
   mailDocument,
   mailRoot,
+  OtherMessageError,
   persistImportedMail,
   type RecentMail,
   readDraft,
@@ -839,6 +840,8 @@ export class MailClient {
       {
         own: [...known, ...own],
         onError: (error, start) => {
+          // What wasn't read any more because the person stopped didn't fail.
+          if (options.signal?.aborted) return;
           result.failed++;
           const failure: ImportFailure = {
             iri: `Message ${position()}`,
@@ -854,7 +857,10 @@ export class MailClient {
     for await (const item of items) {
       if (options.signal?.aborted) break;
       try {
-        await persistImportedMail(this.store, item);
+        await persistImportedMail(this.store, item).catch(async (error: unknown) => {
+          if (!(error instanceof OtherMessageError)) throw error;
+          await persistImportedMail(this.store, await item.renamed());
+        });
         owner.observe(item);
         result.messages++;
         result.attachments += item.attachments.length;

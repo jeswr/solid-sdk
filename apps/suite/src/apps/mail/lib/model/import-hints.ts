@@ -11,6 +11,8 @@ export interface MailHints {
   folder?: string | undefined;
   /** Saved by itself, so it was open already. */
   opened?: boolean | undefined;
+  /** Another message already has the name this one gives itself, so it goes by its content. */
+  renamed?: boolean | undefined;
 }
 const FOLDERS: readonly [RegExp, string][] = [
   [/^(?:sent|sent (?:items|mail|messages))$/, "Sent"],

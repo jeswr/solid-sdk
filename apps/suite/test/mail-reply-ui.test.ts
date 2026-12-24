@@ -48,6 +48,7 @@ const MBOX = [
   "From sender@example.org Thu Jan 01 00:00:00 2026",
   "Message-ID: <first@example.org>",
   "Delivered-To: sam@example.net",
+  "Received: from mx.example.org by mx.example.net; Sun, 01 Mar 2026 10:00:00 +0000",
   "From: Mira Vale <mira@example.org>",
   "To: Sam Owner <sam@example.net>",
   "Cc: Alex Moss <alex@example.org>",

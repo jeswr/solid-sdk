@@ -157,6 +157,8 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
     atSignOut: "delete",
     copy: true,
   },
+  // Often a name, a job and a phone number.
+  { prefix: "suite.mail.signature.v1.", owns: byWebId, shared: true, atSignOut: "delete" },
   {
     prefix: "suite.mail.cache.v1.",
     owns: byWebId,
@@ -362,7 +364,6 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
       ["suite.places.map-images.v1:", byEncodedWebId, "whether the map may load images"],
       ["suite.shared.hidden:", byEncodedWebId, "shared items hidden from lists"],
       ["solid-suite:contacts:starred:", byWebId, "stars not yet saved to the address book"],
-      ["suite.mail.signature.v1.", byWebId, "a Mail setting"],
       ["solid-suite:contacts:not-duplicates:", byWebId, "duplicate suggestions turned down"],
       ["solid-suite:contacts:usage:", byWebId, "the order of frequent contacts"],
       ["solid-suite:chat:v1:invitation-dismissals:", byJson, "invitations dismissed"],

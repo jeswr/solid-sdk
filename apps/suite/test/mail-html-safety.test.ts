@@ -164,11 +164,25 @@ describe("styles", () => {
         '<table border=1 width="1200"><tr><td style="background:#1a7f37;padding:12px 24px"><a href="https://shop.example/sale" style="color:#fff;text-decoration:none">Shop</a></td></tr></table>',
       ),
     ).toBe(
-      '<table width="1200" border="1"><tr><td style="background-color:#1a7f37;padding:12px 24px"><a href="https://shop.example/sale" style="color:#fff">Shop</a></td></tr></table>',
+      '<table width="1200" border="1"><tr><td style="background-color:#1a7f37;padding:12px 24px"><a href="https://shop.example/sale" title="https://shop.example/sale" style="color:#fff">Shop</a></td></tr></table>',
     );
   });
 });
 
+describe("links", () => {
+  it.each([
+    [
+      '<a href="https://real.example/x" title="https://bank.example/">Go</a>',
+      '<a href="https://real.example/x" title="https://real.example/x">Go</a>',
+    ],
+    ['<a href="/mail/settings">Go</a>', "<a>Go</a>"],
+    ['<a href="#part" title="x">Go</a>', "<a>Go</a>"],
+    ['<a href="//x.example/">Go</a>', "<a>Go</a>"],
+    ['<a href="java\tscript:x()">Go</a>', "<a>Go</a>"],
+    ["<a name=top>Go</a>", "<a>Go</a>"],
+  ])("say where they go and leave the suite's own pages alone: %s", (html, safe) =>
+    expect(sanitizeMessageHtml(html)).toBe(safe));
+});
 describe("quoted history", () => {
   it.each([
     ['<div class="gmail_quote gmail_quote_container">x</div>', '<div data-quoted="own">x</div>'],

@@ -21,6 +21,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { formatDateTime } from "@/lib/dates";
 import { encodeRef } from "@/lib/refs";
 import { AppHeading } from "@/shell/app-frame";
+import { useConnectionState } from "@/shell/sync/connection-state";
 import { type AttachmentView, type MessageView, mailErrorMessage, placesOf } from "../lib/client";
 import { PLACES, type Place } from "../lib/model";
 import { useFolders, useMail, useMailActions, useThread } from "../state/mail-context";
@@ -290,7 +291,8 @@ export function ThreadView({
 }) {
   const state = useThread(iri);
   const folders = useFolders();
-  const { client, invalidate } = useMail();
+  const { client, invalidate, offlineCopy } = useMail();
+  const online = useConnectionState() === "online" && !offlineCopy;
   const actions = useMailActions();
   const router = useRouter();
   const [deleting, setDeleting] = useState(false);
@@ -316,7 +318,8 @@ export function ThreadView({
   useEffect(() => {
     if (!state.data || editing || opened.current === iri) return;
     opened.current = iri;
-    if (unread?.length) void markRead(unread, true, iri);
+    // Offline nothing can be saved, and nobody asked for this.
+    if (unread?.length && online) void markRead(unread, true, iri);
     // A long conversation opens where the reading goes on: the first unread message, or the last.
     const view = section.current;
     view?.closest(".mail-reading-panel")?.scrollTo?.({ top: 0 });
@@ -324,7 +327,7 @@ export function ThreadView({
     const card = [...(view?.querySelectorAll(".mail-message") ?? [])].at(firstUnread);
     if (card && card.getBoundingClientRect().top > window.innerHeight / 2)
       card.scrollIntoView({ block: "start" });
-  }, [iri, state.data, unread, markRead, editing]);
+  }, [iri, state.data, unread, markRead, editing, online]);
   const show = (next: string) => {
     setComing(next);
     const query = new URLSearchParams(params);

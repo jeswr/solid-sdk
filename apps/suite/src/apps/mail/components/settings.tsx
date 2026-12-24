@@ -23,7 +23,7 @@ function Signature() {
       </AppHeading>
       <p id={ids.help}>
         Goes at the end of each message you start, where you can still change it. It is kept on this
-        device only.
+        device until you sign out.
       </p>
       <Textarea
         aria-labelledby={ids.text}

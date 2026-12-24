@@ -1,25 +1,49 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Changes to a formatted message once it is in its frame. They only move or fill what is there. */
 
-const visible = (range: Range) =>
-  range.toString().trim() !== "" || !!range.cloneContents().querySelector("img");
+/** The place of every node in reading order, and where the message's first and last words are. */
+function readingOrder(doc: Document) {
+  const places = new Map<Node, number>();
+  let first = Number.POSITIVE_INFINITY;
+  let last = -1;
+  const nodes = doc.createTreeWalker(doc.body, 5 /* elements and text */);
+  for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
+    const place = places.size;
+    places.set(node, place);
+    if (node.nodeName !== "IMG" && !(node.nodeType === 3 && node.nodeValue?.trim())) continue;
+    first = Math.min(first, place);
+    last = place;
+  }
+  const placeOf = (node: Node) => places.get(node) as number;
+  const endOf = (node: Node) => {
+    let end = node;
+    while (end.lastChild) end = end.lastChild;
+    return placeOf(end);
+  };
+  return {
+    wordsBefore: (node: Node) => first < placeOf(node),
+    wordsAfter: (node: Node) => last > endOf(node),
+  };
+}
 
 /** Folds the history at the end of a reply, as in plain-text mail. */
 export function foldQuotes(doc: Document): void {
+  const { wordsBefore, wordsAfter } = readingOrder(doc);
   for (const mark of doc.querySelectorAll<HTMLElement>("[data-quoted]")) {
     const parent = mark.parentElement;
     if (!parent || parent.closest("[data-quoted], details")) continue;
-    const last = mark.dataset.quoted === "rest" ? (parent.lastChild as ChildNode) : mark;
-    const before = doc.createRange();
-    before.setStart(doc.body, 0);
-    before.setEndBefore(mark);
-    const after = doc.createRange();
-    after.setStartAfter(last);
-    after.setEnd(doc.body, doc.body.childNodes.length);
+    // Thunderbird names the writer above each quote; Outlook puts one header above all the rest.
+    const next = mark.nextElementSibling;
+    const last =
+      mark.dataset.quoted !== "rest"
+        ? mark
+        : next?.localName === "blockquote"
+          ? next
+          : (parent.lastChild as ChildNode);
     // Answers written between or under the quotes need them, and a forwarded message is the mail.
     if (
-      !visible(before) ||
-      visible(after) ||
+      !wordsBefore(mark) ||
+      wordsAfter(last) ||
       /^\s*-{2,}\s*Forwarded message/i.test(mark.textContent ?? "")
     )
       continue;
@@ -32,6 +56,29 @@ export function foldQuotes(doc: Document): void {
     history.setEndAfter(last);
     details.append(summary, history.extractContents());
     return;
+  }
+}
+
+const hostOf = (address: string): string | undefined => {
+  try {
+    return new URL(address).hostname.replace(/^www\./, "");
+  } catch {
+    return undefined;
+  }
+};
+/** Says where a link goes when its words are the address of somewhere else. */
+export function showLinkHosts(doc: Document): void {
+  for (const link of doc.querySelectorAll<HTMLAnchorElement>('a[href^="http"]')) {
+    const words = (link.textContent ?? "").trim();
+    const address = /^(?:https?:\/\/)?((?:[^\s/?#:@.]+\.)+[^\s/?#:@.\d]{2,})(?:[/?#:]\S*)?$/i.exec(
+      words,
+    );
+    const goesTo = hostOf(link.href);
+    if (!address || !goesTo || hostOf(`https://${address[1]}`) === goesTo) continue;
+    const note = doc.createElement("span");
+    note.setAttribute("data-goes-to", "");
+    note.textContent = ` (opens ${goesTo})`;
+    link.append(note);
   }
 }
 

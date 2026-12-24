@@ -8,7 +8,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { composeHref } from "../lib/client";
 import { inlineImages } from "../lib/mime";
 import { useMail } from "../state/mail-context";
-import { foldQuotes, placeImages } from "./message-frame";
+import { foldQuotes, placeImages, showLinkHosts } from "./message-frame";
 
 // `break-word` splits a long word only when nothing else fits: a table keeps whole words, and one
 // that is too wide scrolls inside the frame.
@@ -89,8 +89,12 @@ export function MessageHtml({
   const release = useRef<(() => void) | undefined>(undefined);
   useEffect(() => () => release.current?.(), []);
   const fill = useCallback(() => {
-    const doc = frame.current?.contentDocument;
-    if (doc?.body) placeImages(doc, images.current.urls, images.current.web);
+    const element = frame.current;
+    const doc = element?.contentDocument;
+    if (!element || !doc?.body) return;
+    // Where the browser can leave cookies out, nothing is requested until it says it does.
+    const bare = !("credentialless" in element) || element.credentialless === true;
+    placeImages(doc, images.current.urls, bare ? images.current.web : []);
   }, []);
   // biome-ignore lint/correctness/useExhaustiveDependencies: images that arrive later are filled in then
   useEffect(fill, [fill, inline.urls]);
@@ -100,6 +104,7 @@ export function MessageHtml({
       const doc = element.contentDocument;
       if (!doc?.body) return;
       foldQuotes(doc);
+      showLinkHosts(doc);
       fill();
       // "Show images" goes when it is pressed, so the reading goes on in the message.
       if (showImages && document.activeElement === document.body) element.focus();
@@ -168,7 +173,8 @@ export function MessageHtml({
         sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
         referrerPolicy="no-referrer"
         // Requests from the frame carry no cookies, where the browser knows how to promise that.
-        {...(showImages ? { credentialless: "" } : {})}
+        // An empty string would count as "no" in the React that Next brings.
+        {...(showImages ? { credentialless: "true" } : {})}
         onLoad={(event) => loaded(event.currentTarget)}
         srcDoc={`<!doctype html><html lang="en"><head><title>Mail message</title><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${sources.join(" ") || "'none'"}; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'"><meta name="color-scheme" content="${scheme}"><meta name="referrer" content="no-referrer"><base target="_blank"><style>${STYLE}${paper ? "body{background:#fff;padding:12px}" : "html{background:transparent}"}</style></head><body>${html}</body></html>`}
       />

@@ -10,6 +10,7 @@ import {
   replyPrefill,
 } from "../src/apps/mail/lib/client";
 import {
+  changeMessages,
   documentOf,
   folderNamed,
   introduction,
@@ -249,7 +250,12 @@ describe("mail without Gmail's labels", () => {
     await add([
       file(
         mbox(
-          headers("came", [DATE, "Delivered-To: alice@example.org", "Delivered-To: list@x.org"]),
+          headers("came", [
+            "Delivered-To: alice@example.org",
+            "Received: by mx.example.org; Tue, 1 Dec 2026 10:00:00 +0000",
+            "Delivered-To: list@x.org",
+            DATE,
+          ]),
           headers("went", [DATE], "alice@example.org").filter((line) => !line.startsWith("To:")),
           headers("list", [DATE], "list@x.org"),
         ),
@@ -257,6 +263,33 @@ describe("mail without Gmail's labels", () => {
     ]);
     expect(Object.keys(await shown("sent"))).toEqual(["went"]);
     expect(Object.keys(await shown("inbox")).sort()).toEqual(["came", "list"]);
+  });
+  it("takes the person's address and labels only from what their own server and export wrote", async () => {
+    const { add, shown, client } = setup();
+    const received = "Received: by mx.example.org; Tue, 1 Dec 2026 10:00:00 +0000";
+    await add([
+      file(
+        mbox(
+          headers("first", [
+            "Delivered-To: alice@example.org",
+            received,
+            "Delivered-To: sender@x.org",
+            "X-Gmail-Labels: Sent",
+            DATE,
+          ]),
+          headers("second", [DATE], "sender@x.org"),
+        ),
+      ),
+    ]);
+    expect(await shown("sent")).toEqual({});
+    expect(await client.ownerAddresses(account)).toEqual(["alice@example.org"]);
+  });
+  it("learns no address from one saved message", async () => {
+    const { add, client } = setup();
+    const received = "Received: by mx.example.org; Tue, 1 Dec 2026 10:00:00 +0000";
+    const saved = ["X-Gmail-Labels: Sent", "Delivered-To: sender@x.org", received, DATE];
+    await add([file(headers("saved", saved, "sender@x.org").join("\n"), "saved.eml")]);
+    expect(await client.ownerAddresses(account)).toEqual([]);
   });
   it("goes by the name of a mail app's own mailbox files", async () => {
     const { add, shown } = setup();
@@ -303,6 +336,49 @@ describe("files", () => {
       `${mailDocument(client.root(account), "messages", "<plain@example.org>")}#it`,
     ).replace(".ttl", ".eml");
     expect(await (await client.binaryFetch(original)).text()).toBe(text("plain"));
+  });
+  it("keeps two different messages that go by one name", async () => {
+    const { add, shown } = setup();
+    const text = (subject: string) =>
+      [
+        ...headers("same", [DATE]).filter((line) => !line.startsWith("Subject")),
+        `Subject: ${subject}`,
+        "",
+        subject,
+      ].join("\n");
+    const files = [file(text("one"), "one.eml"), file(text("two"), "two.eml")];
+    expect(await add(files)).toMatchObject({ messages: 2, already: 0, failed: 0 });
+    expect(Object.keys(await shown("inbox")).sort()).toEqual(["one", "two"]);
+    expect(await add(files)).toMatchObject({ messages: 0, already: 2, failed: 0 });
+  });
+  it("counts nothing as failed that was not read because the person stopped", async () => {
+    const { client } = setup();
+    const stop = new AbortController();
+    const files = ["a", "b", "c", "d"].map((id) =>
+      file(`${headers(id, [DATE]).join("\n")}\n\nHello`, `${id}.eml`),
+    );
+    const result = await client.importMailbox(
+      account,
+      mailSources(files, () => {}),
+      {
+        signal: stop.signal,
+        onProgress: () => stop.abort(),
+      },
+    );
+    expect(result).toMatchObject({ messages: 1, failed: 0, aborted: true, failures: [] });
+  });
+  it("files and deletes an imported draft like other mail", async () => {
+    const { add, client, shown } = setup();
+    await add([file(mbox(headers("plan", [DATE])), "Drafts.mbox")]);
+    const [row] = await client.search(account, "in:drafts");
+    const [message] = await client.filed(row!.iri);
+    await changeMessages(
+      client.store,
+      client.root(account),
+      new Map([[message!.iri, { places: ["trash"] }]]),
+    );
+    expect(await shown("drafts")).toEqual({});
+    expect(Object.keys(await shown("trash"))).toEqual(["plan"]);
   });
   it("names a file that holds no mail, and imports the others", async () => {
     const { add } = setup();
