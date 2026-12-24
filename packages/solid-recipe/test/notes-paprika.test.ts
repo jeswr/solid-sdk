@@ -4,6 +4,7 @@ import {
   durationMinutes,
   fromPaprika,
   joinNotes,
+  recipeFromText,
   recipesFromSchemaOrgJsonLd,
   splitNotes,
 } from "../src/index.js";
@@ -131,4 +132,11 @@ it("reads every recipe in a file of schema.org recipes", () => {
   ).toEqual(["A", "B"]);
   expect(() => recipesFromSchemaOrgJsonLd([{ "@type": "Recipe" }])).toThrow("needs a name");
   expect(() => recipesFromSchemaOrgJsonLd("[]")).toThrow("No schema.org Recipe found");
+});
+
+it("keeps the notes of a copied recipe, and not what the page puts after them", () => {
+  const { instructions } = recipeFromText(
+    "Soup\nIngredients\n2 leeks\nMethod\n1. Simmer.\nNutrition\n90 kcal\nNotes\n- Freezes well.\n3 comments\nLovely!",
+  );
+  expect(instructions).toEqual(["Simmer.", "Notes:", "Freezes well."]);
 });
