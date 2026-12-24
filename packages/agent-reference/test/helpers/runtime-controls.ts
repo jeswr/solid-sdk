@@ -19,6 +19,32 @@ export function required<T>(value: T | undefined): T {
   return value;
 }
 
+/** Hold the runtime inside one wait while the test acts from outside it. */
+export function pausePoint() {
+  let reached = () => {};
+  const arrived = new Promise<void>((resolve) => {
+    reached = resolve;
+  });
+  let proceed = () => {};
+  const resumed = new Promise<void>((resolve) => {
+    proceed = resolve;
+  });
+  return {
+    here: () => {
+      reached();
+      return resumed;
+    },
+    /** Start `act` during the wait, let it be judged, then let the runtime go on. */
+    async during<T>(act: () => Promise<T>): Promise<() => Promise<T>> {
+      await arrived;
+      const result = act();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      proceed();
+      return () => result;
+    },
+  };
+}
+
 export const operation = { id: "urn:op:fictional-catalogue", version: "0.1" };
 export const principal = {
   name: "receiver",

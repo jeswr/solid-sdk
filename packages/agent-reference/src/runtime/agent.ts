@@ -14359,7 +14359,8 @@ export class AgentRuntime {
         reason,
         ...(detail ? { detail } : {}),
       });
-      if (reason !== "record-unavailable") this.outbound.stopEvidence(message.id, reason);
+      if (reason !== "record-unavailable" && reason !== "stopped-by-principal")
+        this.outbound.stopEvidence(message.id, reason);
       if (staged) {
         try {
           await this.options.gates?.recordMirror?.flush();
@@ -14377,12 +14378,22 @@ export class AgentRuntime {
       throw new MessageReleaseError(this.result("rejected", { reason, detail, outbound: [] }));
     };
     type PreparedPublication = { recordDelivery?: () => void; announce: () => void };
-    const releaseAuthorityFailure = (entry: OutboxEntry): string | undefined => {
+    type ReleaseFailure = { reason: string; detail?: string };
+    // A stop can arrive during any wait, after the gate has passed the message.
+    const stopFailure = (): ReleaseFailure | undefined =>
+      this.outbound.stopBoundary(message.id, conv.id)
+        ? { reason: "stopped-by-principal" }
+        : undefined;
+    let announced = false;
+    const releaseFailure = (entry: OutboxEntry): ReleaseFailure | undefined => {
+      const stopped = announced ? undefined : stopFailure();
+      if (stopped) return stopped;
       const refusal = this.queuedReleaseRefusal(entry, message);
       if (!refusal) return undefined;
       this.outbound.refuseQueuedRelease(message, refusal);
-      return refusal.detail;
+      return { reason: "not-authorised", detail: refusal.detail };
     };
+    let abortStagedPayment: ((reason: string) => void) | undefined;
     let rollbackReservation: (() => void) | undefined;
     const rollbackStagedRelease = (entry: OutboxEntry): void => {
       rollbackReservation?.();
@@ -14394,25 +14405,18 @@ export class AgentRuntime {
         (transfer) => transfer.message !== entry.id,
       );
     };
-    const requireReleaseAuthorities = (entry: OutboxEntry): void => {
-      const detail = releaseAuthorityFailure(entry);
-      if (detail) {
-        const reason = "not-authorised";
-        rollbackStagedRelease(entry);
-        this.outbound.discardPendingRelease(opts.intent);
-        this.record({ type: "message-release-aborted", id: entry.id, reason, detail });
-        throw new MessageReleaseError(
-          this.result("rejected", {
-            reason,
-            detail,
-            conversation: conv.id,
-            outbound: [],
-          }),
-        );
-      }
+    const refuseRelease = (entry: OutboxEntry, failure: ReleaseFailure | undefined): void => {
+      if (!failure) return;
+      rollbackStagedRelease(entry);
+      this.outbound.discardPendingRelease(opts.intent);
+      abortStagedPayment?.(failure.reason);
+      this.record({ type: "message-release-aborted", id: entry.id, ...failure });
+      throw new MessageReleaseError(
+        this.result("rejected", { ...failure, conversation: conv.id, outbound: [] }),
+      );
     };
     const publish = (entry: OutboxEntry, release?: PreparedPublication) => {
-      requireReleaseAuthorities(entry);
+      refuseRelease(entry, releaseFailure(entry));
       const out = this.outboundFromEntry(entry, message);
       const publication: AgentRuntime["releasePublication"] = release
         ? { id: entry.id, recorded: false, trace: [] }
@@ -14603,6 +14607,7 @@ export class AgentRuntime {
           });
         }
       };
+      refuseRelease(entry, stopFailure());
       const mirroredRelease = !pointers && this.hasRecordMirror;
       if (pointers || mirroredRelease)
         this.record({ type: "message-release-intended", ...deliveryRecord });
@@ -14617,6 +14622,7 @@ export class AgentRuntime {
         const failure = ready ? recheckBindings(message) : "record-unavailable";
         if (failure) return abortStagedRelease(failure);
       }
+      if (pointers || relayed) refuseRelease(entry, stopFailure());
       // Evidence and the write-ahead record must succeed before the outbox can expose it.
       const budget = this.taskBudget(conversationId);
       const previousActions = [...budget.actions];
@@ -14643,6 +14649,7 @@ export class AgentRuntime {
         throw error;
       }
       const { announce, abortPayment } = sealed;
+      if (!relayed) abortStagedPayment = abortPayment;
       if (relayed) {
         const transferStart = this.state.duties.transfers.length;
         const rollback = (reason: string) => {
@@ -14683,11 +14690,10 @@ export class AgentRuntime {
           await recordStagedAbort("execution-failed", true).catch(() => undefined);
           throw error;
         }
-        const detail = failure ? undefined : releaseAuthorityFailure(entry);
-        if (detail) failure = "not-authorised";
-        if (failure) {
-          rollback(failure);
-          return abortStagedRelease(failure, true, detail);
+        const refusal = failure ? { reason: failure } : releaseFailure(entry);
+        if (refusal) {
+          rollback(refusal.reason);
+          return abortStagedRelease(refusal.reason, true, refusal.detail);
         }
         rememberOffer();
       }
@@ -14701,7 +14707,10 @@ export class AgentRuntime {
           recordDelivery();
           announce(() => recordApprovalConsumption?.());
         };
-      } else if (!mirroredRelease && !relayed && !withdrawal) announce();
+      } else if (!mirroredRelease && !relayed && !withdrawal) {
+        announce();
+        announced = true;
+      }
       this.gateMemory.rememberIdentifiers(message.conversation, message);
       if (opts.intent) {
         const standing = this.standingAccess(opts.intent);
@@ -14773,21 +14782,24 @@ export class AgentRuntime {
           throw failure;
         }
         if (withdrawal) {
-          const detail = releaseAuthorityFailure(entry);
-          if (detail) {
+          const refusal = releaseFailure(entry);
+          if (refusal) {
             rollbackStagedRelease(entry);
-            return abortStagedRelease("not-authorised", true, detail);
+            return abortStagedRelease(refusal.reason, true, refusal.detail);
           }
         }
       }
-      if (pointers) requireReleaseAuthorities(entry);
+      if (pointers) refuseRelease(entry, releaseFailure(entry));
       if (pointers || relayed || withdrawal) {
         if (opts.intent?.purpose)
           this.setDomain(`_purpose:${conv.id}`, opts.intent.purpose, conv.id);
         if (nextConversation) this.saveConversation(nextConversation);
       }
       if (replyState) this.saveConversation(replyState);
-      if (!pointers && (relayed || withdrawal) && !mirroredRelease) announce();
+      if (!pointers && (relayed || withdrawal) && !mirroredRelease) {
+        announce();
+        announced = true;
+      }
       // Publish without yielding after the last binding recheck.
       return finish(
         entry,
@@ -14872,7 +14884,10 @@ export class AgentRuntime {
       this.state.duties.transfers = this.state.duties.transfers.filter(
         (transfer) => transfer.message !== message.id,
       );
-      if (error instanceof MessageReleaseError && error.result.reason === "not-authorised")
+      if (
+        error instanceof MessageReleaseError &&
+        ["not-authorised", "stopped-by-principal"].includes(String(error.result.reason))
+      )
         throw error;
       this.record({ type: "message-release-aborted", id: message.id, reason: "execution-failed" });
       this.outbound.stopAccessRelease();

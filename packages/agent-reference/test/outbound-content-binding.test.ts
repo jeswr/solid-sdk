@@ -24,10 +24,12 @@ import { EvidencePod } from "../src/standins/pod-access.js";
 import { PodRecordMirror } from "../src/standins/pod-mirror.js";
 import { FictionalSolidStorage } from "../src/standins/storage.js";
 import type { AgreementCredentialProtocol } from "../src/wire/agreement-credential.js";
+import * as authenticity from "../src/wire/authenticity.js";
 import { decodeCompactPayload } from "../src/wire/inspect.js";
 import {
   controlsFixture,
   operation,
+  pausePoint,
   principal,
   required,
   sender,
@@ -396,7 +398,8 @@ async function fixture({
       agent = runtime,
       conversation = releaseConversation,
       planPurpose = purpose,
-    }: { agent?: AgentRuntime; conversation?: string; planPurpose?: string } = {},
+      bare = false,
+    }: { agent?: AgentRuntime; conversation?: string; planPurpose?: string; bare?: boolean } = {},
   ) =>
     agent.startInvocation({
       peer: sender,
@@ -405,8 +408,7 @@ async function fixture({
       basis: { kind: "public" },
       purpose: planPurpose,
       models: [],
-      content: [part],
-      evidence: [evidence],
+      ...(bare ? {} : { content: [part], evidence: [evidence] }),
       configuration: CONFIG_ED25519,
       discover: false,
       conversation,
@@ -1055,6 +1057,69 @@ it.each([
   expect(f.trace.events()).not.toContainEqual(
     expect.objectContaining({ part: "transport", kind: "message-out", messageId: id }),
   );
+});
+
+it.each([
+  ["signing a paid relay", true, 0],
+  ["the first mirror write of a paid relay", true, 1],
+  ["the second mirror write of a paid relay", true, 2],
+  ["the third mirror write of a paid relay", true, 3],
+  ["the fourth mirror write of a paid relay", true, 4],
+  ["signing a payment", false, 0],
+  ["the first mirror write of a payment", false, 1],
+  ["the second mirror write of a payment", false, 2],
+])("keeps the money when a stop arrives during %s (sst-ans.59)", async (_, relayed, flush) => {
+  const pause = pausePoint();
+  let sending = false;
+  let flushes = 0;
+  const f = await fixture({
+    payment: true,
+    gates: () =>
+      flush
+        ? {
+            recordMirror: {
+              flush: async () => {
+                if (sending && ++flushes === flush) await pause.here();
+                return true;
+              },
+            },
+          }
+        : {},
+  });
+  const evidence = await f.admit("urn:statement:catalogue", { subject });
+  const before = f.store.load();
+  const start = f.ledger.entries().length;
+  const sign = authenticity.sign;
+  const signing = vi.spyOn(authenticity, "sign").mockImplementation(async (...args) => {
+    if (sending && !flush) await pause.here();
+    return sign(...args);
+  });
+  sending = true;
+  try {
+    const sent = f.send(evidence, { bare: !relayed });
+    const stopped = await pause.during(async () => f.runtime.stop(await f.instruction("stop", 1)));
+    refused(await sent, "stopped-by-principal");
+    expect(await stopped()).toMatchObject({ disposition: "local" });
+  } finally {
+    signing.mockRestore();
+  }
+  const after = f.store.load();
+  for (const section of [
+    "outbox",
+    "paymentTotals",
+    "paymentOrders",
+    "paymentOrderKeys",
+    "paymentReleases",
+    "paymentReservations",
+  ] as const)
+    expect.soft(after[section], section).toEqual(before[section]);
+  expect.soft(after.duties.transfers).toEqual(before.duties.transfers);
+  const types = ledgerTypes(f).slice(start);
+  const count = (type: string) => types.filter((t) => t === type).length;
+  expect(count("payment-reservation-released")).toBe(count("payment-reserved"));
+  expect(count("item-release-aborted")).toBe(count("item-released"));
+  expect(count("message-release-aborted")).toBe(1);
+  expect(await f.runtime.auditRecord()).toMatchObject({ ok: true, outside: [] });
 });
 
 it.each([
