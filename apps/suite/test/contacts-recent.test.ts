@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it, vi } from "vitest";
+import { ChatClient } from "../src/apps/chat/lib/client";
 import {
   directRooms,
   forgetRecent,
@@ -210,10 +211,18 @@ describe("one person across the pod's apps", () => {
     expect(bram.emails.length).toBeGreaterThan(0);
     expect(bram.chat).toBeUndefined();
     expect(fetch.mock.calls.length).toBe(reads);
+    // Someone blocked in Chat is no longer quoted on their card.
+    await new ChatClient(session.fetch, session.storageUrl, session.webId).saveBlocked(
+      carol.webId,
+      true,
+    );
+    forgetRecent(session);
+    expect((await recentActivity(session, carol)).chat).toBeUndefined();
     // Someone else on Solid: the list of chats is not read again, only a chat with them would be.
     const stranger = { emails: [], webId: "https://nobody.demo.pod/profile/card#me" };
+    const settled = fetch.mock.calls.length;
     expect(await recentActivity(session, stranger)).not.toHaveProperty("chat");
-    expect(fetch.mock.calls.length).toBe(reads);
+    expect(fetch.mock.calls.length).toBe(settled);
     // Nothing to look for: nothing is read or found.
     expect(await recentActivity(session, { emails: [] })).toMatchObject({ emails: [] });
     // Or once the user has written to someone.

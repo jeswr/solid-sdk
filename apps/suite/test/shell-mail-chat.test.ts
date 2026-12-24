@@ -2,6 +2,7 @@
 // Initialize the DOM before Radix decides whether portals can mount.
 import "./drive-ui-dom";
 
+import { TooltipProvider } from "@jeswr/suite-ui";
 import { defaultShellPreferences, ShellFrame, type ShellPreferences } from "@jeswr/suite-ui/shell";
 import { type ReactNode, useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -250,7 +251,8 @@ it.each([
 
 it("keeps Mail's search and saving status with the folder as h1", async () => {
   setup();
-  const view = await mount(shell(h(MailApp, { children: h(FolderPage, { folderKey: "inbox" }) })));
+  const page = h(MailApp, { children: h(FolderPage, { folderKey: "inbox" }) });
+  const view = await mount(h(TooltipProvider, null, shell(page)));
   expect([...view.host.querySelectorAll("h1")].map((el) => el.textContent)).toEqual(["Inbox"]);
   expect(
     view.host.querySelector('nav[aria-label="Mail navigation"] nav[aria-label="Mail"]'),

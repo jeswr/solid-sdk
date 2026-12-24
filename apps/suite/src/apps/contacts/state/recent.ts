@@ -4,6 +4,7 @@
 import { textChips } from "@jeswr/suite-sdk/chips/core";
 import { ChatClient } from "@/apps/chat/lib/client";
 import { loadRooms } from "@/apps/chat/lib/model";
+import { loadBlockedWebIds } from "@/apps/chat/state/blocked-list";
 import { MailClient } from "@/apps/mail/lib/client";
 import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/types";
@@ -173,7 +174,7 @@ export async function recentChat(
 interface Sources {
   at: number;
   mail?: Promise<MailSample>;
-  chat?: { client: ChatClient; rooms: Promise<Room[]> };
+  chat?: { client: ChatClient; rooms: Promise<Room[]>; blocked: Promise<ReadonlySet<string>> };
 }
 // A new account session gets a fresh cache; old sessions can be garbage collected.
 const sessions = new WeakMap<PodSession, Sources>();
@@ -214,9 +215,11 @@ export async function recentActivity(
       const rooms = loadRooms(fetch, storageUrl).then((joined) =>
         directRooms(client, joined.rooms),
       );
-      cache.chat = { client, rooms };
+      cache.chat = { client, rooms, blocked: loadBlockedWebIds(session) };
     }
-    const { client, rooms } = cache.chat;
+    const { client, rooms, blocked } = cache.chat;
+    // Someone blocked in Chat isn't quoted here either.
+    if ((await blocked).has(person.webId)) return undefined;
     return rooms.then(
       (found) => recentChat(client, found, person.webId as string),
       () => {
