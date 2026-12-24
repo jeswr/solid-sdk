@@ -406,6 +406,11 @@ it("requires approval observation, proof, approve decision, expiry and one use",
   await f.mirror();
   await breach("approval-reused");
 });
+it("reports an approval that does not say which text the owner was shown", async () => {
+  const { shownDigest: _shown, ...unstated } = f.approval;
+  f.pod.put(f.approvalId, await issueApproval(unstated, f.p256, new Date(AT)), "application/trig");
+  await breach("approval-text-unstated");
+});
 it.each([
   { created: 0, seen: 0, sent: 0, at: undefined, ok: true },
   { created: 0, seen: 1000, sent: 2000, at: undefined, ok: true },

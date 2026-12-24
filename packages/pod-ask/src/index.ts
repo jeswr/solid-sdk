@@ -5,6 +5,7 @@ export { wordsLocale } from "./calendar.js";
 export type {
   AnswerOptions,
   PodAnswer,
+  PodCheck,
   PodDose,
   PodDue,
   PodFact,
@@ -12,6 +13,7 @@ export type {
   PodItemKind,
   PodOccurrence,
   PodReadings,
+  PodTable,
 } from "./items.js";
 export { measureText } from "./phrases.js";
 
