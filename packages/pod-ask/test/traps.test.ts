@@ -267,7 +267,7 @@ const plain: readonly Trap[] = [
 const held: readonly Trap[] = [
   ["Did Dana say yes?", "closest", "“yes”"],
   ["What was my first payment?", "closest", "“first”"],
-  ["What was the smallest payment in December?", "closest", "“smallest”"],
+  ["What was the median payment in December?", "closest", "“median”"],
   ["How much more did I spend in December than November?", "closest", "“more”", "November”"],
   ["Which contacts have an email address?", "answers", "Bob Meadow", "Dana Finch", "!Priya"],
   ["How many weeks until Lisbon?", "answers", "16 days", "Friday 8 January"],
