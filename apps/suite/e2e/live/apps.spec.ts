@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
-// Every app that keeps something of yours (Home, Ask, Insights and Agent do not), starting from an empty pod on a real server: create something through the screens,
+// Every app that keeps something of yours (Ask and Agent are in assistant.spec.ts; Home and Insights do not), starting from an empty pod on a real server: create something through the screens,
 // reload, and find it again. The demo pod hides most of what a real server does differently, so
 // these are the tests that say an app works for a person with their own pod.
 
