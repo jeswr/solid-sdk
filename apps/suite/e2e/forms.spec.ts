@@ -449,6 +449,9 @@ test("somebody with no account answers, and what they started stays for the visi
     timeout: 60_000,
   });
   await accessible(page);
+  // A chat that shows the link says what it is for, before anything of the form is read.
+  const seen = await (await context.request.get(link)).text();
+  expect(seen).toContain('property="og:title" content="You&#x27;re invited to answer a form"');
   await name.fill("Robin");
   await page.reload();
   await expect(name).toHaveValue("Robin", { timeout: 60_000 });
