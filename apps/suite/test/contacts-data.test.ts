@@ -318,8 +318,12 @@ test("reconciles added and removed values without rebuilding retained or shared 
   }
   applyContact(contact, { name: "Cleared" });
   expect(contactData(contact)).toEqual({ name: "Cleared" });
-  expect(dataset.match(subject, email).size).toBe(0);
-  expect(dataset.match(null, email).size).toBe(1);
+  // Only what the app can't show stays: the text and the node without an address.
+  expect([...dataset.match(subject, email)].map(({ object }) => object.termType).sort()).toEqual([
+    "BlankNode",
+    "Literal",
+  ]);
+  expect(dataset.match(null, email).size).toBe(3);
 });
 
 // Independent N3 instances may mint the same automatic blank-node label.
@@ -575,4 +579,32 @@ describe("values another app stored that Contacts would not accept", () => {
     );
     expect(() => validateContact({ ...stored, webId: "alice" }, stored)).toThrow(TypeError);
   });
+});
+
+// AUTHORED-BY Claude Opus 5.6
+// Named nodes, as SolidOS' profile editor and the Solid data modules write them, used to be
+// replaced by untyped copies on any save, which left the old number behind in the document.
+test("a save keeps phones, emails and WebIDs that another app stored on named nodes", async () => {
+  const dataset = await parse(
+    `${VCARD_PREFIX} <#this> a vcard:Individual ; vcard:fn "Alice" ;
+      vcard:hasTelephone <#t1>, "0800 text", [ a vcard:Fax ; vcard:hasValue <tel:+442> ] ;
+      vcard:hasEmail <#e1> ; vcard:url <#w1> .
+    <#t1> a vcard:Work, vcard:Pref ; vcard:value <tel:+441> . <#e1> a vcard:Work ; vcard:value <mailto:a@x.example> .
+    <#w1> a vcard:WebId ; vcard:value <https://alice.example/#me> .`,
+    ALICE,
+  );
+  const lines = () =>
+    [...dataset].map((q) => `${q.subject.value} ${q.predicate.value} ${q.object.value}`).sort();
+  const contact = new Contact(`${ALICE}#this`, dataset, DataFactory);
+  const before = lines();
+  applyContact(contact, contactData(contact));
+  expect(lines()).toEqual(before);
+  applyContact(contact, {
+    ...contactData(contact),
+    phones: ["tel:+442"],
+    webId: "https://new.example/#me",
+  });
+  expect(contact.webId).toBe("https://new.example/#me");
+  expect(contact.phoneTypes).toEqual({ "tel:+442": ["fax"] });
+  expect(lines().filter((line) => /#t1|#w1|tel:\+441/.test(line))).toEqual([]);
 });

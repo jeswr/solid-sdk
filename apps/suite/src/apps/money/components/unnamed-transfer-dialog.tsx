@@ -3,6 +3,7 @@
 import type { Transaction } from "@jeswr/solid-money";
 import { Button, toast } from "@jeswr/suite-ui";
 import { useRef, useState } from "react";
+import { nameOf } from "../lib/data/accounts";
 import { titleOf } from "../lib/data/figures";
 import { makePayment, nameTransfer, possibleSides } from "../lib/data/unnamed-transfers";
 import { useMoney } from "../state/money-context";
@@ -81,7 +82,8 @@ export function UnnamedTransferDialog({
               setChosen(first && !more.length ? first.id : "");
               setProblem("");
             }}
-            options={others.map((row) => ({ value: row.id, label: row.label }))}
+            // It is an old transfer, so the account may have closed since.
+            options={others.map((row) => ({ value: row.id, label: nameOf(row) }))}
           />
         ) : (
           <p className="mon-hint">

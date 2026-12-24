@@ -5,7 +5,13 @@ import type { Measurement, MetricKind, Range } from "../model";
 import type { DiaryEntry } from "./diary";
 import { type DoseRecord, isCurrent, loadDoses, scheduledDoses } from "./doses";
 import { type PressurePair, pairBloodPressure } from "./export";
-import { type HealthStore, loadMeasurements, NO_TIME, sleepDays, summarizeMetric } from "./metrics";
+import {
+  type HealthStore,
+  isUntimed,
+  loadMeasurements,
+  sleepDays,
+  summarizeMetric,
+} from "./metrics";
 import { type ClinicalRecord, followsSchedule, loadRecords } from "./records";
 
 /**
@@ -34,7 +40,7 @@ export interface AppointmentRecords {
   immunisations: ClinicalRecord[];
   doses: DoseRecord[];
   entries: Measurement[];
-  /** When readings in a unit that isn't Health's own were taken. Other apps can store those. */
+  /** When readings in a unit that Health can't convert were taken. Other apps can store those. */
   foreign: Date[];
 }
 /** Doses are read from this much earlier, to know whether somebody was already logging them. */
@@ -154,7 +160,7 @@ export const LISTED_READINGS = 20;
 const ENOUGH = 3;
 export const NOON = 12;
 export const EVENING_FROM = 17;
-const untimed = ({ systolic }: PressurePair) => systolic.note === NO_TIME;
+const untimed = ({ systolic }: PressurePair) => isUntimed(systolic);
 /** The monitor's own file and Apple Health may both have a reading. It was still taken once. */
 function withoutCopies(pairs: readonly PressurePair[]): PressurePair[] {
   const sources = new Map<string, string>();
@@ -238,6 +244,26 @@ export function dailySummary(
     overlapping,
   };
 }
+/** Measures that few people take, and each only now and then. */
+const OCCASIONAL = [
+  "glucose",
+  "temperature",
+  "oxygen",
+  "height",
+] as const satisfies readonly MetricKind[];
+export interface OccasionalSummary extends Span {
+  kind: (typeof OCCASIONAL)[number];
+  count: number;
+  last: Measurement;
+}
+export function occasionalSummary(entries: readonly Measurement[]): OccasionalSummary[] {
+  return OCCASIONAL.flatMap((kind) => {
+    const own = entries.filter((entry) => entry.kind === kind);
+    if (!own.length) return [];
+    const last = own.reduce((latest, entry) => (entry.at > latest.at ? entry : latest));
+    return [{ kind, ...span(own.map(({ value }) => value)), count: own.length, last }];
+  });
+}
 export interface SymptomSummary {
   type: string;
   count: number;
@@ -283,7 +309,8 @@ export interface Appointment {
   pressure: PressureSummary | null;
   weight: WeightSummary | null;
   daily: DailySummary[];
-  /** Readings left out because they are in a unit that isn't Health's own. */
+  occasional: OccasionalSummary[];
+  /** Readings left out because they are in a unit that Health can't convert. */
   foreign: number;
 }
 export function appointment(records: AppointmentRecords, range: Range, now: Date): Appointment {
@@ -311,6 +338,7 @@ export function appointment(records: AppointmentRecords, range: Range, now: Date
     pressure: pressureSummary(entries),
     weight: weightSummary(entries),
     daily: kinds.flatMap((kind) => dailySummary(entries, kind) ?? []),
+    occasional: occasionalSummary(entries),
     foreign: records.foreign.filter(within).length,
   };
 }

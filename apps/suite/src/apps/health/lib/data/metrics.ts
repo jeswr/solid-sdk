@@ -16,12 +16,22 @@ import {
   type Precondition,
   type Range,
 } from "../model";
+import { MEASURES } from "../model/stored-unit";
 import { aggregateObservations } from "../stats";
 import { createBucketer } from "../stats/buckets";
 import { convertUnit } from "../units";
 
 export type HealthStore = ReturnType<typeof createHealthStore>;
-export type MetricId = "steps" | "heartRate" | "sleep" | "weight" | "blood-pressure";
+export type MetricId =
+  | "steps"
+  | "heartRate"
+  | "sleep"
+  | "weight"
+  | "blood-pressure"
+  | "glucose"
+  | "temperature"
+  | "oxygen"
+  | "height";
 export const CATALOGUE = [
   { id: "steps", label: "Steps", unit: "steps", aggregation: "sum", kinds: ["steps"] },
   { id: "heartRate", label: "Heart rate", unit: "bpm", aggregation: "mean", kinds: ["heartRate"] },
@@ -34,6 +44,22 @@ export const CATALOGUE = [
     aggregation: "mean",
     kinds: ["systolic", "diastolic"],
   },
+  {
+    id: "glucose",
+    label: "Blood glucose",
+    unit: "mmol/L",
+    aggregation: "mean",
+    kinds: ["glucose"],
+  },
+  {
+    id: "temperature",
+    label: "Body temperature",
+    unit: "°C",
+    aggregation: "mean",
+    kinds: ["temperature"],
+  },
+  { id: "oxygen", label: "Blood oxygen", unit: "%", aggregation: "mean", kinds: ["oxygen"] },
+  { id: "height", label: "Height", unit: "cm", aggregation: "mean", kinds: ["height"] },
 ] as const;
 export function displayValue(kind: MetricKind, value: number): number {
   return kind === "sleep" ? convertUnit(value, "s", "h", "duration") : value;
@@ -44,12 +70,17 @@ export function formatMetric(kind: MetricKind, value: number): string {
   }).format(displayValue(kind, value));
 }
 export function canonicalValue(kind: MetricKind, value: number, unit: string): number {
-  if (kind === "weight") return convertUnit(value, unit, "kg", "mass");
-  if (kind === "sleep") return convertUnit(value, unit, "s", "duration");
-  if (kind === "systolic" || kind === "diastolic")
-    return convertUnit(value, unit, "mm[Hg]", "blood-pressure");
-  if (unit !== METRICS[kind].unitCode) throw new TypeError("Choose a supported unit");
+  const { unitCode } = METRICS[kind];
+  const measure = MEASURES[kind];
+  if (measure) return convertUnit(value, unit, unitCode, measure);
+  if (unit !== unitCode) throw new TypeError("Choose a supported unit");
   return value;
+}
+/** A stored value in another unit, exactly. */
+export function valueIn(kind: MetricKind, value: number, unit: string): number {
+  const own = METRICS[kind].unitCode;
+  const measure = MEASURES[kind];
+  return measure ? convertUnit(value, own, unit, measure) : value;
 }
 /** Wide limits, in stored units. A reading outside them is more likely a slip than a fact. */
 const USUAL: Record<MetricKind, readonly [number, number]> = {
@@ -59,15 +90,22 @@ const USUAL: Record<MetricKind, readonly [number, number]> = {
   weight: [2, 350],
   systolic: [50, 260],
   diastolic: [25, 180],
+  glucose: [1.5, 35],
+  temperature: [33, 43],
+  oxygen: [60, 100],
+  height: [40, 230],
 };
 export function isUnusual(kind: MetricKind, value: number): boolean {
   const [least, most] = USUAL[kind];
   return value < least || value > most;
 }
-/** Whole days in the browser's time zone, ending with the day of `now`. */
-export function metricRange(range: "7d" | "30d" | "1y", now: Date): Range {
+/**
+ * Whole days in the browser's time zone, ending with the day of `now`, or `back` as many days
+ * before that.
+ */
+export function metricRange(range: "7d" | "30d" | "1y", now: Date, back = 0): Range {
   const days = range === "7d" ? 7 : range === "30d" ? 30 : 365;
-  return { start: shift(now, 1 - days), end: shift(now, 1) };
+  return { start: shift(now, 1 - days * (back + 1)), end: shift(now, 1 - days * back) };
 }
 /** Readings from a file have the same address each time that file is imported. */
 const IMPORTED = /#(?:apple|csv)-[^#]*$/;
@@ -114,6 +152,18 @@ export const editedSource = (source: string) => `${source}${EDITED}`;
 export const isEdited = ({ source }: Pick<Measurement, "source">) => source.endsWith(EDITED);
 /** Kept as the note of a reading from a file that gives its day alone. */
 export const NO_TIME = "Time not recorded";
+/** Noon of a day's total from a file, the only sign that the file gave no time for it. */
+const FROM_CSV = /#csv-[^#]*$/;
+const isNoon = (at: Date) => at.getTime() === new Date(at).setHours(12, 0, 0, 0);
+/** Whether only the day is known. The noon it is kept at is then nobody's time to show or send. */
+export const isUntimed = ({
+  iri,
+  kind,
+  at,
+  note,
+  untimed,
+}: Pick<Measurement, "iri" | "kind" | "at" | "note" | "untimed">): boolean =>
+  untimed === true || note === NO_TIME || (METRICS[kind].sum && FROM_CSV.test(iri) && isNoon(at));
 /**
  * Steps and sleep, each with the day it counts towards. A phone and a watch both count the same
  * walk, so a day has one source: the one with the highest total. What that source recorded in
@@ -199,22 +249,44 @@ export function summarizeMetric(
       : null,
   };
 }
+/**
+ * The readings that count in these days. A stretch of sleep counts on the day somebody woke, so one
+ * from the evening before the first day does, and one from the last evening may not.
+ */
+export function withinDays(
+  entries: readonly Measurement[],
+  kind: MetricKind,
+  { start, end }: Range,
+): Measurement[] {
+  if (kind !== "sleep") return entries.filter(({ at }) => at >= start && at < end);
+  const [first, after] = [diaryDay(start), diaryDay(end)];
+  const days = sleepDays(entries);
+  return entries.filter((entry) => {
+    const day = days.get(entry) as string;
+    return day >= first && day < after;
+  });
+}
 export async function loadMetric(
   store: HealthStore,
   kind: MetricKind,
   range: Range,
   period: "day" | "week" = "day",
 ) {
-  if (kind !== "sleep") return summarizeMetric(await store.metric(kind, range), kind, period);
-  // The first night began the evening before the range does.
-  const entries = await store.metric(kind, { ...range, start: shift(range.start, -1) });
-  const first = diaryDay(range.start);
-  const days = sleepDays(entries);
-  return summarizeMetric(
-    entries.filter((entry) => (days.get(entry) as string) >= first),
+  /** Readings in the range whose unit Health can't convert. */
+  const leftOut: string[] = [];
+  const foreign = (iri: string, at: Date) => {
+    if (at >= range.start && at < range.end) leftOut.push(iri);
+  };
+  if (kind !== "sleep")
+    return { ...summarizeMetric(await store.metric(kind, range, foreign), kind, period), leftOut };
+  // The first night began the evening before the range does, and only the rest of the last evening's
+  // night shows that it belongs to the day after.
+  const entries = await store.metric(
     kind,
-    period,
+    { start: shift(range.start, -1), end: shift(range.end, 1) },
+    foreign,
   );
+  return { ...summarizeMetric(withinDays(entries, kind, range), kind, period), leftOut };
 }
 export async function readShard(store: HealthStore, path: string) {
   try {
@@ -259,13 +331,13 @@ export async function changeShard(
   }
 }
 /**
- * Read each monthly document once, sharing it across all dashboard cards. Without `foreign`, a
- * reading in a unit that isn't Health's own is an error.
+ * Read each monthly document once, sharing it across all dashboard cards. `foreign` is told of
+ * each reading that is left out because Health can't convert its unit.
  */
 export async function loadMeasurements(
   store: HealthStore,
   range: Range,
-  foreign?: (iri: string, at: Date) => void,
+  foreign: (iri: string, at: Date) => void = () => {},
 ): Promise<Measurement[]> {
   const entries: Measurement[] = [];
   const shards = await mapConcurrent(

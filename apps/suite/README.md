@@ -81,7 +81,7 @@ light and dark. So check these before you call a spec done:
 
 `e2e/live` walks a production build beside a real Community Solid Server, both over HTTPS on this
 machine: signing up, making and reopening something in every app that keeps something of yours (not
-Home or Insights), asking about it, two people sharing, and what someone who isn't signed in can read. The demo pod grants its owner everything and answers in memory, so it hides sign-in, access and save bugs.
+Home or Insights), asking about it, two people sharing and working together, and what someone who isn't signed in can read. The demo pod grants its owner everything and answers in memory, so it hides sign-in, access and save bugs.
 
 ```sh
 pnpm run build:live      # a production build whose own provider is the local server
@@ -102,7 +102,7 @@ as Share in a menu, the journey takes that way under `PHONE` (`e2e/live/people.t
 storages on one WebID, a WebID away from its pod, a profile that does not name its storage, several
 identity providers, and type indexes made by another app.
 
-Three variables choose the server. Pull requests run every journey on the default (on both screen sizes) and the account
+Three variables choose the server. Pull requests run every journey on the default and the account
 set-ups with ACP; the nightly gate runs every journey on all five combinations below.
 
 | Variable | Values |
@@ -111,7 +111,7 @@ set-ups with ACP; the nightly gate runs every journey on all five combinations b
 | `SUITE_CSS_ACCESS` | WAC by default. `acp` with the server's root passing nothing on, as in its ready-made `file-acp.json`; `acp-open` as `default.json` comes when ACP is switched on in it, where everyone can read every pod and the suite refuses to save |
 | `SUITE_CSS_PODS` | `subdomain` gives each pod its own hostname |
 
-Nightly: 7, 7 with ACP, 7 with subdomains, 8, and 8 with ACP, and 7 in Firefox and in WebKit. `e2e/live/known-gaps.ts` lists what is
+Nightly: 7, 7 with ACP, 7 with subdomains, 8, and 8 with ACP, and 7 in Firefox, in WebKit and on a phone's screen. `e2e/live/known-gaps.ts` lists what is
 expected to fail where. Such a journey still runs, and fails the run once it passes, so remove its
 entry with the fix. Node Solid Server is not in the list: no suite app can sign in there
 (`scripts/sign-in-live/README.md` says why).
@@ -362,7 +362,9 @@ on ACP, LWS and unknown access models.
 
 Drive/Docs and the shared Tasks/Sheets dialogs offer groups with member counts, preserve
 symbolic group grants when people are edited, and send each member one inbox Announce
-attempt per group/resource. Removing a group from a multi-resource item (a Tasks project)
+attempt per group/resource, with the item's name and the sharer's message, or none when "Notify
+people" is unticked. On a pod that can't share with groups the dialog leaves them out and Settings
+says so. Removing a group from a multi-resource item (a Tasks project)
 removes the data folder first, and the dialog keeps listing a group while any backing resource
 still holds it. Permissions displays groups and expandable membership.
 Removing a member ends group-derived access when the server next checks membership;

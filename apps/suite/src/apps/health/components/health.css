@@ -454,6 +454,19 @@
   gap: var(--space-3);
   padding-top: var(--space-5);
 }
+/* The button stays in reach while the fields scroll under it, on a phone and in a short window. */
+.hlt-sheet form .hlt-form-actions {
+  position: sticky;
+  bottom: calc(-1 * var(--space-6));
+  z-index: 1;
+  margin: 0 calc(-1 * var(--space-6)) calc(-1 * var(--space-6));
+  padding: var(--space-3) var(--space-6) calc(var(--space-4) + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+.dark .hlt-sheet form .hlt-form-actions {
+  background: var(--surface-3);
+}
 .hlt-save-status {
   position: fixed;
   bottom: var(--space-4);
@@ -1071,6 +1084,13 @@
   gap: var(--space-2);
   font-weight: 400;
 }
+.hlt-form .hlt-workout-unit {
+  width: auto;
+}
+.hlt-workout-note {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .hlt-form .hlt-goal-sleep input {
   width: 4.5rem;
 }
@@ -1093,6 +1113,10 @@
   .hlt-quick > button {
     justify-content: flex-start;
     min-height: 48px;
+  }
+  /* The odd one out takes the whole row. */
+  .hlt-quick > button:nth-of-type(odd):last-of-type {
+    grid-column: 1 / -1;
   }
   .hlt-metric-card,
   .hlt-panel {
@@ -1257,6 +1281,7 @@ section > .hlt-records {
   background: var(--surface-2);
 }
 .hlt-workout-route {
+  color: var(--foreground-muted);
   flex: 0 0 112px;
   height: 64px;
   display: grid;
@@ -1895,4 +1920,18 @@ section > .hlt-records {
 }
 .hlt-start-aside {
   margin-inline-end: auto;
+}
+.hlt-chart-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-4);
+}
+.hlt-unit-choice {
+  display: grid;
+  gap: var(--space-1);
+  margin-block: var(--space-2);
+}
+.hlt-unit-choice select {
+  width: 100%;
+  min-width: 0;
 }

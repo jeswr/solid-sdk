@@ -469,6 +469,7 @@
       [class*="-fab"]:not([class*="mus-"], [class*="-fab-slot"] > *),
       .con-new-contact,
       .create-button-phone,
+      .hlt-main-action,
       .mail-compose-button,
       .media-add,
       .pho-upload-mobile
@@ -485,6 +486,7 @@
       [class*="-fab"]:not([class*="-fab-slot"]),
       .con-new-contact,
       .create-button-phone,
+      .hlt-main-action,
       .mail-compose-button,
       .media-add,
       .pho-upload-mobile > button

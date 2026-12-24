@@ -107,7 +107,9 @@ function pod(spec: Spec, overrides: { protocol?: string; root?: string; wacAllow
     };
   });
   const read = vi.fn(async (url: string) => {
-    const doc = spec.docs[url] as Exclude<Doc, Error>;
+    const doc = spec.docs[url];
+    if (doc instanceof Error) throw doc;
+    if (doc === undefined) throw new StorageError("not-found", { url, method: "GET", status: 404 });
     const text = typeof doc === "string" ? doc : doc.text;
     const o = typeof doc === "string" ? {} : doc;
     return {
@@ -433,12 +435,12 @@ describe("detectAccessControl", () => {
       expect(result.private).toBe(false);
     });
 
-    test("a body that does not match the revalidated validator is undecided", async () => {
+    test("a body without a usable validator is undecided", async () => {
       const { storage, read } = wacPod({ [FILE]: wac(FILE) });
       read.mockImplementation(async (url: string) => ({
         url,
         status: 200 as const,
-        etag: '"changed"',
+        etag: "changed",
         contentType: "text/turtle",
         body: new Response(PREFIX + wac(FILE)).body,
       }));
@@ -932,9 +934,10 @@ describe("checkPresetAccess", () => {
     pod({ links: { [FOLDER]: { [relation]: [endpoint] } }, docs });
 
   test("passes when no access document is set up for the missing file", async () => {
-    const { storage, head } = preset({});
+    const { storage, head, read } = preset({});
     expect(await run(storage)).toBe(true);
-    expect(head.mock.calls.map(([url]) => url)).toEqual([FOLDER, `${FILE}.acl`]);
+    expect(head.mock.calls.map(([url]) => url)).toEqual([FOLDER]);
+    expect(read.mock.calls.map(([url]) => url)).toEqual([`${FILE}.acl`]);
   });
 
   test("passes an owner-only ACL", async () => {
@@ -1017,9 +1020,10 @@ describe("checkPresetAccess", () => {
   });
 
   test("names an ESS-style candidate after the container's own query form", async () => {
-    const { storage, head } = preset({}, `${FOLDER}?ext=acr`);
+    const { storage, head, read } = preset({}, `${FOLDER}?ext=acr`);
     expect(await run(storage, "detect")).toBe(true);
-    expect(head.mock.calls.map(([url]) => url)).toEqual([FOLDER, `${FILE}?ext=acr`]);
+    expect(head.mock.calls.map(([url]) => url)).toEqual([FOLDER]);
+    expect(read.mock.calls.map(([url]) => url)).toEqual([`${FILE}?ext=acr`]);
   });
 
   test.each([

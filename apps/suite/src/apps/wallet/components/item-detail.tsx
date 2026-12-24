@@ -22,6 +22,8 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { useRef, useState } from "react";
+import { AddToCalendar } from "@/apps/calendar/components/add-to-calendar";
+import { ticketEntry } from "../lib/calendar-entry";
 import { type CodedItem, showsCode } from "../lib/card-code";
 import { cardType, issuerText, numberTail, ownTags } from "../lib/card-types";
 import { expiryAlert, expiryText, longDate } from "../lib/dates";
@@ -33,6 +35,7 @@ import { CardFace } from "./card-face";
 import { useCodesOffline } from "./code-symbol";
 import { CredentialSection } from "./credential-check";
 import { RenewalReminder } from "./renewal-reminder";
+import { ShareCode } from "./share-code";
 import { usePodAccess } from "./use-pod-access";
 
 /** One card opened large: its number to read, copy or hold up, then everything else about it. */
@@ -69,6 +72,7 @@ export function ItemDetail({
   const editButton = useRef<HTMLButtonElement>(null);
   const renewButton = useRef<HTMLButtonElement>(null);
   const [visible, setVisible] = useState(!type.secret);
+  const entry = ticketEntry(item);
   const locked = snapshot.busy.includes(item.url);
   const now = new Date();
   const alert = expiryAlert(item, now);
@@ -141,6 +145,7 @@ export function ItemDetail({
                     : "Show full screen"}
               </Button>
             )}
+            {scans && <ShareCode item={item} own={own} made={made} visible={visible} />}
             {item.identifier && (
               <>
                 <Button
@@ -166,6 +171,11 @@ export function ItemDetail({
               </>
             )}
           </div>
+          {scans && (
+            <p className="wallet-muted">
+              Anyone you give the {own ? "code" : "barcode"} to can use it as you do.
+            </p>
+          )}
           {alert && !claimed && (
             <p className="wallet-warning" data-alert={alert}>
               <TriangleAlert size={18} aria-hidden="true" />
@@ -213,6 +223,7 @@ export function ItemDetail({
               {item.expires && !type.dated && (
                 <RenewalReminder item={{ ...item, expires: item.expires }} />
               )}
+              {entry && <AddToCalendar session={session} entries={[entry]} disabled={locked} />}
               <Button variant="ghost" className="wallet-delete" onClick={remove} disabled={locked}>
                 <Trash2 aria-hidden="true" /> Delete
               </Button>

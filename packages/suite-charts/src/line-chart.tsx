@@ -189,6 +189,7 @@ function LinePlot({
   formatY,
   formatValue,
   onSelect,
+  chosen,
   band,
   axisFormatX,
 }: LineChartProps &
@@ -230,8 +231,10 @@ function LinePlot({
     text: `${formatX(event.x)}: ${event.label}`,
   }));
   const marks = [...pointMarks, ...eventMarks];
-  const interaction = usePoints(marks, (mark) =>
-    pointMarks.find((point) => point.key === mark.key)?.choose(),
+  const interaction = usePoints(
+    marks,
+    (mark) => pointMarks.find((point) => point.key === mark.key)?.choose(),
+    chosen && `point:${chosen.series}:${chosen.index}`,
   );
   const clip = useId();
   const tickValues = [...new Set(all.map((p) => p.x))].sort((a, b) => a - b);

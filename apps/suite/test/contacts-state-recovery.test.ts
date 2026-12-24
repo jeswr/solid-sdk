@@ -1,8 +1,20 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it } from "vitest";
 import { ContactsModel } from "../src/apps/contacts/lib/model";
+import { IntentConflictError, IntentRunner, newIntent } from "../src/apps/contacts/state/intents";
+import { IntentJournal } from "../src/apps/contacts/state/journal";
 import { ensureBook, ensurePrivateIndex } from "../src/apps/contacts/state/recovery";
-import { BOOK, GROUPS, INDEX, MemoryPod, PEOPLE, ROOT, setup } from "./contacts-support";
+import {
+  BOOK,
+  GROUPS,
+  INDEX,
+  MemoryIntentStorage,
+  MemoryPod,
+  PEOPLE,
+  ROOT,
+  setup,
+} from "./contacts-support";
 
 const WEBID = `${ROOT}profile/card#me`;
 const PROFILE = `${ROOT}profile/card`;
@@ -104,6 +116,54 @@ describe("Contacts private Type Index bootstrap", () => {
     pod.fail = undefined;
     expect(await ensurePrivateIndex(model, WEBID)).toBe(INDEX);
     expect(pod.files.get(PROFILE)?.body).toContain(PREFS);
+  });
+  it.each([
+    INDEX,
+    PREFS,
+    PROFILE,
+  ])("creates the address book when another app writes %s at the same moment", async (contested) => {
+    // Contacts said it "changed elsewhere" to someone opening it on a pod with nothing in it.
+    const pod = new MemoryPod();
+    pod.seed(PROFILE, "");
+    let refused = 0;
+    pod.fail = (url, method) =>
+      url === contested && method === "PUT" && refused++ === 0
+        ? new Response(null, { status: 412 })
+        : undefined;
+    const model = new ContactsModel(pod.fetch, ROOT);
+    const storage = new MemoryIntentStorage();
+    const journal = new IntentJournal(
+      WEBID,
+      BOOK,
+      () => {},
+      () => storage,
+    );
+    await new IntentRunner(model, WEBID, () => {}).run(journal, newIntent("book", BOOK, BOOK));
+    expect(refused).toBeGreaterThan(1);
+    expect(pod.files.get(INDEX)?.body).toContain("AddressBook");
+    expect(pod.files.get(PROFILE)?.body).toContain(PREFS);
+  });
+  it("gives up on an index that keeps changing", async () => {
+    const pod = new MemoryPod();
+    pod.seed(PROFILE, "");
+    let refused = 0;
+    pod.fail = (url, method) => {
+      if (url !== INDEX || method !== "PUT") return undefined;
+      refused++;
+      return new Response(null, { status: 412 });
+    };
+    const model = new ContactsModel(pod.fetch, ROOT);
+    const storage = new MemoryIntentStorage();
+    const journal = new IntentJournal(
+      WEBID,
+      BOOK,
+      () => {},
+      () => storage,
+    );
+    await expect(
+      new IntentRunner(model, WEBID, () => {}).run(journal, newIntent("book", BOOK, BOOK)),
+    ).rejects.toBeInstanceOf(IntentConflictError);
+    expect(refused).toBe(3);
   });
   it("rejects off-pod preferences and indexes before fetching them", async () => {
     const pod = new MemoryPod();

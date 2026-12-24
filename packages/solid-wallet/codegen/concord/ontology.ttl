@@ -12,14 +12,14 @@
 #################################################################
 
 <https://jeswr.org/ns/wallet> a owl:Ontology ;
-    owl:versionIRI <https://jeswr.org/ns/wallet/1.0.0> ;
-    owl:versionInfo "1.0.0" ;
-    owl:priorVersion <https://jeswr.org/ns/wallet/0.2.0> ;
-    owl:incompatibleWith <https://jeswr.org/ns/wallet/0.2.0> ;
+    owl:versionIRI <https://jeswr.org/ns/wallet/2.0.0> ;
+    owl:versionInfo "2.0.0" ;
+    owl:priorVersion <https://jeswr.org/ns/wallet/1.0.0> ;
+    owl:incompatibleWith <https://jeswr.org/ns/wallet/1.0.0> ;
     dcterms:title "Wallet"@en ;
     dcterms:description "Important documents and credentials a person keeps in their Solid pod, such as passports, tickets and certificates."@en ;
     dcterms:created "2026-12-23"^^xsd:date ;
-    dcterms:bibliographicCitation "Wallet. Version 1.0.0. https://jeswr.org/ns/wallet" ;
+    dcterms:bibliographicCitation "Wallet. Version 2.0.0. https://jeswr.org/ns/wallet" ;
     dcterms:issued "2026-12-24"^^xsd:date ;
     dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
     dcterms:modified "2026-12-24"^^xsd:date ;
@@ -47,6 +47,9 @@ schema:DigitalDocument a owl:Class ;
         [ a owl:Restriction ;
             owl:onProperty dcterms:modified ;
             owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:position ;
+            owl:allValuesFrom xsd:integer ] ,
         [ a owl:Restriction ;
             owl:onProperty wallet:holderName ;
             owl:allValuesFrom xsd:string ] ,
@@ -112,6 +115,9 @@ schema:DigitalDocument a owl:Class ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
             owl:onProperty schema:identifier ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:position ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
             owl:onProperty schema:ticketToken ;
@@ -196,6 +202,10 @@ schema:keywords a owl:DatatypeProperty ;
 
 schema:name a owl:DatatypeProperty ;
     rdfs:label "name"@en .
+
+schema:position a owl:DatatypeProperty ;
+    rdfs:label "position"@en ;
+    rdfs:comment "The place of the card in the order its owner chose, from 1. Cards without one come after those that have one."@en .
 
 schema:ticketToken a owl:DatatypeProperty ;
     rdfs:label "ticket token"@en ;

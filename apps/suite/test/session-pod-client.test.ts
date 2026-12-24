@@ -1,6 +1,10 @@
 // AUTHORED-BY Claude Opus 5.6
 import { expect, it, vi } from "vitest";
-import { openPodClient, sharePodDescription } from "../src/lib/session/pod-client";
+import {
+  forgetPodDescription,
+  openPodClient,
+  sharePodDescription,
+} from "../src/lib/session/pod-client";
 
 const storageUrl = "https://pod.example/ana/";
 const acl = `${storageUrl}.acl`;
@@ -53,6 +57,17 @@ it("shares the answer between the apps of one account, and with nobody else", as
   expect(first.asked).not.toHaveLength(0);
   expect(second.asked).toHaveLength(0);
   expect(other.asked).toEqual(first.asked);
+});
+
+it("learns afresh once an account's saved answers turned out to be outdated", async () => {
+  const account = {};
+  const [first, second] = [pod(), pod()];
+  sharePodDescription(first.fetch, account);
+  await openPodClient({ fetch: first.fetch, storageUrl });
+  forgetPodDescription(account);
+  sharePodDescription(second.fetch, account);
+  await openPodClient({ fetch: second.fetch, storageUrl });
+  expect(second.asked).toEqual(first.asked);
 });
 
 it("asks again after an answer that left the access rules unknown", async () => {

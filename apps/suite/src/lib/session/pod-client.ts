@@ -56,6 +56,16 @@ export function sharePodDescription(fetch: typeof globalThis.fetch, account: obj
   byFetch.set(fetch, shared);
 }
 
+/** Let the next session of `account` learn about its pod afresh, its saved answers being outdated. */
+export function forgetPodDescription(account: object): void {
+  byAccount.delete(account);
+}
+
+/** What is known of the pod that `fetch` reaches, for a client that `openPodClient` can't open. */
+export function podCapabilities(fetch: typeof globalThis.fetch): DescriptionCache {
+  return known(fetch).cache;
+}
+
 /** `work`, unless the caller gives up first. Its failure is not the caller's. */
 function settled(work: Promise<unknown>, signal: AbortSignal | undefined): Promise<void> {
   return new Promise((resolve) => {
@@ -73,7 +83,8 @@ function settled(work: Promise<unknown>, signal: AbortSignal | undefined): Promi
  * discover the same storage again; now the first does and the others wait for its answer. A
  * discovery that fails is not kept: whoever waited makes its own.
  *
- * `send` replaces the session's fetch for the requests, and still shares what is known.
+ * `send` replaces the session's fetch for the requests, and still shares what is known, so it must
+ * not translate answers as `wacView` does.
  */
 export async function openPodClient(
   { fetch, storageUrl }: { fetch: typeof globalThis.fetch; storageUrl: string },

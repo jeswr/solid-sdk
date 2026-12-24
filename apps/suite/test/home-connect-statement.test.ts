@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+import { closeAccount as markClosed } from "@jeswr/solid-money";
 import { describe, expect, it } from "vitest";
 import {
   filedPart,
@@ -16,8 +17,9 @@ import {
   undoStatements,
 } from "../src/apps/home/lib/connect/statement";
 import { alreadyStored } from "../src/apps/home/lib/connect/statement-matching";
-import { createAccount, listAccounts } from "../src/apps/money/lib/data/accounts";
+import { closeAccount, createAccount, listAccounts } from "../src/apps/money/lib/data/accounts";
 import { saveCategories } from "../src/apps/money/lib/data/categories";
+import { storeOf } from "../src/apps/money/lib/data/container";
 import { commitImport, previewImport } from "../src/apps/money/lib/data/import";
 import {
   addTransaction,
@@ -381,6 +383,53 @@ describe("adding a statement to Money", () => {
       ),
     ).toMatchObject({ added: 2, already: 0 });
     expect(await allTransactions(money)).toHaveLength(2);
+  });
+
+  // Rows added to a closed account are in no current total, and nothing said so.
+  it("offers no closed account, except one that an unfinished import belongs to", async () => {
+    const money = client();
+    const make = (key: string) =>
+      createAccount(money, key, {
+        name: key,
+        type: "current",
+        currency: "GBP",
+        openingBalance: "0",
+        date: "2026-07-01",
+      });
+    const [open, gone, half] = [await make("Open"), await make("Gone"), await make("Half")];
+    await closeAccount(money, gone.id, TODAY, TODAY);
+    const labels = async () => (await statementAccounts(money, TODAY)).map(({ label }) => label);
+    expect(await labels()).toEqual(expect.arrayContaining(["Open", "Half"]));
+    expect(await labels()).toHaveLength(2);
+    // It closes on another device while an import into it has stopped part-way.
+    const part = only((await readStatement(file(MONZO))).parts);
+    const target = (id: string): StatementTarget => ({
+      part,
+      currency: "GBP",
+      account: { kind: "existing", id },
+    });
+    const failing = {
+      ...money,
+      fetch: (async (input, init) =>
+        init?.method === "PUT" && String(input).includes("/transactions/2026")
+          ? new Response(null, { status: 500 })
+          : money.fetch(input, init)) as typeof fetch,
+    };
+    await expect(
+      importStatementParts(failing, [target(half.id)], never, () => {}),
+    ).rejects.toThrow();
+    const url = half.id.slice(0, half.id.indexOf("#"));
+    const loaded = await storeOf(money).read(url);
+    markClosed(loaded.document, half.id, TODAY);
+    await storeOf(money).write(url, loaded.document, loaded.condition);
+    expect(await labels()).toEqual(expect.arrayContaining(["Open", "Half (closed)"]));
+    expect(await labels()).toHaveLength(2);
+    // Choosing it finishes that import; then it is offered no more.
+    expect(await importStatementParts(money, [target(half.id)], never, () => {})).toMatchObject({
+      added: 2,
+    });
+    expect(await labels()).toEqual(["Open"]);
+    expect(open.label).toBe("Open");
   });
 
   it("adds the statement afresh when its unfinished record is gone by the time it is read", async () => {

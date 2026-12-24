@@ -7,6 +7,10 @@ import { StorageError } from "@jeswr/storage-client";
 import { OFFLINE_REASON } from "@jeswr/suite-ui/sync";
 import { sameFile } from "../lib/files";
 import type { SavedCards, WalletCopy } from "./offline-cache";
+export interface UndoableDelete {
+  item: WalletRecord;
+  undo: () => void;
+}
 export interface WalletSnapshot {
   phase: "loading" | "ready" | "error";
   items: WalletRecord[];
@@ -19,7 +23,8 @@ export interface WalletSnapshot {
   stale?: boolean;
   /** This device couldn't keep a copy, so they won't open without a connection. */
   unsaved?: boolean;
-  undo?: { item: WalletRecord; token: number } | undefined;
+  /** Deletes that can still be taken back, the latest last. */
+  undoable?: readonly UndoableDelete[] | undefined;
 }
 /** Deletes say whether they settled after this account's view ended (e.g. an account switch). */
 export interface WalletDeleteFailure {
@@ -27,6 +32,12 @@ export interface WalletDeleteFailure {
   item: WalletRecord;
   sessionEnded: boolean;
 }
+/** Some cards didn't get the place they were given; the others did. */
+export interface WalletArrangeFailure {
+  action: "arrange";
+}
+/** How many cards are saved at one time when they are put in order. */
+const TOGETHER = 6;
 /** Cards from the copy kept for offline use, as a snapshot. */
 const savedSnapshot = (cards: SavedCards) => ({
   phase: "ready" as const,
@@ -88,10 +99,14 @@ function sendDelete(url: string, deleted: Promise<void>): Promise<void> {
 const answerLost = (error: unknown) =>
   error instanceof StorageError && ["network", "server", "invalid-response"].includes(error.code);
 
+/** The card isn't as it was: another device may have deleted it first, which is no failure. */
+const changedElsewhere = (error: unknown) =>
+  error instanceof StorageError && ["not-found", "precondition-failed"].includes(error.code);
+
 /** One state object per mounted account. An item has at most one outstanding mutation. */
 export function createWalletState(
   repository: WalletStore,
-  onFailure: (error: unknown, failure?: WalletDeleteFailure) => void,
+  onFailure: (error: unknown, failure?: WalletDeleteFailure | WalletArrangeFailure) => void,
   {
     copy,
     began: opening,
@@ -114,7 +129,6 @@ export function createWalletState(
   let snapshot = shown;
   let active = true;
   let readVersion = 0;
-  let undoToken = 0;
   /** Files of cards, by address, whose change may have reached the pod: the next load tells. */
   const inDoubt = new Map<string, string>();
   const listeners = new Set<() => void>();
@@ -256,20 +270,69 @@ export function createWalletState(
       throw error;
     }
   }
+  /**
+   * Gives cards their place in the list. All move on the screen at once, are saved a few at a time,
+   * and a failure is told once.
+   */
+  async function arrange(places: readonly { item: WalletRecord; position: number | undefined }[]) {
+    if (!active) return;
+    // As they are now: one may have been changed or deleted while the cards were being arranged.
+    const found = places.flatMap(({ item, position }) => {
+      const card = snapshot.items.find(({ url }) => url === item.url);
+      return card ? [{ card, position }] : [];
+    });
+    const queue = found.filter(({ card }) => !snapshot.busy.includes(card.url));
+    let failure: unknown = queue.length < found.length ? "still saving" : undefined;
+    const put = (card: WalletRecord) => ({
+      ...snapshot,
+      items: snapshot.items.map((item) => (item.url === card.url ? card : item)),
+    });
+    ++readVersion;
+    for (const { card, position } of queue) snapshot = put({ ...card, position });
+    publish({ ...snapshot, busy: [...snapshot.busy, ...queue.map(({ card }) => card.url)] });
+    const free = (url: string) => snapshot.busy.filter((id) => id !== url);
+    const work = async () => {
+      for (let next = queue.shift(); next; next = queue.shift()) {
+        const { card, position } = next;
+        try {
+          const saved = await repository.save({ ...card, position }, card);
+          copy?.change(saved.url, saved);
+          publish({ ...put(saved), busy: free(card.url) });
+        } catch (error) {
+          failure ??= error;
+          publish({ ...put(card), busy: free(card.url) });
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: TOGETHER }, work));
+    if (failure) onFailure(failure, { action: "arrange" });
+  }
+  /** The deletes that can be taken back, without this one. */
+  const without = (item: WalletRecord) => snapshot.undoable?.filter((entry) => entry.item !== item);
   function remove(item: WalletRecord) {
     available(item.url);
     ++readVersion;
-    const token = ++undoToken;
+    const takeBack = () => {
+      if (!deletionTimers.has(timer) || !active) return;
+      clearTimeout(timer);
+      deletionTimers.delete(timer);
+      publish({
+        ...snapshot,
+        items: [...snapshot.items, item],
+        busy: snapshot.busy.filter((id) => id !== item.url),
+        undoable: without(item),
+      });
+    };
     publish({
       ...snapshot,
       items: snapshot.items.filter((record) => record.url !== item.url),
       busy: [...snapshot.busy, item.url],
-      undo: { item, token },
+      undoable: [...(snapshot.undoable ?? []), { item, undo: takeBack }],
     });
     const commitDelete = () => {
       if (!deletionTimers.delete(timer)) return;
       clearTimeout(timer);
-      if (snapshot.undo?.token === token) publish({ ...snapshot, undo: undefined });
+      publish({ ...snapshot, undoable: without(item) });
       const gone = () => {
         copy?.change(item.url);
         publish({ ...snapshot, busy: snapshot.busy.filter((id) => id !== item.url) });
@@ -284,7 +347,7 @@ export function createWalletState(
         onFailure(error, { action: "delete", item, sessionEnded: !active });
       };
       void sendDelete(item.url, repository.remove(item)).then(gone, (error) => {
-        if (!answerLost(error)) return failed(error);
+        if (!answerLost(error) && !changedElsewhere(error)) return failed(error);
         void reread(item.url).then(
           (card) => {
             if (card) return failed(error);
@@ -300,17 +363,7 @@ export function createWalletState(
     };
     const timer = setTimeout(commitDelete, 8000);
     deletionTimers.set(timer, commitDelete);
-    return () => {
-      if (!deletionTimers.has(timer) || !active) return;
-      clearTimeout(timer);
-      deletionTimers.delete(timer);
-      publish({
-        ...snapshot,
-        items: [...snapshot.items, item],
-        busy: snapshot.busy.filter((id) => id !== item.url),
-        undo: snapshot.undo?.token === token ? undefined : snapshot.undo,
-      });
-    };
+    return takeBack;
   }
   function dispose() {
     active = false;
@@ -323,6 +376,7 @@ export function createWalletState(
     repository,
     refresh,
     save,
+    arrange,
     remove,
     dispose,
     getSnapshot: () => snapshot,

@@ -138,13 +138,13 @@ export function signUpChoices(
     known.map((raw) => registrationProviderUrl(raw, { allowLoopbackHttp: false })),
   )) {
     const signUpUrl = issuer && handOffUrl(issuer, directory);
-    if (!issuer || !signUpUrl) continue;
-    const entry = directory.find((item) => item.signUpUrl === signUpUrl);
+    const entry = signUpUrl && directory.find((item) => item.signUpUrl === signUpUrl);
+    if (!issuer || !signUpUrl || !entry) continue;
     choices.push({
       issuer,
       host: providerHost(issuer),
-      name: entry?.name ?? providerHost(issuer),
-      ...(entry?.description && { description: entry.description }),
+      name: entry.name,
+      ...(entry.description && { description: entry.description }),
       signUpUrl,
     });
   }

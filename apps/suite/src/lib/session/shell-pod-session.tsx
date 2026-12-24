@@ -23,7 +23,7 @@ import { accountFetch } from "./account-fetch";
 import { coalesceReads } from "./coalesce-reads";
 import { ABSENT, useSolidExtension } from "./extension-session";
 import { openNativePodCache } from "./native-pod-cache";
-import { sharePodDescription } from "./pod-client";
+import { forgetPodDescription, sharePodDescription } from "./pod-client";
 import { revalidated } from "./revalidate";
 import type { PodSession, SessionState } from "./types";
 import { useSavedOnly } from "./use-saved-only";
@@ -262,7 +262,9 @@ export function ShellPodSessionProvider({
       },
       ...(earlier && { after: earlier.cache }),
       onOutdated: () => {
-        if (binding.current.version === version) setOutdated((count) => count + 1);
+        if (binding.current.version !== version) return;
+        forgetPodDescription(account);
+        setOutdated((count) => count + 1);
       },
       onEvent: (event) => {
         if (event.event === "updated" && usable())

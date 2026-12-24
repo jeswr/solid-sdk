@@ -143,6 +143,18 @@
   gap: var(--space-1) var(--space-3);
 }
 
+.ins-weeks {
+  display: flex;
+  flex-wrap: wrap;
+  margin: 0 0 0 auto;
+  padding: 0;
+  border: 0;
+}
+.ins-weeks [aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: default;
+}
+
 /* What to do next, and the day chosen on a chart */
 .ins-starters {
   display: grid;
@@ -220,6 +232,26 @@
 }
 .ins-notices a {
   color: var(--foreground);
+}
+.ins-notices button {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 var(--space-4);
+  min-height: 24px;
+  text-align: start;
+  cursor: pointer;
+}
+.ins-notices button:hover {
+  text-decoration: underline;
+}
+.ins-notices button[aria-current] {
+  font-weight: 600;
+}
+.ins-notices button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
+  border-radius: var(--radius-sm);
 }
 
 /* What goes together */
@@ -370,6 +402,26 @@
   display: grid;
   grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
   gap: var(--space-6);
+}
+.ins-trend-charts[data-wide] {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+}
+.ins-jump {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.ins-jump a {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  padding-inline: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full, 999px);
+  background: var(--surface);
+  color: var(--foreground);
+  font-size: var(--text-sm);
 }
 .ins-trend figcaption > span:not(.sc-note) {
   position: absolute;

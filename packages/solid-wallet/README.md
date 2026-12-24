@@ -15,7 +15,7 @@ to clear optional fields. No RDF accessors are handwritten. Generate with
 
 The entity is `https://schema.org/DigitalDocument`, with `schema:name`,
 `schema:identifier`, `schema:validFrom`, `schema:expires`, `schema:description`,
-`schema:keywords`, `schema:associatedMedia`, `schema:ticketToken`, `dct:created`, and `dct:modified`.
+`schema:keywords`, `schema:associatedMedia`, `schema:ticketToken`, `schema:position`, `dct:created`, and `dct:modified`.
 The only extension terms are `https://jeswr.org/ns/wallet#itemKind`, `issuerName`,
 `holderName`, `credential`, and `favourite`. Kind is a fourteen-member literal enum.
 Loyalty, library and health cards came with version 0.2.0 of the ontology; the other eleven are as before.
@@ -23,6 +23,8 @@ An item of a kind this package doesn't know is not read: `list` skips it and rep
 `read` refuses it, and its file is left as it is. An app from before 0.2.0 does the same with the new cards.
 `schema:ticketToken` (`code`, since version 1.0.0) is the code printed on a card, for scanning: its kind,
 a colon and what it holds, such as `qrCode:AB34`. An item without one is as before.
+`schema:position` (since version 2.0.0) is the item's place in the order its owner chose, a whole number from 1.
+Items without one come after those that have one.
 Dates are `xsd:date`; timestamps are `xsd:dateTime`. The identity-sector profile
 models people and asserted attributes rather than documents. This package does
 not claim identity-sector conformance; it leaves out

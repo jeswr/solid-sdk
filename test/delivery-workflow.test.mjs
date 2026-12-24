@@ -172,11 +172,11 @@ describe("delivery plan", () => {
       rows
         .filter(({ phone }) => !phone)
         .map(({ css = "7", access = "wac", pods = "suffix", browser = "chromium" }) => [
-        css,
-        access,
-        pods,
-        browser,
-      ]),
+          css,
+          access,
+          pods,
+          browser,
+        ]),
     ).toEqual([
       ["7", "wac", "suffix", "chromium"],
       ["7", "acp", "suffix", "chromium"],

@@ -105,10 +105,12 @@
   pointer-events: none;
 }
 .sc-dense.sc-active .sc-mark,
+.sc-dense.sc-chosen .sc-mark,
 .sc-dense:focus .sc-mark {
   opacity: 1;
 }
-.sc-active .sc-mark {
+.sc-active .sc-mark,
+.sc-chosen .sc-mark {
   stroke: var(--foreground);
 }
 .sc-point:focus .sc-mark {

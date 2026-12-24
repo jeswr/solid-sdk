@@ -14,17 +14,17 @@
 #################################################################
 
 <https://jeswr.org/ns/profiles/money> a owl:Ontology ;
-    owl:versionIRI <https://jeswr.org/ns/profiles/money/1.0.0> ;
-    owl:versionInfo "1.0.0" ;
-    owl:priorVersion <https://jeswr.org/ns/profiles/money/0.1.0> ;
-    owl:incompatibleWith <https://jeswr.org/ns/profiles/money/0.1.0> ;
+    owl:versionIRI <https://jeswr.org/ns/profiles/money/1.1.0> ;
+    owl:versionInfo "1.1.0" ;
+    owl:priorVersion <https://jeswr.org/ns/profiles/money/1.0.0> ;
+    owl:backwardCompatibleWith <https://jeswr.org/ns/profiles/money/1.0.0> ;
     dcterms:title "Personal money"@en ;
     dcterms:description "Accounts, balances, transactions and spending categories a person keeps in their Solid pod. The terms come from the Solid Finance vocabulary, pod-money, schema.org, SKOS and PROV. This says which of them a file that follows this profile has, and in what form. The package that uses it also checks amounts and dates."@en ;
     dcterms:created "2026-12-23"^^xsd:date ;
-    dcterms:bibliographicCitation "Personal money. Version 1.0.0. https://jeswr.org/ns/profiles/money" ;
-    dcterms:issued "2026-12-23"^^xsd:date ;
+    dcterms:bibliographicCitation "Personal money. Version 1.1.0. https://jeswr.org/ns/profiles/money" ;
+    dcterms:issued "2026-12-24"^^xsd:date ;
     dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
-    dcterms:modified "2026-12-23"^^xsd:date ;
+    dcterms:modified "2026-12-24"^^xsd:date ;
     dcterms:type <http://www.w3.org/ns/dx/prof/Profile> ;
     vann:preferredNamespacePrefix "money" ;
     vann:preferredNamespaceUri "https://jeswr.org/ns/profiles/money#"^^xsd:anyURI .
@@ -52,6 +52,9 @@ money:BudgetCategory-may a owl:Class ;
     rdfs:subClassOf <https://jeswr.org/ns/sectors/finance#BudgetCategory> ,
         [ a owl:Restriction ;
             owl:onProperty skos:broader ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/finance#categoryConcept> ;
             owl:allValuesFrom owl:Thing ] ,
         [ a owl:Restriction ;
             owl:onProperty skos:broader ;
@@ -96,6 +99,9 @@ money:CardPayment-may a owl:Class ;
             owl:onProperty <https://jeswr.org/ns/sectors/finance#hasCounterparty> ;
             owl:allValuesFrom owl:Thing ] ,
         [ a owl:Restriction ;
+            owl:onProperty schema:hasPart ;
+            owl:allValuesFrom <https://jeswr.org/ns/sectors/finance#MonetaryAmount> ] ,
+        [ a owl:Restriction ;
             owl:onProperty prov:wasDerivedFrom ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
@@ -130,6 +136,20 @@ money:CardPayment-rules a owl:Class ;
     rdfs:isDefinedBy <https://jeswr.org/ns/profiles/money> ;
     sh:targetClass <https://jeswr.org/ns/sectors/finance#CardPayment> .
 
+money:ClosedFinancialAccount-may a owl:Class ;
+    rdfs:label "ClosedFinancialAccount with optional details"@en ;
+    rdfs:comment "Any ClosedFinancialAccount described with the details this ontology suggests. Data without them is still valid."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/finance#ClosedFinancialAccount> ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:endDate ;
+            owl:allValuesFrom xsd:date ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:endDate ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/money> ;
+    sh:severity sh:Info ;
+    sh:targetClass <https://jeswr.org/ns/sectors/finance#ClosedFinancialAccount> .
+
 money:FinancialAccount-rules a owl:Class ;
     rdfs:label "FinancialAccount in this profile"@en ;
     rdfs:comment "Any FinancialAccount as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
@@ -142,6 +162,20 @@ money:FinancialAccount-rules a owl:Class ;
             owl:cardinality "1"^^xsd:nonNegativeInteger ] ;
     rdfs:isDefinedBy <https://jeswr.org/ns/profiles/money> ;
     sh:targetClass <https://jeswr.org/ns/sectors/finance#FinancialAccount> .
+
+money:MonetaryAmount-may a owl:Class ;
+    rdfs:label "MonetaryAmount with optional details"@en ;
+    rdfs:comment "Any MonetaryAmount described with the details this ontology suggests. Data without them is still valid."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/finance#MonetaryAmount> ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/pod-money#category> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/pod-money#category> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/money> ;
+    sh:severity sh:Info ;
+    sh:targetClass <https://jeswr.org/ns/sectors/finance#MonetaryAmount> .
 
 money:MonetaryAmount-rules a owl:Class ;
     rdfs:label "MonetaryAmount in this profile"@en ;
@@ -178,6 +212,9 @@ money:Payment-may a owl:Class ;
         [ a owl:Restriction ;
             owl:onProperty <https://jeswr.org/ns/sectors/finance#hasCounterparty> ;
             owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:hasPart ;
+            owl:allValuesFrom <https://jeswr.org/ns/sectors/finance#MonetaryAmount> ] ,
         [ a owl:Restriction ;
             owl:onProperty prov:wasDerivedFrom ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
@@ -235,6 +272,9 @@ money:Transaction-may a owl:Class ;
         [ a owl:Restriction ;
             owl:onProperty <https://jeswr.org/ns/sectors/finance#hasCounterparty> ;
             owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:hasPart ;
+            owl:allValuesFrom <https://jeswr.org/ns/sectors/finance#MonetaryAmount> ] ,
         [ a owl:Restriction ;
             owl:onProperty prov:wasDerivedFrom ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
@@ -336,6 +376,10 @@ money:Transfer-rules a owl:Class ;
 <https://jeswr.org/ns/sectors/finance#CardPayment> a owl:Class ;
     rdfs:label "Card payment"@en .
 
+<https://jeswr.org/ns/sectors/finance#ClosedFinancialAccount> a owl:Class ;
+    rdfs:label "Closed financial account"@en ;
+    rdfs:comment "A financial account that has been closed. It is typed as a financial account too, and its transactions stay."@en .
+
 <https://jeswr.org/ns/sectors/finance#FinancialAccount> a owl:Class ;
     rdfs:label "Financial account"@en .
 
@@ -370,6 +414,10 @@ prov:wasDerivedFrom a owl:ObjectProperty ;
 <https://jeswr.org/ns/pod-money#ofAccount> a owl:ObjectProperty ;
     rdfs:label "of account"@en .
 
+<https://jeswr.org/ns/sectors/finance#categoryConcept> a owl:ObjectProperty ;
+    rdfs:label "category concept"@en ;
+    rdfs:comment "What a category stands for. fin:class-income says that money filed under it is income, and fin:class-expense that it isn't, whatever the category is called. A category without either counts as its parent does."@en .
+
 <https://jeswr.org/ns/sectors/finance#creditAccount> a owl:ObjectProperty ;
     rdfs:label "credit account"@en .
 
@@ -378,6 +426,10 @@ prov:wasDerivedFrom a owl:ObjectProperty ;
 
 <https://jeswr.org/ns/sectors/finance#hasCounterparty> a owl:ObjectProperty ;
     rdfs:label "has counterparty"@en .
+
+schema:hasPart a owl:ObjectProperty ;
+    rdfs:label "has part"@en ;
+    rdfs:comment "One of the parts of a payment for several things. Each part is a monetary amount with a category. They have the payment's currency and sign, and add up to its amount; if they don't, the payment counts by its own amount. A payment with parts has no category of its own."@en .
 
 #################################################################
 ### Datatype properties
@@ -391,6 +443,10 @@ schema:currency a owl:DatatypeProperty ;
 
 schema:description a owl:DatatypeProperty ;
     rdfs:label "description"@en .
+
+schema:endDate a owl:DatatypeProperty ;
+    rdfs:label "end date"@en ;
+    rdfs:comment "The day on which a closed account was closed."@en .
 
 #################################################################
 ### Annotation properties

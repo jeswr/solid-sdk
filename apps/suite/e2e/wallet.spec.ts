@@ -6,8 +6,9 @@ import { createRequire } from "node:module";
 import AxeBuilder from "@axe-core/playwright";
 import { credentialToJsonLd, generateKeyPairForSuite, issue } from "@jeswr/solid-vc";
 import { expect, type Page, test } from "@playwright/test";
+import { strToU8, zipSync } from "fflate";
 import { seedDemoSession } from "./demo-session";
-import { searchFor } from "./header-search";
+import { searchBox, searchFor } from "./header-search";
 
 test.use({ locale: "en-GB" });
 test.beforeEach(async ({ page }) => {
@@ -569,4 +570,282 @@ test("opens the kinds and a new card from the drawer of a phone", async ({ page 
   await page.getByRole("button", { name: "Toggle sidebar" }).click();
   await drawer.getByRole("link", { name: "New card" }).click();
   await expect(page.getByRole("dialog", { name: "What would you like to add?" })).toBeVisible();
+});
+
+const passBytes = (pass: Record<string, unknown>) =>
+  zipSync({ "pass.json": strToU8(JSON.stringify(pass)) });
+const concert = (name: string) => ({
+  organizationName: "Meadow Hall",
+  relevantDate: "2027-05-04T19:30+01:00",
+  eventTicket: { primaryFields: [{ key: "event", label: "Event", value: name }] },
+  barcodes: [{ format: "PKBarcodeFormatQR", message: `T-${name}` }],
+});
+const noOverflow = async (page: Page) =>
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+test("adds a ticket from its pass file, looked over first, with its code ready to scan", async ({
+  page,
+}) => {
+  await newCard(page).click();
+  const pick = page.getByRole("dialog", { name: "What would you like to add?" });
+  const file = pick.getByLabel(/^Add from a pass file/);
+  await file.setInputFiles({
+    name: "holiday.pkpass",
+    mimeType: "application/vnd.apple.pkpass",
+    buffer: Buffer.from("not a pass"),
+  });
+  await expect(pick.getByRole("alert")).toContainText("This isn't a pass file Wallet can read");
+  await axe(page);
+  await noOverflow(page);
+  await file.setInputFiles({
+    name: "quartet.pkpass",
+    mimeType: "application/vnd.apple.pkpass",
+    buffer: Buffer.from(passBytes(concert("Lark Quartet"))),
+  });
+  const add = page.getByRole("dialog", { name: "Add ticket or booking", exact: true });
+  await expect(add.getByText("Filled in from the pass.")).toBeVisible();
+  await expect(add.getByLabel("Name for this card")).toHaveValue("Lark Quartet");
+  await expect(add.getByLabel("Date", { exact: true })).toHaveValue("2027-05-04");
+  await expect(add.getByRole("img", { name: "QR code" })).toBeVisible();
+  await axe(page);
+  await noOverflow(page);
+  await add.getByRole("button", { name: "Add to wallet", exact: true }).click();
+  await expect(add).toBeHidden();
+  await saved(page);
+  await page.reload();
+  await page.getByRole("button", { name: "Show the code for Lark Quartet" }).click();
+  await expect(page.getByRole("img", { name: "QR code for Lark Quartet" })).toBeVisible();
+});
+test("adds several passes from one file, and leaves out one that is there already", async ({
+  page,
+}) => {
+  const bundle = Buffer.from(
+    zipSync({
+      "a.pkpass": passBytes(concert("Seat one")),
+      "b.pkpass": passBytes(concert("Seat two")),
+      "c.pkpass": passBytes(concert("Seat three")),
+    }),
+  );
+  const choose = async () => {
+    await newCard(page).click();
+    await page
+      .getByLabel(/^Add from a pass file/)
+      .setInputFiles({ name: "all.pkpasses", mimeType: "", buffer: bundle });
+  };
+  await choose();
+  const list = page.getByRole("dialog", { name: "Add these passes" });
+  await list.getByRole("checkbox", { name: /^Seat three/ }).uncheck();
+  await axe(page);
+  await noOverflow(page);
+  await list.getByRole("button", { name: "Add 2 cards" }).click();
+  await expect(list).toBeHidden();
+  await expect(page.getByText("Added 2 cards")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Seat two", exact: true })).toBeVisible();
+  await choose();
+  await expect(list.getByRole("checkbox", { name: /^Seat one/ })).not.toBeChecked();
+  await expect(list.getByRole("checkbox", { name: /^Seat three/ })).toBeChecked();
+  await expect(list.getByText("“Seat one” in your wallet already has this code.")).toBeVisible();
+  // Back closes the list, and nothing was added.
+  await page.goBack();
+  await expect(list).toBeHidden();
+  await expect(page.getByRole("button", { name: "Seat three", exact: true })).toHaveCount(0);
+});
+test("takes a pass file dropped on the page", async ({ page }) => {
+  const drop = async (type: string, name: string, bytes: Uint8Array) => {
+    const data = await page.evaluateHandle(
+      ([file, content]) => {
+        const transfer = new DataTransfer();
+        transfer.items.add(new File([new Uint8Array(content as number[])], file as string));
+        return transfer;
+      },
+      [name, [...bytes]] as const,
+    );
+    await page.locator("main").first().dispatchEvent(type, { dataTransfer: data });
+  };
+  const pass = passBytes(concert("Lark Quartet"));
+  await drop("dragover", "a.pkpass", pass);
+  await expect(page.getByText("Drop a pass file to add it")).toBeVisible();
+  await drop("drop", "a.pkpass", pass);
+  await expect(page.getByText("Drop a pass file to add it")).toBeHidden();
+  await expect(page.getByLabel("Name for this card")).toHaveValue("Lark Quartet");
+});
+test("fills a ticket in from the code on a boarding pass", async ({ page }) => {
+  await newCard(page).click();
+  await page.getByRole("button", { name: /^Ticket or booking/ }).click();
+  const add = page.getByRole("dialog", { name: "Add ticket or booking", exact: true });
+  await add.getByLabel("From a photo").setInputFiles({
+    name: "boarding.png",
+    mimeType: "image/png",
+    buffer: await codePicture(
+      `M1${"WILDER/ALICE MRS".padEnd(20)}EQX7RTP LHRLISEX 0204 018Y012A0042 100`,
+      "AztecCode",
+    ),
+  });
+  await expect(add.getByLabel("Name for this card")).toHaveValue("Flight LHR to LIS");
+  await expect(add.getByLabel("Booking reference")).toHaveValue("QX7RTP");
+  await expect(add.getByLabel("Date", { exact: true })).toHaveValue("2027-01-18");
+  await expect(add.getByLabel("Notes")).toHaveValue("Flight: EX 204\nSeat: 12A");
+});
+test("finds a card while its name is typed, and opens it", async ({ page }) => {
+  const box = await searchBox(page, "Search your cards");
+  await box.pressSequentially("willow");
+  const matches = page.getByRole("list", { name: "Matches in Wallet" });
+  const match = matches.getByRole("link", { name: /Willow gym/ });
+  await expect(match).toBeVisible({ timeout: 30_000 });
+  await match.click();
+  await expect(page.getByRole("dialog", { name: "Willow gym", exact: true })).toBeVisible();
+  // Numbers, notes and codes stay private while someone looks over a shoulder.
+  await page.goBack();
+  await (await searchBox(page, "Search your cards")).fill("passport");
+  await expect(matches.getByRole("link", { name: /Alice's passport/ })).toBeVisible();
+  await expect(matches).not.toContainText("DEMO-P000042");
+  await (await searchBox(page, "Search your cards")).fill("lisbon");
+  const flight = matches.getByRole("link", { name: /Flight to Lisbon/ });
+  await expect(flight).toBeVisible();
+  expect((await flight.innerText()).replace(/\s+/g, " ")).not.toMatch(/M1WILDER|Seat|LHRLIS/);
+});
+test("two cards deleted one after the other can both be brought back", async ({ page }) => {
+  for (const name of ["Alice's passport", "Willow gym"]) {
+    await page.getByRole("button", { name, exact: true }).click();
+    await page
+      .getByRole("dialog", { name, exact: true })
+      .getByRole("button", { name: "Delete", exact: true })
+      .click();
+    await expect(page.getByText(`Deleted “${name}”`)).toBeVisible();
+  }
+  await page.keyboard.press("Control+z");
+  await expect(page.getByRole("button", { name: "Willow gym", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Alice's passport", exact: true })).toHaveCount(0);
+  // The message about the one that is back fades away.
+  await expect(page.getByRole("button", { name: "Undo", exact: true })).toHaveCount(1);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Alice's passport", exact: true })).toBeVisible();
+  await page.reload();
+  for (const name of ["Alice's passport", "Willow gym"])
+    await expect(page.getByRole("button", { name, exact: true })).toBeVisible({ timeout: 30_000 });
+});
+
+const names = (page: Page) => page.locator("article.wallet-card h2").allTextContents();
+test("keeps the cards in the order they are given, by dragging and by keyboard", async ({
+  page,
+}) => {
+  const before = await names(page);
+  await page.getByRole("button", { name: "Arrange", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Arrange cards" });
+  await expect(dialog).toBeVisible();
+  await axe(page);
+  const list = dialog.getByRole("list").last();
+  const rows = list.getByRole("listitem");
+  const inList = async () => (await rows.locator("b").allTextContents()).map((name) => name.trim());
+  const start = await inList();
+  const last = start.at(-1) as string;
+  // By keyboard: the last card to the top. The keyboard stays on its button.
+  const top = dialog.getByRole("button", { name: `Move ${last} to the top`, exact: true });
+  await top.focus();
+  await page.keyboard.press("Enter");
+  await expect(top).toBeFocused();
+  expect(await inList()).toEqual([last, ...start.slice(0, -1)]);
+  // By its handle: that card below the next one.
+  const grip = await rows.nth(0).locator(".wallet-grip").boundingBox();
+  const target = await rows.nth(1).boundingBox();
+  if (!grip || !target) throw new Error("The rows aren't on the screen");
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + 20, target.y + target.height - 6, { steps: 8 });
+  await page.mouse.up();
+  const wanted = [start[0] as string, last, ...start.slice(1, -1)];
+  expect(await inList()).toEqual(wanted);
+  await dialog.getByRole("button", { name: "Save order", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Arrange", exact: true })).toBeFocused();
+  const ordered = async () => (await names(page)).filter((name) => wanted.includes(name));
+  await expect.poll(ordered).toEqual(wanted);
+  await expect(page.getByText("Saving…")).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole("button", { name: last, exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect.poll(ordered).toEqual(wanted);
+  // And back to how it was.
+  await page.getByRole("button", { name: "Arrange", exact: true }).click();
+  await dialog.getByRole("button", { name: "Back to the usual order", exact: true }).click();
+  await dialog.getByRole("button", { name: "Save order", exact: true }).click();
+  await expect.poll(() => names(page)).toEqual(before);
+});
+test("asks before an order that isn't saved is lost, and moves a card by touch", async ({
+  page,
+}) => {
+  const before = await names(page);
+  await page.getByRole("button", { name: "Arrange", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Arrange cards" });
+  const rows = dialog.getByRole("list").last().getByRole("listitem");
+  const first = (await rows.nth(0).locator("b").textContent()) as string;
+  const from = await rows.nth(0).locator(".wallet-grip").boundingBox();
+  const to = await rows.nth(1).boundingBox();
+  if (!from || !to) throw new Error("The rows aren't on the screen");
+  const client = await page.context().newCDPSession(page);
+  const touch = (type: "touchStart" | "touchMove" | "touchEnd", y?: number) =>
+    client.send("Input.dispatchTouchEvent", {
+      type,
+      touchPoints: y === undefined ? [] : [{ x: from.x + 10, y }],
+    });
+  const start = from.y + from.height / 2;
+  const end = to.y + to.height - 6;
+  await touch("touchStart", start);
+  for (let step = 1; step <= 6; step++)
+    await touch("touchMove", start + ((end - start) * step) / 6);
+  await touch("touchEnd");
+  await expect(rows.nth(1).locator("b")).toHaveText(first);
+  await page.keyboard.press("Escape");
+  const question = page.getByRole("alertdialog", { name: "Discard this order?" });
+  await question.getByRole("button", { name: "Keep editing" }).click();
+  await expect(rows.nth(1).locator("b")).toHaveText(first);
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await question.getByRole("button", { name: "Discard", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(await names(page)).toEqual(before);
+});
+test("puts a ticket in Calendar, takes it out again, and leads to it", async ({ page }) => {
+  await addCard(page, "Ticket or booking", { With: "Harbour concert", Date: "2027-02-03" });
+  await page.getByRole("button", { name: "Harbour concert ticket", exact: true }).click();
+  const add = page.getByRole("button", { name: "Add to calendar", exact: true });
+  await add.click();
+  const panel = page.getByRole("dialog", { name: "Add to calendar" });
+  const choose = panel.getByRole("button", { name: "Add event", exact: true });
+  const done = panel.getByRole("link", { name: "Open in Calendar" });
+  // With several calendars it asks which.
+  await expect(choose.or(done)).toBeVisible({ timeout: 30_000 });
+  if (await choose.isVisible()) await choose.click();
+  await expect(done).toBeVisible({ timeout: 30_000 });
+  await axe(page);
+  await panel.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(panel.getByText("Removed from your calendar.")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+  await add.click();
+  await expect(choose.or(done)).toBeVisible({ timeout: 30_000 });
+  if (await choose.isVisible()) await choose.click();
+  await done.click();
+  await expect(page).toHaveURL(/\/calendar\/week\?.*d=2027-02-03/);
+  await expect(page.getByText("Harbour concert").first()).toBeVisible({ timeout: 30_000 });
+});
+test("gives a card's code away as a picture that can be scanned", async ({ page }) => {
+  await page.getByRole("button", { name: "Willow gym", exact: true }).click();
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: /^Share (bar)?code$/ }).click(),
+  ]);
+  expect(download.suggestedFilename()).toBe("Willow gym.png");
+  await expect(page.getByText(/Saved a picture of the/)).toBeVisible();
+  const { prepareZXingModule, readBarcodes } = await import("zxing-wasm/reader");
+  const file = createRequire(import.meta.url).resolve("zxing-wasm/reader/zxing_reader.wasm");
+  const wasm = await readFile(file);
+  await prepareZXingModule({
+    overrides: { wasmBinary: wasm.buffer as ArrayBuffer },
+    fireImmediately: true,
+  });
+  const [found] = await readBarcodes(new Uint8Array(await readFile(await download.path())));
+  expect(found?.text).toBeTruthy();
+  await expect(page.getByText(/^Anyone you give the (bar)?code to/)).toBeVisible();
+  const typed = await page.locator(".wallet-face-number strong").textContent();
+  expect(typed?.replace(/\s/g, "")).toContain(found?.text);
 });

@@ -302,6 +302,18 @@ it("finds a record by everyday words, and opens it from the result", async () =>
   await eventually(() => expect(document.activeElement).toBe(button("Example pill", page.host)));
 });
 
+it("finds a measure's page by the name people use for it", async () => {
+  const { session } = await setup();
+  const search = await mount(
+    h(HealthProvider, { session, children: h(SearchView, { query: "Blood sugar" }) }),
+  );
+  await eventually(() =>
+    expect(search.host.querySelector(".hlt-search-results a")?.getAttribute("href")).toBe(
+      "/health/m/glucose",
+    ),
+  );
+});
+
 const span = (from: number, to: number) =>
   spanLabel(shift(new Date(), -from), shift(new Date(), -to), new Date());
 it("says in words how a measure went over a month and a year", async () => {
@@ -551,4 +563,26 @@ it("keeps the date labels under narrow charts inside the page", () => {
   const label = css.match(/^\.hlt-bars-days > span \{([^}]*)\}/m)?.[1];
   expect(label).toContain("min-width: 0");
   expect(label).not.toContain("nowrap");
+});
+// A suggestion picked on the page that is already open changed the address and nothing else.
+it("opens another record that is asked for while its page is open", async () => {
+  const { session, record } = await setup();
+  await record("conditions", "first", { name: "Hay fever", dose: "" });
+  await record("conditions", "second", { name: "Low iron", dose: "" });
+  const show = () =>
+    h(HealthProvider, { session, children: h(RecordsView, { kind: "conditions" }) });
+  const view = await mount(show());
+  await eventually(() => expect(view.host.textContent).toContain("Low iron"));
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  for (const [id, name] of [
+    ["first", "Hay fever"],
+    ["second", "Low iron"],
+  ]) {
+    route.query = `open=${encodeRef(`${ROOT}health/conditions/${id}.ttl#it`)}`;
+    await view.render(show());
+    await eventually(() =>
+      expect(document.querySelector('[role="dialog"]')?.textContent).toContain(name),
+    );
+  }
+  await view.unmount();
 });

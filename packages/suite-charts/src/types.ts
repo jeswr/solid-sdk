@@ -30,6 +30,8 @@ export interface LineChartProps extends ChartBase {
   columns?: readonly [x: string, value: string, label: string];
   /** Called with the series' id and the point's place in it when a point is chosen. */
   onSelect?: (seriesId: string, index: number) => void;
+  /** The point chosen before, which stays marked and is where the keyboard starts. */
+  chosen?: { series: string; index: number } | undefined;
   band?: { from: number; to: number; label: string };
   events?: readonly { x: XValue; label: string }[];
 }
@@ -61,6 +63,8 @@ export interface ScatterChartProps extends ChartBase {
   labelColumn?: string;
   /** Called with a dot's id when it is chosen. */
   onSelect?: (id: string) => void;
+  /** The dot chosen before, which stays marked and is where the keyboard starts. */
+  chosen?: string | undefined;
 }
 export interface TimelineChartProps extends ChartBase {
   formatX?: (t: number) => string;

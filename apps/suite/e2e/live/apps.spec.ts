@@ -5,8 +5,20 @@
 
 import type { Page, Route } from "@playwright/test";
 import { strToU8, zipSync } from "fflate";
+import { powerPointFile, zip } from "../../test/slides/pptx-fixtures";
 import { markKnownGap } from "./known-gaps";
-import { expect, onWrite, PHONE, settled, sheetCsv, test } from "./people";
+import {
+  expect,
+  onWrite,
+  PHONE,
+  searchFor,
+  sendMessage,
+  settled,
+  sheetCsv,
+  sidebar,
+  test,
+  withinBudget,
+} from "./people";
 
 test.beforeEach(() => markKnownGap(test.info()));
 
@@ -30,6 +42,13 @@ test("Tasks keeps a task in the Inbox", async ({ page }) => {
   await expect(main(page).getByText("Water the tomatoes").first()).toBeVisible();
   await reload(page);
   await expect(main(page).getByText("Water the tomatoes").first()).toBeVisible();
+  // Everything is in place now, so this is what every save after the first costs.
+  await withinBudget(page, { chain: 4, requests: 6 }, async () => {
+    await page.keyboard.press("q");
+    await input.fill("Tie up the beans");
+    await input.press("Enter");
+    await expect(main(page).getByText("Tie up the beans").first()).toBeVisible();
+  });
 });
 
 // The project's page has a temporary address until the pod has the project. The move to its lasting
@@ -95,6 +114,10 @@ test("Docs keeps a document", async ({ page }) => {
   await expect(body.getByText("Cedar posts, two metres apart")).toBeVisible();
   await page.goto("/docs");
   await expect(main(page).getByText("Trellis plan").first()).toBeVisible();
+  // Search reads the document from the server; the list knows only the name.
+  await searchFor(page, "cedar");
+  const found = page.getByRole("option", { name: /Trellis plan/ }).first();
+  await expect(found).toContainText("Cedar", { timeout: 20_000 });
 });
 
 test("Docs keeps two documents with the same name apart", async ({ page }) => {
@@ -121,8 +144,7 @@ test("Sheets keeps a spreadsheet, and search finds its cells", async ({ page }) 
   await page.goto("/sheets");
   await expect(main(page).getByText("Untitled spreadsheet").first()).toBeVisible();
   // Search reads the cells from the server; the list knows only the name.
-  if (PHONE) await page.locator("button[data-global-search]").click();
-  await page.locator("input[data-global-search]").fill("compost");
+  await searchFor(page, "compost");
   const found = page.getByRole("option", { name: /Untitled spreadsheet/ }).first();
   await expect(found).toContainText("Compost", { timeout: 20_000 });
 });
@@ -143,6 +165,51 @@ test("Slides keeps a presentation", async ({ page }) => {
   await expect(title).toHaveText("What grew");
 });
 
+test("Slides opens a PowerPoint file from Drive", async ({ page }) => {
+  await page.goto("/drive");
+  await page.getByTestId("drive-upload-input").setInputFiles({
+    name: "Harbour map.pptx",
+    mimeType: "",
+    buffer: Buffer.from(zip(powerPointFile())),
+  });
+  // The row is there before its contents are.
+  await expect(page.getByRole("heading", { name: "1 upload complete" })).toBeVisible();
+  const file = page.getByRole("row", { name: /Harbour map\.pptx/ }).first();
+  await file.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Open with", exact: true }).press("ArrowRight");
+  await page.getByRole("menuitem", { name: /^Slides/ }).click();
+  const name = page.getByLabel("Presentation name", { exact: true });
+  await expect(name).toHaveValue("Harbour map");
+  await reload(page, "/slides");
+  await button(page, "Harbour map").click();
+  await expect(name).toHaveValue("Harbour map");
+  // The file it was made from is still there.
+  await page.goto("/drive");
+  await expect(file).toBeVisible();
+});
+
+test("Slides brings a deleted presentation back from Trash", async ({ page }) => {
+  await page.goto("/slides");
+  await button(page, "Blank").click();
+  const name = page.getByLabel("Presentation name", { exact: true });
+  await name.fill("Seed list");
+  await name.press("Enter");
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await reload(page, "/slides");
+  await button(page, "Options for Seed list").click();
+  await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+  // It moves to Trash once it can no longer be undone.
+  await expect(page.getByText("Deleted “Seed list”")).toBeVisible();
+  await expect(page.getByText("Deleted “Seed list”")).toBeHidden({ timeout: 15_000 });
+  await settled(page);
+  await page.goto("/drive/trash");
+  await button(page, "Restore: Seed list").click();
+  await expect(page.getByText("Restored Seed list")).toBeVisible();
+  await reload(page, "/slides");
+  await button(page, "Seed list").click();
+  await expect(name).toHaveValue("Seed list");
+});
+
 test("Whiteboard keeps a board", async ({ page }) => {
   await page.goto("/whiteboard");
   await button(page, "New board").click();
@@ -151,11 +218,13 @@ test("Whiteboard keeps a board", async ({ page }) => {
   await page.getByRole("button", { name: "Rectangle (R)", exact: true }).click();
   const shapes = page.locator(".wb-svg > g > *:not(.wb-selection)");
   await expect(shapes).toHaveCount(0);
-  const canvas = (await page.locator(".wb-svg").boundingBox()) as { x: number; y: number };
-  const left = canvas.x + (PHONE ? 100 : 420);
-  await page.mouse.move(left, canvas.y + 200);
+  const canvas = await page.locator(".wb-svg").boundingBox();
+  if (!canvas) throw new Error("The board has no canvas");
+  // The middle: the panel of styles opens over its left side.
+  const middle = canvas.x + canvas.width / 2;
+  await page.mouse.move(middle, canvas.y + 200);
   await page.mouse.down();
-  await page.mouse.move(left + 160, canvas.y + 300, { steps: 4 });
+  await page.mouse.move(middle + 85, canvas.y + 300, { steps: 4 });
   await page.mouse.up();
   await expect(shapes).toHaveCount(1);
   await expect(page.getByText("Saved", { exact: true }).first()).toBeVisible();
@@ -244,13 +313,10 @@ test("Connect puts a Google Takeout calendar where Calendar shows it", async ({ 
   await expect(page.getByRole("heading", { name: "Added 1 item to Calendar" })).toBeVisible({
     timeout: 45_000,
   });
-  await reload(page, "/calendar/month?d=2027-01-01");
-  if (PHONE)
-    await main(page)
-      .getByRole("button", { name: /January 15/ })
-      .click();
-  else
-    await expect(page.getByRole("checkbox", { name: "Show Village hall calendar" })).toBeVisible();
+  await reload(page, PHONE ? "/calendar/agenda?d=2027-01-15" : "/calendar/month?d=2027-01-01");
+  await sidebar(page);
+  await expect(page.getByRole("checkbox", { name: "Show Village hall calendar" })).toBeVisible();
+  if (PHONE) await page.keyboard.press("Escape");
   await main(page)
     .getByRole("button", { name: /^Barn dance,/ })
     .first()
@@ -296,7 +362,7 @@ test("Connect turns saved links into bookmarks", async ({ page }) => {
   await expect(main(page).getByText("Growing leeks").first()).toBeVisible();
 });
 
-test("Contacts keeps a contact", async ({ page }) => {
+test("Contacts keeps a contact, and Ask answers from it", async ({ page }) => {
   await page.goto("/contacts");
   await button(page, "Create address book").click();
   await page.getByRole("link", { name: "New contact", exact: true }).first().click();
@@ -306,6 +372,14 @@ test("Contacts keeps a contact", async ({ page }) => {
   await expect(page.getByText("Hazel Fenn").first()).toBeVisible();
   await reload(page, "/contacts");
   await expect(page.getByText("Hazel Fenn").first()).toBeVisible();
+  await page.goto("/ask");
+  const question = page.getByRole("textbox", { name: "Your question", exact: true });
+  await question.fill("What is Hazel's email address?");
+  await question.press("Enter");
+  await expect(page.getByRole("region", { name: "Answer", exact: true })).toContainText(
+    "hazel@example.org",
+    { timeout: 45_000 },
+  );
 });
 
 test("Mail keeps an imported mailbox", async ({ page }) => {
@@ -392,11 +466,13 @@ test("Chat keeps a room and its messages", async ({ page }) => {
   await page.getByRole("button", { name: "Create room", exact: true }).click();
   const composer = page.getByRole("textbox", { name: /^Message/ });
   await composer.fill("Gate code changed");
-  await composer.press("Enter");
-  await expect(main(page).getByText("Gate code changed").first()).toBeVisible();
+  await sendMessage(page, composer);
+  // In the conversation, not in the box where it was typed.
+  const log = page.getByRole("log", { name: "Messages" });
+  await expect(log).toContainText("Gate code changed");
   await expect(page.getByText(/^Sending/)).toHaveCount(0);
   await reload(page);
-  await expect(main(page).getByText("Gate code changed").first()).toBeVisible();
+  await expect(log).toContainText("Gate code changed");
   // A second room may have the same name, and starts empty.
   await page.goto("/chat/new");
   await page.getByRole("button", { name: /^Make it a room/ }).click();
@@ -570,8 +646,14 @@ test("Wallet keeps a card, and puts its renewal in Tasks", async ({ page }) => {
   const add = page.getByRole("dialog");
   await add.getByLabel("Name for this card", { exact: true }).fill("Allotment cover");
   await add.getByLabel("Expires", { exact: true }).fill(nextMonth);
-  await add.getByRole("button", { name: "Add to wallet", exact: true }).click();
-  await expect(button(page, "Allotment cover")).toBeVisible();
+  // The first save: Wallet makes its three folders and closes them to everyone else.
+  // Checking what the folders above let others do takes longer where their rules add up (ACP).
+  const acp = process.env.SUITE_CSS_ACCESS?.startsWith("acp");
+  const budget = acp ? { chain: 16, requests: 48 } : { chain: 9, requests: 16 };
+  await withinBudget(page, budget, async () => {
+    await add.getByRole("button", { name: "Add to wallet", exact: true }).click();
+    await expect(button(page, "Allotment cover")).toBeVisible();
+  });
   await reload(page);
   await button(page, "Allotment cover").click();
   const card = page.getByRole("dialog", { name: "Allotment cover", exact: true });
@@ -623,7 +705,7 @@ test("Wallet opens with its cards and codes where there is no signal", async ({ 
     window.dispatchEvent(new Event("online"));
   });
   await expect(saved).toBeHidden({ timeout: 30_000 });
-  await expect(page.getByRole("link", { name: "New card" })).toBeVisible();
+  await expect(page.getByRole(PHONE ? "button" : "link", { name: "New card" })).toBeEnabled();
   await expect(button(page, "Seed merchant")).toBeVisible();
 });
 
@@ -655,7 +737,7 @@ test("Wallet keeps its cards on the screen when the pod stops answering", async 
     await page.unroute(pod);
     await button(page, "Try again").click();
     await expect(notice).toBeHidden({ timeout: 30_000 });
-    await expect(page.getByRole("link", { name: "New card" })).toBeVisible();
+    await expect(page.getByRole(PHONE ? "button" : "link", { name: "New card" })).toBeEnabled();
   }
 });
 
@@ -820,14 +902,14 @@ test("Health keeps a diary entry, a goal, a dose and a corrected reading, and In
   await sheet.getByLabel("Value", { exact: true }).fill("71");
   await sheet.getByRole("button", { name: "Save measurement" }).click();
   await expect(sheet).toBeHidden();
-  await button(page, /^Actions for 71 kg/).click();
+  await button(page, /^Actions for 71 (?:kg|lb)/).click();
   await page.getByRole("menuitem", { name: "Edit" }).click();
   await sheet.getByLabel("Value", { exact: true }).fill("72.5");
   await sheet.getByRole("button", { name: "Save measurement" }).click();
   await expect(sheet).toBeHidden();
   await reload(page);
-  await expect(button(page, /^Actions for 72.5 kg/)).toBeVisible();
-  await expect(button(page, /^Actions for 71 kg/)).toHaveCount(0);
+  await expect(button(page, /^Actions for 72.5 (?:kg|lb)/)).toBeVisible();
+  await expect(button(page, /^Actions for 71 (?:kg|lb)/)).toHaveCount(0);
 
   const writes: string[] = [];
   page.on("request", (request) => {
