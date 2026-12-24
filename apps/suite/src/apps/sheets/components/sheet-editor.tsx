@@ -57,6 +57,7 @@ import { fileDelimiter, importTitle } from "../lib/csv/import";
 import { loadEngine } from "../lib/engine";
 import { nameButtons } from "../lib/engine/names";
 import { rememberWorkbook } from "../lib/opened-shared";
+import { painted } from "../lib/pause";
 import { pendingSaves } from "../lib/pending-saves";
 import { csvImportFailure } from "../lib/univer-spike/csv";
 import { LIMITS, XlsxImportError } from "../lib/xlsx/common";
@@ -454,6 +455,7 @@ export function SheetEditor({ container }: { container: string }) {
   const phone = useMedia("(max-width: 639px)");
   const [mode, setMode] = useState<"new-sheet" | "replace-active">("new-sheet");
   const [csvFile, setCsvFile] = useState<File>();
+  const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [returnConflictFocus, setReturnConflictFocus] = useState(false);
@@ -657,7 +659,9 @@ export function SheetEditor({ container }: { container: string }) {
     });
   const importExcel = async (file: File) => {
     setBusy(true);
+    const progress = toast.loading(`Importing ${file.name}…`);
     try {
+      await painted();
       if (/\.xlsm$/i.test(file.name))
         throw new XlsxImportError("Macro-enabled Excel files are not supported");
       if (file.size > LIMITS.compressedBytes)
@@ -687,11 +691,15 @@ export function SheetEditor({ container }: { container: string }) {
         error instanceof XlsxImportError ? error.message : "Couldn't import this Excel file",
       );
     } finally {
+      toast.dismiss(progress);
       setBusy(false);
     }
   };
   const importCsv = async (file: File) => {
+    if (importing) return;
+    setImporting(true);
     try {
+      await painted();
       const delimiter = fileDelimiter(file.name, file.type);
       const result = engine.current?.importCsv(await file.text(), {
         mode,
@@ -712,6 +720,8 @@ export function SheetEditor({ container }: { container: string }) {
       setDialog(undefined);
     } catch (error) {
       setImportError(csvImportFailure(error) ?? "Couldn't import this CSV. Try again.");
+    } finally {
+      setImporting(false);
     }
   };
   if (state.error instanceof WorkbookNotFoundError && state.error.reason === "missing")
@@ -1164,8 +1174,12 @@ export function SheetEditor({ container }: { container: string }) {
           {commentsLoading && (
             <p role="status">Comments are loading. Try importing again when they finish.</p>
           )}
-          {importError && !commentsLoading && <p role="alert">{importError}</p>}
-          {csvFile && <p>{csvFile.name}</p>}
+          {importError && !commentsLoading && !importing && <p role="alert">{importError}</p>}
+          {csvFile && !importing && <p>{csvFile.name}</p>}
+          {/* Always there, so a screen reader hears the text arrive. */}
+          <p role="status" className="empty:sr-only">
+            {importing && csvFile ? `Importing ${csvFile.name}…` : ""}
+          </p>
           <Button
             disabled={state.readOnly || commentsLoading}
             onClick={() => input.current?.click()}

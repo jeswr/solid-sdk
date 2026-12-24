@@ -25,6 +25,7 @@ import {
   WorkbookPartialSaveError,
 } from "../contract";
 import { createSheetStorage, type Snapshot, type WorkbookMetadata, workbookLayout } from "../model";
+import { pause } from "../pause";
 import { createVersionHistory } from "../versions";
 import { BodyTooLargeError } from "../versions/capped";
 import {
@@ -388,7 +389,10 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
     if (!saveOptions.force && previousIndexEtag !== base.indexEtag)
       throw new WorkbookConflictError(container);
     const { project } = await import("./projection");
+    // Keys typed while a large workbook saves are answered between the long steps.
+    await pause();
     const sheets = project(snapshot);
+    await pause();
     const snapshotMatch = saveOptions.force
       ? await io.etag(layout.snapshot, null)
       : base.snapshotEtag;

@@ -103,6 +103,9 @@ export class WorkbookCollaboration {
   private unwatch: (() => void) | undefined;
   private mirror: IndexeddbPersistence | undefined;
   private confirmedVector = "AA==";
+  /** Counts what the document takes in, so a flush with nothing new does not write it out again. */
+  private changes = 0;
+  private mirrored = -1;
   private retired: Error | undefined;
   private currentUntil = 0;
   /**
@@ -206,6 +209,7 @@ export class WorkbookCollaboration {
     };
     this.provider = new SolidPersistence({ doc: this.doc, store });
     this.doc.on("update", (_update: Uint8Array, origin: unknown) => {
+      this.changes++;
       if (this.unwatch && origin === this.provider) this.busyUntil = Date.now() + BUSY_FOR_MS;
     });
     this.provider.on("error", (error) => {
@@ -625,7 +629,10 @@ export class WorkbookCollaboration {
 
   async flush() {
     if (this.retired) throw this.retired;
-    const confirmed = Y.encodeStateAsUpdate(this.doc);
+    const mirror = this.mirror;
+    const changes = this.changes;
+    const confirmed =
+      mirror && this.mirrored !== changes ? Y.encodeStateAsUpdate(this.doc) : undefined;
     const vector = checkpoint(this.doc).stateVector;
     await this.provider.flush();
     // A background append can retire this log (restored elsewhere) while it drains.
@@ -641,7 +648,9 @@ export class WorkbookCollaboration {
       if (this.failureVersion === version) this.failure = undefined;
     }
     this.confirmedVector = vector;
-    if (this.mirror) await this.mirror.set("confirmed", Uint8Array.from(confirmed).buffer);
+    if (!confirmed || !mirror || this.mirror !== mirror) return;
+    await mirror.set("confirmed", Uint8Array.from(confirmed).buffer);
+    this.mirrored = changes;
   }
 
   watch(subscribe: (listener: (url: string) => void) => () => void) {

@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { createRequire } from "node:module";
 import { SolidStoreError, SolidUpdateStore } from "@jeswr/y-solid";
+import type { IndexeddbPersistence } from "@jeswr/y-solid/local";
 import { afterEach, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import {
@@ -98,6 +99,44 @@ function edit(runtime: WorkbookCollaboration, value: string) {
 }
 
 afterEach(() => vi.useRealTimers());
+
+// Every focus, notification and half-minute check ends in a flush, and each one wrote the whole
+// document to the copy on this device: a long sheet stopped for it with nobody editing.
+it("writes the document to this device only when something has changed", async () => {
+  const { IDBFactory, IDBKeyRange } = createRequire(
+    `${process.cwd()}/../../packages/solid-offline/package.json`,
+  )("fake-indexeddb") as {
+    IDBFactory: new () => IDBFactory;
+    IDBKeyRange: typeof globalThis.IDBKeyRange;
+  };
+  vi.stubGlobal("indexedDB", new IDBFactory());
+  vi.stubGlobal("IDBKeyRange", IDBKeyRange);
+  const h = await harness();
+  const book = await h.service.create({ title: "Quiet", snapshot });
+  const runtime = (await h.service.collaborate?.(
+    book.container,
+    book.snapshot,
+    false,
+  )) as WorkbookCollaboration;
+  try {
+    const { mirror } = runtime as unknown as { mirror: IndexeddbPersistence };
+    const set = vi.spyOn(mirror, "set");
+    await runtime.flush();
+    await runtime.sync();
+    expect(set).not.toHaveBeenCalled();
+    edit(runtime, "New");
+    await runtime.flush();
+    await runtime.flush();
+    expect(set).toHaveBeenCalledOnce();
+    // What was written is all there is, so the next opening has nothing to send again.
+    const [name, bytes] = set.mock.calls[0] as [string, ArrayBuffer];
+    expect(name).toBe("confirmed");
+    expect(new Uint8Array(bytes)).toEqual(Y.encodeStateAsUpdate(runtime.doc));
+  } finally {
+    await runtime.destroy();
+    vi.unstubAllGlobals();
+  }
+});
 
 it("recovers an offline edit from the WebID-scoped mirror after failed teardown and persists it before snapshot saves", async () => {
   const { IDBFactory, IDBKeyRange } = createRequire(

@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
   session: null as { fetch: typeof fetch; storageUrl: string; webId: string } | null,
   mount: vi.fn<MountEngine>(),
   push: vi.fn(),
-  toast: { error: vi.fn(), info: vi.fn() },
+  toast: { error: vi.fn(), info: vi.fn(), loading: vi.fn(), dismiss: vi.fn() },
 }));
 vi.mock("@/lib/session/pod-session", () => ({
   usePodSessionState: () => ({ status: "ready", session: mocks.session }),
@@ -42,6 +42,7 @@ import { COMMENTS_WAIT_MS } from "../src/apps/sheets/components/cell-comments";
 import { SheetEditor } from "../src/apps/sheets/components/sheet-editor";
 import { UploadSpreadsheet } from "../src/apps/sheets/components/upload-spreadsheet";
 import { CellCommentStore, type CellThread } from "../src/apps/sheets/lib/comments/store";
+import { painted } from "../src/apps/sheets/lib/pause";
 import { workbookHref } from "../src/apps/sheets/lib/routes";
 import { readXlsx } from "../src/apps/sheets/lib/xlsx";
 
@@ -179,6 +180,8 @@ async function chooseCsv(read: Promise<string>) {
     configurable: true,
   });
   await act(() => input.dispatchEvent(new Event("change", { bubbles: true })));
+  // The import waits until "Importing…" is on the screen.
+  await act(painted);
   return { file, input };
 }
 
@@ -223,6 +226,7 @@ it("preserves a chosen CSV and retries when the engine reports comments loading"
   expect(input.value).toBe("chosen.csv");
   expect(button("Retry import").disabled).toBe(false);
   await click(button("Retry import"));
+  await act(painted);
   expect(engine?.importCsv).toHaveBeenLastCalledWith("Label\nChosen", {
     mode: "new-sheet",
     name: "chosen",
@@ -375,7 +379,9 @@ it.each([
   const buffer = vi.spyOn(file, "arrayBuffer");
   const create = vi.spyOn(mocks.service as WorkbookService, "createFromXlsx");
   await choose(file);
-  expect(mocks.toast.error).toHaveBeenCalledWith("Excel files must be 50 MiB or smaller");
+  await vi.waitFor(() =>
+    expect(mocks.toast.error).toHaveBeenCalledWith("Excel files must be 50 MiB or smaller"),
+  );
   expect(buffer).not.toHaveBeenCalled();
   expect(create).not.toHaveBeenCalled();
   expect(mocks.push).not.toHaveBeenCalled();

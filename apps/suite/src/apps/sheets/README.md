@@ -36,6 +36,28 @@ focus lands outside the grid, and when the tab is hidden or the editor closes. A
 closed tab asks first while a save is outstanding. Escape still cancels. The header says "Not
 saved yet" while a cell holds such text.
 
+Text typed in a cell carries no colour of its own (`lib/engine/typed-colour.ts`); Univer would
+store its default one. A chosen colour is kept. Cells typed before this keep the colour they have.
+
+### Long sheets
+
+A sheet of 20,000 rows should import in seconds and take an edit without a wait. The rules that
+keep it so:
+
+- An edit does work for the cells it changed. The log bridge compares a whole sheet only after
+  rows, columns or sheets change, or after an update it could not apply.
+- `engine.snapshot()` copies the workbook: call it to save or download, never while drawing or for
+  each edit. `engine.peek()` and the bridge read the live one.
+- Look up rows by ID with `axisIndex`, not `indexOf`. New rows and columns get 14-character IDs
+  (`newAxisIds`); the UUIDs in older logs are IDs like any other.
+- A save lets the page answer keys between its long steps (`lib/pause.ts`), and the document is
+  written to this device's copy only when it has changed.
+- Work that stops the page for a second or more (Upload, both imports) first puts a message on the
+  screen and waits for it to be drawn (`painted()`).
+
+`test/sheets-collaboration-headless.test.ts` and `test/sheets-big-sheet.test.ts` count log
+operations and copies, and `e2e/sheets/big-sheets.spec.ts` walks through 20,000 rows.
+
 Dates typed or pasted as numbers are read in the order of the reader's language and region
 (`lib/engine/date-order.ts`): 12/01/2026 is 12 January in Britain and 1 December in the United
 States. A cell that already shows a date the other way round keeps its own order when edited.

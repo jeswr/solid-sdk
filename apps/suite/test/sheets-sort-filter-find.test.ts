@@ -79,6 +79,7 @@ const headless = await vi.hoisted(async () => {
       "sheet.operation.open-hyper-link-edit-panel",
     ])
       commands.registerCommand({ id, type: core.CommandType.OPERATION, handler: editLink });
+    univer.__getInjector().add(["typed-style", { useValue: { getDefaultStyle: () => ({}) } }]);
     const api = FUniver.newAPI(univer);
     const dispose = univer.dispose.bind(univer);
     univer.dispose = () => {
@@ -114,6 +115,9 @@ vi.mock("@univerjs/presets", () => ({
 }));
 vi.mock("@univerjs/preset-sheets-core", () => ({
   UniverSheetsCorePreset: () => ({}),
+  SetDocInputStyleCommand: {
+    handler: (accessor: { get(token: string): unknown }) => accessor.get("typed-style"),
+  },
   ILayoutService: "layout",
   BaseFunction: class {},
 }));

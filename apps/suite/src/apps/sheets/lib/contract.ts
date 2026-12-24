@@ -388,7 +388,7 @@ export interface SheetEngine {
 
   /** App-owned chart metadata is retained beside the engine snapshot. */
   setCharts?(charts: import("./model/snapshot").JsonValue): void;
-  /** The live workbook with its charts: read it at once, and never keep or change it. */
+  /** The live workbook with its charts and comment anchors: read it at once, and never keep or change it. */
   peek?(): Snapshot;
   /** For drawing over the cells. */
   view?(): GridView;

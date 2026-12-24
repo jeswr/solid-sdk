@@ -24,7 +24,7 @@ import { DataFactory } from "n3";
 import { validateCommentSnapshot } from "../comments/anchors";
 import { readCappedText } from "../versions/capped";
 import { type Column, csvToGrid, type Grid, gridToCsv } from "./grid";
-import { type Snapshot, serializeSnapshot } from "./snapshot";
+import { assertSnapshot, type Snapshot, serializeSnapshot } from "./snapshot";
 
 export type Precondition =
   | { ifMatch: string; ifNoneMatch?: never }
@@ -181,7 +181,7 @@ export function createSheetStorage(
         snapshot.charts !== undefined
           ? (await import("../charts/spec")).validateChartSnapshot(snapshot)
           : snapshot;
-      serializeSnapshot(value);
+      assertSnapshot(value);
       return { ...result, value };
     },
     async saveSnapshot(container: string, snapshot: Snapshot, condition: Precondition) {

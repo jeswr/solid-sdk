@@ -70,9 +70,10 @@ export function validLink(input: string): string | null {
     const value = input.trim();
     // biome-ignore lint/suspicious/noControlCharactersInRegex: reject URL parser control-character normalization
     if (/[\u0000-\u0020\u007f]/u.test(value)) return null;
+    // Asked of every cell of a spreadsheet: a refused `new URL` is slow, so look at the scheme first.
+    if (!/^(?:https?|mailto):/i.test(value)) return null;
     const url = new URL(value);
-    if (!["http:", "https:", "mailto:"].includes(url.protocol) || url.username || url.password)
-      return null;
+    if (url.username || url.password) return null;
     if (url.protocol === "mailto:" && !/^[^@]+@[^@]+$/.test(url.pathname)) return null;
     return url.href;
   } catch {

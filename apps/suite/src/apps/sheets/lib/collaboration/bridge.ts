@@ -19,9 +19,11 @@ import { decodeCell, encodeCell, type StoredCell } from "./formulas";
 import {
   type Axes,
   axes,
+  axisIndex,
   cells,
   jsonCopy,
   LOCAL_ORIGIN,
+  newAxisIds,
   reconcileAxis,
   SEED_ORIGIN,
   type SheetState,
@@ -32,13 +34,27 @@ import {
   styleValue,
 } from "./model";
 
+/** Most cells hold a few plain fields: settle those without writing either cell out as text. */
+function plainlySame(
+  grid: Record<string, unknown>,
+  log: Record<string, unknown>,
+  formula: boolean,
+) {
+  const differs = (key: string) =>
+    !(formula && (key === "v" || key === "t")) && (grid[key] ?? null) !== (log[key] ?? null);
+  for (const key in log) if (differs(key)) return false;
+  for (const key in grid) if (differs(key)) return false;
+  return true;
+}
+
 /**
  * Grid and log cells match. A field cleared with null (a flattened link's `p`) is absent in
  * the grid, and a sanitised cell may list its top-level fields in another order. A formula's
  * result is this grid's own to work out: the log may hold an older one, or none.
  */
 function sameCell(grid: ICellData | null | undefined, log: ICellData | null | undefined) {
-  const formula = log?.f || log?.si;
+  const formula = Boolean(log?.f || log?.si);
+  if (grid && log && plainlySame(grid, log, formula)) return true;
   const present = (cell: ICellData | null | undefined) =>
     cell &&
     JSON.stringify(
@@ -70,6 +86,12 @@ const collaborative = (id: string) =>
 type StackItem = Y.UndoManager["undoStack"][number];
 type HistoryToken = { undo: StackItem | undefined; redo: StackItem | undefined };
 
+interface Changed {
+  styles: Set<string>;
+  /** The keys of the changed cells, by sheet. */
+  cells: Map<string, Set<string>>;
+}
+
 interface MutationParams {
   trigger?: string;
   unitId: string;
@@ -97,6 +119,8 @@ export class CollaborationBridge {
   private leftover: ReturnType<typeof setTimeout> | undefined;
   private positions = new Map<string, Axes>();
   private unitId: Snapshot[string] | undefined;
+  /** The grid showed all of the log after the last reconcile; if not, the next compares it all. */
+  private settled = false;
   /** Whether a sheet may have been added that the log has not seen. */
   private unchecked = true;
   private readonly cleanup: (() => void)[] = [];
@@ -105,7 +129,8 @@ export class CollaborationBridge {
     readonly doc: Y.Doc,
     private readonly commands: ICommandService,
     private readonly history: IUndoRedoService,
-    private readonly read: () => Snapshot,
+    /** The live workbook, not a copy: read it at once, and copy whatever is kept. */
+    private readonly live: () => IWorkbookData,
     private readonly editable: () => boolean,
     initial: Snapshot,
     private readonly installStyles: (styles: Map<string, IStyleData>) => void,
@@ -181,7 +206,7 @@ export class CollaborationBridge {
       () => clearTimeout(this.leftover),
     );
     const changed = (transaction: Y.Transaction) => {
-      if (transaction.origin !== LOCAL_ORIGIN) this.reconcile();
+      if (transaction.origin !== LOCAL_ORIGIN) this.reconcile(this.changedCells(transaction));
     };
     doc.on("afterTransaction", changed);
     this.cleanup.push(() => doc.off("afterTransaction", changed));
@@ -214,27 +239,19 @@ export class CollaborationBridge {
         const array = state.get(key) as Y.Array<string>;
         const size = length as number;
         if (size > position[key].length)
-          spliceAxis(
-            array,
-            position[key].length,
-            0,
-            Array.from({ length: size - position[key].length }, () => crypto.randomUUID()),
-          );
+          spliceAxis(array, position[key].length, 0, newAxisIds(size - position[key].length));
       }
-      const next = axes(state);
-      cells(state).clear();
+      const positions = new Map([...sheetStates(this.doc)].map(([id, state]) => [id, axes(state)]));
+      const next = positions.get(id) as Axes;
+      const stored = cells(state);
+      stored.clear();
       for (const [r, row] of Object.entries(
         sheet.cellData as NonNullable<IWorksheetData["cellData"]>,
       )) {
         for (const [c, cell] of Object.entries(row)) {
-          cells(state).set(
+          stored.set(
             `${next.rowIds[Number(r)]}|${next.colIds[Number(c)]}`,
-            encodeCell(
-              jsonCopy(cell as ICellData),
-              id,
-              workbook,
-              new Map([...sheetStates(this.doc)].map(([id, state]) => [id, axes(state)])),
-            ),
+            encodeCell(jsonCopy(cell as ICellData), id, workbook, positions),
           );
         }
       }
@@ -288,7 +305,7 @@ export class CollaborationBridge {
     if (!collaborative(id)) return;
     if (id === MOVE_RANGE) {
       // Both matrices list every coordinate the move wrote or cleared, possibly on two sheets.
-      const snapshot = this.read() as unknown as IWorkbookData;
+      const snapshot = this.live();
       for (const side of [params.from, params.to] as NonNullable<MutationParams["from"]>[]) {
         for (const [r, row] of Object.entries(side.value))
           for (const c of Object.keys(row))
@@ -303,7 +320,7 @@ export class CollaborationBridge {
       return;
     }
     if (id === SET_FORMAT || id === REMOVE_FORMAT) {
-      const snapshot = this.read() as unknown as IWorkbookData;
+      const snapshot = this.live();
       const ranges =
         id === SET_FORMAT
           ? Object.values(params.values).flatMap((value) => value.ranges)
@@ -315,7 +332,7 @@ export class CollaborationBridge {
       return;
     }
     if (id === "sheet.mutation.set-range-values" || id === "sheet.mutation.reorder-range") {
-      const snapshot = this.read() as unknown as IWorkbookData;
+      const snapshot = this.live();
       const captureCell = (r: number, c: number) =>
         this.captureCell(snapshot, params.subUnitId, r, c);
       if (id === "sheet.mutation.reorder-range") {
@@ -337,7 +354,8 @@ export class CollaborationBridge {
     const start = row ? "startRow" : "startColumn";
     const end = row ? "endRow" : "endColumn";
     const array = state.get(key) as Y.Array<string>;
-    const ids = position[key];
+    const ids = [...position[key]];
+    position[key] = ids;
     if (id.includes(".move-")) {
       const from = params.sourceRange[start];
       const count = params.sourceRange[end] - from + 1;
@@ -352,9 +370,7 @@ export class CollaborationBridge {
     } else {
       const index = params.range[start];
       const count = params.range[end] - index + 1;
-      const insert = id.includes("insert")
-        ? Array.from({ length: count }, () => crypto.randomUUID())
-        : [];
+      const insert = id.includes("insert") ? newAxisIds(count) : [];
       const remove = insert.length ? 0 : count;
       ids.splice(index, remove, ...insert);
       this.pending.push(() => spliceAxis(array, index, remove, insert));
@@ -372,14 +388,9 @@ export class CollaborationBridge {
     this.pending = [];
     this.owner = undefined;
     clearTimeout(this.leftover);
-    // Reading the workbook copies all of it, which would hold up every key press in a long sheet.
-    const snapshot = this.unchecked ? this.read() : undefined;
-    this.unchecked = false;
     const added =
-      snapshot !== undefined &&
-      (snapshot as unknown as IWorkbookData).sheetOrder.some(
-        (id) => !sheetStates(this.doc).has(id),
-      );
+      this.unchecked && this.live().sheetOrder.some((id) => !sheetStates(this.doc).has(id));
+    this.unchecked = false;
     if (!pending.length && !added) return;
     const previousUndo = this.undo.undoStack.at(-1);
     // Local edits go to Y before any seed: the seed's transaction reconciles the grid with
@@ -391,7 +402,11 @@ export class CollaborationBridge {
         for (const operation of pending) operation();
       }, LOCAL_ORIGIN);
     const latestUndo = this.undo.undoStack.at(-1);
-    if (added) this.doc.transact(() => seedSheets(this.doc, snapshot), SEED_ORIGIN);
+    if (added)
+      this.doc.transact(
+        () => seedSheets(this.doc, this.live() as unknown as Snapshot),
+        SEED_ORIGIN,
+      );
     if (pending.length) {
       if (item && item.unitID === this.unitId) {
         const token: HistoryToken = {
@@ -418,99 +433,137 @@ export class CollaborationBridge {
       throw new Error(`Couldn't apply spreadsheet update: ${id}`);
   }
 
-  private reconcile() {
+  /**
+   * The cells and styles another editor's update or an undo changed, or undefined when rows,
+   * columns or sheets did, which can move any cell and rewrite any formula.
+   */
+  private changedCells(transaction: Y.Transaction): Changed | undefined {
+    const styles = this.doc.getMap<IStyleData>("styles");
+    const owners = new Map([...sheetStates(this.doc)].map(([id, state]) => [cells(state), id]));
+    const changed: Changed = { styles: new Set(), cells: new Map() };
+    for (const [type, keys] of transaction.changed as unknown as Map<unknown, Set<string>>) {
+      const owner = owners.get(type as ReturnType<typeof cells>);
+      if (type === styles) changed.styles = keys;
+      else if (owner !== undefined) changed.cells.set(owner, keys);
+      else return undefined;
+    }
+    return changed;
+  }
+
+  private changedStyles(ids: Iterable<string>) {
+    const styles = this.doc.getMap<IStyleData>("styles");
+    const found = new Map<string, IStyleData>();
+    for (const id of ids) {
+      const style = styles.get(id);
+      if (style) found.set(id, style);
+    }
+    this.installStyles(found);
+  }
+
+  /** Bring a sheet's grid to the log's rows and columns. */
+  private reconcileAxes(id: string, previous: Axes, next: Axes) {
+    const { id: unitId } = this.live();
+    for (const axis of ["rowIds", "colIds"] as const) {
+      const row = axis === "rowIds";
+      reconcileAxis(previous[axis], next[axis], (edit) => {
+        const range = {
+          startRow: row ? edit.index : 0,
+          endRow: row ? edit.index + edit.count - 1 : previous.rowIds.length - 1,
+          startColumn: row ? 0 : edit.index,
+          endColumn: row ? previous.colIds.length - 1 : edit.index + edit.count - 1,
+        };
+        const kind = edit.kind === "delete" ? "remove" : edit.kind;
+        const suffix = row ? (kind === "remove" ? "rows" : "row") : "col";
+        const params = { unitId, subUnitId: id, range };
+        if (edit.kind === "move") {
+          const destination = edit.destination as number;
+          this.execute(`sheet.mutation.move-${row ? "rows" : "columns"}`, {
+            ...params,
+            sourceRange: range,
+            targetRange: {
+              ...range,
+              ...(row
+                ? { startRow: destination, endRow: destination + edit.count - 1 }
+                : { startColumn: destination, endColumn: destination + edit.count - 1 }),
+            },
+          });
+        } else this.execute(`sheet.mutation.${kind}-${suffix}`, params);
+      });
+      previous[axis] = next[axis];
+    }
+    this.positions.set(id, next);
+  }
+
+  /** Write the log's cells into the grid: all of a sheet's, or the ones that changed. */
+  private reconcileCells(id: string, merged: Map<string, Axes>, keys?: Iterable<string>) {
+    const workbook = this.live();
+    const { rowIds, colIds } = merged.get(id) as Axes;
+    const rows = axisIndex(rowIds);
+    const cols = axisIndex(colIds);
+    const state = cells(sheetStates(this.doc).get(id) as SheetState);
+    const before = (workbook.sheets[id] as IWorksheetData).cellData as NonNullable<
+      IWorksheetData["cellData"]
+    >;
+    // Clear removed fields too: Univer's set-values mutation otherwise merges
+    // old formulas/styles into the incoming complete cell JSON.
+    const cleared: MutationParams["cellValue"] = {};
+    const values: MutationParams["cellValue"] = {};
+    const compare = (row: number, col: number, stored: StoredCell | undefined) => {
+      // The engine strips a peer's unsafe link on apply: compare with that grid cell,
+      // or the cell is rewritten on every reconcile (pr540 M2).
+      const cell = stored && sanitizeCellLinks(decodeCell(stored, workbook, merged));
+      if (sameCell(before[row]?.[col], cell)) return;
+      const clearedRow = cleared[row] ?? {};
+      clearedRow[col] = null;
+      cleared[row] = clearedRow;
+      const valuesRow = values[row] ?? {};
+      valuesRow[col] = cell ? jsonCopy(cell) : null;
+      values[row] = valuesRow;
+    };
+    for (const key of keys ?? state.keys()) {
+      const [r, c] = key.split("|");
+      const row = rows.get(r as string);
+      const col = cols.get(c as string);
+      if (row !== undefined && col !== undefined) compare(row, col, state.get(key));
+    }
+    // What the grid holds and the log does not.
+    if (!keys)
+      for (const [r, row] of Object.entries(before))
+        for (const c of Object.keys(row))
+          if (!state.has(`${rowIds[Number(r)]}|${colIds[Number(c)]}`))
+            compare(Number(r), Number(c), undefined);
+    if (!Object.keys(values).length) return;
+    const params = { unitId: workbook.id, subUnitId: id };
+    this.execute("sheet.mutation.set-range-values", { ...params, cellValue: cleared });
+    this.execute("sheet.mutation.set-range-values", {
+      ...params,
+      cellValue: values,
+      isOverrideStyle: true,
+    });
+  }
+
+  /**
+   * Show what the log holds. With `changes`, only those cells: comparing a long sheet whole for
+   * each of somebody else's key presses, or each undo, stopped the page for seconds.
+   */
+  private reconcile(changes?: Changed) {
+    const changed = this.settled ? changes : undefined;
+    if (changed && !changed.cells.size && !changed.styles.size) return;
+    this.settled = false;
     this.applying = true;
     try {
       this.metadata("before", this.positions);
-      let workbook = this.read() as unknown as IWorkbookData;
-      const mergedPositions = new Map(
-        [...sheetStates(this.doc)].map(([id, state]) => [id, axes(state)]),
-      );
-      this.installStyles(new Map(this.doc.getMap<IStyleData>("styles")));
-      for (const [id, state] of sheetStates(this.doc)) {
-        if (!Object.hasOwn(workbook.sheets, id)) continue; // Sheet list remains snapshot-managed.
-        const previous = this.positions.get(id) ?? snapshotAxes(this.read(), id, state);
-        const next = axes(state);
-        for (const axis of ["rowIds", "colIds"] as const) {
-          const row = axis === "rowIds";
-          reconcileAxis(previous[axis], next[axis], (edit) => {
-            const range = {
-              startRow: row ? edit.index : 0,
-              endRow: row ? edit.index + edit.count - 1 : previous.rowIds.length - 1,
-              startColumn: row ? 0 : edit.index,
-              endColumn: row ? previous.colIds.length - 1 : edit.index + edit.count - 1,
-            };
-            const kind = edit.kind === "delete" ? "remove" : edit.kind;
-            const suffix = row ? (kind === "remove" ? "rows" : "row") : "col";
-            const params = { unitId: workbook.id, subUnitId: id, range };
-            if (edit.kind === "move") {
-              const destination = edit.destination as number;
-              this.execute(`sheet.mutation.move-${row ? "rows" : "columns"}`, {
-                ...params,
-                sourceRange: range,
-                targetRange: {
-                  ...range,
-                  ...(row
-                    ? { startRow: destination, endRow: destination + edit.count - 1 }
-                    : { startColumn: destination, endColumn: destination + edit.count - 1 }),
-                },
-              });
-            } else this.execute(`sheet.mutation.${kind}-${suffix}`, params);
-          });
-          previous[axis] = next[axis];
-        }
-        this.positions.set(id, next);
-        workbook = this.read() as unknown as IWorkbookData;
-        const before = (workbook.sheets[id] as IWorksheetData).cellData as NonNullable<
-          IWorksheetData["cellData"]
-        >;
-        const values: MutationParams["cellValue"] = {};
-        // Clear removed fields too: Univer's set-values mutation otherwise merges
-        // old formulas/styles into the incoming complete cell JSON.
-        const desired: MutationParams["cellValue"] = {};
-        const rows = new Map(next.rowIds.map((value, index) => [value, index]));
-        const cols = new Map(next.colIds.map((value, index) => [value, index]));
-        for (const [key, cell] of cells(state)) {
-          const [r, c] = key.split("|");
-          const row = rows.get(r as string);
-          const col = cols.get(c as string);
-          if (row === undefined || col === undefined) continue;
-          desired[row] ??= {};
-          // The engine strips a peer's unsafe link on apply: compare with that grid cell,
-          // or the cell is rewritten on every reconcile (pr540 M2).
-          desired[row][col] = sanitizeCellLinks(decodeCell(cell, workbook, mergedPositions));
-        }
-        for (const r of new Set([...Object.keys(before), ...Object.keys(desired)])) {
-          for (const c of new Set([
-            ...Object.keys(before[Number(r)] ?? {}),
-            ...Object.keys(desired[r] ?? {}),
-          ])) {
-            const cell = desired[r]?.[c];
-            if (sameCell(before[Number(r)]?.[Number(c)], cell)) continue;
-            const value = cell ? jsonCopy(cell) : null;
-            values[r] ??= {};
-            values[r][c] = value;
-          }
-        }
-        if (Object.keys(values).length) {
-          const params = { unitId: workbook.id, subUnitId: id };
-          this.execute("sheet.mutation.set-range-values", {
-            ...params,
-            cellValue: Object.fromEntries(
-              Object.entries(values).map(([r, row]) => [
-                r,
-                Object.fromEntries(Object.keys(row).map((c) => [c, null])),
-              ]),
-            ),
-          });
-          this.execute("sheet.mutation.set-range-values", {
-            ...params,
-            cellValue: values,
-            isOverrideStyle: true,
-          });
-        }
+      const merged = new Map([...sheetStates(this.doc)].map(([id, state]) => [id, axes(state)]));
+      this.changedStyles(changed ? changed.styles : this.doc.getMap("styles").keys());
+      for (const [id, next] of merged) {
+        // The sheet list remains snapshot-managed.
+        if (!Object.hasOwn(this.live().sheets, id)) continue;
+        if (!changed) this.reconcileAxes(id, this.positions.get(id) ?? { ...next }, next);
+        if (!changed || changed.cells.has(id))
+          this.reconcileCells(id, merged, changed?.cells.get(id));
       }
       this.metadata("after", this.positions);
+      this.settled = true;
     } finally {
       this.applying = false;
     }

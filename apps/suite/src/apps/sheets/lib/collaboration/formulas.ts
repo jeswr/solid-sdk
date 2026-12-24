@@ -3,7 +3,7 @@ import type { ICellData, IWorkbookData } from "@univerjs/core";
 import { formulaReferences } from "../refs/formula";
 import type { AxisRange, Reference } from "../refs/model";
 import { indexToColumn } from "../refs/notation";
-import type { Axes } from "./model";
+import { type Axes, axisIndex } from "./model";
 
 // Unallocated coordinates remain beyond the live grid by this same offset.
 type StableCoordinate = string | null | { unallocated: number; allocated: number };
@@ -72,7 +72,7 @@ export function decodeCell(
           id === null
             ? -1
             : typeof id === "string"
-              ? axis.indexOf(id)
+              ? (axisIndex(axis).get(id) ?? -1)
               : id.unallocated + axis.length - id.allocated,
         );
       const rows = indices(part.rows, axes.rowIds);
