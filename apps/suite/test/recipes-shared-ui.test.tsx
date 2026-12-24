@@ -195,9 +195,19 @@ beforeEach(async () => {
 });
 const visit = (route: Partial<RecipesRoute>, path?: string) =>
   window.history.replaceState(null, "", routeHref({ ...HOME, ...route }, path));
+/** Wait for what the page shows, however long this machine takes to get there. */
+const until = (check: () => void) =>
+  vi.waitFor(
+    async () => {
+      await act(async () => {});
+      check();
+    },
+    { timeout: 20_000, interval: 5 },
+  );
 const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 30)));
 const open = async (component: typeof RecipesApp) => {
   const view = await mount(h(component));
+  await until(() => expect(text()).not.toContain("Opening the recipe"));
   await settle();
   return view;
 };
@@ -636,23 +646,28 @@ it.each([
 
 it("says when a shared link is cut short, not public or from the demo", async () => {
   signedIn = false;
-  const at = async (route: Partial<RecipesRoute>) => {
+  // The demo's address answers nowhere, and no test asks the network.
+  const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("fetch failed"));
+  const says = async (route: Partial<RecipesRoute>, words: string) => {
     visit(route, SHARED_PATH);
-    const view = await open(PublicRecipePage);
-    const words = view.host.textContent;
+    const view = await mount(h(PublicRecipePage));
+    await until(() => expect(view.host.textContent).toContain(words));
     await view.unmount();
-    return words;
   };
-  expect(await at({})).toContain("This link is incomplete");
-  expect(await at({ recipe: "http://10.0.0.1/soup.ttl" })).toContain("This link can't be opened");
-  expect(await at({ recipe: `${DEMO_ROOT}recipes/soup.ttl` })).toContain(
-    "This recipe is part of the demo",
-  );
-});
+  try {
+    await says({}, "This link is incomplete");
+    await says({ recipe: "http://10.0.0.1/soup.ttl" }, "This link can't be opened");
+    await says({ recipe: `${DEMO_ROOT}recipes/soup.ttl` }, "This recipe is part of the demo");
+  } finally {
+    fetch.mockRestore();
+  }
+}, 30_000);
 
 it("takes someone with an account to the recipe in Recipes", async () => {
   visit({ recipe: url, factor: 2 }, SHARED_PATH);
-  await open(PublicRecipePage);
-  expect(router.replace).toHaveBeenCalledWith(routeHref({ ...HOME, recipe: url, factor: 2 }));
+  await mount(h(PublicRecipePage));
+  await until(() =>
+    expect(router.replace).toHaveBeenCalledWith(routeHref({ ...HOME, recipe: url, factor: 2 })),
+  );
   expect(asked).not.toHaveBeenCalled();
 });
