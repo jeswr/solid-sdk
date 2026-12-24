@@ -21,6 +21,7 @@ import { ChevronRight, Plus, ScanBarcode, Star, TriangleAlert } from "lucide-rea
 import { useEffect, useId, useRef, useState } from "react";
 import { useDateFormat } from "@/lib/use-date-format";
 import { AppHeading } from "@/shell/app-frame";
+import { type CodedItem, showsCode } from "../lib/card-code";
 import {
   CARD_TYPES,
   type CardGroup,
@@ -36,6 +37,7 @@ import { expiryAlert, expiryText } from "../lib/dates";
 import { verdict } from "../lib/verdict";
 import { useWallet } from "../state/wallet-context";
 import { CardFace, CardIcon, cardColour } from "./card-face";
+import { useCodesOffline } from "./code-symbol";
 import { ItemDetail } from "./item-detail";
 import { ItemForm } from "./item-form";
 import { ShowMode } from "./show-mode";
@@ -65,6 +67,8 @@ export function WalletHome() {
   const [undo, setUndo] = useState<{ run: () => void; token: number; name: string }>();
   const now = new Date();
   const { items } = snapshot;
+  // At a gate or a till there may be no signal, so what draws the codes is fetched ahead.
+  useCodesOffline(items.some((item: CodedItem) => !!item.code));
   const groups = groupCounts(items);
   const active = groups.some((entry) => entry.group === group) ? group : "all";
   const matches = orderCards(searchCards(items, query, active));
@@ -347,7 +351,7 @@ export function WalletHome() {
                             : "Open to check"
                           : expiryText(item, now)}
                     </span>
-                    {type.scannable && item.identifier && (
+                    {showsCode(item) && (
                       <button
                         type="button"
                         className="wallet-scan"

@@ -3,6 +3,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { filesUnder } from "./route-manifest.mjs";
 
 const origins = ["https://localhost", "capacitor://localhost"];
@@ -104,14 +105,25 @@ export function addCsp(html) {
   return result;
 }
 
-/** Wallet's two modules, as Next names them: `zxing_writer.<hash>.wasm`. */
-const WALLET_WASM = /(?:^|[\\/])zxing_(?:reader|writer)\.[^\\/]*wasm$/;
+const digestOf = async (path) =>
+  createHash("sha256")
+    .update(await readFile(path))
+    .digest("hex");
+/** Wallet's two modules, known by what they hold, since any file can take their name. */
+const walletWasm = () =>
+  Promise.all(
+    ["zxing-wasm/writer/zxing_writer.wasm", "zxing-wasm/reader/zxing_reader.wasm"].map((module) =>
+      digestOf(fileURLToPath(import.meta.resolve(module))),
+    ),
+  );
 
 export async function writeCsp(exportDir) {
   const paths = await filesUnder(exportDir);
   const modules = paths.filter((path) => path.endsWith(".wasm"));
-  const other = modules.find((path) => !WALLET_WASM.test(path));
-  if (other) throw new Error(`Unexpected WebAssembly in the export: ${other}`);
+  const allowed = await walletWasm();
+  for (const path of modules)
+    if (!allowed.includes(await digestOf(path)))
+      throw new Error(`Unexpected WebAssembly in the export: ${path}`);
   if (!modules.length) throw new Error("No WebAssembly in the export: drop 'wasm-unsafe-eval'");
   for (const path of paths) {
     if (!path.endsWith(".html")) continue;

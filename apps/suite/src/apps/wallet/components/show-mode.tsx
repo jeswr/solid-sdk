@@ -55,7 +55,7 @@ export function ShowMode({
     () => (!item.code && drawsNumber(type) ? code128(item.identifier) : undefined),
     [type, item.code, item.identifier],
   );
-  const { blob } = useAttachment(item.file);
+  const { blob, needsConnection } = useAttachment(item.file);
   const photo = useBlobUrl(blob?.type.startsWith("image/") ? blob : undefined);
   const now = new Date();
   const expiry = expiryText(item, now);
@@ -123,6 +123,11 @@ export function ShowMode({
           {photo && (
             // biome-ignore lint/performance/noImgElement: a private file held in memory, which the image optimiser cannot fetch
             <img src={photo} alt={`Attached to ${item.name}`} />
+          )}
+          {needsConnection && (
+            <p className="wallet-show-note">
+              This card has an attached file, which needs a connection to open.
+            </p>
           )}
           {code?.ok && (
             <p className="wallet-show-note">

@@ -74,7 +74,12 @@ export function CodeSymbol({ code, name }: { code: CardCode; name: string }) {
   if (result === "failed")
     return (
       <div role="alert" className="wallet-code-wait">
-        <p>Couldn't draw the {label}. Connect to the internet once, and it opens offline after.</p>
+        <p>
+          {navigator.onLine
+            ? `Couldn't draw the ${label} on this device.`
+            : `Couldn't draw the ${label}. Connect to the internet once, and it opens offline after.`}
+        </p>
+        {CODE_RULES[kind].linear && <p className="wallet-show-number">{content}</p>}
         <Button variant="outline" onClick={() => setAttempt((value) => value + 1)}>
           Try again
         </Button>

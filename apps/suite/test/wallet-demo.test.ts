@@ -254,6 +254,9 @@ it("agrees with the story's flight, and gives every scannable card a barcode", a
   const scannable = records.filter((item) => cardType(item).scannable);
   expect(scannable).toHaveLength(4);
   for (const item of scannable) expect(code128(item.identifier).ok).toBe(true);
+  // What the pod kept, not only what the sample wrote.
+  expect(parseCode(byType.get("ticket")?.code)?.kind).toBe("aztec");
+  expect(parseCode(byType.get("loyalty")?.code)?.kind).toBe("ean");
 });
 
 it("gives the flight and one loyalty card the kind of code a real one has", async () => {
