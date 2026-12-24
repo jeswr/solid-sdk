@@ -958,13 +958,20 @@ export function publishRepository(
     };
     // Refuse before the source is marked published or any public byte is written.
     await assertNoRetainedFiles([validatePage(next).slug], site);
-    // An unpublish of this page that stopped earlier is off, so nothing may finish it any more.
-    const front = new URL("index.html", publicUrl(site)).href;
-    const html = await publicText(front);
-    if (html !== undefined && readLeaving(html) === idOf(page))
-      await output(front, html.replace(leavingMark(idOf(page)), ""), "text/html; charset=utf-8");
+    // Only this page was confirmed. Others marked as published in a site that isn't public were
+    // left so by a delete, or a first publish, that stopped: they become drafts.
+    if (!site.data.publicUrl)
+      for (const other of listing.items)
+        if (other.data.status === "published" && other.url !== page.url)
+          await unpublish(site, other);
     const saved = await writePage(site, page, next);
     try {
+      // An unpublish of this page that stopped earlier is off now. Until the new words are stored
+      // it still counts, or the old ones would be made public again.
+      const front = new URL("index.html", publicUrl(site)).href;
+      const html = await publicText(front);
+      if (html !== undefined && readLeaving(html) === idOf(page))
+        await output(front, html.replace(leavingMark(idOf(page)), ""), "text/html; charset=utf-8");
       const rebuilt = await rebuild(site, saved);
       // Finishing an interrupted update publishes the same words again, not the edits made since.
       if (page.changes && Number(data.modified) === Number(page.data.modified))

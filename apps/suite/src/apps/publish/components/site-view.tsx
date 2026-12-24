@@ -57,25 +57,28 @@ function Freshness({ site, pages }: { site: StoredSite; pages: readonly StoredPa
       </p>
     );
   if (!behind && !unfinished) return null;
-  function finish() {
+  async function finish() {
     if (!unfinished) return void workspace.updatePublic(site.url);
-    const page = pages.find((entry) => entry.data.status === "published") as StoredPage;
-    void workspace.savePage(site.url, page.url, page.data, "publish", true);
+    // The first takes the whole site down; the rest only become drafts again.
+    for (const page of pages)
+      if (page.data.status === "published")
+        if (!(await workspace.savePage(site.url, page.url, page.data, "unpublish"))) return;
+    toast.success("Nothing of this site is public. Its pages are private drafts again.");
   }
   return (
     <div className="pub-notice" role="alert">
       <p>
         {unfinished
-          ? "Publishing or deleting this site didn't finish, and some of it may be public. Finish publishing it, or delete it."
+          ? "Publishing or deleting this site didn't finish, and some of it may be public. Make it private and publish the pages you want, or delete it."
           : "Some of your changes haven't reached your public site."}
       </p>
       <Button
         size="sm"
         disabled={offline.disabled}
         title={offline.disabled ? offline.reason : undefined}
-        onClick={finish}
+        onClick={() => void finish()}
       >
-        {unfinished ? "Finish publishing" : "Update now"}
+        {unfinished ? "Make it private" : "Update now"}
       </Button>
     </div>
   );

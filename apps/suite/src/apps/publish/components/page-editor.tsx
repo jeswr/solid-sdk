@@ -125,7 +125,8 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
   const body = useRef<BodyEditorHandle>(null);
 
   const page = stored?.data ?? blank;
-  const published = page.status === "published";
+  // In a site that isn't public, publishing asks first, whatever an unfinished delete left behind.
+  const published = page.status === "published" && !!site.data.publicUrl;
   const others = pages.filter((entry) => entry.url !== url);
   const taken = others.flatMap((entry) => [
     entry.data.slug,

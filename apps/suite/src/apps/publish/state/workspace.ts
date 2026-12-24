@@ -385,6 +385,14 @@ export function createPublishWorkspace(
                   : await repository.unpublish(currentSite, currentPage);
               baseline = replaceSite(baseline, result.site);
               store(result.page);
+              // In a site that wasn't public, any other page marked as published became a draft.
+              if (
+                !currentSite.data.publicUrl &&
+                baseline.pages[siteUrl]?.some(
+                  (other) => other.url !== url && other.data.status === "published",
+                )
+              )
+                outdated.add(siteUrl);
               // Publishing and unpublishing rebuild the public copy from the saved settings, and
               // finish another page's unpublish if that stopped.
               if (outdated.delete(siteUrl)) await rereadPages(siteUrl).catch(() => {});

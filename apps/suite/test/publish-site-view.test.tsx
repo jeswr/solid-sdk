@@ -93,7 +93,7 @@ it.each([
   ["nothing when readers see everything", { publicUrl: true }, null, null],
   ["progress while it updates", { publicUrl: true, outdated: true, pending: 1 }, "Updating", null],
   ["a retry", { publicUrl: true, outdated: true }, "haven't reached", "Update now"],
-  ["to finish publishing", { publicUrl: false }, "didn't finish", "Finish publishing"],
+  ["to make it private", { publicUrl: false }, "didn't finish", "Make it private"],
 ])("offers %s", async (_name, state, notice, action) => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const at = new Date();
@@ -141,14 +141,8 @@ it.each([
     expect(button?.textContent ?? null).toBe(action);
     await act(async () => button?.click());
     if (action === "Update now") expect(seam.updatePublic).toHaveBeenLastCalledWith(site.url);
-    if (action === "Finish publishing")
-      expect(seam.savePage).toHaveBeenLastCalledWith(
-        site.url,
-        page.url,
-        page.data,
-        "publish",
-        true,
-      );
+    if (action === "Make it private")
+      expect(seam.savePage).toHaveBeenLastCalledWith(site.url, page.url, page.data, "unpublish");
   } finally {
     await act(async () => root.unmount());
     host.remove();

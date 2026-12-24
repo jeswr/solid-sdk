@@ -165,6 +165,31 @@ describe("a site whose delete stopped", () => {
       expect([...(await publicFiles(pod.pod)).values()].join()).not.toContain("Secret words");
     }
   });
+  it("only shows the page that was confirmed when it is published again", async () => {
+    // With and without an earlier unpublish that stopped too.
+    for (const leaving of [false, true])
+      for (let stop = 1; stop <= 6; stop++) {
+        const pod = await published();
+        if (leaving)
+          await expect(stoppingAfter(pod.pod, 2).unpublish(pod.site, pod.page)).rejects.toThrow();
+        await expect(stoppingAfter(pod.pod, stop).deleteSite(pod.site)).rejects.toThrow();
+        const site = await siteOf(pod.repo);
+        const second = await pageOf(pod.repo, site, "second");
+        const live = await pod.repo.publish(site, second, second.data, true);
+        const files = await publicFiles(pod.pod);
+        expect([...files.keys()].map((url) => url.split("/sites/field/")[1]).sort()).toEqual([
+          "feed.xml",
+          "index.html",
+          "second/index.html",
+        ]);
+        expect(live.site.data.publicUrl).toBeDefined();
+        // The other is a draft that still has its newest words.
+        expect((await pageOf(pod.repo, live.site, "first")).data).toMatchObject({
+          status: "draft",
+          body: "Edited since",
+        });
+      }
+  });
 });
 
 describe("an unpublish that stops part of the way", () => {
@@ -182,8 +207,11 @@ describe("an unpublish that stops part of the way", () => {
         );
       await reopen(pod.repo);
       const page = await pageOf(pod.repo, pod.site, "first");
-      // Until its first step is done, nothing says that the page is wanted back.
-      expect(page.data.status).toBe(stop === 0 ? "draft" : "published");
+      // Until the new words are stored and the unpublish is called off, the page stays private.
+      expect(page.data.status).toBe(stop < 2 ? "draft" : "published");
+      const shown = [...(await publicFiles(pod.pod)).values()].join();
+      expect(shown).not.toContain("Secret words");
+      expect(shown.includes("Again")).toBe(stop >= 2);
     }
   });
   it.each([

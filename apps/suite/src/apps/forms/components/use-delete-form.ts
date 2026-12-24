@@ -19,7 +19,9 @@ export function useDeleteForm(done: () => void) {
       restore({ ...stored, access, answers: 0 });
       const open = typeof access === "object" && access.status === "open";
       const wasOpen = typeof form.access === "object" && form.access.status === "open";
-      if (form.access === "unknown") toast("The form is back. Check in Share who can answer it.");
+      const wasCustom = typeof form.access === "object" && form.access.status === "custom";
+      if (form.access === "unknown" || wasCustom)
+        toast("The form is back. Check in Share who can answer it.");
       else if (wasOpen && !open)
         toast.error("The form is back, but it isn't open. Use Share to open it again.");
       else toast.success(`“${form.model.label ?? "Untitled form"}” is back`);
