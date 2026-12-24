@@ -337,6 +337,8 @@ test("Trips keeps a trip and its booking, and Undo brings a deleted one back", a
   // Undo is offered for eight seconds, so press it as a person would, not once the pod is quiet.
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(flight).toBeVisible();
+  // It is shown before it is saved. This is said once the pod has it.
+  await expect(page.getByText("'Flight to Funchal' is back").first()).toBeVisible();
   await reload(page);
   await expect(flight).toBeVisible();
   await page.goto("/trips");
