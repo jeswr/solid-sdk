@@ -4,6 +4,8 @@
   z-index: 30;
   inset-inline: var(--space-4);
   bottom: calc(var(--space-4) + env(safe-area-inset-bottom, 0px));
+  /* An alert is as wide as its container, which would push this past the edge by its margins. */
+  width: auto;
   max-width: 36rem;
   margin-inline: auto;
 }

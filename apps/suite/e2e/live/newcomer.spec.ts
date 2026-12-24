@@ -39,6 +39,40 @@ for (const apps of FIRST_VISITS)
     await context.close();
   });
 
+for (const [what, status] of [
+  ["can't be reached", 503],
+  ["is full", 507],
+] as const)
+  test(`a new pod that ${what} says so on a phone, with a way on`, async ({ browser }) => {
+    const person = await createPerson(browser, "Fern");
+    const context = await newContext(browser, { width: 375 });
+    const page = await context.newPage();
+    await signIn(page, person);
+    await settled(page);
+    await context.route(`${person.storage}**`, (route) =>
+      status === 503 || !["GET", "HEAD", "OPTIONS"].includes(route.request().method())
+        ? route.fulfill({
+            status,
+            headers: { "access-control-allow-origin": new URL(page.url()).origin },
+            body: "",
+          })
+        : route.fallback(),
+    );
+    const said = status === 503 ? /Can.t (reach|open|look up) your/ : /Your pod is full/;
+    for (const app of ["tasks/inbox", "drive/my"]) {
+      await page.goto(`/${app}`);
+      const main = page.getByRole("main").first();
+      await expect(main.getByText(said).first()).toBeVisible();
+      await expect(main.getByRole("button", { name: /^(Retry|Try again)$/ }).first()).toBeVisible();
+      // The notice about the sign-in ran past the right edge of a phone.
+      for (const notice of await page.getByRole("status").filter({ hasText: "sign-in" }).all()) {
+        const box = await notice.boundingBox();
+        if (box) expect(box.x + box.width).toBeLessThanOrEqual(375 - box.x + 1);
+      }
+    }
+    await context.close();
+  });
+
 test("cancelling on the provider's page says so, and signing in still works", async ({
   browser,
 }) => {
