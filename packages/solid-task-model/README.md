@@ -256,10 +256,14 @@ the same number; a different extension makes a different one.
 Every setter leaves alone what it doesn't own. A phone, email or website that stays keeps its node,
 its spelling and any statement another app added; a value that can't be read, such as a phone given
 as text, is never removed. Writing back what was read changes nothing, except that `setPhones` and
-`setEmails` give a directly linked address a node of its own. They store the addresses in the order
+`setEmails` give a directly linked address a node of its own, and `setWebId` marks an unmarked WebID. They store the addresses in the order
 given, since some apps take the first for the main one, except that a named node can't be moved. A
-removed value goes with its node, unless something else points at that node. A node shared with another contact is not changed: this contact gets a copy
-of the value and types. `setWebId` leaves the websites, which earlier versions removed.
+removed value goes with its node and the blank nodes below it, unless something else points at them.
+A node shared with another contact, or with another vCard property of this one, is not changed: this
+contact gets a copy of the value and types, without other statements. A mark such as
+`ex:preferredPhone <#tel-1>` on the contact itself does not count as sharing. A phone or email that is
+replaced by another address gets a new node, so statements about the old one go. Changing a job title
+or role replaces it in every language. Clearing `birthday` leaves a day without a year. `setWebId` leaves the websites, which earlier versions removed.
 
 Removing an address affects only an attached address. Birthday reads validate the full
 four-digit-year XSD date or date-time, including the timezone, before returning its date part.

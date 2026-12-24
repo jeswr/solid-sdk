@@ -22,6 +22,7 @@ import {
 } from "@rdfjs/wrapper";
 import {
   RDF_TYPE,
+  VCARD,
   VCARD_CELL,
   VCARD_HAS_VALUE,
   VCARD_HOME,
@@ -81,6 +82,12 @@ export function withContactPointKind(
   return kind === "other" ? others : [kind, ...others];
 }
 
+/** The types as they are read: short names where there are any, each once, without unusable text. */
+function normalTypes(types: readonly ContactPointType[]): ContactPointType[] {
+  const iris = new Set(types.map(typeIri).filter((iri) => iri !== undefined));
+  return [...iris].map((iri) => TYPE_NAMES.get(iri) ?? iri);
+}
+
 /** The IRI of a type, or `undefined` for text that is neither a known name nor a safe IRI. */
 function typeIri(type: ContactPointType): string | undefined {
   if (Object.hasOwn(TYPE_IRIS, type)) return TYPE_IRIS[type as keyof typeof TYPE_IRIS];
@@ -100,6 +107,8 @@ export interface PhoneParts {
 }
 
 const SEPARATORS = /[\s\u00a0\u2010-\u2015().\-/]/g;
+/** Marks of writing direction and width that phones put around a copied number. */
+const INVISIBLE = /[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
 /** "ext. 12", "extension 12", "x12", and the pause characters that phones store before one. */
 const EXTENSION = /^(.*?\d[\s).]*)(?:;ext=|,+|;+|ext(?:ension|n)?\.?:?|x)\s*(\d+)$/i;
 /** Longer text isn't a phone number, and isn't worth searching. */
@@ -142,7 +151,7 @@ export function phoneParts(iri: string): PhoneParts | undefined {
  * country, so none is made up: other Solid apps write such numbers without it too.
  */
 export function phoneIri(text: string): string | undefined {
-  const trimmed = text.trim();
+  const trimmed = text.replace(INVISIBLE, "").trim();
   if (/^tel:/i.test(trimmed)) {
     const parts = phoneParts(trimmed);
     if (!parts) return undefined;
@@ -151,7 +160,7 @@ export function phoneIri(text: string): string | undefined {
       .split(";")
       .slice(1)
       .filter((parameter) => parts.extension === undefined || !/^ext=/i.test(parameter))
-      .filter((parameter) => /^[a-z\d-]+(?:=[^\s;<>"{}|\\^`]+)?$/i.test(parameter));
+      .filter((parameter) => /^[a-z\d-]+(?:=[^\s;#<>"{}|\\^`]+)?$/i.test(parameter));
     return telIri(parts.number, parts.extension, parameters);
   }
   if (trimmed.length > MAX_WRITTEN) return undefined;
@@ -179,7 +188,7 @@ export function phoneKey(iri: string): string {
 // --- Reading and editing the nodes ---
 
 /** One link from a contact to a phone number, email address or website, as it is stored. */
-interface Point {
+export interface Point {
   edge: Quad;
   /** The node that holds the value; absent when the contact links the address itself. */
   node?: BlankNode | NamedNode;
@@ -187,7 +196,8 @@ interface Point {
   values: Quad[];
 }
 
-function valueQuads(contact: TermWrapper, node: Term): Quad[] {
+/** The statements that give a node its value, whether readable or not. */
+export function valueQuads(contact: TermWrapper, node: Term): Quad[] {
   return [VCARD_VALUE, VCARD_HAS_VALUE].flatMap((predicate) => [
     ...contact.dataset.match(node, contact.factory.namedNode(predicate)),
   ]);
@@ -241,11 +251,38 @@ export function readPointTypes(
 
 /** Remove a link, and the node it led to unless something else still points at that node. */
 export function detachPoint(contact: TermWrapper, { edge, node }: Point): void {
+  contact.dataset.delete(edge);
+  if (node) removeNode(contact, node);
+}
+
+/**
+ * Remove what is said about a node that nothing points at any more, and then the blank nodes that
+ * only it pointed at. The contact itself stays.
+ */
+export function removeNode(contact: TermWrapper, node: BlankNode | NamedNode): void {
   const { dataset } = contact;
-  dataset.delete(edge);
-  if (!node || node.equals(contact as unknown as Term)) return;
-  if (dataset.match(null, null, node).size) return;
-  for (const quad of [...dataset.match(node)]) dataset.delete(quad);
+  const pending: Term[] = [node];
+  for (let next = pending.pop(); next; next = pending.pop()) {
+    if (next.equals(contact as unknown as Term) || dataset.match(null, null, next).size) continue;
+    for (const quad of [...dataset.match(next)]) {
+      dataset.delete(quad);
+      if (quad.object.termType === "BlankNode") pending.push(quad.object);
+    }
+  }
+}
+
+/**
+ * Whether changing the node would change something else: it is another subject's, or the value of
+ * another vCard property. Another app's own mark on the contact, as `ex:preferredPhone <#tel-1>`,
+ * is about this same value and should follow it.
+ */
+export function isShared(contact: TermWrapper, { edge, node }: Point): boolean {
+  if (!node) return false;
+  return [...contact.dataset.match(null, null, node)].some(
+    (quad) =>
+      !quad.equals(edge) &&
+      (!quad.subject.equals(contact as unknown as Term) || quad.predicate.value.startsWith(VCARD)),
+  );
 }
 
 function typeSet(node: TermWrapper): Set<string> {
@@ -325,10 +362,21 @@ export function editPoints(
   rules: PointRules,
 ): void {
   const { dataset, factory } = contact;
+  // The types each address is read with, which are those of all its nodes together.
+  const stored = new Map<string, Set<ContactPointType>>();
+  for (const { edge, values } of readPoints(contact, predicates, rules.accept))
+    for (const { object } of values) {
+      const key = rules.key(object.value);
+      const types = readTypes(contact, edge.object);
+      stored.set(key, new Set([...(stored.get(key) ?? []), ...types]));
+    }
   const missing = new Map<string, PointEdit>();
-  for (const edit of wanted) {
-    const key = rules.key(edit.value);
-    if (!missing.has(key)) missing.set(key, { ...edit });
+  for (const { value, types } of wanted) {
+    const key = rules.key(value);
+    if (missing.has(key)) continue;
+    const given = types && normalTypes(types);
+    const same = given?.length && sameTypes(given, [...(stored.get(key) ?? [])]);
+    missing.set(key, { value, types: same ? undefined : given });
   }
   const pending = new Map(missing);
   const editOf = (quad: Quad) => pending.get(rules.key(quad.object.value));
@@ -346,7 +394,7 @@ export function editPoints(
       ? matches.filter((quad) => sameTypes(editOf(quad)?.types ?? types, target))
       : [];
     const unchanged = staying.length === values.length && sameTypes(target, types);
-    const shared = node !== undefined && dataset.match(null, null, node).size > 1;
+    const shared = isShared(contact, point);
     // Another contact's node can't be changed for this one: this contact gets its own.
     if (!staying.length || (shared && !unchanged)) {
       for (const quad of matches) {
