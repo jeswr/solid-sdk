@@ -43,7 +43,8 @@ const APPS: App[] = [
     },
     async add(page, words) {
       await body(page).press("End");
-      await page.keyboard.type(` ${words}`);
+      // In one edit: the device keeps an entry for each, and `traces` finds only whole words.
+      await page.keyboard.insertText(` ${words}`);
       await expect(body(page)).toContainText(words);
     },
     read: async (page) => (await body(page).textContent()) ?? "",
