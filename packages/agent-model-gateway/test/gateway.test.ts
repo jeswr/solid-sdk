@@ -217,6 +217,24 @@ describe("construction and transport boundaries", () => {
     expect(error.calls[0]?.retries).toBe(attempts - 1);
     expect(cancel).toHaveBeenCalledTimes(attempts);
   });
+  it("says when the provider turned every attempt down, and only then", async () => {
+    const down = () => new Response(null, { status: 503 });
+    const refused = await failure(
+      setup({ maxRetries: 1 }, [down(), down()]).gateway.reader.extract(message, schema),
+    );
+    expect(refused.calls[0]).toMatchObject({ failed: true, refused: true });
+    // An answer that can't be read was still written.
+    const lost = await failure(
+      setup({ maxRetries: 1 }, [down(), new Response("{")]).gateway.reader.extract(message, schema),
+    );
+    expect(lost.calls[0]).toMatchObject({ failed: true });
+    expect(lost.calls[0]).not.toHaveProperty("refused");
+    const answered = await setup({ maxRetries: 1 }, [down(), response()]).gateway.reader.extract(
+      message,
+      schema,
+    );
+    expect(answered.calls[0]).not.toHaveProperty("refused");
+  });
   it("handles a retry response with no body", async () => {
     const s = setup({ maxRetries: 1 }, [new Response(null, { status: 503 }), response()]);
     expect((await s.gateway.reader.extract(message, schema)).calls[0]?.retries).toBe(1);
@@ -1210,7 +1228,7 @@ describe("Anthropic Proposer SDK isolation", () => {
     const error = await failure(s.gateway.proposer.propose([], context()));
     expect(error.calls).toHaveLength(2);
     expect(error.calls[0]?.tokens).toEqual({ input: 11, output: 7 });
-    expect(error.calls[1]).toMatchObject({ failed: true });
+    expect(error.calls[1]).toMatchObject({ failed: true, refused: true });
     expect(error.calls[1]).not.toHaveProperty("tokens");
   });
   it("omits incomplete SDK usage when a response has no final output count", async () => {

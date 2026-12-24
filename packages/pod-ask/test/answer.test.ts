@@ -76,6 +76,13 @@ describe("time", () => {
     ],
     ["2026-12-23T12:00:00Z", "What did I do last Tuesday?", "on Tuesday 22 December"],
     ["2026-12-23T12:00:00Z", "What is on next Friday?", "on Friday 1 January"],
+    ["2026-12-23T12:00:00Z", "What is on Friday next week?", "on Friday 1 January"],
+    [
+      "2026-12-23T12:00:00Z",
+      "What is on Tuesday evening next week?",
+      "on Tuesday 29 December, in the evening",
+    ],
+    ["2026-12-23T12:00:00Z", "What was on Tuesday last week?", "on Tuesday 15 December"],
     ["2026-12-23T12:00:00Z", "What is on on 31/12/2026?", "on Thursday 31 December"],
     ["2026-12-23T12:00:00Z", "What is on on 5/2/27?", "on Friday 5 February"],
     ["2026-12-23T12:00:00Z", "What is on on March 3rd?", "on Wednesday 3 March"],

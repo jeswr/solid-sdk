@@ -142,7 +142,24 @@ function rules(calendar: Calendar, past: boolean): Rule[] {
     if (which === "next") return day(addDays(startOfWeek(today), 7 + target));
     return day(addDays(today, ahead));
   };
+  const inPart = (found: { from: string; to: string }, part?: string) => {
+    const [fromTime, toTime] = PART[part ?? ""] ?? [];
+    return fromTime && toTime
+      ? { ...found, fromTime, toTime, label: `on ${longDay(found.from, today)}, in the ${part}` }
+      : found;
+  };
   return [
+    [
+      new RegExp(
+        `\\b(?:on )?(${WEEKDAYS.join("|")})(?: (morning|afternoon|evening|night))? (this|next|last) week\\b`,
+        "gu",
+      ),
+      ([, name, part, which]) => {
+        const week = which === "next" ? 7 : which === "last" ? -7 : 0;
+        const at = addDays(startOfWeek(today), week + dayIndex(name as string));
+        return inPart(day(at), part);
+      },
+    ],
     [
       new RegExp(
         `\\b(?:between |from )?(?:the )?(\\d{1,2})(?:st|nd|rd|th)?(?: and | to | until |-)(?:the )?(\\d{1,2})(?:st|nd|rd|th)?(?: of)? (${MONTH_WORDS})\\b(?:,? (\\d{4})\\b)?`,
@@ -312,14 +329,7 @@ function rules(calendar: Calendar, past: boolean): Rule[] {
       ),
       ([, which, name, part]) => {
         const found = named(name as string, which?.trim());
-        const [fromTime, toTime] = PART[part ?? ""] ?? [];
-        return {
-          ...found,
-          ...(which ? {} : { weekday: true }),
-          ...(fromTime && toTime
-            ? { fromTime, toTime, label: `on ${longDay(found.from, today)}, in the ${part}` }
-            : {}),
-        };
+        return { ...inPart(found, part), ...(which ? {} : { weekday: true }) };
       },
     ],
   ];

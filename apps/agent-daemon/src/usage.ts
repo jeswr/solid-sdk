@@ -102,8 +102,8 @@ export function createModelBudget(o: ModelBudgetOptions) {
               0,
             );
             const unknown = calls.some(
-              ({ failed, inputTokens, outputTokens }) =>
-                failed && (inputTokens === undefined || outputTokens === undefined),
+              ({ failed, refused, inputTokens, outputTokens }) =>
+                failed && !refused && (inputTokens === undefined || outputTokens === undefined),
             );
             // The held amount belongs to the day the run began on.
             const sameDay = current.day === usage.day;

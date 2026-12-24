@@ -59,6 +59,7 @@ export function record(
   latencyMs: number,
   retries: number,
   failed = false,
+  refused = false,
 ): ModelCall {
   const call = {
     id: `urn:uuid:${crypto.randomUUID()}`,
@@ -69,6 +70,7 @@ export function record(
     latencyMs: Math.max(0, latencyMs),
     retries,
     ...(failed ? { failed: true as const } : {}),
+    ...(refused ? { refused: true as const } : {}),
   };
   if (!usage) return call;
   const input = config.provider === "anthropic" ? anthropicInputTokens(usage) : usage.input_tokens;
@@ -114,6 +116,8 @@ export function transport(options: GatewayOptions, config: Configuration) {
     let usage: Usage | undefined;
     let toolCalls = 0;
     let failed = false;
+    // Nothing is charged before a request is sent, or for one the provider turned down.
+    let refused = true;
     try {
       const key = await options.tokens.read(config.account);
       if (!key || /\s/.test(key)) throw new GatewayError();
@@ -126,6 +130,8 @@ export function transport(options: GatewayOptions, config: Configuration) {
               "content-type": "application/json",
             };
       while (true) {
+        // Unless the provider says no, an attempt may be charged: a lost answer was still written.
+        refused = false;
         const response = await fetcher(
           `${config.origin}/v1/${config.provider === "openai" ? "responses" : "messages"}`,
           {
@@ -137,6 +143,7 @@ export function transport(options: GatewayOptions, config: Configuration) {
           },
         );
         if (!response.ok) {
+          refused = true;
           const retention =
             response.status === 400 &&
             config.provider === "anthropic" &&
@@ -164,7 +171,18 @@ export function transport(options: GatewayOptions, config: Configuration) {
       failed = true;
       throw new GatewayError(calls, failureOf(error));
     } finally {
-      calls.push(record(config, context, usage, toolCalls, now() - start, retries, failed));
+      calls.push(
+        record(
+          config,
+          context,
+          usage,
+          toolCalls,
+          now() - start,
+          retries,
+          failed,
+          failed && refused,
+        ),
+      );
     }
   };
 }

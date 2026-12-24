@@ -566,6 +566,8 @@ test("chat and remember requests preserve their stored text and canonical kind",
   await expect(
     page.locator("main .lucide-brain, [role=dialog] .lucide-brain").last(),
   ).toBeVisible();
+  // The title of a page reached by a link arrives a moment after its content.
+  await expect(page).toHaveTitle(/\S/);
   await accessible(page, info, "remember-preview");
 });
 

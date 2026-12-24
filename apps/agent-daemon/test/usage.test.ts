@@ -118,6 +118,9 @@ it("charges at least the amount held for a request that failed without saying wh
   const reported = await fail(call());
   expect(await fail(call(), unfinished)).toBeCloseTo(Math.max(reported, 0.16), 5);
   expect(await fail({ ...unfinished, inputTokens: 1_000_000 })).toBeGreaterThan(0.16);
+  // This used to use up the day's dollars in half an hour when the provider was down.
+  expect(await fail({ ...unfinished, refused: true })).toBe(0);
+  expect((await open().today()).requests).toBe(1);
 });
 
 it("doesn't ask the model when the count can't be read or saved", async () => {

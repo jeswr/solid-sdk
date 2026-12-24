@@ -865,9 +865,12 @@ which has only terms, is still read. It reads the pod's refusals before each set
 each recall, and recalls nothing when the pod, the owner's keys or the file can't be read. So
 putting a forgotten memory back, in any version, does nothing, even after its refusal is deleted
 from the pod. A file over 256 KB in `approvals/` is not a decision and is skipped.
-There are two limits. A refusal deleted before this computer saw it, for example while the agent
+There are three limits. A refusal deleted before this computer saw it, for example while the agent
 was off, is not known here. And a new installation starts with an empty list, so it knows only the
-refusals that are still in the pod.
+refusals that are still in the pod. Last, a refusal is about one memory, not about its words. If
+another app hides an approved memory and leaves a copy of the same words somewhere else, deleting
+the copy doesn't refuse the approved one: when that app puts it back, it is listed under Memory
+again, where Forget ends it for good.
 
 #### The owner's `/remember` command
 

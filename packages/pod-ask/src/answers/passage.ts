@@ -112,7 +112,8 @@ export function excerptOf(entry: Entry, terms: readonly string[], corpus: Corpus
   const line = bestPassage(entry, terms, corpus);
   if (!line) return `${title} is the closest match.`;
   if (item.kind === "contact")
-    return ended(`${clean(item.title, 100)}: ${quote(line, LIMIT + 60)}`);
+    // The owner's own words about someone, never something that person said.
+    return ended(`Your note about ${clean(item.title, 100)} says: ${quote(line, LIMIT + 60)}`);
   return ended(`${title} says: ${quote(line, LIMIT + 60)}`);
 }
 

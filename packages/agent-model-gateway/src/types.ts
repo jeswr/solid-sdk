@@ -20,6 +20,8 @@ export interface ModelCall {
   readonly inputTokens?: number;
   readonly outputTokens?: number;
   readonly failed?: true;
+  /** The provider turned every attempt down before it began an answer, so none was charged. */
+  readonly refused?: true;
   readonly toolCalls: number;
   readonly latencyMs: number;
   readonly retries: number;

@@ -387,8 +387,9 @@ export function PermissionsScreen({ history = false }: { history?: boolean }) {
                 <p>
                   <strong>Something in your pod says your agent is somebody else.</strong> You can't
                   see or change its permissions here until that is put right, because they could go
-                  to a stranger. If you didn't write that file yourself, delete it. Then, on your
-                  agent's computer, run <code>awp setup</code> again.
+                  to a stranger. You can still stop your agent in Settings. If you didn't write that
+                  file yourself, delete it. Then, on your agent's computer, run{" "}
+                  <code>awp setup</code> again.
                 </p>
                 <details>
                   <summary>Technical details</summary>
