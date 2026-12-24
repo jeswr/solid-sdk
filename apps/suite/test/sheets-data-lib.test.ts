@@ -1,8 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
 import type { IWorkbookData } from "@univerjs/core";
 import { describe, expect, it } from "vitest";
+import { CHOICE_COLOURS } from "../src/apps/sheets/lib/data/choice-colours";
 import {
-  CHOICE_COLOURS,
   choicesFrom,
   nextColour,
   runs,

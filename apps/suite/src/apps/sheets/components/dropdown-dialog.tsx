@@ -12,7 +12,8 @@ import {
 import { Plus, X } from "lucide-react";
 import { type ClipboardEvent, type KeyboardEvent, useRef, useState } from "react";
 import type { SheetEngine } from "../lib/contract";
-import { CHOICE_COLOURS, type Choice, MOST_CHOICES, nextColour } from "../lib/data/choices";
+import { CHOICE_COLOURS } from "../lib/data/choice-colours";
+import { type Choice, MOST_CHOICES, nextColour } from "../lib/data/choices";
 import type { ChoiceList, DataTools } from "../lib/data/contract";
 
 interface Line extends Choice {

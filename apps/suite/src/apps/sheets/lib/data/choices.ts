@@ -1,26 +1,13 @@
 // AUTHORED-BY Claude Opus 5.6
 // Drop-down lists and tick boxes: what goes on the list, and which cells can take a tick.
 
+import { CHOICE_COLOURS } from "./choice-colours";
+
 export interface Choice {
   value: string;
   /** Empty for none. */
   color: string;
 }
-/** Pale, so that the dark text on them can be read, by the names the dialog shows. */
-export const CHOICE_COLOURS: Record<string, string> = {
-  // biome-ignore-start lint/style/useNamingConvention: shown as they are
-  "No colour": "",
-  Green: "#c8ecd6",
-  Yellow: "#fbe9b0",
-  Red: "#fbd0cc",
-  Blue: "#cfe3fb",
-  Purple: "#e3d5f7",
-  Orange: "#fdd9b8",
-  Teal: "#c4ebea",
-  Pink: "#f9d1e4",
-  Grey: "#e1e4e6",
-  // biome-ignore-end lint/style/useNamingConvention: shown as they are
-};
 const TURNS = Object.values(CHOICE_COLOURS).filter(Boolean);
 export const nextColour = (at: number) => TURNS[at % TURNS.length] as string;
 

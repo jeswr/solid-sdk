@@ -118,7 +118,8 @@
 }
 /* The colours are pale in the dark too, as they are in the cells. */
 .sht-tool-dialog .sht-choice-colour:not([style*="transparent"]) select {
-  color: #16211e;
+  color-scheme: light;
+  color: canvastext;
 }
 .sht-choice-colour option {
   background: var(--surface);
@@ -304,7 +305,7 @@
   inset-block-end: 56px;
   inset-inline-end: 28px;
   z-index: 12;
-  box-shadow: 0 2px 8px rgb(0 0 0 / 20%);
+  box-shadow: var(--shadow-2);
 }
 @media (pointer: coarse), (max-width: 639px) {
   .sht-tool-check {

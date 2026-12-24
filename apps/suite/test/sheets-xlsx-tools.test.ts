@@ -95,7 +95,7 @@ it("keeps drop-downs and tick boxes in a download", () => {
           type: "list",
           ranges,
           formula1: '["To do","Done"]',
-          formula2: "#c8ecd6,#fbe9b0",
+          formula2: "red,blue",
         },
         { uid: "c", type: "list", ranges, formula1: '["one, two"]' },
         { uid: "d", type: "list", ranges, formula1: "[broken" },
