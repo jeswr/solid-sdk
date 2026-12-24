@@ -43,8 +43,8 @@
       "import": "./dist/contacts.js"
     },
     "./shape": {
-      "import": "./dist/shape.js",
-      "types": "./dist/shape.d.ts"
+      "types": "./dist/shape.d.ts",
+      "import": "./dist/shape.js"
     },
     "./shapes/task.ttl": "./shapes/task.ttl",
     "./shapes/tracker.ttl": "./shapes/tracker.ttl",

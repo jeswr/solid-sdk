@@ -26,6 +26,7 @@
     "check:codegen": "node scripts/check-codegen.mjs",
     "check:rdf-discipline": "node scripts/check-rdf-discipline.mjs",
     "check:app-duplication": "node scripts/check-app-duplication.mjs",
+    "check:publish": "turbo run build --filter='./packages/*' --concurrency=4 && node scripts/check-publish.mjs",
     "check:vercel-config": "node scripts/check-vercel-config.mjs",
     "check:local-fonts": "node scripts/check-local-fonts.mjs",
     "check:fetch": "pnpm --filter solid-agent-notify run check:fetch",
