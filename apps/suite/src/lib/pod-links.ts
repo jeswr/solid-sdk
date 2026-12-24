@@ -3,6 +3,7 @@ import type { ChipRef } from "@jeswr/suite-sdk/chips/core";
 import { isOwnPodIri } from "@jeswr/suite-sdk/pod-scoped-fetch";
 import { deckHref } from "@/apps/slides/lib/deck-link";
 import { appItemPage } from "./app-item";
+import { chatPage } from "./chat-link";
 import { isDemoAddress } from "./demo-pod/constants";
 import { encodeRef } from "./refs";
 
@@ -49,6 +50,7 @@ export function suitePageFor(ref: ChipRef, storageUrl: string): string | undefin
   if (app === "public" && section === "sites" && item && !isDemoAddress(url)) return undefined;
   if (app === "slides" && section) return deckHref(url);
   if (app === "photos" && section === "albums" && item) return `/photos/a/${encodeRef(url)}`;
-  if (app === "chat" && section === "rooms" && item) return `/chat/r/${encodeRef(url)}`;
-  return `/drive/${url.endsWith("/") ? "f" : "p"}/${encodeRef(url)}`;
+  return (
+    chatPage(ref.iri, storageUrl) ?? `/drive/${url.endsWith("/") ? "f" : "p"}/${encodeRef(url)}`
+  );
 }

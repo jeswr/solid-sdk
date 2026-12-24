@@ -4,7 +4,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { WorkbookLinkError } from "../src/apps/sheets/lib/contract";
 import { createWorkbookService } from "../src/apps/sheets/lib/workbook";
-import { linkTypes, ownerStorageVerdict } from "../src/apps/sheets/lib/workbook/layout";
+import {
+  linkTypes,
+  opensInSheets,
+  ownerStorageVerdict,
+} from "../src/apps/sheets/lib/workbook/layout";
 import { harness, snapshot } from "./sheets-workbook-helpers";
 
 const RECIPIENT = "https://pod.example/bob/";
@@ -506,5 +510,40 @@ describe("shared workbook owner discovery (sst-57a3)", () => {
     expect(linkTypes(null, "https://pod.example/")).toEqual([]);
     // A link without a rel parameter types nothing.
     expect(linkTypes(`<${Storage}>; title="storage"`, "https://pod.example/")).toEqual([]);
+  });
+});
+
+describe("whether Sheets opens an address", () => {
+  const root = `${RECIPIENT}sheets/`;
+  const says = (link?: string) =>
+    vi.fn<typeof fetch>(async () => new Response(null, link ? { headers: { link } } : {}));
+  const storage = '<http://www.w3.org/ns/pim/space#Storage>; rel="type"';
+  const folder = '<http://www.w3.org/ns/ldp#Container>; rel="type"';
+  it.each([
+    ["https://maya.example/sheets/trip/", undefined, true],
+    ["https://maya.example/people/maya/sheets/trip/", undefined, false],
+    ["https://maya.example/people/maya/sheets/trip/", storage, true],
+    ["https://maya.example/sheets/trip/", folder, false],
+  ])("answers as openShared does: %s, %s", async (address, link, expected) => {
+    const fetch = says(link);
+    expect(await opensInSheets(root, address, fetch)).toBe(expected);
+    const reader = createWorkbookService({
+      fetch,
+      publicFetch: fetch,
+      podRoot: RECIPIENT,
+      webId: `${RECIPIENT}me`,
+    });
+    const failure = await reader.openShared(address).catch((error: unknown) => error);
+    expect(failure instanceof WorkbookLinkError).toBe(!expected);
+  });
+  it.each([
+    "http://maya.example/sheets/trip/",
+    "https://192.168.1.2/sheets/trip/",
+    "https://maya.example/sheets/a/sheets/b/",
+    "https://maya.example/sheets/a%2Fb/",
+  ])("refuses %s before asking anyone", async (address) => {
+    const fetch = says(storage);
+    expect(await opensInSheets(root, address, fetch)).toBe(false);
+    expect(fetch).not.toHaveBeenCalled();
   });
 });

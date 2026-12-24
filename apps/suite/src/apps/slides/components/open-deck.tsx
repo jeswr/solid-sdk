@@ -9,8 +9,7 @@ import { OpenSharedLink, sharedLinkGrant } from "@/components/open-shared-link";
 import { AppFrame } from "@/shell/app-frame";
 import { RequestAccess } from "../../../shell/share/request-access";
 import { accessRequestProps } from "../../../shell/share/request-props";
-import { resolveItemOwner } from "../../drive/lib/client/ownership";
-import { foreignSecondaryFetch } from "../../drive/lib/preview/foreign";
+import { useForeignOwner } from "../../drive/state/foreign-owner";
 import { forgetPictures } from "../lib/data/pictures";
 import { mayOpenDeck } from "../lib/deck-link";
 import { rememberSharedDeck } from "../state/shared-decks";
@@ -58,34 +57,6 @@ export function Opening() {
 const status = (error: unknown) =>
   error instanceof Error && "status" in error ? error.status : undefined;
 
-/** The most addresses asked to find out whose presentation this is. */
-const OWNER_READS = 12;
-/** The name a presentation's pod gives its owner, if any. The pod can claim any name it likes. */
-function useOwner(url: string, ask: boolean): string | undefined {
-  const { session } = useSlides();
-  const [owner, setOwner] = useState<{ url: string; label: string }>();
-  useEffect(() => {
-    if (!ask) return;
-    let live = true;
-    let reads = 0;
-    const read = foreignSecondaryFetch({ storageUrl: session.storageUrl }, url);
-    void resolveItemOwner(url, {
-      storageUrl: session.storageUrl,
-      webId: session.webId,
-      fetch: async (input, init) => {
-        if (++reads > OWNER_READS) throw new Error("Too many addresses");
-        return read(input, init);
-      },
-    }).then(
-      (found) => live && found && setOwner({ url, label: found.label }),
-      () => {},
-    );
-    return () => {
-      live = false;
-    };
-  }, [url, session, ask]);
-  return owner?.url === url && owner.label !== new URL(url).host ? owner.label : undefined;
-}
 export function OpenDeck({
   url,
   onBack,
@@ -132,7 +103,7 @@ export function OpenDeck({
     setConsented(true);
     setAttempt((count) => count + 1);
   };
-  const owner = useOwner(url, allowedAddress);
+  const owner = useForeignOwner(session, url, allowedAddress);
   const name = item?.deck.name;
   useEffect(() => {
     if (!foreign || name === undefined) return;

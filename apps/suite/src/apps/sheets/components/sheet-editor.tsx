@@ -40,6 +40,7 @@ import { AppFrame } from "@/shell/app-frame";
 import { setDocumentTitle } from "../../../shell/lib/document-title";
 import { useConnectionState } from "../../../shell/sync/connection-state";
 import { useNeedsConnection } from "../../../shell/sync/requires-online";
+import { useForeignOwner } from "../../drive/state/foreign-owner";
 import { useMedia } from "../hooks/use-media";
 import { useWorkbook } from "../hooks/use-workbook";
 import type { SaveStatus } from "../lib/autosave";
@@ -496,6 +497,7 @@ export function SheetEditor({ container }: { container: string }) {
     if (loadedTitle) setDocumentTitle(`${loadedTitle} · Sheets · Solid Suite`);
   }, [loadedTitle]);
   const account = service.webId;
+  const owner = useForeignOwner(templateSession, container, state.shared && !!state.workbook);
   useEffect(() => {
     if (state.shared && account && loadedTitle) rememberWorkbook(account, container, loadedTitle);
   }, [state.shared, account, container, loadedTitle]);
@@ -985,6 +987,9 @@ export function SheetEditor({ container }: { container: string }) {
           readOnly={state.readOnly}
           reason={viewOnly}
           offlineCopy={state.offlineCopy}
+          from={
+            state.shared && state.workbook ? { host: new URL(container).host, owner } : undefined
+          }
         >
           {viewOnly !== "own" && (
             <div className="sht-access-actions">

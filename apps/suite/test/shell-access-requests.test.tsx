@@ -261,6 +261,16 @@ it("lists the owner's pending requests for review at /permissions/requests", asy
   const aborted = new AbortController();
   aborted.abort();
   await expect(source.list(aborted.signal)).rejects.toThrow();
+  // Someone blocked in Chat isn't in the tray; their request stays on the review page.
+  const list = (blocked: (webId: string) => boolean) =>
+    createAccessRequestSource({
+      webId: owner,
+      storageUrl: "https://pod.example/",
+      fetch,
+      blocked: async () => blocked,
+    }).list(signal);
+  expect(await list((person) => person === webId)).toEqual([]);
+  expect(await list(() => false)).toHaveLength(2);
 });
 
 it("routes a real request to review instead of deciding inline", () => {

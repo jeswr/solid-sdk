@@ -13,6 +13,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { onBlockedListChange } from "../../lib/chat-blocked";
 import type { AccessDecider, NotificationSource } from "../lib/notifications-model";
 import { startNotificationUpdates } from "../lib/notifications-scheduler";
 import type { Preferences } from "../lib/settings-preferences";
@@ -20,6 +21,7 @@ import { type AccountsContextValue, useAccounts } from "../session/accounts-prov
 import type { SuiteAccount } from "../session/types";
 import { useOptionalPreferences } from "../settings/preferences";
 import { useOptionalUndo } from "../undo/provider";
+import { createBlockedSenders } from "./blocked-senders";
 import { createNotificationsController, type NotificationsController } from "./controller";
 import { demoNotificationDate } from "./demo-digest";
 import { createDemoNotificationSource } from "./demo-source";
@@ -83,12 +85,17 @@ function PodNotificationSource({
       if (!usable()) throw new Error("Sign in to read notifications");
       return response;
     };
-    const pod =
+    const blocked =
       ready && account?.webId && account.kind !== "demo"
+        ? createBlockedSenders({ webId: account.webId, storageUrl: account.storageUrl, fetch })
+        : undefined;
+    const pod =
+      account && blocked
         ? createPodNotificationSource({
             webId: account.webId,
             storageUrl: account.storageUrl,
             fetch,
+            blocked,
           })
         : undefined;
     onSource({
@@ -114,6 +121,7 @@ function PodNotificationSource({
               fetch,
               // Requesters' and owners' profiles hosted outside the storage (sst-cfb6).
               publicFetch: credentialFreeFetch,
+              blocked,
             })
           : undefined,
     });
@@ -181,6 +189,8 @@ export function NotificationSessionProvider({
     window.addEventListener("storage", changed);
     return () => window.removeEventListener("storage", changed);
   }, [controller, accountId]);
+  // Blocking someone takes their notifications away at once; unblocking brings them back.
+  useEffect(() => onBlockedListChange(() => void controller.refresh()), [controller]);
   // Register polling first so a visibility wake cannot supersede the digest's fresh listing.
   const digest = useDigest(accountId, controller, saved, digestReady);
   return (
