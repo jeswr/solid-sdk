@@ -325,6 +325,8 @@ describe("deleting a trip", () => {
         })),
     });
     const undo = state.removeTrip(a.id);
+    // An earlier undo would keep the bookings where they are.
+    await settle();
     undo();
     // Shown at once, while both are still being saved.
     expect(linked(a.id)).toEqual(a.reservations);
@@ -343,7 +345,9 @@ describe("deleting a trip", () => {
     expect(booking(manual.id)?.title).toBe("Concert");
     expect(state.getSnapshot().trips).toHaveLength(2);
     // Deleted and put back once more, at the same address.
-    state.removeTrip(a.id)();
+    const undoAgain = state.removeTrip(a.id);
+    await settle();
+    undoAgain();
     await settle();
     expect(linked(a.id)).toContain(`${pod}reservations/new3.ttl#it`);
     expect(booking(manual.id)?.title).toBe("Concert");

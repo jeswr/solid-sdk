@@ -125,7 +125,223 @@ describe.each(["solid", "lws"] as const)("undo on a %s pod", (protocol) => {
   });
 });
 
+// The deletion used to run to its end first: until Undo had written the booking again it was only on
+// the page, and closing the page lost it although it was on screen.
+describe("undo while the deletion is still on its way", () => {
+  /** Stops the store at its next `method`; what is returned lets it go on. */
+  function hold(storage: StorageClient, pod: StorageClient, method: "write" | "list" | "delete") {
+    let go = () => {};
+    const gate = new Promise<void>((resolve) => {
+      go = resolve;
+    });
+    const original = pod[method] as (...args: unknown[]) => Promise<unknown>;
+    const held = vi.fn(async (...args: unknown[]) => {
+      await gate;
+      return original(...args);
+    });
+    Object.assign(storage, { [method]: held });
+    return { go, held };
+  }
+  // The trip without its booking is being saved, or the other trips are being checked for it.
+  it.each(["write", "list"] as const)("keeps the booking's document (%s)", async (method) => {
+    const { pod, storage, state, failure, trip, booking, stored } = await setup();
+    const { id } = booking("Casa Azul");
+    const deleted = vi.fn(pod.delete);
+    storage.delete = deleted;
+    const { go, held } = hold(storage, pod, method);
+    const undo = state.removeBooking(id, trip().id);
+    await settle();
+    expect(held).toHaveBeenCalled();
+    const back = vi.fn();
+    undo(back);
+    expect(trip().reservations).toContain(id);
+    go();
+    await settle();
+    expect(back).toHaveBeenCalledOnce();
+    expect(deleted).not.toHaveBeenCalled();
+    expect(trip().reservations).toContain(id);
+    expect(await stored()).toEqual(whole);
+    expect(failure).not.toHaveBeenCalled();
+  });
+  it("changes nothing in the pod when the deletion had not begun", async () => {
+    const { pod, storage, state, trip, booking, stored } = await setup();
+    const { go, held } = hold(storage, pod, "write");
+    const { id } = trip();
+    state.edit(id, { notes: "Pack a coat" });
+    state.removeBooking(booking("Casa Azul").id, id)();
+    state.removeTrip(id)();
+    go();
+    await settle();
+    expect(held).toHaveBeenCalledOnce();
+    expect(trip()).toMatchObject({ id, notes: "Pack a coat" });
+    expect(await stored()).toEqual(whole);
+  });
+  it("keeps the bookings of a trip that it has not deleted yet", async () => {
+    const { pod, storage, state, failure, trip, booking, stored } = await setup();
+    const { id } = trip();
+    const kept = booking("Casa Azul").id;
+    const { go, held } = hold(storage, pod, "delete");
+    const undo = state.removeTrip(id);
+    await settle();
+    expect(held).toHaveBeenCalledOnce();
+    undo();
+    go();
+    await settle();
+    // The trip's own document had gone, and it has a new one. Its bookings never left.
+    expect(held).toHaveBeenCalledOnce();
+    expect(trip().id).not.toBe(id);
+    expect(trip().reservations).toContain(kept);
+    expect(await stored()).toEqual(whole);
+    expect(failure).not.toHaveBeenCalled();
+  });
+  it("stops between two bookings, and puts back only the one that had gone", async () => {
+    const { pod, storage, state, trip, stored } = await setup();
+    let undo = () => {};
+    const deleted = vi.fn(async (...args: Parameters<StorageClient["delete"]>) => {
+      const result = await pod.delete(...args);
+      if (args[0].includes("/reservations/")) undo();
+      return result;
+    });
+    storage.delete = deleted;
+    undo = state.removeTrip(trip().id);
+    await settle();
+    // The trip and one booking.
+    expect(deleted).toHaveBeenCalledTimes(2);
+    expect(await stored()).toEqual(whole);
+  });
+  it("stops between two documents that confirm the same booking", async () => {
+    const { pod, storage, store, other, trip, stored } = await setup();
+    const same = { ...flight, reservationNumber: "F1" };
+    const copies = [await other.addReservation(same), await other.addReservation(same)];
+    const theirs = (await other.load()).trips[0] as Trip;
+    await other.saveTrip({ ...theirs, reservations: copies.map(({ id }) => id) });
+    const page = createTripsState(store, await store.load(), vi.fn());
+    let undo = () => {};
+    const deleted = vi.fn(async (...args: Parameters<StorageClient["delete"]>) => {
+      const result = await pod.delete(...args);
+      undo();
+      return result;
+    });
+    storage.delete = deleted;
+    undo = page.removeBooking(copies[0]?.id as string, trip().id);
+    await settle();
+    expect(deleted).toHaveBeenCalledOnce();
+    expect((await stored()).trips[0]?.bookings).toEqual(["EX 9", "EX 9"]);
+  });
+});
+
 describe("undo", () => {
+  it("still shows a booking from mail after a second try", async () => {
+    const { pod, storage, state, trip, booking, stored } = await setup();
+    const { url } = await pod.create(
+      root,
+      await serializeReservation(`${root}mail`, { kind: "EventReservation", title: "Concert" }),
+      { name: "mail", contentType: "text/turtle" },
+    );
+    const mail = { id: `${url}#it`, kind: "EventReservation", title: "Concert" } as const;
+    state.link(trip().id, [mail]);
+    await settle();
+    // Undo comes while the trip is being deleted, and its first try to save it again fails.
+    storage.create = async () => {
+      throw lost;
+    };
+    const undo = state.removeTrip(trip().id);
+    undo();
+    await settle();
+    storage.create = pod.create;
+    undo();
+    await settle();
+    expect(trip().reservations).toHaveLength(3);
+    expect(booking("Concert")).toBeDefined();
+    expect((await stored()).trips[0]?.bookings).toEqual(["Casa Azul", "Concert", "EX 9"]);
+  });
+  // The booking was written, found that its trip had changed, and was deleted again.
+  it("puts a booking back on a trip that was changed somewhere else meanwhile", async () => {
+    const { other, state, failure, trip, booking, stored } = await setup();
+    const undo = state.removeBooking(booking("Casa Azul").id, trip().id);
+    await settle();
+    await other.saveTrip({ ...((await other.load()).trips[0] as Trip), notes: "Pack a coat" });
+    const back = vi.fn();
+    undo(back);
+    await settle();
+    expect(back).toHaveBeenCalledOnce();
+    expect(failure).not.toHaveBeenCalled();
+    expect(trip().notes).toBe("Pack a coat");
+    expect(await stored()).toEqual(whole);
+  });
+  it("does not show a booking from mail that was deleted since the first try", async () => {
+    const { pod, storage, state, trip, booking } = await setup();
+    const { url, etag } = await pod.create(
+      root,
+      await serializeReservation(`${root}mail`, { kind: "EventReservation", title: "Concert" }),
+      { name: "mail", contentType: "text/turtle" },
+    );
+    const mail = { id: `${url}#it`, kind: "EventReservation", title: "Concert" } as const;
+    state.link(trip().id, [mail]);
+    const undo = state.removeBooking(mail.id, trip().id);
+    await settle();
+    storage.write = async (...args) => {
+      await pod.write(...args);
+      throw lost;
+    };
+    undo();
+    await settle();
+    storage.write = pod.write;
+    await pod.delete(url, { ifMatch: etag as string });
+    undo();
+    await settle();
+    expect(booking("Concert")).toBeUndefined();
+  });
+  // The page still had the trip's old address. The deletion went ahead, and its Undo did nothing.
+  it.each([
+    "trip",
+    "booking",
+  ])("works for a %s deleted while the trip was being put back", async (what) => {
+    const { pod, storage, state, trip, booking, stored } = await setup();
+    const first = state.removeTrip(trip().id);
+    await settle();
+    let go = () => {};
+    const gate = new Promise<void>((resolve) => {
+      go = resolve;
+    });
+    storage.create = async (...args) => {
+      // The trip has its new address by now, and its bookings are on their way.
+      if (args[0].endsWith("/reservations/")) await gate;
+      return pod.create(...args);
+    };
+    first();
+    await settle();
+    const second =
+      what === "trip"
+        ? state.removeTrip(trip().id)
+        : state.removeBooking(booking("Casa Azul").id, trip().id);
+    expect(state.getSnapshot().trips.map((item) => item.reservations.length)).toEqual(
+      what === "trip" ? [] : [1],
+    );
+    go();
+    await settle();
+    expect((await stored()).bookings).toEqual(what === "trip" ? [] : ["EX 9"]);
+    const back = vi.fn();
+    second(back);
+    await settle();
+    expect(back).toHaveBeenCalledOnce();
+    expect(await stored()).toEqual(whole);
+  });
+  it("says where a booking is that it kept but can't put back without its trip", async () => {
+    const { state, failure, trip, booking, stored } = await setup();
+    const { id } = trip();
+    const one = state.removeBooking(booking("Casa Azul").id, id);
+    const all = state.removeTrip(id);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    one();
+    await settle();
+    expect(await stored()).toEqual({ trips: [], bookings: ["Casa Azul"] });
+    expect(failure).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("in Drive"));
+    all();
+    one();
+    await settle();
+    expect(await stored()).toEqual(whole);
+  });
   it("adds nothing while it can't tell what an earlier try put back", async () => {
     const { pod, storage, state, trip, booking, stored } = await setup();
     const undo = state.removeBooking(booking("Casa Azul").id, trip().id);
