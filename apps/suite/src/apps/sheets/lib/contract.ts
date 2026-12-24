@@ -29,6 +29,7 @@ import type { DraftAnchor } from "./comments/anchors";
 import type { CellAnchor } from "./comments/selector";
 import type { CellLook, NumberFormat, SheetAction } from "./engine/commands";
 import type { Snapshot } from "./model/snapshot";
+import type { ShownSheet } from "./print/source";
 import type { StructuralEdit } from "./refs/model";
 import type { SummarySheet, SummarySource } from "./summary";
 
@@ -405,6 +406,8 @@ export interface SheetEngine {
   view?(): GridView;
   /** The lasting names of a sheet's rows and columns, which co-editors share. */
   axes?(sheetId: string): import("./collaboration/model").Axes | undefined;
+  /** A sheet cell by cell as it shows now, for printing. It follows the live workbook. */
+  shown?(sheetId: string): ShownSheet | undefined;
   /** Current rectangular selection, local to the active sheet. */
   selection?(): { sheetId: string; range: string };
   /** Includes background formula results, without scheduling another save. */

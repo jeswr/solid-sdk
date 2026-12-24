@@ -72,6 +72,18 @@ in `workbook.json`; CSV exports and JSON-LD column inference always include ever
 Sorting changes cell contents, so comment anchors, drafts and chart source addresses stay
 fixed. Filtered rows remain present and never enter the row-deletion pipeline.
 
+File → Print and Ctrl/Cmd+P open a window with the pages as they will print
+(`components/print-workbook.tsx`); its `actions` ref lets a toolbar button open it too. It prints
+this sheet, every visible sheet or the selected cells, on A4, Letter, A3 or Legal, and the choices
+last until the page is closed. Printing is the browser's own, whose "Save as PDF" keeps text as
+text. `engine.shown()` (`lib/engine/shown.ts`) gives each cell as the engine shows it, with number
+formats, conditional formats and validation worked out, and `lib/print/` splits the sheet into
+pages and says what goes where on each, with no DOM. `components/print-page.tsx` draws a page:
+lines and fills as SVG, which prints even with background graphics off, and texts as HTML. The
+preview makes only the pages in view, and a print is made a few pages at a time. The browser's own
+Print menu gets the first 25 pages. Printing never writes. The phone app's web view cannot print,
+so there the window says to use the browser.
+
 Edit → Find and replace opens Univer's search dialog with match case, whole cell,
 values/formulas and current sheet/all sheets options. Ctrl/Cmd+H opens it anywhere in the
 editor; Ctrl/Cmd+F opens it from the grid, leaving browser Find available elsewhere.

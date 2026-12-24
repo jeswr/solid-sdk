@@ -68,6 +68,7 @@ import { type CommentActions, WorkbookComments } from "./cell-comments";
 import type { ChartActions } from "./chart-workspace";
 import { tellLeftOut } from "./left-out";
 import { Preparing } from "./preparing";
+import type { PrintActions } from "./print-workbook";
 import { ShareWorkbook } from "./share-workbook";
 import { DataMenus, type MenuEntry } from "./sheet-data-menus";
 import { SheetPresence } from "./sheet-presence";
@@ -90,6 +91,10 @@ import "@univerjs/preset-sheets-data-validation/lib/index.css";
 
 const ChartWorkspace = lazy(() =>
   import("./chart-workspace").then((module) => ({ default: module.ChartWorkspace })),
+);
+
+const PrintWorkbook = lazy(() =>
+  import("./print-workbook").then((module) => ({ default: module.PrintWorkbook })),
 );
 
 const SheetVersionHistory = lazy(() =>
@@ -458,6 +463,9 @@ export function SheetEditor({ container }: { container: string }) {
   const [commentTools, setCommentTools] = useState<HTMLElement | null>(null);
   const comments = useRef<CommentActions>(null);
   const charts = useRef<ChartActions>(null);
+  const printing = useRef<PrintActions>(null);
+  /** For the File menu and the toolbar. */
+  const openPrint = () => printing.current?.open();
   const chartsToggle = useRef<HTMLButtonElement>(null);
   const narrow = useMedia(NARROW);
   const phone = useMedia("(max-width: 639px)");
@@ -766,6 +774,7 @@ export function SheetEditor({ container }: { container: string }) {
     { label: "Download as Excel (.xlsx)", run: downloadExcel },
     { label: "Download current sheet as CSV", run: download },
     { label: "Download all sheets as CSV (.zip)", run: downloadAllCsv },
+    { label: "Print…", run: openPrint, keys: "Ctrl+P", after: true, disabled: !chartEngine },
     null,
     { label: "Version history", run: () => setDialog("history"), disabled: !history },
     {
@@ -1063,6 +1072,9 @@ export function SheetEditor({ container }: { container: string }) {
                 onStored={state.refresh}
                 onAccess={onAccess}
               />
+              <Suspense fallback={null}>
+                <PrintWorkbook engine={chartEngine} title={title} actions={printing} />
+              </Suspense>
               <Suspense fallback={null}>
                 <ChartWorkspace
                   key={chartRevision}

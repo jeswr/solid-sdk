@@ -18,8 +18,8 @@ const GAP = 24;
 
 const start = (ends: ArrayLike<number>, index: number) =>
   ends[Math.min(index, ends.length) - 1] ?? 0;
-/** The row or column that `at` falls in. */
-function indexAt(ends: ArrayLike<number>, at: number): number {
+/** The row or column that `at` falls in, which passes over hidden ones. */
+export function indexAt(ends: ArrayLike<number>, at: number): number {
   let low = 0;
   let high = Math.max(0, ends.length - 1);
   while (low < high) {
@@ -33,7 +33,7 @@ function indexAt(ends: ArrayLike<number>, at: number): number {
 /** A range of cells; its ends are included. */
 export function cellsRect(
   range: { startRow: number; endRow: number; startColumn: number; endColumn: number },
-  { rows, columns }: GridLayout,
+  { rows, columns }: Pick<GridLayout, "rows" | "columns">,
 ): Rect {
   const left = start(columns, range.startColumn);
   const top = start(rows, range.startRow);
@@ -45,7 +45,10 @@ export function cellsRect(
   };
 }
 
-export function rectOf(place: ChartPlace, { rows, columns }: GridLayout): Rect {
+export function rectOf(
+  place: ChartPlace,
+  { rows, columns }: Pick<GridLayout, "rows" | "columns">,
+): Rect {
   return {
     left: start(columns, place.column) + place.dx,
     top: start(rows, place.row) + place.dy,

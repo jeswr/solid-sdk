@@ -95,6 +95,7 @@ import { lookCommand, NUMBER_FORMATS, type NumberFormat, sheetCommand } from "./
 import { followDateOrder, followPastedDates, monthFirst } from "./date-order";
 import { SHEET_FUNCTIONS } from "./functions";
 import { plainPanels, viewOnlyMessages } from "./messages";
+import { shownSheet } from "./shown";
 import {
   type HeadingCell,
   looksLikeHeader,
@@ -1295,6 +1296,7 @@ export const mountUniver: MountEngine = async (container, options) => {
       return view;
     },
     axes: positionOf,
+    shown: (sheetId) => shownSheet(workbook.getWorkbook(), injector, sheetId),
     selection() {
       const sheet = workbook.getActiveSheet();
       return {
