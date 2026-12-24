@@ -83,9 +83,14 @@ export function validLink(input: string): string | null {
     return null;
   }
 }
+/** The first heading, or the first words outside a table: a table starts with "Column 1". */
 export function deriveTitle(input: unknown): string {
   const heading = buildOutline(input)[0]?.text;
-  const text = heading || projectPlainText(input).text;
+  const doc = input as { content?: { type?: string }[] } | null;
+  const prose = Array.isArray(doc?.content)
+    ? { ...doc, content: doc.content.filter((block) => block?.type !== "table") }
+    : input;
+  const text = heading || projectPlainText(prose).text;
   return (
     text
       .replace(/\s+/gu, " ")
