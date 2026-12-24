@@ -262,32 +262,18 @@ export const regulars: Answerer = (context) => {
   const { full, period } = reading;
   if (
     period ||
-    !/^(?:what|which) .*\b(?:do i (?:have|pay(?: for)?)|am i paying(?: for)?|have i got)\b|^(?:what are|list|show me) (?:all )?my (?:monthly |regular )?\w+\W*$/u.test(
+    !/^(?:what|which) .*\b(?:do i (?:have|pay(?: for)?)|am i paying(?: for)?|have i got)\b|^(?:what are|list|show me) (?:all )?my \w+\W*$/u.test(
       full,
     ) ||
     /\b(?:budget\w*|how much|most|biggest|last|total|average)\b/u.test(full)
   )
     return undefined;
-  const often = /\bmy (?:monthly|regular) /u.test(full);
-  const terms = reading.subject.filter(
-    (term) => !["pay", "money", ...(often ? ["monthly", "regular"] : [])].includes(term),
-  );
+  const terms = reading.subject.filter((term) => !["pay", "money"].includes(term));
   if (!terms.length) return undefined;
   const { matches, category } = pick(context, terms, outgoing(context));
   if (!category || !matches.length) return undefined;
-  // Only what was paid again within some five weeks is known to be monthly.
-  const names = grouped(matches).filter(([, paid]) => {
-    const days = paid.map(dayOf).sort();
-    return (
-      !often ||
-      days.some((day, at) => {
-        const gap = daysBetween(days[at - 1] ?? day, day);
-        return gap > 20 && gap <= 36;
-      })
-    );
-  });
-  if (!names.length || names.length > 12) return undefined;
-  claims.says(/\bmy (?:monthly|regular)\b/gu);
+  const names = grouped(matches);
+  if (names.length > 12) return undefined;
   claims.says(/\b(?:pay(?:ing)?|have|got|list|show)\b/gu);
   claims.terms(terms);
   const { today } = corpus.calendar;

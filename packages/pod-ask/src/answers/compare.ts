@@ -28,9 +28,7 @@ interface Comparison {
   readonly currency?: string;
 }
 export function comparison(question: string): Comparison | undefined {
-  const written = question
-    .replace(/n['’]t\b/giu, " not")
-    .replace(/\b(?:hit|reach(?:ed)?|managed?|made?|got|get) (?=\d[\d,]* steps\b)/iu, "do ");
+  const written = question.replace(/n['’]t\b/giu, " not");
   const [, , , , price] = PRICED.exec(written) ?? [];
   const match = (price && amountIn(price) ? PRICED : ASKED).exec(written);
   if (!match) return undefined;

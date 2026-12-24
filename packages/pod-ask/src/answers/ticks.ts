@@ -4,7 +4,7 @@ import type { Entry } from "../corpus.js";
 import type { PodCheck } from "../items.js";
 import { amountOf, capital, clean, listed, quote, result, titleOf } from "../phrases.js";
 import { stem, stemmed, stems } from "../words.js";
-import { type Answerer, during, STILL_TO_DO } from "./common.js";
+import { type Answerer, during } from "./common.js";
 
 /** What people do with the things on a list. "To pack" is about a list called "Packing". */
 const ACTS =
@@ -64,7 +64,7 @@ export const ticks: Answerer = ({ corpus, reading, claims }) => {
     );
 
   // "Have I packed my passport?", "Is the gate mended?": one line of a list.
-  if (/^(?:have|has|did|is|are|was|were|do (?:i|we) still)\b/u.test(full) && kept.length) {
+  if (/^(?:have|has|did|is|are|was|were|do i still)\b/u.test(full) && kept.length) {
     const has = (text: string, terms: readonly string[]) => {
       const words = new Set(stems(text));
       return terms.every((term) => words.has(term));
@@ -103,7 +103,7 @@ export const ticks: Answerer = ({ corpus, reading, claims }) => {
       const same = found.every(({ check }) => check.done === first.check.done);
       return result(
         "fact",
-        `${same ? (STILL_TO_DO.test(full) ? (first.check.done ? "No. " : "Yes. ") : first.check.done ? "Yes. " : "Not yet. ") : ""}${found
+        `${same ? (first.check.done ? "Yes. " : "Not yet. ") : ""}${found
           .map(
             ({ entry, check }) =>
               `${quote(check.text, 120)} is ${check.done ? "ticked" : "not ticked"} in ${quote(titleOf(entry.item), 80)}`,

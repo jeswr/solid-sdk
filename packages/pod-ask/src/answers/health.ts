@@ -814,9 +814,7 @@ export const readings: Answerer = (context) => {
     if (
       terms.length ||
       reading.period ||
-      !/\b(?:readings?(?! list)|measurements?|vitals|health stats)\b|^how is my health\W*$/u.test(
-        full,
-      )
+      !/\b(?:readings?|measurements?|vitals|health stats)\b|^how is my health\W*$/u.test(full)
     )
       return undefined;
     claims.says(/\b(?:latest|last|recent|current|health|readings?|measurements?|vitals|stats)\b/gu);
@@ -1022,8 +1020,6 @@ export const workouts: Answerer = (context) => {
     ELSEWHERE.test(full) ||
     !(OWN.test(full) || brief(reading)) ||
     /\bhow long have i been\b/u.test(full) ||
-    // "Do we have swimming on Tuesday?" is about the calendar.
-    /^(?:do|have) (?:we|i) (?:have|got)\b/u.test(full) ||
     /\b(?:next|will|should|tomorrow|plan\w*|run(?:ning|s)? (?:out|late|by|into|the|a)\b|ran (?:out|late|into|the|a)\b)/u.test(
       full,
     )

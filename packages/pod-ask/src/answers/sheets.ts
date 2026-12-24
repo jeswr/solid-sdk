@@ -1427,8 +1427,4 @@ const at = ({ start, end }: Token) => new RegExp(`(?<=^.{${start}}).{${end - sta
 /** A question that says which spreadsheet it is about. */
 export const namedSheet: Answerer = (context) => answer(context, true);
 /** A question whose every word is in one row, or in the headings of a spreadsheet. */
-export const cells: Answerer = (context) =>
-  // "Did Maya find a flat?" is about the finding, which no row of costs has.
-  /^(?:did|has|have) .+ (?:find|found)\b/u.test(context.reading.full)
-    ? undefined
-    : answer(context, false);
+export const cells: Answerer = (context) => answer(context, false);
