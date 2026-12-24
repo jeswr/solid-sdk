@@ -20,6 +20,9 @@ different terms a MAY (as CORE-IN-10 allows), and keeps the public code of DA-13
 refusals, which is an open question below. The `odrl-rules` 0.2 fixtures follow. The
 narrowing of `human-approval` is version 0.2 of that profile, as its section now says.
 
+Revised 24 December 2026: the question of which code a holder sends for a query refused because
+of its terms is answered. It is the uniform code of DA-13.
+
 **Question: what may be done with the data, and who enforces it?**
 
 ## What this layer decides
@@ -98,8 +101,9 @@ accountability layer's question.
     refusal may reveal (CORE-X-1, DA-13). There the receiver sends the public code that
     profile gives and keeps the specific one in the record, and the record entry names
     both. For a subject-scoped query, or a request refused at admission under a grant,
-    that public code is `rule-not-accepted` (DA-13); whether a failure of terms should
-    instead be sent with another code is an open question below. Outside those refusals,
+    that public code is `rule-not-accepted` (DA-13). A failure of terms is not sent with a
+    code of its own there, because the difference would tell the reader that the holder got
+    as far as the terms. Outside those refusals,
     `rule-not-accepted`, the registry's code for a rejected derivation rule, MUST NOT be
     sent for a failure of terms.
 
@@ -413,9 +417,5 @@ what the reader may do next. The remainder still travels as terms. Sketch only.
   shows and what it does not.
 - Whether the common purposes above are the right set. They are a small start, mapped to
   the Data Privacy Vocabulary; each domain profile still defines its own beneath them.
-- Which code a holder sends for a query refused because of its terms. DA-13 sends
-  `rule-not-accepted` for every subject-scoped query refusal, and UC-4b keeps that. The
-  alternatives are `not-authorised`, which the registry has, or a new code such as
-  `query-refused`. Until this is decided, DA-13's code applies.
 - Enforcement inside the receiver, for instance by confidential computing. Out of scope
   here; a profile could add it without changing the checks.

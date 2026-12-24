@@ -473,7 +473,7 @@ CORE-IN-20 and CORE-IN-21 are read together, and with RL-8 of the
   it failed for is one of `source-unknown`, `source-not-authoritative`,
   `method-not-accepted`, `stale-data`, `confidence-too-low`,
   `completeness-not-established`, `superseded-by-better-source`,
-  `representation-out-of-scope` and `missing-context`. A candidate is **replaceable** only when the gate also
+  `representation-out-of-scope`, `assurance-insufficient` and `missing-context`. A candidate is **replaceable** only when the gate also
   establishes, from the rules in force for this kind of claim, subject and purpose, that
   some statement the sender could supply would pass: the rules accept at least one source
   for the kind, at least one method, and an age, a confidence and a completeness that a
@@ -812,5 +812,7 @@ Proposed. Each needs the maintainer's decision before it is in force.
   closes the first open question of this document.
 - CORE-OUT-10 lets a stopped agent end access that it gave itself (CORE-E-11).
 - CORE-OUT-7 says what an approval of an offer with several choices covers.
+- In section 5.2, a derived statement assured in a weaker way than the receiver accepts is a
+  replaceable failure (DER-13a).
 - In section 5.2, a statement that lacks a qualifier its kind needs is a replaceable failure, so
   the sender is asked for a complete one at once.

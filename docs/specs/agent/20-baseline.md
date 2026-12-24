@@ -17,7 +17,7 @@ draft number is unchanged, as for the other documents revised on those dates.
 
 Revised 24 December 2026: BL-1 says which configuration its scenarios are run under, and what a
 configuration made from the baseline for one domain is. BL-9 has a representation verified
-before the capacity of the configuration memory is checked. The changes to BL-9 bind
+before the capacity of the configuration memory is checked, and gives the code for a step down. The changes to BL-9 bind
 a configuration published after them, and `baseline/0.1` as published is unchanged (CORE-L-15).
 BL-1 is a rule about claims, and applies to every claim to the baseline made from this date.
 
@@ -213,7 +213,9 @@ run the reference agent.
   NOT accept a message under a weaker one in the same conversation, and MUST ask its
   principal before accepting one in a new conversation with a party whose stronger
   configuration it remembers. An offer unordered with a remembered configuration also
-  requires approval in a new conversation. An approval applies to the offered message
+  requires approval in a new conversation. A message refused because its configuration is
+  weaker than the one in force in the conversation, or unordered with it, is refused with
+  `configuration-mismatch`. An approval applies to the offered message
   and does not lower the party's remembered floor. The per-party memory survives restarts
   and uses the configured replay-set capacity as its size limit. The reference engine
   requires this capacity to be a positive safe integer. Time alone never expires

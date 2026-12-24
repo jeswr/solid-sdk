@@ -14,6 +14,9 @@ from a negative one, which needs complete inputs. The draft number is unchanged,
 Answerable Core's is: configurations name Answerable Core, of which this document is part,
 by its draft number.
 
+Revised 24 December 2026: DER-13a gives the outcome and the reason when a record assured
+`attested` arrives for a request that accepts only `proved`.
+
 **Question: when an agent conveys an answer instead of the records behind it, why should the
 receiver believe the answer, and what follows from it?**
 
@@ -149,6 +152,10 @@ rely on besides the sources and the rule.
   kind, the claim has the method `reported-by-subject`. A domain profile MAY accept `attested`
   with a stated `proofBinds` for a purpose. It MUST NOT count it as `proved`, and a request
   that accepts only `proved` (DER-16) is answered by disclosing the inputs or not at all.
+  A receiver that is offered an `attested` record for such a request MUST NOT admit it. It
+  asks for more, names `proved` as what it accepts, and gives the reason
+  `assurance-insufficient`. Under Answerable Decision Semantics the reliance check gives that
+  verdict.
 - **DER-14. `joint`.** Each holder MUST sign an input attestation as the data access
   layer defines (DA-9). The record names the computing parties and the assumption, and
   carries the attestations and the question. The receiver MUST verify every attestation:

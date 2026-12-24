@@ -121,7 +121,7 @@ outcomes. If a change made two do so, the checker would report the pair (`overla
 asks whether the mandate lets an approver decide one verdict. Both are properties of each
 verdict, not of the evaluation. A trace supplies neither fact. The checker completes them
 for each verdict independently (two verdicts with the same check and verdict may differ) and
-compares against the union of winning outcomes. The nine candidate reasons classify
+compares against the union of winning outcomes. The ten candidate reasons classify
 **items** under §5.2. A candidate is replaceable only when the rules in force accept some
 statement the sender could supply; neither membership in the list nor its absence decides
 that. The graph records the order of the item cases (curability, configured cases, a needed

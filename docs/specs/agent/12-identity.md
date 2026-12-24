@@ -18,6 +18,8 @@ paragraph on public requests in `anonymous` is version 0.2 of that profile, as i
 says. The draft number is unchanged because the configurations and the layer versions
 published in the registry name it.
 
+Revised 24 December 2026: ID-1 gives the code for a form of name that is not accepted.
+
 The [trust roots draft](21-trust-roots.md) proposes a revision to key discovery.
 
 **Question: what names a party, and how is its key found?**
@@ -35,7 +37,10 @@ acts for, and the operator that runs it. A profile says how each is named.
 
 ## What an identity profile must define
 
-- **ID-1. Names.** The form of identifier for agents, principals and operators.
+- **ID-1. Names.** The form of identifier for agents, principals and operators. A message
+  that names a party in a form the configuration does not accept is refused with
+  `unsupported-configuration`. `sender-key-mismatch` is for a name in an accepted form whose
+  key is another party's.
 - **ID-2. Key discovery.** How a verifier gets the key for a name, from where, and what it
   trusts in doing so.
 - **ID-3. Control.** What shows that a party controls a name, and what control does not show.
