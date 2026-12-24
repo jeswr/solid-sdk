@@ -134,3 +134,79 @@ test("keyboard denial, notification shortcut and 320px reflow", async ({ page },
   await expect(row.getByRole("status")).toHaveText("Denied");
   await capture(page, "320-denied", info.project.name);
 });
+
+// AUTHORED-BY Claude Opus 5.6
+test("older notifications are said to be missing and can be shown (sst-8db7)", async ({
+  page,
+}, info) => {
+  await page.goto("/dev/components/notifications-tray");
+  await page.getByRole("checkbox", { name: "Show list", exact: true }).check();
+  await page.getByRole("combobox", { name: "Fixture state", exact: true }).selectOption("older");
+  await expect(page.getByText("Older notifications aren't shown.", { exact: true })).toBeVisible();
+  await expect(page.locator("li[data-unread]")).toHaveCount(3);
+  await capture(page, "older", info.project.name);
+  const more = page.getByRole("button", { name: "Show older", exact: true });
+  await more.focus();
+  await more.press("Enter");
+  await expect(page.locator("li[data-unread]")).toHaveCount(6);
+  await expect(page.getByText("3 older notifications added.", { exact: true })).toBeAttached();
+  await expect(more).toBeFocused();
+  await more.press("Enter");
+  await expect(page.locator("li[data-unread]")).toHaveCount(9);
+  await expect(more).toHaveCount(0);
+});
+
+test("old notifications are cleared by keyboard, once the person has confirmed (sst-7d21)", async ({
+  page,
+}, info) => {
+  await page.goto("/dev/components/notifications-tray");
+  await page.getByRole("combobox", { name: "Fixture state", exact: true }).selectOption("full");
+  await page.getByRole("checkbox", { name: "Show list", exact: true }).check();
+  await capture(page, "full", info.project.name);
+  const options = page.getByRole("button", { name: "Notification options", exact: true });
+  const ask = async () => {
+    await options.press("Enter");
+    await page
+      .getByRole("menuitem", { name: "Clear old notifications", exact: true })
+      .press("Enter");
+    const dialog = page.getByRole("alertdialog", { name: "Clear old notifications" });
+    await expect(
+      dialog.getByText("12 notifications will be deleted. This can't be undone.", { exact: true }),
+    ).toBeVisible();
+    return dialog;
+  };
+  await capture(page, "clear-menu", info.project.name);
+  await ask();
+  await capture(page, "clear-question", info.project.name);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  await expect(options).toBeFocused();
+  const dialog = await ask();
+  await dialog.getByRole("button", { name: "Delete 12 notifications", exact: true }).press("Enter");
+  await expect(dialog.getByRole("status")).toHaveText("12 notifications deleted.");
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(options).toBeFocused();
+  await expect(page.getByText(/^You have too many notifications/)).toHaveCount(0);
+});
+
+test("the question stays above the panel that asked it", async ({ page }) => {
+  // Phones show notifications on a page of their own instead of a panel.
+  if ((page.viewportSize()?.width ?? 1280) < 768)
+    await page.setViewportSize({ width: 768, height: 900 });
+  await page.goto("/dev/components/notifications-tray");
+  await page.getByRole("combobox", { name: "Fixture state", exact: true }).selectOption("full");
+  await page
+    .getByRole("button", { name: "Notifications, 0 unread", exact: true })
+    .filter({ visible: true })
+    .first()
+    .click();
+  const panel = page.getByRole("dialog", { name: "Notifications", exact: true });
+  await panel.getByRole("button", { name: "Notification options", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Clear old notifications", exact: true }).click();
+  const dialog = page.getByRole("alertdialog", { name: "Clear old notifications" });
+  await dialog.getByRole("button", { name: "Delete 12 notifications", exact: true }).click();
+  await expect(dialog.getByRole("status")).toHaveText("12 notifications deleted.");
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(panel).toBeVisible();
+});

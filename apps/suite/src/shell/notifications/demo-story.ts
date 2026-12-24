@@ -4,6 +4,7 @@
  * (`lib/demo-pod`) and opens that thing, with the same names and times as the app that holds it.
  */
 
+import { sharedItemPage } from "@/lib/app-item";
 import { formatDay, formatTime } from "@/lib/dates";
 import { DEMO_ROOT } from "@/lib/demo-pod/constants";
 import { LINKS, PEOPLE, type Person } from "@/lib/demo-pod/story/facts";
@@ -38,10 +39,13 @@ export function storyNotifications(now = new Date()): SuiteNotification[] {
       target: { id: url, title: name },
       title: `${sender.name} shared ${what} with you`,
       body: name,
-      href: sharedItemHref(
-        { url, name, app: "drive", kind: "file", source: "inbox", announced: true },
-        DEMO_ROOT,
-      ),
+      // As for a real notice (pod-source.ts).
+      href:
+        sharedItemPage(url, DEMO_ROOT) ??
+        sharedItemHref(
+          { url, name, app: "drive", kind: "file", source: "inbox", announced: true },
+          DEMO_ROOT,
+        ),
       createdAt: ago(hours),
       read: false,
       ...actor(sender),

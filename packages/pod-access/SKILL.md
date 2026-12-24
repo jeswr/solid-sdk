@@ -160,9 +160,8 @@ with remote contexts refused.
 
 `createInboxReader({ fetch, pinningFetch?, clock?, maxItems?, onTruncated?, remember? })` wraps the
 client reader (`remember` pages unread children across listings). `inbox(webId)` returns the owner's inbox or null (LWS too). `list(inboxUrl, { signal? })`
-returns `InboxNotification[]` newest first, undated last, deterministic URL ties. Reuse the shared
-pure scope/parser/ordering helpers and discovery cache; never import the Node transport into the
-client entry. Fetch at most maxItems children (default 50, maximum 500; sidecars excluded), six
+returns `InboxNotification[]` newest first by the server's date (`received`), else the sender's, never later than now
+(`inboxNotificationDate`); undated last. Never import the Node transport into the client entry. Fetch at most maxItems children (default 50, maximum 500; sidecars excluded), six
 requests at a time; refuse foreign/outside/nested/query/fragment/encoded-slash members and skip
 unreadable ones. Container 404 and parse failures return []; 401/403 and other container failures
 reject; aborts reject with AbortError and start no further requests. `listPage` adds the complete
@@ -180,7 +179,8 @@ Pass the session `webId` to readers: it partitions the shared ten-minute discove
 `createInboxManager({ webId, storageRoots, fetch, pinningFetch?, clock?, maxItems? })` returns null
 unless the discovered inbox is strictly below a trusted active storage root (from the authenticated
 session, never notification RDF) and has no query. It exposes `inboxUrl`, `list()`, `listPage()`,
-`markRead(url)` and `dismiss(url)`. `read` comes from an exactly named listed
+`markRead(url)`, `dismiss(url)`, and `findOld({ isRead })` with `clear(urls)`: read assignments, mentions
+and updates over 90 days old, never requests, invitations or shares; confirm first. `read` comes from an exactly named listed
 `<notification>.read.ttl` sidecar, whatever its content (never fetch it; legacy actorless markers
 work). Read state is advisory, since a sender can create its own sidecar even claiming the owner as
 actor, and must never gate security decisions. Hide reserved sidecars, keep ordinary `%` names;

@@ -612,7 +612,9 @@ supplies the current actor/fetch and resets the cache on identity changes.
 is a thin browser-safe reader wrapper. `inbox(webId)` discovers the owner's inbox or returns
 null (including LWS profiles). `list(inboxUrl, { signal? })` returns `InboxNotification[]`,
 newest first with undated items last and URL ties deterministic. Items carry `url`, `type`
-and optional `actor`, `object`, `target`, `summary`, `content`, `name`, `published` (ISO string).
+and optional `actor`, `object`, `target`, `summary`, `content`, `name`, `published` (ISO string, the
+sender's claim) and `received` (when the inbox's server recorded it). `inboxNotificationDate(item)`
+is the date to order and show an item by: `received`, else `published`, never later than now.
 The parser requires an ActivityStreams property (including actor, object, summary, content,
 published or legacy name) or an ActivityStreams/LDN type. Unrelated self-describing RDF is
 skipped; unknown types with recognizable properties remain readable, including blank-node
@@ -624,8 +626,8 @@ and `truncated` reports whether the listing exceeded the byte or item ceiling, e
 individual fetched members could not be read.
 
 Reads use the delivery transport's HTTPS, redirect, byte and deadline guards. At most
-`maxItems` direct children (default 50, non-negative safe integer up to the exported `MAX_INBOX_ITEMS` of 500) are fetched in listing
-order, with concurrency at most six. Foreign, outside-container, nested, query/fragment and
+`maxItems` direct children (default 50, non-negative safe integer up to the exported `MAX_INBOX_ITEMS` of 500) are fetched in listing order,
+or with `newestFirst: true` newest first by the listing's own dates, with concurrency at most six. Foreign, outside-container, nested, query/fragment and
 encoded-slash members are never dereferenced; unreadable members are skipped. Container
 404 or RDF parse failures return `[]`; 401/403 and other container failures reject. Abort rejects
 with `AbortError` and stops new work. `onTruncated(listed, read)` is called once per `list` or
@@ -655,6 +657,17 @@ if (inbox) {
   }
 }
 ```
+
+`findOld({ isRead, now?, signal? })` and `clear(urls, { signal? })` delete old news. `findOld` reads only the
+children `isRead` accepts and returns the assignments, mentions and `Announce`/`Create`/`Update`
+notices whose date is over `OLD_NOTIFICATION_DAYS` (90) ago. Access requests, invitations (any
+`Offer`), shares, answers, unknown types and undated items are never returned. `clear` reads each
+one again, keeps it if it now names a policy, a request or an `Offer`, and deletes the version it
+read (`If-Match`); it returns `{ cleared, kept }`. Give `isRead` the owner's own record, never a
+sidecar: a sender can create those. Deleting can't be undone, so ask first.
+
+`shareDetails(item)` gives the `role` (and the quoted `name`) of a share notice in either form the
+suite sends, or undefined; `notificationKind` uses it.
 
 Read state is advisory: a listed, exactly named same-container `<notification>.read.ttl`
 sidecar marks its notification read, whatever the sidecar contains. Contents are not fetched;

@@ -64,7 +64,9 @@ test("opening one notification saves its read flag before leaving the page", asy
   await page
     .getByRole("link", { name: "Open Bob Meadow shared a document with you", exact: true })
     .click();
-  await expect(page).toHaveURL(/\/drive\/p\/[^/]+\?from=announced$/);
+  // A document opens in Docs, not as a file in Drive (sst-128c).
+  await expect(page).toHaveURL(/\/docs\/d\/[^/]+$/);
+  await expect(page.getByRole("textbox", { name: /document/i }).first()).toBeVisible();
   await page.reload();
   await notifications(page);
   await expect(

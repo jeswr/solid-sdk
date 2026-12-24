@@ -432,7 +432,7 @@ export function usePermissions() {
             });
       if (snapshot.rows.some((row) => row.kind === "group")) {
         try {
-          const groups = await (await groupDirectory(session)).list();
+          const { groups } = await (await groupDirectory(session)).listing();
           snapshot.rows = snapshot.rows.map((row) => {
             const group = row.kind === "group" && groups.find((group) => group.id === row.id);
             return group ? { ...row, name: group.name, members: group.members } : row;

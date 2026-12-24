@@ -1,20 +1,26 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 import {
+  createInboxManager,
   createInboxReader,
   type InboxNotification,
   type InboxReader,
+  inboxNotificationDate,
   notificationKind,
   projectInbox,
   withAbortSignal,
 } from "@jeswr/pod-access/notify";
+import { sharedItemPage } from "../../lib/app-item";
 import { invitationRoomTarget as invitationRoom } from "../../lib/chat-invitation-room";
 import { chatPage } from "../../lib/chat-link";
 import { eventInvitationHref } from "../../lib/event-invitation";
+import { watchLive } from "../../lib/live-watch";
 import { encodeRef } from "../../lib/refs";
 import { ANNOUNCED_QUERY } from "../../lib/shared/announced";
 import {
+  type NotificationCleaner,
   type NotificationSource,
+  type OlderNotifications,
   type SuiteNotification,
   UNDATED,
 } from "../lib/notifications-model";
@@ -65,8 +71,8 @@ function notificationHref(
   if (!object) return undefined;
   try {
     if (kind === "assignment") return `/tasks/inbox?task=${encodeRef(object)}`;
-    const chat = chatPage(object, storageUrl);
-    if (chat) return chat;
+    const page = chatPage(object, storageUrl) ?? sharedItemPage(object, storageUrl);
+    if (page) return page;
     const document = new URL(object);
     document.hash = "";
     // The same references used by Drive and shell search; encodeRef permits only http(s).
@@ -108,6 +114,7 @@ function answerOf(
 function suiteNotification(
   notification: InboxNotification,
   webId: string,
+  now: number,
   storageUrl?: string,
 ): SuiteNotification {
   const type = notificationKind(notification);
@@ -119,7 +126,8 @@ function suiteNotification(
     answer?.title ||
     notification.summary?.trim() ||
     (invitation?.title ?? presentation[type].title);
-  const published = Date.parse(notification.published ?? "");
+  // When it arrived, as far as anyone but the sender can tell; never a date in the future.
+  const date = Date.parse(inboxNotificationDate(notification, now) ?? "");
   const body = notification.content?.trim();
   const href = answer
     ? answer.href
@@ -142,7 +150,7 @@ function suiteNotification(
     ...(body ? { body } : {}),
     ...(href ? { href } : {}),
     // Undated items are stable across refreshes, sort last, and show no time in the tray.
-    createdAt: new Date(Number.isFinite(published) ? published : UNDATED),
+    createdAt: new Date(Number.isFinite(date) ? date : UNDATED),
     read: false,
     // Inbox actors are sender assertions, not verified identities. Never read their profiles
     // or project inbox content into the separate, actionable access-request source.
@@ -175,6 +183,9 @@ function withoutRequests(reader: InboxReader): InboxReader {
   };
 }
 
+/** How many notifications the tray shows at first, and how many more each time. */
+export const TRAY_PAGE = 50;
+
 /** One reader/discovery cache per authenticated session; disposal fences late responses. */
 export function createPodNotificationSource({
   webId,
@@ -183,6 +194,7 @@ export function createPodNotificationSource({
   blocked,
   requestsElsewhere = false,
   clock,
+  live = true,
 }: {
   webId: string;
   storageUrl?: string;
@@ -195,22 +207,68 @@ export function createPodNotificationSource({
    */
   requestsElsewhere?: boolean;
   clock?: () => number;
+  /** False when live updates are turned off, whatever the server offers. */
+  live?: boolean;
 }): NotificationSource & { dispose(): void } {
   const lifetime = new AbortController();
   const fetch = withAbortSignal(authenticatedFetch, lifetime.signal);
   // Each refresh reads only inbox children this reader has not read (#600 F11).
-  const inbox = createInboxReader({ fetch, remember: true, ...(clock ? { clock } : {}) });
+  let cut: "items" | "bytes" | undefined;
+  const inbox = createInboxReader({
+    fetch,
+    remember: true,
+    newestFirst: true,
+    onTruncated: (_listed, _read, by) => {
+      cut = by;
+    },
+    ...(clock ? { clock } : {}),
+  });
   const wanted = requestsElsewhere ? withoutRequests(inbox) : inbox;
   const reader = blocked ? withoutBlocked(wanted, blocked) : wanted;
+  let shown = TRAY_PAGE;
+  let older: OlderNotifications | undefined;
+  const now = clock ?? Date.now;
+  const manager = (storage: string) =>
+    createInboxManager({ webId, storageRoots: [storage], fetch, clock: now });
   return {
     id: "pod-inbox",
+    older: () => older,
+    showOlder() {
+      shown += TRAY_PAGE;
+    },
+    ...(storageUrl
+      ? {
+          cleaner: {
+            find: async (isRead, signal) =>
+              (await manager(storageUrl))?.findOld({ isRead, now: now(), signal }) ?? {
+                urls: [],
+                truncated: false,
+              },
+            clear: async (urls, signal) =>
+              (await manager(storageUrl))?.clear(urls, { signal }) ?? {
+                cleared: [],
+                kept: [...urls],
+              },
+          } satisfies NotificationCleaner,
+        }
+      : {}),
+    ...(storageUrl && live
+      ? {
+          live: true,
+          subscribe: (onChange: () => void) =>
+            watchLive({ storageUrl, fetch, topic: () => inbox.inbox(webId), onChange }),
+        }
+      : {}),
     async list(requestSignal) {
       const signal = AbortSignal.any([lifetime.signal, requestSignal]);
       signal.throwIfAborted();
-      return projectInbox({
+      cut = undefined;
+      const found = await projectInbox({
         reader,
         webId,
         signal,
+        // One more than is shown tells whether there are more.
+        limit: shown + 1,
         normalise(notification) {
           let key = notification.url;
           if (notificationKind(notification) === "invitation" && notification.object) {
@@ -227,9 +285,12 @@ export function createPodNotificationSource({
               // Keep malformed notifications in the tray without an actionable room link.
             }
           }
-          return { key, value: suiteNotification(notification, webId, storageUrl) };
+          return { key, value: suiteNotification(notification, webId, now(), storageUrl) };
         },
       });
+      const more = found.length > shown || cut === "items";
+      older = more || cut ? { more, overflowing: cut === "bytes" } : undefined;
+      return found.slice(0, shown);
     },
     dispose() {
       lifetime.abort();

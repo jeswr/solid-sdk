@@ -969,3 +969,26 @@ describe("reading the inbox Shared with me lists", () => {
     ).rejects.toThrow();
   });
 });
+
+// AUTHORED-BY Claude Opus 5.6
+it("lists a project that Tasks shared, by its quoted name and the date the inbox's server gave", () => {
+  const notification = {
+    url: "https://alice.example/inbox/1",
+    type: "Announce",
+    object: "https://bob.example/tasks/projects/weekend.ttl",
+    summary: "Bob shared 'Weekend plans' with you as editor",
+    content: "Have a look before Friday",
+    published: "2020-01-01T00:00:00Z",
+    received: "2026-01-02T00:00:00.000Z",
+  };
+  expect(sharedItemsFromInbox([notification])).toEqual([
+    expect.objectContaining({
+      name: "Weekend plans",
+      role: "Editor",
+      app: "tasks",
+      kind: "task-list",
+      sharedAt: "2026-01-02T00:00:00.000Z",
+      announced: true,
+    }),
+  ]);
+});

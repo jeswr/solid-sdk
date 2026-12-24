@@ -13,6 +13,7 @@ import {
   type InboxNotification,
   type InboxReaderOptions,
   notificationKind,
+  shareDetails,
 } from "@jeswr/pod-access/notify";
 
 import { isOwnPodIri, podScopedFetch } from "./pod-scoped-fetch.js";
@@ -231,6 +232,7 @@ export async function shareNotificationUrls(
     fetch: only(options.fetch),
     ...(options.pinningFetch ? { pinningFetch: only(options.pinningFetch) } : {}),
     maxItems: options.maxItems ?? SHARED_INBOX_LIMIT,
+    newestFirst: true,
   });
   options.signal?.throwIfAborted();
   const discovered = options.inbox ?? (await reader.inbox(options.webId));
@@ -431,16 +433,20 @@ export function sharedItemsFromInbox(
         !isPublicHttpsUrl(notification.object)
       )
         return [];
-      const role = senderText(
-        notification.summary?.slice("Shared with you as ".length),
-        SHARED_ROLE_MAX_LENGTH,
+      // `isShareNotification` found these.
+      const given = shareDetails(notification) as NonNullable<ReturnType<typeof shareDetails>>;
+      const role = senderText(given.role, SHARED_ROLE_MAX_LENGTH)?.replace(/^./u, (first) =>
+        first.toUpperCase(),
       );
-      const published = Date.parse(notification.published ?? "");
+      // The server's own date where it gives one, else the sender's.
+      const shared = notification.received ?? notification.published;
+      const published = Date.parse(shared ?? "");
       return [
         {
           url: notification.object,
           name:
-            senderText(notification.content, SHARED_NAME_MAX_LENGTH) ||
+            // A notice that quotes the name in its summary carries a message in its content.
+            senderText(given.name ?? notification.content, SHARED_NAME_MAX_LENGTH) ||
             sharedItemName(notification.object),
           ...classifySharedItem({ url: notification.object }),
           ...(notification.actor
@@ -453,9 +459,7 @@ export function sharedItemsFromInbox(
                 ),
               }
             : {}),
-          ...(Number.isFinite(published) && published <= latest
-            ? { sharedAt: notification.published }
-            : {}),
+          ...(Number.isFinite(published) && published <= latest ? { sharedAt: shared } : {}),
           ...(role ? { role } : {}),
           source: "inbox",
           announced: true,

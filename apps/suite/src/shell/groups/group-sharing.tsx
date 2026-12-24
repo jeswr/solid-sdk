@@ -3,7 +3,7 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { type RoleGrant, readGrants, removeGrant } from "@jeswr/pod-access/roles";
-import { GROUP_UNSAFE, type SharedGroup } from "@jeswr/suite-groups";
+import { GROUP_UNSAFE, type SharedGroup, type UnreadableGroup } from "@jeswr/suite-groups";
 import { Button, type SharingPerson, toast } from "@jeswr/suite-ui";
 import {
   createContext,
@@ -19,6 +19,7 @@ import { bounded, SAVE_WRITE_TIMEOUT_MS, ShareTimeoutError } from "../share/boun
 import { useShareNames, useShareSession } from "../share/share-people";
 import { useNeedsConnection } from "../sync/requires-online";
 import { type GroupsSession, groupDirectory } from "./client";
+import { UnreadableGroups } from "./unreadable-groups";
 
 /**
  * For an app that keeps its own files in step with a group's access: called with the group before
@@ -86,6 +87,7 @@ export function GroupSharing({
   const connection = useNeedsConnection();
   const onRemoval = useContext(GroupRemovalContext);
   const [groups, setGroups] = useState<SharedGroup[]>([]);
+  const [unreadable, setUnreadable] = useState<UnreadableGroup[]>([]);
   const [grants, setGrants] = useState<RoleGrant[]>([]);
   /** The groups with access to every target. */
   const [complete, setComplete] = useState<ReadonlySet<string>>(new Set());
@@ -110,7 +112,7 @@ export function GroupSharing({
     setReady(false);
     void (async () => {
       const directory = await groupDirectory(session);
-      const groups = await directory.list();
+      const { groups, unreadable } = await directory.listing();
       // A group stays listed while ANY backing resource still holds it, so a partly failed
       // removal never hides access that remains on another target.
       const held = new Map<string, RoleGrant>();
@@ -138,6 +140,7 @@ export function GroupSharing({
       }
       if (live) {
         setGroups(groups);
+        setUnreadable(unreadable);
         setGrants([...held.values()]);
         setComplete(
           new Set([...counts].flatMap(([id, count]) => (count === wanted.size ? id : []))),
@@ -281,15 +284,17 @@ export function GroupSharing({
       {grants.length > 0 && <h3>Groups with access</h3>}
       {connection.disabled && <p role="status">{connection.reason}</p>}
       {message && <p role="status">{message}</p>}
+      {!removeOnly && <UnreadableGroups groups={unreadable} />}
       {saving && <p role="status">Saving access…</p>}
       {grants.map((grant) => {
         if (grant.agent.type !== "group") return null;
         const groupId = grant.agent.id;
         const group = groups.find((group) => group.id === groupId);
+        const odd = unreadable.find((group) => group.id === groupId);
         return (
           <div key={groupId} className="su-stack">
             <strong>
-              {group?.name ?? groupId} · {grant.role}
+              {group?.name ?? odd?.name ?? groupId} · {grant.role}
             </strong>
             {group && <span className="su-account-id">{groupId}</span>}
             {grant.inherited && <p>This access comes from a folder. Remove it there.</p>}
