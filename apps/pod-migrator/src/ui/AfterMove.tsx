@@ -2,6 +2,7 @@
 import { useState } from "react";
 import type { Registration } from "../auth/account.js";
 import type { MigrationResult } from "../engine/index.js";
+import { files } from "./leaving.js";
 import { Places } from "./NewAccount.js";
 
 /** What became of the choices about the new account. */
@@ -37,7 +38,7 @@ export function CopyAddress({ address, label }: { address: string; label: string
 }
 
 /** The new pod had no room left. */
-export function PodFull({ result }: { result: MigrationResult }) {
+export function PodFull({ result, notTried }: { result: MigrationResult; notTried: number }) {
   const unshared = result.sharingLeft ?? [];
   // When the sharing rules did not fit, every file did.
   const first = unshared.length > 0 ? undefined : result.failed[0];
@@ -45,12 +46,13 @@ export function PodFull({ result }: { result: MigrationResult }) {
     <section className="notice error" aria-label="The new pod is full">
       <p>
         <strong>The new pod has no more room, so the move stopped.</strong>{" "}
-        {result.copied.length.toLocaleString()} {result.copied.length === 1 ? "file" : "files"}{" "}
-        arrived and can be used. Your old pod still has everything.
+        {files(result.copied.length)} arrived and can be used.{" "}
+        {notTried > 0 && `${files(notTried)} ${notTried === 1 ? "was" : "were"} not tried. `}
+        Your old pod still has everything.
       </p>
       {first && (
         <p>
-          The first file that did not fit is <span className="report-path">{first.url}</span>.
+          The move stopped at <span className="report-path">{first.url}</span>, which did not fit.
         </p>
       )}
       {unshared.length > 0 && (
@@ -82,10 +84,7 @@ export function PodFull({ result }: { result: MigrationResult }) {
         <li>Make a new plan and leave out some folders, or files that are very big.</li>
         <li>Choose a different service for your new pod.</li>
       </ul>
-      <p>
-        In a new plan, files that already arrived are listed as “Already in your new pod”. Keep
-        them, and only the rest is copied.
-      </p>
+      <p>A new plan finds the files that already arrived and does not copy them again.</p>
     </section>
   );
 }
@@ -97,7 +96,8 @@ export function AccountResult({ outcome, root }: { outcome: AccountOutcome; root
       {added.length > 0 && (
         <details>
           <summary>
-            Your apps can find your data in {added.length.toLocaleString()} new places
+            Your apps can find your data in {added.length.toLocaleString()} new{" "}
+            {added.length === 1 ? "place" : "places"}
           </summary>
           <Places entries={added} root={root} />
         </details>
@@ -188,7 +188,7 @@ export function NextSteps({
         )}
         <li>
           <strong>Look through your new pod while the old one is still there.</strong> Open a few
-          files, and check the skipped files below for anything you still need.
+          files, and check below if something you still need was not copied.
         </li>
       </ol>
     </section>

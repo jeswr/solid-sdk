@@ -81,10 +81,11 @@ const TASKS_CSS_INPUTS = [
 
 // The browser and live jobs use the same affected graph as the shards, plus a few
 // inputs outside that graph (including the two CSS harnesses' pinned servers).
-export function deliveryJobs({ full, suite, relay, changed }) {
+export function deliveryJobs({ full, suite, relay, migrator, changed }) {
   const common =
     full || changed([...NATIVE_ROOT_FILES, "scripts/gate-plan.mjs", "scripts/delivery-report.mjs"]);
   const rows = [];
+  if (migrator) rows.push({ name: "migrator-live" });
   if (common || relay) rows.push({ name: "relay-redis" }, { name: "relay-e2e" });
   if (!common) {
     const harness = changed(TASKS_CSS_INPUTS);
@@ -237,6 +238,8 @@ function main() {
     suite: suiteBuilds > 0,
     relay:
       full || taskCount(dry(["test", ...affected, "--filter=@jeswr/app-notification-relay"])) > 0,
+    // Leaving PodSpaces: the Pod Migrator's journeys, also when the packages it uses change.
+    migrator: full || taskCount(dry(["test", ...affected, "--filter=@jeswr/app-pod-migrator"])) > 0,
     changed,
   });
   const matrix = JSON.stringify({ include: plannedShards(SHARDS, counts) });

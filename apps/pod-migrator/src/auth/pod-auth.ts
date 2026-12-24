@@ -1,11 +1,6 @@
 // AUTHORED-BY GPT-6.1 Sol
-import {
-  type AppPodAuthOptions,
-  appUrl,
-  createAppPodAuth,
-  type LegacyKeys,
-} from "@jeswr/app-session";
-import type { PodAuth, PodAuthOptions } from "@jeswr/pod-auth";
+import { appUrl, createAppPodAuth, type LegacyKeys } from "@jeswr/app-session";
+import type { PodAuth } from "@jeswr/pod-auth";
 import type { ConnectionId } from "./connections.js";
 
 // The former connections.ts passed these exact keys to solid-auth-core/controller.ts.
@@ -51,14 +46,15 @@ export function serializeLogins(getAuth: () => Promise<PodAuth>): () => Promise<
 }
 
 export function connectionAuth(id: ConnectionId, origin: string, base: string) {
-  const options: AppPodAuthOptions & Pick<PodAuthOptions, "preemptive"> = {
-    clientId: appUrl("clientid.jsonld", base, origin),
-    redirectUri: appUrl(`callback/${id}/`, base, origin),
-    dev: import.meta.env.DEV,
-    // PodSpaces answers a request without credentials with a UMA challenge that pod-auth refuses,
-    // although the pod accepts the account's own sign-in. Send that sign-in on the first attempt.
-    // pod-auth does this for the account's own storage only.
-    preemptive: true,
-  };
-  return serializeLogins(createAppPodAuth(options));
+  return serializeLogins(
+    createAppPodAuth({
+      clientId: appUrl("clientid.jsonld", base, origin),
+      redirectUri: appUrl(`callback/${id}/`, base, origin),
+      dev: import.meta.env.DEV,
+      // PodSpaces answers a request without credentials with a UMA challenge that pod-auth refuses,
+      // although the pod accepts the account's own sign-in. Send that sign-in on the first attempt.
+      // pod-auth does this for the account's own storage only.
+      preemptive: true,
+    }),
+  );
 }

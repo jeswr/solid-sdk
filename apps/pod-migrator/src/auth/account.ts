@@ -14,6 +14,7 @@ import {
 } from "@rdfjs/wrapper";
 import { DataFactory, Store } from "n3";
 import type { MigrationPlan, MigrationResult, PodSide } from "../engine/index.js";
+import { reasons } from "../engine/places.js";
 import { parse, requireOk } from "../engine/rdf.js";
 import { readWebIdDocument } from "./profile.js";
 
@@ -214,7 +215,7 @@ export function arrived(plan: MigrationPlan, result: MigrationResult, address: s
   const old = plan.resources.find((resource) => resource.targetUrl === url)?.sourceUrl;
   const skipped = result.skipped.find((entry) => entry.url === old);
   // A folder that was there already and is kept: what the entry names is in it.
-  return Boolean(old) && (!skipped || skipped.reason.startsWith("Already at the destination"));
+  return Boolean(old) && (!skipped || skipped.reason === reasons.already);
 }
 
 export interface NewAccount {

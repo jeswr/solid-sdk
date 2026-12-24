@@ -3,6 +3,8 @@ import { extractMediaType } from "@jeswr/fetch-rdf";
 import { Group } from "@solid/object";
 import { DataFactory } from "n3";
 import { readAccess, writeAccess } from "./access.js";
+import { movedContent } from "./content.js";
+import { reasons } from "./places.js";
 import { executions, proveExecutionPhases } from "./planner.js";
 import {
   assertNotWider,
@@ -22,7 +24,6 @@ import {
   requireStored,
 } from "./rdf.js";
 import { ResourceReadError, readResourceBytes } from "./resource-body.js";
-import { rewriteLinks } from "./rewrite.js";
 import { assertSpecificAccess, targetAccessLinks } from "./target-access.js";
 import type {
   AccessDocument,
@@ -84,14 +85,13 @@ export async function executeMigration(
     result.skipped.push({
       url: entry.state.resource.sourceUrl,
       reason:
-        entry.decision === "per-resource"
-          ? "Already at the destination; kept as it is"
+        entry.kept || entry.state.resource.already
+          ? reasons.already
           : entry.leftOut
-            ? "You left it out"
-            : "Skipped by review decision",
+            ? reasons.leftOut
+            : reasons.notChosen,
     });
-  for (const url of state.unmovable)
-    result.skipped.push({ url, reason: "The new pod can't hold this name" });
+  for (const url of state.unmovable) result.skipped.push({ url, reason: reasons.name });
   const context = {
     sourceOwner: state.source.ownerWebId,
     targetOwner: state.target.ownerWebId,
@@ -331,8 +331,6 @@ export async function executeMigration(
     }
     proveExecutionPhases(state, resources, targetDocs);
     const files = active.filter((e) => e.state.resource.kind === "resource");
-    const { rewriteIris, rewriteWebId } = state;
-    const rewrites = rewriteIris || rewriteWebId;
     const places = new Map(
       resources.map(({ state: { resource } }) => [resource.sourceUrl, resource.targetUrl]),
     );
@@ -341,34 +339,22 @@ export async function executeMigration(
     for (const entry of files) {
       checkCancel();
       current = entry.state.resource.targetUrl;
-      const source = requireRepresentation(
-        await state.source.http.get(entry.state.resource.sourceUrl, { signal: opts.signal }),
-      );
-      let bytes = await readResourceBytes(source, entry.state.resource.sourceUrl, {
-        http: state.source.http,
+      const { sourceUrl, targetUrl } = entry.state.resource;
+      const moved = await movedContent(sourceUrl, targetUrl, {
+        source: state.source,
+        target: state.target,
+        rewriteIris: state.rewriteIris,
+        rewriteWebId: state.rewriteWebId,
+        places,
         signal: opts.signal,
-        verbatim: !rewrites,
         onGraphProofOnly: (reason) =>
           log(
             "warn",
             `${reason}. Copied the received bytes; their RDF graph matches the complete source graph, but duplicate triples, comments or formatting may differ.`,
           ),
       });
-      const contentType = source.headers.get("content-type") ?? "application/octet-stream";
-      if (rewrites) {
-        const { sourceUrl, targetUrl } = entry.state.resource;
-        const rewritten = await rewriteLinks(bytes, contentType, sourceUrl, targetUrl, {
-          sourceRoot: state.source.root,
-          targetRoot: places.get(state.source.root) as string,
-          links: rewriteIris,
-          places,
-          ...(rewriteWebId
-            ? { webId: { from: state.source.ownerWebId, to: state.target.ownerWebId } }
-            : {}),
-        });
-        bytes = rewritten.bytes;
-        if (rewritten.oldLinks) oldLinks.push(targetUrl);
-      }
+      const { bytes, contentType } = moved;
+      if (moved.oldLinks) oldLinks.push(targetUrl);
       validated.set(current, { bytes, contentType });
     }
     const containers = active
@@ -580,10 +566,10 @@ export async function executeMigration(
       result.skipped.push({
         url: entry.state.resource.sourceUrl,
         reason: result.stopped
-          ? "The new pod is full"
+          ? reasons.full
           : result.cancelled
-            ? "Cancelled before copy completed"
-            : "Copy did not complete",
+            ? reasons.cancelled
+            : reasons.unfinished,
       });
   const mentions = oldLinks.filter((url) => result.copied.includes(url));
   if (mentions.length) result.oldLinks = mentions;

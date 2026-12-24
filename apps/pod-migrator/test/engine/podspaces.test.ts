@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 // Moving from Inrupt PodSpaces to a pod on Community Solid Server, with the rules Inrupt's own
 // client writes and the answers the two servers give.
+
 import { describe, expect, it } from "vitest";
 import {
   executeMigration,
@@ -8,6 +9,7 @@ import {
   type MigrationPlan,
   planMigration,
 } from "../../src/engine/index.js";
+import { reasons } from "../../src/engine/places.js";
 import { isMovableName, targetUrlFor } from "../../src/engine/target-url.js";
 import { COLLEAGUE, essDocuments, FRIEND, OWNER, ROOT, typed } from "./ess-documents.js";
 import { FakePod, type Identity, type Stored } from "./fake-pod.js";
@@ -247,7 +249,7 @@ describe("names the two servers treat differently", () => {
     expect(result).toMatchObject({ failed: [], verified: true });
     expect(result.skipped).toContainEqual({
       url: `${ROOT}x`,
-      reason: "Skipped by review decision",
+      reason: reasons.notChosen,
     });
     expect(target.data.has(`${target.root}x/inside.txt`)).toBe(true);
     expect(target.data.has(`${target.root}y.txt`)).toBe(true);

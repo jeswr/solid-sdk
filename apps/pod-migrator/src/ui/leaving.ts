@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 // What changes when the old pod's service is closing.
-import type { MigrationPlan } from "../App.js";
+import { notCopied } from "../engine/places.js";
+import type { MigrationPlan, Resolutions } from "../engine/types.js";
 
 const host = (url: string) => (URL.canParse(url) ? new URL(url).hostname : "");
 const isInrupt = (url: string) => host(url).endsWith(".inrupt.com");
@@ -22,6 +23,31 @@ export function peopleLeftBehind(plan: MigrationPlan, webId: string): string[] {
 /** Whether something is in what the person left out: itself, or a folder around it. */
 export const inside = (url: string, folders: readonly string[]): boolean =>
   folders.some((folder) => url === folder || (folder.endsWith("/") && url.startsWith(folder)));
+
+/** Old addresses of the files that stay in the old pod only, as things are answered now. */
+export function staysBehind(
+  plan: MigrationPlan,
+  resolutions: Resolutions,
+  leftOut: readonly string[],
+  targetRoot: string,
+): string[] {
+  const out = notCopied(plan, resolutions, leftOut, targetRoot);
+  const planned = new Set(plan.resources.map((resource) => resource.sourceUrl));
+  return [
+    ...plan.resources
+      .filter(
+        ({ kind, already, sourceUrl }) => kind === "resource" && !already && out.has(sourceUrl),
+      )
+      .map((resource) => resource.sourceUrl),
+    // Names the new pod can't hold never became part of the plan.
+    ...plan.report
+      .filter(({ kind, resourceUrl }) => kind === "name-conflict" && !planned.has(resourceUrl))
+      .map((item) => item.resourceUrl),
+  ];
+}
+
+export const files = (count: number) =>
+  `${count.toLocaleString()} ${count === 1 ? "file" : "files"}`;
 
 export interface Entry {
   url: string;
@@ -69,14 +95,14 @@ export function planTree(plan: MigrationPlan): Entry | undefined {
 /** Totals of what still moves. */
 export function selection(plan: MigrationPlan, leftOut: readonly string[]) {
   const moving = plan.resources.filter((resource) => !inside(resource.sourceUrl, leftOut));
-  const files = moving.filter((resource) => resource.kind === "resource");
-  let largest = files[0];
-  for (const file of files) if ((file.size ?? 0) > (largest?.size ?? 0)) largest = file;
+  const moved = moving.filter((resource) => resource.kind === "resource");
+  let largest = moved[0];
+  for (const file of moved) if ((file.size ?? 0) > (largest?.size ?? 0)) largest = file;
   return {
-    files: files.length,
-    folders: moving.length - files.length,
-    bytes: files.reduce((sum, file) => sum + (file.size ?? 0), 0),
-    unknown: files.filter((file) => file.size === undefined).length,
+    files: moved.length,
+    folders: moving.length - moved.length,
+    bytes: moved.reduce((sum, file) => sum + (file.size ?? 0), 0),
+    unknown: moved.filter((file) => file.size === undefined).length,
     largest,
   };
 }

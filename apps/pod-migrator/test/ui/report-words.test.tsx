@@ -33,8 +33,8 @@ it("says when leaving a folder out leaves out everything inside it", () => {
   for (const kind of ["acl-unreadable", "too-complex"] as const)
     expect(optionWords(kind, "skip").effect).toMatch(/nothing in it is copied/);
   expect(optionWords("target-exists", "skip", true).effect).toMatch(/Nothing inside is copied/);
-  expect(optionWords("target-exists", "skip").label).toBe("Keep what is already there");
-  expect(optionWords("target-exists", "abort").label).toBe("Stop the migration");
+  expect(optionWords("target-exists", "skip").label).toBe("Keep only what is already there");
+  expect(optionWords("target-exists", "abort").label).toBe("Stop the move");
 });
 
 it("never recommends stopping, and answers a whole question at once", () => {
@@ -90,7 +90,8 @@ it("warns about a kept folder more people can open, and a file left empty", () =
     },
     reportItem("target-exists", `${sourceRoot}a`, "Exists.", ["overwrite", "skip"]),
   ]);
-  expect(screen.getByText(/could see the names of the files/)).toBeVisible();
+  expect(screen.getByText(/can look into the new pod’s folder.*: notes\//)).toBeVisible();
+  expect(screen.getByText(/can see the names of the files/)).toBeVisible();
   expect(screen.getByText(/The file in the new pod is empty/)).toBeVisible();
 });
 
@@ -121,4 +122,81 @@ it("lists every place a pod-wide item is about, by its path", async () => {
   fireEvent.click(screen.getByText("Where (2)"));
   expect(await screen.findByText("a.txt")).toBeInTheDocument();
   expect(screen.getByText("photos/")).toBeInTheDocument();
+});
+
+it("answers every open question with its suggestion, and says what stays behind", () => {
+  const onChange = show([
+    reportItem("target-exists", `${sourceRoot}a/`, "Exists.", ["per-resource", "skip", "abort"]),
+    reportItem("target-exists", `${sourceRoot}b/`, "Exists.", ["per-resource", "skip", "abort"]),
+    reportItem("name-conflict", `${sourceRoot}notes.txt`, "Taken.", ["skip", "abort"]),
+  ]);
+  const suggested = screen.getByRole("region", { name: "Suggested answers" });
+  expect(suggested).toHaveTextContent("1 file will not be copied: notes.txt.");
+  expect(onChange).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Use all suggestions" }));
+  expect(Object.values(onChange.mock.calls[0]?.[0])).toEqual([
+    "per-resource",
+    "per-resource",
+    "skip",
+  ]);
+});
+
+it("promises everything only when the suggestions copy everything", () => {
+  show([
+    reportItem("target-exists", `${sourceRoot}a/`, "Exists.", ["per-resource", "skip", "abort"]),
+  ]);
+  expect(screen.getByRole("region", { name: "Suggested answers" })).toHaveTextContent(
+    "all your files are in the new pod",
+  );
+});
+
+it("asks once about all folders that are there, open to others or not", () => {
+  const folder = (path: string) =>
+    reportItem("target-exists", sourceRoot + path, "Exists.", ["per-resource", "skip", "abort"]);
+  show([folder("notes/"), { ...folder("public/"), widerFolder: true }]);
+  expect(screen.getAllByRole("radio", { name: /Copy into the folder/ })).toHaveLength(1);
+  expect(screen.getByText(/than into the old one: public\/\./)).toBeVisible();
+});
+
+it("names the copy when both files are kept or a folder gets a new one", async () => {
+  const at = (path: string, targetUrl: string, extra = {}) => ({
+    sourceUrl: sourceRoot + path,
+    targetUrl: `https://new.example/${targetUrl}`,
+    kind: path.endsWith("/") ? ("container" as const) : ("resource" as const),
+    ...extra,
+  });
+  render(
+    <PlanReport
+      plan={{
+        ...samplePlan,
+        resources: [
+          at("my%20list.txt", "my%20list.txt", {
+            besideUrl: "https://new.example/my%20list-from-old-pod.txt",
+          }),
+          at("public/", "public-from-old-pod/"),
+          at("same.txt", "same.txt", { already: true }),
+        ],
+        report: [
+          reportItem("target-exists", `${sourceRoot}my%20list.txt`, "Different.", [
+            "per-resource",
+            "skip",
+            "overwrite",
+            "abort",
+          ]),
+          reportItem("target-exists", `${sourceRoot}public/`, "Moved.", ["acknowledge"], "moved"),
+          reportItem("target-exists", `${sourceRoot}same.txt`, "Same.", ["acknowledge"], "already"),
+        ],
+      }}
+      sourceRoot={sourceRoot}
+      resolutions={{}}
+      onChange={vi.fn()}
+    />,
+  );
+  expect(screen.getByRole("radio", { name: /Keep both.*Suggested/ })).toBeVisible();
+  expect(screen.getByText("Copied to a new folder of their own")).toBeVisible();
+  fireEvent.click(screen.getByText("More about it"));
+  expect(await screen.findByText(/Name of the copy: my list-from-old-pod\.txt/)).toBeVisible();
+  for (const where of screen.getAllByText("Where (1)")) fireEvent.click(where);
+  expect(await screen.findByText(/Name of the copy: public-from-old-pod\//)).toBeInTheDocument();
+  expect(screen.getAllByText(/Name of the copy/)).toHaveLength(2);
 });

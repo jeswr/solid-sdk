@@ -150,7 +150,7 @@ export const samplePlan: MigrationPlan = {
         },
         {
           id: "abort" as const,
-          label: "Stop the migration",
+          label: "Stop the move",
           description: "Do not write anything to the destination.",
         },
       ],

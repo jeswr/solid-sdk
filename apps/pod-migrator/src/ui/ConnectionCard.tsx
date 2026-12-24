@@ -84,7 +84,7 @@ function ConnectionContent({
   return (
     <section
       className={`connection-card ${state.root ? "is-connected" : ""}`}
-      aria-label={`${side} connection`}
+      aria-label={side === "source" ? "Your old pod" : "Your new pod"}
       hidden={hidden}
     >
       <div className="card-top">
@@ -140,16 +140,19 @@ function ConnectionContent({
         <div className="storage-location">
           <span className="muted">Pod address</span>
           <p>{state.root}</p>
-          <span className="muted">Server type</span>
-          <p>
-            {state.implementation === "ess"
-              ? "Enterprise Solid Server (ESS)"
-              : state.implementation === "css"
-                ? "Community Solid Server (CSS)"
-                : state.implementation === "nss"
-                  ? "Node Solid Server (NSS)"
-                  : "Unknown"}
-          </p>
+          <details>
+            <summary>Details</summary>
+            <p className="muted">
+              Software of the server:{" "}
+              {state.implementation === "ess"
+                ? "Enterprise Solid Server (ESS)"
+                : state.implementation === "css"
+                  ? "Community Solid Server (CSS)"
+                  : state.implementation === "nss"
+                    ? "Node Solid Server (NSS)"
+                    : "the server does not say"}
+            </p>
+          </details>
         </div>
       )}
       {state.root &&
@@ -157,11 +160,20 @@ function ConnectionContent({
         state.accessSystem === "acp" &&
         state.implementation !== "css" &&
         state.implementation !== "ess" && (
-          <p className="notice" role="status">
-            This pod uses ACP permissions, but its server type could not be confirmed. Migration
-            into it is blocked to keep your permissions safe. Ask your provider to expose the
-            X-Powered-By response header through CORS, then reconnect, or choose another target pod.
-          </p>
+          <div className="notice" role="status">
+            <p>
+              <strong>This app can’t move files into this pod.</strong> It could not find out which
+              software runs it, so it can’t be sure that your files would stay private. Choose
+              another pod.
+            </p>
+            <details>
+              <summary>Details</summary>
+              <p>
+                The pod uses Access Control Policies (ACP), which servers apply in different ways.
+                The provider can help by exposing the X-Powered-By response header through CORS.
+              </p>
+            </details>
+          </div>
         )}
       {state.error && (
         <p className="notice error" role="alert">
@@ -225,7 +237,7 @@ function ConnectionContent({
       <p className="connection-footnote">
         {side === "source"
           ? "Nothing is deleted or changed in your old pod."
-          : "You’ll review every permission change first."}
+          : "You see the whole plan before anything is copied."}
       </p>
     </section>
   );

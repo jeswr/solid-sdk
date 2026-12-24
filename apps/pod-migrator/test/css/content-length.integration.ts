@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+
 import { once } from "node:events";
 import { createConnection } from "node:net";
 import { fetchRdf, parseRdf, RdfFetchError } from "@jeswr/fetch-rdf";
@@ -13,6 +14,7 @@ import {
   type PodSide,
   planMigration,
 } from "../../src/engine/index.js";
+import { reasons } from "../../src/engine/places.js";
 import { ownerPolicy } from "../../src/engine/policy.js";
 import { serialize } from "../../src/engine/rdf.js";
 import { writeWac } from "../../src/engine/systems/wac.js";
@@ -217,7 +219,7 @@ it("CSS 7.2 counts string chunks as characters after PATCH and Fetch accepts tru
   ]);
   expect(result.copied).toEqual([]);
   expect(result.verified).toBe(false);
-  expect(result.skipped).toContainEqual({ url, reason: "Copy did not complete" });
+  expect(result.skipped).toContainEqual({ url, reason: reasons.unfinished });
   expect((await options.target.http.head(`${options.target.root}length.ttl`)).status).toBe(404);
 });
 

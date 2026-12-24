@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { describe, expect, it } from "vitest";
 import {
@@ -7,6 +8,7 @@ import {
   type OptionId,
   planMigration,
 } from "../../src/engine/index.js";
+import { reasons } from "../../src/engine/places.js";
 import { type LinkRewrite, rewriteLinks } from "../../src/engine/rewrite.js";
 import { acl, grant, pods, policy, resolve } from "./helpers.js";
 
@@ -181,7 +183,7 @@ describe("through the engine", () => {
       expect.arrayContaining(
         ["out/", "out/file", "out.txt"].map((path) => ({
           url: source.root + path,
-          reason: "You left it out",
+          reason: reasons.leftOut,
         })),
       ),
     );

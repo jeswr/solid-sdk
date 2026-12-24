@@ -42,6 +42,10 @@ export interface PlannedResource {
   kind: "container" | "resource";
   contentType?: string;
   size?: number;
+  /** The new pod has this very file at `targetUrl`, from an earlier run or by chance. */
+  already?: true;
+  /** A free address next to a different file that is at `targetUrl`, for keeping both. */
+  besideUrl?: string;
 }
 export interface MigrationPlan {
   sourceSystem: AccessSystem;

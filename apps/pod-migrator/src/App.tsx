@@ -26,6 +26,7 @@ import {
   planMigration,
   type Resolutions,
 } from "./engine/index.js";
+import { RAN_OUT, reasons, withPlaces } from "./engine/places.js";
 import {
   type AccountOutcome,
   AccountResult,
@@ -34,10 +35,11 @@ import {
   PodFull,
 } from "./ui/AfterMove.js";
 import { ConnectionCard } from "./ui/ConnectionCard.js";
-import { inside, onPodSpaces, peopleLeftBehind } from "./ui/leaving.js";
+import { files, inside, onPodSpaces, peopleLeftBehind, staysBehind } from "./ui/leaving.js";
 import { type AccountOffer, NewAccountChoices } from "./ui/NewAccount.js";
 import { OldPodChoice } from "./ui/OldPod.js";
 import { PlanReport } from "./ui/Report.js";
+import { copyName, podPath } from "./ui/report-words.js";
 import { WhatMoves } from "./ui/WhatMoves.js";
 
 export type { MigrationPlan, OptionId, ReportKind, Resolutions } from "./engine/index.js";
@@ -45,12 +47,12 @@ export type { MigrationPlan, OptionId, ReportKind, Resolutions } from "./engine/
 const steps = ["Your old pod", "Your new pod", "Options", "Check the plan", "Moving", "Result"];
 const phaseLabels: Record<Progress["phase"], string> = {
   crawl: "Finding your files",
-  "read-access": "Reading permissions",
+  "read-access": "Reading who can open what",
   plan: "Preparing your plan",
-  lock: "Protecting destination folders",
+  lock: "Making your new folders, private at first",
   copy: "Copying your files",
-  grant: "Applying reviewed permissions",
-  verify: "Checking copied files and permissions",
+  grant: "Setting who can open what",
+  verify: "Checking the copies",
 };
 const journalKey = "pod-migrator:run-report:v1";
 const orderKey = "pod-migrator:swapped:v1";
@@ -165,13 +167,13 @@ function ProgressView({
     <div className="progress-block" aria-live="polite" aria-atomic="true">
       <p className="progress-heading">
         {cancelling
-          ? "Stopping after the current request…"
+          ? "Stopping after the current step…"
           : progress
             ? phaseLabels[progress.phase]
             : "Getting ready…"}
       </p>
       <progress
-        aria-label={progress ? phaseLabels[progress.phase] : "Migration progress"}
+        aria-label={progress ? phaseLabels[progress.phase] : "Progress"}
         max={progress?.total || 1}
         value={progress && progress.total > 0 ? Math.min(progress.done, progress.total) : undefined}
       />
@@ -185,63 +187,120 @@ function ProgressView({
   );
 }
 
+/** What became of every file, whichever way the run ended. */
+function outcome({ plan, target }: RunReport, result: MigrationResult) {
+  const failed = result.failed[0]?.url;
+  const stoppedAt = plan?.resources?.find(
+    ({ sourceUrl, targetUrl }) => failed === targetUrl || failed === sourceUrl,
+  )?.sourceUrl;
+  const rest = result.skipped.filter(({ url }) => url !== stoppedAt && !url.endsWith("/"));
+  const there = new Set(result.copied);
+  return {
+    /** Copies that could not keep their name, so that they can be found. */
+    renamed: (plan?.resources ?? []).filter(
+      ({ kind, sourceUrl, targetUrl }, index) =>
+        index > 0 &&
+        copyName(sourceUrl, targetUrl) !== undefined &&
+        (kind === "container"
+          ? result.copied.some((url) => url.startsWith(targetUrl))
+          : there.has(targetUrl)),
+    ),
+    failed: failed && podPath(podPath(failed, target.root), plan?.resources?.[0]?.sourceUrl ?? ""),
+    notTried: rest.filter(({ reason }) => RAN_OUT.includes(reason)),
+    already: rest.filter(({ reason }) => reason === reasons.already),
+    leftOut: result.skipped.filter(
+      ({ url, reason }) =>
+        reason === reasons.name ||
+        (!url.endsWith("/") && reason !== reasons.already && !RAN_OUT.includes(reason)),
+    ),
+  };
+}
+
+function resultTitle(result: MigrationResult | null): string {
+  if (!result) return "The move was interrupted";
+  if (result.cancelled) return "You stopped the move";
+  if (result.stopped === "quota") return "Your new pod is full";
+  if (result.failed.length) return "The move stopped before the end";
+  return result.copied.length ? "Your move is finished" : "No files were copied";
+}
+
 function ResultView({ report }: { report: RunReport }) {
-  const result = report.result;
+  const { result, source } = report;
+  const after = result && outcome(report, result);
+  const were = (count: number) => `${files(count)} ${count === 1 ? "was" : "were"}`;
   return (
     <div className="result-view">
-      <span className="eyebrow">Migration report</span>
-      <h2>
-        {!result
-          ? "Migration interrupted"
-          : result.cancelled
-            ? "Migration cancelled"
-            : result.stopped === "quota"
-              ? "Your new pod is full"
-              : result.failed.length
-                ? "Migration finished with failures"
-                : result.copied.length
-                  ? "Migration finished"
-                  : "No files were copied"}
-      </h2>
-      <p>
-        {!result
-          ? "The last request may have completed. Files may already exist at the destination. Review the log and create a fresh plan before trying again."
-          : result.cancelled
-            ? "The run has stopped. Files already copied remain at the destination. Review the report before starting again."
-            : result.copied.length || result.failed.length
-              ? "Your source files remain in place. Here is what happened at the destination."
-              : "Everything was left out by your choices, or the old pod has no files. Do not delete the old pod."}
-      </p>
-      {result && (
+      <h2>{resultTitle(result)}</h2>
+      {!result || !after ? (
+        <p>
+          The last step may still have been done, so some files may be in the new pod already. Your
+          old pod still has everything. Make a new plan to go on: it finds the files that arrived.
+        </p>
+      ) : result.stopped === "quota" ? null : result.cancelled || result.failed.length > 0 ? (
+        <p>
+          <strong>{files(result.copied.length)} arrived.</strong>{" "}
+          {after.notTried.length > 0
+            ? `${were(after.notTried.length)} not tried.`
+            : "Every file was reached."}{" "}
+          Your old pod still has everything. Make a new plan to go on: it finds the files that
+          arrived and copies the rest.
+        </p>
+      ) : (
+        <p>
+          {result.copied.length
+            ? "Your old pod still has everything. Here is what is in the new one."
+            : "Everything was left out by your choices, or it was in the new pod already. Do not delete the old pod before you have checked."}
+        </p>
+      )}
+      {result && after && (
         <>
+          {after.failed && result.stopped !== "quota" && (
+            <section className="notice error" aria-label="What stopped the move">
+              <p>
+                <strong>The move stopped at </strong>
+                <span className="report-path">{after.failed}</span>
+              </p>
+              <details>
+                <summary>Details</summary>
+                <ul>
+                  {result.failed.map((failure) => (
+                    <li key={failure.url}>
+                      <span className="resource-url">{failure.url}</span>: {failure.error}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            </section>
+          )}
           <dl className="stats">
-            <div>
-              <dt>Copied</dt>
-              <dd>{result.copied.length}</dd>
-            </div>
-            <div>
-              <dt>Skipped</dt>
-              <dd>{result.skipped.length}</dd>
-            </div>
-            <div>
-              <dt>Failed</dt>
-              <dd>{result.failed.length}</dd>
-            </div>
-            <div>
-              <dt>Permission documents written</dt>
-              <dd>{result.aclWritten.length}</dd>
-            </div>
+            {(
+              [
+                ["Arrived", result.copied.length, true],
+                ["There already", after.already.length, false],
+                ["Not tried", after.notTried.length, false],
+                ["Left out", after.leftOut.length, true],
+              ] as const
+            )
+              .filter(([, count, always]) => always || count > 0)
+              .map(([label, count]) => (
+                <div key={label}>
+                  <dt>{label}</dt>
+                  <dd>{count.toLocaleString()}</dd>
+                </div>
+              ))}
           </dl>
-          {result.stopped === "quota" && <PodFull result={result} />}
+          {result.stopped === "quota" && (
+            <PodFull result={result} notTried={after.notTried.length} />
+          )}
           {!(result.stopped === "quota" && result.failed.length === 1) && (
             <p className={`notice ${result.verified ? "success" : "error"}`}>
               <strong>
-                {result.verified ? "Verification passed" : "Verification has not passed"}
+                {result.verified ? "The copies are checked" : "The copies are not checked"}
               </strong>
               <br />
               {result.verified
-                ? "The copied data and permission rules were checked."
-                : "Do not assume all files and permissions have been verified. Review the failures and run log."}
+                ? "Each file arrived whole, and is open to the people your plan names."
+                : "The check at the end did not run or did not finish. Keep your old pod until a new move has finished."}
             </p>
           )}
           {report.leaving && result.verified && result.copied.length > 0 && (
@@ -252,36 +311,32 @@ function ResultView({ report }: { report: RunReport }) {
             />
           )}
           {report.account && <AccountResult outcome={report.account} root={report.target.root} />}
-          {result.failed.length > 0 && result.stopped !== "quota" && (
-            <section aria-label="Failures">
-              <h3>Failures</h3>
+          {after.renamed.length > 0 && (
+            <details open>
+              <summary>Copies with a new name ({after.renamed.length.toLocaleString()})</summary>
               <ul>
-                {result.failed.map((failure) => (
-                  <li key={failure.url}>
-                    <strong className="resource-url">{failure.url}</strong>
-                    <p>{failure.error}</p>
+                {after.renamed.slice(0, 200).map(({ sourceUrl, targetUrl }) => (
+                  <li key={sourceUrl}>
+                    {podPath(sourceUrl, source.root)} is now{" "}
+                    {podPath(targetUrl, report.target.root)}
                   </li>
                 ))}
               </ul>
-            </section>
-          )}
-          {result.oldLinks && <OldLinks urls={result.oldLinks} />}
-          {result.skipped.length > 0 && (
-            <details>
-              <summary>Skipped files ({result.skipped.length})</summary>
-              <ul>
-                {result.skipped.map((item) => (
-                  <li key={item.url}>
-                    {item.url}: {item.reason}
-                  </li>
-                ))}
-              </ul>
+              {after.renamed.length > 200 && (
+                <p className="muted">All of them are in the report you can save.</p>
+              )}
             </details>
           )}
+          {result.oldLinks && <OldLinks urls={result.oldLinks} />}
+          <FileList title="Files that were left out" entries={after.leftOut} root={source.root} />
+          <FileList title="Files that were not tried" entries={after.notTried} root={source.root} />
         </>
       )}
       <details>
-        <summary>Run log</summary>
+        <summary>Details</summary>
+        {result && (
+          <p className="muted">Permission documents written: {result.aclWritten.length}</p>
+        )}
         <ul className="run-log">
           {report.log.map((entry) => (
             <li key={`${entry.at}-${entry.message}`}>
@@ -296,9 +351,80 @@ function ResultView({ report }: { report: RunReport }) {
         </ul>
       </details>
       <button type="button" className="primary" onClick={() => downloadReport(report)}>
-        Download report JSON
+        Save this report
       </button>
     </div>
+  );
+}
+
+function FileList({
+  title,
+  entries,
+  root,
+}: {
+  title: string;
+  entries: MigrationResult["skipped"];
+  root: string;
+}) {
+  if (entries.length === 0) return null;
+  return (
+    <details>
+      <summary>
+        {title} ({entries.length.toLocaleString()})
+      </summary>
+      <ul>
+        {entries.slice(0, 200).map(({ url, reason }) => (
+          <li key={url}>
+            {podPath(url, root)}: {reason}
+          </li>
+        ))}
+      </ul>
+      {entries.length > 200 && <p className="muted">All of them are in the report you can save.</p>}
+    </details>
+  );
+}
+
+/** What the answers mean for the files, said right before the start. */
+function BeforeStart({
+  plan,
+  behind,
+  root,
+  leaving,
+}: {
+  plan: MigrationPlan;
+  behind: readonly string[];
+  root: string;
+  leaving: boolean;
+}) {
+  const total = plan.resources.filter((resource) => resource.kind === "resource").length;
+  const already = plan.resources.filter((resource) => resource.already).length;
+  if (behind.length === 0)
+    return (
+      <p>
+        <strong>No file is left out.</strong> {files(total - already)} will be copied.
+        {already > 0 && ` ${files(already)} ${already === 1 ? "is" : "are"} there already.`}
+      </p>
+    );
+  return (
+    <>
+      <p>
+        <strong>{files(behind.length)} will not be copied.</strong>{" "}
+        {leaving
+          ? "They stay in your old pod only, and are gone when its service closes."
+          : "They stay in your old pod only."}
+      </p>
+      <details>
+        <summary>Show {behind.length === 1 ? "it" : "them"}</summary>
+        <ul>
+          {behind.slice(0, 200).map((url) => (
+            <li key={url} className="report-path">
+              {podPath(url, root)}
+            </li>
+          ))}
+          {behind.length > 200 && <li>and {(behind.length - 200).toLocaleString()} more</li>}
+        </ul>
+      </details>
+    </>
   );
 }
 
@@ -427,7 +553,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
     setStopping(running.current);
     setError(
       running.current
-        ? "The migration stopped because an account signed out or changed. Files already copied stay in the new pod. The report is at the bottom of this page once the last request has finished."
+        ? "The move stopped because an account signed out or changed. Files that arrived stay in the new pod. The report is at the bottom of this page once the last step has finished."
         : null,
     );
     setBusy(null);
@@ -462,7 +588,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
     } catch {
       destination = null;
       destinationError =
-        "Choose a folder URL ending in / inside the target pod, outside the source tree, with no query or fragment.";
+        "Give the address of a folder in your new pod, with / at the end. It can’t be inside the old pod.";
     }
   }
   const questions = plan?.report.filter((item) => !inside(item.resourceUrl, leftOut)) ?? [];
@@ -472,12 +598,14 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
       !item.options.some((option) => option.id === resolutions[item.id]),
   ).length;
   const aborted = questions.some((item) => resolutions[item.id] === "abort");
+  const behind = useMemo(
+    () => (plan && target ? staysBehind(plan, resolutions, leftOut, target.root) : []),
+    [plan, resolutions, leftOut, target],
+  );
   const nothingLeft =
     plan !== null &&
     plan.resources.length > 0 &&
-    !plan.resources.some(
-      (resource) => resource.kind === "resource" && !inside(resource.sourceUrl, leftOut),
-    );
+    plan.resources.filter((resource) => resource.kind === "resource").length <= behind.length;
   const ready = Boolean(
     plan &&
       source &&
@@ -496,12 +624,13 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
   const offer = useMemo<AccountOffer | null>(() => {
     if (!plan || !oldAccount) return null;
     const { name, photo, registrations } = oldAccount;
-    const newPhoto = photo && !inside(photo, leftOut) ? newAddress(plan, photo) : undefined;
+    const placed = withPlaces(plan, resolutions);
+    const newPhoto = photo && !inside(photo, leftOut) ? newAddress(placed, photo) : undefined;
     return {
-      registrations: movedRegistrations(plan, registrations, (url) => inside(url, leftOut)),
+      registrations: movedRegistrations(placed, registrations, (url) => inside(url, leftOut)),
       profile: { ...(name ? { name } : {}), ...(newPhoto ? { photo: newPhoto } : {}) },
     };
-  }, [plan, oldAccount, leftOut]);
+  }, [plan, oldAccount, leftOut, resolutions]);
 
   function invalidateOptions(): void {
     setPlan(null);
@@ -565,7 +694,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
         if (controller.signal.aborted) setStep(2);
         else
           setError(
-            "The plan could not be prepared. Check both sign-ins and pod access, then try again.",
+            "The plan could not be made. Check that both accounts are still signed in, then try again.",
           );
       }
     } finally {
@@ -648,7 +777,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
       executable = finalizePlan(plan, resolutions, leftOut);
     } catch {
       setError(
-        "This plan cannot run safely with these choices, so nothing was written. A folder that is already in the new pod may be open to more people than your files are: leave that folder out, or go back and choose a new target folder.",
+        "With these answers some files would be open to more people than before, so nothing was copied. Go back to the options and choose a new, empty folder in your new pod.",
       );
       return;
     }
@@ -668,13 +797,13 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
       source: { root: source.root, webId: source.ownerWebId },
       target: { root: target.root, webId: target.ownerWebId },
       startedAt: new Date().toISOString(),
-      plan,
+      plan: executable.plan,
       resolutions,
       progress: null,
       result: null,
       leaving,
       people,
-      log: [{ at: new Date().toISOString(), message: "Migration started." }],
+      log: [{ at: new Date().toISOString(), message: "The move started." }],
     };
     const persist = () => {
       if (!saveReport(journal)) setStorageWarning(true);
@@ -697,7 +826,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
       journal = { ...journal, status: "finished", result };
       persist();
       if (generation.current === current) {
-        const account = await setUpAccount(plan, result, target, controller.signal);
+        const account = await setUpAccount(executable.plan, result, target, controller.signal);
         if (account) journal = { ...journal, account };
       }
     } catch {
@@ -709,8 +838,8 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
           {
             at: new Date().toISOString(),
             message: controller.signal.aborted
-              ? "Cancellation requested. A complete report was not available."
-              : "The migration stopped unexpectedly. Partial writes may have completed.",
+              ? "The person asked to stop. There is no complete report."
+              : "The move stopped unexpectedly. Some of the last writes may have been done.",
           },
         ],
       };
@@ -738,7 +867,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
   return (
     <div className="app-shell">
       <a className="skip-link" href="#main">
-        Skip to migration
+        Skip to the move
       </a>
       <header className="app-header">
         <a href={import.meta.env.BASE_URL} className="brand">
@@ -759,13 +888,13 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
             <>
               <p>Copy your files between Solid pods, with a clear plan for who can access them.</p>
               <div className="safety-note">
-                <span aria-hidden="true">◇</span> Review first. Keep control. Your source stays in
-                place.
+                <span aria-hidden="true">◇</span> You see the plan first. Your old pod stays as it
+                is.
               </div>
             </>
           )}
         </section>
-        <nav aria-label="Migration steps">
+        <nav aria-label="Steps">
           <ol className="stepper">
             {steps.map((label, index) => (
               <li
@@ -816,7 +945,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
           )}
           {stopping && (
             <p role="status" className="muted">
-              Waiting for the last request to finish…
+              Waiting for the last step to finish…
             </p>
           )}
           {step < 3 && (
@@ -858,7 +987,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
                 disabled={!source}
                 onClick={() => setStep(1)}
               >
-                Continue to target <span aria-hidden="true">→</span>
+                Continue to your new pod <span aria-hidden="true">→</span>
               </button>
             </div>
           )}
@@ -879,7 +1008,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
           )}
           {step === 2 && (
             <>
-              <section className="options-panel" aria-label="Migration options">
+              <section className="options-panel" aria-label="Options">
                 <OldPodChoice
                   leaving={leaving}
                   closing={source !== null && onPodSpaces(source.root, source.ownerWebId)}
@@ -952,7 +1081,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
               </section>
               <div className="notice">
                 <strong>Planning only reads your pods.</strong> Nothing is written until you review
-                the plan and select Start migration.
+                the plan and select Start the move.
               </div>
               <div className="actions">
                 <button type="button" onClick={() => setStep(1)}>
@@ -966,7 +1095,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
                     void prepare();
                   }}
                 >
-                  Create migration plan <span aria-hidden="true">→</span>
+                  Make the plan <span aria-hidden="true">→</span>
                 </button>
               </div>
             </>
@@ -1010,16 +1139,12 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
                       }}
                     />
                   )}
-                  <p className="muted">
-                    Permission systems:{" "}
-                    <abbr title="Web Access Control (WAC) and Access Control Policies (ACP) describe who can access pod data.">
-                      {plan.sourceSystem.toUpperCase()} → {plan.targetSystem.toUpperCase()}
-                    </abbr>
-                  </p>
                   <PlanReport
                     plan={{ ...plan, report: questions }}
                     people={people}
                     sourceRoot={source?.root ?? ""}
+                    targetRoot={target?.root}
+                    leftOut={leftOut}
                     resolutions={resolutions}
                     onChange={(next) => {
                       setAccepted(false);
@@ -1034,18 +1159,40 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
                       onChange={setAccountChoice}
                     />
                   )}
-                  <div aria-live="polite" className={`notice ${aborted ? "error" : ""}`}>
+                  <details>
+                    <summary>Details</summary>
+                    <p className="muted">
+                      How the pods protect files: {plan.sourceSystem.toUpperCase()} in the old pod,{" "}
+                      {plan.targetSystem.toUpperCase()} in the new one (WAC is Web Access Control,
+                      ACP is Access Control Policies). Permission documents in the old pod:{" "}
+                      {plan.stats.aclDocuments}.
+                    </p>
+                  </details>
+                  <div
+                    aria-live="polite"
+                    className={`notice before-start ${aborted || behind.length ? "error" : ""}`}
+                  >
                     {aborted ? (
-                      <>
-                        <strong>Migration will not run.</strong> You chose to stop it. Change that
-                        choice, or go back.
-                      </>
+                      <p>
+                        <strong>Nothing will be moved.</strong> You chose to stop. Change that
+                        answer, or go back.
+                      </p>
                     ) : nothingLeft ? (
-                      "There are no files to move. Tick at least one under “Choose what to move”."
-                    ) : unresolved ? (
-                      `${unresolved.toLocaleString()} ${unresolved === 1 ? "item still needs" : "items still need"} your choice.`
+                      <p>
+                        There are no files to move. Tick at least one under “Choose what to move”,
+                        or change your answers.
+                      </p>
                     ) : (
-                      "Every choice is made. Confirm below, then start when you are ready."
+                      <>
+                        {(behind.length > 0 || !unresolved) && (
+                          <BeforeStart {...{ plan, behind, leaving }} root={source?.root ?? ""} />
+                        )}
+                        <p>
+                          {unresolved
+                            ? `${unresolved.toLocaleString()} ${unresolved === 1 ? "question still needs" : "questions still need"} your answer.`
+                            : "Every question has an answer. Confirm below, then start when you are ready."}
+                        </p>
+                      </>
                     )}
                   </div>
                   <label className="toggle-option acceptance">
@@ -1055,7 +1202,12 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
                       disabled={unresolved > 0 || aborted}
                       onChange={(event) => setAccepted(event.target.checked)}
                     />
-                    <span>I have reviewed the destination and these choices.</span>
+                    <span>
+                      I have checked where my files go
+                      {behind.length > 0 &&
+                        `, and I know that ${files(behind.length)} will not be copied`}
+                      .
+                    </span>
                   </label>
                   <div className="actions">
                     <button type="button" onClick={() => setStep(2)}>
@@ -1069,7 +1221,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
                         void start();
                       }}
                     >
-                      Start migration
+                      Start the move
                     </button>
                   </div>
                 </>
@@ -1083,7 +1235,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
           )}
           {step === 4 && (
             <>
-              <p>Keep this tab open while the migration runs.</p>
+              <p>Keep this tab open until the move is finished.</p>
               <ProgressView progress={progress} cancelling={cancelling} settingUp={settingUp} />
               <ol className="run-phases">
                 {(["lock", "copy", "grant", "verify"] as const).map((phase) => (
@@ -1093,11 +1245,10 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
                 ))}
               </ol>
               <p className="muted">
-                Cancel stops after the current request. Files already copied remain at the
-                destination.
+                If you stop, files that arrived stay in the new pod. Your old pod keeps everything.
               </p>
               <button type="button" className="danger" disabled={cancelling} onClick={cancel}>
-                Cancel migration
+                Stop the move
               </button>
             </>
           )}
@@ -1116,24 +1267,23 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
                     setStep(0);
                   }}
                 >
-                  Plan another migration
+                  Move something else
                 </button>
               </div>
             </>
           )}
           {storageWarning && (
             <p role="status" className="notice">
-              This browser could not save the run log for reload. Download the report before
-              leaving.
+              This browser can’t keep the report for later. Save it before you leave this page.
             </p>
           )}
         </div>
         {previous && (
           <details className="previous-run">
             <summary>
-              Report from your previous run{" "}
+              Report of your last move{" "}
               {previous.result?.cancelled
-                ? "(cancelled)"
+                ? "(stopped)"
                 : previous.status === "interrupted"
                   ? "(interrupted)"
                   : ""}
@@ -1150,14 +1300,14 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
                 setPrevious(null);
               }}
             >
-              Dismiss previous report
+              Remove this report
             </button>
           </details>
         )}
       </main>
       <footer>
         <span>Made for your Solid data.</span>
-        <span>Experimental software · Review your plan carefully.</span>
+        <span>Experimental software · Check your plan carefully.</span>
       </footer>
     </div>
   );

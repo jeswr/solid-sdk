@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -12,6 +13,7 @@ import {
   readOldAccount,
 } from "../../src/auth/account.js";
 import type { MigrationPlan, MigrationResult, PodSide } from "../../src/engine/index.js";
+import { reasons } from "../../src/engine/places.js";
 import { createPodHttp } from "../../src/engine/pod-http.js";
 
 const client = vi.hoisted(() => ({ create: vi.fn() }));
@@ -136,10 +138,8 @@ describe("where things are now", () => {
     expect(arrived(plan, result({}), `${fresh}empty/`)).toBe(true);
     expect(arrived(plan, result({}), `${fresh}unknown/`)).toBe(false);
     const skipped = (reason: string) => result({ skipped: [{ url: `${old}tasks/`, reason }] });
-    expect(
-      arrived(plan, skipped("Already at the destination; kept as it is"), `${fresh}tasks/`),
-    ).toBe(true);
-    expect(arrived(plan, skipped("You left it out"), `${fresh}tasks/`)).toBe(false);
+    expect(arrived(plan, skipped(reasons.already), `${fresh}tasks/`)).toBe(true);
+    expect(arrived(plan, skipped(reasons.leftOut), `${fresh}tasks/`)).toBe(false);
   });
 });
 

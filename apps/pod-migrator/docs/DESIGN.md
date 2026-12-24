@@ -392,6 +392,13 @@ ancestor policies behind a denial that will be replaced. Existing paths kept by 
 root merges retain their actual documents. No proof may rely on an orphan ACR denial after locking
 has replaced that ACR. Every partial execution state must remain safe.
 
+One state is judged differently. On a WAC target, a new item under a folder that is kept is empty
+until it is locked, and only then do the folder's default rules apply to it. If those let more
+people *read*, they learn its name, which the folder's listing shows them anyway, so Read alone is
+allowed for that one step. Anything that lets others append, write or control is still refused, as
+is an orphan ACL already waiting at the new address. ACP adds member rules for good, so there is
+no such step on an ACP target.
+
 CSS applies Write→Append implication after ACP denial subtraction. To keep this representable,
 translated denials of either mode deny both; existing target denials of just one mode are refused.
 CSS supplies no owner/creator/VC matcher context: uncertain exclusions cannot weaken a source
@@ -422,8 +429,8 @@ controls the target pod.
 | Unreadable, ambiguous or shared target ACL/ACR | — | — | `acl-unreadable`: **skip the resource** / **abort**. Owner-only cannot remove unproven existing restrictions or additive ancestor grants |
 | Unknown source access-control system | — | — | `acl-system-unknown`: **owner-only for everything** / **abort** |
 | Unknown target access-control system or unestablished ACP implementation | — | — | `acl-system-unknown`: **abort** |
-| Target path already exists | — | — | file `target-exists`: **skip** (**overwrite** is suggested for an empty file whose source has content, as an interrupted run leaves) / **overwrite content, keep target permissions** / **abort**. Folder `target-exists`: **per-resource** (keep the folder and its permissions; copy its contents with their own explicit controls, each proven no wider than its source, including while still empty; when the folder itself admits someone the source folder does not, they could list or change its contents, so the plan warns and suggests **skip**) / **skip the folder and subtree** / **abort** |
-| Target WebID profile document, target root ACL/ACR | never overwritten | never overwritten | `protected-target`: **skip** / **merge grants** (root only, when the existing controls are readable, exclusive and proven safe: add translated root grants while keeping owner Control) / **abort** |
+| Target path already exists | — | — | Same content: info item, not copied again. File with other content, `target-exists`: **per-resource** (keep both: copy it to a free `name-from-old-pod.ext` beside it, with its own controls) / **skip** / **overwrite content, keep target permissions** (suggested for an empty file whose source has content, as an interrupted run leaves) / **abort**. Folder, `target-exists`: **per-resource** (keep the folder and its permissions; copy its contents with their own explicit controls; when more people can read the folder, the plan warns that they see the names) / **skip the folder and subtree** / **abort**. A folder that would let others append, write or control more than the source folder did, or whose ACP member rules would widen a file, is never used: its contents go to a new `folder-from-old-pod/` beside it, with an info item. A later run finds that folder again |
+| Target WebID profile document, target root ACL/ACR | never overwritten | never overwritten | `protected-target`: **keep both** as above (a file that differs) / **skip** / **merge grants** (root only, when the existing controls are readable, exclusive and proven safe: add translated root grants while keeping owner Control) / **abort** |
 | A name the target can't hold: a file beside a folder of the same name, two spellings of one name, an encoded slash, a broken or double percent escape, `$.` before the extension (not on ESS) | — | — | `name-conflict`: **skip** (a folder with all it holds) / **abort**. Never a failed run |
 | Source `.meta` / description resources | not copied | not copied | info item |
 

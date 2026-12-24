@@ -465,7 +465,7 @@ input[type="radio"] {
 }
 .stats {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
   border: 1px solid var(--border);
   border-radius: 0.8rem;
   margin: 1.5rem 0;
@@ -520,6 +520,7 @@ summary {
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem 1rem;
+  margin-bottom: 0.8rem;
 }
 .report-path {
   min-width: 0;
@@ -913,4 +914,10 @@ progress {
 }
 .connection-sign-in > .notice {
   margin-top: 0;
+}
+.suggestions .primary {
+  margin-top: 0.4rem;
+}
+.notice.before-start {
+  font-size: 0.95rem;
 }

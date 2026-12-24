@@ -4,6 +4,8 @@ import { inventoryPod } from "@jeswr/pod-export";
 import { Container, Group } from "@solid/object";
 import { DataFactory } from "n3";
 import { detectAccessSystem, readAccess } from "./access.js";
+import { type MovedContent, movedContent } from "./content.js";
+import { nameBeside, notCopied, withPlaces } from "./places.js";
 import {
   assertNotWider,
   effectiveMembers,
@@ -14,7 +16,7 @@ import {
   unionPolicies,
 } from "./policy.js";
 import { aclLink, links, parent, parse, requireOk } from "./rdf.js";
-import { ResourceReadError } from "./resource-body.js";
+import { ResourceReadError, readResourceBytes } from "./resource-body.js";
 import { type AcpDialect, isPolicyTooComplex } from "./systems/acp.js";
 import { assertSpecificAccess, targetAccessLinks } from "./target-access.js";
 import { isMovableName, targetUrlFor } from "./target-url.js";
@@ -69,16 +71,10 @@ export interface ExecutionState {
     decision?: OptionId;
     skipped: boolean;
     leftOut: boolean;
+    /** A folder that is there already: it stays as it is, and its contents go into it. */
+    kept: boolean;
   }[];
 }
-/** Kinds whose "skip" leaves out the item itself, and everything in it when it is a folder. */
-const SKIPS_CONTENT = new Set<string>([
-  "acl-unreadable",
-  "too-complex",
-  "protected-target",
-  "target-exists",
-  "name-conflict",
-]);
 const plans = new WeakMap<MigrationPlan, PlanState>();
 export const executions = new WeakMap<ExecutablePlan, ExecutionState>();
 function bound(side: PodSide): PodSide {
@@ -105,13 +101,23 @@ function admits(...args: Parameters<typeof assertNotWider>): boolean {
     return false;
   }
 }
+/** What a policy lets people do beyond looking. */
+function changesOnly(policy: EffectivePolicy): EffectivePolicy {
+  const grants = policy.grants.map((rule) => ({
+    ...rule,
+    modes: new Set([...rule.modes].filter((mode) => mode !== "read")),
+  }));
+  return { ...policy, grants };
+}
 function decisionFor(
   plan: MigrationPlan,
   resolutions: Resolutions,
   url: string,
   kind: string,
 ): OptionId | undefined {
-  const item = plan.report.find((item) => item.resourceUrl === url && item.kind === kind);
+  const item = plan.report.find(
+    (item) => item.resourceUrl === url && item.kind === kind && item.severity === "needs-decision",
+  );
   return item && resolutions[item.id];
 }
 async function buildPlan(opts: {
@@ -276,32 +282,6 @@ async function buildPlan(opts: {
   const targetHeads = new Map<string, Response>();
   const targetDocs = new Map<string, AccessDocument | undefined>();
   const targetErrors = new Set<string>();
-  for (const item of resources) {
-    let url: string | undefined = item.resource.targetUrl;
-    while (url !== undefined) {
-      if (!targetHeads.has(url)) {
-        const head = await target.http.head(url, { signal: opts.signal });
-        if (head.status !== 404) requireOk(head, url);
-        targetHeads.set(url, head);
-        if (targetSystem !== "unknown")
-          try {
-            targetDocs.set(
-              url,
-              await readAccess(target, url, targetSystem, opts.signal, undefined, true),
-            );
-          } catch {
-            opts.signal?.throwIfAborted();
-            targetErrors.add(url);
-          }
-      }
-      url = parent(url, target.root);
-    }
-  }
-  if (
-    destination !== target.root &&
-    !(targetHeads.get(parent(destination, target.root) as string) as Response).ok
-  )
-    throw new TypeError("Target container parent must already exist");
   const groups = new Map<string, string[]>();
   for (const doc of sourceDocs.values())
     for (const subject of doc?.policy.grants.flatMap((rule) => rule.who.flat()) ?? [])
@@ -328,6 +308,173 @@ async function buildPlan(opts: {
       }
   const targetInventory = await targetAccessLinks(target, opts.signal);
   const present = new Set(targetInventory.keys());
+  const hasError = (url: string, root: string, errors: Set<string>) => {
+    let current: string | undefined = url;
+    while (current !== undefined) {
+      if (errors.has(current)) return true;
+      current = parent(current, root);
+    }
+    return false;
+  };
+  /** Reads an address in the new pod, and every folder above it, once. */
+  const visit = async (address: string): Promise<Response> => {
+    let url: string | undefined = address;
+    while (url !== undefined) {
+      if (!targetHeads.has(url)) {
+        const head = await target.http.head(url, { signal: opts.signal });
+        if (head.status !== 404) requireOk(head, url);
+        targetHeads.set(url, head);
+        if (targetSystem !== "unknown")
+          try {
+            targetDocs.set(
+              url,
+              await readAccess(target, url, targetSystem, opts.signal, undefined, true),
+            );
+          } catch {
+            opts.signal?.throwIfAborted();
+            targetErrors.add(url);
+          }
+      }
+      url = parent(url, target.root);
+    }
+    return targetHeads.get(address) as Response;
+  };
+  const proof = { sourceOwner: source.ownerWebId, targetOwner: target.ownerWebId, groups };
+  const sourceAccess = (url: string): EffectivePolicy =>
+    hasError(url, source.root, sourceErrors)
+      ? emptyPolicy()
+      : effectivePolicy(sourceSystem, url, source.root, sourceDocs, source.implementation);
+  const planned = resources.map((item) => item.resource);
+  const held = Map.groupBy(planned, (resource) => parent(resource.sourceUrl, source.root));
+  const placeOf = new Map<string, PlannedResource>();
+  const bare = (url: string) => (url.endsWith("/") ? url.slice(0, -1) : url);
+  const otherForm = (url: string) => (url.endsWith("/") ? bare(url) : `${url}/`);
+  /** Names next to an item's place that nothing else in this plan wants, in order. */
+  function* namesBeside(resource: PlannedResource): Generator<string, never> {
+    const wanted = resource.targetUrl;
+    const holder = parent(resource.sourceUrl, source.root) as string;
+    const place = placeOf.get(holder)?.targetUrl as string;
+    const used = new Set(
+      (held.get(holder) as PlannedResource[])
+        .filter((sibling) => sibling !== resource)
+        .flatMap((sibling) => [
+          targetUrlFor(sibling.sourceUrl, holder, place),
+          sibling.targetUrl,
+          sibling.besideUrl ?? "",
+        ])
+        .map(bare),
+    );
+    for (let attempt = 1; ; attempt++) {
+      const url = nameBeside(wanted, attempt);
+      if (!used.has(bare(url)) && !present.has(otherForm(url))) yield url;
+    }
+  }
+  /**
+   * Whether the old folder's contents can go into a folder that is there: nobody may be able to
+   * change more in it than before, and each item must be able to have its own rules. That others
+   * can see the names in it is for the person to accept.
+   */
+  const canHold = (folder: string, url: string): boolean => {
+    // Rules that can't be read are a question of their own.
+    if (hasError(url, target.root, targetErrors)) return true;
+    // In WAC an item's own rules replace the folder's, which count only while the item is new and
+    // empty. In ACP the folder's rules for its members are always added.
+    const replaced = targetSystem === "wac";
+    const members = effectiveMembers(targetSystem, url, target.root, targetDocs);
+    const passedOn = replaced ? changesOnly(members) : members;
+    const contents = replaced
+      ? (held.get(folder) ?? [])
+      : planned.filter((item) => item.sourceUrl.startsWith(folder) && item.sourceUrl !== folder);
+    const own = effectivePolicy(targetSystem, url, target.root, targetDocs);
+    return (
+      admits(sourceAccess(folder), changesOnly(own), proof) &&
+      contents.every((item) => admits(sourceAccess(item.sourceUrl), passedOn, proof))
+    );
+  };
+  // Folders first: what is in them follows.
+  for (const resource of planned) {
+    const holder = parent(resource.sourceUrl, source.root);
+    if (holder !== undefined)
+      resource.targetUrl = targetUrlFor(
+        resource.sourceUrl,
+        holder,
+        (placeOf.get(holder) as PlannedResource).targetUrl,
+      );
+    await visit(resource.targetUrl);
+    if (resource.kind !== "container") continue;
+    placeOf.set(resource.sourceUrl, resource);
+    if (resource.targetUrl === target.root) continue;
+    const wanted = resource.targetUrl;
+    const beside = namesBeside(resource);
+    while ((await visit(resource.targetUrl)).ok && !canHold(resource.sourceUrl, resource.targetUrl))
+      resource.targetUrl = beside.next().value;
+    if (resource.targetUrl !== wanted)
+      report.push(
+        reportItem(
+          "target-exists",
+          resource.sourceUrl,
+          `${wanted} would let other people do more with this folder than before, so it goes to ${resource.targetUrl} instead.`,
+          ["acknowledge"],
+          "moved",
+        ),
+      );
+  }
+  if (
+    destination !== target.root &&
+    !(targetHeads.get(parent(destination, target.root) as string) as Response).ok
+  )
+    throw new TypeError("Target container parent must already exist");
+  const content: MovedContent = {
+    source,
+    target,
+    rewriteIris: opts.rewriteIris ?? false,
+    rewriteWebId: opts.rewriteWebId ?? false,
+    places: new Map(planned.map((resource) => [resource.sourceUrl, resource.targetUrl])),
+    signal: opts.signal,
+    onGraphProofOnly: () => {}, // Only compared here. The copy reads it again, and says so.
+  };
+  /** Whether the new pod's file is this very file, or an empty one an interrupted run left. */
+  const compare = async (from: string, to: string): Promise<"same" | "empty" | "different"> => {
+    try {
+      const { bytes, contentType } = await movedContent(from, to, content);
+      const length = (targetHeads.get(to) as Response).headers.get("content-length");
+      if (length === "0" && bytes.length) return "empty";
+      const there = await target.http.get(to, { accept: contentType, signal: opts.signal });
+      await readResourceBytes(there, to, { expected: bytes });
+      return "same";
+    } catch {
+      opts.signal?.throwIfAborted();
+      return "different"; // Nothing is lost by keeping both.
+    }
+  };
+  const unfinished = new Set<string>();
+  for (const [index, resource] of planned.entries()) {
+    if (
+      resource.kind !== "resource" ||
+      !(await visit(resource.targetUrl)).ok ||
+      hasError(resource.targetUrl, target.root, targetErrors)
+    )
+      continue;
+    opts.onProgress?.({
+      phase: "plan",
+      done: index,
+      total: planned.length,
+      current: resource.sourceUrl,
+    });
+    const found = await compare(resource.sourceUrl, resource.targetUrl);
+    if (found === "empty") unfinished.add(resource.sourceUrl);
+    if (found === "same") resource.already = true;
+    const beside = namesBeside(resource);
+    while (!resource.already && !resource.besideUrl) {
+      const url = beside.next().value;
+      if (!(await visit(url)).ok) resource.besideUrl = url;
+      else if ((await compare(resource.sourceUrl, url)) === "same") {
+        // An earlier run kept both.
+        resource.targetUrl = url;
+        resource.already = true;
+      }
+    }
+  }
   for (const [url, head] of targetHeads) {
     const acl = aclLink(head, url, target.root);
     if (acl) targetInventory.set(url, acl);
@@ -346,12 +493,11 @@ async function buildPlan(opts: {
     const { sourceUrl, targetUrl, kind } = resource;
     // Everything inside a folder that can't be copied goes with it, without another question.
     if (conflicted.some((folder) => sourceUrl.startsWith(folder))) continue;
-    const otherForm = kind === "container" ? targetUrl.slice(0, -1) : `${targetUrl}/`;
     if (
       targetUrl !== target.root &&
       (taken.has(targetUrl) ||
-        present.has(otherForm) ||
-        (kind === "resource" && folders.has(otherForm)))
+        present.has(otherForm(targetUrl)) ||
+        (kind === "resource" && folders.has(otherForm(targetUrl))))
     ) {
       if (kind === "container") conflicted.push(sourceUrl);
       report.push(
@@ -366,14 +512,6 @@ async function buildPlan(opts: {
     taken.add(targetUrl);
   }
   const states: ResourceState[] = [];
-  const hasError = (url: string, root: string, errors: Set<string>) => {
-    let current: string | undefined = url;
-    while (current !== undefined) {
-      if (errors.has(current)) return true;
-      current = parent(current, root);
-    }
-    return false;
-  };
   for (const { resource } of resources) {
     const unreadable = hasError(resource.sourceUrl, source.root, sourceErrors);
     if (unreadable && !sourceErrors.has(resource.sourceUrl))
@@ -387,15 +525,7 @@ async function buildPlan(opts: {
             : ["owner-only", "skip", "abort"],
         ),
       );
-    const sourceEffective = unreadable
-      ? emptyPolicy()
-      : effectivePolicy(
-          sourceSystem,
-          resource.sourceUrl,
-          source.root,
-          sourceDocs,
-          source.implementation,
-        );
+    const sourceEffective = sourceAccess(resource.sourceUrl);
     const sourceMembers =
       unreadable || resource.kind === "resource"
         ? emptyPolicy()
@@ -421,13 +551,7 @@ async function buildPlan(opts: {
     const targetHead = targetHeads.get(resource.targetUrl) as Response;
     const exists = targetHead.ok;
     // Contents are proven one by one, but a kept folder's own rules also show their names.
-    const noWider =
-      exists &&
-      admits(sourceEffective, targetEffective, {
-        sourceOwner: source.ownerWebId,
-        targetOwner: target.ownerWebId,
-        groups,
-      });
+    const noWider = exists && admits(sourceEffective, targetEffective, proof);
     const wider = exists && resource.kind === "container" && !noWider;
     const widerFolder = wider ? { widerFolder: true as const } : {};
     // Never written, so nothing about its own or its members' translation is left to decide.
@@ -446,7 +570,18 @@ async function buildPlan(opts: {
         targetUnreadable = true;
       }
     }
-    if (
+    const keepBoth = resource.besideUrl !== undefined && !targetUnreadable;
+    if (resource.already)
+      report.push(
+        reportItem(
+          "target-exists",
+          resource.sourceUrl,
+          `The same file is already at ${resource.targetUrl}, so it is not copied again.`,
+          ["acknowledge"],
+          "already",
+        ),
+      );
+    else if (
       resource.targetUrl === target.root ||
       protectedAuxiliaries.has(resource.targetUrl) ||
       isProfileDocument(target.ownerWebId, resource.targetUrl)
@@ -458,7 +593,9 @@ async function buildPlan(opts: {
           "The target root and target WebID document are protected. Root merging preserves existing member controls and requires a safety proof.",
           resource.targetUrl === target.root && !targetUnreadable
             ? ["skip", "merge", "abort"]
-            : ["skip", "abort"],
+            : keepBoth
+              ? ["per-resource", "skip", "abort"]
+              : ["skip", "abort"],
         ),
         ...widerFolder,
       });
@@ -469,21 +606,16 @@ async function buildPlan(opts: {
           resource.sourceUrl,
           resource.kind === "container"
             ? "This target container already exists. It and its permissions stay as they are; its contents can be copied into it with their own explicit controls, subject to the safety proof."
-            : "This target path already exists. Overwrite retains its current permissions and requires a safety proof and ETag.",
+            : `A different file is at this path in the target. The source file can be copied to ${resource.besideUrl} with its own controls. Overwrite retains the current permissions and requires a safety proof and ETag.`,
           targetUnreadable
             ? ["skip", "abort"]
             : resource.kind === "container"
-              ? wider
-                ? ["skip", "per-resource", "abort"]
-                : ["per-resource", "skip", "abort"]
+              ? ["per-resource", "skip", "abort"]
               : // An empty file where the source has content is what an interrupted copy leaves.
                 // Suggest finishing it only where its permissions and ETag allow that.
-                noWider &&
-                  targetHead.headers.get("etag") &&
-                  targetHead.headers.get("content-length") === "0" &&
-                  resource.size
-                ? ["overwrite", "skip", "abort"]
-                : ["skip", "overwrite", "abort"],
+                noWider && targetHead.headers.get("etag") && unfinished.has(resource.sourceUrl)
+                ? ["overwrite", "per-resource", "skip", "abort"]
+                : ["per-resource", "skip", "overwrite", "abort"],
         ),
         ...widerFolder,
       });
@@ -565,7 +697,7 @@ async function buildPlan(opts: {
   const plan: MigrationPlan = {
     sourceSystem,
     targetSystem,
-    resources: resources.map((item) => item.resource),
+    resources: planned,
     report: [...new Map(report.map((item) => [item.id, item])).values()],
     agents: [
       ...new Set(
@@ -619,6 +751,20 @@ export async function planMigration(opts: Parameters<typeof buildPlan>[0]): Prom
     };
   }
 }
+/** A file that is copied next to the one that is there: nothing is at its address yet. */
+function atNewAddress(state: PlanState, url: string): Partial<ResourceState> {
+  return {
+    exists: false,
+    targetDocument: state.targetDocuments.get(url),
+    targetEffective: effectivePolicy(
+      state.targetSystem,
+      url,
+      state.target.root,
+      state.targetDocuments,
+    ),
+    targetEtag: undefined,
+  };
+}
 /** `leaveOut` names source files, or folders with all they hold; their questions need no answer. */
 export function finalizePlan(
   plan: MigrationPlan,
@@ -648,9 +794,14 @@ export function finalizePlan(
       throw new TypeError(`Resolve report item: ${item.id}`);
   }
   const unknown = plan.sourceSystem === "unknown";
-  const selected = state.resources.map((resourceState) => {
-    const { resource } = resourceState;
-    const related = plan.report.filter((item) => item.resourceUrl === resource.sourceUrl);
+  const placed = withPlaces(plan, resolutions);
+  const out = notCopied(plan, resolutions, leaveOut, state.target.root);
+  const selected = state.resources.map((planned, index): ExecutionState["resources"][number] => {
+    const resource = placed.resources[index] as PlannedResource;
+    const resourceState: ResourceState =
+      resource.targetUrl === planned.resource.targetUrl
+        ? planned
+        : { ...planned, resource, ...atNewAddress(state, resource.targetUrl) };
     const protectedDecision = decisionFor(
       plan,
       resolutions,
@@ -660,25 +811,9 @@ export function finalizePlan(
     const existingDecision = decisionFor(plan, resolutions, resource.sourceUrl, "target-exists");
     // An existing container is never written, like the skipped root: only its contents are active.
     // Unlike "skip" this does not cascade; every descendant is still proven against its policies.
-    const keptContainer = existingDecision === "per-resource";
+    const kept = existingDecision === "per-resource" && resource.kind === "container";
     const leftOut = left(resource.sourceUrl);
-    const skip =
-      leftOut ||
-      keptContainer ||
-      state.resources.some(
-        (ancestor) =>
-          ancestor.resource.kind === "container" &&
-          ancestor.resource.targetUrl !== state.target.root &&
-          ancestor !== resourceState &&
-          resource.sourceUrl.startsWith(ancestor.resource.sourceUrl) &&
-          plan.report.some(
-            (item) =>
-              item.resourceUrl === ancestor.resource.sourceUrl &&
-              SKIPS_CONTENT.has(item.kind) &&
-              resolutions[item.id] === "skip",
-          ),
-      ) ||
-      related.some((item) => SKIPS_CONTENT.has(item.kind) && resolutions[item.id] === "skip");
+    const skip = kept || resource.already === true || out.has(resource.sourceUrl);
     const translationContext: TranslationContext = {
       resourceUrl: resource.sourceUrl,
       sourceOwner: state.source.ownerWebId,
@@ -724,12 +859,13 @@ export function finalizePlan(
       policy,
       skipped: skip,
       leftOut,
+      kept,
       decision: protectedDecision ?? existingDecision,
     };
   });
   proveExecutionPhases(state, selected, state.targetDocuments);
   const executable: ExecutablePlan = Object.freeze({
-    plan: structuredClone(plan),
+    plan: structuredClone(placed),
     resolutions: Object.freeze({ ...resolutions }),
   });
   executions.set(executable, { state, resources: structuredClone(selected) });
@@ -751,7 +887,7 @@ export function proveExecutionPhases(
     targetOwner: state.target.ownerWebId,
     groups: state.groups,
   };
-  const prove = () => {
+  const prove = (created?: ExecutionState["resources"][number]) => {
     for (const entry of present) {
       const actual = effectivePolicy(
         state.targetSystem,
@@ -759,7 +895,10 @@ export function proveExecutionPhases(
         state.target.root,
         documents,
       );
-      assertNotWider(entry.state.sourceEffective, actual, context);
+      // A new, still empty item under a folder that shows its contents gives away only its name.
+      const own = documents.get(entry.state.resource.targetUrl);
+      const shown = state.targetSystem === "wac" && entry === created && !own;
+      assertNotWider(entry.state.sourceEffective, shown ? changesOnly(actual) : actual, context);
       assertNotWider(actual, ownerPolicy(state.target.ownerWebId));
     }
   };
@@ -771,7 +910,7 @@ export function proveExecutionPhases(
   for (const entry of [...containers, ...files]) {
     if (entry.state.exists) continue;
     present.add(entry);
-    prove(); // Empty creation, including any pre-existing orphan access document.
+    prove(entry); // Empty creation, including any pre-existing orphan access document.
     documents.set(entry.state.resource.targetUrl, {
       policy: ownerPolicy(state.target.ownerWebId, entry.state.resource.kind === "container"),
     });

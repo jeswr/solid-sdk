@@ -1,16 +1,15 @@
 // AUTHORED-BY Claude Opus 5.6
 import { useId, useMemo, useState } from "react";
 import type { MigrationPlan } from "../App.js";
-import { type Entry, formatSize, inside, planTree, selection } from "./leaving.js";
+import { files as count, type Entry, formatSize, inside, planTree, selection } from "./leaving.js";
 import { podPath } from "./report-words.js";
 
 const PAGE = 100;
 /** A file this big is worth naming: some services refuse single files over a limit. */
 const LARGE = 25_000_000;
 
-const count = (files: number) => `${files.toLocaleString()} ${files === 1 ? "file" : "files"}`;
 const sizeOf = (bytes: number, unknown: number) =>
-  `${unknown ? "at least " : ""}${formatSize(bytes)}`;
+  unknown && !bytes ? "size not known" : `${unknown ? "at least " : ""}${formatSize(bytes)}`;
 
 function Branch({
   entries,
@@ -83,7 +82,7 @@ function Row({
         </label>
         <span className="muted">
           {entry.folder && `${count(entry.files)}, `}
-          {!entry.folder && entry.unknown ? "size not known" : sizeOf(entry.bytes, entry.unknown)}
+          {sizeOf(entry.bytes, entry.unknown)}
         </span>
         {entry.children.length > 0 && (
           <button
@@ -144,21 +143,21 @@ export function WhatMoves({
           <dd>{folders.toLocaleString()}</dd>
         </div>
         <div>
-          <dt>{unknown ? "Size, at least" : "Size"}</dt>
-          <dd>{formatSize(bytes)}</dd>
-        </div>
-        <div>
-          <dt>Permission documents</dt>
-          <dd>{plan.stats.aclDocuments}</dd>
+          <dt>{unknown && bytes ? "Size, at least" : "Size"}</dt>
+          <dd>{unknown && !bytes ? "Not known" : formatSize(bytes)}</dd>
         </div>
       </dl>
       <section className="report-item" aria-label="What to move">
         <p>
-          <strong>Your new pod needs room for {sizeOf(bytes, unknown)}.</strong> Many services limit
-          how much a pod holds. This app can’t see that limit, so check it with your new service. If
-          the pod fills up, the move stops and tells you what was copied.
+          <strong>
+            {unknown && !bytes
+              ? "The old pod does not say how big your files are."
+              : `Your new pod needs room for ${sizeOf(bytes, unknown)}.`}
+          </strong>{" "}
+          Many services limit how much a pod holds. This app can’t see that limit, so check it with
+          your new service. If the pod fills up, the move stops and tells you what was copied.
         </p>
-        {unknown > 0 && (
+        {unknown > 0 && bytes > 0 && (
           <p className="muted">
             The old pod did not say how big {count(unknown)} {unknown === 1 ? "is" : "are"}.
           </p>
