@@ -301,6 +301,20 @@ isOwnerOnlyConflictError(error: unknown): error is OwnerOnlyConflict
   when exposed the document holding the first non-owner rule; `evaluated` lists every access
   document read, nearest first.
 
+### WAC code on a pod with ACP: `createWacView`
+
+`createWacView({ fetch, root, publicFetch })` returns a `fetch` for code that reads and writes
+access rules as WAC documents. On a server with WAC it changes nothing. Where the server links an
+ACR (`Link: <x.acr>; rel="acl"`), the link becomes `x.acl` and that address answers with WAC:
+
+- **Reading** gives the resource's own rules together with what the folders above pass on, because
+  ACP adds rules up. It includes what the public gets from above the pod, asked with `publicFetch`
+  (which must carry no credentials).
+- **Writing** is conditional on an ETag the view has shown, and stores an ACR with the same meaning.
+- **Refusing.** What either model cannot say exactly is refused rather than approximated:
+  ACP deny rules, client, issuer or credential conditions, WAC groups and origins, and removing
+  access that a folder above gives. The call rejects, and `wacViewRefusal(error)` gives the reason.
+
 ### Inheritance, as implemented
 
 A WAC resource's own ACL decides when it exists, and only a revalidated HEAD 404 means absent.

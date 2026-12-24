@@ -231,7 +231,8 @@ first decisive answer ends the walk. While no container has been passed:
   Any other such container ends the walk with nothing learned.
 - Anything else (404, redirect, 5xx, 429, network failure) ends the walk with nothing learned.
 - The origin root is never learned, even when the WebID document sits directly in it: an
-  origin-root storage is a shared server storage, not one user's.
+  origin-root storage is a shared server storage, not one user's. The exception is a pod with a
+  hostname of its own (below).
 
 Once any container has been passed, the walk may already be above the user's own storage: a private
 pod root and a broader server storage look the same from outside. Past that point only a nested pod
@@ -253,6 +254,14 @@ a shared server storage at a path prefix (`/solid/profile/card` under a claimed 
 this way, and credentials could then go to that whole storage on the same origin; CSS does not make such
 WebIDs. Any other document path under a claimed root still learns nothing: those users add
 `pim:storage` to their profile, or the app configures `boundary.roots`.
+
+A server that gives every pod a hostname of its own (CSS `subdomain.json`) describes itself on the
+hostname directly above: `https://alice.pod.example/profile/card` links the description at
+`https://pod.example/.well-known/solid`. That document says nothing about Alice's pod and is not
+read. The link shows that her origin holds one pod, so the origin root is learned (`storage-type`)
+when the WebID document is exactly `<origin>/profile/card`, the root self-identifies on a 2xx
+response with the same description link, and nothing nearer self-identifies. A description on any
+other origin (a sibling, two levels up, another port or scheme) still learns nothing.
 
 Nothing is learned if the profile lists any `pim:storage` (even only ineligible ones), or if
 `boundary.automatic` is `false`. It never reaches another origin, a sibling or a descendant of the
@@ -461,9 +470,12 @@ fails at password enrollment, because its derived login ID exists: CSS answers 4
 reports `username-taken` at step `password` (`weak-password` comes only from the local policy
 check, before any request). CSS 7 needs a login method before pod creation and removes the
 login-less account this leaves after 30 minutes. If only the pod name is taken, CSS's 400
-pod-name conflict becomes `username-taken` unless a re-probe sees 404.
+pod-name conflict becomes `username-taken` unless a re-probe sees 404 (and nothing answers at the
+pod's own hostname, below).
 Other statuses, redirects and network failures throw. `previewUrls` is pure and returns
 `{ pod: '<podHost>/<name>/', webId: '<pod>profile/card#me' }`; invalid names throw.
+The server decides where the pod goes: `register` accepts the previewed address or the same name as a
+hostname (`https://<name>.<podHost host>/`, CSS `subdomain.json`) and refuses any other.
 
 CSS requires an email-shaped password login ID. With this username-only contract, it is
 `<username>@registration.invalid`, exposed as `created.loginId` in progress/errors. Show that

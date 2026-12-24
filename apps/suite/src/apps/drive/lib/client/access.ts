@@ -904,22 +904,35 @@ function materializeAccess(own: OwnAccess, resource: string): OwnAccess {
   return { ...own, dataset };
 }
 
-/** Every single permission a WAC document states: scope, target, principal, conditions, mode. */
-function permissions(dataset: Store): Set<string> {
+const SCOPES = ["accessTo", "default", "defaultForNew"] as const;
+/**
+ * Every single permission a WAC document states: scope, target, principal, conditions, mode.
+ * Nothing when the document states anything else, which cannot be compared this way.
+ */
+function permissions(dataset: Store): Set<string> | undefined {
   const stated = new Set<string>();
+  let understood = 0;
   for (const authorization of new AclResource(dataset, DataFactory).authorizations) {
     const rule = new WritableAuthorization(authorization as Term, dataset, DataFactory);
-    const modes = new Set(rule.values(`${ACL}mode`));
-    if (modes.has(`${ACL}Write`)) modes.add(`${ACL}Append`);
-    const origins = [...rule.values(`${ACL}origin`)].sort();
-    for (const scope of ["accessTo", "default", "defaultForNew"])
-      for (const target of rule.values(ACL + scope))
-        for (const selector of [...SELECTORS, "origin"])
-          for (const agent of rule.values(ACL + selector))
-            for (const mode of modes)
-              stated.add(JSON.stringify([scope, target, selector, agent, origins, mode]));
+    const terms = (names: readonly string[]) =>
+      names.flatMap((name) =>
+        [...rule.values(`${ACL}${name}`)].map((value) => [name, value] as const),
+      );
+    const [scopes, agents, origins, modes] = [
+      terms(SCOPES),
+      terms(SELECTORS),
+      terms(["origin"]),
+      terms(["mode"]),
+    ];
+    understood += 1 + scopes.length + agents.length + origins.length + modes.length;
+    const conditions = origins.map(([, origin]) => origin).sort();
+    const allowed = new Set(modes.map(([, mode]) => mode));
+    if (allowed.has(`${ACL}Write`)) allowed.add(`${ACL}Append`);
+    for (const scope of scopes)
+      for (const agent of [...agents, ...origins])
+        for (const mode of allowed) stated.add(JSON.stringify([scope, agent, conditions, mode]));
   }
-  return stated;
+  return understood === dataset.size ? stated : undefined;
 }
 
 /**
@@ -929,7 +942,11 @@ function permissions(dataset: Store): Set<string> {
 export function samePolicy(expected: Store, actual: Store): boolean {
   if (sameGraph(expected, actual)) return true;
   const [left, right] = [permissions(expected), permissions(actual)];
-  return left.size === right.size && [...left].every((permission) => right.has(permission));
+  return (
+    left !== undefined &&
+    left.size === right?.size &&
+    [...left].every((permission) => right.has(permission))
+  );
 }
 
 /** Rebase ACL targets with distinct rule identities, preserving principals and conditions. */

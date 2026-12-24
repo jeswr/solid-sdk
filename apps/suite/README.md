@@ -96,8 +96,8 @@ set-ups with ACP; the nightly gate runs every journey on all five combinations b
 
 Nightly: 7, 7 with ACP, 7 with subdomains, 8, and 8 with ACP. `e2e/live/known-gaps.ts` lists what is
 expected to fail where. Such a journey still runs, and fails the run once it passes, so remove its
-entry with the fix. Node Solid Server is not in the list: its `/authorize` refuses Client Identifier
-Documents, so no suite app can sign in there (`scripts/sign-in-live/README.md`).
+entry with the fix. Node Solid Server is not in the list: no suite app can sign in there
+(`scripts/sign-in-live/README.md` says why).
 
 ### Journeys on a hosted service
 
