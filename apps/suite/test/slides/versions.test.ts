@@ -16,11 +16,13 @@ const setup = async () => {
     root: DEMO_ROOT,
     seed: await buildDemoSeed(Date.now(), { calendar: false }),
   });
-  const state = { time: Date.UTC(2026, 11, 24, 9), refuse: false };
+  const state = { time: Date.UTC(2026, 11, 24, 9), refuse: false, unreadable: false };
   const http: typeof fetch = async (input, init) =>
     state.refuse && String(input).includes("/.versions/")
       ? new Response(null, { status: 507 })
-      : pod.fetch(input, init);
+      : state.unreadable
+        ? new Response(null, { status: 503 })
+        : pod.fetch(input, init);
   const session: PodSession = {
     mode: "demo",
     fetch: http,
@@ -114,4 +116,18 @@ it("refuses a version that isn't a presentation", async () => {
       url: `${DEMO_ROOT}settings/privateTypeIndex.ttl`,
     } as never),
   ).rejects.toThrow("This version can't be opened");
+});
+
+it("doesn't stop a save when what it replaces can't be read, but says so when asked for a version", async () => {
+  const { opened, versions, state } = await setup();
+  const item = await opened.create(named("Kept"));
+  state.unreadable = true;
+  await expect(versions.keep(item.url)).resolves.toBeUndefined();
+  await expect(versions.keep(item.url, { now: true })).rejects.toThrow();
+  state.unreadable = false;
+  await versions.keep(item.url);
+  const [version] = await versions.list(item.url);
+  // A store that didn't record what the copy is: every presentation is Turtle.
+  const { contentType: _, ...bare } = version as NonNullable<typeof version>;
+  expect((await versions.open(item.url, bare)).name).toBe("Kept");
 });

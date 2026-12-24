@@ -681,6 +681,88 @@
   flex-basis: 100%;
 }
 
+/* ---- Version history ---- */
+.sld-history[data-slot] {
+  display: flex;
+  flex-direction: column;
+  width: min(72rem, calc(100vw - 2rem));
+  max-width: none;
+  height: min(52rem, calc(100dvh - 2rem));
+}
+.sld-history-parts {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 18rem;
+  gap: 1rem;
+  min-height: 0;
+}
+.sld-history-slides,
+.sld-history-list {
+  min-height: 0;
+  overflow-y: auto;
+}
+.sld-history-slides {
+  padding: 1rem;
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+.sld-history-slides ol {
+  display: grid;
+  gap: 1rem;
+  max-width: 44rem;
+  margin: 0 auto;
+}
+.sld-history-slides li > p {
+  margin-bottom: 0.25rem;
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+}
+.sld-history-slides li[data-changed] > p > span {
+  color: var(--foreground);
+  font-weight: 600;
+}
+.sld-history-summary {
+  max-width: 44rem;
+  margin: 0 auto 0.75rem;
+  font-size: var(--text-sm);
+}
+.sld-history-list > button,
+.sld-history-actions > button {
+  width: 100%;
+}
+.sld-history-list ul {
+  display: grid;
+  gap: 0.125rem;
+  margin: 0.75rem 0;
+}
+.sld-history-list li button {
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--radius-md);
+  text-align: start;
+}
+.sld-history-list li button:hover {
+  background: var(--surface-2);
+}
+.sld-history-list li button[aria-current] {
+  background: var(--primary-soft);
+  color: var(--primary-soft-foreground);
+  font-weight: 600;
+}
+.sld-history-list li small {
+  display: block;
+  font-weight: 400;
+}
+.sld-history-actions {
+  position: sticky;
+  bottom: 0;
+  display: grid;
+  gap: 0.5rem;
+  padding-top: 0.5rem;
+  background: var(--popover, var(--surface));
+}
+
 /* ---- Choosing and asking ---- */
 .sld-popover[data-slot] {
   width: min(24rem, calc(100vw - 1.5rem));
@@ -1108,6 +1190,23 @@
 }
 /* A phone: the slide first, then the tools, the strip and the notes. */
 @media (max-width: 767px) {
+  /* The versions first, then the slides of the one chosen. */
+  .sld-history[data-slot] {
+    width: 100vw;
+    height: 100dvh;
+    max-height: none;
+    border-radius: 0;
+  }
+  .sld-history-parts {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 2fr) minmax(0, 3fr);
+  }
+  .sld-history-list {
+    order: -1;
+  }
+  .sld-history-slides {
+    padding: 0.5rem;
+  }
   .sld-editor {
     display: flex;
     flex-direction: column;

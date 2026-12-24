@@ -19,6 +19,11 @@ const fixtures = vi.hoisted(() => ({
   warning: vi.fn(),
 }));
 vi.mock("../../src/apps/slides/lib/data/connect", () => ({ connectSlides: fixtures.connect }));
+// Reading what a save replaces has its own tests (versions.test.ts); here only the saves are timed.
+vi.mock("../../src/apps/slides/lib/data/versions", () => ({
+  DeckVersions: class {},
+  keepingVersions: (repository: unknown) => repository,
+}));
 vi.mock("../../src/apps/slides/demo/sample", () => ({ seedSlides: fixtures.seed }));
 vi.mock("@jeswr/suite-ui", () => ({ toast: { error: fixtures.error, warning: fixtures.warning } }));
 

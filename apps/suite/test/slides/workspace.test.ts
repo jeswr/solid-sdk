@@ -119,6 +119,7 @@ vi.mock("../../src/apps/slides/components/slide-stage", () => ({
       onChange: (event: { target: HTMLInputElement }) =>
         update({ title: event.target.value }, "title"),
     }),
+  ViewedSlide: ({ slide }: { slide: Slide }) => h("p", null, `Picture of ${slide.title}`),
 }));
 vi.mock("../../src/apps/slides/components/share-deck", () => ({
   ShareDeck: (props: Record<string, unknown>) => {
@@ -170,6 +171,13 @@ async function open(search = `?deck=${encodeURIComponent(url)}`, elsewhere?: Sto
   } as unknown as DeckRepository;
   const store = new SlidesStore(repository, [stored()], vi.fn());
   const session = { mode: "demo", webId: "https://pod.example/me", storageUrl: container };
+  const earlier = { ...stored().deck, name: "Before", slides: stored().deck.slides.slice(0, 1) };
+  const versions = {
+    covers: (address: string) => address.startsWith(container),
+    list: vi.fn(async () => [{ url: "v1", createdAt: new Date(Date.now() - 3 * 3_600_000) }]),
+    open: vi.fn(async () => earlier),
+    keep: vi.fn(async () => {}),
+  };
   const view = await mount(
     h(
       SlidesContext,
@@ -177,6 +185,7 @@ async function open(search = `?deck=${encodeURIComponent(url)}`, elsewhere?: Sto
         value: {
           store,
           repository,
+          versions,
           session,
           sharedKey: "shared",
           device: () => localStorage,
@@ -222,7 +231,7 @@ async function open(search = `?deck=${encodeURIComponent(url)}`, elsewhere?: Sto
     return event.defaultPrevented;
   };
   const titles = () => store.getSnapshot().decks[0]?.deck.slides.map((slide) => slide.title);
-  return { view, store, labelled, off, button, field, type, press, titles };
+  return { view, store, versions, labelled, off, button, field, type, press, titles };
 }
 afterEach(() => {
   window.history.replaceState(null, "", "/slides");
@@ -471,4 +480,59 @@ it("prints each slide with its speaker notes, or the slides alone", async () => 
   await vi.waitFor(() => expect(print).toHaveBeenCalledTimes(2));
   expect(paper()?.dataset.ratio).toBe("16:9");
   expect(notes()).toEqual([]);
+});
+
+it("goes back to an earlier version as one undoable change, keeping the present one first", async () => {
+  const { store, versions, button } = await open();
+  await click(button("Version history"));
+  await click(button("Close"));
+  const dialog = () => document.querySelector('[role="dialog"]') as HTMLElement;
+  const inside = (text: string) =>
+    [...dialog().querySelectorAll("button")].find((entry) => entry.textContent?.includes(text));
+  expect(dialog().textContent).toContain("Picture of Second");
+  await click(inside("Before changes made") as HTMLElement);
+  expect(dialog().textContent).toContain("Since this version: 1 slide added, renamed.");
+  expect(dialog().textContent).not.toContain("Picture of Second");
+  await click(inside("Restore this version") as HTMLElement);
+  expect(versions.keep).toHaveBeenCalledWith(url, { now: true });
+  expect(dialog()).toBeNull();
+  expect(store.getSnapshot().decks[0]?.deck.name).toBe("Before");
+  await act(async () => void store.undoEdit(url));
+  expect(store.getSnapshot().decks[0]?.deck.name).toBe("Deck");
+});
+
+it("changes nothing when the present version can't be kept first", async () => {
+  const { store, versions, button } = await open();
+  versions.keep.mockRejectedValue(new Error("offline"));
+  await click(button("Version history"));
+  await click(button("Close"));
+  const inside = (text: string) =>
+    [...document.querySelectorAll('[role="dialog"] button')].find((entry) =>
+      entry.textContent?.includes(text),
+    ) as HTMLElement;
+  await click(inside("Before changes"));
+  await click(inside("Restore this version"));
+  expect(fixtures.toast.error).toHaveBeenCalledWith(expect.stringContaining("nothing was changed"));
+  expect(store.getSnapshot().decks[0]?.deck.name).toBe("Deck");
+});
+
+it("offers to try again when the versions or one of them can't be loaded", async () => {
+  const { versions, button } = await open();
+  versions.list.mockRejectedValueOnce(new Error("offline"));
+  versions.open.mockRejectedValueOnce(new Error("offline"));
+  await click(button("Version history"));
+  await click(button("Close"));
+  const inside = (text: string) =>
+    [...document.querySelectorAll('[role="dialog"] button')].find((entry) =>
+      entry.textContent?.includes(text),
+    ) as HTMLElement;
+  expect(document.querySelector('[role="dialog"] [role="alert"]')?.textContent).toBe(
+    "Couldn't load earlier versions.",
+  );
+  await click(inside("Try again"));
+  await click(inside("Before changes"));
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+    "This version couldn't be opened",
+  );
+  expect(inside("Restore this version")).toBeUndefined();
 });

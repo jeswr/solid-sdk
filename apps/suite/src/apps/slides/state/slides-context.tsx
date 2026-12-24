@@ -23,12 +23,14 @@ import { SlideSessionContext } from "../components/slide-picture";
 import { seedSlides } from "../demo/sample";
 import { connectSlides } from "../lib/data/connect";
 import { deletingToTrash } from "../lib/data/trash";
+import { DeckVersions, keepingVersions } from "../lib/data/versions";
 import { createDraftStorage, type DraftStorage } from "./draft-storage";
 import { SlidesStore } from "./slides-store";
 
 interface Connection {
   store: SlidesStore;
   repository: DeckRepository;
+  versions: DeckVersions;
   session: PodSession;
   /** Where this device lists the presentations opened from other people (`shared-decks.ts`). */
   sharedKey: string;
@@ -113,8 +115,9 @@ export function SlidesProvider({
         return;
       }
       drafts = local;
+      const versions = new DeckVersions(session, opened.container);
       store = new SlidesStore(
-        deletingToTrash(opened, session),
+        keepingVersions(deletingToTrash(opened, session), versions),
         listing.decks,
         (message) => toast.error(message),
         // A save that fails after the person signed out and discarded the drafts must not put
@@ -126,7 +129,7 @@ export function SlidesProvider({
         listing.broken,
       );
       for (const value of saved) store.restore(value);
-      setConnection({ store, repository: opened, session, sharedKey, device });
+      setConnection({ store, repository: opened, versions, session, sharedKey, device });
     })().catch(() => {
       if (active) setError(true);
     });

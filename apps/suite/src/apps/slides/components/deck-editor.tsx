@@ -51,6 +51,7 @@ import { PICTURE_TYPES, pictureProblem } from "../lib/picture-files";
 import { blankDeck, UNTITLED } from "../lib/templates";
 import { changedSlide, DECK_FIELD, historyShortcut } from "../state/history";
 import { useSlides } from "../state/slides-context";
+import { DeckHistory } from "./deck-history";
 import { DeckPrint } from "./deck-print";
 import { deleteWithUndo } from "./delete-deck";
 import { EditorToolbar } from "./editor-toolbar";
@@ -198,7 +199,7 @@ export function DeckEditor({
   onBack: () => void;
   onOpen: (url: string) => void;
 }) {
-  const { store, session, repository } = useSlides();
+  const { store, session, repository, versions } = useSlides();
   const { url, deck } = item;
   const own = repository.isOwn(url);
   const { copying, copy } = useCopyDeck();
@@ -206,7 +207,7 @@ export function DeckEditor({
   const sessionForPictures = useContext(SlideSessionContext);
   const [selected, setSelected] = useState(deck.slides[0]?.id);
   const [presenting, setPresenting] = useState<string>();
-  const [dialog, setDialog] = useState<"share" | "markdown" | "picture-address">();
+  const [dialog, setDialog] = useState<"share" | "markdown" | "picture-address" | "history">();
   const [printing, setPrinting] = useState<"ask" | "notes" | "browser">();
   const [exporting, setExporting] = useState(false);
   const exportingNow = useRef(false);
@@ -474,8 +475,8 @@ export function DeckEditor({
       here.current = false;
     };
   }, []);
-  const openCopy = async () => {
-    const copied = await copy(url, deck);
+  const openCopy = async (from = deck) => {
+    const copied = await copy(url, from);
     // Copying pictures takes a while: don't take someone away from where they went meanwhile.
     if (copied && here.current) onOpen(copied);
   };
@@ -558,6 +559,11 @@ export function DeckEditor({
                   })}
                 >
                   Rename
+                </DropdownMenuItem>
+              )}
+              {versions.covers(store.resolveUrl(url)) && (
+                <DropdownMenuItem onSelect={choose(() => setDialog("history"))}>
+                  Version history
                 </DropdownMenuItem>
               )}
               <DropdownMenuSeparator />
@@ -778,6 +784,15 @@ export function DeckEditor({
       )}
       {dialog === "share" && (
         <ShareDeck url={url} deck={deck} onClose={() => setDialog(undefined)} />
+      )}
+      {dialog === "history" && (
+        <DeckHistory
+          url={url}
+          deck={deck}
+          copying={copying}
+          onCopy={(version) => void openCopy(version)}
+          onClose={() => setDialog(undefined)}
+        />
       )}
       {dialog === "markdown" && slide && (
         <MarkdownDialog
