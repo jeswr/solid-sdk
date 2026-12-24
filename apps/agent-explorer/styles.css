@@ -732,6 +732,7 @@ a.suite:hover { text-decoration: none; border-color: var(--accent); box-shadow: 
 /* Specs */
 .specs { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 32px; align-items: start; }
 .spec-nav { position: sticky; top: 12px; max-height: calc(100vh - 160px); overflow-y: auto; }
+.spec-nav-toggle { display: none; }
 .spec-nav h3 { font-size: 11px; letter-spacing: 0.05em; text-transform: uppercase; color: var(--ink-3); margin: 16px 0 4px; }
 .spec-nav h3:first-child { margin-top: 0; }
 .spec-nav ul { list-style: none; margin: 0; padding: 0; }
@@ -781,6 +782,9 @@ a.suite:hover { text-decoration: none; border-color: var(--accent); box-shadow: 
   .msg-big .stack { position: static; }
   .specs { grid-template-columns: minmax(0, 1fr); }
   .spec-nav { position: static; max-height: none; }
+  .spec-nav-toggle { display: inline-flex; }
+  .spec-nav-toggle[aria-expanded="false"] + div { display: none; }
+  .spec-nav-toggle[aria-expanded="true"] { margin-bottom: 12px; }
 }
 @media (max-width: 560px) {
   .page h1 { font-size: 23px; }

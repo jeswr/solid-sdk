@@ -159,6 +159,7 @@
   };
   var specDocs = { ...propertySpecs, transport: "10-transport", "data-access": "11-data-access" };
   var specOrder = Object.values(specDocs);
+  Ax.repositoryUrl = "https://github.com/jeswr/solid-sdk";
   Ax.propertySpecDocs = Object.values(propertySpecs);
   Ax.specDocumentRank = function (id) {
     var index = specOrder.indexOf(id);

@@ -233,6 +233,25 @@ test("navigation anchors exist in the bundled production views", async (t) => {
     ]);
   });
 
+  await t.test("the specs navigation lists every bundled document and leaves no dead file link", () => {
+    const root = {};
+    const listed = new Set();
+    for (const { id } of ax.data.specs) {
+      ax.render.specs(root, { doc: id });
+      const [nav, article] = root.innerHTML.split("</nav>");
+      for (const [, doc] of nav.matchAll(/href="#\/specs\?doc=([\w-]+)"/g)) listed.add(doc);
+      assert.doesNotMatch(nav, /<h3>Other<\/h3>/, "every document has a named group");
+      for (const [, href] of article.matchAll(/<a href="([^"]+)"/g)) {
+        assert.match(href, /^(?:#\/|https?:|mailto:)/, `${id}: ${href}`);
+      }
+    }
+    assert.deepEqual([...listed].sort(), Array.from(ax.data.specs, ({ id }) => id).sort());
+    assert.ok(listed.has("formal"), "the formal model's description is bundled");
+    ax.render.specs(root, { doc: "formal" });
+    assert.match(root.innerHTML, /href="#\/specs\?doc=01-core"/);
+    assert.match(root.innerHTML, /\/docs\/specs\/agent\/formal\/answerable-clauses\.ttl"/);
+  });
+
   await t.test("every tour stop renders its anchor for its selected event", async () => {
     assert.ok(ax.data.tours.length);
     let anchored = 0;

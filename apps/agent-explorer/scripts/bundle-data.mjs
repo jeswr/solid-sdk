@@ -389,27 +389,36 @@ function readSpecs() {
   }
 
   const specs = [];
-  for (const file of readdirSync(specsDir).sort()) {
-    if (!file.endsWith(".md")) continue;
-    const path = join(specsDir, file);
+  const add = (dir, file, id) => {
+    const path = join(dir, file);
     const entry = lstatSync(path);
     if (entry.isSymbolicLink()) {
       console.warn(`skip ${path}: symlink`);
-      continue;
+      return;
     }
     if (!entry.isFile()) {
       console.warn(`skip ${path}: expected a regular file`);
-      continue;
+      return;
     }
     const resolved = realpathSync(path);
-    if (dirname(resolved) !== specsDir) {
+    if (dirname(resolved) !== dir) {
       console.warn(`skip ${path}: resolves outside the specs directory`);
-      continue;
+      return;
     }
     const markdown = readFileSync(resolved, "utf8");
     const heading = markdown.match(/^#\s+(.+?)\s*#*\s*$/m);
-    const id = file.slice(0, -3);
     specs.push({ id, title: heading?.[1] ?? id, markdown });
+  };
+  for (const file of readdirSync(specsDir).sort()) {
+    if (file.endsWith(".md")) add(specsDir, file, file.slice(0, -3));
+  }
+  // The formal model describes itself in its folder's README; its graphs stay in the repository.
+  const formalDir = join(specsDir, "formal");
+  if (
+    lstatSync(formalDir, { throwIfNoEntry: false })?.isDirectory() &&
+    existsSync(join(formalDir, "README.md"))
+  ) {
+    add(formalDir, "README.md", "formal");
   }
   return specs;
 }
