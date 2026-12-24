@@ -350,6 +350,24 @@ describe("Takeout shared reconciliation budget", () => {
       { label: "Saving your mail… 25 so far", done: 25 },
     ]);
   });
+  // Raw location points went after the mail, and an interrupted import left them out.
+  it("saves raw location points after the visits they are compared with, and before mail", async () => {
+    const ctx = context();
+    const { "Takeout/Mail/All mail.mbox": mbox, ...rest } = allProducts();
+    const raw = Object.keys(rest).find((name) => name.endsWith("Records.json")) as string;
+    await importArchive(
+      zipFile({
+        "Takeout/Mail/All mail.mbox": mbox,
+        [raw]: rest[raw as keyof typeof rest],
+        ...rest,
+      }),
+      ctx,
+    );
+    const order = [...ctx.docs.keys()];
+    const stays = order.findIndex((slug) => slug.startsWith("location/takeout/Records/"));
+    expect(stays).toBeGreaterThan(order.findIndex((slug) => slug.includes("2026_JUNE")));
+    expect(order.findIndex((slug) => slug.startsWith("mail/"))).toBeGreaterThan(stays);
+  });
   it("merges contacts membership without retaining further identifiers after the shared cap", async () => {
     const { pod } = await fileImport(
       googleTakeoutFileAdapter,

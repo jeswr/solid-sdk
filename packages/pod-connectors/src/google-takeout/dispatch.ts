@@ -268,9 +268,11 @@ export async function importArchive(
   options: ArchiveOptions = {},
 ): Promise<FileImportOutcome> {
   entries ??= await zipDirectory(file);
-  // Mail takes by far the longest, so everything else is in the pod before it starts.
-  const isMail = (entry: ZipEntry) => productFor(entryPath(entry.name) ?? "") === "mail";
-  entries = [...entries.filter((entry) => !isMail(entry)), ...entries.filter(isMail)];
+  // Raw location points are compared with every imported visit, so they follow those. Mail takes
+  // by far the longest, so everything else is in the pod before it starts.
+  const turn = ({ name }: ZipEntry) =>
+    ["raw-location", "mail"].indexOf(productFor(entryPath(name) ?? ""));
+  const ordered = [...entries].sort((a, b) => turn(a) - turn(b));
   // Activity, places and fitness are lists of any length; one snapshot can take several pages.
   const lists = pagedContext(ctx);
   let skipped = 0;
@@ -311,16 +313,10 @@ export async function importArchive(
     options.maxSemanticVisits ?? MAX_SEMANTIC_VISITS,
     MAX_SEMANTIC_VISITS,
   );
-  // Start/end pairs of the semantic visits imported from this archive. Records.json is read
-  // after every other entry so its derived stays can be compared with all of them.
+  // Start/end pairs of the semantic visits imported from this archive.
   const semanticVisits: number[] = [];
   let semanticVisitsCapped = false;
   let rawLocationRead = false;
-  const rawLocation = (entry: ZipEntry) => {
-    const path = entryPath(entry.name);
-    return path !== undefined && productFor(path) === "raw-location";
-  };
-  const ordered = [...entries.filter((e) => !rawLocation(e)), ...entries.filter(rawLocation)];
   const encoder = new TextEncoder();
   const retain = (
     product: Product,
