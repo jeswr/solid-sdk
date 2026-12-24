@@ -81,6 +81,7 @@ async function fixture({
   payment = false,
   withPersonApproval = false,
   intentParameters = {} as JsonObject,
+  onInvoke = undefined as OperationHandler["onInvoke"] | undefined,
   gates = (_f: Controls): Partial<Gates> | Promise<Partial<Gates>> => ({}),
 } = {}) {
   const f = await controlsFixture();
@@ -212,7 +213,7 @@ async function fixture({
       handlers: [
         {
           ...f.handler,
-          ...(prose ? { onInvoke: () => ({ type: "none" as const }) } : {}),
+          ...(prose ? { onInvoke: onInvoke ?? (() => ({ type: "none" as const })) } : {}),
           contentProfile: {
             vocabulary: {},
             ...(prose ? { proseReply: { maxBytes: 1024 } } : {}),
@@ -579,8 +580,15 @@ it("asks the resolver about a source for the purpose the statement is relied on 
 const own = { task: sharedTaskId, purpose: otherPurpose, sourceSubject: sender.party };
 
 /** A shared gate task where the principal admitted the statement for `otherPurpose` only. */
-async function sharedTask(gates: Partial<Gates> = {}) {
-  const f = await fixture({ prose: true, gates: () => ({ taskId: sharedTaskId, ...gates }) });
+async function sharedTask(
+  gates: Partial<Gates> = {},
+  onInvoke?: NonNullable<OperationHandler["onInvoke"]>,
+) {
+  const f = await fixture({
+    prose: true,
+    onInvoke,
+    gates: () => ({ taskId: sharedTaskId, ...gates }),
+  });
   const jws = await f.statement("urn:statement:catalogue");
   expect(await f.admitJws(jws, { purpose: otherPurpose, subject: sender.party })).toEqual({
     admitted: 1,
@@ -620,6 +628,15 @@ it("marks the relay scope of an admitted peer message with its origin", async ()
     own,
     { task: sharedTaskId, purpose, sourceSubject: sender.party, origin: "peer" },
   ]);
+});
+
+it.each([
+  "refuse",
+  "indeterminate",
+] as const)("adds no relay scope for a peer message its handler answers with %s", async (type) => {
+  const f = await sharedTask({}, () => ({ type, reason: "not-authorised" }));
+  expect((await f.deliver(1, purpose)).admitted).not.toBe(true);
+  expect(f.scopes()).toEqual([own]);
 });
 
 it("bounds the relay scopes peers can add and keeps the principal's own", () => {

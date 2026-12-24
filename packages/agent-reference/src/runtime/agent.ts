@@ -7373,6 +7373,7 @@ export class AgentRuntime {
       (outbound.reason === undefined ||
         outbound.reason === "stopped-by-principal" ||
         outbound.reason === "budget-exceeded");
+    if (admitted) admission.recordPeerContent();
     if (admitted && rememberCredentials && record)
       this.state.recordMessages[msg.id] = { ...record, credentialsAdmitted: true };
     const conv = this.state.conversations[msg.conversation];

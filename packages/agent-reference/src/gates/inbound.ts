@@ -3654,9 +3654,18 @@ export class Admission {
   private sourceFailure?: { reason: ReasonCode; detail: string };
   private claimsAdmitted = true;
   private admittedClaims: Claim[] = [];
+  private peerContent?: () => void;
   private readonly unusableEvidence = new Set<string>();
   private useAt?: string;
   private readonly pointers = new Map<string, AccessPointer>();
+
+  /**
+   * Record the relay scopes of this message's content. The runtime calls it once the message's
+   * handler has accepted it: passing the gate is not enough.
+   */
+  recordPeerContent(): void {
+    this.peerContent?.();
+  }
 
   get admittedPointers(): readonly AccessPointer[] {
     return this.outcome === "admit" ? [...this.pointers.values()] : [];
@@ -4608,8 +4617,10 @@ export class Admission {
     if (noAuthorityCheck && (!msg.from.onBehalfOf || msg.from.onBehalfOf === this.signedBy?.party))
       this.rememberConfiguration(msg);
     this.outcome = "admit";
-    for (const claim of this.admittedClaims)
-      this.gate.admitPeerContent(claim, msg.from.onBehalfOf, need);
+    this.peerContent = () => {
+      for (const claim of this.admittedClaims)
+        this.gate.admitPeerContent(claim, msg.from.onBehalfOf, need);
+    };
     this.gate.decisionEvent(
       "admit",
       this.claimsAdmitted
