@@ -181,6 +181,55 @@ test("an archived project leaves the sidebar and Restore brings it back", async 
   await expect(nav.getByRole("link", { name: /^Home/ })).toBeVisible();
 });
 
+// Every key but `e` used to change only the row it was pressed on.
+test("keys change every selected task, and one Undo puts them back", async ({ page }) => {
+  await inboxWith(page, "Sweep the path", "Rake the leaves", "Prune the roses");
+  const row = (title: string) => page.locator("[data-task-url]").filter({ hasText: title });
+  const toast = (text: string) => page.locator("[data-sonner-toast]").filter({ hasText: text });
+  const select = async () => {
+    for (const title of ["Sweep the path", "Rake the leaves"]) {
+      await row(title).focus();
+      await page.keyboard.press("x");
+      await expect(row(title)).toHaveAttribute("aria-selected", "true");
+    }
+  };
+  await select();
+  await page.keyboard.press("t");
+  await page.getByRole("button", { name: /^Tomorrow/ }).click();
+  await expect(toast("Rescheduled 2 tasks")).toBeVisible();
+  for (const title of ["Sweep the path", "Rake the leaves"])
+    await expect(row(title).locator(".tsk-due")).toHaveText("Tomorrow");
+  await expect(row("Prune the roses").locator(".tsk-due")).toHaveCount(0);
+  await toast("Rescheduled 2 tasks").getByRole("button", { name: "Undo" }).click();
+  await expect(page.locator("main .tsk-due")).toHaveCount(0);
+  await select();
+  await page.keyboard.press("Delete");
+  await expect(page.locator("main [data-task-url]")).toHaveCount(1);
+  await toast("Deleted 2 tasks").getByRole("button", { name: "Undo" }).click();
+  await expect(page.locator("main [data-task-url]")).toHaveCount(3);
+});
+
+// Dropping on the wrong day had no way back.
+test("a task dragged to another day in Upcoming can be put back", async ({ page }) => {
+  test.skip((page.viewportSize()?.width ?? 0) < 1024, "Dragging with a mouse");
+  await inboxWith(page, "Collect the parcel tomorrow");
+  await page.goto("/tasks/upcoming");
+  const row = page.locator("[data-task-url]").filter({ hasText: "Collect the parcel" });
+  await expect(row.locator(".tsk-due")).toHaveText("Tomorrow");
+  await row.hover();
+  const target = page.locator("main h2").nth(2);
+  await row.locator(".tsk-drag-handle").hover();
+  await page.mouse.down();
+  // The list can scroll under the pointer, so aim again until the day is reached.
+  for (let step = 0; step < 4; step++) await target.hover({ force: true });
+  await page.mouse.up();
+  const toast = page.locator("[data-sonner-toast]").filter({ hasText: "Moved to" });
+  await expect(toast).toBeVisible();
+  await expect(row.locator(".tsk-due")).not.toHaveText("Tomorrow");
+  await toast.getByRole("button", { name: "Undo" }).click();
+  await expect(row.locator(".tsk-due")).toHaveText("Tomorrow");
+});
+
 test("Convert to project turns a task into a project of the same name and removes the task", async ({
   page,
 }) => {

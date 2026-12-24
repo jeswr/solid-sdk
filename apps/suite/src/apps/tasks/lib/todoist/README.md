@@ -37,7 +37,9 @@ Cached zones remain usable at the limit; due values retain the supplied zone tex
 Local dates within two days of the year 1 / 9999 endpoints are unsupported and
 rejected; timezone samples outside the supported range also fail with
 `INVALID_DATE`. Explicit-offset datetimes remain supported. Invalid calendar values,
-unsupported ISO forms, DST overlaps and gaps fail with `INVALID_DATE`.
+unsupported ISO forms, DST overlaps and gaps fail with `INVALID_DATE`. With `keepUnreadDates`,
+which the import dialog sets, such a date is kept in `dueText` with `UNPARSED_DATE` instead, so
+one bad date does not refuse a whole file, and "2027-01-02 09:00" is read as a date and time.
 Natural-language dates are retained verbatim in `dueText` with `UNPARSED_DATE`;
 DATE_LANG never triggers interpretation here. `lib/import/file.ts` then reads the English
 dates and repeats that an export of a real project writes ("27 Dec", "every weekday at 9am",

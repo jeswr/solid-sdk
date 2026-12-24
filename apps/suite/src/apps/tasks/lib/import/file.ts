@@ -77,7 +77,7 @@ export function parseTaskImport(
       projects: [
         {
           ...readExport(
-            parseTodoistCsv(text, { defaultTimeZone: file.timeZone }),
+            parseTodoistCsv(text, { defaultTimeZone: file.timeZone, keepUnreadDates: true }),
             file.timeZone,
             file.now ?? new Date(),
           ),

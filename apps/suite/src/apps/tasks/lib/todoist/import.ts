@@ -4,6 +4,7 @@ import { checkSize, scanCsv } from "./csv";
 import { normalizeTimeZone, parseDue, zoneFormatter } from "./dates";
 import {
   MAX_TODOIST_TIME_ZONES,
+  type TodoistDue,
   TodoistImportError,
   type TodoistImportOptions,
   type TodoistProjectDraft,
@@ -33,6 +34,7 @@ export function parseTodoistCsv(input: string, options: TodoistImportOptions): T
   scanCsv(input);
   // Validate options only after all input limits; never consult the host's default zone.
   const defaultZone = options?.defaultTimeZone;
+  const keepUnreadDates = options?.keepUnreadDates ?? false;
   const formats = new Map<string, Intl.DateTimeFormat>();
   formatterFor(defaultZone, 1);
   const sections: TodoistSectionDraft[] = [];
@@ -144,7 +146,14 @@ export function parseTodoistCsv(input: string, options: TodoistImportOptions): T
   ): Pick<TodoistTaskDraft, "due" | "dueText"> {
     const format = formatterFor(zone, line);
     if (value === "") return {};
-    const due = parseDue(value, zone, format, line);
+    // A date and time typed into Todoist has a space where a template has a "T".
+    const iso = keepUnreadDates ? value.replace(/^(\d{4}-\d{2}-\d{2}) (?=\d)/, "$1T") : value;
+    let due: TodoistDue | undefined;
+    try {
+      due = parseDue(iso, zone, format, line);
+    } catch (error) {
+      if (!keepUnreadDates) throw error;
+    }
     if (due) return { due };
     warnings.push({ code: "UNPARSED_DATE", line });
     return { dueText: value };

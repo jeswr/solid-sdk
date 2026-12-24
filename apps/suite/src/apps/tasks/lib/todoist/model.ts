@@ -84,4 +84,6 @@ export interface TodoistProjectDraft {
 
 export interface TodoistImportOptions {
   readonly defaultTimeZone: string;
+  /** Keep a date that cannot be read as text with a warning, rather than refuse the file. */
+  readonly keepUnreadDates?: boolean;
 }

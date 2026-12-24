@@ -72,6 +72,8 @@ describe("a project exported from Todoist", () => {
     ["3 Nov", "2026-11-03", undefined],
     ["Jan 3 2027", "2027-01-03", undefined],
     ["3 Jan 2027 14:00", "2027-01-03T14:00:00.000Z", undefined],
+    // A fixed date with a time, as it was typed into Todoist.
+    ["2027-01-02 09:00", "2027-01-02T09:00:00.000Z", undefined],
     ["every day", "2026-12-24", { frequency: "DAILY", interval: 1 }],
     ["every day at 9am", "2026-12-25T09:00:00.000Z", { frequency: "DAILY", interval: 1 }],
     ["ev mon, fri", "2026-12-25", { byDay: ["Monday", "Friday"] }],
@@ -98,6 +100,9 @@ describe("a project exported from Todoist", () => {
     ["every 27 foo", "en"],
     ["every 45", "en"],
     ["31 Feb", "en"],
+    // One date that cannot be read used to refuse the whole file.
+    ["2027-02-31", "en"],
+    ["2027-02-31 09:00", "en"],
     ["every 31 feb", "en"],
     ["every day starting 3 Jan", "en"],
     ["jeden Tag", "de"],
