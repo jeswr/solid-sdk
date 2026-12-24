@@ -40,11 +40,10 @@ const ACL = "http://www.w3.org/ns/auth/acl#";
 const VCARD = "http://www.w3.org/2006/vcard/ns#";
 const LDP = "http://www.w3.org/ns/ldp#";
 
-import { DEMO_ROOT, DEMO_WEBID } from "./constants";
+import { DEMO_NAME, DEMO_ROOT, DEMO_WEBID } from "./constants";
 import { ALICE } from "./story/facts";
 
-export { DEMO_ROOT, DEMO_WEBID };
-export const DEMO_NAME = "Alice Wilder";
+export { DEMO_NAME, DEMO_ROOT, DEMO_WEBID };
 export const DRIVE_ROOT_CLASS = `${NS.POD_DRIVE}DriveRoot`;
 
 function turtle(quads: Quad[], prefixes: Record<string, string>): Promise<string> {
