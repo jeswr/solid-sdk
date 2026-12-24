@@ -24,6 +24,8 @@ const headless = await vi.hoisted(async () => {
   const sheetsFormula = fromCore("@univerjs/sheets-formula");
   const sheetsUI = fromCore("@univerjs/sheets-ui");
   const docs = fromCore("@univerjs/docs");
+  const validation = fromCore("@univerjs/data-validation");
+  const sheetsValidation = fromCore("@univerjs/sheets-data-validation");
   const sort = fromSort("@univerjs/sheets-sort");
   const filter = fromFilter("@univerjs/sheets-filter");
   fromFilter("@univerjs/sheets-filter/facade");
@@ -44,6 +46,8 @@ const headless = await vi.hoisted(async () => {
     univer.registerPlugin(docs.UniverDocsPlugin);
     univer.registerPlugin(formula.UniverFormulaEnginePlugin);
     univer.registerPlugin(sheetsFormula.UniverSheetsFormulaPlugin);
+    univer.registerPlugin(validation.UniverDataValidationPlugin);
+    univer.registerPlugin(sheetsValidation.UniverSheetsDataValidationPlugin);
     univer.registerPlugin(sort.UniverSheetsSortPlugin);
     univer.registerPlugin(filter.UniverSheetsFilterPlugin);
     univer.registerPlugin(hyperlinks.UniverSheetsHyperLinkPlugin);
@@ -93,6 +97,7 @@ const headless = await vi.hoisted(async () => {
     core,
     sheets,
     formula,
+    sheetsValidation,
     sort,
     filter,
     find,
@@ -113,11 +118,12 @@ vi.mock("@univerjs/presets", () => ({
   },
 }));
 vi.mock("@univerjs/preset-sheets-core", () => ({
+  ...headless.formula,
   UniverSheetsCorePreset: () => ({}),
   ILayoutService: "layout",
-  BaseFunction: class {},
 }));
 vi.mock("@univerjs/preset-sheets-data-validation", () => ({
+  ...headless.sheetsValidation,
   UniverSheetsDataValidationPreset: () => ({}),
 }));
 vi.mock("@univerjs/preset-sheets-conditional-formatting", () => ({

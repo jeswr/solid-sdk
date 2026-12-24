@@ -63,6 +63,7 @@ import { LIMITS, XlsxImportError } from "../lib/xlsx/common";
 import { useWorkbookService } from "../state/service";
 import { type CommentActions, WorkbookComments } from "./cell-comments";
 import type { ChartActions } from "./chart-workspace";
+import { type DataPanel, useDataTools } from "./data-tools";
 import { ShareWorkbook } from "./share-workbook";
 import { DataMenus, type MenuEntry } from "./sheet-data-menus";
 import { SheetsSidebar, workbookHref } from "./sheets-sidebar";
@@ -445,7 +446,7 @@ export function SheetEditor({ container }: { container: string }) {
     "import" | "share" | "template" | "fromTemplate" | "history" | "name-version" | "account"
   >();
   // One side panel at a time: the grid keeps most of the window.
-  const [panel, setPanel] = useState<"comments" | "charts">();
+  const [panel, setPanel] = useState<"comments" | "charts" | DataPanel>();
   const [commentTools, setCommentTools] = useState<HTMLElement | null>(null);
   const comments = useRef<CommentActions>(null);
   const charts = useRef<ChartActions>(null);
@@ -480,6 +481,12 @@ export function SheetEditor({ container }: { container: string }) {
     [service, container, state.workbook?.container],
   );
   const viewingHistory = dialog === "history" || dialog === "name-version";
+  const dataTools = useDataTools({
+    engine: chartEngine,
+    locked: state.readOnly || commentsLoading || viewingHistory,
+    panel,
+    onPanel: setPanel,
+  });
   if (state.workbook?.container === container && grid?.container !== container)
     setGrid({ container, revision: 0 });
   useEffect(() => {
@@ -648,7 +655,7 @@ export function SheetEditor({ container }: { container: string }) {
     action(async () => {
       if (!engine.current) return;
       const { writeXlsx } = await import("../lib/xlsx");
-      const data = writeXlsx(engine.current.snapshot());
+      const data = writeXlsx(engine.current.exportSnapshot?.() ?? engine.current.snapshot());
       saveFile(
         `${title}.xlsx`,
         [new Uint8Array(data)],
@@ -827,6 +834,7 @@ export function SheetEditor({ container }: { container: string }) {
       inGrid: true,
       run: () => engine.current?.editLink?.(),
     },
+    ...dataTools.insert,
   ];
   const viewOnly: ViewOnlyReason =
     state.readOnly && (state.isUnsaved() || unsent)
@@ -892,6 +900,7 @@ export function SheetEditor({ container }: { container: string }) {
             file={file}
             view={view}
             insert={insert}
+            data={dataTools.data}
             compact={narrow}
             fileDisabled={!state.workbook || busy}
             fileTrigger={fileTrigger}
@@ -1071,6 +1080,7 @@ export function SheetEditor({ container }: { container: string }) {
                   actions={charts}
                 />
               </Suspense>
+              {dataTools.tools}
             </>
           ) : (
             <div className="sht-skeleton" role="status" aria-label="Opening spreadsheet">

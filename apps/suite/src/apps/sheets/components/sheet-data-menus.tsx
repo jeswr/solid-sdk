@@ -156,6 +156,7 @@ export function DataMenus({
   file = [],
   insert = [],
   view = [],
+  data = [],
   compact = false,
   fileDisabled = false,
   fileTrigger,
@@ -166,6 +167,7 @@ export function DataMenus({
   file?: MenuEntry[];
   view?: MenuEntry[];
   insert?: MenuEntry[];
+  data?: MenuEntry[];
   /** While the spreadsheet is opening or a File command runs. */
   fileDisabled?: boolean;
   /** A phone: one menu holds them all. */
@@ -351,6 +353,8 @@ export function DataMenus({
         },
         { label: "Clear filter", run: () => engine?.clearFilter?.(), disabled: !filtered },
         null,
+        ...data,
+        ...(data.length > 0 ? [null] : []),
         command("Data validation…", "dataValidation"),
       ],
     },

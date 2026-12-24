@@ -325,6 +325,23 @@ export function conditionalFormatsXml(
 const VALIDATION_TYPES = ["whole", "decimal", "date", "time", "textLength", "custom", "list"];
 const ERROR_STYLES = ["information", "stop", "warning"];
 
+/** Excel has no tick box as a rule: one is a list of these two there. */
+const TICKS = /^TRUE\s*,\s*FALSE$/i;
+
+/**
+ * The engine's own menu writes a list as JSON; an imported one has commas. Undefined where a
+ * choice has a comma of its own, which Excel would take for two.
+ */
+function choicesOf(list: string): string | undefined {
+  if (!list.startsWith("[")) return list;
+  try {
+    const choices = JSON.parse(list) as unknown[];
+    return choices.some((choice) => String(choice).includes(",")) ? undefined : choices.join();
+  } catch {
+    return list;
+  }
+}
+
 export function readValidations(doc: Document, context: RuleContext) {
   const rules: ISheetDataValidationRule[] = [];
   let skipped = 0;
@@ -345,6 +362,10 @@ export function readValidations(doc: Document, context: RuleContext) {
       return Number.isFinite(Number(value)) ? value : `=${value}`;
     };
     const [formula1, formula2] = [formula("formula1"), formula("formula2")];
+    if (type === "list" && TICKS.test(formula1 ?? "")) {
+      rules.push({ uid: `${context.id}-v${rules.length}`, type: "checkbox", ranges } as never);
+      continue;
+    }
     const error = element.getAttribute("error");
     const prompt = element.getAttribute("prompt");
     rules.push({
@@ -371,10 +392,17 @@ export function readValidations(doc: Document, context: RuleContext) {
 
 export function validationsXml(rules: readonly ISheetDataValidationRule[]): string {
   const written = rules.flatMap((rule) => {
-    const type = rule.type === "listMultiple" ? "list" : rule.type;
+    const tick = rule.type === "checkbox";
+    // A box with values of its own would show as wrong in Excel.
+    if (tick && (rule.formula1 || rule.formula2)) return [];
+    const type = tick || rule.type === "listMultiple" ? "list" : rule.type;
     if (!VALIDATION_TYPES.includes(type) || !rule.ranges.length) return [];
     const formula = (name: "formula1" | "formula2") => {
-      const value = rule[name];
+      // The engine keeps the choices' colours in the second.
+      if (type === "list" && name === "formula2") return "";
+      const own = tick ? "TRUE,FALSE" : rule[name];
+      const value = own && type === "list" ? choicesOf(own) : own;
+      if (own && value === undefined) return undefined;
       if (value === undefined || value === "") return "";
       const inner =
         type === "list" && !value.startsWith("=") ? quoted(value) : toExcelFormula(value);

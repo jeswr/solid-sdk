@@ -27,6 +27,7 @@ import type { SessionResourceGrant } from "@/shell/session/types";
 import type { WorkbookCollaboration } from "./collaboration/persistence";
 import type { DraftAnchor } from "./comments/anchors";
 import type { CellAnchor } from "./comments/selector";
+import type { DataTools } from "./data/contract";
 import type { NumberFormat, SheetAction } from "./engine/commands";
 import type { Snapshot } from "./model/snapshot";
 import type { StructuralEdit } from "./refs/model";
@@ -341,6 +342,8 @@ export interface GridView {
 }
 
 export interface SheetEngine {
+  /** Quick inserts, clean-up, pivot tables, statistics and names. */
+  data?: DataTools;
   /** Open the native cell link editor (also edits/removes an existing link). */
   editLink?(): Promise<void>;
   /** What there is to sort around the selection, the best choice first; empty when nothing. */
@@ -400,6 +403,8 @@ export interface SheetEngine {
   load(snapshot: Snapshot, workbookRevision?: string): void;
   /** The current workbook as a JSON-safe snapshot (passes `serializeSnapshot`). */
   snapshot(): Snapshot;
+  /** The workbook for a download: with the cells that one formula filled written out. */
+  exportSnapshot?(): Snapshot;
   /**
    * Fires after every mutation (cell edit, format, sheet add/rename/move/delete…). `elsewhere`
    * means only another person's edits arrived, which they save themselves.

@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { BaseFunction, type BaseValueObject } from "@univerjs/preset-sheets-core";
+import { type PivotLayouts, pivotFunction } from "../pivot/function";
 
 /**
  * The engine's own IMAGE loads its address from the web as soon as the cell is calculated, in
@@ -15,5 +16,8 @@ class PictureAddress extends BaseFunction {
   }
 }
 
-/** Functions of ours that take the place of the engine's. */
-export const SHEET_FUNCTIONS: [typeof PictureAddress, string][] = [[PictureAddress, "IMAGE"]];
+/** Functions of ours that the engine lacks, or that take the place of the engine's. */
+export const sheetFunctions = (layouts: PivotLayouts): [typeof BaseFunction, string][] => [
+  [PictureAddress, "IMAGE"],
+  [pivotFunction(layouts), "PIVOTBY"],
+];

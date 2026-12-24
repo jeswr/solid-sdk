@@ -74,6 +74,8 @@ import { type AnchorDeletions, WorkbookCommentAnchors } from "../comments/anchor
 import { type CellAnchor, commentStructuralEdit, shiftCellAnchor } from "../comments/selector";
 import type { MountEngine, Snapshot, SortChoice, SortRequest, SortScope } from "../contract";
 import { readDelimited, tableCells } from "../csv/import";
+import { dataTools } from "../data/adapter";
+import { forgetSpillResults } from "../data/spills";
 import {
   openCellLink,
   presetLinkTarget,
@@ -82,6 +84,7 @@ import {
 } from "../hyperlinks";
 import { serializeSnapshot } from "../model/snapshot";
 import { safeCellStyle } from "../pictures";
+import type { PivotLayouts } from "../pivot/function";
 import type { AxisRange, StructuralEdit } from "../refs/model";
 import { indexToColumn, parseA1 } from "../refs/notation";
 import { workbookToCsv } from "../univer-spike/workbook";
@@ -89,7 +92,7 @@ import { LIMITS } from "../xlsx/common";
 import { renameSheetReferences } from "../xlsx/sheet-refs";
 import { NUMBER_FORMATS, sheetCommand } from "./commands";
 import { followDateOrder } from "./date-order";
-import { SHEET_FUNCTIONS } from "./functions";
+import { sheetFunctions } from "./functions";
 import { viewOnlyMessages } from "./messages";
 import {
   type HeadingCell,
@@ -177,6 +180,7 @@ interface StructuralMutation {
 }
 
 export const mountUniver: MountEngine = async (container, options) => {
+  const pivots: PivotLayouts = new Map();
   const { univer, univerAPI } = createUniver({
     locale: LocaleType.EN_US,
     locales: {
@@ -201,7 +205,7 @@ export const mountUniver: MountEngine = async (container, options) => {
         ribbonType: "simple",
         toolbar: !options.compact,
         formulaBar: true,
-        formula: { function: SHEET_FUNCTIONS },
+        formula: { function: sheetFunctions(pivots) },
         footer: {
           sheetBar: true,
           statisticBar: !options.compact,
@@ -224,7 +228,7 @@ export const mountUniver: MountEngine = async (container, options) => {
     ],
   });
   let workbook = univerAPI.createWorkbook(
-    sanitizeWorkbookLinks(options.snapshot) as Partial<IWorkbookData>,
+    forgetSpillResults(sanitizeWorkbookLinks(options.snapshot) as Partial<IWorkbookData>),
   );
   let charts = options.snapshot.charts;
   // Only manual source edits (including deletion/recreation) advance revisions.
@@ -641,6 +645,30 @@ export const mountUniver: MountEngine = async (container, options) => {
           : cell,
       ),
   });
+  const tools = dataTools({
+    container,
+    workbook: () => workbook,
+    injector,
+    commands,
+    layouts: pivots,
+    area: sortArea,
+    rows: (area, header) => sortedRows(area, header, formulasOf(workbook.getActiveSheet())).rows,
+    locked: () =>
+      readOnly
+        ? "This spreadsheet is view only."
+        : commentsLoading
+          ? "Wait for comments to finish loading."
+          : undefined,
+  });
+  const pivotHeadings = interceptors.intercept(INTERCEPTOR_POINT.CELL_CONTENT, {
+    effect: InterceptorEffectEnum.Style,
+    handler: (cell, { subUnitId, row, col }, next) =>
+      next(
+        tools.look(subUnitId, row, col)
+          ? { ...cell, interceptorStyle: { ...cell?.interceptorStyle, bl: 1 } }
+          : cell,
+      ),
+  });
   const redrawMarks = () => {
     if (disposed || loading) return;
     try {
@@ -881,7 +909,10 @@ export const mountUniver: MountEngine = async (container, options) => {
     setTyped(false);
     try {
       univerAPI.disposeUnit(workbook.getId());
-      workbook = univerAPI.createWorkbook(sanitizeWorkbookLinks(data) as Partial<IWorkbookData>);
+      pivots.clear();
+      workbook = univerAPI.createWorkbook(
+        forgetSpillResults(sanitizeWorkbookLinks(data) as Partial<IWorkbookData>),
+      );
       setEditable();
       anchors.load(data);
       if (newerSnapshot) {
@@ -918,6 +949,7 @@ export const mountUniver: MountEngine = async (container, options) => {
     );
   }
   return {
+    data: tools,
     async editLink() {
       if (readOnly || commentsLoading) return;
       const cell = workbook.getActiveCell();
@@ -1125,7 +1157,8 @@ export const mountUniver: MountEngine = async (container, options) => {
       charts = JSON.parse(JSON.stringify(value));
       notify();
     },
-    peek: () => withLiveCharts(workbook.getWorkbook().getSnapshot() as unknown as Snapshot),
+    peek: () =>
+      withLiveCharts(tools.filled(workbook.getWorkbook().getSnapshot() as unknown as Snapshot)),
     view() {
       view ??= gridView(container, univerAPI, injector, () => workbook);
       return view;
@@ -1247,6 +1280,7 @@ export const mountUniver: MountEngine = async (container, options) => {
       for (const listener of valueListeners) listener();
     },
     snapshot,
+    exportSnapshot: () => tools.filled(snapshot()),
     selectedCell,
     selectCell(anchor) {
       if (anchor.deleted) return;
@@ -1274,7 +1308,7 @@ export const mountUniver: MountEngine = async (container, options) => {
     },
     exportCsv(sheetId, options) {
       return workbookToCsv(
-        snapshot() as unknown as IWorkbookData,
+        tools.filled(snapshot()) as unknown as IWorkbookData,
         sheetId ?? workbook.getActiveSheet().getSheetId(),
         options,
       );
@@ -1412,6 +1446,8 @@ export const mountUniver: MountEngine = async (container, options) => {
       keepFixedReferences.dispose();
       structuralCommand.dispose();
       commentMarks.dispose();
+      pivotHeadings.dispose();
+      tools.dispose();
       selections.clear();
       structures.clear();
       listeners.clear();
