@@ -1,9 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { useShortcut } from "@/shell/shortcuts/provider";
+import { ListedShortcuts } from "@/components/listed-shortcuts";
 
 /** What Calendar's own key handlers do, listed so that `?` can show it. */
-export const CALENDAR_SHORTCUTS = [
+const CALENDAR_SHORTCUTS = [
   ["c", "New event"],
   ["t", "Go to today"],
   ["n", "Next day, week or month (or j)"],
@@ -18,19 +18,6 @@ export const CALENDAR_SHORTCUTS = [
   ["Escape", "Close the open event"],
 ] as const;
 
-function Listed({ keys, label }: { keys: string; label: string }) {
-  useShortcut({
-    id: `calendar.${keys}`,
-    keys,
-    label,
-    group: "Calendar",
-    // The calendar owns these keys; this entry never handles them.
-    when: () => false,
-    run: () => {},
-  });
-  return null;
-}
-/** Rendered inside AppFrame: the shell, which lists the keys, is only there. */
 export function CalendarShortcutHelp() {
-  return CALENDAR_SHORTCUTS.map(([keys, label]) => <Listed key={keys} keys={keys} label={label} />);
+  return <ListedShortcuts app="Calendar" entries={CALENDAR_SHORTCUTS} />;
 }
