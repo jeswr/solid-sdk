@@ -6,54 +6,60 @@
 @prefix wallet: <https://jeswr.org/ns/wallet#>.
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
 
+shapes:018a5044eeaaaec9acca0a8c915903dadc7603f61d7a5f2534527de130946f88-n11 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "membership";
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:402cfb34878011d5872ad041f86de4f6568a80231f96f98730aa4bd5e86c4deb-n1.
 shapes:04721b1ea8ddd5dcacdf28cfc3771ff06773a2bd47577844d4d2d8d274a38303-DigitalDocument-description sh:datatype xsd:string;
     sh:maxCount 1;
     sh:name "notes";
     sh:path schema:description.
+shapes:10045dfde4abb283103a2363e4c15b3d67b058c86269a1206e5c93b2f18ad6a8-n2 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "verifiable-credential";
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:fb88302537bc4c680cc1120186f0d934abaf4b98b1c294cc33b72359477d8a90-n7.
 shapes:15b1707e9f8d52da19d30aa93c2a66cb12818b8476f50a1aa525dd1cd75e593b-DigitalDocument-expires sh:datatype xsd:date;
     sh:maxCount 1;
     sh:name "expires";
     sh:path schema:expires.
+shapes:1926bf68ac50364800ba3ac3b6eea8d7d16d73c681cadc9412a1a2540ed14b7a-n3 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "driving-licence";
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:f99455c9c4d88beebd6ca0b66d1a9a815656a9c844b134fdc5e50ae2049e2ba6-n12.
 shapes:1cb9b3bab352b94afc0b08041f3f7847b876d6628346f90ffc9561f29f18e884-DigitalDocument-favourite sh:datatype xsd:boolean;
     sh:maxCount 1;
     sh:name "favourite";
     sh:path wallet:favourite.
 shapes:1fce11ee9bb124e9cd38c5e12447f539c907dadeb602ecc412f6057268421ce9-DigitalDocument-itemKind sh:datatype xsd:string;
-    sh:in shapes:b26eb816d1a1054a0dc00793e924b6824883585ddb0319085ff93b09c3446520-n2;
+    sh:in shapes:5b51e4b4738380faf86fe9884fec399e6d584977ab6b03b3867fac6a740a54a1-n9;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "kind";
     sh:path wallet:itemKind.
-shapes:2531eeca81e41148bc9a79be84d109b22472d21e5921d7ccf6039cbe70d177a6-n7 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "insurance";
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:ffb7bf49b0be8baff54d6db6960edefc3faca5cffe654d7ddc5a0676addb1e46-n4.
+shapes:27ac6a53c1b27a4baf0f14d4e998c45f0267a1a7558ffd7cb6ceb6caeb4525c6-n8 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "identity-card";
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:1926bf68ac50364800ba3ac3b6eea8d7d16d73c681cadc9412a1a2540ed14b7a-n3.
 shapes:2a0583aba588d35ae8452d02ba3648a04f323b60f179963caf53697da29670d6-DigitalDocument-modified sh:datatype xsd:dateTime;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "modified";
     sh:path dct:modified.
+shapes:402cfb34878011d5872ad041f86de4f6568a80231f96f98730aa4bd5e86c4deb-n1 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "loyalty-card";
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:9ed4ca87088cbea97912cff8604ed501b300dba20676ce65b58ed24ec9787dbd-n5.
 shapes:56ae136bc7ddc43c542a964acd1b746024327037710773c737c4a8d375561cce-DigitalDocument-credential sh:maxCount 1;
     sh:name "credential";
     sh:nodeKind sh:IRI;
     sh:path wallet:credential;
     sh:pattern "^https?://".
+shapes:5b51e4b4738380faf86fe9884fec399e6d584977ab6b03b3867fac6a740a54a1-n9 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "passport";
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:27ac6a53c1b27a4baf0f14d4e998c45f0267a1a7558ffd7cb6ceb6caeb4525c6-n8.
 shapes:66e2a0f5dff3738448c12c44c9fe5e2919bb605992d720a45a1dfe83e5b6aa42-DigitalDocument-associatedMedia sh:maxCount 1;
     sh:name "file";
     sh:nodeKind sh:IRI;
     sh:path schema:associatedMedia;
     sh:pattern "^https?://".
-shapes:6de8adc4c7b6aa243c9fb5c2d73e22b66993d8b8780ff7eeb4da5b9e537e0a1d-n9 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "identity-card";
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:bf5207f8fee6bfab4aa13b281f516f5da06673f71ea76bc441f06a9f4147a969-n8.
+shapes:9ed4ca87088cbea97912cff8604ed501b300dba20676ce65b58ed24ec9787dbd-n5 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "library-card";
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:aff23576094385fa626e1d79a9893ae44f41eaa274e804de5f16964a97132305-n4.
 shapes:DigitalDocumentShape a sh:NodeShape;
     sh:property shapes:04721b1ea8ddd5dcacdf28cfc3771ff06773a2bd47577844d4d2d8d274a38303-DigitalDocument-description, shapes:15b1707e9f8d52da19d30aa93c2a66cb12818b8476f50a1aa525dd1cd75e593b-DigitalDocument-expires, shapes:1cb9b3bab352b94afc0b08041f3f7847b876d6628346f90ffc9561f29f18e884-DigitalDocument-favourite, shapes:1fce11ee9bb124e9cd38c5e12447f539c907dadeb602ecc412f6057268421ce9-DigitalDocument-itemKind, shapes:2a0583aba588d35ae8452d02ba3648a04f323b60f179963caf53697da29670d6-DigitalDocument-modified, shapes:56ae136bc7ddc43c542a964acd1b746024327037710773c737c4a8d375561cce-DigitalDocument-credential, shapes:66e2a0f5dff3738448c12c44c9fe5e2919bb605992d720a45a1dfe83e5b6aa42-DigitalDocument-associatedMedia, shapes:b598b963429ba1685bad40eb6353f7eb4c9e51cf2c26f77a9bc94553fc839a0a-DigitalDocument-keywords, shapes:b873fc2704d47956219712c081dc2623ade1a1ec74ccdcc24356516021372e0e-DigitalDocument-issuerName, shapes:c22460dc229f49b09b6f1da6bbadf8154867cbee2fc8bfebb4106656e8ad29ad-DigitalDocument-holderName, shapes:c8cdd6b4a0e318415aa9f8387848e85dc4276ad22a348b77dd2acc34b9edcb8e-DigitalDocument-identifier, shapes:d17f1a54f5c681d8299da7a258da6c8cbd06cdecc1d8b667fc136f1ef5e78f58-DigitalDocument-validFrom, shapes:f4f2729df9fc73c7d74bf0e3da9b7de16e407645595dc71a77532f8c70a85170-DigitalDocument-name, shapes:f5057f7670efcf9b2e5d4537266257e222490251a90d008d7257383630ee8324-DigitalDocument-created;
     sh:targetClass schema:DigitalDocument.
-shapes:a1cc440f49a60938efe75756c7b32087fa1a1f13966ab03e371b0289e244a954-n5 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "verifiable-credential";
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:f0659fad48a215b2c034589fb1ec2916a9febc88c981ecb9084da3d5848ca62f-n6.
-shapes:a742af1829031a766c5292eadad2df2a4dca6c469b836556934929879d97213e-n10 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "residence-permit";
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:2531eeca81e41148bc9a79be84d109b22472d21e5921d7ccf6039cbe70d177a6-n7.
-shapes:b26eb816d1a1054a0dc00793e924b6824883585ddb0319085ff93b09c3446520-n2 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "passport";
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:6de8adc4c7b6aa243c9fb5c2d73e22b66993d8b8780ff7eeb4da5b9e537e0a1d-n9.
-shapes:b2ae9b3cf96d42fe7ebad27d2277ae7cd4091afc74245290cf027a41f0912ead-n0 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "certificate";
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:a1cc440f49a60938efe75756c7b32087fa1a1f13966ab03e371b0289e244a954-n5.
+shapes:a3162b93cbf48feff217d7d58f7dd3de72a767132bbfff6eda27c20c053a3110-n0 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "certificate";
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:10045dfde4abb283103a2363e4c15b3d67b058c86269a1206e5c93b2f18ad6a8-n2.
+shapes:aff23576094385fa626e1d79a9893ae44f41eaa274e804de5f16964a97132305-n4 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "ticket";
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:fd169bfc2e0409854845b7c5e50ecc3c7d43b4fa67d181c873a0220ec243fd4e-n6.
 shapes:b598b963429ba1685bad40eb6353f7eb4c9e51cf2c26f77a9bc94553fc839a0a-DigitalDocument-keywords sh:datatype xsd:string;
     sh:name "tags";
     sh:path schema:keywords.
@@ -61,8 +67,6 @@ shapes:b873fc2704d47956219712c081dc2623ade1a1ec74ccdcc24356516021372e0e-DigitalD
     sh:maxCount 1;
     sh:name "issuerName";
     sh:path wallet:issuerName.
-shapes:bf5207f8fee6bfab4aa13b281f516f5da06673f71ea76bc441f06a9f4147a969-n8 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "driving-licence";
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:a742af1829031a766c5292eadad2df2a4dca6c469b836556934929879d97213e-n10.
 shapes:c22460dc229f49b09b6f1da6bbadf8154867cbee2fc8bfebb4106656e8ad29ad-DigitalDocument-holderName sh:datatype xsd:string;
     sh:maxCount 1;
     sh:name "holderName";
@@ -75,12 +79,10 @@ shapes:d17f1a54f5c681d8299da7a258da6c8cbd06cdecc1d8b667fc136f1ef5e78f58-DigitalD
     sh:maxCount 1;
     sh:name "validFrom";
     sh:path schema:validFrom.
-shapes:e7f1f259a647998cac06530b5829a1f30e862369d7398a6f4508e940ccd6934d-n1 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "ticket";
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:eb78447b87c82b054051ca80ebe64acd119c3ccfbab1ae862cabe0e2b8455dd6-n3.
-shapes:eb78447b87c82b054051ca80ebe64acd119c3ccfbab1ae862cabe0e2b8455dd6-n3 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "vaccination";
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:b2ae9b3cf96d42fe7ebad27d2277ae7cd4091afc74245290cf027a41f0912ead-n0.
-shapes:f0659fad48a215b2c034589fb1ec2916a9febc88c981ecb9084da3d5848ca62f-n6 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "other";
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil>.
+shapes:da1e923221cb952ce98ac68f499fbec8493b33c51bf6e087f0ef03cc987e828b-n10 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "health-card";
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:018a5044eeaaaec9acca0a8c915903dadc7603f61d7a5f2534527de130946f88-n11.
+shapes:ec1d696c77f56b713ca66a18b2821010d30ad8d6b6d6662d5dc5a892815a3fa3-n13 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "insurance";
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:da1e923221cb952ce98ac68f499fbec8493b33c51bf6e087f0ef03cc987e828b-n10.
 shapes:f4f2729df9fc73c7d74bf0e3da9b7de16e407645595dc71a77532f8c70a85170-DigitalDocument-name sh:datatype xsd:string;
     sh:maxCount 1;
     sh:minCount 1;
@@ -92,5 +94,9 @@ shapes:f5057f7670efcf9b2e5d4537266257e222490251a90d008d7257383630ee8324-DigitalD
     sh:minCount 1;
     sh:name "created";
     sh:path dct:created.
-shapes:ffb7bf49b0be8baff54d6db6960edefc3faca5cffe654d7ddc5a0676addb1e46-n4 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "membership";
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:e7f1f259a647998cac06530b5829a1f30e862369d7398a6f4508e940ccd6934d-n1.
+shapes:f99455c9c4d88beebd6ca0b66d1a9a815656a9c844b134fdc5e50ae2049e2ba6-n12 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "residence-permit";
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:ec1d696c77f56b713ca66a18b2821010d30ad8d6b6d6662d5dc5a892815a3fa3-n13.
+shapes:fb88302537bc4c680cc1120186f0d934abaf4b98b1c294cc33b72359477d8a90-n7 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "other";
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil>.
+shapes:fd169bfc2e0409854845b7c5e50ecc3c7d43b4fa67d181c873a0220ec243fd4e-n6 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "vaccination";
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:a3162b93cbf48feff217d7d58f7dd3de72a767132bbfff6eda27c20c053a3110-n0.

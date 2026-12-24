@@ -63,6 +63,10 @@ export interface ReadNotice {
 }
 export interface TripSnapshot {
   notice?: ReadNotice | undefined;
+  /** Something may be in the pod that the server couldn't say just now. */
+  incomplete?: boolean | undefined;
+  /** Something here couldn't be read again, so it is shown as it was before. */
+  outdated?: boolean | undefined;
   trips: Trip[];
   reservations: Reservation[];
 }

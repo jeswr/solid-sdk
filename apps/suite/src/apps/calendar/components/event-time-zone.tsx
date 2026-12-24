@@ -44,7 +44,7 @@ export function EventTimeZoneField({
           value={event.timeZone ?? ""}
           onChange={(e) => onChange(e.target.value || undefined)}
         >
-          <option value="">Your time zone ({zoneLabel(local)})</option>
+          <option value="">Your time zone: {zoneLabel(local)}</option>
           {zones.map((zone) => (
             <option key={zone} value={zone}>
               {zoneLabel(zone)}

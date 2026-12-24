@@ -107,8 +107,7 @@ async function seed(session: PodSession, now: Date) {
       data: {
         ...common,
         name: "Health card",
-        kind: "other",
-        tags: ["health card"],
+        kind: "health-card",
         identifier: "DEMO 555 010 2276",
         issuerName: "Meadowland Health Service",
         expires: date(1290),
@@ -119,8 +118,7 @@ async function seed(session: PodSession, now: Date) {
       data: {
         ...common,
         name: "Merewick library",
-        kind: "membership",
-        tags: ["library card"],
+        kind: "library-card",
         identifier: "2901 5550 0173 64",
         issuerName: "Merewick library",
         notes: "Six books at a time.",
@@ -131,8 +129,7 @@ async function seed(session: PodSession, now: Date) {
       data: {
         ...common,
         name: "Green Lane Market",
-        kind: "membership",
-        tags: ["loyalty card"],
+        kind: "loyalty-card",
         identifier: "6330 0555 0192 8841",
         issuerName: "Green Lane Market",
       },

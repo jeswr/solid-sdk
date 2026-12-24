@@ -1,20 +1,35 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
-import { BookingEditor } from "../src/apps/trips/components/editors";
+import { BookingEditor, TripEditor } from "../src/apps/trips/components/editors";
 import { ReadNotice } from "../src/apps/trips/components/read-notice";
+import { leavingNeedsWarning } from "../src/shell/lib/leave-warning";
 
 const addBooking = vi.fn();
+const editBooking = vi.fn();
+const edit = vi.fn();
+const refusal = vi.fn((): "changed" | "deleted" | undefined => undefined);
 vi.mock("../src/apps/trips/state/trips-context", () => ({
-  useTrips: () => ({ state: { addBooking } }),
+  useTrips: () => ({ state: { addBooking, editBooking, edit, refusal, version: () => 3 } }),
 }));
 vi.mock("@jeswr/suite-ui", () => {
   const Wrapper = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
+  // The question before closing is covered with the real dialogs in trips-app.test.ts.
+  const Hidden = () => null;
   return {
+    AlertDialog: Hidden,
+    AlertDialogAction: Hidden,
+    AlertDialogCancel: Hidden,
+    AlertDialogContent: Hidden,
+    AlertDialogDescription: Hidden,
+    AlertDialogFooter: Hidden,
+    AlertDialogHeader: Hidden,
+    AlertDialogTitle: Hidden,
     Dialog: Wrapper,
     DialogContent: Wrapper,
     DialogTitle: Wrapper,
@@ -49,14 +64,24 @@ afterEach(async () => {
   root = undefined;
   vi.clearAllMocks();
 });
-async function mount() {
+async function mount(booking?: React.ComponentProps<typeof BookingEditor>["booking"]) {
   root = createRoot(host);
   const close = vi.fn();
-  await act(() => root?.render(<BookingEditor trip={trip} close={close} />));
+  await act(() => root?.render(<BookingEditor trip={trip} booking={booking} close={close} />));
   return close;
 }
 function field(name: string) {
-  return host.querySelector<HTMLInputElement>(`input[name="${name}"]`) as HTMLInputElement;
+  const label = [...host.querySelectorAll("label")].find((entry) => entry.textContent === name);
+  return (host.querySelector(`[aria-label="${name}"]`) ??
+    host.querySelector(`[id="${label?.htmlFor}"]`)) as HTMLInputElement;
+}
+/** React listens for the native event, so the value has to go in through the native setter. */
+async function type(name: string, value: string) {
+  const input = field(name);
+  await act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
 }
 async function submit() {
   await act(() =>
@@ -65,21 +90,26 @@ async function submit() {
       ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
   );
 }
-it("uses datetime-local controls and preserves a separately entered optional offset", async () => {
+it("works out each offset from the airports, and never asks for one", async () => {
   const close = await mount();
-  expect(field("start").type).toBe("datetime-local");
-  expect(field("end").type).toBe("datetime-local");
-  field("start").value = "2026-12-01T09:30";
-  field("startOffset").value = "+02:00";
-  field("end").value = "2026-12-01T12:30";
-  field("endOffset").value = "+01:00";
-  field("title").value = "My onward flight";
+  expect(host.textContent).not.toMatch(/UTC|offset/i);
+  await type("Flight number", "EX 123");
+  await type("From", "London Heathrow (LHR)");
+  await type("To", "Lisbon Humberto Delgado (LIS)");
+  await type("Departs: time", "09:30");
+  await type("Arrives: time", "12:30");
+  expect(host.textContent).toContain("London time");
+  expect(host.textContent).toContain("Lisbon time");
+  await type("To", "Paris Charles de Gaulle (CDG)");
   await submit();
   expect(addBooking).toHaveBeenCalledWith(
     trip.id,
     expect.objectContaining({
-      title: "My onward flight",
-      start: "2026-12-01T09:30:00+02:00",
+      number: "EX 123",
+      title: undefined,
+      fromCode: "LHR",
+      toCode: "CDG",
+      start: "2026-12-01T09:30:00+00:00",
       end: "2026-12-01T12:30:00+01:00",
     }),
   );
@@ -87,24 +117,99 @@ it("uses datetime-local controls and preserves a separately entered optional off
   expect(addBooking.mock.calls[0]?.[1]).not.toHaveProperty("trust");
   expect(close).toHaveBeenCalledOnce();
 });
-it("leaves the time zone unspecified when the confirmation has no offset", async () => {
+it("asks before the page is left with unsaved work, and not otherwise", async () => {
+  await mount();
+  expect(leavingNeedsWarning()).toBe(false);
+  await type("From", "Lisbon");
+  expect(leavingNeedsWarning()).toBe(true);
+  await act(() => root?.render(<TripEditor trip={trip} close={vi.fn()} />));
+  expect(leavingNeedsWarning()).toBe(false);
+  await type("Trip name", "Something else");
+  expect(leavingNeedsWarning()).toBe(true);
+  await type("Trip name", "Example");
+  expect(leavingNeedsWarning()).toBe(false);
+  await type("Destination", "Porto");
+  await act(() => root?.unmount());
+  root = undefined;
+  expect(leavingNeedsWarning()).toBe(false);
+});
+it("saves the day alone when the time isn't known yet", async () => {
   await mount();
   await submit();
   expect(addBooking).toHaveBeenCalledWith(
     trip.id,
-    expect.objectContaining({ start: "2026-12-01T12:00:00", end: undefined }),
+    expect.objectContaining({ start: "2026-12-01", end: undefined }),
   );
 });
-it("explains invalid offsets and backwards times without creating bookings", async () => {
+it("explains a missing date and backwards times without creating bookings", async () => {
   const close = await mount();
-  field("startOffset").value = "+25:00";
+  await type("Departs: date", "");
   await submit();
-  expect(host.querySelector('[role="alert"]')?.textContent).toContain("Optional UTC offsets");
-  field("startOffset").value = "";
-  field("end").value = "2026-11-30T12:00";
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe("Choose the date for “Departs”.");
+  await type("Departs: date", "2026-12-01");
+  await type("Arrives: date", "2026-11-30");
+  await type("Arrives: time", "12:00");
   await submit();
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("must be after");
   expect(addBooking).not.toHaveBeenCalled();
   expect(close).not.toHaveBeenCalled();
+});
+it("edits a stored booking through the store's own path, and keeps its type", async () => {
+  const stay = {
+    id: "https://pod.example/trips/reservations/one.ttl#it",
+    etag: '"1"',
+    origin: "manual" as const,
+    kind: "LodgingReservation" as const,
+    title: "Casa",
+    start: "2026-12-01T15:00:00+00:00",
+    end: "2026-12-02T11:00:00+00:00",
+  };
+  await mount(stay);
+  expect(host.querySelector('input[type="radio"]')).toBeNull();
+  await type("Name of the place", "Casa da Aurora");
+  await submit();
+  expect(addBooking).not.toHaveBeenCalled();
+  expect(editBooking).toHaveBeenCalledWith(
+    stay.id,
+    expect.objectContaining({ title: "Casa da Aurora", start: stay.start, end: stay.end }),
+    3,
+  );
+});
+// A form opened before the page read a newer version used to write its old values over that.
+it("keeps the form open, with what was typed, when the record changed or went", async () => {
+  const alert = () => host.querySelector('[role="alert"]')?.textContent;
+  const close = await mount({ id: "booking", kind: "LodgingReservation", start: "2026-12-01" });
+  await type("Name of the place", "Casa Azul");
+  refusal.mockReturnValueOnce("changed");
+  await submit();
+  expect(refusal).toHaveBeenLastCalledWith("booking", 3);
+  expect(alert()).toContain("This booking was changed somewhere else");
+  expect(field("Name of the place").value).toBe("Casa Azul");
+  expect(editBooking).not.toHaveBeenCalled();
+  await act(() => root?.unmount());
+  const closeNew = await mount();
+  refusal.mockReturnValueOnce("deleted");
+  await submit();
+  expect(alert()).toContain("This trip isn't in your pod any more");
+  // A trip that was only renamed can still take a new booking.
+  refusal.mockReturnValueOnce("changed");
+  await submit();
+  expect(addBooking).toHaveBeenCalledOnce();
+  expect(closeNew).toHaveBeenCalledOnce();
+  await act(() => root?.render(<TripEditor trip={trip} close={close} />));
+  await type("Trip name", "Something else");
+  refusal.mockReturnValueOnce("changed");
+  await submit();
+  expect(alert()).toContain("This trip was changed somewhere else");
+  expect(field("Trip name").value).toBe("Something else");
+  expect(edit).not.toHaveBeenCalled();
+  expect(close).not.toHaveBeenCalled();
+  await submit();
+  expect(edit).toHaveBeenCalledWith(
+    trip.id,
+    expect.objectContaining({ name: "Something else" }),
+    3,
+  );
 });
 it("shows skipped counts and distinguishes capped partial scans from ordinary load failures", () => {
   expect(renderToString(<ReadNotice notice={{ skipped: 0, capped: false }} />)).toBe("");
