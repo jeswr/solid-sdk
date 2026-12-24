@@ -28,9 +28,10 @@ const DOUBLE_TAP = 400;
 export function usePress() {
   const last = useRef(Number.NEGATIVE_INFINITY);
   return useCallback((event: MouseEvent, write: () => Promise<void>) => {
-    // A key press has no click count.
-    if (event.detail > 0 && event.timeStamp - last.current < DOUBLE_TAP) return false;
-    last.current = event.timeStamp;
+    // A key press has no click count, so it is never half of a double tap.
+    const tap = event.detail > 0;
+    if (tap && event.timeStamp - last.current < DOUBLE_TAP) return false;
+    last.current = tap ? event.timeStamp : Number.NEGATIVE_INFINITY;
     // A failed save is announced by Health's own message, and the list goes back by itself.
     void write().catch(() => {});
     return true;

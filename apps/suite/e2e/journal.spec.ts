@@ -209,6 +209,11 @@ test("signing out removes unfinished entries from this browser", async ({ page }
   expect(await kept()).toBe(1);
   await page.getByRole("button", { name: /^Account/ }).click();
   await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  // The unfinished entry would be lost, so signing out asks first.
+  const question = page.getByRole("alertdialog", { name: "Sign out and lose unsaved work?" });
+  await expect(question).toContainText("Journal");
+  expect(await kept()).toBe(1);
+  await question.getByRole("button", { name: "Sign out", exact: true }).click();
   await expect.poll(kept).toBe(0);
 });
 

@@ -154,6 +154,24 @@ it("takes a tap back while it is still being saved, but not on the second half o
   expect(view.host.textContent).toContain("1 to take now");
 });
 
+it("acts on a click right after a key press, which can't be half of a double tap", async () => {
+  const { session, add } = await setup();
+  await add("medications", "pill");
+  const view = await mount(h(HealthProvider, { session, children: h(MedicationToday) }));
+  await eventually(() => button("Taken Example pill", view.host));
+  // A key press on a button arrives as a click with a count of 0.
+  const press = (name: string, detail: 0 | 1) =>
+    act(async () => {
+      button(name, view.host).dispatchEvent(
+        new window.MouseEvent("click", { bubbles: true, cancelable: true, detail }),
+      );
+    });
+  await press("Taken Example pill", 1);
+  await press("Undo Example pill", 0);
+  await press("Skip Example pill", 1);
+  expect(view.host.textContent).toContain("Skipped (due at");
+});
+
 it("puts the row back when a dose couldn't be saved", async () => {
   const { store, session, add } = await setup(async (input, init, next) =>
     init?.method === "PUT" && /\/doses\/\d{4}-\d{2}\.ttl$/.test(String(input))
