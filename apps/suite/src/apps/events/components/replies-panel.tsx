@@ -20,6 +20,10 @@ import {
   Button,
   ErrorState,
   LoadingSkeleton,
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
 } from "@jeswr/suite-ui";
 import { Trash2 } from "lucide-react";
 import { useId, useRef, useState } from "react";
@@ -314,14 +318,21 @@ function Person({
       </span>
       {late.includes(reply) && <Badge variant="outline">Late</Badge>}
       {onRemove && (
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label={`Delete the reply from ${name}`}
-          onClick={onRemove}
-        >
-          <Trash2 size={16} aria-hidden="true" />
-        </Button>
+        <TooltipProvider>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label={`Delete the reply from ${name}`}
+                onClick={onRemove}
+              >
+                <Trash2 size={16} aria-hidden="true" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Delete the reply</TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
       )}
     </li>
   );
