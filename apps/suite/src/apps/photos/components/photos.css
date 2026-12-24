@@ -1467,6 +1467,18 @@ form.pho-date {
   .pho-dock {
     bottom: calc(72px + env(safe-area-inset-bottom));
   }
+  /* Both kinds of message stand above the uploads, and toasts above the round button too. */
+  :root:has(.pho-dock) .pho-save-status {
+    bottom: calc(72px + var(--pho-dock-h, 56px) + var(--space-2) + env(safe-area-inset-bottom));
+  }
+  html:root:has(.suite-shell .pho-dock) [data-sonner-toaster][data-y-position="bottom"] {
+    bottom: calc(
+      72px +
+      max(88px + 56px, var(--pho-dock-h, 56px)) +
+      var(--space-4) +
+      env(safe-area-inset-bottom)
+    );
+  }
   /* Beside the round upload button. */
   .pho-reading {
     right: auto;

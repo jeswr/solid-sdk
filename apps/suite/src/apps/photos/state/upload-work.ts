@@ -37,7 +37,10 @@ export function uploadFetch(fetch: typeof globalThis.fetch, root: string): typeo
     if (folder && Date.now() - (folders.get(url) ?? 0) < VERIFIED_DESTINATION_TTL_MS)
       return new Response(null, { status: 412 });
     const bytes = init?.body instanceof Blob ? init.body.size : 0;
-    const response = await limitedFetch(fetch, REQUEST_MS + Math.ceil(bytes / BYTES_PER_MS))(input, init);
+    const response = await limitedFetch(fetch, REQUEST_MS + Math.ceil(bytes / BYTES_PER_MS))(
+      input,
+      init,
+    );
     // 409: some servers answer that for a folder that exists, and the caller has looked then.
     if (folder && (response.ok || response.status === 409 || response.status === 412))
       folders.set(url, Date.now());

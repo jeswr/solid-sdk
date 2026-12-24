@@ -260,7 +260,7 @@ function Chrome({ children }: { children: ReactNode }) {
               : photos.announcement}
         </div>
         {photos.uploads.items.length > 0 && (
-          <div className="pho-dock">
+          <div className="pho-dock" ref={measureDock}>
             <UploadPanel
               uploads={photos.uploads}
               onPause={photos.pauseUploads}
@@ -283,6 +283,19 @@ function Chrome({ children }: { children: ReactNode }) {
       </AppFrame>
     </UploadContext>
   );
+}
+/** Messages stay above the uploads on a phone, however much of them is open. */
+function measureDock(dock: HTMLElement | null) {
+  if (!dock || typeof ResizeObserver === "undefined") return;
+  const { style } = document.documentElement;
+  const observer = new ResizeObserver(() =>
+    style.setProperty("--pho-dock-h", `${dock.offsetHeight}px`),
+  );
+  observer.observe(dock);
+  return () => {
+    observer.disconnect();
+    style.removeProperty("--pho-dock-h");
+  };
 }
 function SessionGate({ children }: { children: ReactNode }) {
   const session = usePodSessionState();

@@ -98,6 +98,29 @@ test("deleting from the viewer goes on to the next photo, and Ctrl+Z brings it b
   await expect(page.locator(".pho-page .pho-grid")).toHaveAttribute("data-count", "30");
 });
 
+// It was drawn below the whole page, where nobody saw it.
+test("going forward to a photo that was deleted says so over the page, and closes", async ({
+  page,
+}) => {
+  await open(page);
+  const first = page.getByRole("link", { name: /^Open / }).first();
+  await first.click();
+  await expect(viewer(page)).toBeVisible();
+  await page.goBack();
+  await expect(viewer(page)).toHaveCount(0);
+  await page.getByRole("button", { name: "Select photos", exact: true }).click();
+  await first.click();
+  const bar = page.getByRole("toolbar", { name: "Selected photos", exact: true });
+  await bar.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(page.locator(".pho-page .pho-grid")).toHaveAttribute("data-count", "29");
+  await page.goForward();
+  const missing = page.getByRole("dialog", { name: "Photo not found", exact: true });
+  await expect(missing).toBeInViewport();
+  await missing.getByRole("button", { name: "Close", exact: true }).first().click();
+  await expect(missing).toHaveCount(0);
+  await expect(page).toHaveURL(/\/photos$/);
+});
+
 test("the round upload button is as large as in the other apps", async ({ page }) => {
   test.skip((page.viewportSize()?.width ?? 0) >= 700, "Only phones have it.");
   await open(page);

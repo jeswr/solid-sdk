@@ -136,6 +136,68 @@ test("chooses a month or everything, and downloads the choice as one file", asyn
   await expect(page.getByText("30 selected", { exact: true })).toBeVisible();
 });
 
+// Signing out deleted what was still to upload, while Photos said that it would go on.
+test("signing out says what is not uploaded yet, and the next sign-in goes on with it", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await open(page);
+  await trouble(page, { slow: 4_000 });
+  await choose(page, 1, 6);
+  await expect(uploads(page).getByRole("progressbar")).toBeVisible();
+  // Said once every file is on this device.
+  await uploads(page).getByRole("button", { name: "Show upload details", exact: true }).click();
+  await expect(uploads(page)).toContainText("the upload goes on when you open Photos again");
+  await page
+    .getByRole("button", { name: /^Account: / })
+    .filter({ visible: true })
+    .click();
+  await page
+    .getByRole("dialog", { name: "Account menu", exact: true })
+    .getByRole("button", { name: /^Sign out( of all accounts)?$/ })
+    .last()
+    .click();
+  await expect(page).toHaveURL(/\/welcome/u);
+  await expect(
+    page.getByText(/^\d photos not uploaded yet are still waiting on this device\./),
+  ).toBeVisible();
+  await expect(page.getByText(/Open Photos to go on/)).toHaveCount(0);
+  await seedDemoSession(page);
+  await page.evaluate(() => sessionStorage.setItem("trouble", "{}"));
+  await page.goto("/photos");
+  await holds(page, 36);
+});
+
+// The message stood behind the uploads at the bottom of a phone.
+test("a message stands above the uploads on a phone", async ({ page }) => {
+  test.skip(!phone(page), "The uploads take the whole width only on phones.");
+  await open(page);
+  await trouble(page, { slow: 15_000 });
+  await choose(page, 1, 2);
+  const panel = uploads(page);
+  await expect(panel.getByRole("progressbar")).toBeVisible();
+  await page.getByRole("button", { name: "Select photos", exact: true }).click();
+  await page.locator("a[data-photo-ref]").first().click();
+  await act(page, "Add to album");
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /^Ghent trip/ })
+    .click();
+  const message = page.locator("[data-sonner-toast]", { hasText: "Added to Ghent trip" });
+  await expect(message).toBeVisible();
+  const status = page.locator(".pho-save-status");
+  await expect(status).toHaveText("Added to Ghent trip");
+  await expect
+    .poll(async () => {
+      const [toast, said, dock] = await Promise.all(
+        [message, status, panel].map((part) => part.boundingBox()),
+      );
+      if (!toast || !said || !dock) return false;
+      return toast.y + toast.height <= dock.y && said.y + said.height <= dock.y;
+    })
+    .toBe(true);
+});
+
 test("shares several photos together, as a new album", async ({ page }) => {
   await open(page);
   await page.locator("a[data-photo-ref]").first().focus();
