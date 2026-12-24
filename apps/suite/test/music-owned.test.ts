@@ -23,6 +23,7 @@ import {
   SOLID_SUITE_AGENT,
   shouldRecordPlay,
 } from "../src/apps/music/lib/data/playback";
+import { LYRICS_LIMITS } from "../src/apps/music/lib/lyrics";
 import { type SongDetails, songDetails } from "../src/apps/music/lib/metadata/details";
 import { type AudioMetadata, extractAudioCover } from "../src/apps/music/lib/metadata/metadata";
 import {
@@ -39,7 +40,7 @@ import {
   Track,
 } from "../src/apps/music/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
-import { flac, id3, join, mpeg, png } from "./music-metadata-fixtures";
+import { flac, id3, join, mpeg, png, text } from "./music-metadata-fixtures";
 import { sampleWav } from "./music-wav";
 
 const root = "https://owned.test/alice/";
@@ -1180,4 +1181,45 @@ describe("two copies of a song in one folder", () => {
     const broken = failure(pod.fetch, (url, init) => init?.method === "PUT" && failing(url));
     expect(await add(broken, pod)).toEqual([0, 0, 2, 0]);
   });
+
+  it("leaves both out when the song got another file from elsewhere meanwhile", async () => {
+    const pod = createDemoPod({ root });
+    const { track } = await imported(pod);
+    const { added, existing, failed } = await importMusic(copies(), {
+      fetch: pod.fetch,
+      storage: root,
+      owner,
+      async commit(save) {
+        const doc = await loadMusic(pod.fetch, track.value.split("#")[0] as string);
+        new Track(track.value, doc.dataset).contentUrl = `${base}files/other.flac`;
+        await saveMusic(pod.fetch, root, doc.url, doc.dataset, { ifMatch: doc.etag as string });
+        await save();
+      },
+    });
+    expect([added, existing]).toEqual([[], []]);
+    expect(failed.map(({ file, problem }) => [file.path, problem])).toEqual([
+      ["Mix/One.flac", "conflict"],
+      ["Mix/Two.flac", "conflict"],
+    ]);
+    // The files that were sent for it are taken back.
+    expect(await (await pod.fetch(`${base}files/`)).text()).not.toContain(".flac");
+  });
+});
+
+it("keeps the words in the song's own tags, and adds the song without them when they are far too long", async () => {
+  const add = async (words: string) => {
+    const pod = createDemoPod({ root });
+    const frame = join(new Uint8Array([3]), text("eng"), new Uint8Array([0]), text(words));
+    const bytes = join(id3(4, 3, false, "Sung", {}, [], [["USLT", frame]]), mpeg());
+    await uploadMusicFile(
+      pod.fetch,
+      root,
+      { name: "Sung.mp3", type: "audio/mpeg", bytes: bytes.buffer as ArrayBuffer },
+      owner,
+    );
+    const [track] = (await loadLibrary(pod.fetch, root)).tracks;
+    return track?.lyricsUrl && (await pod.fetch(track.lyricsUrl)).text();
+  };
+  expect(await add("[00:01.00]La la")).toBe("[00:01.00]La la");
+  expect(await add("La ".repeat(LYRICS_LIMITS.maxCodeUnits))).toBeUndefined();
 });

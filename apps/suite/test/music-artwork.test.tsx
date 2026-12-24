@@ -88,5 +88,43 @@ it("draws a cover in pixels for the lock screen, or says that it could not", asy
   expect(drawImage).toHaveBeenCalledWith(expect.anything(), 0, 0, 64, 64);
   drawn = null;
   await expect(pixelCover("data:image/svg+xml,x")).rejects.toThrow("could not be drawn");
+});
+
+it("makes a square cover of a chosen picture, no larger than one needs to be", async () => {
+  const { coverPicture } = await import("../src/apps/music/lib/browser/object-url");
+  const size = { naturalWidth: 3000, naturalHeight: 2000 };
+  vi.stubGlobal(
+    "Image",
+    class {
+      src = "";
+      naturalWidth = size.naturalWidth;
+      naturalHeight = size.naturalHeight;
+      decode = async () => {};
+    },
+  );
+  const context = { fillStyle: "", fillRect: vi.fn(), drawImage: vi.fn() };
+  const canvas = vi.mocked(window.HTMLCanvasElement.prototype);
+  const getContext = vi.spyOn(canvas, "getContext").mockReturnValue(context as never);
+  let drawn: Blob | null = new Blob(["cover"], { type: "image/jpeg" });
+  vi.spyOn(canvas, "toBlob").mockImplementation((done) => done(drawn));
+  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:chosen");
+  const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  const picture = new Blob(["picture"], { type: "image/png" });
+  expect(await coverPicture(picture)).toBe(drawn);
+  // The middle of it, on white, because a JPEG has no transparency.
+  expect(context.fillStyle).toBe("white");
+  expect(context.drawImage.mock.calls[0]?.slice(1)).toEqual([500, 0, 2000, 2000, 0, 0, 1000, 1000]);
+  Object.assign(size, { naturalWidth: 300, naturalHeight: 400 });
+  await coverPicture(picture);
+  expect(context.drawImage.mock.calls[1]?.slice(1)).toEqual([0, 50, 300, 300, 0, 0, 300, 300]);
+
+  drawn = null;
+  await expect(coverPicture(picture)).rejects.toThrow("could not be drawn");
+  getContext.mockReturnValue(null);
+  await expect(coverPicture(picture)).rejects.toThrow("could not be drawn");
+  getContext.mockReturnValue(context as never);
+  Object.assign(size, { naturalWidth: 0, naturalHeight: 0 });
+  await expect(coverPicture(picture)).rejects.toThrow("could not be drawn");
+  expect(revoke.mock.calls).toEqual(Array.from({ length: 5 }, () => ["blob:chosen"]));
   vi.unstubAllGlobals();
 });

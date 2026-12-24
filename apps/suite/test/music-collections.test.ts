@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it, vi } from "vitest";
 import { ensureSample } from "../src/apps/music/demo/sample";
+import { playlistSongs, smartLists } from "../src/apps/music/lib/collections";
 import { coverImage, coverSvg } from "../src/apps/music/lib/cover";
 import {
   editAlbum,
@@ -36,6 +37,7 @@ import {
   conditionComplete,
   type SavedSmartPlaylist,
   type SmartCondition,
+  smartId,
   smartStore,
   smartTracks,
 } from "../src/apps/music/lib/smart/saved";
@@ -804,5 +806,41 @@ describe("words", () => {
       "2 hr 5 min",
     ]);
     expect(facts("2022", songs(1), undefined, songs(1_200))).toBe("2022 · 1 song · 1,200 songs");
+  });
+});
+
+describe("the lists that fill themselves", () => {
+  it("has one for the songs on this device, once there are any, beside those of the person", async () => {
+    const { library } = await open();
+    const [first, second] = library.tracks as [MusicTrack, MusicTrack];
+    const linked = { ...second, contentUrl: undefined };
+    const snapshot = {
+      library: { ...library, tracks: [first, linked] },
+      history: [],
+      playlists: [],
+      preferences: { value: { artwork: "none" as const }, etag: null },
+    };
+    const names = (more: object) =>
+      smartLists({ ...snapshot, ...more }, root).map(({ name }) => name);
+    const plain = names({});
+    expect(names({ downloaded: new Map() })).toEqual(plain);
+    const saved: SavedSmartPlaylist = {
+      id: "mine",
+      name: "Mine",
+      match: "all",
+      conditions: [{ field: "liked", test: "no", value: "" }],
+      order: "title",
+    };
+    const downloaded = new Map([[first.contentUrl as string, 5]]);
+    const all = smartLists(
+      { ...snapshot, downloaded, smart: { playlists: [saved], etag: null } },
+      root,
+    );
+    expect(all.map(({ name }) => name)).toEqual([...plain, "Downloaded", "Mine"]);
+    expect(all.at(-2)?.tracks).toEqual([first]);
+    expect(all.at(-1)).toMatchObject({ saved, id: smartId(root, "mine") });
+    // Smart playlists that can't be read, or were never made, leave the others.
+    expect(names({ smart: undefined })).toEqual(plain);
+    expect(playlistSongs(snapshot, [linked.id, "gone", first.id])).toEqual([linked, first]);
   });
 });
