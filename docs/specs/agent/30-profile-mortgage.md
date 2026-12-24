@@ -16,7 +16,7 @@ MG-6) and the required scenarios (MG-7 to MG-10). The draft number is unchanged 
 the published profile versions are pinned to it.
 
 Revised 24 December 2026: the nine required scenarios run under the mortgage configurations, as
-MG-5 and MG-10 said and BL-1 now says too. MG-4 takes version 0.2 of three more profiles, whose
+MG-5 and MG-10 said and BL-1 now says too. MG-4 takes version 0.2 of four more profiles, whose
 rules the mortgage flow relies on.
 
 ## What a domain profile is
@@ -132,11 +132,12 @@ outside them (SM-8, CORE-L-16).
 
   Each fixes the same vocabulary versions and the same parameter values as the
   configuration it is made from, and adds the one vocabulary version shown. Each selects
-  the same profile versions, except that it takes version 0.2 of five profiles wherever the
+  the same profile versions, except that it takes version 0.2 of six profiles wherever the
   configuration it is made from selects version 0.1 of them: `odrl-rules`, `register-chain`,
-  `mandate-signed`, `signed-offer-acceptance` and `local-ledger`. The mortgage flow relies on
+  `mandate-signed`, `signed-offer-acceptance`, `local-ledger` and
+  `jws`. The mortgage flow relies on
   the rules version 0.2 of each adds: how terms are evaluated, the cap on a register lookup,
-  the status of a mandate, the state of an agreement and the record policy. Version
+  the status of a mandate, the state of an agreement, the record policy, and the short form of a proof. Version
   0.1 of each is unchanged and stays as published (CORE-L-15), and the
   document of each layer says what version 0.2 changes. Nothing else
   differs. Each is a configuration in its own right, with its own description in RDF and
@@ -171,7 +172,7 @@ outside them (SM-8, CORE-L-16).
 normative. BL-1 requires the nine mortgage scenarios under the mortgage configurations, which
 are domain configurations in its sense. No claim can name `baseline-mortgage/0.1` until its
 description is published and the nine have traces under it. A trace under it is not evidence
-about version 0.1 of the five profiles for which MG-4 selects version 0.2, and a claim to the
+about version 0.1 of the six profiles for which MG-4 selects version 0.2, and a claim to the
 baseline that cites it says so. The committed fixtures also fail MG-6 as they
 stand: they write the marketing purpose as `dpv:Marketing` and as
 `https://w3id.org/jeswr/awp#purpose/marketing`, where the common scheme lists

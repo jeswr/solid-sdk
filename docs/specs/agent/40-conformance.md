@@ -124,6 +124,15 @@ optionally the `raw` value and its `digest`.
   generator for development. It is not evidence, and anything that displays it MUST say so.
 - **CF-6.** A trace MUST NOT contain a private key, or personal data about a real person.
 
+**What a trace leaves out.** A third party cannot repeat every verdict from a trace and its
+scenario alone. A run also rests on the time at which each message was received, by the
+run's own clock; on the configurations the receiver accepts; and on the parties, keys and
+rules that are added while the run executes. The next version of the format adds three
+fields: `receivedAt` on a `message-in` event, `accepts` for each agent, and an `added` event
+that names each party, key or rule at the point where it is added. Until then, a checker that
+works out verdicts again from a trace reports a verdict that needs one of these as not checked.
+Comparing a trace with its outline (CF-7) is not affected.
+
 ### 1.1 The compact form, `agent-trace/0.2`
 
 A long run repeats large values, above all the payment document that each check of a payment
@@ -604,4 +613,6 @@ recommendations (CORE-C-6, CORE-K-5).
   the opening section does. No requirement changed.
 - Proposed: the nine required scenarios are run under the mortgage configurations. BL-1 has the
   rule for a configuration made from the baseline for one domain.
+- Proposed: section 1 lists the inputs that a trace leaves out and the fields that the next
+  version of the format adds for them.
 - Proposed: CF-12a has a claim for another configuration rest on a claim for the baseline too.

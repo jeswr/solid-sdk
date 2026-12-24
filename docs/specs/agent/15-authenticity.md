@@ -11,6 +11,9 @@ proof, which a configuration may allow as a public request (CORE-M-13, CORE-E-1a
 number is unchanged because the configurations and the layer versions published in the
 registry name it.
 
+Revised 24 December 2026: `jws` points to the rule for a proof that leaves its payload out
+(MW-15a) and to the values of `typ` (MW-25). Both are version 0.2 of that profile.
+
 **Question: is this statement really from its source?**
 
 ## What this layer decides
@@ -73,10 +76,17 @@ disclosure, which chooses how little to show. Outbound accountability, which att
 
 ### `jws`
 
+*Versions.* The proof without its payload and the values of `typ`, added on 24 December 2026,
+are version 0.2 of `jws`. Version 0.1 is the text its registry entry pins (`ans:definedAt`), and
+it is unchanged (CORE-L-15): a configuration that selects version 0.1 is not bound by them.
+Version 0.2 has no description in the registry on 24 December 2026, so it cannot yet be
+selected.
+
 A message is a JSON object. Its signed parts are put in canonical form (JCS), and the proof
 is a compact JWS over them with EdDSA (Ed25519) or ES256, as the configuration says. The key
 is named by its thumbprint. Header fields that would let the message supply its own key are
-refused. Digests are SHA-256 over the canonical form. A statement carried as evidence is
+refused. The proof of a message may leave its payload out (MW-15a), and the `typ` of a proof
+says what was signed (MW-25). Digests are SHA-256 over the canonical form. A statement carried as evidence is
 itself a JWS, and the content item it supports names it by digest.
 
 In the words of the Verifiable Credentials specifications this is an enveloping proof, and a

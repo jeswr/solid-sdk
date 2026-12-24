@@ -14,6 +14,16 @@ request carries its context in the document; the `describe` example is rewritten
 published message context. The draft number is unchanged, as for the other documents revised
 on those dates.
 
+Revised 24 December 2026: MW-13a gives the limits their numbers, MW-15a says when a proof may
+leave its payload out, and the section "Layout on the wire" (MW-23 to MW-26) says how a
+message holds its parts and its proofs. They write down what the reference implementation
+already does and what a second reader of its messages had to learn from its code. It differs
+in four places. Its inbound gate gives `malformed` for a document over a limit, it does not
+count unnamed nodes when it reads under `jws`, it lets a
+deployment lower any limit, and it gives `malformed` for an attached value with too many
+statements. A
+configuration published before that date is not bound by them (CORE-L-15).
+
 **Question: what, exactly, is a message made of, and does every part of the agent read it
 the same way?**
 
@@ -177,6 +187,26 @@ window, then replay key.
   over one of these limits. The number of unnamed nodes can only be counted on the graph,
   so that limit applies at conversion: a document with more than 64 unnamed nodes is refused
   (`too-many-blank-nodes`). What an agent creates SHOULD name every node.
+- **MW-13a. The numbers.** A configuration states its limits. One that states none has
+  these. A message over one of them is refused with the code shown.
+
+  | What is limited | Limit | Code |
+  |---|---|---|
+  | Octets of the signed document as received, attachments not counted (MW-26) | 65,536 | `bounds-exceeded` |
+  | Depth. The document is level 1, and each value inside an object or an array is one level deeper, plain values included | 16 | `bounds-exceeded` |
+  | Values in one document: every object, array and plain value | 5,000 | `bounds-exceeded` |
+  | Length of one string or one name, in UTF-16 code units | 16,384 | `bounds-exceeded` |
+  | Length of one array | 512 | `bounds-exceeded` |
+  | Items of evidence in one message | 16 | `bounds-exceeded` |
+  | Unnamed nodes in the graph (MW-13) | 64 | `malformed` |
+  | Time from `createdAt` to `expiresAt`, which is more than zero | 24 hours | `lifetime-too-long` |
+  | Allowance for a difference between clocks, on both ends of the time window | 5 minutes | `not-yet-valid` or `expired` |
+  | Messages from one key in any 60 seconds (CORE-E-12) | 64 | `bounds-exceeded` |
+
+  A receiver MAY set a lower limit on messages from one key. It SHOULD NOT set another of these
+  lower without a configuration that says so, because a sender cannot know of it. The
+  messages of a joint computation grow with the number of parties. This table does not cover
+  them, and their limits are an open question.
 - **MW-14. The core is another party.** An agent MUST NOT take an object from the core on
   trust (CORE-E-5). What the core proposes is tested as the action it would be. In an
   implementation that claims Answerable Decision Semantics, what a core produces is read by
@@ -196,6 +226,15 @@ agent needs to know which is in use.
   every name is defined, so the signed bytes have exactly one meaning. A verifier MUST
   check the proof over the bytes first and convert after. A document that has been written
   out again in another form no longer verifies under this profile.
+- **MW-15a. A proof without its payload.** Under version 0.2 of `jws`, the payload of the proof is the
+  canonical form of the document without its proof, so the message holds the same content
+  twice. A sender MAY leave the payload out, as appendix F of RFC 7515 describes: the middle
+  part of the compact form is empty. It MUST do so when the message would otherwise be over a
+  limit of MW-13a. A verifier MUST accept both forms. For the short one it puts the canonical
+  form in place of the empty part and verifies the result, and the limits on string and
+  message length apply to the message as received, not to that result. For the long one it
+  MUST also check that the payload is the canonical form, octet for octet. A difference is
+  `bad-signature`. Only the proof of a message may leave its payload out.
 - **MW-16. Signed graph** (`data-integrity`). The canonical form is RDF Dataset
   Canonicalization 1.0 over the document's graph, and the proof is a Data Integrity proof.
   A document can be written out again in any form that keeps the graph, with names in any
@@ -233,6 +272,52 @@ agent needs to know which is in use.
 
   The first and third rows differ, which is the point: the same letter has two digests,
   and the term says which is meant.
+
+## Layout on the wire
+
+- **MW-23. Nested or flat.** The root of the document is the message. Each part of it is
+  written either nested, where it is used, or once in the root's `@included` list, with only
+  its `id` where it is used. Both forms give the same graph, and a reader MUST accept both.
+  The flat form keeps a deep document within the limit on depth. Under `jws` the
+  proof covers the form that was sent (MW-15).
+- **MW-24. A statement and its signed form.** An entry of `evidence` is an `EvidenceItem` with
+  a `role`, a `format` and a `position`. Its `embeddedCredential` names a
+  `VerifiableCredential` node, which shows what the statement says: its issuer, its times and
+  its subject. The node's `proofGraph` names a graph that holds one `CompactJwsProof`, whose
+  `jws` is the statement as its issuer signed it. The signed form is the statement. The node
+  beside it is there to be read, and a receiver MUST check that it says what the signed form
+  says. If it differs, the message is refused with `evidence-invalid`. The reference
+  implementation builds the node from the signed form by a fixed rule, identifiers included,
+  and compares the two exactly. That rule is not written down yet. This clause covers a
+  statement whose signed form is one compact JWS. The layout of other formats is an open question.
+- **MW-25. Proofs name a key and a type.** Under version 0.2 of `jws`, the header of a compact JWS has exactly three
+  members: `alg`, `kid`, which is the thumbprint of the key (RFC 7638), and `typ`. In a Data
+  Integrity proof, `verificationMethod` is `urn:awp:key:` followed by the same thumbprint. The
+  `typ` says what was signed, and a verifier MUST refuse a value other than the one it
+  expects, so that a signature made for one kind of thing is never accepted for another.
+
+  | What is signed | `typ` |
+  |---|---|
+  | A message | `awp-jsonld+jws` |
+  | A statement by a third party | `awp-statement+jws` |
+  | A mandate | `awp-mandate+jws` |
+  | An approval statement | `awp-approval+jws` |
+  | A representation statement | `awp-representation+jws` |
+  | A principal's instruction to their own agent | `awp-principal-instruction+jws` |
+
+  A profile that adds a signed statement of its own names its `typ`. A statement in a format
+  defined elsewhere, such as an OpenID Federation entity statement, keeps the header of that
+  format.
+- **MW-26. Attachments.** A large value MAY travel beside the document. Where the value would
+  stand, the document has a node of the type `Attachment` with `attachmentDigest` (MW-18a),
+  `byteLength` and `mediaType`, and with `attachmentDatatype` when the value is a literal. A
+  `jws` in MW-24 can be such a node. The proof covers the node, and so the digest. The receiver
+  MUST check the length and the digest before it uses the octets, and refuses a mismatch with
+  `malformed`. One attachment is at most 2 MiB. The attachments of one message are at
+  most 32, and together with the document at most 8 MiB. An attached value that holds
+  statements has at most 32,768 quads, and values inside it nest at most 32 deep. A message
+  over one of these limits is refused with `bounds-exceeded`. The reference implementation puts a
+  value over 8,192 octets in an attachment.
 
 ## Inside an agent
 
@@ -384,5 +469,12 @@ of a proposal.
   about meaning. This draft does not allow it.
 - **Full ODRL context.** The reader pins the ODRL terms the design uses, not the whole
   published context. A statement that uses other ODRL terms is refused under MW-11.
+- **Limits for a joint computation.** The reference implementation lets these messages grow
+  with the roster. The numbers belong in `aggregate-mpc` and are not written there yet.
+- **The rules behind two forms on the wire.** The rule that builds the readable node of a
+  statement from its signed form (MW-24), and the form in which attachments travel beside a
+  document and hold structured values (MW-26).
+- **Other formats of evidence.** MW-24 does not cover evidence that wraps several signed
+  parts, such as a selective disclosure or a chain of mandates.
 - **Compact binary forms.** CBOR-LD would shorten messages for constrained transports. Not
   specified.
