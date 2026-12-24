@@ -57,6 +57,8 @@ function fixture() {
     unshare: vi.fn(),
     showGuestList: vi.fn(),
     hideGuestList: vi.fn(),
+    guestList: vi.fn(),
+    updateGuestList: vi.fn(),
     isShared: vi.fn(),
     addInvitees: vi.fn(),
     removeInvitee: vi.fn(),
@@ -324,7 +326,7 @@ it("shows the guest list and hides it again, and says when that isn't sure", asy
   repository.showGuestList.mockResolvedValueOnce(shown);
   await expect(controller.showGuests(event, true)).resolves.toBe(true);
   expect(repository.showGuestList).toHaveBeenCalledWith(event);
-  const error = new GuestListError("hide", false);
+  const error = new GuestListError("hide", false, undefined);
   repository.hideGuestList.mockRejectedValueOnce(error);
   await expect(controller.showGuests(shown, false)).resolves.toBe(false);
   expect(failure).toHaveBeenCalledWith(error);

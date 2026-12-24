@@ -219,12 +219,16 @@ it("sends no sign-in to a stranger's pod, and keeps the demo inside the browser"
   vi.unstubAllGlobals();
 });
 
-const plan = (patch: Partial<Invitation> = {}): Invitation => ({
-  ...event,
-  endDate: new Date(2027, 0, 9, 22),
-  location: "The Blue Door",
-  ...patch,
-});
+/** The event with a plan; a field given as undefined isn't part of it. */
+const plan = (patch: { [K in keyof Invitation]?: Invitation[K] | undefined } = {}) =>
+  Object.fromEntries(
+    Object.entries({
+      ...event,
+      endDate: new Date(2027, 0, 9, 22),
+      location: "The Blue Door",
+      ...patch,
+    }).filter(([, value]) => value !== undefined),
+  ) as unknown as Invitation;
 it("says what changed since somebody replied, and what it was", () => {
   const before = planOf(plan());
   expect(changeText(undefined, plan())).toBeUndefined();

@@ -89,7 +89,7 @@ beforeEach(() => {
 });
 /** A repository whose list holds what was last written to it. */
 function store(list: GuestList | undefined = { since: SINCE, guests: [] }) {
-  const state = { list };
+  const state: { list: GuestList | undefined } = { list };
   const updateGuestList = vi.fn(
     async (_: Invitation, guests: (list: GuestList) => readonly ListedGuest[]) => {
       if (state.list) state.list = { ...state.list, guests: [...guests(state.list)] };
