@@ -1,7 +1,13 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6 (album artists)
-import { type IAudioMetadata, parseBuffer, UnexpectedFileContentError } from "music-metadata";
+import {
+  type IAudioMetadata,
+  parseBuffer,
+  TimestampFormat,
+  UnexpectedFileContentError,
+} from "music-metadata";
+import { parseLrc } from "../lyrics";
 
 // Match the pinned parser's default and share it with our normalization buffer.
 const maxMemoryAllocation = 64 * 1024 * 1024;
@@ -172,3 +178,45 @@ export async function extractAudioCover(buffer: ArrayBuffer): Promise<CoverImage
   );
   return picture ? { type: picture.format, bytes: new Uint8Array(picture.data) } : undefined;
 }
+
+/** The words in the file's own tags, as an LRC document when they are timed and as text if not. */
+export async function extractAudioLyrics(buffer: ArrayBuffer): Promise<string | undefined> {
+  const { common } = await parseBuffer(normalizeId3v23(new Uint8Array(buffer)), undefined, {
+    maxMemoryAllocation,
+    skipCovers: true,
+  });
+  for (const { syncText, timeStampFormat } of common.lyrics ?? []) {
+    // Frame counts say nothing without the frames, so only milliseconds are used.
+    if (timeStampFormat !== TimestampFormat.milliseconds) continue;
+    // A new line begins with a line break; without any, every entry is a line.
+    const broken = syncText.some(({ text }) => text.startsWith("\n"));
+    const lines: { at: number; text: string }[] = [];
+    for (const { text, timestamp } of syncText) {
+      const last = lines.at(-1);
+      if (last && broken && !text.startsWith("\n")) last.text += text;
+      // Both forms that count in milliseconds give every entry a time.
+      else lines.push({ at: timestamp as number, text });
+    }
+    if (lines.some(({ text }) => text.trim()))
+      return lines
+        .sort((a, b) => a.at - b.at)
+        .map(({ at, text }) => `[${stamp(at)}]${plain(clean(text)).replace(/\s+/gu, " ").trim()}`)
+        .join("\n");
+  }
+  const text = common.lyrics?.map((tag) => clean(tag.text ?? "").trim()).find(Boolean);
+  if (!text) return undefined;
+  try {
+    parseLrc(text);
+    return text;
+  } catch {
+    // Notes such as "[Chorus: twice]" look like timing marks that are wrong.
+    return plain(text);
+  }
+}
+/** Text that lyrics may hold: line breaks of one kind, and no control characters. */
+const clean = (text: string) =>
+  text.replace(/\r\n?|[\u2028\u2029]/gu, "\n").replace(/[^\P{Cc}\t\n]/gu, "");
+const plain = (text: string) =>
+  text.replaceAll("[", "(").replaceAll("]", ")").replace(/[<>]/gu, "");
+const stamp = (ms: number) =>
+  `${String(Math.floor(ms / 60_000)).padStart(2, "0")}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}.${String(ms % 1000).padStart(3, "0")}`;

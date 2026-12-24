@@ -7,7 +7,12 @@ import { createPodScopedFetch } from "@jeswr/guarded-fetch";
 import { mapConcurrent } from "@/lib/parallel";
 import { LyricsError, parseLrc } from "../lyrics";
 import { type SongDetails, songDetails } from "../metadata/details";
-import { type CoverImage, extractAudioCover, extractAudioMetadata } from "../metadata/metadata";
+import {
+  type CoverImage,
+  extractAudioCover,
+  extractAudioLyrics,
+  extractAudioMetadata,
+} from "../metadata/metadata";
 import { MusicWriteError } from "../model";
 import { loadLibrary, type MusicOwner, musicRoot, provision } from "./library";
 import {
@@ -187,8 +192,16 @@ export async function importMusic(
 
   async function upload(file: MusicFile, details: SongDetails): Promise<void> {
     const bytes = file.url ? undefined : await file.read();
-    const lyrics = await file.lyrics?.();
+    let lyrics = await file.lyrics?.();
     if (lyrics !== undefined) parseLrc(lyrics);
+    else if (bytes)
+      // Words in the file itself are a bonus: whatever is wrong with them, the song is still good.
+      lyrics = await extractAudioLyrics(bytes)
+        .then((text) => {
+          if (text) parseLrc(text);
+          return text;
+        })
+        .catch(() => undefined);
     const ending = formats[file.type] as string;
     const base = `${musicRoot(storage)}files/${bytes ? await fileId(bytes) : ""}`;
     const contentUrl = file.url ?? `${base}.${ending}`;

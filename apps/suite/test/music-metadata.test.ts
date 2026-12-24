@@ -4,7 +4,7 @@
 import { UnexpectedFileContentError } from "music-metadata";
 import { describe, expect, it, vi } from "vitest";
 import { type AudioMetadata, extractAudioMetadata } from "../src/apps/music/lib/metadata";
-import { extractAudioCover } from "../src/apps/music/lib/metadata/metadata";
+import { extractAudioCover, extractAudioLyrics } from "../src/apps/music/lib/metadata/metadata";
 import {
   atom,
   flac,
@@ -311,6 +311,38 @@ describe("extractAudioMetadata", () => {
     const plain = await extractAudioMetadata(flac().buffer);
     expect(Object.keys(plain)).not.toContain("albumArtist");
     expect(Object.keys(plain)).not.toContain("compilation");
+  });
+
+  describe("words in the file", () => {
+    const words = (id: string, body: Uint8Array) =>
+      extractAudioLyrics(join(id3(4, 3, false, "Song", {}, [], [[id, body]]), mpeg()).buffer);
+    const plain = (value: string) =>
+      words("USLT", join(new Uint8Array([3]), text("eng"), new Uint8Array([0]), text(value)));
+    const timed = (format: number, ...lines: [string, number][]) =>
+      words(
+        "SYLT",
+        join(
+          new Uint8Array([3]),
+          text("eng"),
+          new Uint8Array([format, 1, 0]),
+          ...lines.flatMap(([line, at]) => [text(line), new Uint8Array([0]), uint32(at)]),
+        ),
+      );
+    it("reads untimed words, and those that are an LRC document inside", async () => {
+      expect(await plain("One line\r\nAnother\u0007 line")).toBe("One line\nAnother line");
+      expect(await plain("[00:01.00]One\n[00:02.00]Two")).toBe("[00:01.00]One\n[00:02.00]Two");
+      expect(await plain("[Chorus: twice]\nLa <la>")).toBe("(Chorus: twice)\nLa la");
+      expect(await plain("  ")).toBeUndefined();
+      expect(await extractAudioLyrics(join(id3(4), mpeg()).buffer)).toBeUndefined();
+    });
+    it("reads timed words by line or by syllable", async () => {
+      expect(await timed(2, ["Two", 61_500], ["One", 500])).toBe("[00:00.500]One\n[01:01.500]Two");
+      expect(await timed(2, ["Mor", 0], ["ning", 200], ["\nGlass", 900])).toBe(
+        "[00:00.000]Morning\n[00:00.900]Glass",
+      );
+      expect(await timed(1, ["One", 5])).toBeUndefined();
+      expect(await timed(2, [" ", 5])).toBeUndefined();
+    });
   });
 
   it.each([

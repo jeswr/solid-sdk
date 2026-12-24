@@ -45,6 +45,8 @@ export function id3(
   title = "Paper Moon",
   numbers: { track?: string; year?: string } = { track: "7/12", year: "2024" },
   pictures: readonly { mime: string; data: Uint8Array }[] = [{ mime: "image/png", data: png }],
+  /** Whole frames, such as lyrics, by their name. */
+  others: readonly (readonly [id: string, body: Uint8Array])[] = [],
 ) {
   function encoded(value: string) {
     if (encoding === 0) return Uint8Array.from(value, (char) => char.charCodeAt(0));
@@ -74,6 +76,7 @@ export function id3(
   const frames = entries.map(([id, value]) =>
     frame(id as string, join(new Uint8Array([encoding]), encoded(value as string))),
   );
+  for (const [id, body] of others) frames.push(frame(id, body));
   if (withPicture) {
     for (const { mime, data } of pictures) {
       frames.push(
