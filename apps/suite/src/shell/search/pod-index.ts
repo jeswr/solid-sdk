@@ -52,6 +52,8 @@ const WORKING_DATA = [
   /^private\/pkg\//u,
   /^chat\/rooms\/[^/]+\/members\//u,
   /^(?:pod-)?docs\/[^/]+\//u,
+  // Written by whoever answers a form, who chooses every word and type in it.
+  /^forms\/[^/]+-answers\//u,
   /^mail\/[^/]+\/(?:folders|messages)\//u,
   /^money\/(?:budgets|statements|transactions)\//u,
   /^photos\/(?:originals|thumbs)\//u,

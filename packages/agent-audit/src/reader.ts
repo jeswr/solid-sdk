@@ -320,6 +320,8 @@ export async function auditArtifact(options: AuditOptions): Promise<AuditReport>
         !(created <= now.getTime() && created <= Date.parse(seen.at))
       )
         breaches.push("forged-approval");
+      // The owner's signature then covers the terms, but not the text they were shown.
+      else if (approval.approval.shownDigest === undefined) breaches.push("approval-text-unstated");
       if (transmissions.filter((e) => e.record.approval === t.approval).length !== 1)
         breaches.push("approval-reused");
       authority.push(`approval ${t.approval}`, `transmission ${t.id}`);
