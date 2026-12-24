@@ -295,7 +295,7 @@ test.describe("requests that ask for more than they seem to", () => {
   }, info) => {
     const pod = await answered(page);
     const pictures = await page.evaluate(() =>
-      ["#c2410c", "#1d4ed8"].map((colour) => {
+      ["orangered", "royalblue"].map((colour) => {
         const canvas = document.createElement("canvas");
         [canvas.width, canvas.height] = [320, 200];
         const paint = canvas.getContext("2d") as CanvasRenderingContext2D;
