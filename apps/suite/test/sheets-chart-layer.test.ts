@@ -464,20 +464,24 @@ it("downloads a chart as a picture, and says when it can't", async () => {
 
 it("writes a picture's colours out, and wraps a long legend", () => {
   const holder = document.createElement("div");
-  holder.innerHTML = `<svg style="color: rgb(1, 2, 3); background-color: rgb(9, 9, 9)"><title>x</title><rect fill="red"/><path fill="none" stroke="rgb(4, 5, 6)"/><text>Jan</text></svg>`;
+  holder.innerHTML = `<svg style="color: navy; background-color: silver"><title>x</title><rect fill="red"/><path fill="none" stroke="olive"/><text>Jan</text></svg>`;
   const chart = holder.querySelector("svg") as SVGSVGElement;
   document.body.append(holder);
+  const plain = (colour: string) => {
+    holder.style.color = colour;
+    return getComputedStyle(holder).color;
+  };
   const name = "A long name for one series of numbers";
   const { markup, height } = pictureDrawing(chart, {
     title: "",
     legend: [
-      { name, colour: "rgb(7, 8, 9)" },
+      { name, colour: "teal" },
       { name, colour: "blue" },
     ],
   });
-  expect(markup).toContain('fill="none" stroke="rgb(4, 5, 6)"');
-  expect(markup).toContain('fill="rgb(9, 9, 9)"');
-  expect(markup).toMatch(/<text fill="rgb\(1, 2, 3\)" font-size="17">Jan/);
+  expect(markup).toContain(`fill="none" stroke="${plain("olive")}"`);
+  expect(markup).toContain(`fill="${plain("silver")}"`);
+  expect(markup).toContain(`<text fill="${plain("navy")}" font-size="17">Jan`);
   expect(markup).not.toContain("<title>");
   expect(height).toBe(16 + 280 + 16 + 24 + 16);
   expect(pictureDrawing(chart, { title: "Rent", legend: [] }).height).toBe(320);
