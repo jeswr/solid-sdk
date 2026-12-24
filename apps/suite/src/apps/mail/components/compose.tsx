@@ -195,6 +195,25 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
     files: useId(),
     error: useId(),
   };
+  /** Where the writing starts: in the message, or for a new one with whom it is for. */
+  const box = useRef<HTMLTextAreaElement>(null);
+  const ready = status === "ready";
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, as the form opens
+  useEffect(() => {
+    if (!ready) return;
+    if (!editing && !answering && !fields.to) {
+      document.getElementById(ids.to)?.focus();
+      return;
+    }
+    const field = box.current;
+    if (!field) return;
+    // Above what is quoted, or after what was written so far.
+    const quoted = /^(?:>|-{5,})/m.test(field.value);
+    const at = quoted || answering ? 0 : field.value.length;
+    field.focus();
+    field.setSelectionRange(at, at);
+    if (at === 0) field.scrollTop = 0;
+  }, [ready]);
   const described = error ? ids.error : undefined;
   useEffect(() => {
     if (!answering || !isReplyMode(mode)) return;
@@ -682,6 +701,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
           />
           <Label htmlFor={ids.text}>Message</Label>
           <Textarea
+            ref={box}
             id={ids.text}
             readOnly={busy}
             rows={12}

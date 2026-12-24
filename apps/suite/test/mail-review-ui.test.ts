@@ -789,10 +789,10 @@ it("shows formatted mail in a frame that can't run or load anything", async () =
   const source = frame.getAttribute("srcdoc")!;
   expect(source).toContain("default-src 'none'; img-src 'none'");
   expect(source).toContain('<base target="_blank">');
-  expect(view.host.textContent).toContain("Images in this message aren't shown.");
+  expect(view.host.textContent).not.toContain("Images from the web");
   await view.unmount();
   conversation.messages[0]!.html = "<p>Hi</p>";
   const plain = await mount(h(ThreadView, { iri: conversation.iri }));
-  expect(plain.host.textContent).not.toContain("Images in this message");
+  expect(plain.host.textContent).not.toContain("Images from the web");
   await plain.unmount();
 });

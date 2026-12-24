@@ -292,8 +292,9 @@ test("composes, saves, edits and discards a draft in the pod", async ({ page }, 
     .getByRole("link", { name: /Allotment rota/ })
     .first()
     .click();
-  await expect(page.getByText("Draft, not sent.")).toBeVisible();
-  await page.getByRole("link", { name: "Edit draft", exact: true }).click();
+  // Drafts open where they are written.
+  await expect(page).toHaveURL(/\/mail\/compose\?draft=/);
+  await expect(page.getByLabel("Message", { exact: true })).toBeFocused();
   await expect(page.getByLabel("To", { exact: true })).toHaveValue("bob@example.org");
   await expect(page.getByLabel("Message", { exact: true })).toHaveValue(
     "Can you water on Thursday?",

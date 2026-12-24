@@ -62,6 +62,8 @@ export interface MessageView {
   html?: string;
   quoted: QuotedText;
   truncated?: boolean;
+  /** Where the images on the web are that `html` names by number. */
+  webImages?: string[];
   originalUrl?: string;
   read: boolean;
   starred: boolean;

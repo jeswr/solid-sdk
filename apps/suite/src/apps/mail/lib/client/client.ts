@@ -8,7 +8,7 @@ import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
 import { PrivateContainerError } from "@/lib/private-container-error";
 import { normaliseAddress } from "../address";
-import { sanitizeMessageHtml } from "../mime";
+import { readMessageHtml } from "../mime";
 import {
   AlreadyImportedError,
   attachmentStore,
@@ -390,7 +390,7 @@ export class MailClient {
         ...(message.dateSent ? {} : { undated: true as const }),
         subject: message.subjectLine ?? "(No subject)",
         text,
-        ...(message.bodyHtml === undefined ? {} : { html: sanitizeMessageHtml(message.bodyHtml) }),
+        ...(message.bodyHtml === undefined ? {} : readMessageHtml(message.bodyHtml)),
         quoted: body.quoted,
         truncated: body.truncated,
         ...(message.encoding === undefined ? {} : { originalUrl: message.encoding }),

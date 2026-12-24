@@ -28,6 +28,11 @@ test("deletes with Undo, reports spam, and empties Trash only after asking", asy
 
   await openThread(page, "Dinner on Friday?");
   await button(page, "Delete").click();
+  // Beside its list the next conversation opens; a page of its own goes back to the list.
+  if ((page.viewportSize()?.width ?? 1280) >= 1024) {
+    await expect(page).toHaveURL(/\/mail\/inbox\?t=/);
+    await page.keyboard.press("u");
+  }
   await expect(page).toHaveURL(/\/mail\/inbox$/);
   await expect(dinner).toHaveCount(0);
   const invoice = rows(page).filter({ hasText: "Bicycle service invoice" });
@@ -128,7 +133,7 @@ test("shows formatted mail at its full height with links that open in a new tab"
   await expect(frame.getByText("Line 59", { exact: true })).toBeVisible();
   // The whole message shows; it used to scroll inside a 480 pixel box.
   await expect.poll(async () => (await element.boundingBox())?.height ?? 0).toBeGreaterThan(1200);
-  await expect(page.getByText("Images in this message aren't shown.")).toBeVisible();
+  await expect(page.getByText("Images from the web aren't shown.")).toBeVisible();
   await expect(page).toHaveTitle("Mail · Solid Suite");
   expect(requests.filter((url) => url.includes("tracker.example"))).toEqual([]);
   // Links in formatted mail used to do nothing.
@@ -180,4 +185,9 @@ test("answers with the keyboard, and phones have a button for a new message", as
   await page.getByRole("heading", { name: "Dinner on Friday?", exact: true }).click();
   await page.keyboard.press("r");
   await expect(page.getByLabel("To", { exact: true })).toHaveValue("lila@example.net");
+  // The cursor is above the quoted text.
+  const message = page.getByLabel("Message", { exact: true });
+  await expect(message).toBeFocused();
+  await page.keyboard.type("Seven works.");
+  await expect(message).toHaveValue(/^Seven works\./);
 });
