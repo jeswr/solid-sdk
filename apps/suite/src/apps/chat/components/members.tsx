@@ -99,7 +99,7 @@ function ConfirmAction({
   );
 }
 
-export const removeMemberFailure = (failure: unknown): string =>
+const removeMemberFailure = (failure: unknown): string =>
   failure instanceof ChatModelError && failure.code === "access-unverified"
     ? "Removed from the member list, but couldn't confirm their access was removed. Check access from Add people."
     : "Couldn't remove this person. Try again.";
@@ -107,16 +107,29 @@ export const removeMemberFailure = (failure: unknown): string =>
  * The creator's Remove control for one member, named for them (`name` is plain text). The person
  * loses access to the room; what they already posted stays in its history.
  */
-export function RemoveMember({ room, webId, name }: { room: Room; webId: string; name: string }) {
+export function RemoveMember({
+  room,
+  webId,
+  name,
+  label,
+  onRemoved,
+}: {
+  room: Room;
+  webId: string;
+  name: string;
+  /** A fuller label, where the person is named beside the button. */
+  label?: string;
+  onRemoved?: () => void;
+}) {
   const actions = useChatActions();
   return (
     <ConfirmAction
-      label="Remove"
-      accessibleLabel={`Remove ${name}`}
+      label={label ?? "Remove"}
+      accessibleLabel={label ?? `Remove ${name}`}
       busyLabel="Removing…"
       title={<>Remove {name} from this room?</>}
       description="They will no longer be able to read or post here. Messages and files they already shared stay in the room; you can delete their files from the Files list."
-      run={() => actions.removeMembers(room.url, [webId])}
+      run={() => actions.removeMembers(room.url, [webId]).then(onRemoved)}
       done="Removed from this room"
       failed={removeMemberFailure}
     />

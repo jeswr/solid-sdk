@@ -400,12 +400,12 @@ export function RoomView({
       .then(
         // Leaving needs no confirmation: it only edits the user's room list, and Undo joins
         // again (sst-ndcw F18).
-        () => {
+        (undo) => {
           toast(direct ? "Conversation removed from your list" : "You left this room", {
             action: {
               label: "Undo",
               onClick: () => {
-                void actions.join(url).catch(() => toast.error("Couldn't undo"));
+                void undo().catch(() => toast.error("Couldn't undo"));
               },
             },
           });

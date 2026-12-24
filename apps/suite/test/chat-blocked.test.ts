@@ -4,43 +4,147 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { ChatClient, reportText } from "../src/apps/chat/lib/client";
 import {
   addBlock,
+  type BlockChange,
+  blockedFolder,
   blockedUrl,
   ChatIoError,
+  formerBlockedUrl,
   loadBlocked,
   readBlocked,
   removeBlock,
   saveBlocked,
 } from "../src/apps/chat/lib/model";
+import { saveChat } from "../src/apps/chat/lib/model/io";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
+import { PrivateContainerError } from "../src/lib/private-container";
 
 const ROOT = "https://alice.example/";
 const ME = `${ROOT}profile/card#me`;
 const BOB = "https://bob.example/profile/card#me";
 const CAROL = "https://carol.example/profile/card#me";
 const URL_ = blockedUrl(ROOT);
+const FORMER = formerBlockedUrl(ROOT);
 const AT = new Date("2026-10-26T10:00:00.000Z");
 const AS = "https://www.w3.org/ns/activitystreams#";
 
 let pod: ReturnType<typeof createDemoPod>;
+const secure = vi.fn(async (_folder: string, _created: boolean) => {});
+/** What `useBlockedPeople` asks for, over any transport. */
+const save = (
+  change: Partial<BlockChange>,
+  fetch: typeof globalThis.fetch = pod.fetch,
+  check: BlockChange["secure"] = secure,
+) => saveBlocked(fetch, ROOT, ME, { block: [], at: AT, secure: check, ...change });
+const ids = ({ people }: { people: { webId: string }[] }) => people.map(({ webId }) => webId);
+const exists = async (url: string) => (await pod.fetch(url)).status === 200;
+/** The list as Chat wrote it before it had a folder of its own. */
+const seedFormer = (...people: string[]) =>
+  saveChat(
+    pod.fetch,
+    ROOT,
+    FORMER,
+    people.reduce((list, webId) => addBlock(FORMER, list, ME, webId, AT), new Store()),
+    { ifNoneMatch: "*" },
+  );
+const shared: BlockChange["secure"] = async () => {
+  throw new PrivateContainerError("Chat");
+};
 beforeEach(() => {
   vi.restoreAllMocks();
+  secure.mockReset().mockResolvedValue(undefined);
   pod = createDemoPod({ root: ROOT });
 });
 
-it("keeps Blocks in the owner's settings, in ActivityStreams terms, for every device to read", async () => {
-  expect(URL_).toBe(`${ROOT}settings/chat-blocked.ttl`);
-  expect(await loadBlocked(pod.fetch, ROOT, ME)).toEqual([]);
-  expect(await saveBlocked(pod.fetch, ROOT, ME, CAROL, true, AT)).toEqual([
-    { webId: CAROL, since: AT.toISOString() },
-  ]);
-  await saveBlocked(pod.fetch, ROOT, ME, BOB, true, AT);
-  expect((await loadBlocked(pod.fetch, ROOT, ME)).map(({ webId }) => webId)).toEqual([BOB, CAROL]);
+it("keeps Blocks in an owner-only folder, in ActivityStreams terms, for every device to read", async () => {
+  expect(URL_).toBe(`${ROOT}settings/chat-blocked/people.ttl`);
+  expect(await loadBlocked(pod.fetch, ROOT, ME)).toEqual({ people: [], former: false });
+  expect(await save({ block: [CAROL] })).toEqual({
+    people: [{ webId: CAROL, since: AT.toISOString() }],
+    former: false,
+  });
+  // Sealed when made, checked afterwards: each time before anything is written in it.
+  expect(secure.mock.calls).toEqual([[blockedFolder(ROOT), true]]);
+  await save({ block: [BOB] });
+  expect(secure.mock.calls[1]).toEqual([blockedFolder(ROOT), false]);
+  expect(ids(await loadBlocked(pod.fetch, ROOT, ME))).toEqual([BOB, CAROL]);
   // Twice is once, and nothing is written for it.
   const fetch = vi.fn(pod.fetch);
-  await saveBlocked(fetch, ROOT, ME, BOB, true, new Date());
+  await save({ block: [BOB], at: new Date() }, fetch);
   expect(fetch.mock.calls.every(([, init]) => (init?.method ?? "GET") === "GET")).toBe(true);
-  expect(await saveBlocked(pod.fetch, ROOT, ME, BOB, false, AT)).toMatchObject([{ webId: CAROL }]);
-  expect(await saveBlocked(pod.fetch, ROOT, ME, BOB, false, AT)).toHaveLength(1);
+  expect(ids(await save({ unblock: BOB }))).toEqual([CAROL]);
+  expect(ids(await save({ unblock: BOB }))).toEqual([CAROL]);
+});
+
+it("writes nothing when the folder can't be kept private, and seals it before the list", async () => {
+  await expect(save({ block: [BOB] }, pod.fetch, shared)).rejects.toBeInstanceOf(
+    PrivateContainerError,
+  );
+  expect(await exists(URL_)).toBe(false);
+  let written = true;
+  await save({ block: [BOB] }, pod.fetch, async () => {
+    written = await exists(URL_);
+  });
+  expect(written).toBe(false);
+});
+
+it("reads a list at the old address, and moves it on the next write", async () => {
+  await seedFormer(CAROL, BOB);
+  expect(await loadBlocked(pod.fetch, ROOT, ME)).toMatchObject({ former: true });
+  expect(ids(await loadBlocked(pod.fetch, ROOT, ME))).toEqual([BOB, CAROL]);
+  expect(ids(await save({ unblock: BOB }))).toEqual([CAROL]);
+  expect(await exists(FORMER)).toBe(false);
+  expect(await loadBlocked(pod.fetch, ROOT, ME)).toEqual({
+    people: [{ webId: CAROL, since: AT.toISOString() }],
+    former: false,
+  });
+});
+
+it("moves a record that has no date of its own under today's", async () => {
+  const undated = new Store(
+    [...addBlock(FORMER, new Store(), ME, CAROL, AT)].filter(
+      ({ predicate }) => predicate.value !== `${AS}published`,
+    ),
+  );
+  await saveChat(pod.fetch, ROOT, FORMER, undated, { ifNoneMatch: "*" });
+  expect((await loadBlocked(pod.fetch, ROOT, ME)).people).toEqual([
+    { webId: CAROL, since: undefined },
+  ]);
+  expect((await save({ block: [BOB] })).people).toContainEqual({
+    webId: CAROL,
+    since: AT.toISOString(),
+  });
+});
+
+it("keeps the old list where it is while no private folder can be had, but still unblocks", async () => {
+  await seedFormer(CAROL, BOB);
+  await expect(save({ block: [ME] }, pod.fetch, shared)).rejects.toBeInstanceOf(
+    PrivateContainerError,
+  );
+  expect(await save({ unblock: BOB }, pod.fetch, shared)).toMatchObject({ former: true });
+  expect(ids(await loadBlocked(pod.fetch, ROOT, ME))).toEqual([CAROL]);
+  expect(await exists(URL_)).toBe(false);
+  // Someone in neither list: nothing to write.
+  expect(ids(await save({ unblock: BOB }, pod.fetch, shared))).toEqual([CAROL]);
+  // And in the folder itself, once others can read it.
+  await save({ block: [BOB] });
+  expect(await save({ unblock: BOB }, pod.fetch, shared)).toMatchObject({ former: false });
+  expect(ids(await loadBlocked(pod.fetch, ROOT, ME))).toEqual([CAROL]);
+});
+
+it("says so when the old copy could not be deleted, and never brings somebody back", async () => {
+  await seedFormer(CAROL);
+  const stuck: typeof globalThis.fetch = async (input, init) =>
+    init?.method === "DELETE" ? new Response(null, { status: 500 }) : pod.fetch(input, init);
+  expect(await save({ block: [BOB] }, stuck)).toMatchObject({ former: true });
+  expect(ids(await loadBlocked(pod.fetch, ROOT, ME))).toEqual([BOB, CAROL]);
+  await expect(save({ unblock: CAROL }, stuck)).rejects.toMatchObject({ status: 500 });
+  // Gone already is as good as deleted.
+  const gone: typeof globalThis.fetch = async (input, init) => {
+    const response = await pod.fetch(input, init);
+    return init?.method === "DELETE" ? new Response(null, { status: 404 }) : response;
+  };
+  expect(await save({ unblock: CAROL }, gone)).toMatchObject({ former: false });
+  expect(ids(await loadBlocked(pod.fetch, ROOT, ME))).toEqual([BOB]);
 });
 
 it("reads only the owner's own Blocks, and removes every copy of one", () => {
@@ -60,22 +164,22 @@ it("reads only the owner's own Blocks, and removes every copy of one", () => {
 });
 
 it("writes again on what another device saved first, once", async () => {
-  await saveBlocked(pod.fetch, ROOT, ME, CAROL, true, AT);
+  await save({ block: [CAROL] });
   let races = 1;
   const racing: typeof globalThis.fetch = async (input, init) => {
     if (init?.method === "PUT" && races-- > 0) return new Response(null, { status: 412 });
     return pod.fetch(input, init);
   };
-  expect(await saveBlocked(racing, ROOT, ME, BOB, true, AT)).toHaveLength(2);
+  expect(ids(await save({ block: [BOB] }, racing))).toHaveLength(2);
   races = 5;
-  await expect(saveBlocked(racing, ROOT, ME, BOB, false, AT)).rejects.toBeInstanceOf(ChatIoError);
+  await expect(save({ unblock: BOB }, racing)).rejects.toBeInstanceOf(ChatIoError);
   // Anything but "not there yet" is a failure, never an empty list.
   const refused: typeof globalThis.fetch = async () => new Response(null, { status: 403 });
   await expect(loadBlocked(refused, ROOT, ME)).rejects.toMatchObject({ status: 403 });
 });
 
 it("leaves blocked people out of unread counts, previews, reactions and search", async () => {
-  const me = new ChatClient(pod.fetch, ROOT, ME, pod.fetch, "Alice", false);
+  const me = new ChatClient(pod.fetch, ROOT, ME, pod.fetch, "Alice", false, undefined, "demo");
   const bob = new ChatClient(pod.fetch, ROOT, BOB, pod.fetch, "Bob", false);
   const room = await me.createRoom({ name: "Club", members: [BOB] });
   const mine = await me.send(room.url, "Something of mine");
@@ -99,7 +203,7 @@ it("leaves blocked people out of unread counts, previews, reactions and search",
     newest: "Something rude",
   });
   await me.saveBlocked(BOB, true);
-  me.setBlocked(new Set((await me.blockedPeople()).map(({ webId }) => webId)));
+  me.setBlocked(new Set((await me.blockedPeople()).people.map(({ webId }) => webId)));
   expect(await look()).toEqual({
     unread: 0,
     latest: "Something of mine",
@@ -107,6 +211,8 @@ it("leaves blocked people out of unread counts, previews, reactions and search",
     found: 1,
     newest: undefined,
   });
+  // Whoever asks for the newest message itself still learns there is one.
+  expect((await me.latestMessage(room.url, { withBlocked: true }))?.content).toBe("Something rude");
   // The messages are still in the page: the reader may choose to show one.
   expect((await me.messages(room.url)).messages).toHaveLength(2);
 });

@@ -642,10 +642,14 @@ it("says a failed message held only in memory was not saved for offline sending"
     draft: "away",
     status: "failed" as const,
   };
-  const render = (unsaved?: true) =>
+  const render = (unsaved?: true, kept?: true) =>
     h(ChatProvider, {
       session: session(pod),
-      children: h(Timeline, { ...timelineProps, messages: [], outgoing: [{ ...failed, unsaved }] }),
+      children: h(Timeline, {
+        ...timelineProps,
+        messages: [],
+        outgoing: [{ ...failed, unsaved, kept }],
+      }),
     });
   const view = await mount(render());
   const failure = () => view.host.querySelector(".chat-send-failure span")?.textContent;
@@ -653,6 +657,8 @@ it("says a failed message held only in memory was not saved for offline sending"
   await view.render(render(true));
   expect(failure()).toBe("Couldn't send message. It wasn't saved for offline sending.");
   expect(view.host.querySelectorAll(".chat-send-failure button")).toHaveLength(2);
+  await view.render(render(true, true));
+  expect(failure()).toBe("Not sent. It's kept on this device until you retry or discard it.");
 });
 it("says an old queued message waits for Retry, and that a discarded queued one may still arrive (PR 601 F7, F11)", async () => {
   const { toast } = await import("@jeswr/suite-ui");

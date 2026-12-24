@@ -12,6 +12,7 @@ import Link from "next/link";
 import { type ReactNode, useRef, useState } from "react";
 import { useChat } from "../state/chat-context";
 import { useInContacts } from "../state/contacts";
+import { useSetBlocked } from "../state/set-blocked";
 
 /** Opens the direct message with a person, or the form to start one. */
 export const messageHref = (webId: string) =>
@@ -63,6 +64,7 @@ export function PersonMenu({
   decorative?: boolean;
 }) {
   const { session, blocked, askSafety } = useChat();
+  const setBlocked = useSetBlocked();
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   if (!webId || webId === session.webId) return <>{children}</>;
@@ -100,7 +102,7 @@ export function PersonMenu({
         {blocked.ids.has(webId) ? (
           <DropdownMenuItem
             onSelect={() => {
-              void blocked.set(webId, false).then(
+              void setBlocked(webId, false).then(
                 () => toast(`${name} is unblocked`),
                 () => toast.error("Couldn't unblock. Try again."),
               );

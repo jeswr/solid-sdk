@@ -63,6 +63,7 @@ beforeEach(async () => {
     });
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   mocks.replace.mockClear();
   mocks.push.mockClear();
@@ -89,6 +90,8 @@ const list = (host: Element) => {
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000);
 
 it("lists conversations by latest message, with initials, a readable preview, time and unread", async () => {
+  // At midday: just after midnight, "20 minutes ago" is before the day the rooms were made.
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date().setUTCHours(12, 0, 0, 0) });
   const bob = new ChatClient(pod.fetch, ROOT, BOB);
   const garden = await client.createRoom({ name: "Garden club", members: [BOB] });
   const direct = await client.createDirect(CAROL);

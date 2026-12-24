@@ -27,13 +27,15 @@ import {
   ChatClient,
   classifyChatError,
   type JoinedRoom,
+  type KnownRoom,
   MAX_QUIET_ROOMS,
   type Message,
   type Room,
   type RoomSummary,
 } from "../lib/client";
-import { blockedUrl, ChatModelError, type ReadPreferences } from "../lib/model";
+import { blockedUrl, ChatModelError, formerBlockedUrl, type ReadPreferences } from "../lib/model";
 import { type Blocked, useBlockedPeople } from "./blocked";
+import { isContact } from "./contact-people";
 import { liveQueueFactory } from "./discard-unsent";
 import {
   ChatLocalState,
@@ -145,18 +147,8 @@ export function ChatProvider({ session, children }: { session: ChatSession; chil
       session.storageUrl,
     ]),
   );
-  const client = useMemo(
-    () =>
-      new ChatClient(
-        session.fetch,
-        session.storageUrl,
-        session.webId,
-        publicFetch,
-        session.displayName,
-        notify,
-        grants,
-      ),
-    [
+  const client = useMemo(() => {
+    const made = new ChatClient(
       session.fetch,
       session.storageUrl,
       session.webId,
@@ -164,8 +156,20 @@ export function ChatProvider({ session, children }: { session: ChatSession; chil
       session.displayName,
       notify,
       grants,
-    ],
-  );
+      session.mode,
+    );
+    made.inContacts = (person) => isContact(made, person);
+    return made;
+  }, [
+    session.fetch,
+    session.storageUrl,
+    session.webId,
+    publicFetch,
+    session.displayName,
+    notify,
+    grants,
+    session.mode,
+  ]);
   const [revision, setRevision] = useState(0);
   const local = useMemo(() => new ChatLocalState(session.webId), [session.webId]);
   const remote = useMemo(() => new RemoteRooms(client, local), [client, local]);
@@ -263,7 +267,8 @@ export function ChatProvider({ session, children }: { session: ChatSession; chil
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
     const changed = (url: string) => {
-      if (url === blockedUrl(session.storageUrl)) rereadBlocked.current();
+      if (url === blockedUrl(session.storageUrl) || url === formerBlockedUrl(session.storageUrl))
+        rereadBlocked.current();
       if (
         url === session.storageUrl ||
         url.startsWith(`${session.storageUrl}chat/`) ||
@@ -526,7 +531,9 @@ export function useMessages(url: string, since?: string) {
         before = next;
         // A room quiet for more than a week opens at its last conversation, not on a blank page.
         if (!page && !all.length) {
-          const latest = await client.latestMessage(url).catch(() => undefined);
+          const latest = await client
+            .latestMessage(url, { withBlocked: true })
+            .catch(() => undefined);
           const at = new Date(latest?.published ?? NaN);
           if (at.getTime() < next.getTime() + 86_400_000) {
             const week = await client.messages(url, {
@@ -635,7 +642,8 @@ export function useRoomSummaries(
     };
   }, [client, summaries]);
   const data = useMemo(() => {
-    if (!summaries) return summaries;
+    // One's own pod not answering says nothing about rooms in others.
+    if (!summaries) return Object.keys(elsewhere).length ? elsewhere : undefined;
     const found = quiet?.client === client ? quiet.found : {};
     return {
       ...elsewhere,
@@ -692,18 +700,20 @@ export function useChatActions() {
         invalidate();
       }
     }
+    async function join(url: string, known?: KnownRoom): Promise<void> {
+      await client.join(url);
+      if (known) local.setKnownRoom(url, known);
+      window.dispatchEvent(
+        new CustomEvent(INVITATIONS_JOINED, { detail: { webId: client.webId } }),
+      );
+      invalidate();
+    }
     return {
       status: "ready" as const,
       data: client,
       error: undefined,
       retry: invalidate,
-      async join(url: string) {
-        await client.join(url);
-        window.dispatchEvent(
-          new CustomEvent(INVITATIONS_JOINED, { detail: { webId: client.webId } }),
-        );
-        invalidate();
-      },
+      join: (url: string) => join(url),
       addMembers: (url: string, people: readonly string[]) =>
         membership(url, () => client.addMembers(url, people)),
       removeMembers: (url: string, people: readonly string[]) =>
@@ -725,13 +735,16 @@ export function useChatActions() {
           invalidate();
         }
       },
-      async leave(url: string) {
+      /** Resolves to what puts the room back, under the name it was known by. */
+      async leave(url: string): Promise<() => Promise<void>> {
+        const known = local.knownRoom(url);
         await client.leave(url);
         local.setKnownRoom(url, undefined);
         dismissRoomInvitations(client.webId, url);
         invalidate();
         // Best effort: until it works, the next inbox check settles it, as before.
         await settleRoomDismissal(client, url).catch(() => undefined);
+        return () => join(url, known);
       },
       async edit(url: string, subject: string, text: string) {
         await client.edit(url, subject, text);

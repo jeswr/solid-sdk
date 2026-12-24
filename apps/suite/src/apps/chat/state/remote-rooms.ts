@@ -35,6 +35,10 @@ interface Entry {
   /** No read starts before this, unless the person asks for one. */
   next: number;
   reading: boolean;
+  /** Something changed while it was being read. */
+  again?: boolean;
+  /** Something changed too soon after a read: the next one, once it is due. */
+  timer?: ReturnType<typeof setTimeout> | undefined;
 }
 /** Reads of one room come no closer together than this, however often the list changes. */
 export const REMOTE_REFRESH_MS = 5_000;
@@ -66,8 +70,25 @@ export class RemoteRooms {
     for (const url of open) {
       const entry = this.entries.get(url) ?? { failures: 0, next: 0, reading: false };
       this.entries.set(url, entry);
-      if (!entry.reading && (force || this.now() >= entry.next)) void this.read(url, entry);
+      if (entry.reading) entry.again = true;
+      else if (force || this.now() >= entry.next) void this.read(url, entry);
+      else this.later(url, entry);
     }
+  }
+  /** One read when it is due. A room that fails waits for the next refresh instead. */
+  private later(url: string, entry: Entry): void {
+    if (entry.timer || entry.failures) return;
+    entry.timer = setTimeout(
+      () => {
+        entry.timer = undefined;
+        // Not for a room since closed or read, nor once nothing on screen shows the list.
+        const wanted = this.listeners.size > 0 && this.entries.get(url) === entry;
+        if (wanted && this.client.grants.isOpen(url) && !entry.reading && this.now() >= entry.next)
+          void this.read(url, entry);
+        // A little late, as timers and the clock can differ by a moment.
+      },
+      entry.next - this.now() + 10,
+    );
   }
   private async read(url: string, entry: Entry): Promise<void> {
     entry.reading = true;
@@ -96,6 +117,8 @@ export class RemoteRooms {
     } finally {
       entry.reading = false;
       if (this.entries.get(url) === entry) this.changed();
+      if (entry.again) this.later(url, entry);
+      entry.again = false;
     }
   }
   /** The joined list with what is known of each room in another pod. */
@@ -114,10 +137,13 @@ export class RemoteRooms {
       };
     });
   }
-  /** The open direct conversations with one person. */
+  /**
+   * The open rooms that are the direct conversation with one person, or only say they are: when
+   * that person is blocked, the account stops being used in all of them.
+   */
   directWith(webId: string): string[] {
     return [...this.entries].flatMap(([url, { room }]) =>
-      room?.isDirect && room.members.includes(webId) ? [url] : [],
+      room?.claimedPartner === webId ? [url] : [],
     );
   }
   summaries(): Record<string, RoomSummary> {

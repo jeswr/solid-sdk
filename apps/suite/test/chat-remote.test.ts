@@ -181,6 +181,10 @@ it("bounds what a hostile room can hold, date or name", async () => {
   expect(withinDay(id, "2020-01-01T00:00:00.000Z")).toBe("2026-10-26T00:00:00.000Z");
   expect(withinDay(id, "2026-10-26T10:00:00.000Z")).toBe("2026-10-26T10:00:00.000Z");
   expect(withinDay(id, undefined)).toBeUndefined();
+  // Nor later than now, which would make everything written until midnight count as read.
+  const noon = Date.parse("2026-10-26T12:00:00.000Z");
+  expect(withinDay(id, "2026-10-26T23:59:59.999Z", noon)).toBe("2026-10-26T12:00:00.000Z");
+  expect(withinDay(id, "2026-10-26T11:00:00.000Z", noon)).toBe("2026-10-26T11:00:00.000Z");
   expect(withinDay(`${ROOM}index.ttl#m`, "2027-01-01T00:00:00.000Z")).toBe(
     "2027-01-01T00:00:00.000Z",
   );

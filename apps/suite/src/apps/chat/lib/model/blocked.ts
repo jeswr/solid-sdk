@@ -1,10 +1,18 @@
 // AUTHORED-BY Claude Opus 5.6
-// The people an account has blocked in Chat: ActivityStreams `as:Block` activities in the owner's
-// own `settings/` folder, beside the read positions and as private as they are.
+// The people an account has blocked in Chat: ActivityStreams `as:Block` activities in a folder of
+// their own, which is checked to be its owner's alone before each write.
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import type { DatasetCore } from "@rdfjs/types";
 import { DataFactory, Store } from "n3";
-import { type ChatDocument, ChatIoError, ensureContainer, loadChat, saveChat } from "./io";
+import { PrivateContainerError } from "@/lib/private-container";
+import {
+  type ChatDocument,
+  ChatIoError,
+  deleteChat,
+  ensureContainer,
+  loadChat,
+  saveChat,
+} from "./io";
 import { roomContainer } from "./paths";
 import { ChatNode, NS, RDF_TYPE, readDate, readRefs } from "./rdf";
 import { httpIri, isoDate, strongEtag } from "./validation";
@@ -14,7 +22,14 @@ export interface BlockedPerson {
   /** When they were blocked, where the record says. */
   since: string | undefined;
 }
+export function blockedFolder(storage: string): string {
+  return `${roomContainer(storage)}settings/chat-blocked/`;
+}
 export function blockedUrl(storage: string): string {
+  return `${blockedFolder(storage)}people.ttl`;
+}
+/** Where the list was before it had a folder of its own: still read, and moved on the next write. */
+export function formerBlockedUrl(storage: string): string {
   return `${roomContainer(storage)}settings/chat-blocked.ttl`;
 }
 /** The owner's own Blocks, one per person, in address order. Anything else is ignored. */
@@ -68,57 +83,121 @@ export function removeBlock(url: string, dataset: DatasetCore, webId: string): S
     }
   return result;
 }
+/** The list as stored, wherever parts of it are. */
+export interface BlockedList {
+  people: BlockedPerson[];
+  /** Part of it is still at the old address, in a folder shared with other settings. */
+  former: boolean;
+}
 async function load(
   fetch: typeof globalThis.fetch,
   storage: string,
+  url: string,
 ): Promise<ChatDocument | undefined> {
   try {
-    return await loadChat(fetch, storage, blockedUrl(storage));
+    return await loadChat(fetch, storage, url);
   } catch (error) {
-    if (error instanceof RdfFetchError && error.status === 404) return undefined;
+    if (error instanceof RdfFetchError && (error.status === 404 || error.status === 410))
+      return undefined;
     throw error;
   }
+}
+const loadBoth = (fetch: typeof globalThis.fetch, storage: string) =>
+  Promise.all([
+    load(fetch, storage, blockedUrl(storage)),
+    load(fetch, storage, formerBlockedUrl(storage)),
+  ]);
+function listOf(
+  owner: string,
+  ...documents: ({ url: string; dataset: DatasetCore } | undefined)[]
+): BlockedPerson[] {
+  const found = new Map<string, BlockedPerson>();
+  for (const document of documents)
+    if (document)
+      for (const person of readBlocked(document.url, document.dataset, owner))
+        if (!found.has(person.webId)) found.set(person.webId, person);
+  return [...found.values()].sort((a, b) => a.webId.localeCompare(b.webId));
 }
 export async function loadBlocked(
   fetch: typeof globalThis.fetch,
   storage: string,
   owner: string,
-): Promise<BlockedPerson[]> {
-  const document = await load(fetch, storage);
-  return document ? readBlocked(document.url, document.dataset, owner) : [];
+): Promise<BlockedList> {
+  const [current, former] = await loadBoth(fetch, storage);
+  return { people: listOf(owner, current, former), former: former !== undefined };
 }
-/** Block or unblock one person; a write that lost a race is made again on what won it. */
+export interface BlockChange {
+  block: readonly string[];
+  unblock?: string;
+  at: Date;
+  /** Seals the folder when this call `created` it, else checks it; throws when others can read it. */
+  secure(folder: string, created: boolean): Promise<void>;
+}
+/**
+ * Block or unblock people, moving a list at the old address into the folder of its own. That
+ * folder is shown to be the owner's alone before each write. Where it can't be, blocking fails with
+ * nothing written, and unblocking, which reveals nothing new, is done where the list is. A write
+ * that lost a race is made again on what won it, once.
+ */
 export async function saveBlocked(
   fetch: typeof globalThis.fetch,
   storage: string,
   owner: string,
-  webId: string,
-  blocked: boolean,
-  at: Date,
-): Promise<BlockedPerson[]> {
-  const base = roomContainer(storage);
-  const url = blockedUrl(storage);
-  for (let attempt = 0; ; attempt++) {
-    const current = await load(fetch, storage);
-    const before = current?.dataset ?? new Store();
-    const after = blocked
-      ? addBlock(url, before, owner, webId, at)
-      : removeBlock(url, before, webId);
-    if (after.size !== before.size) {
-      if (!current) await ensureContainer(fetch, base, `${base}settings/`);
-      try {
-        await saveChat(
-          fetch,
-          base,
-          url,
-          after,
-          current ? { ifMatch: strongEtag(current.etag) } : { ifNoneMatch: "*" },
-        );
-      } catch (error) {
-        if (error instanceof ChatIoError && error.status === 412 && attempt === 0) continue;
-        throw error;
-      }
+  change: BlockChange,
+): Promise<BlockedList> {
+  for (let attempt = 0; ; attempt++)
+    try {
+      return await write(fetch, roomContainer(storage), owner, change);
+    } catch (error) {
+      if (!(error instanceof ChatIoError && error.status === 412) || attempt) throw error;
     }
-    return readBlocked(url, after, owner);
+}
+async function write(
+  fetch: typeof globalThis.fetch,
+  base: string,
+  owner: string,
+  { block, unblock, at, secure }: BlockChange,
+): Promise<BlockedList> {
+  const url = blockedUrl(base);
+  const [current, former] = await loadBoth(fetch, base);
+  const before = current?.dataset ?? new Store();
+  let after = new Store([...before]);
+  for (const { webId, since } of listOf(owner, former))
+    after = addBlock(url, after, owner, webId, since ? new Date(since) : at);
+  for (const webId of block) after = addBlock(url, after, owner, webId, at);
+  if (unblock !== undefined) after = removeBlock(url, after, unblock);
+  const people = readBlocked(url, after, owner);
+  if (after.size === before.size && !former) return { people, former: false };
+  try {
+    await ensureContainer(fetch, base, `${base}settings/`);
+    const folder = blockedFolder(base);
+    await secure(folder, await ensureContainer(fetch, base, folder));
+  } catch (error) {
+    if (!(error instanceof PrivateContainerError) || unblock === undefined || block.length)
+      throw error;
+    for (const document of [current, former]) {
+      if (!document) continue;
+      const left = removeBlock(document.url, document.dataset, unblock);
+      if (left.size !== document.dataset.size)
+        await saveChat(fetch, base, document.url, left, { ifMatch: strongEtag(document.etag) });
+    }
+    return { people, former: former !== undefined };
   }
+  if (after.size !== before.size)
+    await saveChat(
+      fetch,
+      base,
+      url,
+      after,
+      current ? { ifMatch: strongEtag(current.etag) } : { ifNoneMatch: "*" },
+    );
+  if (!former) return { people, former: false };
+  try {
+    await deleteChat(fetch, base, former);
+  } catch (error) {
+    // Everyone in it stays blocked while it is there; somebody unblocked would come back.
+    if (unblock !== undefined) throw error;
+    return { people, former: true };
+  }
+  return { people, former: false };
 }

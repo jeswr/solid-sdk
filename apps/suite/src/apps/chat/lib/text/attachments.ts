@@ -26,7 +26,12 @@ export function isAttachmentLink(href: string, room: string): boolean {
   );
 }
 
-/** The file name to show for an attachment link, without the upload's random prefix. */
+/** Characters that break a line, hide, or reorder what follows, so `exe.pdf` may not be a PDF. */
+const UNSEEN = /[\p{Cc}\u061c\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]+/gu;
+/**
+ * The file name to show, and to save as, for an attachment link: without the upload's random
+ * prefix, or anything that disguises its ending.
+ */
 export function attachmentLabel(href: string): string {
   const segment = new URL(href).pathname.split("/").at(-1) as string;
   let name: string;
@@ -35,7 +40,7 @@ export function attachmentLabel(href: string): string {
   } catch {
     name = segment;
   }
-  return name.replace(/^[0-9a-f]{8}-(?=.)/, "");
+  return name.replace(UNSEEN, "").replace(/^[0-9a-f]{8}-(?=.)/, "") || "file";
 }
 
 /** The distinct files a message's text links to inside its room. */

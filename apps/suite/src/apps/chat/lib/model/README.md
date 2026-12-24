@@ -180,8 +180,11 @@ ignore `dct:isReplacedBy`.
 
 ## Blocked people
 
-`settings/chat-blocked.ttl`, beside the read positions and as private as the settings folder:
+`settings/chat-blocked/people.ttl`, in a folder of its own:
 `<#it> a as:Collection; as:items <#block-…>`, each `a as:Block; as:actor <owner>; as:object
-<person>; as:published`. Only Blocks whose actor is the owner count. `saveBlocked` writes under
-If-Match (or If-None-Match for the first), once more on a 412; unblocking removes every record of
-that person.
+<person>; as:published`. Only Blocks whose actor is the owner count. `saveBlocked` calls `secure` on
+the folder before each write, which seals or checks it and throws `PrivateContainerError` when
+others can read it: nothing is then written, except that unblocking is done in place. It writes
+under If-Match (or If-None-Match for the first), once more on a 412; unblocking removes every record
+of that person. A list at the old address, `settings/chat-blocked.ttl`, is still read, and moved and
+deleted by the next write (`former` says it is still there).

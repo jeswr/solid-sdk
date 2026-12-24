@@ -203,17 +203,20 @@ export function plainLine(value: string, max: number): string {
 }
 
 /**
- * The time a message may claim: within the day it is stored under. A room in another pod could
- * otherwise date a message next year, and everything after it would count as read.
+ * The time a message may claim: within the day it is stored under, and never still to come. A room
+ * in another pod could otherwise date a message ahead, and everything after it would count as read.
  */
-export function withinDay(id: string, published: string | undefined): string | undefined {
+export function withinDay(
+  id: string,
+  published: string | undefined,
+  now: number = Date.now(),
+): string | undefined {
   const day = /\/(\d{4})\/(\d{2})\/(\d{2})(?:\.ttl|\/chat\.ttl)#/.exec(id);
   if (!day || published === undefined) return published;
   const start = Date.parse(`${day[1]}-${day[2]}-${day[3]}T00:00:00.000Z`);
   if (Number.isNaN(start)) return undefined;
-  return new Date(
-    Math.min(Math.max(Date.parse(published), start), start + 86_400_000 - 1),
-  ).toISOString();
+  const last = Math.max(start, Math.min(start + 86_400_000 - 1, now));
+  return new Date(Math.min(Math.max(Date.parse(published), start), last)).toISOString();
 }
 
 /**

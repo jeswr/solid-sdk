@@ -58,6 +58,15 @@ it("labels attachments without the upload prefix and tolerates broken escapes", 
   expect(attachmentLabel(`${ROOM}bad%E0.pdf`)).toBe("bad%E0.pdf");
 });
 
+it("names a file as it will be saved, whatever its address hides", () => {
+  // Shown right to left, this read as "photo_exe.pdf".
+  const file = (name: string) => attachmentLabel(`${ROOM}0a1b2c3d-${encodeURIComponent(name)}`);
+  expect(file("photo_\u202efdp.exe")).toBe("photo_fdp.exe");
+  expect(file("a\u200b\u2066b\u0000\n.txt\ufeff")).toBe("ab.txt");
+  expect(file("résumé 日本.pdf")).toBe("résumé 日本.pdf");
+  expect(attachmentLabel(`${ROOM}%E2%80%AE`)).toBe("file");
+});
+
 it("finds attachment links in paragraphs, quotes, lists and emphasis, once each", () => {
   const file = `${ROOM}0a1b2c3d-a.pdf`;
   const other = `${ROOM}0a1b2c3d-b.png`;
@@ -249,4 +258,55 @@ it("attaches picked files below the draft, and explains failures", async () => {
   expect(attach.mock.calls.length).toBe(before);
   await view.render(h(ChatProvider, { session, children: h(Composer, props) }));
   expect(view.host.querySelector('button[aria-label="Attach files"]')).toBeNull();
+});
+
+it("keeps a file dropped during an upload, or while editing, from opening in place of Chat", async () => {
+  const pod = createDemoPod({ root: ROOT });
+  const session: ChatSession = {
+    mode: "demo",
+    webId: ME,
+    storageUrl: ROOT,
+    displayName: "Alice",
+    fetch: pod.fetch,
+    subscribe: pod.subscribe,
+    reset: async () => {},
+  };
+  const attach = vi.fn(() => new Promise<string>(() => {}));
+  const props = {
+    url: ROOM,
+    send: vi.fn(),
+    editing: undefined,
+    onEdit: vi.fn(),
+    lastOwn: undefined,
+  };
+  const render = (extra: object) =>
+    h(ChatProvider, {
+      session,
+      children: h("div", { className: "chat-room" }, h(Composer, { ...props, ...extra })),
+    });
+  const view = await mount(render({ attach }));
+  const drop = async () => {
+    const event = new Event("drop", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "dataTransfer", {
+      value: { types: ["Files"], files: [new File(["x"], "b.pdf")] },
+    });
+    await act(async () => {
+      view.host.querySelector("textarea")?.dispatchEvent(event);
+    });
+    return event.defaultPrevented;
+  };
+  const { toast } = await import("@jeswr/suite-ui");
+  const said = () =>
+    (toast.getHistory().at(-1) as unknown as { title: { props: { children: string } } }).title.props
+      .children;
+  expect(await drop()).toBe(true);
+  expect(attach).toHaveBeenCalledOnce();
+  expect(await drop()).toBe(true);
+  expect(attach).toHaveBeenCalledOnce();
+  expect(said()).toBe("Wait for the upload to finish, then drop the file again.");
+  await view.unmount();
+  const second = await mount(render({}));
+  view.host = second.host;
+  expect(await drop()).toBe(true);
+  expect(said()).toBe("You can't attach a file here.");
 });

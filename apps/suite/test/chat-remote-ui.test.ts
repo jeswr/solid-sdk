@@ -399,3 +399,207 @@ it("never sends a waiting message to a room whose permission was taken back", as
   expect(host.textContent).toContain("Open with your account");
   toast.dismiss();
 });
+
+/** Give Alice a profile that says where her storage is, as a pod does. */
+async function declareStorage() {
+  // Profiles are read without the account.
+  vi.spyOn(globalThis, "fetch").mockImplementation(fetch);
+  await (hosts["https://alice.example"] as typeof globalThis.fetch)(`${ALICE}profile/card`, {
+    method: "PUT",
+    headers: { "content-type": "text/turtle" },
+    body: `<${ALICE_ID}> <http://xmlns.com/foaf/0.1/name> "Alice Wren"; <http://www.w3.org/ns/pim/space#storage> <${ALICE}>.`,
+  });
+}
+const openRoom = async (host: ParentNode) => {
+  await vi.waitFor(() => button(host, "Open with your account"));
+  await click(button(host, "Open with your account"));
+};
+const row = (host: ParentNode) => host.querySelector("nav .chat-room-link")?.textContent;
+
+it("shows a room that claims to be Alice's as an ordinary one, by where it is kept", async () => {
+  await declareStorage();
+  const mallory = "https://mallory.example/";
+  const pod = createDemoPod({ root: mallory });
+  hosts["https://mallory.example"] = pod.fetch;
+  const made = await new ChatClient(
+    fetch,
+    mallory,
+    `${mallory}card#me`,
+    fetch,
+    "Mallory",
+    false,
+  ).createRoom({ name: "tmp", members: [BOB_ID] });
+  // Her server, so the member list and the name are hers to write.
+  hosts["https://mallory.example"] = async (input, init) => {
+    const response = await pod.fetch(input, init);
+    if ((init?.method ?? "GET") !== "GET" || !response.ok) return response;
+    const text = (await response.text())
+      .replaceAll(`${mallory}card#me`, ALICE_ID)
+      .replaceAll('"tmp"', '""');
+    const headers = new Headers(response.headers);
+    headers.delete("content-length");
+    return new Response(text, { status: response.status, headers });
+  };
+  await new ChatClient(fetch, BOB, BOB_ID, fetch, "Bob", false).join(made.url);
+  // What an earlier version kept on this device, on the room's word alone.
+  const local = new ChatLocalState(BOB_ID);
+  local.write("room", made.url, { name: "Alice Wren", partner: ALICE_ID });
+  expect(local.knownRoom(made.url)).toBeUndefined();
+  log.length = 0;
+  const { host } = await view({}, made.url);
+  await openRoom(host);
+  await vi.waitFor(() =>
+    expect(row(host)).toContain("Conversation at mallory.exampleKept at mallory.example"),
+  );
+  await vi.waitFor(() =>
+    expect(host.querySelector(".chat-room-header")?.textContent).toContain(
+      "Conversation at mallory.example",
+    ),
+  );
+  expect(asked()).toEqual([]);
+  expect(local.knownRoom(made.url)?.partner).toBeUndefined();
+});
+
+it("names Alice's own direct conversation after her, and says where it is kept", async () => {
+  await declareStorage();
+  const direct = await alice.createDirect(BOB_ID);
+  await new ChatClient(fetch, BOB, BOB_ID, fetch, "Bob", false).join(direct.url);
+  const { host } = await view({}, direct.url);
+  await openRoom(host);
+  await vi.waitFor(() => expect(row(host)).toContain("Alice Wren"));
+  expect(row(host)).toContain("Kept at alice.example");
+  await vi.waitFor(() =>
+    expect(new ChatLocalState(BOB_ID).knownRoom(direct.url)).toEqual({
+      name: "Alice Wren",
+      partner: ALICE_ID,
+    }),
+  );
+});
+
+it("puts a closed conversation back, under its name, when its removal is undone", async () => {
+  await new ChatClient(fetch, BOB, BOB_ID, fetch, "Bob", false).join(room.url);
+  new ChatLocalState(BOB_ID).setKnownRoom(room.url, { name: "Allotment" });
+  log.length = 0;
+  const { host } = await view();
+  await vi.waitFor(() => button(host, "Remove from my list"));
+  await click(button(host, "Remove from my list"));
+  await vi.waitFor(() => expect(host.querySelector(".chat-closed-rooms")).toBeNull());
+  const notice = await vi.waitFor(() => {
+    const last = toast.getHistory().at(-1) as unknown as {
+      title: { props: { children: string } };
+      action: { label: string; onClick(event: Event): void };
+    };
+    expect(last.title.props.children).toBe("Removed from your list");
+    return last;
+  });
+  expect(notice.action.label).toBe("Undo");
+  await act(async () => notice.action.onClick(new Event("click")));
+  await vi.waitFor(() =>
+    expect(host.querySelector(".chat-closed-rooms")?.textContent).toContain(
+      "AllotmentKept at alice.example",
+    ),
+  );
+  expect(asked()).toEqual([]);
+  toast.dismiss();
+});
+
+it("keeps a message that never arrived over a reload, and sends it only when asked", async () => {
+  let chat: ReturnType<typeof useChat> | undefined;
+  const Probe = () => {
+    chat = useChat();
+    return null;
+  };
+  await new ChatClient(fetch, BOB, BOB_ID, fetch, "Bob", false).join(room.url);
+  const first = await view({}, room.url, h(Probe, { key: "probe" }));
+  await openRoom(first.host);
+  await vi.waitFor(() => expect(first.host.querySelector("textarea")).not.toBeNull());
+  // Still on its way when the tab goes.
+  const real = hosts["https://alice.example"] as typeof globalThis.fetch;
+  hosts["https://alice.example"] = () => new Promise(() => {});
+  await act(async () => {
+    chat?.send(room.url, "Words worth keeping");
+  });
+  expect(chat?.outbox[0]?.status).toBe("sending");
+  await first.unmount();
+  hosts["https://alice.example"] = real;
+  // Consent ends with the page.
+  account++;
+  log.length = 0;
+  const { host } = await view({}, room.url, h(Probe, { key: "probe" }));
+  await vi.waitFor(() => expect(host.textContent).toContain("You wrote something here"));
+  expect(host.querySelector(".chat-closed-rooms")?.textContent).toContain("Message not sent");
+  await act(async () => {
+    window.dispatchEvent(new Event("online"));
+    chat?.retrySend(chat.outbox[0]?.id as string);
+  });
+  await vi.waitFor(() => expect(chat?.outbox[0]?.status).toBe("failed"));
+  expect(asked()).toEqual([]);
+  await openRoom(host);
+  await vi.waitFor(() => expect(host.textContent).toContain("Not sent. It's kept on this device"));
+  const texts = async () => (await alice.messages(room.url)).messages.map(({ content }) => content);
+  expect(await texts()).not.toContain("Words worth keeping");
+  await click(button(host, "Retry"));
+  await vi.waitFor(async () => expect(await texts()).toContain("Words worth keeping"));
+  await vi.waitFor(() =>
+    expect(new ChatLocalState(BOB_ID).read("outbox", room.url)).toBeUndefined(),
+  );
+});
+
+it("reads a room again once it may, when something changed too soon after the last read", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  const client = new ChatClient(fetch, BOB, BOB_ID, fetch, "Bob", false);
+  const store = new RemoteRooms(client, new ChatLocalState(BOB_ID));
+  client.grants.open(room.url, { revoke });
+  const read = vi.spyOn(client, "room");
+  const settle = async () => {
+    for (let turn = 0; turn < 40; turn++) await new Promise((resolve) => setImmediate(resolve));
+  };
+  const stop = store.subscribe(() => {});
+  store.refresh([room.url]);
+  await settle();
+  store.refresh([room.url]);
+  store.refresh([room.url]);
+  expect(read).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(REMOTE_REFRESH_MS + 20);
+  await settle();
+  expect(read).toHaveBeenCalledTimes(2);
+  // Once, and never for a list nobody is looking at or a room that was closed.
+  await vi.advanceTimersByTimeAsync(REMOTE_REFRESH_MS * 3);
+  expect(read).toHaveBeenCalledTimes(2);
+  store.refresh([room.url], true);
+  store.refresh([room.url]);
+  await settle();
+  client.grants.close(room.url);
+  await vi.advanceTimersByTimeAsync(REMOTE_REFRESH_MS * 3);
+  expect(read).toHaveBeenCalledTimes(3);
+  stop();
+});
+
+it("leaves an address Chat can't open out of Open all, so it can't fail the rest", async () => {
+  const other = await alice.createRoom({ name: "Rota", members: [BOB_ID] });
+  const bob = new ChatClient(fetch, BOB, BOB_ID, fetch, "Bob", false);
+  for (const url of [room.url, other.url, `${ALICE}documents/`]) await bob.join(url);
+  const { host } = await view();
+  await vi.waitFor(() => button(host, "Open all 2"));
+});
+
+it("still shows what is new elsewhere when one's own rooms can't be summed up", async () => {
+  const real = ChatClient.prototype.roomSummaries;
+  vi.spyOn(ChatClient.prototype, "roomSummaries").mockImplementation(function (
+    this: ChatClient,
+    rooms,
+    ...rest
+  ) {
+    return rooms.some(({ url }) => url === room.url)
+      ? real.call(this, rooms, ...rest)
+      : Promise.reject(new TypeError("Failed to fetch"));
+  });
+  const bob = new ChatClient(fetch, BOB, BOB_ID, fetch, "Bob", false);
+  await bob.createRoom({ name: "Mine", members: [] });
+  await bob.join(room.url);
+  const { host } = await view();
+  await openRoom(host);
+  await vi.waitFor(() =>
+    expect(host.querySelector("nav .chat-room-preview")?.textContent).toContain("under the pot"),
+  );
+});

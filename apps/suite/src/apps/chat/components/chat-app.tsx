@@ -19,7 +19,13 @@ import { type ReactNode, useCallback, useEffect, useState, useSyncExternalStore 
 import { encodeRef } from "@/lib/refs";
 import { AppFrame, AppHeading, useAppShell } from "@/shell/app-frame";
 import { AppSession } from "@/shell/app-session";
-import { classifyChatError, formerAttachment, ownAttachment, type Room } from "../lib/client";
+import {
+  classifyChatError,
+  formerAttachment,
+  ownAttachment,
+  type Room,
+  roomTitle,
+} from "../lib/client";
 import { personLabel } from "../lib/text";
 import {
   ChatProvider,
@@ -110,7 +116,7 @@ export function RoomName({ room }: { room: Room }) {
   return room.isDirect ? (
     <PersonName webId={room.members.find((id) => id !== session.webId) ?? session.webId} />
   ) : (
-    room.name || "Untitled room"
+    roomTitle(room)
   );
 }
 export function ChatEmpty() {
