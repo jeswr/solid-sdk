@@ -1,5 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
+
 import type { Series } from "@jeswr/suite-insights";
+import { dateLocale } from "@/lib/dates";
 
 /** How Insights talks about one kind of record. The phrases finish "On days …". */
 export interface Metric {
@@ -25,7 +27,7 @@ export interface Metric {
   axis(value: number): string;
 }
 const number = (value: number, digits = 0) =>
-  value.toLocaleString(undefined, { maximumFractionDigits: digits });
+  value.toLocaleString(dateLocale(), { maximumFractionDigits: digits });
 const counted = (one: string, many: string) => (value: number) => {
   const text = number(value, Math.abs(value) < 10 ? 1 : 0);
   return `${text} ${text === "1" ? one : many}`;
@@ -42,7 +44,7 @@ const steps = (value: number) => `${number(Math.round(value / 10) * 10)} steps`;
 const money = (currency: string) => (amount: number) => {
   // Sums of pence leave a residue that would otherwise be told as "£0.00".
   const value = Math.round(amount * 100) / 100;
-  return value.toLocaleString(undefined, {
+  return value.toLocaleString(dateLocale(), {
     style: "currency",
     currency,
     maximumFractionDigits: value < 100 ? 2 : 0,
@@ -139,7 +141,7 @@ export function metric(series: Pick<Series, "id" | "label" | "unit">): Metric {
       total: true,
       format: money(series.unit),
       axis: (value) =>
-        value.toLocaleString(undefined, {
+        value.toLocaleString(dateLocale(), {
           style: "currency",
           currency: series.unit,
           maximumFractionDigits: 0,

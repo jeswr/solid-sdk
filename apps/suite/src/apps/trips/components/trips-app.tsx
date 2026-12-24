@@ -23,7 +23,16 @@ import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-sessio
 import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { useNeedsConnection } from "@/shell/sync/requires-online";
-import { findTrip, readView, tripHref, tripsIn, viewHref, viewLabels, views } from "../lib/address";
+import {
+  findTrip,
+  readView,
+  tripHolding,
+  tripHref,
+  tripsIn,
+  viewHref,
+  viewLabels,
+  views,
+} from "../lib/address";
 import { localDay } from "../lib/when";
 import { TripsProvider, useTrips } from "../state/trips-context";
 import { BookingEditor, TripEditor } from "./editors";
@@ -65,7 +74,9 @@ function Workspace() {
   const now = useNow();
   const today = localDay(now);
   const view = readView(params.get("view"));
-  const param = params.get("trip");
+  // A link to a booking stands for the trip that holds it.
+  const booked = params.get("booking");
+  const param = params.get("trip") ?? (booked && tripHolding(trips, booked)?.id);
   const trip = param ? findTrip(trips, param, state.resolveId) : undefined;
   // Each form keeps the trip it opened with: a refresh that drops or renames the trip on screen
   // must not close the form, or turn "Edit trip" into "New trip".
@@ -78,8 +89,8 @@ function Workspace() {
   // A new trip opens at a temporary address; once saved, the page takes its lasting one.
   const address = trip && !trip.id.startsWith("pending:") ? tripHref(trip.id) : undefined;
   useEffect(() => {
-    if (param?.startsWith("pending:") && address) router.replace(address);
-  }, [param, address, router]);
+    if ((booked || param?.startsWith("pending:")) && address) router.replace(address);
+  }, [booked, param, address, router]);
   const visible = tripsIn(view, trips, today);
   function runScan() {
     setScan({ status: "running" });

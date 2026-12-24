@@ -266,7 +266,7 @@ describe("reading conversations", () => {
   it("links only to the suite's own pages for things in the owner's pod", () => {
     const page = (iri: string, kind = "note") =>
       pageFor({ iri, kind, label: "x" } as Parameters<typeof pageFor>[0], DEMO_ROOT);
-    expect(page(`${DEMO_ROOT}trips/lisbon.ttl#it`, "link")).toBe("/trips");
+    expect(page(`${DEMO_ROOT}trips/lisbon.ttl#it`, "link")).toBe("/trips?trip=lisbon.ttl");
     expect(page(`${DEMO_ROOT}notes/one.ttl#it`)).toMatch(/^\/notes\//);
     expect(page("https://elsewhere.example/a")).toBeUndefined();
     // A published page opens at its own address, which is not a page of the suite.

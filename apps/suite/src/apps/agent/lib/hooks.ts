@@ -13,6 +13,7 @@ import {
   useState,
 } from "react";
 import type { PodSession } from "../../../lib/session/pod-session";
+import { useDateRefresh } from "../../../lib/use-date-format";
 import { type AgentClient, createAgentClient } from "./client";
 import { replyPollDelay } from "./conversation";
 import { startDemoAgent } from "./demo-agent";
@@ -93,6 +94,7 @@ export function useAgentTick() {
   return Math.max(tick, mounted);
 }
 export function useAgentWorkspace(): Workspace {
+  useDateRefresh();
   const context = useContext(WorkspaceContext);
   if (!context) throw new Error("Agent workspace is not ready");
   return context;

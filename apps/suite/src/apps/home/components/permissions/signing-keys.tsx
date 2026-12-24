@@ -15,6 +15,7 @@ import {
   toast,
 } from "@jeswr/suite-ui";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { dateLocale } from "@/lib/dates";
 import { AgentWorkspaceProvider, useAgentWorkspace } from "../../../agent/lib/hooks";
 import {
   type ApprovalKeyRow,
@@ -25,9 +26,10 @@ import {
 } from "../../../agent/lib/key-admin";
 import { useHomeSession } from "../home-app";
 
-const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
+const dateFormat = () =>
+  new Intl.DateTimeFormat(dateLocale(), { dateStyle: "medium", timeZone: "UTC" });
 const created = (row: ApprovalKeyRow) =>
-  `Added ${dateFormat.format(new Date(`${row.created}T00:00:00Z`))}`;
+  `Added ${dateFormat().format(new Date(`${row.created}T00:00:00Z`))}`;
 
 function impactText(impact: RevocationImpact) {
   const lines = [

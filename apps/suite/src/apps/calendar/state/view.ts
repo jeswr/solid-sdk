@@ -3,6 +3,7 @@
 
 import { durationMilliseconds } from "@jeswr/solid-scheduling/events";
 import { type SuiteToken, tokens } from "@jeswr/suite-ui/tokens";
+import { dateLocale } from "@/lib/dates";
 import { type MonthCell, monthGrid } from "../lib/layout";
 import type {
   CalendarDate,
@@ -183,7 +184,7 @@ export function rangeTitle(
   const start = localDate(date);
   if (short && view !== "month") {
     const text = (key: string, options: Intl.DateTimeFormatOptions) =>
-      new Intl.DateTimeFormat(undefined, options).format(localDate(key)).replace(",", "");
+      new Intl.DateTimeFormat(dateLocale(), options).format(localDate(key)).replace(",", "");
     const dayMonth = { day: "numeric", month: "short" } as const;
     if (view === "day") return text(date, { ...dayMonth, weekday: "short" });
     const range = visibleRange(view, date, weekStart);
@@ -192,7 +193,7 @@ export function rangeTitle(
     return `${text(range.from, sameMonth ? { day: "numeric" } : dayMonth)} – ${text(last, dayMonth)}`;
   }
   if (view === "day")
-    return new Intl.DateTimeFormat(undefined, {
+    return new Intl.DateTimeFormat(dateLocale(), {
       weekday: "long",
       day: "numeric",
       month: "long",
@@ -201,9 +202,9 @@ export function rangeTitle(
       .format(start)
       .replace(",", "");
   if (view === "month")
-    return new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" }).format(start);
+    return new Intl.DateTimeFormat(dateLocale(), { month: "long", year: "numeric" }).format(start);
   const range = visibleRange(view, date, weekStart);
-  return new Intl.DateTimeFormat(undefined, {
+  return new Intl.DateTimeFormat(dateLocale(), {
     day: "numeric",
     month: "short",
     year: "numeric",
@@ -223,18 +224,18 @@ export function occursOn(event: CalendarEvent, day: string): boolean {
 }
 export function eventTime(event: CalendarEvent): string {
   if (typeof event.start === "string") return "All day";
-  const format = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
+  const format = new Intl.DateTimeFormat(dateLocale(), { hour: "2-digit", minute: "2-digit" });
   return event.end instanceof Date
     ? `${format.format(event.start)}–${format.format(event.end)}`
     : format.format(event.start);
 }
 export function eventDateRange(event: CalendarEvent): string {
-  const format = new Intl.DateTimeFormat(undefined, { dateStyle: "full" });
+  const format = new Intl.DateTimeFormat(dateLocale(), { dateStyle: "full" });
   if (typeof event.start === "string") {
     const end = typeof event.end === "string" ? addDays(event.end, -1) : event.start;
     return `${format.formatRange(localDate(event.start), localDate(end))} · All day`;
   }
-  const timed = new Intl.DateTimeFormat(undefined, { dateStyle: "full", timeStyle: "short" });
+  const timed = new Intl.DateTimeFormat(dateLocale(), { dateStyle: "full", timeStyle: "short" });
   return event.end instanceof Date
     ? timed.formatRange(event.start, event.end)
     : timed.format(event.start);
@@ -248,7 +249,7 @@ export function recurrenceSummary(rule: RecurrenceRule): string {
       ? `Every ${rule.interval} ${{ DAILY: "days", WEEKLY: "weeks", MONTHLY: "months", YEARLY: "years" }[rule.frequency]}`
       : frequency;
   const days = { MO: "Mon", TU: "Tue", WE: "Wed", TH: "Thu", FR: "Fri", SA: "Sat", SU: "Sun" };
-  return `${base}${rule.byDay?.length ? ` on ${rule.byDay.map((d) => days[d]).join(", ")}` : ""}${rule.count ? ` · ${rule.count} occurrences` : ""}${rule.until ? ` · until ${new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(typeof rule.until === "string" ? localDate(rule.until) : rule.until)}` : ""}`;
+  return `${base}${rule.byDay?.length ? ` on ${rule.byDay.map((d) => days[d]).join(", ")}` : ""}${rule.count ? ` · ${rule.count} occurrences` : ""}${rule.until ? ` · until ${new Intl.DateTimeFormat(dateLocale(), { dateStyle: "medium" }).format(typeof rule.until === "string" ? localDate(rule.until) : rule.until)}` : ""}`;
 }
 export interface Preferences {
   hidden: string[];
@@ -347,9 +348,10 @@ export function agendaGroups(
 
 export function reminderSummary(reminder: Reminder): string {
   if (reminder.triggerTime)
-    return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(
-      reminder.triggerTime,
-    );
+    return new Intl.DateTimeFormat(dateLocale(), {
+      dateStyle: "medium",
+      timeStyle: "short",
+    }).format(reminder.triggerTime);
   const seconds = durationMilliseconds(reminder.triggerOffset as string) / 1000;
   if (seconds === 0) return "At event start";
   let remaining = Math.abs(seconds);

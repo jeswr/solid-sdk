@@ -21,6 +21,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useDateRefresh } from "@/lib/use-date-format";
 import { boundedRead } from "../../../lib/session/bounded-read";
 import type { PodSession } from "../../../lib/session/pod-session";
 import { ResourceWriteError } from "../../docs/lib/model/errors";
@@ -407,6 +408,7 @@ const ForeignConsent = createContext<() => void>(() => {});
 export const useForeignConsent = () => useContext(ForeignConsent);
 
 export function useDrive(): DriveContextValue {
+  useDateRefresh();
   const value = useContext(DriveContext);
   if (!value) throw new Error("useDrive outside DriveProvider");
   return value;

@@ -9,6 +9,7 @@ import {
   formatTime,
   formatWhen,
 } from "../src/apps/agent/lib/format";
+import { setDateLocale } from "../src/lib/dates";
 
 it.each([
   [86_400_000, "in 1 day"],
@@ -60,4 +61,13 @@ it("writes dates one way, in the reader's time zone, with the year only when it 
     [formatStamp, "an unknown date"],
   ] as const)
     expect(format("bad date")).toBe(unknown);
+});
+it("follows the language and clock chosen in Settings", () => {
+  const now = Date.parse("2027-01-08T12:00:00Z");
+  setDateLocale("en-US");
+  try {
+    expect(formatWhen("2027-01-08T09:05:00Z", now).replace(/\s/gu, " ")).toBe("Fri Jan 8, 9:05 AM");
+  } finally {
+    setDateLocale(undefined);
+  }
 });

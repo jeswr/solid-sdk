@@ -291,7 +291,6 @@ export function MeasurementSheet({
                       ? "When you fell asleep"
                       : "When you woke up"
                 }
-                locale={navigator.language}
                 value={field.value ? { kind: "dateTime", dateTime: field.value } : null}
                 onChange={(value) => field.onChange(measurementTime(value))}
               />

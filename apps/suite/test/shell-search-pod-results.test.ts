@@ -233,7 +233,11 @@ describe("results in the account's own storage", () => {
 
   it("carry a line of an item's text instead of a folder", () => {
     const item = at("journal/2026/12/a.ttl#it", { types: [other], snippet: "Planted the peas" });
-    expect(item).toMatchObject({ app: "journal", href: "/journal", detail: "Planted the peas" });
+    expect(item).toMatchObject({
+      app: "journal",
+      href: "/journal?entry=a.ttl",
+      detail: "Planted the peas",
+    });
     expect(item).not.toHaveProperty("parent");
   });
 
@@ -284,6 +288,25 @@ describe("results in the account's own storage", () => {
     ["recipes/pictures/a.ttl#it", "recipes", "/recipes"],
     ["places/places/library.ttl#it", "places", "/places?place=library"],
     ["places/visits/a.ttl#it", "places", "/places"],
+    ["trips/ghent.ttl#it", "trips", "/trips?trip=ghent.ttl"],
+    ["trips/reservations/r1.ttl#it", "trips", "/trips?booking=r1.ttl"],
+    [
+      "events/e1/index.ttl#it",
+      "events",
+      `/events?event=${encodeURIComponent(encodeRef(`${account.storageUrl}events/e1/index.ttl`))}`,
+    ],
+    ["events/e1/rsvps/bob.ttl#it", "events", "/events"],
+    [
+      "media/film.ttl#it",
+      "media",
+      `/media/item?ref=${encodeURIComponent(`${account.storageUrl}media/film.ttl`)}`,
+    ],
+    ["media/settings/goal.ttl#it", "media", "/media"],
+    [
+      "whiteboards/plan.ttl#it",
+      "whiteboard",
+      `/whiteboard?board=${encodeURIComponent(`${account.storageUrl}whiteboards/plan.ttl`)}`,
+    ],
     ["drive/data.ttl#it", "drive", `/drive/p/${encodeRef(`${account.storageUrl}drive/data.ttl`)}`],
     [
       "elsewhere/data.ttl#it",

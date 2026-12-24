@@ -5,13 +5,15 @@ import { Checkbox, Popover, PopoverContent, PopoverTrigger } from "@jeswr/suite-
 import { Circle } from "lucide-react";
 import Link from "next/link";
 import { useId } from "react";
+import { dateLocale } from "@/lib/dates";
 import { type DueTask, type DueTasksState, useShowTasks } from "../state/task-due";
 
-const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
+const timeFormat = () =>
+  new Intl.DateTimeFormat(dateLocale(), { hour: "2-digit", minute: "2-digit" });
 
 /** One open task on the day it is due; it opens in Tasks. Read-only here. */
 export function TaskChip({ task, tabIndex }: { task: DueTask; tabIndex?: number }) {
-  const time = typeof task.due === "string" ? "" : timeFormat.format(task.due);
+  const time = typeof task.due === "string" ? "" : timeFormat().format(task.due);
   return (
     <Link
       href={task.href}

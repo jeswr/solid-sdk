@@ -12,14 +12,17 @@ import { Toaster } from "@jeswr/suite-ui";
 import { usePathname } from "next/navigation";
 import { createContext, type ReactNode, useContext } from "react";
 import { type PodSession, PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
+import { useDateRefresh } from "@/lib/use-date-format";
 import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
 import { useDomainItems } from "../state/use-domain-items";
 import { HomeSidebar } from "./home-sidebar";
+import { useDomainShortcuts } from "./use-domain-shortcuts";
 
-const HomeSessionContext = createContext<PodSession | undefined>(undefined);
+export const HomeSessionContext = createContext<PodSession | undefined>(undefined);
 
 /** The signed-in session inside the Home frame; throws outside it. */
 export function useHomeSession(): PodSession {
+  useDateRefresh();
   const session = useContext(HomeSessionContext);
   if (!session) throw new Error("useHomeSession must be used inside <HomeApp>");
   return session;
@@ -57,6 +60,7 @@ function SessionGate({ children }: { children: ReactNode }) {
 function HomeFrame({ session, children }: { session: PodSession; children: ReactNode }) {
   const { counts } = useDomainItems(session);
   const pathname = usePathname();
+  useDomainShortcuts(pathname);
   return (
     <HomeSessionContext value={session}>
       <AppFrame

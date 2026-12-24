@@ -101,6 +101,7 @@ export function useChipSearch(session?: PodSession, webIdsOnly = false) {
                     iri: person.data.webId ?? entry.id,
                     label: person.data.name,
                     kind: "person" as const,
+                    card: entry.id,
                   };
                 }),
               );

@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.6
+import { dateLocale } from "@/lib/dates";
 import { cleanName } from "../../../../lib/profile/display-name";
 import { decodeRef, encodeRef } from "../../../../lib/refs";
 import type { HomeCaps } from "./caps";
@@ -122,7 +123,7 @@ export function leftText(name: string, left: AccessLeft | undefined): string {
 
 export function permissionDate(value?: string): string {
   return value && Number.isFinite(Date.parse(value))
-    ? new Intl.DateTimeFormat("en", { dateStyle: "medium", timeZone: "UTC" }).format(
+    ? new Intl.DateTimeFormat(dateLocale(), { dateStyle: "medium", timeZone: "UTC" }).format(
         new Date(value),
       )
     : "Date unknown";

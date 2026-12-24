@@ -19,7 +19,7 @@ import { AppHeading } from "@/shell/app-frame";
 import { itemHref } from "../lib/links";
 import { type Goals, MAX_GOAL } from "../lib/pod-files";
 import { countLabel, localMediaDate, SHELF_KINDS, SHELF_LABELS, shelfKind } from "../lib/view";
-import { goalPace, MONTHS, type YearReview, yearReview, yearsToShow } from "../lib/year";
+import { goalPace, monthName, type YearReview, yearReview, yearsToShow } from "../lib/year";
 import { useMediaApp } from "../state/media-context";
 import { MediaCover } from "./cover";
 import { Field, formReader, KIND_ICONS } from "./fields";
@@ -32,7 +32,7 @@ function Months({ review }: { review: YearReview }) {
   return (
     <ol className="media-months">
       {review.months.map((records, month) => (
-        <li key={MONTHS[month]} data-empty={records.length ? undefined : ""}>
+        <li key={monthName(month)} data-empty={records.length ? undefined : ""}>
           <ul>
             {records.slice(0, SHOWN_PER_MONTH).map((record) => (
               <li key={record.id}>
@@ -50,7 +50,7 @@ function Months({ review }: { review: YearReview }) {
             )}
           </ul>
           <span className="media-month-name">
-            {MONTHS[month]}
+            {monthName(month)}
             <span className="sr-only">, </span>
             <strong>{records.length}</strong>
             <span className="sr-only"> finished</span>
@@ -317,8 +317,8 @@ export function YearView({ asked }: { asked: string | null }) {
                 </thead>
                 <tbody>
                   {review.months.map((items, month) => (
-                    <tr key={MONTHS[month]}>
-                      <th scope="row">{MONTHS[month]}</th>
+                    <tr key={monthName(month)}>
+                      <th scope="row">{monthName(month)}</th>
                       {SHELF_KINDS.map((kind) => (
                         <td key={kind}>
                           {items.filter(({ data }) => shelfKind(data.kind) === kind).length}

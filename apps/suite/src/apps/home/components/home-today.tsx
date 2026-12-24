@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useMemo } from "react";
 import { localZone } from "@/apps/calendar/state/time-zone";
 import { dateFromDayKey, localDayKey } from "@/apps/tasks/lib/views/days";
+import { dateLocale } from "@/lib/dates";
 import type { DomainItem } from "../lib/model/discovery";
 import { itemTitle, relativeTime } from "../state/presentation";
 import { dueTasks, headline, openIn, recentWork, stillOn, weekEvents } from "../state/today";
@@ -16,13 +17,13 @@ const MAX_EVENTS = 5;
 const MAX_TASKS = 6;
 
 const clock = (date: Date) =>
-  date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  date.toLocaleTimeString(dateLocale(), { hour: "numeric", minute: "2-digit" });
 
 function dayName(day: string, now: Date): string {
   const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
   if (day === localDayKey(now)) return "Today";
   if (day === localDayKey(tomorrow)) return "Tomorrow";
-  return dateFromDayKey(day).toLocaleDateString(undefined, {
+  return dateFromDayKey(day).toLocaleDateString(dateLocale(), {
     weekday: "short",
     day: "numeric",
     month: "short",

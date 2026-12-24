@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
+import { dateLocale } from "@/lib/dates";
 import { layoutMonthEvents, monthGrid } from "../lib/layout";
 import type { CalendarEvent } from "../lib/model";
 import type { DueTask } from "./task-due";
@@ -25,7 +26,7 @@ export function monthBarLabel(event: CalendarEvent): string {
 /** The inclusive day range of an all-day or multi-day event, e.g. "Sun 1 Nov 2026 – Tue 3 Nov 2026". */
 export function monthRangeLabel(event: CalendarEvent): string {
   const { startDate, endDate } = monthEventRange(event);
-  const format = new Intl.DateTimeFormat(undefined, {
+  const format = new Intl.DateTimeFormat(dateLocale(), {
     weekday: "short",
     day: "numeric",
     month: "short",

@@ -3,6 +3,7 @@ import type { PodItem } from "@jeswr/pod-ask";
 import { describe, expect, it } from "vitest";
 import { passageOf } from "../../src/apps/ask/lib/passages";
 import { shortWhen, sourceLine } from "../../src/apps/ask/lib/source-line";
+import { setDateLocale } from "../../src/lib/dates";
 
 const clock = { now: new Date("2026-12-23T12:00:00Z"), timeZone: "Europe/London" };
 const item = (kind: PodItem["kind"], rest: Partial<PodItem> = {}): PodItem => ({
@@ -14,7 +15,7 @@ const item = (kind: PodItem["kind"], rest: Partial<PodItem> = {}): PodItem => ({
 });
 
 describe("shortWhen", () => {
-  it("writes days and times in one British style, in the reader's zone", () => {
+  it("writes days and times in British style until Settings says otherwise, in the reader's zone", () => {
     expect(shortWhen("2027-01-08T09:30:00Z", clock)).toBe("Fri 8 Jan, 09:30");
     expect(shortWhen("2027-01-08T23:30:00Z", { ...clock, timeZone: "Asia/Tokyo" })).toBe(
       "Sat 9 Jan, 08:30",
@@ -27,6 +28,16 @@ describe("shortWhen", () => {
     );
     expect(shortWhen("soon", clock)).toBe("");
     expect(shortWhen(undefined, clock)).toBe("");
+  });
+  it("follows the language and clock chosen in Settings", () => {
+    setDateLocale("en-US");
+    try {
+      expect(shortWhen("2027-01-08T09:05:00Z", clock).replace(/\s/gu, " ")).toBe(
+        "Fri Jan 8, 9:05 AM",
+      );
+    } finally {
+      setDateLocale(undefined);
+    }
   });
 });
 

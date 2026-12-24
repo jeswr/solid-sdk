@@ -1,7 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
+import { dateLocale } from "@/lib/dates";
+
 /** Dates, in the reader's own format, and counts as the Events app writes them. */
 
-const day = (date: Date, now: Date, long: boolean, locale?: string) =>
+const day = (date: Date, now: Date, long: boolean, locale = dateLocale()) =>
   date
     .toLocaleDateString(locale, {
       weekday: long ? "long" : "short",
@@ -10,11 +12,11 @@ const day = (date: Date, now: Date, long: boolean, locale?: string) =>
       ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
     })
     .replace(",", "");
-const time = (date: Date, locale?: string) =>
+const time = (date: Date, locale = dateLocale()) =>
   date.toLocaleTimeString(locale, { timeStyle: "short" });
 
 /** "Saturday 9 January, 10:00", or "Sat 9 Jan, 10:00" when short. */
-export function moment(date: Date, now = new Date(), long = true, locale?: string): string {
+export function moment(date: Date, now = new Date(), long = true, locale = dateLocale()): string {
   return `${day(date, now, long, locale)}, ${time(date, locale)}`;
 }
 /** "Saturday 9 January, 10:00 to 15:00"; the second day is named unless it ends the same night. */
@@ -22,7 +24,7 @@ export function period(
   { startDate, endDate }: { startDate: Date; endDate?: Date | undefined },
   now = new Date(),
   long = true,
-  locale?: string,
+  locale = dateLocale(),
 ): string {
   const start = moment(startDate, now, long, locale);
   if (!endDate) return start;

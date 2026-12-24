@@ -31,11 +31,19 @@ const EXPECTED: Record<string, string[]> = {
   address: ["vcard:Address", "schema:PostalAddress"],
   files: ["poddrive:DriveRoot"],
   docs: ["pd:Document"],
+  wallet: ["schema:DigitalDocument"],
+  spreadsheets: ["schema:SpreadsheetDigitalDocument"],
+  presentations: ["schema:PresentationDigitalDocument"],
+  whiteboards: ["draw:Scene"],
+  journal: ["journal:Entry"],
+  websites: ["schema:WebSite", "schema:WebPage"],
+  "media-log": ["log:LogEntry"],
+  places: ["schema:Place"],
   notes: ["schema:TextDigitalDocument", "schema:NoteDigitalDocument"],
   bookmarks: ["bookmark:Bookmark", "book:Bookmark"],
   recipes: ["schema:Recipe", "recipe:MealPlan"],
-  agenda: ["schema:Event", "ical:Vevent", "sched:CalendarEvent"],
-  tasks: ["wf:Task", "ical:Vtodo", "sched:Task"],
+  agenda: ["schema:Event", "ical:Vevent", "sched:CalendarEvent", "sched:Calendar"],
+  tasks: ["wf:Task", "wf:Tracker", "ical:Vtodo", "sched:Task"],
   "body-measurements": ["health:Observation", "schema:MedicalEntity", "schema:HealthValue"],
   "medical-history": ["health:Condition", "health:Immunization", "schema:MedicalCondition"],
   activity: ["schema:ExerciseAction", "health:ObservationActivity", "health:StepCountObservation"],
@@ -78,7 +86,9 @@ const EXPECTED: Record<string, string[]> = {
   diplomas: ["schema:EducationalOccupationalCredential", "schema:EducationalOrganization"],
   "personality-test": ["id:AttributeAssertion", "schema:CreativeWork"],
   "drivers-licence": ["schema:GovernmentPermit", "id:IdentityDocumentNumber"],
-  journeys: ["schema:TravelAction", "schema:Trip", "schema:Vehicle"],
+  journeys: ["schema:TravelAction", "schema:Vehicle"],
+  trips: ["schema:Trip"],
+  conversations: ["schema:EmailMessage", "meeting:LongChat", "chat:ChatRoom"],
   contacts: ["vcard:AddressBook", "vcard:Individual", "vcard:Group"],
   following: [
     "schema:SocialMediaPosting",
@@ -91,7 +101,12 @@ const EXPECTED: Record<string, string[]> = {
 };
 const BASES: Record<string, string> = {
   recipe: "https://jeswr.org/ns/recipe#",
+  draw: NS.DRAWING_APP,
+  journal: "https://jeswr.org/ns/journal#",
+  log: "https://jeswr.org/ns/media-log#",
   schema: NS.SCHEMA,
+  meeting: NS.MEETING,
+  chat: NS.POD_CHAT,
   foaf: NS.FOAF,
   vcard: NS.VCARD,
   id: NS.IDENTITY,
@@ -144,7 +159,9 @@ describe("Home spec §5.1", () => {
                 ? ' ; schema:name "Driving Licence"'
                 : local === "CreativeWork"
                   ? " ; schema:additionalType id:AttributeAssertion"
-                  : "";
+                  : local === "DigitalDocument"
+                    ? ' ; <https://jeswr.org/ns/wallet#itemKind> "ticket"'
+                    : "";
           const dataset = await rdf(`<#it> a <${alias}>${extra} .`);
           const node = primarySubject(dataset, `${STORAGE}item.ttl`);
           expect(node).toBeDefined();
@@ -206,6 +223,7 @@ describe("Home spec §5.1", () => {
       ["<> a health:Observation, health:ObservationActivity .", "activity"],
       ["<> a schema:CreativeWork .", undefined],
       ["<> a schema:CreativeWork ; schema:additionalType id:NaturalPerson .", undefined],
+      ["<> a schema:DigitalDocument .", undefined],
       ["<> a <https://unknown.example/X>, schema:Book .", "books"],
       ["<> a schema:Book, schema:Movie .", "books"],
     ] as const) {

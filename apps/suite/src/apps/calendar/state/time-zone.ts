@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
+import { dateLocale } from "@/lib/dates";
 import { type CalendarDate, type CalendarEvent, fromWallClock, wallClock } from "../lib/model";
 import { secondaryZoneDisplay } from "../lib/tz";
 
@@ -92,19 +93,30 @@ function differenceText(minutes: number): string {
   return `${amount} ${minutes > 0 ? "ahead" : "behind"}`;
 }
 
-const wallFormat = new Intl.DateTimeFormat(undefined, {
-  timeZone: "UTC",
-  weekday: "short",
-  day: "numeric",
-  month: "short",
-  hour: "2-digit",
-  minute: "2-digit",
-});
-const timeFormat = new Intl.DateTimeFormat(undefined, {
-  timeZone: "UTC",
-  hour: "2-digit",
-  minute: "2-digit",
-});
+const wallFormat = () =>
+  new Intl.DateTimeFormat(dateLocale(), {
+    timeZone: "UTC",
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+/** A time on the grid, "17:00", on the reader's clock: "17:00", "5 PM" or "5:30 PM". */
+export function clockLabel(time: string): string {
+  const format = new Intl.DateTimeFormat(dateLocale(), { timeZone: "UTC", hour: "numeric" });
+  if (!time || !format.resolvedOptions().hour12) return time;
+  const at = new Date(`2026-01-01T${time}:00Z`);
+  return time.endsWith(":00")
+    ? format.format(at)
+    : new Intl.DateTimeFormat(dateLocale(), { timeZone: "UTC", timeStyle: "short" }).format(at);
+}
+const timeFormat = () =>
+  new Intl.DateTimeFormat(dateLocale(), {
+    timeZone: "UTC",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 
 /**
  * The event's own clock time, when its time zone differs from the viewer's at that moment:
@@ -117,12 +129,12 @@ export function eventZoneTime(event: CalendarEvent, viewerZone: string): string 
     const start = secondaryZoneDisplay(+event.start, viewerZone, event.timeZone);
     if (start.differenceMinutes === 0) return undefined;
     const begin = Date.parse(`${start.wallTime}Z`);
-    let text = wallFormat.format(begin);
+    let text = wallFormat().format(begin);
     if (event.end instanceof Date) {
       const end = secondaryZoneDisplay(+event.end, viewerZone, event.timeZone).wallTime;
       const endAt = Date.parse(`${end}Z`);
       const sameDay = end.slice(0, 10) === start.wallTime.slice(0, 10);
-      text += `–${(sameDay ? timeFormat : wallFormat).format(endAt)}`;
+      text += `–${(sameDay ? timeFormat : wallFormat)().format(endAt)}`;
     }
     const city = (event.timeZone.split("/").at(-1) as string).replaceAll("_", " ");
     return `${text} ${city} time (${differenceText(start.differenceMinutes)})`;

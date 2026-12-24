@@ -17,6 +17,7 @@ import {
 } from "react";
 import type { AccountsContextValue } from "@/shell/session/accounts-provider";
 import { getDemoPod, resetDemoPod } from "../demo-pod/browser";
+import { useDateRefresh } from "../use-date-format";
 import { coalesceReads } from "./coalesce-reads";
 import { ABSENT, useSolidExtension } from "./extension-session";
 import { openNativePodCache } from "./native-pod-cache";
@@ -268,5 +269,7 @@ export function ShellPodSessionProvider({
 }
 
 export function usePodSessionState(): SessionState {
+  // Every app's root reads its session here.
+  useDateRefresh();
   return useContext(SessionContext);
 }

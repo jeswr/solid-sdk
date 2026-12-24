@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+import { dateLocale } from "@/lib/dates";
 import { applyDrag, SNAP_MINUTES } from "../lib/drag";
 import {
   asDate,
@@ -142,13 +143,13 @@ export function dropAnnouncement(
   kind: DragKind,
   timeZone: string,
 ): string {
-  const day = new Intl.DateTimeFormat(undefined, {
+  const day = new Intl.DateTimeFormat(dateLocale(), {
     weekday: "short",
     day: "numeric",
     month: "short",
     timeZone: typeof next.start === "string" ? "UTC" : timeZone,
   });
-  const time = new Intl.DateTimeFormat(undefined, {
+  const time = new Intl.DateTimeFormat(dateLocale(), {
     hour: "2-digit",
     minute: "2-digit",
     timeZone,

@@ -2,6 +2,7 @@
 "use client";
 import { Button } from "@jeswr/suite-ui";
 import { useState } from "react";
+import { dateLocale } from "@/lib/dates";
 import { saveBlob } from "@/lib/native/save-file";
 import { nameOf, parentOf } from "../lib/files/paths";
 import { savedFile, unpin } from "../state/pins";
@@ -72,7 +73,7 @@ export function OfflineItems({ scope }: { scope: DriveScope }) {
         <div key={pin.url}>
           <ul>{entry(pin.url, pin.items)}</ul>
           <p>
-            Saved {new Date(pin.saved).toLocaleString()}
+            Saved {new Date(pin.saved).toLocaleString(dateLocale())}
             {pin.partial ? " · Some items couldn't be saved." : ""}
           </p>
           <Button

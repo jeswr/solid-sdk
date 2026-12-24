@@ -7,6 +7,7 @@ import { buildDemoStory } from "../src/lib/demo-pod/story";
 import { LINKS, PEOPLE, storyDates } from "../src/lib/demo-pod/story/facts";
 import { peopleProfile } from "../src/lib/demo-pod/story/people";
 import { suitePageFor } from "../src/lib/pod-links";
+import { encodeRef } from "../src/lib/refs";
 
 const text = ({ body }: DemoPodSnapshot["resources"][number][1]) => new TextDecoder().decode(body);
 /** The targets of every chip in a stored item: message text, task descriptions, document HTML. */
@@ -92,7 +93,7 @@ it("opens links to places, bookings, decks, albums, rooms and people inside the 
   const page = (ref: Parameters<typeof suitePageFor>[0]) => suitePageFor(ref, DEMO_ROOT);
   expect(page(LINKS.trips)).toBe("/trips");
   expect(page({ iri: `${DEMO_ROOT}places/places/1.ttl`, kind: "place", label: "Home" })).toBe(
-    "/places",
+    "/places?place=1",
   );
   expect(page(LINKS.launchDeck)).toBe(
     `/slides?deck=${encodeURIComponent(`${DEMO_ROOT}slides/sample-studio.ttl`)}`,
@@ -111,14 +112,29 @@ it("opens links to places, bookings, decks, albums, rooms and people inside the 
   const inPod = (path: string) =>
     page({ iri: `${DEMO_ROOT}${path}`, kind: "link", label: "Saved" }) ?? "";
   // The pod names trips and media items, with or without an extension.
-  for (const path of ["trips/jwbulb3l", "trips/a.ttl#it", "trips/reservations/r1"])
-    expect(inPod(path)).toBe("/trips");
+  for (const [path, href] of [
+    ["trips/jwbulb3l", "/trips?trip=jwbulb3l"],
+    ["trips/a.ttl#it", "/trips?trip=a.ttl"],
+    ["trips/reservations/r1", "/trips?booking=r1"],
+    ["journal/e1.ttl#it", "/journal?entry=e1.ttl"],
+    ["whiteboards/", "/whiteboard"],
+    // Money knows an account by its whole address.
+    ["money/accounts/a.ttl#it", `/money/a/${encodeRef(`${DEMO_ROOT}money/accounts/a.ttl#it`)}`],
+    ["money/accounts/a.ttl", "/money"],
+    ["recipes/", "/recipes"],
+  ] as const)
+    expect(inPod(path)).toBe(href);
   for (const name of ["3f2c", "import-1.ttl"])
     expect(inPod(`media/${name}#it`)).toBe(
       `/media/item?${new URLSearchParams({ ref: `${DEMO_ROOT}media/${name}` })}`,
     );
   expect(inPod("media/")).toBe("/media");
-  for (const path of ["media/covers/1.jpg", "media/settings/goal.ttl", "trips/ticket.pdf"])
+  for (const path of [
+    "media/covers/1.jpg",
+    "media/settings/goal.ttl",
+    "trips/ticket.pdf",
+    "whiteboards/b.excalidraw",
+  ])
     expect(inPod(path)).toMatch(/^\/drive\/p\//);
   const file = `${DEMO_ROOT}money/receipt.pdf`;
   expect(page({ iri: file, kind: "link", label: "Receipt" })).toMatch(/^\/drive\/p\//);

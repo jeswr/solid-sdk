@@ -5,16 +5,21 @@
  */
 
 import { resolveSuiteResource } from "@jeswr/suite-sdk/shared";
+import { NS } from "@jeswr/suite-vocab";
 import { type CalendarEvent, expandEvent, readEvent } from "@/apps/calendar/lib/model";
 import { taskDetails } from "@/apps/tasks/lib/model/task";
 import { localDayKey } from "@/apps/tasks/lib/views/days";
+import { appItemPage } from "@/lib/app-item";
 import { encodeRef } from "@/lib/refs";
-import type { DomainItem } from "../lib/model/discovery";
+import { type DomainItem, isWorkbookIndex, MEAL_PLAN } from "../lib/model/discovery";
 import { subjectOf } from "../lib/model/rdf";
 import { itemHref } from "./presentation";
 
 /** Events look a week ahead, so a quiet day still says what comes next. */
 const DAYS_AHEAD = 7;
+const CALENDAR = `${NS.SCHEDULING}Calendar`;
+/** A saved link isn't work begun, and a diary isn't shown unasked. */
+const NOT_WORK = new Set(["bookmarks", "journal"]);
 
 export interface TodayEvent {
   key: string;
@@ -80,6 +85,8 @@ export function weekEvents(
   const to = shiftDay(now, DAYS_AHEAD + 1);
   const events = items
     .filter((item) => item.dataType?.id === "agenda" && item.subject.termType === "NamedNode")
+    // A calendar is listed with its events but is not one.
+    .filter((item) => !subjectOf(item.dataset, item.subject).types.includes(CALENDAR))
     .flatMap((item) => {
       const found = tryRead(() => {
         const event = readEvent(item.subject.value, item.dataset);
@@ -181,7 +188,10 @@ export function openIn(item: DomainItem, storageUrl: string) {
   if (termType === "NamedNode" && value.includes("#") && !value.endsWith("#it"))
     return { app: "home" as const, href: itemHref(item) };
   const { app, href } = resolveSuiteResource(
-    { url: item.url, rdfTypes: subjectOf(item.dataset, item.subject).types },
+    {
+      url: isWorkbookIndex(item) ? new URL(".", item.url).href : item.url,
+      rdfTypes: subjectOf(item.dataset, item.subject).types,
+    },
     { encodeRef, storageUrl },
   );
   return href.startsWith("/drive/") && item.dataType?.id !== "files"
@@ -189,14 +199,28 @@ export function openIn(item: DomainItem, storageUrl: string) {
     : { app, href };
 }
 
-/** Work to pick up again: the latest documents, notes and files. A saved link isn't work begun. */
+/**
+ * Where to go on with a record: itself, or its app when only the app's own page can open it. An
+ * app lists what is in its own folder, so a record kept elsewhere stays on Home's page.
+ */
+function resumeIn(item: DomainItem, storageUrl: string) {
+  // A week's plan is not a recipe: Recipes shows it on its own page, wherever it is kept.
+  if (subjectOf(item.dataset, item.subject).types.includes(MEAL_PLAN))
+    return { app: "recipes" as const, href: "/recipes?view=plan" };
+  const found = openIn(item, storageUrl);
+  const app = found.app === "home" ? item.dataType?.app : undefined;
+  const page = app && appItemPage(item.url, storageUrl);
+  return page && page.app === app ? { app, href: page.href } : found;
+}
+
+/** Work to pick up again: the latest documents, notes and files. */
 export function recentWork(items: readonly DomainItem[], storageUrl: string, limit = 6) {
   return items
     .filter(
       (item) =>
-        item.modified && item.domain.id === "documents" && item.dataType?.id !== "bookmarks",
+        item.modified && item.domain.id === "documents" && !NOT_WORK.has(item.dataType?.id ?? ""),
     )
     .sort((a, b) => Date.parse(b.modified as string) - Date.parse(a.modified as string))
     .slice(0, limit)
-    .map((item) => ({ item, ...openIn(item, storageUrl) }));
+    .map((item) => ({ item, ...resumeIn(item, storageUrl) }));
 }

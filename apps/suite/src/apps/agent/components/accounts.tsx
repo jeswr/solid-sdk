@@ -20,6 +20,7 @@ import {
 import { Mail, MessagesSquare } from "lucide-react";
 import Link from "next/link";
 import { type RefObject, useEffect, useId, useMemo, useRef, useState } from "react";
+import { dateLocale } from "../../../lib/dates";
 import { accountView } from "../lib/account-view";
 import {
   type AccountPatch,
@@ -58,7 +59,8 @@ const RECEIVED = {
 };
 /** How long before a permission runs out its Renew button appears. */
 const RENEW_WINDOW_MS = 60 * 86_400_000;
-const day = (at: number) => new Date(at).toLocaleDateString("en-GB", { dateStyle: "long" });
+const day = (at: number) =>
+  new Date(at).toLocaleDateString(dateLocale() ?? "en-GB", { dateStyle: "long" });
 /** What stops when the owner's permission runs out, as a sentence without its date. */
 function lapsing({ bindingState, restrictions }: AccountPatch) {
   if (bindingState) return "Your agent stops using this account";
@@ -587,9 +589,9 @@ function AccountCard({
           <AlertDialogTitle>Replace the later change?</AlertDialogTitle>
           <AlertDialogDescription>
             {label} was last changed on a device whose clock is ahead: that change is dated{" "}
-            {blocked && new Date(blocked.until).toLocaleString("en-GB")}. Nothing can be turned on
-            here before then. If that date is wrong, you can replace the change. Everything else
-            that is off for this account stays off.
+            {blocked && new Date(blocked.until).toLocaleString(dateLocale() ?? "en-GB")}. Nothing
+            can be turned on here before then. If that date is wrong, you can replace the change.
+            Everything else that is off for this account stays off.
           </AlertDialogDescription>
           <div className="agent-row">
             <AlertDialogCancel>Cancel</AlertDialogCancel>

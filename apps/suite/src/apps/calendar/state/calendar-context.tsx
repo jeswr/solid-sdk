@@ -16,6 +16,7 @@ import {
   useState,
 } from "react";
 import { type PodSession, usePodSessionState } from "@/lib/session/pod-session";
+import { useDateRefresh } from "@/lib/use-date-format";
 import { useOptionalPreferences } from "@/shell/settings/preferences";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { type CalendarEvent, expandEvent, validateEvent } from "../lib/model";
@@ -462,6 +463,7 @@ export function CalendarProvider({ children }: { children: ReactNode }) {
   );
 }
 export function useCalendarState(): CalendarContextValue {
+  useDateRefresh();
   const value = useContext(Context);
   if (!value) throw new Error("Calendar hooks require CalendarProvider");
   return value;

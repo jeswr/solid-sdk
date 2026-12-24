@@ -12,6 +12,8 @@ export const viewLabels: Record<TripsView, string> = {
 /** The trip's file name is enough, and keeps the pod's address out of a shared link. */
 const slug = (id: string) => (id.split("#")[0] as string).split("/").at(-1) as string;
 export const tripHref = (id: string) => `/trips?${new URLSearchParams({ trip: slug(id) })}`;
+/** A booking opens in the trip that holds it, or at the trips when none does. */
+export const bookingHref = (id: string) => `/trips?${new URLSearchParams({ booking: slug(id) })}`;
 export const viewHref = (view: TripsView) =>
   view === "upcoming" ? "/trips" : `/trips?${new URLSearchParams({ view })}`;
 export function readView(value: string | null): TripsView {
@@ -26,6 +28,9 @@ export function findTrip(
   const id = resolve(param);
   return trips.find((trip) => trip.id === id || slug(trip.id) === slug(id));
 }
+/** The trip that holds the booking an address names. */
+export const tripHolding = (trips: readonly Trip[], booking: string): Trip | undefined =>
+  trips.find((trip) => trip.reservations.some((id) => slug(id) === booking));
 export function tripsIn(view: TripsView, trips: readonly Trip[], today: string): Trip[] {
   const order = view === "upcoming" ? 1 : -1;
   return trips

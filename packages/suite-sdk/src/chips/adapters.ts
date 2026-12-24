@@ -5,24 +5,27 @@ import { DataFactory } from "n3";
 import type { ChipRef } from "./core.js";
 import { chipCandidates } from "./index.js";
 
+/** A person to mention, and the contact card in the pod that describes them, if one does. */
+export interface ChipPerson extends ChipRef {
+  readonly card?: string;
+}
 export interface ChipPeopleOptions {
   fetch: typeof fetch;
   webId: string;
   displayName: string;
-  contacts: () => Promise<ChipRef[]>;
+  contacts: () => Promise<ChipPerson[]>;
 }
 /** Cache belongs to this loader's session; applications supply their contact model adapter. */
-export function createChipPeople(options: ChipPeopleOptions): () => Promise<ChipRef[]> {
-  let cached: { expires: number; value: Promise<ChipRef[]> } | undefined;
+export function createChipPeople(options: ChipPeopleOptions): () => Promise<ChipPerson[]> {
+  let cached: { expires: number; value: Promise<ChipPerson[]> } | undefined;
   return () => {
     if (!cached || cached.expires <= Date.now()) {
       const value = (async () => {
-        const people: ChipRef[] = [
-          { iri: options.webId, label: options.displayName, kind: "person" },
-        ];
+        const contacts: ChipPerson[] = [];
+        const known: ChipPerson[] = [];
         await Promise.allSettled([
-          options.contacts().then((contacts) => {
-            people.push(...contacts);
+          options.contacts().then((found) => {
+            contacts.push(...found);
           }),
           (async () => {
             const { dataset } = await fetchRdf(options.webId, {
@@ -36,10 +39,15 @@ export function createChipPeople(options: ChipPeopleOptions): () => Promise<Chip
               NamedNodeAs.string,
               NamedNodeFrom.string,
             ))
-              people.push({ iri: term, label: term, kind: "person" });
+              known.push({ iri: term, label: term, kind: "person" });
           })(),
         ]);
-        return people;
+        // The first entry for a person is the one shown, and only a contact has their name.
+        return [
+          { iri: options.webId, label: options.displayName, kind: "person" as const },
+          ...contacts,
+          ...known,
+        ];
       })();
       cached = { expires: Date.now() + 30_000, value };
     }
@@ -56,37 +64,44 @@ export interface ChipSearchSource {
     results: readonly { id: string; title: string; parent?: string; app?: string; type: string }[];
   }>;
 }
+const documentOf = (iri: string) => iri.split("#")[0] as string;
 /** Adapt a shell search source without creating a second search index. */
 export function createChipSearch(
   source?: ChipSearchSource | null,
-  people?: () => Promise<ChipRef[]>,
+  people?: () => Promise<ChipPerson[]>,
 ) {
-  return async (query: string, signal: AbortSignal): Promise<ChipRef[]> =>
-    chipCandidates(query, {
+  return async (query: string, signal: AbortSignal): Promise<ChipRef[]> => {
+    const contacts = people ? await people() : [];
+    // Search finds the same people by their cards; a person is offered once, by their WebID.
+    const cards = new Set(contacts.flatMap(({ card }) => (card ? [documentOf(card)] : [])));
+    return chipCandidates(query, {
       search: async () => {
         if (!source) return { source: "local", results: [] };
         const page = await source.search(query.trim(), { signal });
         return {
           source: page.source,
-          results: page.results.map((item) => ({
-            url: item.id,
-            title: item.title,
-            parent: item.parent ?? "",
-            type:
-              (
-                {
-                  calendar: "event",
-                  notes: "note",
-                  sheets: "sheet",
-                  docs: "doc",
-                  tasks: "task",
-                  contacts: "person",
-                } as Record<string, string>
-              )[item.app ?? ""] ?? item.type,
-          })),
+          results: page.results
+            .filter((item) => item.app !== "contacts" || !cards.has(documentOf(item.id)))
+            .map((item) => ({
+              url: item.id,
+              title: item.title,
+              parent: item.parent ?? "",
+              type:
+                (
+                  {
+                    calendar: "event",
+                    notes: "note",
+                    sheets: "sheet",
+                    docs: "doc",
+                    tasks: "task",
+                    contacts: "person",
+                  } as Record<string, string>
+                )[item.app ?? ""] ?? item.type,
+            })),
         };
       },
-      contacts: people ? await people() : [],
+      contacts: contacts.map(({ card: _card, ...person }) => person),
       signal,
     });
+  };
 }

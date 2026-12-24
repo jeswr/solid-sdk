@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 /** The one line under a source's title: when it is, where it is or how much it was. */
 import type { PodItem, PodOccurrence } from "@jeswr/pod-ask";
+import { dateLocale } from "../../../lib/dates";
 
 export interface Clock {
   now: Date;
@@ -8,14 +9,14 @@ export interface Clock {
 }
 const DAY = /^\d{4}-\d{2}-\d{2}(?:Z|[+-]\d{2}:\d{2})?$/;
 
-/** "Fri 8 Jan, 09:30". The year is there when it is not this one or the next few months. */
+/** "Fri 8 Jan, 09:30", in the language and clock chosen in Settings. The year is there when it is not this one or the next few months. */
 export function shortWhen(value: string | undefined, { now, timeZone }: Clock, time = true) {
   const allDay = DAY.test(value ?? "");
   const at = new Date(allDay ? `${value?.slice(0, 10)}T12:00:00Z` : (value ?? ""));
   if (Number.isNaN(at.getTime())) return "";
   const months = Math.abs(at.getTime() - now.getTime()) / (30 * 86_400_000);
   const zone = allDay ? "UTC" : timeZone;
-  const parts = new Intl.DateTimeFormat("en-GB", {
+  const parts = new Intl.DateTimeFormat(dateLocale() ?? "en-GB", {
     weekday: "short",
     day: "numeric",
     month: "short",
@@ -28,9 +29,8 @@ export function shortWhen(value: string | undefined, { now, timeZone }: Clock, t
     .join(" ")
     .replace("Sept", "Sep");
   if (allDay || !time) return day;
-  const clock = new Intl.DateTimeFormat("en-GB", {
-    hour: "2-digit",
-    minute: "2-digit",
+  const clock = new Intl.DateTimeFormat(dateLocale() ?? "en-GB", {
+    timeStyle: "short",
     ...(zone ? { timeZone: zone } : {}),
   }).format(at);
   return `${day}, ${clock}`;

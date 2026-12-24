@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import type { MediaEntry, MediaRecord } from "@jeswr/solid-media-log";
 import { expect, it } from "vitest";
-import { goalPace, MONTHS, yearReview, yearsToShow } from "../../src/apps/media/lib/year";
+import { goalPace, monthName, yearReview, yearsToShow } from "../../src/apps/media/lib/year";
 
 const done = (title: string, finished: string | undefined, more: Partial<MediaEntry> = {}) =>
   ({
@@ -26,7 +26,7 @@ it("offers this year, and others in which something was finished", () => {
 });
 it("sums up a year: months in order, kinds, ratings and the latest of the best", () => {
   const review = yearReview(records, 2026);
-  expect(MONTHS[0]).toBe(
+  expect(monthName(0)).toBe(
     new Date(Date.UTC(2026, 0, 1)).toLocaleDateString(undefined, {
       month: "short",
       timeZone: "UTC",

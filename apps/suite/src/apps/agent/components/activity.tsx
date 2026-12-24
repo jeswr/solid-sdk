@@ -36,6 +36,7 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useDateFormat } from "../../../lib/use-date-format";
 import { ShareDialog } from "../../../shell/share";
 import { providerName } from "../lib/accounts";
 import {
@@ -182,8 +183,11 @@ export const ActivityTimeline = memo(function ActivityTimeline({
   restoreFocus?: number | undefined;
   onRestored?: () => void;
 }) {
+  const { locale } = useDateFormat();
   const windowed = entries.length > WINDOW_FROM;
   const { rows, height } = useMemo(() => {
+    // The day and time formatters read the reader's settings, so a change there rebuilds the rows.
+    void locale;
     let top = 0;
     const rows = withDays(entries).map(({ entry, day }): TimelineRow => {
       const height = ROW_HEIGHT + (day ? DAY_HEIGHT : 0);
@@ -202,7 +206,7 @@ export const ActivityTimeline = memo(function ActivityTimeline({
       return row;
     });
     return { rows, height: top };
-  }, [entries, context]);
+  }, [entries, context, locale]);
   /** The first row at or below a scroll position, a few rows early. */
   const firstRow = useCallback(
     (offset: number) => {

@@ -3,6 +3,7 @@
 import { type EntryData, MOODS } from "@jeswr/solid-journal";
 import { Button } from "@jeswr/suite-ui";
 import { useState } from "react";
+import { dateLocale } from "@/lib/dates";
 import { entryHeading, moodHistory, moodMonths } from "../lib/entries";
 import { moodName } from "./mood";
 
@@ -91,7 +92,7 @@ export function MoodsView({
                   key={`${point.entry.created.getTime()}-${point.at}`}
                   className="jn-point"
                   style={{ left: `${point.at * 100}%`, top: `${height(point.level)}%` }}
-                  title={`${point.entry.created.toLocaleDateString(undefined, { day: "numeric", month: "long" })}: ${moodName(point.entry.mood ?? "okay")}. ${entryHeading(point.entry)}`}
+                  title={`${point.entry.created.toLocaleDateString(dateLocale(), { day: "numeric", month: "long" })}: ${moodName(point.entry.mood ?? "okay")}. ${entryHeading(point.entry)}`}
                 />
               ))}
             </div>

@@ -19,6 +19,7 @@ import {
 import { appFolderFetch } from "@/lib/app-folder";
 import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
+import { useDateRefresh } from "@/lib/use-date-format";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { NoteFailures } from "../components/note-failures";
 import { ShareNote } from "../components/share-note";
@@ -458,6 +459,7 @@ export function NotesBehind({ covered, children }: { covered: boolean; children:
   return <Context value={covered ? later : value}>{children}</Context>;
 }
 export function useNotesContext() {
+  useDateRefresh();
   const value = useContext(Context);
   if (!value) throw new Error("NotesProvider is required");
   return value;

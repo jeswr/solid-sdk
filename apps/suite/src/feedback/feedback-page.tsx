@@ -16,6 +16,7 @@ import {
 import { Mic, Square } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { formatDateTime } from "@/lib/dates";
 import { publicBaseUrl } from "@/lib/public-url";
 import { useOptionalAccounts } from "@/shell/session/accounts-context";
 import { asFailure, FeedbackFailure, failureMessage, feedbackResponse } from "./client-errors";
@@ -735,9 +736,9 @@ function FeedbackForm({ owner }: { owner: string }) {
             Restore your unsent feedback?
           </h2>
           <p>
-            You have feedback from {new Date(pendingDraft.savedAt).toLocaleString()} that wasn't
-            sent. It includes your answers and any name or email you entered, and is kept in this
-            browser for this account only. Recordings are not kept across a reload.
+            You have feedback from {formatDateTime(pendingDraft.savedAt)} that wasn't sent. It
+            includes your answers and any name or email you entered, and is kept in this browser for
+            this account only. Recordings are not kept across a reload.
           </p>
           <div className="flex flex-wrap gap-3">
             <Button

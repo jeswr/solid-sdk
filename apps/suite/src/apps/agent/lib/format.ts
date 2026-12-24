@@ -1,5 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
+import { dateLocale } from "../../../lib/dates";
+
 const relative = new Intl.RelativeTimeFormat("en", { numeric: "always" });
 const UNITS = [
   ["year", 365 * 86_400_000],
@@ -27,8 +29,9 @@ export function formatRelativeTime(at: number | string, now = Date.now(), expiry
 
 const year = (date: Date, now: number) =>
   date.getFullYear() === new Date(now).getFullYear() ? "" : ` ${date.getFullYear()}`;
+/** In the language and clock chosen in Settings. */
 const part = (date: Date, options: Intl.DateTimeFormatOptions) =>
-  new Intl.DateTimeFormat("en-GB", options).format(date);
+  new Intl.DateTimeFormat(dateLocale() ?? "en-GB", options).format(date);
 
 /** "Fri 8 Jan" in the reader's time zone; the year appears only when it isn't this one. */
 export function formatDate(at: number | string, now = Date.now()): string {
@@ -39,9 +42,7 @@ export function formatDate(at: number | string, now = Date.now()): string {
 /** "09:40" in the reader's time zone. */
 export function formatTime(at: number | string): string {
   const date = new Date(at);
-  return Number.isFinite(date.getTime())
-    ? part(date, { hour: "2-digit", minute: "2-digit" })
-    : "an unknown time";
+  return Number.isFinite(date.getTime()) ? part(date, { timeStyle: "short" }) : "an unknown time";
 }
 /** "Fri 8 Jan, 09:40": the one date style used across the app. */
 export function formatWhen(at: number | string, now = Date.now()): string {

@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { useEffect, useId, useRef, useState } from "react";
+import { dateLocale } from "@/lib/dates";
 import { shortDay } from "../lib/format";
 import type { AggregatedBucket } from "../lib/stats";
 
@@ -156,7 +157,7 @@ export function TrendChart({
         })}
         {ticks.map((key) => (
           <text key={key} x={x(key)} y="248" textAnchor="middle">
-            {new Date(`${key}T12:00:00`).toLocaleDateString(undefined, {
+            {new Date(`${key}T12:00:00`).toLocaleDateString(dateLocale(), {
               day: "numeric",
               month: "short",
             })}

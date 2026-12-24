@@ -2,9 +2,9 @@
 // AUTHORED-BY Claude Opus 5.6
 import type { SearchResult as SdkResult, SearchPage } from "@jeswr/suite-sdk/search";
 import { resolveSuiteResource } from "@jeswr/suite-sdk/shared";
-import { type AppSlug, suiteApps } from "@jeswr/suite-ui";
+import type { AppSlug } from "@jeswr/suite-ui";
 import { encodeContactRef } from "../../apps/contacts/state/data";
-import { deckHref } from "../../apps/slides/lib/deck-link";
+import { appItemPage } from "../../lib/app-item";
 import { encodeRef } from "../../lib/refs";
 import type { SearchResponse, SearchResult } from "../lib/search-results";
 
@@ -18,53 +18,15 @@ export interface ResultAccount {
 
 /** Apps whose items `resolveSuiteResource` recognises by type. The others go by their folder. */
 const TYPED_APPS = new Set(["calendar", "contacts", "docs", "drive", "music", "notes", "tasks"]);
-const appBySlug = new Map<string, AppSlug>(suiteApps.map(({ slug }) => [slug, slug]));
 
 /** The page for an item that an app keeps in its own folder of the pod. */
 function appItem(iri: string, storageUrl: string): Partial<SearchResult> | undefined {
-  const url = iri.split("#")[0] as string;
-  const [folder = "", section, item] = url.slice(storageUrl.length).split("/");
-  const app = appBySlug.get(folder);
-  if (!app || app === "drive" || !section) return undefined;
-  const page = { app, href: `/${app}` };
-  switch (app) {
-    case "chat":
-      return section === "rooms" && item
-        ? { ...page, href: `/chat/r/${encodeRef(new URL(".", url).href)}` }
-        : page;
-    case "mail":
-      return item === "threads" ? { ...page, href: `/mail/t/${encodeRef(iri)}` } : page;
-    case "money":
-      return section === "accounts" ? { ...page, href: `/money/a/${encodeRef(iri)}` } : page;
-    case "photos":
-      return section === "albums"
-        ? { ...page, href: `/photos/a/${encodeRef(url)}` }
-        : { ...page, type: "file", href: `/photos/p/${encodeRef(iri)}` };
-    // Both apps open at their own list when they can't read the item's address.
-    case "places":
-      return section === "places" && item
-        ? {
-            ...page,
-            href: `/places?${new URLSearchParams({ place: item.replace(/\.ttl$/u, "") })}`,
-          }
-        : page;
-    case "recipes":
-      return item ? page : { ...page, href: `/recipes?recipe=${encodeRef(url)}` };
-    case "sheets": {
-      // A workbook is its folder; links and mentions use the folder's address.
-      const workbook = new URL(`${folder}/${section}/`, storageUrl).href;
-      return {
-        ...page,
-        type: "document",
-        id: workbook,
-        href: `/sheets/s/${encodeRef(workbook)}`,
-      };
-    }
-    case "slides":
-      return { ...page, type: "document", href: deckHref(url) };
-    default:
-      return page;
-  }
+  const page = appItemPage(iri, storageUrl);
+  if (!page) return undefined;
+  if (page.app === "sheets" || page.app === "slides") return { ...page, type: "document" };
+  return page.app === "photos" && page.href.startsWith("/photos/p/")
+    ? { ...page, type: "file" }
+    : page;
 }
 
 /** "My Drive / Work": the folders between the storage and a file. */

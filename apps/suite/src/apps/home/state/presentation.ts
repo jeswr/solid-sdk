@@ -1,10 +1,12 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+
 import { type TypedViewData, typedViewRegistry } from "@jeswr/suite-ui";
 import { canonicalize, NS } from "@jeswr/suite-vocab";
+import { dateLocale } from "@/lib/dates";
 import { encodeRef } from "../../../lib/refs";
 import { type DomainItem, nameFromUrl, sortItems } from "../lib/model/discovery";
-import type { DataCategory } from "../lib/model/domains";
+import type { DataCategory, HomeApp } from "../lib/model/domains";
 import { CONNECTORS, connectorForUrl, provenanceOf } from "../lib/model/provenance";
 import { httpUrl, inStorage, primarySubject, subjectOf } from "../lib/model/rdf";
 import { protectedDocument } from "./protected-document";
@@ -31,13 +33,22 @@ export function serializeTypes(value: readonly string[], domain: DataCategory): 
   return selected.length === domain.dataTypes.length ? null : selected.join(",");
 }
 
-export const APP_LINKS = {
+export const APP_LINKS: Readonly<Record<HomeApp, { label: string; href: string }>> = {
   drive: { label: "Drive", href: "/drive" },
   docs: { label: "Docs", href: "/docs" },
+  sheets: { label: "Sheets", href: "/sheets" },
+  slides: { label: "Slides", href: "/slides" },
+  whiteboard: { label: "Whiteboard", href: "/whiteboard" },
+  publish: { label: "Publish", href: "/publish" },
+  journal: { label: "Journal", href: "/journal" },
   recipes: { label: "Recipes", href: "/recipes" },
   tasks: { label: "Tasks", href: "/tasks" },
   calendar: { label: "Calendar", href: "/calendar" },
-} as const;
+  media: { label: "Media", href: "/media" },
+  places: { label: "Places", href: "/places" },
+  trips: { label: "Trips", href: "/trips" },
+  wallet: { label: "Wallet", href: "/wallet" },
+};
 
 export function sectionsFor(
   domain: DataCategory,
@@ -135,7 +146,7 @@ export function relativeTime(value: string, now: number): string {
 
 /** A clock time for "as of" lines, in the viewer's locale (e.g. "9:05 AM"). */
 export function asOfTime(value: number): string {
-  return new Date(value).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  return new Date(value).toLocaleTimeString(dateLocale(), { hour: "numeric", minute: "2-digit" });
 }
 
 export function itemTitle(item: DomainItem): string {
@@ -152,6 +163,9 @@ const CARD_FIELDS = new Map<string, readonly string[]>([
   [`${NS.SCHEMA}Photograph`, ["description", "created", "location"]],
   [`${NS.SCHEMA}ImageObject`, ["description", "created", "location"]],
 ]);
+
+/** Properties that name a record, so a card's heading already shows them. */
+const NAMES = /(?:name|title|label|summary|headline|fn)$/i;
 
 /** Raw identifiers never become visible card fields, including user-supplied literals. */
 export function cardView(item: DomainItem, view: TypedViewData): TypedViewData {
@@ -174,6 +188,13 @@ export function cardView(item: DomainItem, view: TypedViewData): TypedViewData {
       .map((property) => ({
         ...property,
         values: property.values.filter((value) => value !== "Linked item"),
+      }))
+      // The heading already says it.
+      .map((property) => ({
+        ...property,
+        values: NAMES.test(property.key)
+          ? property.values.filter((value) => value.trim() !== itemTitle(item).trim())
+          : property.values,
       }))
       .filter((property) => property.values.length)
       .slice(0, 3),

@@ -16,6 +16,7 @@ import {
 } from "@jeswr/suite-ui";
 import { MoreHorizontal } from "lucide-react";
 import { createContext, type ReactNode, useContext, useRef, useState } from "react";
+import { dateLocale } from "@/lib/dates";
 import { useCalendarState, useEventMutations } from "../state/calendar-context";
 import { exportCalendar, importCalendar, importEvents } from "../state/transfer";
 import { type CalendarInfo, dateKey, localDate } from "../state/view";
@@ -25,11 +26,12 @@ const Transfer = createContext<
   | { choose: (calendar: string) => void; read: (files: File[], target?: string) => Promise<void> }
   | undefined
 >(undefined);
-const startDay = new Intl.DateTimeFormat(undefined, {
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-});
+const startDay = () =>
+  new Intl.DateTimeFormat(dateLocale(), {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
 const events = (count: number) => `${count} ${count === 1 ? "event" : "events"}`;
 export function CalendarTransferProvider({ children }: { children: ReactNode }) {
   const { calendars, prefs } = useCalendarState();
@@ -122,7 +124,7 @@ export function CalendarTransferProvider({ children }: { children: ReactNode }) 
                 <li key={String(i)}>
                   <span>{event.name}</span>
                   <span className="cal-muted">
-                    {startDay.format(localDate(dateKey(event.start)))}
+                    {startDay().format(localDate(dateKey(event.start)))}
                   </span>
                 </li>
               ))}

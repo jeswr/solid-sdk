@@ -2,6 +2,7 @@
 "use client";
 import { Button } from "@jeswr/suite-ui";
 import type { MouseEvent } from "react";
+import { dateLocale } from "@/lib/dates";
 import {
   adherence,
   asNeededDoses,
@@ -34,7 +35,7 @@ export function scheduleText(record: ClinicalRecord): string {
   const start = new Date(`${record.date}T12:00:00`);
   const days =
     record.frequency === "weekly" && Number.isFinite(start.getTime())
-      ? `Every ${start.toLocaleDateString(undefined, { weekday: "long" })}`
+      ? `Every ${start.toLocaleDateString(dateLocale(), { weekday: "long" })}`
       : record.frequency === "weekly"
         ? "Every week"
         : "Every day";

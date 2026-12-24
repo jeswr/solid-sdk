@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
+
 import {
   type Belief,
   type BodySystem,
@@ -14,6 +15,7 @@ import {
 } from "@jeswr/pkg-health";
 import type { TemporalValue } from "@jeswr/pkg-memory";
 import { toTime } from "@jeswr/suite-charts/scale";
+import { dateLocale } from "@/lib/dates";
 
 /**
  * Largest local file the view will read. It matches the repository's 16 MiB RDF parse cap, so a
@@ -161,7 +163,7 @@ export function formatKnowledgeDate(value?: string): string {
   // A value with a time (and perhaps an offset) is shown as the calendar day that was recorded,
   // not the day that instant falls on in UTC. The whole value must still be a valid date-time.
   if (value.length !== 7 && timelineCoordinate(value) === undefined) return value;
-  return date.toLocaleDateString(undefined, {
+  return date.toLocaleDateString(dateLocale(), {
     ...(value.length === 7 ? {} : { day: "numeric" }),
     month: "short",
     year: "numeric",

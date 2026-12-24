@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
+import { dateLocale } from "@/lib/dates";
 import type { DayValue, PressureReading } from "../lib/data/dashboard";
 import { chartValueText, dayLabel, reachesHours, shortDay } from "../lib/format";
 import type { MetricKind } from "../lib/model";
@@ -13,7 +14,7 @@ const spoken = (days: readonly DayValue[], kind: MetricKind, now: Date) =>
     )
     .join(", ");
 const letter = (day: string) =>
-  noon(day).toLocaleDateString(undefined, { weekday: "short" }).slice(0, 2);
+  noon(day).toLocaleDateString(dateLocale(), { weekday: "short" }).slice(0, 2);
 
 /** Seven daily totals. Today's bar is outlined while the day is still going. */
 export function WeekBars({
@@ -165,7 +166,7 @@ export function PressureBars({
       <div className="hlt-bars-days">
         {shown.map(({ at }) => (
           <span key={at.getTime()}>
-            {at.toLocaleDateString(undefined, { day: "numeric", month: "short" })}
+            {at.toLocaleDateString(dateLocale(), { day: "numeric", month: "short" })}
           </span>
         ))}
       </div>

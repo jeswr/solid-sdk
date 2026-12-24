@@ -24,6 +24,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { dateLocale } from "@/lib/dates";
 import { layoutAllDayEvents, layoutTimeGrid } from "../lib/layout";
 import { useCalendarState, useCalendars, useEventsInRange } from "../state/calendar-context";
 import { columnAt, dayDistance, PX_PER_MINUTE, pointerMinutes } from "../state/drag";
@@ -36,7 +37,7 @@ import {
 import { type SearchDay, searchEvents } from "../state/search";
 import { secondZoneColumn, useSecondZone } from "../state/second-zone";
 import { type DueTask, useDueTasks } from "../state/task-due";
-import { localZone } from "../state/time-zone";
+import { clockLabel, localZone } from "../state/time-zone";
 import {
   addDays,
   addMonths,
@@ -342,7 +343,7 @@ function MonthView({ events, tasks }: { events: Occurrence[]; tasks: DueTask[] }
       navigate(next, "month");
     }
   }
-  const agendaLabel = new Intl.DateTimeFormat(undefined, { dateStyle: "full" }).format(
+  const agendaLabel = new Intl.DateTimeFormat(dateLocale(), { dateStyle: "full" }).format(
     localDate(agendaDay),
   );
   const dayTasks = tasks.filter((task) => dateKey(task.due) === agendaDay);
@@ -360,7 +361,7 @@ function MonthView({ events, tasks }: { events: Occurrence[]; tasks: DueTask[] }
           <tr className="cal-weekdays">
             {(weeks[0]?.days ?? []).map((cell) => (
               <th scope="col" key={cell.date}>
-                {new Intl.DateTimeFormat(undefined, { weekday: "short" }).format(
+                {new Intl.DateTimeFormat(dateLocale(), { weekday: "short" }).format(
                   localDate(cell.date),
                 )}
               </th>
@@ -371,7 +372,7 @@ function MonthView({ events, tasks }: { events: Occurrence[]; tasks: DueTask[] }
               {week.days.map((cell) => {
                 const dayEvents = cell.events;
                 const target = ghost && occursOn(ghost.preview, cell.date);
-                const label = new Intl.DateTimeFormat(undefined, { dateStyle: "full" }).format(
+                const label = new Intl.DateTimeFormat(dateLocale(), { dateStyle: "full" }).format(
                   localDate(cell.date),
                 );
                 return (
@@ -591,9 +592,11 @@ function MonthView({ events, tasks }: { events: Occurrence[]; tasks: DueTask[] }
   );
 }
 const longDay = (day: string) =>
-  new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long" }).format(
+  new Intl.DateTimeFormat(dateLocale(), { weekday: "long", day: "numeric", month: "long" }).format(
     localDate(day),
   );
+const slotTime = (slot: number) =>
+  `${String(Math.floor(slot / 2)).padStart(2, "0")}:${slot % 2 ? "30" : "00"}`;
 /**
  * Drag over empty half-hours to choose a new event's length. Mouse and pen only: on touch the
  * same movement scrolls. A press without a drag stays a click, which opens an hour.
@@ -853,7 +856,7 @@ function TimeView({
             >
               {/* The space keeps the link's name in words: "Wed 23". */}
               <span className="cal-weekday">
-                {new Intl.DateTimeFormat(undefined, { weekday: "short" }).format(
+                {new Intl.DateTimeFormat(dateLocale(), { weekday: "short" }).format(
                   localDate(day),
                 )}{" "}
               </span>
@@ -930,13 +933,13 @@ function TimeView({
               <span key={String(hour)} style={{ top: hour * 48 }}>
                 {secondHours && (
                   <span className="cal-second-hour">
-                    {secondHours[hour]?.time}
+                    {clockLabel(secondHours[hour]?.time ?? "")}
                     {secondHours[hour]?.dayOffset ? (
                       <sup>{secondHours[hour].dayOffset > 0 ? "+1" : "−1"}</sup>
                     ) : null}
                   </span>
                 )}
-                <span>{String(hour).padStart(2, "0")}:00</span>
+                <span>{clockLabel(slotTime(hour * 2))}</span>
               </span>
             ))}
           </div>
@@ -958,7 +961,7 @@ function TimeView({
                       className="cal-slot"
                       data-slot={`${day}:${slot}`}
                       tabIndex={!eventMode && focus.day === day && focus.slot === slot ? 0 : -1}
-                      aria-label={`${longDay(day)}, ${String(Math.floor(slot / 2)).padStart(2, "0")}:${slot % 2 ? "30" : "00"}`}
+                      aria-label={`${longDay(day)}, ${clockLabel(slotTime(slot))}`}
                       onFocus={() => {
                         setFocus({ day, slot });
                         setEventMode(false);
@@ -1071,7 +1074,7 @@ function Agenda({
       {groups.map(({ day, events: dayEvents, tasks: dayTasks }) => (
         <section key={day} data-today={day === dateKey(new Date()) || undefined}>
           <h2>
-            {new Intl.DateTimeFormat(undefined, {
+            {new Intl.DateTimeFormat(dateLocale(), {
               weekday: "long",
               day: "numeric",
               month: "long",
@@ -1185,8 +1188,8 @@ export function CalendarSearch() {
   const from = addMonths(date, -6);
   const to = addMonths(date, 6);
   const state = useEventsInRange(from, to);
-  const format = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
-  const dayFormat = new Intl.DateTimeFormat(undefined, {
+  const format = new Intl.DateTimeFormat(dateLocale(), { dateStyle: "medium" });
+  const dayFormat = new Intl.DateTimeFormat(dateLocale(), {
     weekday: "short",
     day: "numeric",
     month: "short",

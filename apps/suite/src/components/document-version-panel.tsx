@@ -3,6 +3,7 @@
 "use client";
 import { Button } from "@jeswr/suite-ui";
 import type { ReactNode, Ref } from "react";
+import { dateLocale } from "@/lib/dates";
 
 /** Shared presentation for the suite's Docs and Notes history adapters. */
 export function DocumentVersionPanel({
@@ -78,7 +79,7 @@ export function DocumentVersionPanel({
               {entry.label && <span className="document-version-label">{entry.label}</span>}
               {entry.label && " "}
               <time className="document-version-time" dateTime={entry.created}>
-                {new Date(entry.created).toLocaleString()}
+                {new Date(entry.created).toLocaleString(dateLocale())}
               </time>{" "}
               <small title={entry.authorId} aria-description={entry.authorId}>
                 {entry.author || "Unknown author"}

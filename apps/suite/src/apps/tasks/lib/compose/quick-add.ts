@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+import { fieldLocale } from "../format/locale";
 import { humanise, type RecurrenceRule } from "../model/recurrence";
 import type { Reminder } from "../model/reminders";
 import { parseQuickAdd as parseTokens } from "../quickadd";
@@ -89,7 +90,7 @@ function formatDue(due: ComposeDue, ctx: ComposeContext): string {
       ? "Today"
       : days === 1
         ? "Tomorrow"
-        : new Intl.DateTimeFormat(ctx.locale ?? "en-GB", {
+        : new Intl.DateTimeFormat(fieldLocale(ctx.locale ?? "en-GB"), {
             timeZone: "UTC",
             ...(days > 1 && days <= 6
               ? ({ weekday: "short" } as const)
@@ -102,7 +103,7 @@ function formatDue(due: ComposeDue, ctx: ComposeContext): string {
                 } as const)),
           }).format(date);
   if (due.allDay) return label;
-  const time = new Intl.DateTimeFormat(ctx.locale ?? "en-GB", {
+  const time = new Intl.DateTimeFormat(fieldLocale(ctx.locale ?? "en-GB"), {
     timeZone: "UTC",
     timeStyle: "short",
   }).format(date);

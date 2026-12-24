@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+import { dateLocale } from "@/lib/dates";
 import { METRICS, type MetricKind } from "./model";
 
 const HOUR = 3600;
@@ -13,7 +14,7 @@ export function daysAgo(at: Date, now: Date): number {
 }
 /** "Tue 22 Dec", with the year only when it isn't this one. */
 export function shortDay(at: Date, now: Date): string {
-  return at.toLocaleDateString(undefined, {
+  return at.toLocaleDateString(dateLocale(), {
     weekday: "short",
     day: "numeric",
     month: "short",
@@ -32,7 +33,7 @@ export function dayLabel(at: Date, now: Date): string {
         : shortDay(at, now);
 }
 export function timeLabel(at: Date): string {
-  return at.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  return at.toLocaleTimeString(dateLocale(), { hour: "numeric", minute: "2-digit" });
 }
 /** A clock time kept as text (HH:MM), written the reader's way. */
 export function clockLabel(time: string): string {
@@ -48,17 +49,17 @@ export function momentLabel(at: Date, now: Date): string {
 export function dateText(date: string): string {
   const at = new Date(`${date}T12:00:00`);
   return Number.isFinite(at.getTime())
-    ? at.toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })
+    ? at.toLocaleDateString(dateLocale(), { day: "numeric", month: "long", year: "numeric" })
     : date;
 }
 /** "17 – 23 Dec", "28 Dec – 3 Jan". Both ends are included. */
 export function spanLabel(first: Date, last: Date, now: Date): string {
-  const end = last.toLocaleDateString(undefined, {
+  const end = last.toLocaleDateString(dateLocale(), {
     day: "numeric",
     month: "short",
     ...(sameYear(last, now) ? {} : { year: "numeric" }),
   });
-  const start = first.toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  const start = first.toLocaleDateString(dateLocale(), { day: "numeric", month: "short" });
   return `${start} – ${end}`;
 }
 /** Seconds as people say them: "7 h 12 min". */

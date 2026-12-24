@@ -21,6 +21,7 @@ import {
 } from "@jeswr/suite-ui";
 import { hostOf, safeHref } from "@jeswr/suite-ui/sign-in";
 import { type FormEvent, useId, useRef, useState } from "react";
+import { dateLocale } from "@/lib/dates";
 import {
   beliefLabel,
   correctionBlocker,
@@ -107,7 +108,7 @@ function EvidenceTimestamp({ value }: { value: string | undefined }) {
   return (
     <time dateTime={value}>
       {" · "}
-      {new Date(time).toLocaleTimeString(undefined, {
+      {new Date(time).toLocaleTimeString(dateLocale(), {
         hour: "2-digit",
         minute: "2-digit",
         second: "2-digit",

@@ -5,6 +5,7 @@ import { Button, EmptyState, ErrorState, LoadingSkeleton } from "@jeswr/suite-ui
 import { Upload } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useState } from "react";
+import { dateLocale } from "@/lib/dates";
 import { decodeRef, encodeRef } from "@/lib/refs";
 import {
   metresOf,
@@ -82,7 +83,7 @@ function WeeklyDistance({ weeks, now }: { weeks: WeekTotal[]; now: Date }) {
             <span key={week} data-today={index === weeks.length - 1 || undefined}>
               {index === weeks.length - 1
                 ? "Now"
-                : new Date(`${week}T12:00:00`).toLocaleDateString(undefined, {
+                : new Date(`${week}T12:00:00`).toLocaleDateString(dateLocale(), {
                     day: "numeric",
                     month: "short",
                   })}

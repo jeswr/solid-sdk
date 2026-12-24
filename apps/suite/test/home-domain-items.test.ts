@@ -54,6 +54,11 @@ async function registerCustomNote(pod: ReturnType<typeof createDemoPod>) {
 describe("Home session discovery cache", () => {
   it("gives every domain a budget and retains listed but unread cached cards beyond 256 requests", async () => {
     const { store, session, pod, fetch } = await setup();
+    await pod.fetch(`${DEMO_ROOT}bookmarks/unknown.ttl`, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle" },
+      body: '<#it> a <https://unknown.example/Thing>; <https://schema.org/name> "Unknown".',
+    });
     await store.refresh();
     const original = store.getSnapshot().items;
     const originalNote = original.find((item) => item.dataType?.id === "notes");
@@ -69,11 +74,11 @@ describe("Home session discovery cache", () => {
     const refreshed = store.getSnapshot();
     expect(refreshed.truncated).toBe(true);
     expect(refreshed.items).toContain(originalNote);
-    // contacts/people.ttl is an uncategorised card that the Socials scan reads and discards;
+    // bookmarks/unknown.ttl is an uncategorised card that the Documents scan reads and discards;
     // only the Other scan, truncated here, can vouch for it.
     expect(
       original.some(
-        (card) => card.domain.id === "other" && card.url === `${DEMO_ROOT}contacts/people.ttl`,
+        (card) => card.domain.id === "other" && card.url === `${DEMO_ROOT}bookmarks/unknown.ttl`,
       ),
     ).toBe(true);
     for (const card of original)

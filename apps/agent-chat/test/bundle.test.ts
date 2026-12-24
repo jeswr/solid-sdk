@@ -11,7 +11,8 @@ import { bundledWorker } from "./helpers/worker.js";
 import { timeDemoFlows } from "./helpers/worker-timing.js";
 
 const hostMarker = "The shopping session is open in another tab.";
-const forbidden = /browser-external|async_hooks|agent-reference test key|test-double/;
+const forbidden =
+  /browser-external|async_hooks|AsyncLocalStorage|agent-reference test key|test-double/;
 const hostBudget = 2_555_000;
 const artifactBudget = 2_893_000;
 const policyMeta = /<meta\b[^>]*http-equiv="Content-Security-Policy"[^>]*content="([^"]+)"/i;
@@ -92,10 +93,10 @@ it("keeps the pages engine out of startup and packages the artifact as a single 
     );
     expect(hosts).toHaveLength(2);
     const workerName = entrySource.match(
-      /new Worker\(new URL\("\/solid-sdk\/agent-chat\/assets\/([^"]+\.js)"/,
+      /new Worker\(new URL\(["`]\/solid-sdk\/agent-chat\/assets\/([^"`]+\.js)["`]/,
     )?.[1];
     if (!workerName) throw new Error("Expected a base-aware module worker URL");
-    expect(entrySource).toMatch(/new Worker\(new URL\([^)]*\),\{type:"module"\}\)/);
+    expect(entrySource).toMatch(/new Worker\(new URL\([^)]*\),\{type:["`]module["`]\}\)/);
     expect(hosts).toContain(workerName);
     const workerPath = join(assetDir, workerName);
     const workerBytes = statSync(workerPath).size;
@@ -144,8 +145,8 @@ it("keeps the pages engine out of startup and packages the artifact as a single 
     )?.[1];
     if (!artifactScript) throw new Error("Expected the script used as the blob worker source");
     expect(artifactScript).toContain("createObjectURL(new Blob");
-    expect(artifactScript).toMatch(/new Worker\([^,]+,\{type:"module"\}\)/);
-    const inlinerProbe = html.match(/errandInlinerTest\s*=\s*["'][^"']+["']/)?.[0];
+    expect(artifactScript).toMatch(/new Worker\([^,]+,\{type:["`]module["`]\}\)/);
+    const inlinerProbe = html.match(/errandInlinerTest\s*=\s*["'`][^"'`]+["'`]/)?.[0];
     expect(inlinerProbe).toContain("<\\x21--<script><\\/script>");
     expect(inlinerProbe).not.toContain("<!--<script>");
     expect(html).not.toMatch(forbidden);

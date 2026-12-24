@@ -27,7 +27,7 @@ import {
 import { Bell, CalendarDays, Flag, Folder, Plus, Repeat2, Tag, User, X } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { fromEditorRule, recurrenceAnchor, toEditorRule } from "../../lib/detail/recurrence-map";
-import { formatTime, inputLocale, readerLocale } from "../../lib/format/locale";
+import { fieldLocale, formatTime, inputLocale, readerLocale } from "../../lib/format/locale";
 import { isIssuesProject } from "../../lib/issues/model";
 import { humanise } from "../../lib/model/recurrence";
 import type { Reminder } from "../../lib/model/reminders";
@@ -94,7 +94,7 @@ function CommitDateField({
     >
       <DateTimeField
         label={label}
-        locale={inputLocale()}
+        locale={fieldLocale()}
         value={draft}
         referenceDate={referenceDate}
         onChange={(value) => {

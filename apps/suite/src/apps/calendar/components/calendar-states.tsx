@@ -6,6 +6,7 @@ import { classifyError } from "@jeswr/suite-sdk/errors";
 import { Button, EmptyState, ErrorState } from "@jeswr/suite-ui";
 import { CalendarDays } from "lucide-react";
 import Link from "next/link";
+import { dateLocale } from "@/lib/dates";
 import { addDays, type CalendarView, calendarHref, localDate } from "../state/view";
 import { CalendarImportButton } from "./calendar-transfer";
 
@@ -31,7 +32,7 @@ export function CalendarFirstRun({ date, view }: { date: string; view: CalendarV
 }
 
 export function CalendarEmptyRange({ from, to }: { from: string; to: string }) {
-  const format = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+  const format = new Intl.DateTimeFormat(dateLocale(), { dateStyle: "medium" });
   return (
     <EmptyState
       headingLevel={2}

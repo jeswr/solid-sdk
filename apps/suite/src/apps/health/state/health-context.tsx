@@ -14,6 +14,7 @@ import {
   useState,
 } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
+import { useDateRefresh } from "@/lib/use-date-format";
 import { ensureSample } from "../demo/sample";
 import { deleteForGood } from "../lib/data/doses";
 import { PartialImportError, writeSamples } from "../lib/data/import";
@@ -323,6 +324,7 @@ export function HealthProvider({
   );
 }
 export function useHealth() {
+  useDateRefresh();
   const context = useContext(Context);
   if (!context) throw new Error("Health provider is required");
   return context;

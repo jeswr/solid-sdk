@@ -5,7 +5,7 @@ import { Button, EmptyState, IconButton } from "@jeswr/suite-ui";
 import { Music2, X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { formatDay } from "@/lib/dates";
+import { dateLocale, formatDay } from "@/lib/dates";
 import { SOLID_SUITE_AGENT } from "../lib/data/playback";
 import { SCROBBLE_AGENTS } from "../lib/data/scrobbles";
 import type { Playback } from "../lib/model";
@@ -31,7 +31,7 @@ function dayName(date: Date, now: Date): string {
   if (day === ago(0)) return "Today";
   if (day === ago(1)) return "Yesterday";
   return day < ago(0) && day > ago(7)
-    ? date.toLocaleDateString(undefined, { weekday: "long" })
+    ? date.toLocaleDateString(dateLocale(), { weekday: "long" })
     : formatDay(day);
 }
 
@@ -78,7 +78,7 @@ export function HistoryView() {
                   return (
                     <li key={play.iri} data-play-index={order.get(play.iri)} tabIndex={-1}>
                       <time className="mus-number" dateTime={play.startTime.toISOString()}>
-                        {play.startTime.toLocaleTimeString(undefined, {
+                        {play.startTime.toLocaleTimeString(dateLocale(), {
                           hour: "numeric",
                           minute: "2-digit",
                         })}
