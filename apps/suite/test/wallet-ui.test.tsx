@@ -108,8 +108,6 @@ beforeEach(async () => {
   HTMLElement.prototype.scrollIntoView = scrolled;
   scrolled.mockClear();
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-  // jsdom has none; a failed save scrolls to its message on the next frame.
-  HTMLElement.prototype.scrollIntoView = vi.fn();
   replaceState(null, "", "/wallet");
   state = createWalletState(
     {
