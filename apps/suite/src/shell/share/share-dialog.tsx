@@ -288,6 +288,8 @@ function SharingContent({
   const tells = caps.notifyAgents && (!!adapter.notify || canTell(session));
   /** People who were given access but could not be told about it. */
   const [untold, setUntold] = useState<readonly string[]>([]);
+  /** An app's own notices failed. Apart from `error`, which goes when the list loads again. */
+  const [noticesFailed, setNoticesFailed] = useState(false);
   /** Who a typed name turned out to be: shown for a check before anything is shared. */
   const [found, setFound] = useState("");
   const foundAt = useRef(0);
@@ -486,6 +488,7 @@ function SharingContent({
     setSaving(row);
     setError("");
     setAnnouncement("");
+    setNoticesFailed(false);
     setUntold([]);
     let wrote = false;
     let unknown = false;
@@ -772,10 +775,7 @@ function SharingContent({
       if (!adapter.notify) tellFromHere(webIds);
       else if (webIds.length && notify && tells)
         void adapter.notify(url, [...webIds], message || undefined).catch(() => {
-          if (alive.current)
-            setError(
-              "Access was saved, but people couldn't be notified. Try notifying them separately.",
-            );
+          if (alive.current) setNoticesFailed(true);
         });
     }
     function tellFromHere(webIds: readonly string[]) {
@@ -820,6 +820,11 @@ function SharingContent({
           position={mobile ? "top-center" : "bottom-right"}
         />
       </div>
+      {noticesFailed && (
+        <p role="alert">
+          Access was saved, but people couldn't be notified. Copy the link and send it to them.
+        </p>
+      )}
       {(error || warning) && <p role="alert">{error || warning}</p>}
       <InsideNotices
         entries={inside.entries}

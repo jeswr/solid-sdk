@@ -180,7 +180,7 @@ export function GroupSharing({
       live = false;
     };
   }, [session, url, targetKey, revision]);
-  const [choices, shared] = useMemo(() => {
+  const [choices, holders] = useMemo(() => {
     if (!ready) return [[], []];
     const named = groups.map((group) => ({
       webId: group.id,
@@ -199,23 +199,29 @@ export function GroupSharing({
       ],
     ];
   }, [ready, groups, grants, complete, removeOnly]);
-  useEffect(() => onChoices?.(choices, shared), [onChoices, choices, shared]);
+  useEffect(() => onChoices?.(choices, holders), [onChoices, choices, holders]);
   // The dialog checks its own state before calling; `disabled` may be one render behind here.
   useImperativeHandle(ref, () => ({
     share: async (ids, role) => {
       const members = new Set<string>();
-      const complete = await save((signal) => share(signal, ids, role, members));
-      // Access can be saved although its answer was lost: none of these had it before.
-      if (!complete)
-        for (const group of groups)
-          if (ids.includes(group.id) && (await hasAccess(group.id))) addMembers(group, members);
+      const complete = await save((signal) => share(signal, ids, role, members), {
+        // Access can be saved although its answer was lost: none of these had it before.
+        landed: async () => {
+          const found = await Promise.all(ids.map(hasAccess));
+          for (const id of ids.filter((_, index) => found[index])) shared(id, members);
+          return found.every(Boolean);
+        },
+      });
       return { complete, members: [...members] };
     },
   }));
-  /** `removing` is the group that `write` takes access from. */
+  /**
+   * `removing` is the group that `write` takes access from. `landed` finds out, after a failure
+   * and before anything else can be saved, whether everything was saved all the same.
+   */
   async function save(
     write: (signal: AbortSignal, onGone: () => void) => Promise<void>,
-    removing?: string,
+    { removing, landed }: { removing?: string; landed?: () => Promise<boolean> } = {},
   ) {
     if (writing.current || !ready || connection.disabled) return false;
     writing.current = true;
@@ -243,6 +249,10 @@ export function GroupSharing({
       onSaved?.();
       return true;
     } catch (error) {
+      if (await landed?.()) {
+        onSaved?.();
+        return true;
+      }
       const unknown = error instanceof ShareTimeoutError;
       if (unknown && leaving && !removed) onRemoved?.(leaving, true);
       setMessage(
@@ -261,8 +271,10 @@ export function GroupSharing({
       setRevision((value) => value + 1);
     }
   }
-  function addMembers(group: SharedGroup, members: Set<string>) {
-    for (const member of group.members) if (member !== session.webId) members.add(member);
+  function shared(id: string, members: Set<string>) {
+    const group = groups.find((group) => group.id === id);
+    for (const member of group?.members ?? []) if (member !== session.webId) members.add(member);
+    onShared?.({ id, name: group?.name ?? id });
   }
   /** Whether a group can open every target now; false when that can't be read. */
   async function hasAccess(id: string): Promise<boolean> {
@@ -298,9 +310,7 @@ export function GroupSharing({
     for (const id of ids) {
       signal.throwIfAborted();
       await directory.share(id, targets, role, { signal, notify: false });
-      const group = groups.find((group) => group.id === id);
-      if (group) addMembers(group, members);
-      onShared?.({ id, name: group?.name ?? id });
+      shared(id, members);
     }
   }
   async function remove(signal: AbortSignal, id: string, onGone: () => void) {
@@ -361,7 +371,9 @@ export function GroupSharing({
               variant="ghost"
               disabled={disabled || saving || grant.inherited || connection.disabled}
               onClick={() =>
-                void save((signal, onGone) => remove(signal, groupId, onGone), groupId)
+                void save((signal, onGone) => remove(signal, groupId, onGone), {
+                  removing: groupId,
+                })
               }
             >
               Remove group access

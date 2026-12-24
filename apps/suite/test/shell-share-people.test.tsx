@@ -436,6 +436,26 @@ it("leaves the people it lists to an app with notices of its own, and tells the 
   own.mockRestore();
 });
 
+it("keeps saying that an app's own notices failed after the list has loaded again", async () => {
+  let saved = (_: unknown) => {};
+  share.mockReturnValue(new Promise((resolve) => (saved = resolve)));
+  const own = vi
+    .spyOn(MemorySharingAdapter.prototype, "notify")
+    .mockRejectedValue(new Error("offline"));
+  show({ caps: telling }).open();
+  await pick("dana", /Dana Finch/);
+  await pick("garden", /Garden team/);
+  add();
+  await screen.findByText(/people couldn't be notified/);
+  const load = vi.spyOn(MemorySharingAdapter.prototype, "load");
+  saved({ complete: true, members: [] });
+  await waitFor(() => expect(load).toHaveBeenCalled());
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+  expect(screen.getByText(/people couldn't be notified/)).toBeTruthy();
+  load.mockRestore();
+  own.mockRestore();
+});
+
 it("doesn't offer groups on a pod that can't share with them", async () => {
   show().open();
   expect((await box()).getAttribute("placeholder")).toBe("Name, group or account ID");

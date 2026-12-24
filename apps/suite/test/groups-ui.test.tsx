@@ -1082,6 +1082,56 @@ it("names the members of a group whose access was saved although the answer was 
   expect(directory.share).toHaveBeenCalledTimes(1);
 });
 
+it("counts a share as saved when every group turns out to have access", async () => {
+  const directory = setup();
+  const release = vi.fn();
+  const onSaved = vi.fn();
+  let held = false;
+  let answer = () => {};
+  vi.mocked(readGrants).mockImplementation(async (url) => {
+    // The check that follows the lost answer: nothing else may be saved until it is in.
+    if (held) await new Promise<void>((resolve) => (answer = resolve));
+    return {
+      url,
+      version: "test" as never,
+      grants: held
+        ? [
+            {
+              agent: { type: "group" as const, id: `${root}groups/family.ttl#this` },
+              role: "viewer" as const,
+              inherited: false,
+              source: url,
+            },
+          ]
+        : [],
+    };
+  });
+  directory.share.mockImplementationOnce(async () => {
+    held = true;
+    throw new Error("Connection lost");
+  });
+  render(
+    <GroupSharingHost
+      session={session}
+      url={`${root}drive/file.txt`}
+      hold={() => release}
+      onSaved={onSaved}
+    />,
+  );
+  await pickFamily();
+  const reads = vi.mocked(readGrants).mock.calls.length;
+  fireEvent.click(screen.getByRole("button", { name: "Share with group" }));
+  await waitFor(() => expect(vi.mocked(readGrants).mock.calls.length).toBe(reads + 1));
+  expect(release).not.toHaveBeenCalled();
+  answer();
+  await waitFor(() =>
+    expect(shareResults).toEqual([{ complete: true, members: ["https://bob.example/#me"] }]),
+  );
+  expect(release).toHaveBeenCalledTimes(1);
+  expect(onSaved).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText(/couldn't be fully saved/)).toBeNull();
+});
+
 it("offers a group again while it has access to only part of the item", async () => {
   setup();
   const family = `${root}groups/family.ttl#this`;
