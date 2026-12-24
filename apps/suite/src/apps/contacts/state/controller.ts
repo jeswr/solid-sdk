@@ -25,6 +25,7 @@ import {
   type SavedDocument,
   saveDocument,
 } from "../lib/model/intent";
+import { newPhotoUrl, preparePhoto } from "../lib/model/photo";
 import {
   ContactsWriteError,
   PartialWriteError,
@@ -40,6 +41,7 @@ import {
   trashedPerson,
 } from "../lib/model/trash";
 import { applyContactPatch, type ContactPatch, decodeContactRef, encodeContactRef } from "./data";
+import { addPeople, type BatchResult, batches, resumePeople } from "./import-batch";
 import {
   type DeleteToken,
   IntentConflictError,
@@ -579,7 +581,8 @@ export class ContactsController {
             if (this.networkFailures === failures) {
               tried = true;
               try {
-                await this.runner.run(journal, intent);
+                if (intent.kind === "import") await resumePeople(this.model, journal, intent);
+                else await this.runner.run(journal, intent);
                 continue;
               } catch (error) {
                 if (error instanceof IntentConflictError || error instanceof IntentRefusedError) {
@@ -1184,10 +1187,17 @@ export class ContactsController {
         }
     return partly;
   }
-  /** Whether adding this contact is still recorded, to be finished by a later load. */
+  /** Whether importing this contact is still recorded, to be finished by a later load. */
   private journaled(url: string): boolean {
     return [...this.journals.values()].some((journal) =>
-      journal.list().some((intent) => intent.kind === "create" && intent.destination === url),
+      journal
+        .list()
+        .some(
+          ({ kind, people = [], phase }) =>
+            kind === "import" &&
+            phase !== "rollback" &&
+            people.some((person) => person.url === url),
+        ),
     );
   }
   private replayedUpdate(entry: Extract<OutboxEntry, { kind: "update" }>): Mutation {
@@ -1324,15 +1334,27 @@ export class ContactsController {
     return this.mutate(this.creation(data, url)).then(() => `${url}#this`);
   }
   /**
-   * Add several contacts (an import) as one change: shown at once, written one after another, with
-   * one reload at the end. One that can't be saved doesn't stop the rest: `failed` gives its place
-   * in `contacts` and why. Behind changes already queued on this device, or offline, they join the
-   * queue. `onProgress` is called with how many contacts have been tried so far.
+   * Add several contacts (an import) as one change: shown at once, written in batches of several
+   * at a time, with one write of the people index for each batch and one reload at the end. One
+   * that can't be saved doesn't stop the rest: `failed` gives its place in `contacts` and why.
+   * Behind changes already queued on this device, or offline, they join the queue. `onProgress`
+   * is called with how many contacts have been tried so far. `photos` gives pictures to store in
+   * the address book's folder, by place; `withoutPhoto` has those whose picture wasn't saved.
    */
   async createMany(
     contacts: readonly ContactData[],
-    { onProgress }: { onProgress?: (completed: number) => void } = {},
-  ): Promise<{ created: string[]; failed: { index: number; reason: string }[] }> {
+    {
+      onProgress,
+      photos,
+    }: {
+      onProgress?: (completed: number) => void;
+      photos?: ReadonlyMap<number, () => Blob>;
+    } = {},
+  ): Promise<{
+    created: string[];
+    failed: { index: number; reason: string }[];
+    withoutPhoto?: number[];
+  }> {
     const failed: { index: number; reason: string }[] = [];
     const items = contacts.flatMap((data, index) => {
       try {
@@ -1342,7 +1364,8 @@ export class ContactsController {
         return [];
       }
       const url = new URL(`people/${crypto.randomUUID()}.ttl`, this.bookUrl).href;
-      return [{ index, data, url, id: `${url}#this` }];
+      const photo = photos?.get(index);
+      return [{ index, data, url, id: `${url}#this`, ...(photo ? { photo } : {}) }];
     });
     let completed = failed.length;
     if (completed) onProgress?.(completed);
@@ -1354,38 +1377,53 @@ export class ContactsController {
         return kept.every(Boolean);
       });
       onProgress?.(contacts.length);
-      return { created: items.map(({ id }) => id), failed };
+      // The queue on this device has no room for pictures.
+      const lost = items.filter(({ photo }) => photo).map(({ index }) => index);
+      return {
+        created: items.map(({ id }) => id),
+        failed,
+        ...(lost.length ? { withoutPhoto: lost } : {}),
+      };
     }
     const reasons = new Map<string, string>();
+    const withoutPhoto = new Set<string>();
     let begun = false;
-    const creations = items.map((item) => ({
-      ...item,
-      mutation: this.creation(item.data, item.url),
-    }));
     await this.mutate({
       // A refused one is not shown as saved, even when the address book can't be read again.
-      apply: (data) =>
-        this.together(
-          creations.filter(({ url }) => !reasons.has(url)).map(({ mutation }) => mutation),
-        ).apply(data),
+      apply: (data) => {
+        const shown = items.filter(({ url }) => !reasons.has(url));
+        const added = new Set(shown.map(({ url }) => url));
+        return {
+          ...data,
+          people: [
+            ...data.people.filter(({ url }) => !added.has(url)),
+            ...shown.map(({ url, data }) => ({ url, etag: null, dataset: new Store(), data })),
+          ],
+        };
+      },
       write: async (data) => {
-        this.book(data);
+        const book = this.book(data);
         begun = true;
-        for (const { url, mutation } of creations) {
-          await mutation.write(data).catch((error: unknown) => {
+        for (const batch of batches(items, ({ data }) => JSON.stringify(data).length)) {
+          const result = await this.addBatch(book, batch).catch(
+            (error: unknown): BatchResult => ({
+              failures: new Map(batch.map(({ url }) => [url, error])),
+              withoutPhoto: new Set(),
+            }),
+          );
+          for (const url of result.withoutPhoto) withoutPhoto.add(url);
+          for (const { url } of batch) {
+            const error = result.failures.get(url);
             // The contact is named beside it, so the same refusal reads the same for all of them.
-            reasons.set(
-              url,
-              error instanceof IntentRefusedError ? error.reason : writeMessage(error),
-            );
-          });
-          onProgress?.(++completed);
+            if (error !== undefined) reasons.set(url, this.batchReason(error));
+            onProgress?.(++completed);
+          }
         }
       },
     }).catch((error: unknown) => {
       // Refused before the first one: none was added, and all for the same reason.
       if (begun || !privacyRefusal(error)) throw error;
-      for (const { url } of creations) reasons.set(url, writeMessage(error));
+      for (const { url } of items) reasons.set(url, writeMessage(error));
       onProgress?.(contacts.length);
     });
     // The reload may have finished one whose write was cut short.
@@ -1403,7 +1441,61 @@ export class ContactsController {
             : reason,
         });
     }
-    return { created, failed: failed.sort((a, b) => a.index - b.index) };
+    const lost = items.filter(({ url }) => withoutPhoto.has(url)).map(({ index }) => index);
+    return {
+      created,
+      failed: failed.sort((a, b) => a.index - b.index),
+      ...(lost.length ? { withoutPhoto: lost } : {}),
+    };
+  }
+  private batchReason(error: unknown): string {
+    const reason = refusalReason(error);
+    return reason ? reason.charAt(0).toUpperCase() + reason.slice(1) : writeMessage(error);
+  }
+  /** One batch of an import, recorded before its first write. */
+  private async addBatch(
+    book: Snapshot<AddressBookData>,
+    batch: readonly { url: string; data: ContactData; photo?: () => Blob }[],
+  ): Promise<BatchResult> {
+    // Before each batch: the folder may be shared part-way through.
+    await this.checkFolder(book.url);
+    const failures = new Map<string, unknown>();
+    const withoutPhoto = new Set<string>();
+    const photos = new Map<string, Blob>();
+    const people: SavedDocument[] = [];
+    const links: Record<string, string> = {};
+    for (const { url, data, photo } of batch) {
+      const picture = photo && (await preparePhoto(photo()).catch(() => undefined));
+      if (picture) links[url] = newPhotoUrl(book.url, picture);
+      else if (photo) withoutPhoto.add(url);
+      try {
+        const document = this.model.personDocument(
+          book,
+          picture ? { ...data, photo: links[url] as string } : data,
+          url,
+        );
+        await this.model.transport.checkSize([document]);
+        people.push(await saveDocument(document));
+        if (picture) photos.set(url, picture);
+      } catch (error) {
+        failures.set(url, error);
+      }
+    }
+    // Read before anything is recorded: out of reach, a batch is not left to be finished later.
+    const current = await this.model.loadAddressBook(book.url);
+    const journal = this.journal(book.url);
+    const result = await journal.lock(async () => {
+      const intent = newIntent("import", book.url, book.url, {
+        people,
+        ...(photos.size ? { photos: links } : {}),
+        destinations: people.map(({ url }) => url),
+      });
+      journal.put(intent); // Must precede the first pod write.
+      return addPeople(this.model, journal, intent, { book: current, photos });
+    });
+    for (const [url, error] of failures) result.failures.set(url, error);
+    for (const url of withoutPhoto) result.withoutPhoto.add(url);
+    return result;
   }
   /**
    * Add `data` at `url`. Tried again after a failure, perhaps with details changed since, it

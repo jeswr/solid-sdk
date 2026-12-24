@@ -674,7 +674,7 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
   it("previews vCards, excludes the existing email, and imports only selected rows", async () => {
     const view = await setup();
     await act(async () => env.push("/contacts/import"));
-    expect(button(view.host, "vCard files").getAttribute("aria-pressed")).toBe("true");
+    expect(button(view.host, "Contact files").getAttribute("aria-pressed")).toBe("true");
     expect(button(view.host, "From a CardDAV server").getAttribute("aria-pressed")).toBe("false");
     const picker = view.host.querySelector('[aria-label="Choose files"]') as HTMLInputElement;
     const file = new File(
@@ -702,12 +702,21 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     expect(document.getElementById(warningId ?? "")?.textContent).toContain(
       "Possible duplicate: Mira Quill",
     );
-    await click(button(view.host, "Import 1 contacts"));
+    const wizard = () => view.host.querySelector(".con-wizard")?.textContent;
+    expect(wizard()).toContain("1 ready, 1 to check.");
+    expect(wizard()).toContain("1 person will be left out. Tick anyone you want to import.");
+    // The ones to check come first, whatever their place in the file.
+    expect(
+      [...view.host.querySelectorAll(".con-import-table tbody th")].map((cell) => cell.textContent),
+    ).toEqual(["To check (1)", "Copy", "Ready (1)", "Imported Person"]);
+    await click(button(view.host, "Import 1 contact"));
     await settle(() =>
       expect(view.host.querySelector(".con-wizard")?.textContent).toContain(
-        "1 contacts imported. 0 failed.",
+        "1 contact imported. 0 failed.",
       ),
     );
+    expect(wizard()).toContain("1 person was left out.");
+    expect(wizard()).toContain("Probably already in your contacts, or earlier in the file: Copy");
     await click(view.host.querySelector('.con-wizard a[href*="created="]') as Element);
     await settle(() => expect(findRow(view.host, "Imported Person")).not.toBeNull());
     expect(view.host.querySelectorAll("[data-collection-item]")).toHaveLength(1);
@@ -723,7 +732,7 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     const file = new File(
       [
         card("Iris Import", "TEL:020 7946 0018\r\nTEL:*100#\r\nCATEGORIES:Family,Walkers") +
-          card("Old Olga", "TEL;HOME:555", "2.1") +
+          card("Old Olga", "TEL;HOME:555", "1.0") +
           card("Ivo Import", "URL:https://shop.example/\r\nCATEGORIES:Walkers"),
       ],
       "phone.vcf",
@@ -740,8 +749,9 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     const text = wizard().textContent;
     expect(text).toContain("read as United Kingdom numbers");
     expect(text).toContain("+44 20 7946 0018");
-    expect(text).toContain("left out: phone *100#.");
-    expect(text).toContain("left out: website https://shop.example/.");
+    expect(text).toContain("2 ready, 1 website and 1 phone number kept in notes.");
+    expect(text).toContain("Kept in the note:Phone: *100#");
+    expect(text).toContain("Kept in the note:Website: https://shop.example/");
     expect(text).toContain("Also add the labels in the file: Family, Walkers");
     view.fetch.mockClear();
     await click(button(wizard(), "Import 2 contacts"));
@@ -756,6 +766,85 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     expect(labels()).toContain("Walkers2");
     expect(labels()).toContain("Family15");
     language.mockRestore();
+    await view.unmount();
+  });
+  const importPage = async () => {
+    const view = await setup();
+    await act(async () => env.push("/contacts/import"));
+    const wizard = () => view.host.querySelector(".con-wizard") as Element;
+    const dropFiles = (files: File[]) =>
+      act(async () => {
+        const event = new Event("drop", { bubbles: true, cancelable: true });
+        Object.assign(event, { dataTransfer: { types: ["Files"], files, items: [] } });
+        document.body.dispatchEvent(event);
+      });
+    return { view, wizard, dropFiles };
+  };
+  it("takes files dropped anywhere on the page, and names those with no contacts", async () => {
+    const { view, wizard, dropFiles } = await importPage();
+    const help = wizard().querySelector("details") as Element;
+    expect(help.querySelector("summary")?.textContent).toBe(
+      "How to export from Google, iPhone or iCloud, Outlook, Android",
+    );
+    await dropFiles([new File(["%PDF"], "letter.pdf")]);
+    await settle(() =>
+      expect(wizard().querySelector('[role="alert"]')?.textContent).toBe(
+        "No contacts were found in letter.pdf. Choose a vCard (.vcf) or CSV (.csv) file.",
+      ),
+    );
+    await dropFiles([
+      new File(["First Name,Last Name,Job Title\nCora,Table,Baker\n"], "outlook.csv"),
+      new File(
+        ["BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Yann Less\r\nBDAY:1604-01-02\r\nEND:VCARD\r\n"],
+        "phone.vcf",
+      ),
+      new File(["%PDF"], "letter.pdf"),
+    ]);
+    await settle(() => expect(wizard().querySelector("table")).not.toBeNull());
+    const text = wizard().textContent;
+    expect(text).toContain("No contacts were found in letter.pdf.");
+    expect(text).toContain("2 ready, 1 job title and 1 birthday without a year kept in notes.");
+    expect(text).toContain("Birthday: 2 January");
+    await view.unmount();
+  });
+  it("lists contacts without a table on a phone, a hundred at a time", async () => {
+    env.width = 390;
+    const { view, wizard, dropFiles } = await importPage();
+    const cards = Array.from(
+      { length: 130 },
+      (_, index) => `BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Person ${index}\r\nEND:VCARD\r\n`,
+    );
+    await dropFiles([new File([cards.join("")], "many.vcf")]);
+    await settle(() => expect(wizard().querySelector(".con-import-list")).not.toBeNull());
+    expect(wizard().querySelector("table")).toBeNull();
+    const boxes = () => wizard().querySelectorAll('.con-import-list [role="checkbox"]').length;
+    expect(boxes()).toBe(100);
+    await click(button(wizard(), "Show 30 more"));
+    expect(boxes()).toBe(130);
+    await click(wizard().querySelector('[aria-label="Include Person 129"]') as Element);
+    expect(wizard().textContent).toContain("Not ticked: Person 129");
+    expect(button(wizard(), "Import 129 contacts")).toBeTruthy();
+    await view.unmount();
+  });
+  it("asks before the page closes during an import, and tells the result on another page", async () => {
+    const { view, wizard, dropFiles } = await importPage();
+    await dropFiles([
+      new File(["BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Mid Way\r\nEND:VCARD\r\n"], "one.vcf"),
+    ]);
+    await settle(() => expect(wizard().querySelector("table")).not.toBeNull());
+    const asks = () => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(asks()).toBe(false);
+    await act(async () => {
+      (button(wizard(), "Import 1 contact") as HTMLElement).click();
+      expect(asks()).toBe(true);
+      env.push("/contacts");
+    });
+    await settle(() => expect(vi.mocked(toast)).toHaveBeenCalledWith("1 contact imported"));
+    expect(asks()).toBe(false);
     await view.unmount();
   });
   it("exports with labels, and says what the file leaves out", async () => {

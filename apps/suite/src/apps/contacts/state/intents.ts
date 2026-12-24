@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import type { ContactsModel } from "../lib/model/book";
@@ -63,13 +64,17 @@ export function refusalReason(error: unknown): string | undefined {
 }
 /** The person an operation is about, or the address book itself. */
 export async function intentName(intent: Intent): Promise<string> {
-  const name = intent.person && (await openDocument(intent.person)).data.name;
+  const person = intent.person ?? intent.people?.[0];
+  const name = person && (await openDocument(person)).data.name;
+  const others = (intent.people?.length ?? 1) - 1;
+  if (name && others) return `“${name}” and ${others} more`;
   return name ? `“${name}”` : "Your address book";
 }
 const REFUSED: Record<Intent["kind"], string> = {
   book: "wasn't created",
   create: "wasn't added",
   delete: "wasn't deleted",
+  import: "couldn't be added",
   merge: "wasn't merged",
   migrate: "wasn't moved",
   restore: "wasn't restored",
@@ -91,7 +96,15 @@ export function newIntent(
   details: Partial<
     Pick<
       Intent,
-      "person" | "source" | "trash" | "labels" | "destinations" | "duplicates" | "selection"
+      | "person"
+      | "people"
+      | "photos"
+      | "source"
+      | "trash"
+      | "labels"
+      | "destinations"
+      | "duplicates"
+      | "selection"
     >
   > = {},
 ): Intent {
