@@ -314,3 +314,90 @@ it("preserves a simple WebP bitstream exactly and rejects malformed containers i
   ];
   for (const blob of invalid) await expect(browserEncoder.stripLocation(blob)).rejects.toThrow();
 });
+
+/** A TIFF block that says nothing. */
+const silentTiff = Uint8Array.from([73, 73, 42, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+const png = () => Uint8Array.from(atob(scenes[0][0]), (c) => c.charCodeAt(0));
+/** The browser's part in writing a picture again; `type` is what it can write. */
+function drawing(type: string, context: object | null) {
+  const close = vi.fn();
+  vi.stubGlobal("createImageBitmap", async () => ({ width: 4, height: 2, close }));
+  const canvas = {
+    width: 0,
+    height: 0,
+    getContext: () => context,
+    toBlob: (callback: BlobCallback) => callback(new Blob(["pixels"], { type })),
+  };
+  vi.stubGlobal("OffscreenCanvas", undefined);
+  vi.stubGlobal("document", { createElement: () => canvas });
+  return { canvas, close };
+}
+const context = () => ({ scale: vi.fn(), transform: vi.fn(), drawImage: vi.fn() });
+it("writes a PNG again as a PNG, also in a browser without an offscreen canvas", async () => {
+  const original = new Blob([png()], { type: "image/png" });
+  const made = drawing("image/png", context());
+  expect((await browserEncoder.stripLocation(original)).type).toBe("image/png");
+  expect(made.canvas).toMatchObject({ width: 4, height: 2 });
+  drawing("image/webp", context());
+  await expect(browserEncoder.stripLocation(original)).rejects.toThrow("cannot encode");
+  const refused = drawing("image/png", null);
+  await expect(browserEncoder.stripLocation(original)).rejects.toThrow("unavailable");
+  expect(refused.close).toHaveBeenCalledOnce();
+  // With an offscreen canvas, a PNG is asked for without a quality, which it has none of.
+  drawing("image/png", null);
+  const convertToBlob = vi.fn(async () => new Blob(["pixels"], { type: "image/png" }));
+  vi.stubGlobal(
+    "OffscreenCanvas",
+    class {
+      getContext = context;
+      convertToBlob = convertToBlob;
+    },
+  );
+  await browserEncoder.stripLocation(original);
+  expect(convertToBlob).toHaveBeenCalledWith({ type: "image/png" });
+});
+it("writes a JPEG preview also when the picture can't be put on white", async () => {
+  const drawn = context();
+  const { canvas } = drawing("image/jpeg", drawn);
+  let asked = 0;
+  canvas.getContext = () => (asked++ ? null : drawn);
+  expect((await browserEncoder.thumbnail(jpeg(1), thumbnailPlan(4, 2))).type).toBe("image/jpeg");
+});
+it("refuses to remove the location from a turned PNG, which would lose its turn", async () => {
+  const bytes = png();
+  const tiff = new Uint8Array(tiffFixture(6));
+  const chunk = new Uint8Array(12 + tiff.length);
+  new DataView(chunk.buffer).setUint32(0, tiff.length);
+  chunk.set([101, 88, 73, 102], 4);
+  chunk.set(tiff, 8);
+  const turned = new Blob([bytes.slice(0, 33), chunk, bytes.slice(33)], { type: "image/png" });
+  await expect(browserEncoder.stripLocation(turned)).rejects.toThrow("turned PNG");
+});
+it("keeps a picture upright whose details don't say how it is turned", async () => {
+  const bare = Uint8Array.from([255, 216, 255, 218, 0, 2, 10, 255, 217]);
+  const picture = new Blob([bare], { type: "image/jpeg" });
+  expect([
+    ...new Uint8Array(await (await browserEncoder.stripLocation(picture)).arrayBuffer()),
+  ]).toEqual([...bare]);
+  const pixel = webpChunk("VP8 ", Uint8Array.from([1, 2]));
+  const stripped = await browserEncoder.stripLocation(webp([pixel, webpChunk("EXIF", silentTiff)]));
+  expect([...chunksOf(await stripped.arrayBuffer()).keys()]).toEqual(["VP8 "]);
+});
+it("refuses a JPEG that is broken, rather than sending what it can't check", async () => {
+  const broken = (...bytes: number[]) =>
+    browserEncoder.stripLocation(new Blob([Uint8Array.from(bytes)], { type: "image/jpeg" }));
+  await expect(broken(1, 2, 3)).rejects.toThrow();
+  await expect(broken(...png())).rejects.toThrow("Invalid JPEG header");
+  await expect(broken(255, 216, 1, 2)).rejects.toThrow("Invalid JPEG header");
+  await expect(broken(255, 216, 255)).rejects.toThrow("Invalid JPEG segment");
+  await expect(broken(255, 216, 255, 224, 0, 1)).rejects.toThrow("Invalid JPEG segment");
+  await expect(broken(255, 216, 255, 224, 0, 2)).rejects.toThrow("Incomplete JPEG image");
+});
+it("reads a video's structure away from the page", async () => {
+  const movie = await import("../src/apps/photos/lib/browser/movie");
+  const read = vi.spyOn(movie, "readMovieInWorker").mockResolvedValue({} as never);
+  const file = new Blob(["film"], { type: "video/mp4" });
+  await browserEncoder.readMovie?.(file, true);
+  expect(read).toHaveBeenCalledWith(file, true);
+  read.mockRestore();
+});
