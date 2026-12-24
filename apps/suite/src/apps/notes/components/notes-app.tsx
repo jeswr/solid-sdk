@@ -22,6 +22,7 @@ import { NoteFailures } from "./note-failures";
 import { NotesGrid } from "./notes-grid";
 import { NotesDeviceStatus, NotesLoadError, NotesMissingState } from "./notes-states";
 import { SharedNote } from "./shared-note";
+import { SharedNotes } from "./shared-notes";
 import { NotesSidebar } from "./sidebar";
 
 const purged = new Set<string>();
@@ -67,6 +68,7 @@ function NotesRoutes() {
         )}
       </div>
     );
+  if (pathname === "/notes/shared") return <SharedNotes />;
   let label: string | undefined;
   if (pathname.startsWith("/notes/label/")) {
     try {
@@ -191,6 +193,7 @@ function SessionGate({ children }: { children: ReactNode }) {
                     id: state.session.accountId ?? state.session.webId,
                     fetch: state.session.fetch,
                     grant: state.session.grantResource,
+                    session: state.session,
                   },
                 })}
             />

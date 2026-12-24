@@ -26,7 +26,20 @@ interface Unit {
 const MAX_CELLS = 4_000_000;
 
 const isList = (node: Node): node is Element => /^(?:UL|OL)$/.test(node.nodeName);
-const emptyTag = (element: Element) => (element.cloneNode(false) as Element).outerHTML;
+
+/**
+ * The same markup spelled one way: the editor and the capture box write an item's attributes in
+ * another order, which must not make every item of a list look changed.
+ */
+function spelled(node: Element, deep = true): string {
+  const copy = node.cloneNode(deep) as Element;
+  for (const element of [copy, ...copy.querySelectorAll("*")]) {
+    const attributes = [...element.attributes].sort((a, b) => (a.name < b.name ? -1 : 1));
+    for (const { name } of attributes) element.removeAttribute(name);
+    for (const { name, value } of attributes) element.setAttribute(name, value);
+  }
+  return copy.outerHTML;
+}
 
 /** Items hold their own blocks first and nested lists last; anything else is kept whole. */
 const plainList = (list: Element): boolean =>
@@ -40,12 +53,12 @@ const plainList = (list: Element): boolean =>
   });
 
 function block(node: Node): Unit {
-  const key = node instanceof Element ? node.outerHTML : (node.textContent as string);
+  const key = node instanceof Element ? spelled(node) : (node.textContent as string);
   return { key, text: node.textContent as string, list: "", node, checked: null, depth: 0 };
 }
 
 function items(list: Element, depth: number): Unit[] {
-  const tag = emptyTag(list);
+  const tag = spelled(list, false);
   return [...list.children].flatMap((item) => {
     const own = item.cloneNode(true) as Element;
     for (const nested of [...own.children].filter(isList)) nested.remove();
@@ -55,7 +68,7 @@ function items(list: Element, depth: number): Unit[] {
     own.querySelector(":scope > label > input")?.removeAttribute("checked");
     return [
       {
-        key: tag + own.outerHTML,
+        key: tag + spelled(own),
         text: own.textContent as string,
         list: tag,
         node: own,
@@ -68,7 +81,7 @@ function items(list: Element, depth: number): Unit[] {
 }
 
 function units(html: string): Unit[] {
-  const { body } = new DOMParser().parseFromString(html, "text/html");
+  const { body } = new window.DOMParser().parseFromString(html, "text/html");
   return [...body.childNodes].flatMap((node) =>
     isList(node) && plainList(node) ? items(node, 0) : [block(node)],
   );
@@ -207,7 +220,7 @@ const choose = <T>(base: T, mine: T, theirs: T): T => (mine === base ? theirs : 
 function mergeBody(base: string, mine: string, theirs: string): string | undefined {
   if (mine === theirs || theirs === base) return mine;
   if (mine === base) return theirs;
-  if (typeof DOMParser === "undefined") return undefined;
+  if (typeof window === "undefined") return undefined;
   const old = units(base);
   const sides = [mine, theirs].map((html) => {
     const list = units(html);

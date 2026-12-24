@@ -25,6 +25,16 @@ describe("merging a note changed in two places", () => {
     expect(rows(merge(base, mine, theirs))).toEqual(["Milk x", "Eggs", "Bread x"]);
   });
 
+  it("sees one list in the capture box's spelling and the editor's, and merges the ticks", () => {
+    const typed = base.replaceAll(
+      'data-checked="false" data-type="taskItem"',
+      'data-type="taskItem" data-checked="false"',
+    );
+    const mine = `${tasks(task("Milk"), task("Eggs"), task("Bread", true))}<p></p>`;
+    const theirs = typed.replace('data-checked="false"', 'data-checked="true"');
+    expect(rows(merge(typed, mine, theirs))).toEqual(["Milk x", "Eggs", "Bread x"]);
+  });
+
   it("writes the tick as the editor does, box included", () => {
     const mine = tasks(task("Milk", true), task("Eggs"), task("Bread"));
     const theirs = tasks(task("Milk"), task("Eggs", true), task("Bread"));

@@ -1,18 +1,30 @@
 // AUTHORED-BY Codex GPT-6.2-Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { EditorContent, useEditor } from "@tiptap/react";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { OpenWithAccount } from "@/components/open-with-account";
+import type { PodSession } from "@/lib/session/pod-session";
 import type { SessionResourceGrant } from "@/shell/session/types";
 import { notesExtensions } from "../editor/extensions";
 import type { StoredNote } from "../lib/model/store";
+import { rememberNote } from "../lib/opened-notes";
 import { noteLink, PrivateNoteError, readSharedNote } from "../lib/shared-note";
+import { SharedNoteEditor } from "./shared-note-editor";
 
 const anonymous: typeof fetch = (input, init) =>
   fetch(input, { ...init, credentials: "omit", redirect: "error" });
-function SharedBody({ note, ownerRoot }: { note: StoredNote; ownerRoot: string }) {
+function SharedBody({
+  note,
+  ownerRoot,
+  children,
+}: {
+  note: StoredNote;
+  ownerRoot: string;
+  children?: ReactNode;
+}) {
   const editor = useEditor({
     immediatelyRender: false,
     extensions: notesExtensions(anonymous, ownerRoot),
@@ -25,6 +37,7 @@ function SharedBody({ note, ownerRoot }: { note: StoredNote; ownerRoot: string }
       <h1>{note.title || "Untitled note"}</h1>
       <p role="status">View only</p>
       <EditorContent editor={editor} />
+      {children}
       <Link href="/notes">Open your Notes</Link>
     </article>
   );
@@ -37,6 +50,7 @@ interface SharedNoteProps {
     id: string;
     fetch: typeof fetch;
     grant: (url: string) => Promise<SessionResourceGrant>;
+    session: PodSession;
   };
 }
 export function SharedNote(props: SharedNoteProps) {
@@ -49,11 +63,14 @@ function SharedNoteView({ reference, podRoot, account }: SharedNoteProps) {
     grant: typeof grant;
     result: Awaited<ReturnType<typeof readSharedNote>> | { error: Error };
   }>();
+  const webId = account?.session.webId;
   useEffect(() => {
     let alive = true;
     void readSharedNote(reference, podRoot, undefined, grant?.fetch).then(
       (result) => {
-        if (alive) setState({ grant, result });
+        if (!alive) return;
+        setState({ grant, result });
+        if (webId) rememberNote(webId, result.note.url, result.note.title);
       },
       (error: Error) => {
         // Any failed account read (denied, missing, unreadable, network) ends the grant rather
@@ -65,25 +82,40 @@ function SharedNoteView({ reference, podRoot, account }: SharedNoteProps) {
     return () => {
       alive = false;
     };
-  }, [reference, podRoot, grant]);
+  }, [reference, podRoot, grant, webId]);
   if (!state || state.grant !== grant) return <p role="status">Opening shared note…</p>;
+  const consent = account && (
+    <OpenWithAccount
+      url={noteLink(reference, podRoot).url}
+      kind="note"
+      open={async () => {
+        const handle = await account.grant(noteLink(reference, podRoot).url);
+        setGranted({ fetch: account.fetch, handle });
+      }}
+    />
+  );
   if ("error" in state.result) {
     const { error } = state.result;
     return (
       <div role="alert">
         <p>{error.message}</p>
-        {account && error instanceof PrivateNoteError && error.reason === "private" && (
-          <OpenWithAccount
-            url={noteLink(reference, podRoot).url}
-            kind="note"
-            open={async () => {
-              const handle = await account.grant(noteLink(reference, podRoot).url);
-              setGranted({ fetch: account.fetch, handle });
-            }}
-          />
-        )}
+        {error instanceof PrivateNoteError && error.reason === "private" && consent}
       </div>
     );
   }
-  return <SharedBody {...state.result} />;
+  // With the account the owner's rules decide. A server that doesn't say who may write is asked
+  // by the first save, which turns the note view-only when it is refused.
+  if (account && grant && !state.result.note.readOnly)
+    return <SharedNoteEditor {...state.result} session={account.session} />;
+  // Anyone may read this note, but its owner may let this account change it.
+  return (
+    <SharedBody {...state.result}>
+      {!grant && consent && (
+        <details>
+          <summary>Were you asked to change this note?</summary>
+          {consent}
+        </details>
+      )}
+    </SharedBody>
+  );
 }

@@ -10,9 +10,7 @@ import {
   DialogDescription,
   DialogTitle,
   IconButton,
-  Input,
   Popover,
-  PopoverAnchor,
   PopoverContent,
   PopoverTrigger,
   toast,
@@ -31,7 +29,7 @@ import {
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ImageUpload } from "@/apps/docs/components/image-upload";
 import { imageTransfer, type RichImageTransfer } from "@/apps/docs/editor/image-transfer";
-import { validateImage, validLink } from "@/apps/docs/lib/editor/logic";
+import { validateImage } from "@/apps/docs/lib/editor/logic";
 import { ChipEditorTools, suiteChipExtension } from "@/components/chips";
 import { SaveTemplateDialog } from "@/components/templates/save-template-dialog";
 import { dateLocale, formatDay } from "@/lib/dates";
@@ -53,6 +51,7 @@ import { type NoteMove, useMoveWithUndo } from "../state/undo-move";
 import { useNoteDraft } from "../state/use-note-draft";
 import { ChecklistActions } from "./checklist-actions";
 import { ColourPicker, ConfirmDialog, LabelChips, LabelPicker } from "./controls";
+import { LinkPopover } from "./link-popover";
 import { NoteDocsActions } from "./note-docs-actions";
 import { NoteToolbar } from "./note-toolbar";
 import { NotesAvailability } from "./notes-states";
@@ -105,8 +104,6 @@ export function NoteDialog({ note }: { note: StoredNote }) {
   const imageInput = useRef<HTMLInputElement>(null);
   const transfers = useRef<(data: DataTransfer | null, position?: number) => boolean>(() => false);
   const [linkOpen, setLinkOpen] = useState(false);
-  const [url, setUrl] = useState("");
-  const [linkError, setLinkError] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const titleInput = useRef<HTMLTextAreaElement>(null);
   const trashed = note.location === "trashed";
@@ -470,65 +467,13 @@ export function NoteDialog({ note }: { note: StoredNote }) {
             announce={announce}
             onImage={() => imageInput.current?.click()}
             onImageAlt={() => setImage({ file: null })}
-            onLink={() => {
-              setUrl(editor.getAttributes("link").href ?? "");
-              setLinkOpen(true);
-            }}
+            onLink={() => setLinkOpen(true)}
           />
         )}
         <p className="sr-only" aria-live="polite">
           {announcement}
         </p>
-        <Popover open={linkOpen} onOpenChange={setLinkOpen}>
-          <PopoverAnchor asChild>
-            <span className="sr-only" aria-hidden="true" />
-          </PopoverAnchor>
-          <PopoverContent
-            className="notes-popover"
-            aria-label="Insert link"
-            onCloseAutoFocus={(event) => {
-              event.preventDefault();
-              editor?.commands.focus();
-            }}
-          >
-            <form
-              onSubmit={(event) => {
-                event.preventDefault();
-                const href = validLink(url);
-                if (!href) {
-                  setLinkError(true);
-                  return;
-                }
-                editor
-                  ?.chain()
-                  .focus()
-                  .extendMarkRange("link")
-                  .setLink({ href, rel: "noopener noreferrer" })
-                  .run();
-                setLinkError(false);
-                setLinkOpen(false);
-              }}
-            >
-              <Input
-                aria-label="Link URL"
-                placeholder="https://"
-                value={url}
-                onChange={(event) => setUrl(event.target.value)}
-              />
-              {linkError && <p role="alert">Enter a valid web or email URL.</p>}
-              <Button type="submit">Apply link</Button>
-              <Button
-                variant="ghost"
-                onClick={() => {
-                  editor?.chain().focus().unsetLink().run();
-                  setLinkOpen(false);
-                }}
-              >
-                Remove link
-              </Button>
-            </form>
-          </PopoverContent>
-        </Popover>
+        {editor && <LinkPopover editor={editor} open={linkOpen} onOpenChange={setLinkOpen} />}
         <div className="notes-editor">
           <ChipEditorTools editor={editor} session={session} />
           {editor ? <EditorContent editor={editor} /> : <p>Opening note…</p>}
