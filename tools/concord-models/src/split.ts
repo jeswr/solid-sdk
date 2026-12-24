@@ -31,8 +31,13 @@ export function conjoin(store: Store, shapes: Term[], lists: Record<string, Term
   }
   return [...byPath].map(([path, all]) => {
     if (all.length === 1) return { shape: all[0] as Term, from: all, advice: [] };
-    const strength = (shape: Term) =>
-      STRENGTHS.indexOf(get(shape, "severity")[0]?.value.slice(SH.length) ?? "Violation");
+    const strength = (shape: Term) => {
+      const said = get(shape, "severity").map((term) => term.value.replace(SH, ""));
+      const place = STRENGTHS.indexOf(said[0] ?? "Violation");
+      if (said.length > 1 || place < 0)
+        throw new Error(`${path} has a rule of a strength that is not known: ${said.join(", ")}`);
+      return place;
+    };
     const strongest = Math.min(...all.map(strength));
     const from = all.filter((shape) => strength(shape) === strongest);
     const advice = all.filter((shape) => strength(shape) !== strongest);

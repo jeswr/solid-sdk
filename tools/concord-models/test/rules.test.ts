@@ -109,6 +109,14 @@ describe("rules of one property in several shapes", () => {
     expect(() => shape(`${property(one)} ; ${property(other)}`)).toThrow(message);
   });
 
+  it("never takes a must for advice beside a strength it doesn't know", () => {
+    expect(() =>
+      shape(
+        `${property("sh:datatype xsd:string ; sh:maxCount 1")} ; ${property("sh:datatype xsd:string ; sh:severity x:Fatal")}`,
+      ),
+    ).toThrow(/strength/);
+  });
+
   it("keeps advice about a property that has nothing else", () => {
     const made = shape(property("sh:datatype xsd:string ; sh:severity sh:Info"));
     expect(made).toContain("sh:severity sh:Info");
@@ -141,6 +149,17 @@ describe("values of one kind", () => {
         { separate: true },
       ),
     ).toMatch(/sh:qualifiedValueShape \[ sh:nodeKind sh:IRI \]/);
+  });
+
+  it("refuses a rule that says one thing twice, instead of keeping the last", () => {
+    const dated = (rule: string) =>
+      shape(`${property("sh:datatype xsd:date")} ; ${property(rule)}`);
+    expect(dated("sh:lessThan x:q")).toContain("sh:lessThan <https://example.org/x#q>");
+    expect(() => dated("sh:lessThan x:q, x:r")).toThrow(/more than one lessThan/);
+    expect(() => dated("sh:lessThan x:q ; sh:severity sh:Info, sh:Violation")).toThrow(/severity/);
+    // A count of nothing in particular says nothing, so it would be lost beside a comparison.
+    expect(() => dated("sh:lessThan x:q ; sh:qualifiedMinCount 1")).toThrow(/more than one thing/);
+    expect(() => shape(some("sh:class x:B", "sh:qualifiedMaxCount 1, 5"))).toThrow(/MaxCount/);
   });
 
   it("refuses a kind it can't tell", () => {

@@ -46,7 +46,14 @@ export function fieldRules(
   const language = (term: Term) => (term.termType === "Literal" ? term.language : "");
 
   const property = (shape: Term, cls: string): Quad_Object => {
-    const says = new Map(of(shape).map((q) => [name(q.predicate), q.object]));
+    const says = new Map<string, Quad_Object>();
+    for (const { predicate, object } of of(shape)) {
+      const rule = name(predicate);
+      // Keeping one of two would lose the other without a word. Only the texts can be many.
+      if (says.has(rule) && !["name", "description", "message"].includes(rule))
+        throw new Error(`A rule of ${cls} has more than one ${rule}`);
+      says.set(rule, object as Quad_Object);
+    }
     const path = says.get("path");
     if (path?.termType !== "NamedNode") throw new Error(`A rule of ${cls} has no plain path`);
     const where = `A rule of ${cls}`;
@@ -56,7 +63,7 @@ export function fieldRules(
     for (const rule of says.keys())
       if (![...ABOUT, ...COMPARISONS, ...QUALIFIED, "path", "severity"].includes(rule))
         throw new Error(`${where} uses ${rule}, which the code generator can't take`);
-    if (kinds.length === 1 && !says.has("qualifiedValueShape")) {
+    if (kinds.length === 1 && !QUALIFIED.some((rule) => says.has(rule))) {
       const other = says.get(kinds[0] as string) as Quad_Object;
       bound(cls, other.value, where);
       out.push(say(kinds[0] as string, other));

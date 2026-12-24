@@ -64,13 +64,17 @@ import {
   type ContactPointTypes,
   detachPoint,
   editPoints,
+  isShared,
   linkNode,
   newBlankNode,
+  type Point,
   phoneIri,
   phoneKey,
   readPoints,
   readPointTypes,
   readTypes,
+  removeNode,
+  valueQuads,
 } from "./contact-points.js";
 import { docOf, httpIriOrUndefined, isHttpIri } from "./iri.js";
 import { storeToTurtle } from "./task.js";
@@ -106,7 +110,6 @@ import {
   VCARD_STREET_ADDRESS,
   VCARD_TITLE,
   VCARD_URL,
-  VCARD_VALUE,
   VCARD_WEB_ID,
   VCARD_WORK,
   xsd,
@@ -460,14 +463,16 @@ export class Contact extends TermWrapper {
   /**
    * `vcard:bday` — the birthday as `YYYY-MM-DD`. Reads any literal whose value starts with a
    * real calendar date (an `xsd:date`, an `xsd:dateTime` or a plain string); anything else is
-   * not a birthday. Writes an `xsd:date` literal; a value that is not a real date throws.
+   * not a birthday. Writes an `xsd:date` literal; a value that is not a real date throws. Writing
+   * the value that is read changes nothing, and clearing it leaves a {@link birthdayMonthDay}.
    */
   get birthday(): string | undefined {
-    return birthdayOrUndefined(OptionalFrom.subjectPredicate(this, VCARD_BDAY, LiteralAs.string));
+    return this.firstBirthday(birthdayOrUndefined);
   }
   set birthday(value: string | undefined) {
     if (value !== undefined && birthdayOrUndefined(value) !== value)
       throw new TypeError("A birthday is a calendar date (YYYY-MM-DD).");
+    if (value === this.birthday) return;
     OptionalAs.object(
       this,
       VCARD_BDAY,
@@ -481,16 +486,9 @@ export class Contact extends TermWrapper {
    * Reads any literal in that form and writes an `xsd:gMonthDay`. Clearing it leaves a full date.
    */
   get birthdayMonthDay(): string | undefined {
-    if (this.birthday !== undefined) return undefined;
-    for (const { object } of this.dataset.match(
-      this as unknown as Term,
-      this.factory.namedNode(VCARD_BDAY),
-    )) {
-      const value =
-        object.termType === "Literal" ? birthdayMonthDayOrUndefined(object.value) : undefined;
-      if (value !== undefined) return value;
-    }
-    return undefined;
+    return this.birthday === undefined
+      ? this.firstBirthday(birthdayMonthDayOrUndefined)
+      : undefined;
   }
   set birthdayMonthDay(value: string | undefined) {
     if (value !== undefined && birthdayMonthDayOrUndefined(value) !== value)
@@ -502,6 +500,17 @@ export class Contact extends TermWrapper {
       value === undefined ? undefined : ([xsd("gMonthDay"), value] as [string, string]),
       LiteralFrom.datatypeTuple,
     );
+  }
+
+  private firstBirthday(read: (value: string) => string | undefined): string | undefined {
+    for (const { object } of this.dataset.match(
+      this as unknown as Term,
+      this.factory.namedNode(VCARD_BDAY),
+    )) {
+      const value = object.termType === "Literal" ? read(object.value) : undefined;
+      if (value !== undefined) return value;
+    }
+    return undefined;
   }
 
   /** `vcard:title` — the contact's job title. */
@@ -727,8 +736,7 @@ export class Contact extends TermWrapper {
     if (!edges.length) return;
     for (const edge of edges) this.dataset.delete(edge);
     if (node.termType !== "BlankNode" && node.termType !== "NamedNode") return;
-    if (node.equals(this as unknown as Term) || this.dataset.match(null, null, node).size) return;
-    for (const inner of [...this.dataset.match(node)]) this.dataset.delete(inner);
+    removeNode(this, node);
   }
 
   /** Add one address as a new blank node with its kind and trimmed, non-empty field literals. */
@@ -756,8 +764,8 @@ export class Contact extends TermWrapper {
    */
   get webId(): string | undefined {
     const explicit = this.webIdPoints();
-    for (const { node } of explicit)
-      for (const { object } of this.dataset.match(node, this.factory.namedNode(VCARD_VALUE)))
+    for (const { edge, node } of explicit)
+      for (const { object } of node ? valueQuads(this, node) : [edge])
         if (
           (object.termType === "NamedNode" || object.termType === "Literal") &&
           isRdfHttpIri(object.value) &&
@@ -783,18 +791,31 @@ export class Contact extends TermWrapper {
       : readPoints(this, [VCARD_URL], isHttpIri).filter(({ values }) =>
           values.some(({ object }) => object.value === current),
         );
+    // A node that already holds the WebID only needs to be marked, and keeps the rest.
+    const [only] = replaced;
+    if (current === wanted && only?.node && only.values.length === 1 && !isShared(this, only)) {
+      const node = new TermWrapper(only.node, this.dataset, this.factory);
+      SetFrom.subjectPredicate(node, rdf("type"), NamedNodeAs.string, NamedNodeFrom.string).add(
+        VCARD_WEB_ID,
+      );
+      return;
+    }
     for (const point of replaced) detachPoint(this, point);
     if (wanted !== undefined || this.webId !== undefined)
       addPoint(this, VCARD_URL, [VCARD_WEB_ID], wanted);
   }
 
-  private webIdPoints() {
+  /**
+   * The links to a `vcard:WebId`. Without a `node`, the link leads to the WebID itself; a node of
+   * the contact's own document that has no value is one that records a cleared WebID.
+   */
+  private webIdPoints(): Point[] {
     return readPoints(this, [VCARD_URL], isWebAddress).flatMap((point) => {
       const { object } = point.edge;
-      return (object.termType === "BlankNode" || object.termType === "NamedNode") &&
-        readTypes(this, object).includes(VCARD_WEB_ID)
-        ? [{ ...point, node: object }]
-        : [];
+      if (object.termType !== "BlankNode" && object.termType !== "NamedNode") return [];
+      if (!readTypes(this, object).includes(VCARD_WEB_ID)) return [];
+      const own = object.value.split("#")[0] === this.value.split("#")[0];
+      return [point.node || !own ? point : { ...point, node: object }];
     });
   }
 
@@ -814,9 +835,14 @@ export class Contact extends TermWrapper {
 
   private websitePoints(webId: string | undefined) {
     const explicit = new Set(this.webIdPoints().map(({ edge }) => edge.object.value));
-    return readPoints(this, WEBSITE, (value) => isWebAddress(value) && value !== webId).filter(
+    return readPoints(this, WEBSITE, (value) => this.isWebsite(value, webId)).filter(
       ({ edge }) => !explicit.has(edge.object.value),
     );
+  }
+
+  /** Not the WebID, also when it is spelt another way (`https://a.example`). */
+  private isWebsite(value: string, webId: string | undefined): boolean {
+    return isWebAddress(value) && httpIriOrUndefined(value) !== webId;
   }
 
   /**
@@ -835,7 +861,7 @@ export class Contact extends TermWrapper {
         .filter((value) => value !== undefined && value !== webId)
         .map((value) => ({ value: escapeIri(value as string) })),
       {
-        accept: (value) => isWebAddress(value) && value !== webId,
+        accept: (value) => this.isWebsite(value, webId),
         key,
         add: ({ value }) =>
           SetFrom.subjectPredicate(this, VCARD_URL, NamedNodeAs.string, NamedNodeFrom.string).add(
