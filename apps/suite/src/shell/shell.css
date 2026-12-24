@@ -183,3 +183,96 @@
     overflow: visible;
   }
 }
+
+/* AUTHORED-BY Claude Opus 5.6: one size for the page's own name, in every app. A name inside an
+   app's toolbar keeps the toolbar's size. */
+.suite-shell .suite-main
+  :is(
+    [data-page-heading]:not(.drv-preview-title, .chat-room-heading *),
+    .con-list-heading h1,
+    .hlt-page-header h1,
+    .mon-page h1,
+    .notes-page-heading h1,
+    .tsk-view-header h1
+  ) {
+  font-size: var(--text-xl);
+  line-height: var(--lh-xl);
+  letter-spacing: var(--tracking-xl);
+  font-weight: 600;
+}
+@media (min-width: 768px) {
+  .suite-shell .suite-main .cal-range {
+    font-size: var(--text-xl);
+    line-height: var(--lh-xl);
+  }
+}
+/* The main "New" action fills the top of the sidebar wherever an app has it there. */
+.suite-shell
+:is(.drv-new, .media-sidebar > [data-slot="button"], .pho-upload-desktop > [data-slot]) {
+  width: 100%;
+}
+@media (max-width: 767px) {
+  /* The phone's create button: one round shape, whichever app draws it. */
+  .suite-shell.suite-shell
+  :is(
+    .bkm-fab,
+    .con-new-contact,
+    .create-button-phone,
+    .docs-fab,
+    .drv-fab,
+    .fm-fab,
+    .jn-fab,
+    .mail-compose-button,
+    .media-add,
+    .mon-fab,
+    .mus-fab,
+    .notes-fab,
+    .pho-upload-mobile > button,
+    .pub-fab,
+    .sht-fab,
+    .sld-fab,
+    .tsk-fab,
+    .wb-fab
+  ) {
+    width: 56px;
+    height: 56px;
+    border-radius: var(--radius-full);
+    box-shadow: var(--shadow-2);
+  }
+  /* Messages stay clear of the tab bar, and of that button where there is one. */
+  html:has(.suite-tabbar-slot) [data-sonner-toaster][data-y-position="bottom"] {
+    bottom: calc(56px + var(--space-4) + var(--phone-bottom, env(safe-area-inset-bottom, 0px)));
+  }
+  html:has(
+      .suite-shell
+        :is(
+          .bkm-fab,
+          .con-new-contact,
+          .create-button-phone,
+          .docs-fab,
+          .drv-fab,
+          .fm-fab,
+          .jn-fab,
+          .mail-compose-button,
+          .media-add,
+          .mon-fab,
+          .mus-fab,
+          .notes-fab,
+          .pho-upload-mobile,
+          .pub-fab,
+          .sht-fab,
+          .sld-fab,
+          .tsk-fab,
+          .wb-fab
+        )
+    )
+    [data-sonner-toaster][data-y-position="bottom"] {
+    bottom: calc(
+      56px +
+      var(--space-4) +
+      56px +
+      var(--space-4) +
+      var(--phone-bottom, env(safe-area-inset-bottom, 0px))
+    );
+  }
+}
