@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, Sheet, SheetContent, SheetDescription, SheetTitle, toast } from "@jeswr/suite-ui";
 import {
@@ -28,6 +29,7 @@ export function ApprovalKeySetupSheet({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const setupButton = useRef<HTMLButtonElement>(null);
+  const opener = useRef<HTMLElement>(null);
   const [mobile, setMobile] = useState(false);
   useEffect(() => {
     const media = matchMedia("(max-width: 767px)");
@@ -63,7 +65,15 @@ export function ApprovalKeySetupSheet({
         showCloseButton={!busy}
         onOpenAutoFocus={(event) => {
           event.preventDefault();
+          opener.current = document.activeElement as HTMLElement | null;
           setupButton.current?.focus();
+        }}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          opener.current?.focus();
+          // What opened this may be gone, or busy with what it was waiting to do.
+          if (document.activeElement === document.body)
+            document.getElementById("main-content")?.focus();
         }}
       >
         <SheetTitle>

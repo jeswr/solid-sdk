@@ -17,6 +17,7 @@ const memory = createAgentMemory({
   loadMandate, // verifies the current mandate, revocation and its signed memoryScope
   queueApproval, // durable idempotent upsert of kind: "remember", keyed by id
   webIdKeyResolver, // authoritative owner assertionMethod resolver
+  loadRefused, // terms the owner refused: in the pod now, or seen before by this host
   shapes, // canonical knowledge-graph/shapes.ttl; supplied locally, never fetched
 });
 
@@ -42,6 +43,58 @@ const memories = await memory.recall({
   about: ownerWebId, purpose: "https://w3id.org/dpv#Personalisation", limit: 20,
 });
 ```
+
+## The contract both sides share
+
+`@jeswr/agent-memory/contract` is browser-safe. The daemon and the suite's Agent app both use
+it, so what the owner signs is what recall checks:
+
+- `memoryTermsDigest({ ownerWebId, agentId, pending, target, trig })` is the digest an approval
+  signs, over the exact stored text, both addresses, the owner and the agent. `memoryTarget`,
+  `memoryPending` and `approvalEvidenceUrl` give the addresses; `decodeMemory` reads bytes
+  without loss.
+- `readOwnerMemory(terms, container)` returns the fact, where it was said, its categories and
+  its time, or `undefined` when the file says anything more. It writes those fields out again
+  and compares the canonical RDF. An app must not offer to approve a memory it can't read this
+  way. Comments and layout are not compared, and recall never returns them.
+- `prepareOwnerMemory(...)` writes the owner's own words the way `proposeRemember` does, for an
+  app that signs them on the spot. The same recall checks apply to it.
+- `checkRememberFact` and `rememberClaim` are the rules for words the owner typed.
+
+### How long an approval lasts
+
+Recall verifies the owner's approval every time, so a memory is used only while that approval
+is valid. The app signs approvals of memories for 100 years (`memoryApprovalExpiry`). No check
+is loosened for this: `verifyApproval` has never had a maximum, and signature, owner key, exact
+bytes, destination and expiry are checked on each recall as before. A long validity gives the
+agent no more authority either. An approval of a message lets something happen, so it should
+lapse. An approval of a memory covers one text at one address for one owner and one agent, and
+can't be used for anything else. The owner ends it in one of two ways. Forget signs a refusal of
+that address and deletes the files. Removing the signing key from the profile stops every memory
+signed with that key until the owner approves it again. Whether a memory may be used at all is
+still up to the current permissions, which do expire.
+
+### What Forget guarantees
+
+Deleting the files is not enough: another app, a backup or a sync tool that kept the memory and
+its approval could write both back. So a refusal ends every approval of anything at the memory's
+address, in any order and whatever the dates. It covers the address and not only the exact words,
+because another app can change the words before the owner presses Forget and put the approved ones
+back afterwards. `refusedMemories(documents, container, verify)` reads the refusals, by the address
+where the memory waited and by terms digest. `isRefused` looks a memory up in them, and `recall` and
+`approveRemember` skip whatever `loadRefused` returns.
+
+- The refusal is a file in the pod too. Someone who can write there can delete it and then put the
+  memory back. The daemon therefore keeps every verified refusal it has seen on its own disk, and
+  goes on refusing. It reads refusals on each pass and each recall. A refusal that was deleted
+  before the daemon saw it is lost, as is the daemon's own record if its folder is deleted, and the
+  app, which has no such record, may then show the memory as approved.
+- A refusal whose key can't be found still counts while its file is there. A forged one can
+  therefore stop a memory, which is no more than deleting the memory would do.
+- To remember the same words again, make a new memory (`prepareOwnerMemory` with a new `batchId`,
+  or a new `/remember`). It has a new address, which was never refused.
+- Declining a request refuses its address too, so a memory that was already kept there ends with it.
+- A device without a signing key can only delete the files. That does not stop a kept copy.
 
 The host must provision owner-private `memory/` and `memory/pending/` containers
 before use. This package never creates or changes ACLs, loads credentials, calls
@@ -107,6 +160,7 @@ preference nanopubs. It still requires signed approval and SHACL before recall.
 A deterministic owner-specific filename makes the import one-time across process
 restarts and concurrent instances, even if a later source revision is supplied.
 Pending retries requeue the original bytes; approved imports are never rewritten.
+After the owner refused or forgot an import, the next call stages one at a new address.
 The host's approval queue must be durable/idempotent. Ordinary proposals remain
 pending if queue publication fails; the host can discover and requeue their TriG.
 

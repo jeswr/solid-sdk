@@ -51,6 +51,7 @@ function validateMessage(message: SearchMessage, ids: Set<string>): void {
     message.createdAt < -62_135_596_800_000 ||
     message.createdAt > 253_402_300_799_999 ||
     typeof message.hasAttachment !== "boolean" ||
+    (message.hasLink !== undefined && typeof message.hasLink !== "boolean") ||
     (message.inReplyTo !== null && !nonblank(message.inReplyTo)) ||
     ids.has(message.id)
   ) {
@@ -114,7 +115,7 @@ function filterMatches(
     case "has":
       if (term.value === "attachment") return message.hasAttachment;
       if (term.value === "mention") return hasMention(message.text);
-      return hasLink(message.text);
+      return message.hasLink === true || hasLink(message.text);
     case "is":
       return message.inReplyTo !== null;
   }

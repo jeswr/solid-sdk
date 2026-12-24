@@ -1,0 +1,297 @@
+// AUTHORED-BY Claude Opus 5.6
+import { refuseRedirects } from "@jeswr/guarded-fetch";
+import { createAccessClient } from "@jeswr/pod-access";
+import {
+  type AgentRef,
+  isRoleError,
+  type PrincipalModes,
+  readAccessModes,
+  setGrants,
+} from "@jeswr/pod-access/roles";
+import { type StorageClient, StorageError } from "@jeswr/storage-client";
+import type { PodSession } from "@/lib/session/pod-session";
+import { answersFolder, formDocument } from "../form-url";
+import { discard } from "./store";
+
+/** Who may read a form and add an answer to it. */
+export type Audience =
+  | { kind: "anyone" }
+  | { kind: "signed-in" }
+  | { kind: "people"; webIds: readonly string[] };
+export type FormAccess =
+  /** `unopened`: nobody has ever been able to answer it. */
+  | { status: "closed"; unopened?: true }
+  | { status: "open"; audience: Audience }
+  /** Shared some other way, such as from Files. Nothing is changed until the owner says so. */
+  | { status: "custom" };
+
+export type FormAccessProblem =
+  | "unsupported"
+  | "unknown"
+  | "custom"
+  | "not-private"
+  | "failed"
+  | "stuck-open";
+export class FormAccessError extends Error {
+  constructor(
+    readonly problem: FormAccessProblem,
+    options?: ErrorOptions,
+  ) {
+    super(
+      {
+        unsupported:
+          "Your storage can't let people add answers without also letting them see other people's, so this form can't be opened here.",
+        unknown: "Couldn't check who can answer. Try again.",
+        custom: "This form is already shared in another way. Make it private first, then open it.",
+        "not-private":
+          "Your storage didn't keep answers private when we checked, so the form was closed again.",
+        failed: "Couldn't change who can answer. Below is how the form is shared now. Try again.",
+        "stuck-open":
+          "We couldn't close this form, so people may still be able to answer. Close it again, or check its sharing in Files.",
+      }[problem],
+      options,
+    );
+    this.name = "FormAccessError";
+  }
+}
+export const MAX_PEOPLE = 50;
+
+type Mode = PrincipalModes["modes"][number];
+const agents = (audience: Audience): AgentRef[] =>
+  audience.kind === "anyone"
+    ? [{ type: "public" }]
+    : audience.kind === "signed-in"
+      ? [{ type: "authenticated" }]
+      : audience.webIds.map((id) => ({ type: "webid", id }));
+const kindOf = (url: string) => ({
+  kind: url.endsWith("/") ? ("folder" as const) : ("resource" as const),
+});
+const nameOf = (agent: AgentRef) => ("id" in agent ? `${agent.type}:${agent.id}` : agent.type);
+
+/** Who other than the owner has access, provided each has exactly `mode` and nothing else. */
+function onlyWith(principals: readonly PrincipalModes[], owner: string, mode: Mode) {
+  const others = principals.filter(
+    ({ agent, modes }) => modes.length && !(agent.type === "webid" && agent.id === owner),
+  );
+  return others.every(({ modes }) => modes.length === 1 && modes[0] === mode)
+    ? others.map(({ agent }) => agent)
+    : undefined;
+}
+function audienceOf(found: readonly AgentRef[]): Audience | undefined {
+  const [first] = found;
+  if (found.length === 1 && first?.type === "public") return { kind: "anyone" };
+  if (found.length === 1 && first?.type === "authenticated") return { kind: "signed-in" };
+  const webIds = found.flatMap((agent) => (agent.type === "webid" ? [agent.id] : []));
+  return webIds.length === found.length ? { kind: "people", webIds } : undefined;
+}
+
+export interface FormAccessControl {
+  read(shape: string): Promise<FormAccess>;
+  open(shape: string, audience: Audience): Promise<FormAccess>;
+  /** Only the owner can open the form or its answers afterwards, whoever could before. */
+  close(shape: string): Promise<void>;
+}
+
+/**
+ * Opens a form for answers: its audience can read the form's own document, and can add documents
+ * to its answers folder. They cannot list that folder, or read, change or remove what is in it:
+ * what is inside inherits access for the owner alone. Only Web Access Control, where adding is a
+ * permission of its own (Append), is supported; every other storage is refused.
+ */
+export function createFormAccess(
+  storage: StorageClient,
+  session: Pick<PodSession, "fetch" | "webId" | "storageUrl" | "mode"> & {
+    publicFetch?: typeof fetch;
+  },
+): FormAccessControl {
+  const { webId, storageUrl: root } = session;
+  const fetch = refuseRedirects(session.fetch);
+  const roles = { fetch, root, webId, model: "wac" as const };
+  // Every change below goes through the role functions first, which refuse anything but WAC, so the
+  // storage is known to use it by the time this client writes.
+  const grants = createAccessClient({
+    storage: {
+      ...storage,
+      features: {
+        ...storage.features,
+        accessControl: {
+          state: "available",
+          evidence: "pod-access:setGrants(wac)",
+          detail: { model: "wac" },
+        },
+      },
+    },
+  });
+  const seal = async (url: string) => {
+    // An open answers folder gives people Append on itself but nothing inside it, which the role
+    // functions refuse to edit as one folder. Take those people out first.
+    const { resource, governedBy } = await readAccessModes(url, { ...roles, ...kindOf(url) });
+    if (governedBy === url)
+      for (const { agent } of resource)
+        if (agent.type === "public") await grants.revoke(url, { public: true });
+        else if (agent.type === "authenticated") await grants.revoke(url, { authenticated: true });
+        else if (agent.id !== webId) await grants.revoke(url, agent.id);
+    const { failed } = await setGrants(
+      [url],
+      [{ agent: { type: "webid", id: webId }, role: "manager", inherited: false, source: url }],
+      { ...roles, ...kindOf(url), ownOnly: true },
+    );
+    if (failed[0]) throw failed[0].error;
+  };
+  const exists = async (url: string) => {
+    try {
+      await storage.head(url, { revalidate: true });
+      return true;
+    } catch (error) {
+      if (error instanceof StorageError && error.code === "not-found") return false;
+      throw error;
+    }
+  };
+  const places = (shape: string) => ({ form: formDocument(shape), folder: answersFolder(shape) });
+
+  async function read(shape: string): Promise<FormAccess> {
+    const { form, folder } = places(shape);
+    const hasFolder = await exists(folder);
+    const [document, answers] = await Promise.all([
+      readAccessModes(form, roles),
+      hasFolder ? readAccessModes(folder, { ...roles, ...kindOf(folder) }) : undefined,
+    ]);
+    const readers = onlyWith(document.resource, webId, "read");
+    const senders = onlyWith(answers?.resource ?? [], webId, "append");
+    // Nobody but the owner may have any access to what is inside the folder.
+    const inside = onlyWith(answers?.members ?? [], webId, "append");
+    if (!readers || !senders || !inside || inside.length) return { status: "custom" };
+    const names = (found: readonly AgentRef[]) => found.map(nameOf).sort().join("\n");
+    if (names(readers) !== names(senders)) return { status: "custom" };
+    // Opening a form for the first time makes its answers folder.
+    if (!senders.length)
+      return hasFolder ? { status: "closed" } : { status: "closed", unopened: true };
+    const audience = audienceOf(senders);
+    return audience ? { status: "open", audience } : { status: "custom" };
+  }
+
+  /** Ask the storage as a visitor would, rather than trusting the rules that were written. */
+  async function check(shape: string, audience: Audience): Promise<boolean> {
+    const { publicFetch } = session;
+    // The demo's storage is this browser's own: there is no visitor to ask as.
+    if (session.mode === "demo" || !publicFetch) return true;
+    const { form, folder } = places(shape);
+    const visit = refuseRedirects(publicFetch);
+    const sees = async (url: string) =>
+      (await visit(url, { credentials: "omit", cache: "no-store" })).ok;
+    if ((await sees(form)) !== (audience.kind === "anyone")) return false;
+    if (await sees(folder)) return false;
+    // Add a stand-in answer in the way the audience will, and look for it as a visitor.
+    const name = `check-${crypto.randomUUID()}.ttl`;
+    const sent = await (audience.kind === "anyone" ? visit : fetch)(folder, {
+      method: "POST",
+      headers: { "content-type": "text/turtle", slug: name },
+      body: "",
+      ...(audience.kind === "anyone" ? { credentials: "omit" as const } : {}),
+    });
+    const named = new URL(sent.headers.get("location") ?? name, folder).href;
+    const stored = named.startsWith(folder) ? named : new URL(name, folder).href;
+    if (!sent.ok) return false;
+    try {
+      return !(await sees(stored));
+    } finally {
+      await discard(storage, stored);
+    }
+  }
+
+  async function close(shape: string) {
+    const { form, folder } = places(shape);
+    // Answers stop first. Both are tried even if one fails, so that as little as possible is left.
+    const sealFolder = async () => {
+      if (await exists(folder)) await seal(folder);
+    };
+    const done = [await settle(sealFolder()), await settle(seal(form))];
+    const failure = done.find((result) => result.status === "rejected");
+    if (failure) throw failure.reason;
+    if ((await read(shape)).status !== "closed") throw new FormAccessError("stuck-open");
+  }
+
+  return {
+    async read(shape) {
+      try {
+        return await read(shape);
+      } catch (cause) {
+        throw refusal(cause, "unknown");
+      }
+    },
+    async close(shape) {
+      try {
+        await close(shape);
+      } catch (cause) {
+        throw refusal(cause, "stuck-open");
+      }
+    },
+    async open(shape, audience) {
+      const { form, folder } = places(shape);
+      if (storage.protocol !== "solid") throw new FormAccessError("unsupported");
+      const wanted = agents(audience);
+      if (!wanted.length || wanted.length > MAX_PEOPLE) throw new FormAccessError("failed");
+      try {
+        // This also finds out, before anything is made, whether the storage can do it at all.
+        if ((await read(shape)).status === "custom") throw new FormAccessError("custom");
+        if (!(await exists(folder))) {
+          const parent = new URL("..", folder).href;
+          const name = decodeURIComponent(folder.slice(parent.length, -1));
+          await storage.create(parent, null, { kind: "container", name });
+        }
+        // Start from private, so that anyone who is not in the new audience loses access.
+        await seal(folder);
+        await seal(form);
+      } catch (cause) {
+        throw refusal(cause, "failed");
+      }
+      try {
+        // Answers can be added before anyone can see the form, never the other way round.
+        for (const [url, mode] of [
+          [folder, "append"],
+          [form, "read"],
+        ] as const)
+          for (const agent of wanted)
+            await grants.share(
+              url,
+              {
+                agent:
+                  agent.type === "public"
+                    ? { public: true }
+                    : agent.type === "authenticated"
+                      ? { authenticated: true }
+                      : (agent as { id: string }).id,
+                modes: [mode],
+              },
+              { inherit: false },
+            );
+        const now = await read(shape);
+        if (
+          now.status !== "open" ||
+          agents(now.audience).map(nameOf).sort().join() !== wanted.map(nameOf).sort().join() ||
+          !(await check(shape, audience))
+        )
+          throw new FormAccessError("not-private");
+        return now;
+      } catch (cause) {
+        try {
+          await close(shape);
+        } catch {
+          throw new FormAccessError("stuck-open", { cause });
+        }
+        throw refusal(cause, "failed");
+      }
+    },
+  };
+}
+
+async function settle(work: Promise<void>): Promise<PromiseSettledResult<void>> {
+  const [result] = await Promise.allSettled([work]);
+  return result;
+}
+function refusal(cause: unknown, otherwise: FormAccessProblem): FormAccessError {
+  if (cause instanceof FormAccessError) return cause;
+  if (isRoleError(cause) && cause.code === "unsupported")
+    return new FormAccessError("unsupported", { cause });
+  return new FormAccessError(otherwise, { cause });
+}

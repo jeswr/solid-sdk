@@ -159,8 +159,9 @@ async function submit() {
 const refocus = () => act(async () => mocks.notify("https://pod.example/places/places/"));
 const pressEscape = () => key(document.activeElement ?? document.body, "Escape");
 async function openApp() {
-  await mount(h(PlacesApp));
+  const app = await mount(h(PlacesApp));
   await act(async () => vi.waitFor(() => expect(text()).toContain("1 visit")));
+  return app;
 }
 
 it.each([
@@ -195,6 +196,53 @@ it("does not write a form over a change made elsewhere, and keeps its text", asy
   expect(repo.savePlace).not.toHaveBeenCalled();
   expect(failed).toHaveBeenCalledWith(expect.stringContaining("changed somewhere else"));
   expect(field("Notes")?.value).toBe("From the desk");
+});
+// Closing the page on a change that had not reached the pod lost it without a word.
+it("asks before the page closes while something deleted is put back, also after leaving", async () => {
+  const repo = setup();
+  const shown = vi.spyOn(toast, "success");
+  const asks = () => !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+  const record = { kind: "Visit", url: visit.url, data: visit.data, body: "" } as const;
+  repo.removePlace.mockImplementationOnce(async (_place, _visits, removed) => removed?.(record));
+  let finish = () => {};
+  repo.restore.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const { unmount } = await openApp();
+  expect(asks()).toBe(false);
+  await click(named("Delete place"));
+  expect(asks()).toBe(false);
+  const [, options] = shown.mock.lastCall as unknown as [
+    string,
+    { action: { onClick: () => void } },
+  ];
+  await act(async () => options.action.onClick());
+  expect(asks()).toBe(true);
+  await unmount();
+  expect(asks()).toBe(true);
+  await act(async () => finish());
+  expect(asks()).toBe(false);
+});
+it("leaves the address of another app alone when a visit is saved after leaving", async () => {
+  const repo = setup();
+  let finish = () => {};
+  repo.addVisit.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve(visit);
+      }),
+  );
+  const { unmount } = await openApp();
+  await click(named("New visit"));
+  await submit();
+  expect(repo.addVisit).toHaveBeenCalledOnce();
+  await unmount();
+  window.history.replaceState(null, "", "/trips?view=past");
+  await act(async () => finish());
+  expect(`${window.location.pathname}${window.location.search}`).toBe("/trips?view=past");
 });
 it("asks before an edit is lost to another page or the close button", async () => {
   setup();

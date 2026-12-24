@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex
 "use client";
-import { Button, Input, Popover, PopoverAnchor } from "@jeswr/suite-ui";
+import { Button, Input, Popover } from "@jeswr/suite-ui";
 import type { Editor } from "@tiptap/react";
 import { useEffect, useId, useRef, useState } from "react";
 import type { RichImageTransfer } from "../editor/image-transfer";
@@ -10,6 +10,7 @@ import { imageCaption } from "../lib/editor/image-figure";
 import { uploadPodImage } from "../lib/editor/image-upload";
 import { insertionAnchor } from "../lib/editor/insertion-anchor";
 import { docContainerUrls } from "../lib/model";
+import { SelectionAnchor } from "./editor-anchor";
 import { EditorPopoverContent } from "./editor-popover-content";
 export function ImageUpload({
   editor,
@@ -146,9 +147,7 @@ export function ImageUpload({
         if (!open && state !== "uploading") cancel();
       }}
     >
-      <PopoverAnchor asChild>
-        <span className="docs-popover-anchor" />
-      </PopoverAnchor>
+      <SelectionAnchor editor={editor} />
       <EditorPopoverContent editor={editor} aria-label="Image alt text" className={className}>
         <form
           className="docs-form"

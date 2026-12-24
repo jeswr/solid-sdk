@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { checkNative } from "../scripts/check-native.mjs";
-import { addCsp, assertCspHashes, wasmModule, writeCsp } from "../scripts/csp-hashes.mjs";
+import { addCsp, assertCspHashes, writeCsp } from "../scripts/csp-hashes.mjs";
 import { nativeSettings } from "../scripts/native-settings.mjs";
 
 const inline = 'self.__next_f.push([1,"Flight data"]);';
@@ -20,8 +20,8 @@ it("hashes every inline bootstrap and Flight script, ahead of all scripts", () =
   expect(result).toContain("img-src https://localhost capacitor://localhost");
   expect(result).not.toContain("'self'");
   expect(result).not.toContain("script-src 'unsafe-inline'");
-  // WebAssembly compiles; JavaScript eval stays refused.
-  expect(/script-src ([^;]+)/.exec(result)?.[1]).toContain("'wasm-unsafe-eval'");
+  // Neither WebAssembly nor JavaScript eval may run.
+  expect(result).not.toContain("'wasm-unsafe-eval'");
   expect(result).not.toContain("'unsafe-eval'");
   // Runtime-inserted <style> bodies cannot be hashed, so style elements are inline-allowed and
   // no style hash may appear (a hash would silently disable 'unsafe-inline').
@@ -88,9 +88,12 @@ it("checks all exported pages, fixture markers and the actual byte budget", asyn
     await writeFile(join(root, "index.html"), html);
     await writeFile(join(root, "404.html"), "<html><head></head><body>404</body></html>");
     await writeFile(join(root, "chunk.js"), "safe");
-    await expect(writeCsp(root)).rejects.toThrow("drop 'wasm-unsafe-eval'");
+    // A WebAssembly module could not run under this policy, so the build says so.
+    const wasm = join(root, "_next/static/media/sparq_wasm_bg.0a1b2c3d.wasm");
     await mkdir(join(root, "_next/static/media"), { recursive: true });
-    await writeFile(join(root, "_next/static/media/sparq_wasm_bg.0a1b2c3d.wasm"), "wasm");
+    await writeFile(wasm, "wasm");
+    await expect(writeCsp(root)).rejects.toThrow("needs 'wasm-unsafe-eval'");
+    await rm(wasm);
     await writeCsp(root);
     const output = await readFile(join(root, "index.html"), "utf8");
     expect(output).toContain("Content-Security-Policy");
@@ -157,7 +160,6 @@ it.each([
   const policy = /content="([^"]*)"/.exec(result)?.[1] ?? "";
   const unsafe = result.replace(policy, `${policy}; ${directive} ${keyword}`);
   expect(() => assertCspHashes(unsafe)).toThrow("Unsafe script keyword");
-  // 'wasm-unsafe-eval' only allows WebAssembly compilation and stays accepted.
   expect(() => assertCspHashes(result)).not.toThrow();
 });
 
@@ -175,14 +177,4 @@ it("checks default-src for unsafe keywords and requires exactly one script-src",
   );
   // script-src-elem and script-src-attr are separate directives, not a second script-src.
   expect(result).toContain("script-src-attr 'none'");
-});
-
-it("keeps 'wasm-unsafe-eval' tied to the sparq_wasm_bg module", () => {
-  for (const path of [
-    "/www/_next/static/media/sparq_wasm_bg.1b2c.wasm",
-    "C:\\www\\sparq_wasm_bg.wasm",
-  ])
-    expect(wasmModule.test(path)).toBe(true);
-  for (const path of ["/www/other_bg.wasm", "/www/sparq_wasm_bg.js", "/sparq_wasm_bg/x.wasm"])
-    expect(wasmModule.test(path)).toBe(false);
 });

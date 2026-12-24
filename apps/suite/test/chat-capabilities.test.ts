@@ -14,6 +14,7 @@ vi.mock("../src/apps/chat/components/chat-app", () => ({
   RoomName: ({ room }: { room: { name: string } }) => room.name,
   ChatFailure: () => h("p", { role: "alert" }, "Can't open this room"),
   ChatEmpty: () => h("p", null, "No conversations yet"),
+  useNarrow: () => false,
 }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
@@ -90,7 +91,7 @@ it("sends no invitation without notifyAgents, and the invite step says to share 
   await vi.waitFor(
     () =>
       expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
-        "Your storage can’t send invitations, so share this link",
+        "This is a demo pod, so nothing has been sent to",
       ),
     { timeout: 5000 },
   );
@@ -133,7 +134,7 @@ it("disables Attach while offline, since an upload is not queued", async () => {
   };
   const view = await mount(h(ChatProvider, { session: demo(pod), children: h(Composer, props) }));
   const button = () =>
-    view.host.querySelector('button[aria-label="Attach file"]') as HTMLButtonElement;
+    view.host.querySelector('button[aria-label="Attach files"]') as HTMLButtonElement;
   expect(navigator.onLine).toBe(false);
   expect(button().getAttribute("aria-disabled")).toBe("true");
   expect(

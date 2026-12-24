@@ -1,27 +1,25 @@
 // AUTHORED-BY Claude Opus 5.6
 import { refuseRedirects } from "@jeswr/guarded-fetch";
-import * as shaclForms from "@jeswr/shacl-forms";
-import { createPodClient } from "@jeswr/storage-client";
+import { createPodClient, type StorageClient } from "@jeswr/storage-client";
 import { containerExists } from "@/lib/existing-container";
 import { ownerOnlyContainers } from "@/lib/private-container";
 import { sessionCapabilitiesCache } from "@/lib/session/capabilities-cache";
 import type { PodSession } from "@/lib/session/pod-session";
-import { openDemoFormsStore } from "./demo-store";
-import { createPodFormsStore } from "./pod-store";
-import type { FormsStore } from "./store";
+import { createFormAccess, type FormAccessControl } from "./access";
+import { createFormsStore, type FormsStore } from "./store";
 
 const CONTAINER = '<http://www.w3.org/ns/ldp#BasicContainer>; rel="type"';
 
-/**
- * The Forms store for a signed-in person: their own pod's `forms/`, with answers under
- * `forms/responses/`. Both folders are made on first use and must be the owner's alone, so an
- * answer is never written into a folder that somebody else can read.
- */
-export async function openFormsStore(session: PodSession): Promise<FormsStore> {
-  if (session.mode === "demo") return openDemoFormsStore(session);
+export interface FormsLibrary {
+  store: FormsStore;
+  access: FormAccessControl;
+}
+
+/** Make sure a folder exists and is the owner's alone. Says whether it was made just now. */
+function privateFolders(session: PodSession) {
   const transport = refuseRedirects(session.fetch);
   const privacy = ownerOnlyContainers(session, "Forms");
-  const ensure = async (path: string) => {
+  return async (path: string): Promise<{ url: string; created: boolean }> => {
     const url = new URL(path, session.storageUrl).href;
     const response = await transport(url, {
       method: "PUT",
@@ -31,26 +29,48 @@ export async function openFormsStore(session: PodSession): Promise<FormsStore> {
     if (!response.ok && !containerExists(response))
       throw new Error("Couldn't prepare the forms folder");
     await privacy.require(url, response.ok);
-    return url;
+    return { url, created: response.ok };
   };
-  const formsContainer = await ensure("forms/");
-  const responsesContainer = await ensure("forms/responses/");
+}
+async function openStorage(session: PodSession): Promise<StorageClient> {
   const { storage } = await createPodClient({
     fetch: session.fetch,
     storage: session.storageUrl,
     capabilities: await sessionCapabilitiesCache(session),
   });
-  return createPodFormsStore({
+  return storage;
+}
+
+/** One opening per session: a second screen must not see a folder that is still being set up. */
+const opened = new WeakMap<typeof fetch, Promise<FormsLibrary>>();
+export function openForms(session: PodSession): Promise<FormsLibrary> {
+  let library = opened.get(session.fetch);
+  if (!library) {
+    library = openLibrary(session);
+    opened.set(session.fetch, library);
+    library.catch(() => opened.delete(session.fetch));
+  }
+  return library;
+}
+
+/**
+ * A signed-in person's forms, kept in `forms/` in their own storage. The folder is made on first
+ * use and must be theirs alone: opening one form for answers opens only that form and its own
+ * answers folder. Copies of answers they sent to other people go to `forms/responses/`.
+ */
+async function openLibrary(session: PodSession): Promise<FormsLibrary> {
+  const ensure = privateFolders(session);
+  const { url: formsFolder, created } = await ensure("forms/");
+  const storage = await openStorage(session);
+  const store = createFormsStore({
     storage,
-    ownerWebId: session.webId,
-    formsContainer,
-    responsesContainer,
-    runtime: shaclForms,
-    readShapes: (shape) => {
-      const url = new URL(shape);
-      url.hash = "";
-      return storage.readRdf(url.href);
-    },
-    publicFetch: session.publicFetch,
+    formsFolder,
+    copiesFolder: async () => (await ensure("forms/responses/")).url,
   });
+  const access = createFormAccess(storage, session);
+  if (session.mode === "demo") {
+    const { seedForms } = await import("../../demo/sample");
+    await seedForms({ storage, store, access, fresh: created });
+  }
+  return { store, access };
 }

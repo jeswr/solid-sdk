@@ -16,7 +16,8 @@ import {
   UNDO_STILL_SAVING,
   writeMessage,
 } from "../src/apps/contacts/state/controller";
-import { IntentConflictError } from "../src/apps/contacts/state/intents";
+import { IntentConflictError, newIntent } from "../src/apps/contacts/state/intents";
+import { journalPrefix } from "../src/apps/contacts/state/journal";
 import {
   ContactsReadCache,
   contactsCacheKey,
@@ -505,18 +506,29 @@ describe("Contacts outbox replay failures", () => {
     expect(podText(pod, ALICE)).not.toContain("Forbidden");
   });
 
-  it("drops an offline edit that no longer makes a valid contact with the pod's details", async () => {
+  it("saves an offline edit beside an unusual phone number another app added meanwhile", async () => {
     const { controller, pod, outbox, goOffline, reconnect, errors } = await outboxSetup();
     await goOffline();
     await controller.update(ALICE_ID, { name: "Alice B" });
-    // Another app gave Alice a phone number this app does not accept.
     pod.seed(ALICE, podText(pod, ALICE).replace(AlicePhone, "tel:+1555-0100;ext=5"), '"other"');
+    await reconnect();
+    expect(outbox.list()).toEqual([]);
+    expect(errors).not.toHaveBeenCalled();
+    expect(podText(pod, ALICE)).toContain("Alice B");
+    expect(podText(pod, ALICE)).toContain("tel:+1555-0100;ext=5");
+  });
+
+  it("drops a queued edit whose own value isn't valid", async () => {
+    const { controller, pod, outbox, goOffline, reconnect, errors } = await outboxSetup();
+    await goOffline();
+    // Only an altered queue holds one: the form and the controller refuse it before it is queued.
+    outbox.queueUpdate(ALICE, { phones: ["nope"] }, { name: "Alice", phones: [AlicePhone] });
     await reconnect();
     expect(outbox.list()).toEqual([]);
     expect(errors).toHaveBeenCalledWith(
       "Your offline change to “Alice” wasn't saved: with the contact's current details it isn't a valid contact.",
     );
-    expect(podText(pod, ALICE)).not.toContain("Alice B");
+    expect(podText(pod, ALICE)).not.toContain("nope");
     // The next edit, online, is written straight away.
     await controller.update(ALICE_ID, { phones: ["+441234567"] });
     expect(outbox.list()).toEqual([]);
@@ -814,8 +826,13 @@ describe("Contacts outbox replay failures", () => {
     const loads = pod.requests
       .slice(reads)
       .filter((request) => request.url === `${ROOT}contacts/.trash/`);
-    // The reconnecting load, then one reload after all three writes.
-    expect(loads).toHaveLength(2);
+    // Only the reconnecting load; after the writes, one read of what they changed.
+    expect(loads).toHaveLength(1);
+    const after = pod.requests.slice(
+      pod.requests.findLastIndex(({ method }) => method === "PUT") + 1,
+    );
+    expect(after.filter(({ url }) => url === PEOPLE)).toHaveLength(1);
+    expect(after.some(({ url }) => url === FRIENDS)).toBe(false);
     expect(podText(pod, PEOPLE)).toContain("Two");
     expect(errors).not.toHaveBeenCalled();
   });
@@ -830,11 +847,11 @@ describe("Contacts outbox replay failures", () => {
       const response = await fetch(input, init);
       if (init?.method === "PUT" && String(input) === PEOPLE)
         pod.fail = (url, method) =>
-          method === "GET" && url === BOOK ? new Response(null, { status: 500 }) : undefined;
+          method === "GET" && url === PEOPLE ? new Response(null, { status: 500 }) : undefined;
       return response;
     };
     await reconnect();
-    expect(controller.getSnapshot().status).toBe("error");
+    expect(controller.getSnapshot().refreshError).toBeDefined();
     expect(outbox.list()).toHaveLength(2);
     pod.fetch = fetch;
     pod.fail = undefined;
@@ -852,7 +869,7 @@ describe("Contacts outbox replay failures", () => {
       const response = await fetch(input, init);
       if (init?.method === "PUT" && String(input) === PEOPLE)
         pod.fail = (url, method) =>
-          method === "GET" && url === BOOK ? new Response(null, { status: 500 }) : undefined;
+          method === "GET" && url === PEOPLE ? new Response(null, { status: 500 }) : undefined;
       return response;
     };
     await reconnect();
@@ -1372,6 +1389,38 @@ describe("Contacts offline delete", () => {
     controller.discardQueued();
     expect(outbox.list()).toEqual([]);
     expect(person(controller, ALICE)?.name).toBe("Alice");
+  });
+
+  it("discards an add that was recorded but not yet written, so it can't come back", async () => {
+    const storage = new MemoryIntentStorage();
+    const { controller, pod, errors, goOffline, reconnect } = await outboxSetup(
+      undefined,
+      () => storage,
+    );
+    await goOffline();
+    const url = (await controller.create({ name: "Brief Bo" })).replace("#this", "");
+    // The tab closed between recording the add and its first write.
+    const intent = newIntent("create", BOOK, url);
+    storage.setItem(`${journalPrefix(WEBID, BOOK)}${intent.id}`, JSON.stringify(intent));
+    controller.discardQueued();
+    expect(storage.length).toBe(0);
+    await reconnect();
+    expect(pod.files.has(url)).toBe(false);
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it("shows the whole saved copy when the connection goes just after a save", async () => {
+    const { controller, pod, link } = await outboxSetup();
+    const fetch = pod.fetch;
+    pod.fetch = async (input, init) => {
+      const response = await fetch(input, init);
+      if (init?.method === "PUT" && String(input) === PEOPLE) link.offline = true;
+      return response;
+    };
+    await controller.update(ALICE_ID, { name: "Alice Saved" });
+    expect(controller.getSnapshot()).toMatchObject({ status: "ready", offline: true });
+    expect(controller.getSnapshot().data.people).toHaveLength(1);
+    expect(podText(pod, ALICE)).toContain("Alice Saved");
   });
 });
 

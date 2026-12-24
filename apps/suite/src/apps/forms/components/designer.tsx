@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
   closestCenter,
@@ -18,7 +19,6 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import {
   Button,
-  Checkbox,
   IconButton,
   Input,
   Label,
@@ -27,554 +27,702 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  Switch,
   Textarea,
   toast,
 } from "@jeswr/suite-ui";
-import { ArrowDown, ArrowUp, Copy, GripVertical, Trash2 } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { AppHeading } from "@/shell/app-frame";
-import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
-import { DemoSnapshotConflictError } from "../lib/data/store";
 import {
-  designerIssues,
+  ArrowDown,
+  ArrowUp,
+  Circle,
+  Copy,
+  GripVertical,
+  Plus,
+  Square,
+  Trash2,
+  X,
+} from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+import {
+  addQuestion,
+  addSection,
+  asked,
+  changeType,
   duplicateQuestion,
+  type FieldDescriptor,
+  type FormModel,
+  inSection,
+  MAX_SCALE,
   moveQuestion,
   newQuestion,
-  type QuestionKind,
-  questionKinds,
-} from "../lib/designer";
-import type { FieldDescriptor, FormModel } from "../lib/runtime";
-import { useForms } from "../state/forms-context";
-import { AnswerForm } from "./answer-form";
+  placeQuestion,
+  type QuestionType,
+  questionType,
+  questionTypes,
+  removeQuestion,
+  removeSection,
+  replaceQuestion,
+  scaleSteps,
+  sections,
+} from "../lib/questions";
 
-function QuestionEditor({
+type Change = (form: FormModel) => void;
+
+/** A question as it will look, without anything to fill in. */
+function Sketch({ field }: { field: FieldDescriptor }) {
+  const type = questionType(field);
+  const steps = scaleSteps(field);
+  const Mark = type === "choices" ? Square : Circle;
+  if (steps)
+    return (
+      <span className="fm-sketch fm-scale">
+        {steps.map((step) => (
+          <span key={step} className="fm-sketch-choice">
+            <Circle aria-hidden="true" size={16} /> {step}
+          </span>
+        ))}
+      </span>
+    );
+  const choices = type === "boolean" ? [{ value: "Yes" }, { value: "No" }] : field.options;
+  if (choices)
+    return (
+      <span className="fm-sketch">
+        {choices.map((option, index) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: two choices can read the same while written
+          <span key={index} className="fm-sketch-choice">
+            <Mark aria-hidden="true" size={16} />{" "}
+            {("label" in option && option.label) || option.value || "Empty choice"}
+          </span>
+        ))}
+      </span>
+    );
+  return (
+    <span className="fm-sketch-line">
+      {type ? questionTypes[type] : "Another kind of question"}
+    </span>
+  );
+}
+
+function Choices({
+  field,
+  update,
+}: {
+  field: FieldDescriptor;
+  update: (field: FieldDescriptor) => void;
+}) {
+  const list = useRef<HTMLUListElement>(null);
+  const [focus, setFocus] = useState<number>();
+  const options = field.options ?? [];
+  useEffect(() => {
+    if (focus === undefined) return;
+    list.current?.querySelectorAll("input")[focus]?.focus();
+    setFocus(undefined);
+  }, [focus]);
+  const set = (next: typeof options) => update({ ...field, options: next });
+  const add = (index: number, values = [""]) => {
+    set(
+      options.toSpliced(
+        index,
+        0,
+        ...values.map((value) => ({ value, termType: "Literal" as const })),
+      ),
+    );
+    setFocus(index + values.length - 1);
+  };
+  const remove = (index: number) => {
+    set(options.toSpliced(index, 1));
+    setFocus(Math.max(0, index - 1));
+  };
+  const Mark = questionType(field) === "choices" ? Square : Circle;
+  return (
+    <div className="fm-field">
+      <p className="fm-label">Choices</p>
+      <ul ref={list} className="fm-options">
+        {options.map((option, index) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: a choice is known only by its place
+          <li key={index}>
+            <Mark aria-hidden="true" size={16} />
+            <Input
+              aria-label={`Choice ${index + 1}`}
+              // A choice another app defined by address keeps it; only its place can change here.
+              readOnly={option.termType !== "Literal"}
+              value={option.termType === "Literal" ? option.value : (option.label ?? option.value)}
+              onChange={(event) =>
+                set(options.with(index, { value: event.target.value, termType: "Literal" }))
+              }
+              onPaste={(event) => {
+                const lines = event.clipboardData.getData("text").split(/\r?\n/).filter(Boolean);
+                if (lines.length < 2 || option.value || option.termType !== "Literal") return;
+                event.preventDefault();
+                set(
+                  options.toSpliced(
+                    index,
+                    1,
+                    ...lines.map((line) => ({ value: line.trim(), termType: "Literal" as const })),
+                  ),
+                );
+                setFocus(index + lines.length - 1);
+              }}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing) return;
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  add(index + 1);
+                } else if (event.key === "Backspace" && !option.value && options.length > 1) {
+                  event.preventDefault();
+                  remove(index);
+                }
+              }}
+            />
+            <IconButton
+              variant="ghost"
+              size="icon-sm"
+              label={`Remove choice ${index + 1}`}
+              disabled={options.length === 1}
+              onClick={() => remove(index)}
+            >
+              <X />
+            </IconButton>
+          </li>
+        ))}
+      </ul>
+      <div>
+        <Button size="sm" variant="ghost" onClick={() => add(options.length)}>
+          <Plus aria-hidden="true" /> Add choice
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function Limit({
+  field,
+  name,
+  label,
+  update,
+}: {
+  field: FieldDescriptor;
+  name: "minLength" | "minInclusive" | "maxInclusive";
+  label: string;
+  update: (field: FieldDescriptor) => void;
+}) {
+  const id = useId();
+  return (
+    <div className="fm-field">
+      <Label htmlFor={id}>{label}</Label>
+      <Input
+        id={id}
+        type="number"
+        step={field.kind === "decimal" ? "any" : 1}
+        value={field[name] ?? ""}
+        onChange={(event) => {
+          const { [name]: _old, ...rest } = field;
+          const number = event.target.valueAsNumber;
+          update(Number.isNaN(number) ? rest : { ...rest, [name]: number });
+        }}
+      />
+    </div>
+  );
+}
+
+function ScaleEnds({
+  field,
+  update,
+}: {
+  field: FieldDescriptor;
+  update: (field: FieldDescriptor) => void;
+}) {
+  const low = field.minInclusive ?? 1;
+  const high = field.maxInclusive ?? 5;
+  const end = (label: string, value: number, choices: number[], set: (value: number) => void) => (
+    <div className="fm-field">
+      <Label htmlFor={`${field.key}-${label}`}>{label}</Label>
+      <Select value={String(value)} onValueChange={(next) => set(Number(next))}>
+        <SelectTrigger id={`${field.key}-${label}`}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {choices.map((choice) => (
+            <SelectItem key={choice} value={String(choice)}>
+              {choice}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  );
+  return (
+    <div className="fm-pair">
+      {end(
+        "From",
+        low,
+        [...new Set([0, 1, low])].sort((a, b) => a - b),
+        (minInclusive) =>
+          update({
+            ...field,
+            minInclusive,
+            maxInclusive: Math.min(Math.max(high, minInclusive + 1), minInclusive + MAX_SCALE),
+          }),
+      )}
+      {end(
+        "To",
+        high,
+        Array.from({ length: MAX_SCALE }, (_, index) => low + index + 1),
+        (maxInclusive) => update({ ...field, maxInclusive }),
+      )}
+    </div>
+  );
+}
+
+function Question({
   field,
   form,
-  index,
+  number,
+  active,
+  activate,
   change,
   announce,
 }: {
   field: FieldDescriptor;
   form: FormModel;
-  index: number;
-  change: (form: FormModel) => void;
+  number: number;
+  active: boolean;
+  activate: (key: string | undefined) => void;
+  change: Change;
   announce: (message: string) => void;
 }) {
-  const moved = useRef<"up" | "down" | null>(null);
-  const title = useRef<HTMLInputElement>(null);
-  const up = useRef<HTMLButtonElement>(null);
-  const down = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => {
-    const direction = moved.current;
-    if (!direction) return;
-    const control = direction === "up" ? up.current : down.current;
-    const atBoundary = direction === "up" ? index === 0 : index === form.fields.length - 1;
-    (atBoundary ? title.current : control)?.focus();
-    announce(
-      `${field.label || "Question"} moved to position ${index + 1} of ${form.fields.length}.`,
-    );
-    moved.current = null;
-  }, [index, field.label, form.fields.length, announce]);
-  const move = (direction: "up" | "down") => {
-    moved.current = direction;
-    change(moveQuestion(form, index, index + (direction === "up" ? -1 : 1)));
+  const id = useId();
+  const total = form.fields.length;
+  const words = useRef<HTMLTextAreaElement>(null);
+  const shown = useRef<HTMLButtonElement>(null);
+  const wasActive = useRef(false);
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    setActivatorNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id: field.key });
+  useEffect(() => {
+    if (active && !wasActive.current) words.current?.focus();
+    wasActive.current = active;
+  }, [active]);
+  const update = (next: FieldDescriptor) => change(replaceQuestion(form, next));
+  const type = questionType(field);
+  const name = field.label?.trim() || `Question ${number}`;
+  const move = (by: 1 | -1) => {
+    const next = moveQuestion(form, field.key, by);
+    change(next);
+    const place = asked(next).findIndex((item) => item.key === field.key) + 1;
+    announce(`${name} is now question ${place} of ${total}.`);
   };
-  const { attributes, listeners, setNodeRef, transform, transition } = useSortable({
-    id: field.key,
-  });
-  const update = (patch: Partial<FieldDescriptor>) =>
-    change({
-      ...form,
-      fields: form.fields.map((item) => (item.key === field.key ? { ...item, ...patch } : item)),
-    });
-  const numeric = (
-    key: "minLength" | "maxLength" | "minInclusive" | "maxInclusive",
-    label: string,
-  ) => (
-    <div className="fm-field">
-      <Label htmlFor={`${field.key}-${key}`}>{label}</Label>
-      <Input
-        id={`${field.key}-${key}`}
-        type="number"
-        value={field[key] ?? ""}
-        onChange={(event) => {
-          const copy = { ...field };
-          if (event.target.value === "") delete copy[key];
-          else copy[key] = Number(event.target.value);
-          change({
-            ...form,
-            fields: form.fields.map((item) => (item.key === field.key ? copy : item)),
-          });
-        }}
-      />
-    </div>
-  );
+  const all = asked(form);
+  const first = all[0]?.key === field.key && !field.group;
+  const lastSection = sections(form).at(-1);
+  const last = all.at(-1)?.key === field.key && lastSection?.fields.includes(field);
   return (
-    <article
+    <li
       ref={setNodeRef}
-      style={{ transform: CSS.Transform.toString(transform), transition }}
-      className="fm-card"
-      aria-label={`Question ${index + 1}`}
+      style={{ transform: CSS.Translate.toString(transform), transition }}
+      className="fm-card fm-item"
+      data-active={active || undefined}
+      data-dragging={isDragging || undefined}
     >
-      <div className="fm-toolbar">
-        <span className="fm-eyebrow">QUESTION {index + 1}</span>
-        <div className="fm-actions">
-          <IconButton
-            variant="ghost"
-            label={`Reorder question ${index + 1}`}
-            {...attributes}
-            {...listeners}
-          >
-            <GripVertical />
-          </IconButton>
-          <IconButton
-            ref={up}
-            variant="ghost"
-            label={`Move question ${index + 1} up`}
-            disabled={index === 0}
-            onClick={() => move("up")}
-          >
-            <ArrowUp />
-          </IconButton>
-          <IconButton
-            ref={down}
-            variant="ghost"
-            label={`Move question ${index + 1} down`}
-            disabled={index === form.fields.length - 1}
-            onClick={() => move("down")}
-          >
-            <ArrowDown />
-          </IconButton>
-          <IconButton
-            variant="ghost"
-            label={`Duplicate question ${index + 1}`}
-            onClick={() => change(duplicateQuestion(form, field.key, crypto.randomUUID()))}
-          >
-            <Copy />
-          </IconButton>
-          <IconButton
-            variant="ghost"
-            label={`Delete question ${index + 1}`}
-            onClick={() =>
-              change({ ...form, fields: form.fields.filter((item) => item.key !== field.key) })
-            }
-          >
-            <Trash2 />
-          </IconButton>
+      <IconButton
+        ref={setActivatorNodeRef}
+        variant="ghost"
+        size="icon-sm"
+        label={`Move ${name}`}
+        className="fm-grip"
+        {...attributes}
+        {...listeners}
+      >
+        <GripVertical />
+      </IconButton>
+      {active ? (
+        // biome-ignore lint/a11y/useSemanticElements: named by the question itself, not by a legend
+        <div
+          role="group"
+          aria-label={`Question ${number}`}
+          className="fm-editor"
+          onKeyDown={(event) => {
+            if (event.key !== "Escape" || event.defaultPrevented) return;
+            event.stopPropagation();
+            activate(undefined);
+            requestAnimationFrame(() => shown.current?.focus());
+          }}
+        >
+          <div className="fm-editor-top">
+            <div className="fm-field">
+              <Label htmlFor={`${id}-label`}>Question</Label>
+              <Textarea
+                ref={words}
+                id={`${id}-label`}
+                rows={1}
+                value={field.label ?? ""}
+                onChange={(event) =>
+                  update({ ...field, label: event.target.value.replace(/\n/g, " ") })
+                }
+              />
+            </div>
+            <div className="fm-field">
+              <Label htmlFor={`${id}-type`}>Answer type</Label>
+              <Select
+                value={type ?? ""}
+                onValueChange={(next) => update(changeType(field, next as QuestionType))}
+              >
+                <SelectTrigger id={`${id}-type`}>
+                  <SelectValue placeholder="Another kind" />
+                </SelectTrigger>
+                <SelectContent>
+                  {Object.entries(questionTypes).map(([value, label]) => (
+                    <SelectItem key={value} value={value}>
+                      {label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+          {field.options && <Choices field={field} update={update} />}
+          {type === "scale" && <ScaleEnds field={field} update={update} />}
+          <div className="fm-field">
+            <Label htmlFor={`${id}-help`}>Help text (optional)</Label>
+            <Input
+              id={`${id}-help`}
+              value={field.description ?? ""}
+              onChange={(event) => update({ ...field, description: event.target.value })}
+            />
+          </div>
+          {(type === "integer" || type === "decimal") && (
+            <div className="fm-pair">
+              <Limit field={field} name="minInclusive" label="Lowest (optional)" update={update} />
+              <Limit field={field} name="maxInclusive" label="Highest (optional)" update={update} />
+            </div>
+          )}
+          {type === "multiline" && (
+            <Limit
+              field={field}
+              name="minLength"
+              label="Fewest characters (optional)"
+              update={update}
+            />
+          )}
+          {form.groups.length > 0 && (
+            <div className="fm-field">
+              <Label htmlFor={`${id}-section`}>Section</Label>
+              <Select
+                value={field.group ?? "none"}
+                onValueChange={(next) =>
+                  update(inSection(field, next === "none" ? undefined : next))
+                }
+              >
+                <SelectTrigger id={`${id}-section`}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">Start of the form</SelectItem>
+                  {form.groups.map((group) => (
+                    <SelectItem key={group.iri} value={group.iri}>
+                      {group.label || "Untitled section"}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+          <div className="fm-editor-foot">
+            <Label className="fm-switch" htmlFor={`${id}-required`}>
+              <Switch
+                id={`${id}-required`}
+                checked={field.minCount > 0}
+                onCheckedChange={(checked) => update({ ...field, minCount: checked ? 1 : 0 })}
+              />
+              Needs an answer
+            </Label>
+            <div className="fm-actions">
+              <IconButton
+                variant="ghost"
+                label={`Move ${name} up`}
+                disabled={first}
+                onClick={() => move(-1)}
+              >
+                <ArrowUp />
+              </IconButton>
+              <IconButton
+                variant="ghost"
+                label={`Move ${name} down`}
+                disabled={!!last}
+                onClick={() => move(1)}
+              >
+                <ArrowDown />
+              </IconButton>
+              <IconButton
+                variant="ghost"
+                label={`Duplicate ${name}`}
+                onClick={() => {
+                  const copy = crypto.randomUUID();
+                  change(duplicateQuestion(form, field.key, copy));
+                  activate(newQuestion(copy).key);
+                }}
+              >
+                <Copy />
+              </IconButton>
+              <IconButton
+                variant="ghost"
+                label={`Delete ${name}`}
+                onClick={() => {
+                  const next = all[number] ?? all[number - 2];
+                  change(removeQuestion(form, field.key));
+                  activate(next?.key);
+                }}
+              >
+                <Trash2 />
+              </IconButton>
+            </div>
+          </div>
         </div>
-      </div>
-      <div className="fm-field">
-        <Label htmlFor={`${field.key}-label`}>Question title</Label>
-        <Input
-          ref={title}
-          id={`${field.key}-label`}
-          value={field.label ?? ""}
-          onChange={(event) => update({ label: event.target.value })}
-        />
-      </div>
-      <div className="fm-pair">
-        <div className="fm-field">
-          <Label htmlFor={`${field.key}-kind`}>Answer type</Label>
-          <Select
-            value={field.kind}
-            onValueChange={(kind) => {
-              const clean = newQuestion(field.key, kind as QuestionKind);
-              change({
-                ...form,
-                fields: form.fields.map((item) =>
-                  item.key === field.key
-                    ? {
-                        ...clean,
-                        key: field.key,
-                        path: field.path,
-                        label: field.label ?? "",
-                        description: field.description ?? "",
-                        minCount: field.minCount,
-                        ...(field.group ? { group: field.group } : {}),
-                      }
-                    : item,
-                ),
-              });
-            }}
-          >
-            <SelectTrigger id={`${field.key}-kind`}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {Object.entries(questionKinds).map(([kind, label]) => (
-                <SelectItem key={kind} value={kind}>
-                  {label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="fm-field">
-          <Label htmlFor={`${field.key}-group`}>Section</Label>
-          <Select
-            value={field.group ?? "ungrouped"}
-            onValueChange={(group) => {
-              const copy = { ...field };
-              if (group === "ungrouped") delete copy.group;
-              else copy.group = group;
-              change({
-                ...form,
-                fields: form.fields.map((item) => (item.key === field.key ? copy : item)),
-              });
-            }}
-          >
-            <SelectTrigger id={`${field.key}-group`}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="ungrouped">No section</SelectItem>
-              {form.groups.map((group) => (
-                <SelectItem key={group.iri} value={group.iri}>
-                  {group.label || "Untitled section"}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-      </div>
-      <div className="fm-field">
-        <Label htmlFor={`${field.key}-help`}>Help text</Label>
-        <Input
-          id={`${field.key}-help`}
-          value={field.description ?? ""}
-          onChange={(event) => update({ description: event.target.value })}
-        />
-      </div>
-      {field.kind === "choice" && (
-        <div className="fm-field">
-          <Label htmlFor={`${field.key}-options`}>Choices (one per line)</Label>
-          <Textarea
-            id={`${field.key}-options`}
-            value={field.options?.map((option) => option.value).join("\n") ?? ""}
-            onChange={(event) =>
-              update({
-                options: event.target.value
-                  .split("\n")
-                  .map((value) => ({ value, termType: "Literal" })),
-              })
-            }
-          />
+      ) : (
+        <div className="fm-shown">
+          {/* The button covers the card, so a click anywhere on it starts editing. */}
+          <p className="fm-question-title">
+            <button
+              ref={shown}
+              type="button"
+              aria-label={`Edit question ${number}: ${field.label?.trim() || "Untitled question"}`}
+              onClick={() => activate(field.key)}
+            >
+              {field.label?.trim() || <span className="fm-muted">Untitled question</span>}
+            </button>
+            {field.minCount > 0 && (
+              <>
+                {" "}
+                <span aria-hidden="true" className="fm-required">
+                  *
+                </span>
+                <span className="sr-only">Required</span>
+              </>
+            )}
+          </p>
+          {field.description && <span className="fm-muted">{field.description}</span>}
+          <Sketch field={field} />
         </div>
       )}
-      {(field.kind === "text" || field.kind === "multiline") && (
-        <div className="fm-pair">
-          {numeric("minLength", "Minimum length")}
-          {numeric("maxLength", "Maximum length")}
-        </div>
-      )}
-      {(field.kind === "integer" || field.kind === "decimal") && (
-        <div className="fm-pair">
-          {numeric("minInclusive", "Minimum value")}
-          {numeric("maxInclusive", "Maximum value")}
-        </div>
-      )}
-      <div className="fm-actions">
-        <Checkbox
-          id={`${field.key}-required`}
-          checked={field.minCount > 0}
-          onCheckedChange={(checked) => update({ minCount: checked === true ? 1 : 0 })}
-        />
-        <Label htmlFor={`${field.key}-required`}>Required answer</Label>
-      </div>
-    </article>
+    </li>
   );
 }
 
+/** Write the questions of a form. The caller saves; `change` receives every edit as it is made. */
 export function Designer({
-  initial,
-  onSaved,
-  onClose,
+  form,
+  latest,
+  change,
 }: {
-  initial: FormModel;
-  onSaved: (form: FormModel) => void;
-  onClose: () => void;
+  form: FormModel;
+  /** The form at the moment it is asked for, which an Undo pressed later needs. */
+  latest: () => FormModel;
+  change: Change;
 }) {
-  const { controller } = useForms();
-  const [draft, setDraft] = useState(initial);
-  const currentDraft = useRef(initial);
-  const [issues, setIssues] = useState<string[]>([]);
-  const [dirty, setDirty] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [status, setStatus] = useState("");
-  const [conflict, setConflict] = useState<DemoSnapshotConflictError>();
+  const [active, setActive] = useState<string | undefined>(() =>
+    form.fields.every((field) => !field.label) ? "title" : undefined,
+  );
   const [announcement, announce] = useState("");
+  const title = useRef<HTMLInputElement>(null);
+  const sectionToName = useRef<string | undefined>(undefined);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only a form that has just been made
+  useEffect(() => {
+    if (active === "title") title.current?.select();
+  }, []);
+  useEffect(() => {
+    if (!sectionToName.current) return;
+    document.getElementById(sectionToName.current)?.focus();
+    sectionToName.current = undefined;
+  });
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
-  useEffect(() => (dirty ? warnBeforeLeaving() : undefined), [dirty]);
-  const change = (form: FormModel) => {
-    const next = { ...form, fields: form.fields.map((field, order) => ({ ...field, order })) };
-    currentDraft.current = next;
-    setDraft(next);
-    setDirty(true);
-    setStatus("Unsaved changes");
-    setIssues([]);
+  const order = asked(form);
+  /** Deleting offers the question back, where it was, into whatever the form has become. */
+  const changeQuestions: Change = (next) => {
+    const gone = form.fields.find((field) => !next.fields.some(({ key }) => key === field.key));
+    change(next);
+    if (!gone) return;
+    const before = order[order.indexOf(gone) - 1];
+    toast("Question deleted", {
+      action: {
+        label: "Undo",
+        onClick: () => {
+          const now = latest();
+          if (now.fields.some(({ key }) => key === gone.key)) return;
+          const section = now.groups.some(({ iri }) => iri === gone.group) ? gone.group : undefined;
+          const back = addQuestion(now, gone, before?.key);
+          // The first question goes back to the front, and each to its own section.
+          const placed =
+            before || !now.fields[0]
+              ? back
+              : placeQuestion(back, gone.key, asked(now)[0]?.key ?? "");
+          change(
+            replaceQuestion(
+              placed,
+              inSection(placed.fields.find(({ key }) => key === gone.key) ?? gone, section),
+            ),
+          );
+          setActive(gone.key);
+        },
+      },
+    });
+  };
+  const add = (after?: string, section?: string) => {
+    const id = crypto.randomUUID();
+    change(addQuestion(form, inSection(newQuestion(id), section), after));
+    setActive(newQuestion(id).key);
   };
   return (
-    <>
-      <div className="fm-toolbar">
-        <div>
-          <AppHeading>Design your form</AppHeading>
-          <p className="fm-muted">Start a conversation, one question at a time.</p>
-        </div>
-        <div className="fm-actions">
-          <span role="status">{saving ? "Saving…" : status}</span>
-          <Button
-            variant="outline"
-            onClick={() => {
-              if (!dirty || window.confirm("Leave without saving your changes?")) onClose();
-            }}
-          >
-            Back to forms
-          </Button>
-          <Button
-            disabled={saving}
-            onClick={() => {
-              const errors = designerIssues(draft);
-              setIssues(errors);
-              if (errors.length) return;
-              const submitted = draft;
-              setSaving(true);
-              void controller
-                .save(submitted)
-                .then(
-                  (saved) => {
-                    setConflict(undefined);
-                    if (currentDraft.current === submitted) {
-                      currentDraft.current = saved;
-                      setDraft(saved);
-                      setDirty(false);
-                      setStatus("Saved");
-                    } else {
-                      const { editVersion: _version, ...latestDraft } = currentDraft.current;
-                      const next = {
-                        ...latestDraft,
-                        shape: saved.shape,
-                        ...(saved.editVersion && { editVersion: saved.editVersion }),
-                      };
-                      currentDraft.current = next;
-                      setDraft(next);
-                    }
-                    onSaved(saved);
-                    toast.success("Form saved");
-                  },
-                  (error: unknown) => {
-                    if (error instanceof DemoSnapshotConflictError) setConflict(error);
-                    else setStatus("Save failed · Your draft is still here");
-                  },
-                )
-                .finally(() => setSaving(false));
-            }}
-          >
-            {conflict?.latest ? "Save draft over latest version" : "Save form"}
-          </Button>
-        </div>
-      </div>
-      {conflict && (
-        <div className="fm-card fm-stack">
-          <p role="alert">{conflict.message}</p>
-          {conflict.latest && (
-            <details>
-              <summary>Review the latest saved form</summary>
-              <AnswerForm
-                form={conflict.latest}
-                validate={controller.store.validate}
-                preview
-                disabled
-              />
-            </details>
-          )}
-        </div>
-      )}
-      {issues.length > 0 && (
-        <div role="alert" className="fm-validation">
-          {issues.map((issue, index) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: a replaced validation snapshot, never reordered
-            <p key={index}>{issue}</p>
-          ))}
-        </div>
-      )}
-      <p role="status" aria-live="polite" className="sr-only">
+    <div className="fm-stack fm-designer">
+      <p role="status" className="sr-only">
         {announcement}
       </p>
-      <div className="fm-designer">
-        <section className="fm-stack" aria-label="Form designer">
-          <div className="fm-card">
-            <div className="fm-field">
-              <Label htmlFor="form-title">Form title</Label>
-              <Input
-                id="form-title"
-                value={draft.label ?? ""}
-                onChange={(event) => change({ ...draft, label: event.target.value })}
-              />
-            </div>
-            <div className="fm-field">
-              <Label htmlFor="form-description">Description</Label>
-              <Textarea
-                id="form-description"
-                value={draft.description ?? ""}
-                onChange={(event) => change({ ...draft, description: event.target.value })}
-              />
-            </div>
-          </div>
-          {draft.groups.map((group, index) => (
-            <div className="fm-card" key={group.iri}>
-              <Label htmlFor={`group-${index}`}>Section {index + 1}</Label>
-              <div className="fm-actions">
-                <Input
-                  id={`group-${index}`}
-                  value={group.label ?? ""}
-                  onChange={(event) =>
-                    change({
-                      ...draft,
-                      groups: draft.groups.map((item) =>
-                        item.iri === group.iri ? { ...item, label: event.target.value } : item,
-                      ),
-                    })
-                  }
-                />
-                <IconButton
-                  label={`Delete section ${index + 1}`}
-                  variant="ghost"
-                  onClick={() =>
-                    change({
-                      ...draft,
-                      groups: draft.groups.filter((item) => item.iri !== group.iri),
-                      fields: draft.fields.map((field) => {
-                        const copy = { ...field };
-                        if (copy.group === group.iri) delete copy.group;
-                        return copy;
-                      }),
-                    })
-                  }
-                >
-                  <Trash2 />
-                </IconButton>
-              </div>
-            </div>
-          ))}
-          <DndContext
-            sensors={sensors}
-            collisionDetection={closestCenter}
-            accessibility={{ announcements: dragAnnouncements(draft) }}
-            onDragEnd={({ active, over }) => {
-              if (over)
-                change(
-                  moveQuestion(
-                    draft,
-                    draft.fields.findIndex((field) => field.key === active.id),
-                    draft.fields.findIndex((field) => field.key === over.id),
-                  ),
-                );
-            }}
-          >
-            <SortableContext
-              items={draft.fields.map((field) => field.key)}
-              strategy={verticalListSortingStrategy}
-            >
-              {draft.fields.map((field, index) => (
-                <QuestionEditor
-                  key={field.key}
-                  field={field}
-                  form={draft}
-                  index={index}
-                  change={change}
-                  announce={announce}
-                />
-              ))}
-            </SortableContext>
-          </DndContext>
-          <div className="fm-actions">
-            <Button
-              variant="outline"
-              onClick={() =>
-                change({
-                  ...draft,
-                  fields: [
-                    ...draft.fields,
-                    { ...newQuestion(crypto.randomUUID()), order: draft.fields.length },
-                  ],
-                })
-              }
-            >
-              Add question
-            </Button>
-            <Button
-              variant="outline"
-              onClick={() =>
-                change({
-                  ...draft,
-                  groups: [
-                    ...draft.groups,
-                    {
-                      iri: `${draft.shape}-section-${crypto.randomUUID()}`,
-                      label: "New section",
-                      order: draft.groups.length,
-                    },
-                  ],
-                })
-              }
-            >
-              Add section
-            </Button>
-          </div>
-          <p className="fm-muted">
-            To reorder with a keyboard, focus a question's grip, press Space, then use the arrow
-            keys. Press Space to drop, or Escape to cancel.
-          </p>
-        </section>
-        <aside className="fm-preview" aria-label="Live preview">
-          <p className="fm-eyebrow">LIVE PREVIEW</p>
-          <AnswerForm form={draft} validate={controller.store.validate} preview />
-        </aside>
+      <div className="fm-card fm-title-card">
+        <div className="fm-field">
+          <Label htmlFor="fm-title">Form title</Label>
+          <Input
+            ref={title}
+            id="fm-title"
+            className="fm-title-input"
+            value={form.label ?? ""}
+            onChange={(event) => change({ ...form, label: event.target.value })}
+          />
+        </div>
+        <div className="fm-field">
+          <Label htmlFor="fm-description">Description (optional)</Label>
+          <Textarea
+            id="fm-description"
+            rows={2}
+            value={form.description ?? ""}
+            onChange={(event) => change({ ...form, description: event.target.value })}
+          />
+        </div>
       </div>
-    </>
+      <DndContext
+        sensors={sensors}
+        collisionDetection={closestCenter}
+        accessibility={{
+          announcements: dragAnnouncements(order),
+          screenReaderInstructions: {
+            draggable:
+              "Press Space to pick up the question, the arrow keys to move it, Space to drop it, or Escape to cancel.",
+          },
+        }}
+        onDragEnd={({ active: moved, over }) => {
+          if (over) change(placeQuestion(form, String(moved.id), String(over.id)));
+        }}
+      >
+        <SortableContext items={order.map(({ key }) => key)} strategy={verticalListSortingStrategy}>
+          {sections(form).map(({ iri, label, fields }, index) => (
+            <section
+              key={iri ?? "start"}
+              className="fm-stack"
+              aria-label={
+                iri === undefined ? "Questions" : `Section: ${label || "Untitled section"}`
+              }
+            >
+              {iri !== undefined && (
+                <div className="fm-section-head">
+                  <div className="fm-field">
+                    <Label htmlFor={iri}>Section {index}</Label>
+                    <Input
+                      id={iri}
+                      value={label ?? ""}
+                      onChange={(event) =>
+                        change({
+                          ...form,
+                          groups: form.groups.map((group) =>
+                            group.iri === iri ? { ...group, label: event.target.value } : group,
+                          ),
+                        })
+                      }
+                    />
+                  </div>
+                  <IconButton
+                    variant="ghost"
+                    label={`Delete section ${label || index}, keeping its questions`}
+                    onClick={() => change(removeSection(form, iri))}
+                  >
+                    <Trash2 />
+                  </IconButton>
+                </div>
+              )}
+              {fields.length > 0 && (
+                <ol className="fm-stack fm-questions">
+                  {fields.map((field) => (
+                    <Question
+                      key={field.key}
+                      field={field}
+                      form={form}
+                      number={order.indexOf(field) + 1}
+                      active={active === field.key}
+                      activate={setActive}
+                      change={changeQuestions}
+                      announce={announce}
+                    />
+                  ))}
+                </ol>
+              )}
+              {fields.some(({ key }) => key === active) && (
+                <div>
+                  <Button variant="outline" size="sm" onClick={() => add(active)}>
+                    <Plus aria-hidden="true" /> Add question after this one
+                  </Button>
+                </div>
+              )}
+              {iri !== undefined && !fields.length && (
+                <Button variant="outline" onClick={() => add(undefined, iri)}>
+                  <Plus aria-hidden="true" /> Add question to this section
+                </Button>
+              )}
+            </section>
+          ))}
+        </SortableContext>
+      </DndContext>
+      <div className="fm-actions">
+        <Button onClick={() => add(order.at(-1)?.key)}>
+          <Plus aria-hidden="true" /> Add question
+        </Button>
+        <Button
+          variant="outline"
+          onClick={() => {
+            const next = addSection(form, crypto.randomUUID());
+            sectionToName.current = next.groups.at(-1)?.iri;
+            change(next);
+          }}
+        >
+          Add section
+        </Button>
+      </div>
+    </div>
   );
 }
 
-/** Screen-reader announcements name questions by title and position, never by internal key. */
-function dragAnnouncements(form: { fields: readonly { key: string; label?: string }[] }) {
-  const describe = (id: string | number) => {
-    const index = form.fields.findIndex((field) => field.key === id);
-    const label = form.fields[index]?.label || "Question";
-    return { label, position: index + 1, total: form.fields.length };
-  };
+/** Screen-reader announcements name questions by their words and place, never by internal key. */
+function dragAnnouncements(order: readonly FieldDescriptor[]) {
+  type Item = { id: string | number };
+  const place = ({ id }: Item) => order.findIndex((field) => field.key === id);
+  const name = (item: Item) => order[place(item)]?.label || "Question";
+  const position = (item: Item) => `position ${place(item) + 1} of ${order.length}`;
   return {
-    onDragStart: ({ active }: { active: { id: string | number } }) => {
-      const { label, position, total } = describe(active.id);
-      return `Picked up ${label}, position ${position} of ${total}.`;
-    },
-    onDragOver: ({
-      active,
-      over,
-    }: {
-      active: { id: string | number };
-      over: { id: string | number } | null;
-    }) => {
-      const { label } = describe(active.id);
-      if (!over) return `${label} is no longer over a position.`;
-      const target = describe(over.id);
-      return `${label} is over position ${target.position} of ${target.total}.`;
-    },
-    onDragEnd: ({
-      active,
-      over,
-    }: {
-      active: { id: string | number };
-      over: { id: string | number } | null;
-    }) => {
-      const { label } = describe(active.id);
-      if (!over) return `${label} was dropped and kept its place.`;
-      const target = describe(over.id);
-      return `${label} was dropped at position ${target.position} of ${target.total}.`;
-    },
-    onDragCancel: ({ active }: { active: { id: string | number } }) =>
-      `Moving ${describe(active.id).label} was cancelled.`,
+    onDragStart: ({ active }: { active: Item }) =>
+      `Picked up ${name(active)}, ${position(active)}.`,
+    onDragOver: ({ active, over }: { active: Item; over: Item | null }) =>
+      over
+        ? `${name(active)} is over ${position(over)}.`
+        : `${name(active)} is no longer over a position.`,
+    onDragEnd: ({ active, over }: { active: Item; over: Item | null }) =>
+      over
+        ? `${name(active)} was dropped at ${position(over)}.`
+        : `${name(active)} was dropped and kept its place.`,
+    onDragCancel: ({ active }: { active: Item }) => `Moving ${name(active)} was cancelled.`,
   };
 }

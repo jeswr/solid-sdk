@@ -208,6 +208,20 @@ it("performs SDK DCR + PKCE + Solid login + consent and calls every tool on priv
   );
   // No shared-context document exists on the fresh pod, so context_read reports setup guidance.
   expect(await call("context_read", {})).toContain('"status":"not_found"');
+  // everyday.e2e.test.ts checks what these save against the suite's own libraries.
+  const day = { timeZone: "Europe/London" };
+  await call("calendar_add", { title: "Dentist", date: "tomorrow", startTime: "15:30", ...day });
+  expect(await call("calendar_list", { from: "tomorrow", ...day })).toContain("Dentist");
+  const task = await json("tasks_add", { title: "Milk", due: "tomorrow", ...day });
+  await call("tasks_update", { id: task.added.id, priority: "high" });
+  expect((await json("tasks_list", { query: "milk" })).tasks).toHaveLength(1);
+  const note = await json("notes_add", { title: "Launch", text: "Plan" });
+  expect((await json("notes_search", { query: "launch" })).results[0].id).toBe(note.added.id);
+  expect((await json("notes_read", { id: note.added.id })).text).toBe("Plan");
+  await call("bookmarks_add", { url: "https://example.org/" });
+  expect((await json("bookmarks_list", {})).bookmarks).toHaveLength(1);
+  expect((await json("contacts_find", { query: "Carol" })).contacts).toEqual([]);
+  expect((await json("day_overview", { date: "tomorrow", ...day })).tasksDue).toHaveLength(1);
   expect(called).toEqual(new Set((await client.listTools()).tools.map((tool) => tool.name)));
   // The composition preserves the tool package's scope and purpose boundaries.
   await call("fetch", { id: "http://169.254.169.254/latest/meta-data/" }, true);

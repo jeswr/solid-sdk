@@ -139,7 +139,7 @@ test("Markdown round trips structure and front matter and exports unsynced local
   await audit(page);
 });
 
-test("Print / Save as PDF offers help and the print stylesheet hides the shell", async ({
+test("PDF document (.pdf) offers help and the print stylesheet hides the shell", async ({
   page,
 }) => {
   await page.goto("/docs/new");
@@ -147,10 +147,10 @@ test("Print / Save as PDF offers help and the print stylesheet hides the shell",
   await body.fill("Print this document");
   await downloadMenu(page);
   await expect(
-    page.getByRole("menuitem", { name: "Print / Save as PDF", exact: true }),
+    page.getByRole("menuitem", { name: "PDF document (.pdf)", exact: true }),
   ).toBeVisible();
   await expect(
-    page.getByText("Choose 'Save as PDF' in the print dialog", { exact: true }),
+    page.getByText("Opens the print window. Choose Save as PDF there.", { exact: true }),
   ).toBeVisible();
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
@@ -185,8 +185,10 @@ test("Georgia 14pt red text persists across reload and downloads as native Word 
   await body.fill("Portable styled words");
   await body.press("Control+a");
   const font = page.getByRole("combobox", { name: "Font family", exact: true });
-  if (await font.isVisible()) await font.selectOption({ label: "Georgia" });
-  else {
+  if (await font.isVisible()) {
+    await font.click();
+    await page.getByRole("option", { name: "Georgia", exact: true }).click();
+  } else {
     await page.getByRole("button", { name: "More formatting", exact: true }).click();
     const family = page.getByRole("menuitem", { name: "Font family", exact: true });
     await family.focus();

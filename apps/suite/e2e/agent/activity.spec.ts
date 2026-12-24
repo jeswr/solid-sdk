@@ -1,7 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { parseRdf } from "@jeswr/fetch-rdf";
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import { NamedNodeAs, NamedNodeFrom, SetFrom } from "@rdfjs/wrapper";
 import { AclResource, type Authorization } from "@solid/object";
 import { DataFactory } from "n3";
@@ -15,20 +16,22 @@ import { daemonDouble } from "./daemon-double";
 import { agentScreenshot, openAgent } from "./helpers";
 
 test.use({ trace: "on" });
+/** The quieter actions live in a menu beside the filter. */
+const fromMenu = async (page: Page, name: string) => {
+  await page.locator(".agent-page").getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name, exact: true }).click();
+};
+const INTACT = /^Everything shown here checks out\./;
 const ACL = "http://www.w3.org/ns/auth/acl#";
 
-test("10: records check green, then red after a retained record is altered", async ({
-  page,
-}, info) => {
+test("10: the history checks out, then fails after an entry is altered", async ({ page }, info) => {
   await openAgent(page, "activity");
   await expect(page.locator('.agent-timeline-row[data-seq="12"]')).toBeVisible();
-  const check = page.getByRole("button", { name: "Check records", exact: true });
-  await expect(check).toBeEnabled();
-  await check.click();
-  await expect(page.getByRole("status").filter({ hasText: "Records check out" })).toBeVisible();
+  await fromMenu(page, "Check these are complete");
+  await expect(page.getByText(INTACT)).toBeVisible();
   await expect(
     page.getByText(
-      "Checks the records shown here. It can't detect records that were never written.",
+      "This only covers what is shown here. It can't tell whether something was never written down.",
       { exact: true },
     ),
   ).toBeVisible();
@@ -40,48 +43,61 @@ test("10: records check green, then red after a retained record is altered", asy
   const changed = { ...entry, at: "2026-11-01T00:00:00.000Z" };
   await daemon.client.replace(url, await auditToTurtle(url, changed), doc.etag as string);
   // Wait for the reloaded snapshot before checking it; a previous verdict is invalidated.
-  await expect(page.getByText("Records check out", { exact: true })).toHaveCount(0);
-  await expect(check).toBeEnabled();
-  await check.click();
+  await expect(page.getByText(INTACT)).toHaveCount(0);
+  await fromMenu(page, "Check these are complete");
   await expect(
-    page.getByRole("status").filter({ hasText: "Record 10 doesn't match" }),
+    page.getByRole("status").filter({ hasText: "Entry 10 doesn't match what your agent wrote" }),
   ).toBeVisible();
   await agentScreenshot(page, info, "activity-tampered");
 });
-test("records never check out once the record index is deleted", async ({ page }) => {
+test("the history never checks out once its index is deleted", async ({ page }) => {
   await openAgent(page, "activity");
   await expect(page.locator('.agent-timeline-row[data-seq="12"]')).toBeVisible();
   const daemon = daemonDouble(page);
   expect((await daemon.fetch(daemon.client.paths.auditChain, { method: "DELETE" })).ok).toBe(true);
-  const check = page.getByRole("button", { name: "Check records", exact: true });
-  const verdict = page
-    .getByRole("status")
-    .filter({ hasText: "These records can't be checked because the record index is missing." });
+  const verdict = page.getByRole("status").filter({
+    hasText: "This can't be checked, because your agent's index of its history is missing.",
+  });
   // The deletion's notification reloads the range, which invalidates an earlier verdict.
   await expect(async () => {
-    await check.click();
+    await page.keyboard.press("Escape");
+    await fromMenu(page, "Check these are complete");
     await expect(verdict).toBeVisible({ timeout: 1000 });
   }).toPass();
-  await expect(page.getByText("Records check out", { exact: true })).toHaveCount(0);
+  await expect(page.getByText(INTACT)).toHaveCount(0);
 });
-test("activity filters, JSON-LD export and detail chain", async ({ page }, info) => {
+test("activity days and sentences, filters, JSON-LD export and how an entry came about", async ({
+  page,
+}, info) => {
   await openAgent(page, "activity");
   await expect(page.locator('.agent-timeline-row[data-seq="12"]')).toBeVisible();
-  await page.getByRole("button", { name: "Message sent", exact: true }).click();
-  await expect(page.locator(".agent-timeline-row")).toHaveCount(1);
-  await page.getByLabel("From date", { exact: true }).fill("2099-01-01");
-  await expect(page.getByText("No records match these filters.")).toBeVisible();
-  await page.getByLabel("From date", { exact: true }).fill("");
+  const timeline = page.getByRole("region", { name: "Activity timeline" });
+  await expect(timeline.getByRole("heading").first()).toHaveText(/^Yesterday/);
+  await expect(
+    timeline.getByRole("link", { name: /^Sent an email to Bob .*, which you approved/ }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Filter", exact: true }).click();
+  const filter = page.getByRole("dialog", { name: "Filter activity" });
+  await filter.getByLabel("Things it did", { exact: true }).check();
+  await expect(page.locator(".agent-timeline-row")).toHaveCount(2);
+  await expect(page.getByText("Showing 2 of 12", { exact: true })).toBeVisible();
+  await agentScreenshot(page, info, "activity-filter");
+  await filter.getByLabel("From", { exact: true }).fill("2099-01-01");
+  await expect(page.getByText("Nothing matches this filter", { exact: true })).toBeVisible();
+  await filter.getByRole("button", { name: "Clear filter", exact: true }).click();
+  await expect(page.locator(".agent-timeline-row")).toHaveCount(12);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "Filter", exact: true })).toBeFocused();
   const download = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Export records", exact: true }).click();
+  await fromMenu(page, "Export");
   expect((await download).suggestedFilename()).toBe("agent-audit.jsonld");
-  await page
-    .getByRole("group", { name: "Activity kind" })
-    .getByRole("button", { name: "Clear", exact: true })
-    .click();
   await page.locator('.agent-timeline-row[data-seq="12"]').click();
-  await expect(page.getByRole("dialog").locator("svg.agent-prov")).toBeVisible();
-  await expect(page.getByRole("dialog").getByText("Approval key", { exact: true })).toBeVisible();
+  await expect(page.getByRole("dialog").locator("ol.agent-prov li")).toHaveCount(6);
+  // A key's name says nothing to most people, so it waits with the other technical details.
+  const key = page.getByRole("dialog").getByText("Approved with key", { exact: true });
+  await expect(key).toBeHidden();
+  await page.getByRole("dialog").getByText("Technical details", { exact: true }).click();
+  await expect(key).toBeVisible();
   await agentScreenshot(page, info, "activity-detail");
   // The first Escape may only dismiss the focused close button's tooltip.
   await expect(async () => {
@@ -125,8 +141,7 @@ test("share with an auditor grants view access on the four audit containers, and
         agents: [...auth.agent],
       }));
   };
-  const open = page.getByRole("button", { name: "Share with an auditor", exact: true });
-  await open.click();
+  await fromMenu(page, "Share with an auditor");
   const dialog = page.getByRole("dialog", { name: "Share your agent's records with an auditor" });
   await expect(dialog).toContainText(
     "An auditor you add here can read your agent's activity records, its permissions, the proposals it prepared and your approvals.",
@@ -163,12 +178,14 @@ test("share with an auditor grants view access on the four audit containers, and
   for (const container of containers) expect(await auditorRules(container)).toEqual([]);
   await dialog.getByRole("button", { name: "Done", exact: true }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(open).toBeFocused();
+  await expect(
+    page.locator(".agent-page").getByRole("button", { name: "More", exact: true }),
+  ).toBeFocused();
 });
 test("5000 records scroll for two seconds without long tasks", async ({ page }, info) => {
   await page.goto("/dev/agent-activity");
   const timeline = page.getByRole("region", { name: "Activity timeline", exact: true });
-  await expect(timeline.locator("li")).toHaveCount(25);
+  await expect(timeline.locator("li")).toHaveCount(29);
   await expect(timeline.locator("li").first()).toHaveAttribute("aria-setsize", "5000");
   // Complete hydration and font loading before measuring the scroll itself.
   await page.evaluate(() => document.fonts.ready);
@@ -202,7 +219,7 @@ test("5000 records scroll for two seconds without long tasks", async ({ page }, 
     return durations;
   });
   expect(tasks.filter((duration) => duration > 50)).toEqual([]);
-  await expect(timeline.locator("li")).toHaveCount(15);
+  await expect(timeline.locator("li")).toHaveCount(20);
   await expect(timeline.locator('.agent-timeline-row[data-seq="1"]')).toBeVisible();
   await agentScreenshot(page, info, "activity-5000");
 });
@@ -232,12 +249,13 @@ test("shared verifier displays and checks current tool-call records", async ({ p
     await auditHeadToTurtle(daemon.client.paths.auditChain, entry),
     head.etag as string,
   );
-  await expect(page.locator('.agent-timeline-row[data-seq="13"]')).toContainText("Tool used");
+  await expect(page.locator('.agent-timeline-row[data-seq="13"]')).toContainText(
+    "Used one of its tools",
+  );
   // The record and the index change in two writes; each reload invalidates an earlier verdict.
   await expect(async () => {
-    await page.getByRole("button", { name: "Check records", exact: true }).click();
-    await expect(page.getByRole("status").filter({ hasText: "Records check out" })).toBeVisible({
-      timeout: 1000,
-    });
+    await page.keyboard.press("Escape");
+    await fromMenu(page, "Check these are complete");
+    await expect(page.getByText(INTACT)).toBeVisible({ timeout: 1000 });
   }).toPass();
 });

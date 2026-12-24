@@ -110,22 +110,31 @@ describe("Contacts reads and discovery", () => {
     expect(controller.getSnapshot().data.book?.url).toBe(BOOK);
   });
   it("does not turn unreadable discovery or book documents into empty books", async () => {
-    const { controller, pod } = await controllerSetup();
+    const { controller, pod, storage } = await controllerSetup();
     for (const url of [INDEX, BOOK, ALICE]) {
       pod.fail = (target) => (target === url ? new Response(null, { status: 403 }) : undefined);
+      const opened = new ContactsController(pod.fetch, ROOT, WEBID, vi.fn(), () => storage);
+      await opened.refresh();
+      expect(opened.getSnapshot().status).toBe("error");
+      expect(opened.getSnapshot().data.people).toEqual([]);
+      // Contacts already shown stay, with a note that they may be out of date.
       await controller.refresh();
-      expect(controller.getSnapshot().status).toBe("error");
-      expect(controller.getSnapshot().data.people).toEqual([]);
+      expect(controller.getSnapshot()).toMatchObject({
+        status: "ready",
+        refreshError: { status: 403 },
+      });
+      expect(controller.getSnapshot().data.people).toHaveLength(1);
     }
     pod.fail = undefined;
     await controller.refresh();
     expect(controller.getSnapshot().status).toBe("ready");
+    expect(controller.getSnapshot().refreshError).toBeUndefined();
     pod.seed(
       `${ROOT}profile/card`,
       `@prefix solid: <http://www.w3.org/ns/solid/terms#>. <#me> solid:privateTypeIndex <https://evil.example/index>.`,
     );
     await controller.refresh();
-    expect(controller.getSnapshot().status).toBe("error");
+    expect(controller.getSnapshot().refreshError).toBeDefined();
     expect(pod.requests.some((r) => r.url.includes("evil.example"))).toBe(false);
   });
   it("fences stale successful and failed refreshes", async () => {
@@ -263,7 +272,7 @@ describe("Contacts optimistic conditional mutations", () => {
     expect((await controller.model.loadGroup(FRIENDS)).data.members).toContain(`${ALICE}#this`);
     expect(pod.writes.filter((r) => r.url === ALICE && r.method === "PUT")).toEqual([]);
   });
-  it("retains recovery through a failed repair and retries it before rendering the list", async () => {
+  it("retains recovery through a failed repair, says so, and retries it on the next load", async () => {
     const { controller, pod } = await controllerSetup();
     let removedIndex = false;
     pod.fail = (url, method) => {
@@ -274,7 +283,7 @@ describe("Contacts optimistic conditional mutations", () => {
       return url === ALICE && method === "DELETE" ? new Response(null, { status: 503 }) : undefined;
     };
     await expect(controller.delete(`${ALICE}#this`)).rejects.toThrow();
-    expect(controller.getSnapshot().status).toBe("error");
+    expect(controller.getSnapshot()).toMatchObject({ status: "ready", unfinished: ["“Alice”"] });
     pod.fail = undefined;
     await controller.refresh();
     expect(controller.getSnapshot().status).toBe("ready");
@@ -360,7 +369,7 @@ describe("Contacts optimistic conditional mutations", () => {
     pod.fail = (url, method) =>
       url === PEOPLE && method === "PUT" ? new Response(null, { status: 503 }) : undefined;
     await expect(controller.restore(person, [`${FRIENDS}#this`])).rejects.toThrow();
-    expect(controller.getSnapshot().status).toBe("error");
+    expect(controller.getSnapshot().unfinished).toEqual(["“Alice”"]);
     expect(
       isomorphic([...(await controller.model.loadContact(ALICE)).dataset], [...person.dataset]),
     ).toBe(true);
@@ -420,12 +429,14 @@ describe("Contacts optimistic conditional mutations", () => {
     ).rejects.toBeInstanceOf(PartialWriteError);
     expect(controller.getSnapshot().data.people[0]?.data.name).toBe("Persisted person");
   });
-  it("clears stale data when reconciliation is unreadable and supports retry", async () => {
+  it("keeps showing a saved change when the contacts cannot be read again, and supports retry", async () => {
     const { controller, pod } = await controllerSetup();
     pod.fail = (url, method) =>
-      url === BOOK && method === "GET" ? new Response(null, { status: 503 }) : undefined;
-    await expect(controller.update(`${ALICE}#this`, { note: "Saved" })).rejects.toThrow();
-    expect(controller.getSnapshot().status).toBe("error");
+      url === ALICE && method === "GET" ? new Response(null, { status: 503 }) : undefined;
+    await controller.update(`${ALICE}#this`, { note: "Saved" });
+    expect(controller.getSnapshot().status).toBe("ready");
+    expect(controller.getSnapshot().refreshError).toBeDefined();
+    expect(controller.getSnapshot().data.people[0]?.data.note).toBe("Saved");
     expect(controller.getSnapshot().saving).toBe(false);
     pod.fail = undefined;
     await controller.refresh();
@@ -532,7 +543,10 @@ describe("Contacts optimistic conditional mutations", () => {
     };
     expect(await controller.migrate()).toEqual({ moved: 0, failed: 1 });
     await controller.refresh();
-    expect(controller.getSnapshot().status).toBe("error");
+    expect(controller.getSnapshot()).toMatchObject({
+      status: "ready",
+      unfinished: ["“Pat Morgan”"],
+    });
     pod.seed(
       PM,
       `${pod.files.get(PM)?.body}\n<#it> <https://example.org/changed> "new data".`,

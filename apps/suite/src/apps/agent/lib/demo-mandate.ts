@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import { issueApproval } from "@jeswr/agent-mandate/approval";
 import { defaultMandate, issueMandate, mandateToTurtle } from "@jeswr/agent-mandate/issue";
 import { AGENT } from "@jeswr/agent-mandate/verify";
@@ -16,6 +17,7 @@ import {
   publishVerificationMethod,
   statusListCredentialToTurtle,
 } from "@jeswr/solid-vc";
+import { DEMO_CONTACTS } from "./demo-people";
 import type { DemoSeedFile } from "./seed";
 
 const ROOT = "https://alice.demo.pod/";
@@ -25,6 +27,8 @@ const demoKey = () =>
   (key ??= generateKeyPairForSuite(`${ROOT}profile/card#demo-agent-permissions`, "P-256"));
 export const demoAccountHash = (slug: string) =>
   `sha256:${({ gmail: "1", "graph-mail": "2", matrix: "3", conflict: "4" } as Record<string, string>)[slug]?.repeat(64)}`;
+/** Alice's own address and the people she knows; every other recipient is prohibited below. */
+const recipients = () => [demoAccountHash("gmail"), ...DEMO_CONTACTS.map(({ hash }) => hash)];
 /** Public synthetic verification material only; the ephemeral fixture key never leaves this module. */
 export async function withDemoAgentKey(profile: string) {
   const publication = await publishVerificationMethod({
@@ -43,7 +47,7 @@ export async function demoMandateFiles(
     id,
     ownerWebId: OWNER,
     agentWebId: `${ROOT}agent/card#agent`,
-    recipientHashes: [demoAccountHash("gmail")],
+    recipientHashes: recipients(),
     now: new Date(now - 86400000),
   });
   const vc = await issueMandate(
@@ -58,7 +62,7 @@ export async function demoMandateFiles(
             {
               leftOperand: `${AGENT}recipientSet`,
               operator: "isNoneOf",
-              rightOperand: [demoAccountHash("gmail")],
+              rightOperand: recipients(),
             },
           ],
         },

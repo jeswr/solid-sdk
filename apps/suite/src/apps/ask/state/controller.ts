@@ -3,49 +3,76 @@
 // AUTHORED-BY Claude Opus 5.6
 import {
   type AnswerModel,
+  answerQuestion,
   buildGroundedPrompt,
-  extractiveAnswer,
   type GroundedAnswer,
   type GroundedPrompt,
   MAX_QUESTION_CHARS,
+  type PodAnswer,
+  type PodItem,
   parseGroundedAnswer,
+  relevantItems,
+  suggestQuestions,
 } from "@jeswr/pod-ask";
-import type { AppSlug } from "@jeswr/suite-ui";
 import { type AskErrorCode, AskModelError } from "../lib/model";
-import type { AskPassage, AskRetrieval } from "../lib/retrieval";
+import { passageOf } from "../lib/passages";
+import type { PodReading, ReadProgress } from "../lib/pod-items";
 
 interface ModelPlan {
   model: AnswerModel;
   prompt: GroundedPrompt;
 }
-export interface AskState {
-  /** `preparing`: asked before the search index was ready; it is answered once it is. */
-  status: "idle" | "preparing" | "consent" | "answering" | "answered" | "empty" | "error";
-  question: string;
-  passages: AskPassage[];
-  answer: GroundedAnswer | null;
-  recent: string[];
-  error: AskErrorCode | null;
-  method: "extractive" | "model";
-  /** What can be searched; undefined while the pod is still being read. */
-  retrieval: AskRetrieval | undefined;
+export interface AskOptions {
+  /** The owner's name, so that "my" and "I" are not taken for somebody else. */
+  owner?: string | undefined;
+  model?: AnswerModel | undefined;
+  demo?: boolean;
+  now?: () => Date;
+  timeZone?: string;
 }
+export interface AskState {
+  /** `preparing`: asked before the pod was read; it is answered once it is. */
+  status: "idle" | "preparing" | "consent" | "answering" | "answered" | "error";
+  question: string;
+  /** The app that the answer was limited to. */
+  scope: string | undefined;
+  /** Made in the browser from the items of the pod. A model's answer comes on top of it. */
+  answer: PodAnswer | null;
+  /** The apps that the answer from all of the pod came from, to choose one of them. */
+  apps: readonly string[];
+  /** Written by a model from `sent`, and nothing else. */
+  written: GroundedAnswer | null;
+  sent: readonly PodItem[];
+  recent: readonly string[];
+  /** Questions that this pod can answer. */
+  examples: readonly string[];
+  error: AskErrorCode | null;
+  /** What was read; undefined while the pod is still being read for the first time. */
+  reading: PodReading | undefined;
+  progress: ReadProgress | undefined;
+}
+
+const RECENT = 8;
 
 /**
  * One single-question controller per pod session; no conversation or durable history.
- * Without a model (the only configuration today) every answer is extractive and the
- * consent and answering states are never entered. A model is an injected `AnswerModel`.
+ * Every question is answered in the browser first. A model is an injected `AnswerModel`, there
+ * is none today, and without one the consent and answering states are never entered.
  */
 export class AskController {
   #state: AskState = {
     status: "idle",
     question: "",
-    passages: [],
+    scope: undefined,
     answer: null,
+    apps: [],
+    written: null,
+    sent: [],
     recent: [],
+    examples: [],
     error: null,
-    method: "extractive",
-    retrieval: undefined,
+    reading: undefined,
+    progress: undefined,
   };
   #listeners = new Set<() => void>();
   #consented = false;
@@ -53,25 +80,40 @@ export class AskController {
   #plan: ModelPlan | undefined;
   #disposed = false;
   #request = new AbortController();
-  /** The question asked while the pod was still being read. */
-  #waiting: { scope: AppSlug | undefined; noAi: boolean; online: boolean } | undefined;
-  constructor(
-    retrieval: AskRetrieval | undefined,
-    readonly model: AnswerModel | undefined,
-    readonly demo: boolean,
-  ) {
-    this.#state.retrieval = retrieval;
+  /** How to answer the question that was asked while the pod was still being read. */
+  #waiting: { noAi: boolean; online: boolean } | undefined;
+  readonly model: AnswerModel | undefined;
+  readonly demo: boolean;
+  readonly #options: AskOptions;
+
+  constructor(options: AskOptions = {}) {
+    this.model = options.model;
+    this.demo = options.demo ?? false;
+    this.#options = options;
   }
-  /** Hand over the finished search index, and answer the question that was waiting for it. */
-  async ready(retrieval: AskRetrieval): Promise<void> {
-    if (this.#disposed) {
-      retrieval.dispose();
-      return;
-    }
-    this.#set({ retrieval });
+  /** The moment and zone that dates in an answer are read by. */
+  clock() {
+    const { now, owner, timeZone } = this.#options;
+    return {
+      now: now?.() ?? new Date(),
+      ...(timeZone ? { timeZone } : {}),
+      ...(owner ? { owner } : {}),
+    };
+  }
+  /** Hand over what was read, and answer the question that was waiting for it. */
+  async ready(reading: PodReading): Promise<void> {
+    if (this.#disposed) return;
+    const examples = suggestQuestions(reading.items, this.clock());
+    this.#set({ reading, examples, progress: undefined });
     const waiting = this.#waiting;
     this.#waiting = undefined;
-    if (waiting) await this.ask(this.#state.question, waiting.scope, waiting.noAi, waiting.online);
+    const { question, scope, status } = this.#state;
+    if (waiting) await this.ask(question, waiting.noAi, waiting.online, scope);
+    // Read again: the answer on the page is made again from what is there now.
+    else if (status === "answered") await this.ask(question, true, true, scope);
+  }
+  progress(progress: ReadProgress): void {
+    if (!this.#disposed) this.#set({ progress });
   }
   getSnapshot = () => this.#state;
   subscribe = (listener: () => void) => {
@@ -84,65 +126,50 @@ export class AskController {
     this.#state = { ...this.#state, ...patch };
     for (const listener of this.#listeners) listener();
   }
-  async ask(
-    question: string,
-    scope: AppSlug | undefined,
-    noAi: boolean,
-    online: boolean,
-  ): Promise<void> {
+  async ask(question: string, noAi: boolean, online: boolean, scope?: string): Promise<void> {
     if (this.#disposed) return;
     const q = question.trim();
     if (!q || q.length > MAX_QUESTION_CHARS) return;
     this.#request.abort();
     this.#request = new AbortController();
-    const recent = [q, ...this.#state.recent.filter((entry) => entry !== q)].slice(0, 8);
-    const { retrieval } = this.#state;
-    if (!retrieval) {
-      this.#waiting = { scope, noAi, online };
-      this.#set({ status: "preparing", question: q, recent });
+    this.#plan = undefined;
+    const recent = [q, ...this.#state.recent.filter((entry) => entry !== q)].slice(0, RECENT);
+    const { reading } = this.#state;
+    if (!reading) {
+      this.#waiting = { noAi, online };
+      this.#set({ status: "preparing", question: q, scope, recent });
       return;
     }
-    let passages = retrieval.retrieve(q, scope);
-    const model = noAi || this.demo || !online ? undefined : this.model;
-    let plan: ModelPlan | undefined;
-    if (model && passages.length) {
-      // List exactly the sources the prompt keeps, so numbers and the disclosure match it.
-      const prompt = buildGroundedPrompt(q, passages);
-      const kept = new Set(prompt.passages.map((passage) => passage.url));
-      const sent = passages.filter((passage) => kept.has(passage.url));
-      if (sent.length) {
-        passages = sent;
-        plan = { model, prompt };
-      }
-    }
-    this.#plan = plan;
+    const clock = this.clock();
+    const items = scope ? reading.items.filter(({ app }) => app === scope) : reading.items;
+    const answer = answerQuestion(q, items, clock);
     this.#set({
+      status: "answered",
       question: q,
-      passages,
+      scope,
+      answer,
       recent,
-      answer: null,
+      written: null,
+      sent: [],
       error: null,
-      method: plan ? "model" : "extractive",
+      ...(scope ? {} : { apps: [...new Set(answer.sources.map(({ app }) => app))] }),
     });
-    if (!passages.length) {
-      this.#set({ status: "empty" });
-      return;
-    }
-    if (!plan) {
-      this.showExtracts();
-      return;
-    }
-    if (!this.#consented) {
-      this.#set({ status: "consent" });
-      return;
-    }
-    await this.#complete(plan);
-  }
-  /** Re-run the current question, for example after the app filter changes. */
-  async reask(scope: AppSlug | undefined, noAi: boolean, online: boolean): Promise<void> {
-    const { status, question } = this.#state;
-    if (status === "idle" || status === "consent" || !question) return;
-    await this.ask(question, scope, noAi, online);
+    const model = noAi || this.demo || !online ? undefined : this.model;
+    if (!model) return;
+    const relevant = relevantItems(q, items, clock);
+    const prompt = buildGroundedPrompt(
+      q,
+      relevant.map((item) => passageOf(item, clock)),
+    );
+    // List exactly the sources the prompt keeps, so numbers and the disclosure match it.
+    const kept = new Set(prompt.passages.map(({ url }) => url));
+    const sent = relevant.filter(({ url }) => kept.has(url));
+    if (!sent.length) return;
+    const plan = { model, prompt };
+    this.#plan = plan;
+    this.#set({ sent });
+    if (this.#consented) await this.#complete(plan);
+    else this.#set({ status: "consent" });
   }
   async consent(): Promise<void> {
     const plan = this.#plan;
@@ -150,23 +177,20 @@ export class AskController {
     this.#consented = true;
     await this.#complete(plan);
   }
-  showExtracts(): void {
-    if (this.#disposed || !this.#state.passages.length) return;
+  /** Keep to the answer that was made in the browser. */
+  withoutModel(): void {
+    if (this.#disposed || !this.#state.answer) return;
     this.#request.abort();
-    this.#set({
-      status: "answered",
-      method: "extractive",
-      error: null,
-      answer: extractiveAnswer(this.#state.question, this.#state.passages),
-    });
+    this.#plan = undefined;
+    this.#set({ status: "answered", written: null, sent: [], error: null });
   }
   async #complete({ model, prompt }: ModelPlan): Promise<void> {
     const request = this.#request;
-    this.#set({ status: "answering", method: "model" });
+    this.#set({ status: "answering" });
     try {
       const text = await model.answer(prompt, request.signal);
       if (request.signal.aborted || this.#disposed) return;
-      this.#set({ status: "answered", answer: parseGroundedAnswer(text, prompt.passages) });
+      this.#set({ status: "answered", written: parseGroundedAnswer(text, prompt.passages) });
     } catch (error) {
       if (request.signal.aborted || this.#disposed) return;
       this.#set({
@@ -178,7 +202,6 @@ export class AskController {
   dispose() {
     this.#disposed = true;
     this.#request.abort();
-    this.#state.retrieval?.dispose();
     this.#listeners.clear();
   }
 }

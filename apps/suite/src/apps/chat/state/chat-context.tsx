@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { createPodClient } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
@@ -22,16 +23,34 @@ import {
 import { appFolderFetch } from "@/lib/app-folder";
 import { demoPublicFetch } from "@/lib/demo-pod/constants";
 import type { PodSession } from "@/lib/session/pod-session";
-import { ChatClient, classifyChatError, type JoinedRoom, type Message } from "../lib/client";
-import { ChatModelError, type ReadPreferences } from "../lib/model";
+import { useOptionalAccounts } from "@/shell/session/accounts-context";
+import {
+  ChatClient,
+  classifyChatError,
+  type JoinedRoom,
+  type KnownRoom,
+  MAX_QUIET_ROOMS,
+  type Message,
+  type Room,
+  type RoomSummary,
+} from "../lib/client";
+import { blockedUrl, ChatModelError, formerBlockedUrl, type ReadPreferences } from "../lib/model";
+import { type Blocked, useBlockedPeople } from "./blocked";
+import { isContact } from "./contact-people";
 import { liveQueueFactory } from "./discard-unsent";
-import { ChatLocalState, dismissRoomInvitations, INVITATIONS_JOINED } from "./local-state";
+import {
+  ChatLocalState,
+  dismissRoomInvitations,
+  INVITATIONS_JOINED,
+  settleRoomDismissal,
+} from "./local-state";
 import {
   ChatOutbox,
   chatOutboxNamespace,
   formerChatOutboxNamespace,
   type Outgoing,
 } from "./outbox";
+import { RemoteRooms, roomGrantsFor } from "./remote-rooms";
 
 export type { Outgoing } from "./outbox";
 
@@ -56,12 +75,38 @@ function publicFetchOf(session: ChatSession): typeof globalThis.fetch {
 export function canNotify(session: Pick<ChatSession, "mode">): boolean {
   return session.mode !== "demo";
 }
+type Grant = NonNullable<Extract<PodSession, { mode: "solid" }>["grantResource"]>;
+/**
+ * How this session lets the person use their account in a room kept in another pod; undefined
+ * where it can't (a demo pod, or an extension that decides for itself which pods it reaches).
+ */
+export const roomGrantOf = (session: ChatSession): Grant | undefined =>
+  session.mode === "solid" ? session.grantResource : undefined;
 export interface AsyncResult<T> {
   status: "loading" | "ready" | "error";
   data: T | undefined;
   error: unknown;
   retry: () => void;
 }
+export type SafetyQuestion = {
+  /** Where focus goes when the question closes. */
+  returnTo?: (() => HTMLElement | null | undefined) | undefined;
+} & (
+  | {
+      kind: "block";
+      webId: string;
+      name: string;
+      /** The address came from an invitation, which anyone can write. */
+      claimed?: boolean;
+    }
+  | { kind: "blocked-people" }
+  | { kind: "report"; room: Room; message: Message; name: string }
+);
+/** How often the conversations are read again while Chat is on screen, on a pod on a server. */
+export const LIST_POLL_MS = 60_000;
+/** How often the conversation on screen is checked for something new, there. */
+export const ROOM_POLL_MS = 10_000;
+const MAX_ROOM_POLL_MS = 120_000;
 interface ChatContextValue {
   client: ChatClient;
   local: ChatLocalState;
@@ -69,6 +114,14 @@ interface ChatContextValue {
   revision: number;
   invalidate: () => void;
   trackRooms: (rooms: JoinedRoom[]) => void;
+  /** The open rooms in other pods (see `RemoteRooms`). */
+  remote: RemoteRooms;
+  /** Bumped whenever a room in another pod is opened or closed. */
+  grantRevision: number;
+  blocked: Blocked;
+  /** The block, unblock or report question on screen (see `SafetyDialogs`). */
+  safety: SafetyQuestion | undefined;
+  askSafety: (question: SafetyQuestion | undefined) => void;
   outbox: Outgoing[];
   send: (room: string, text: string, inReplyTo?: string) => void;
   retrySend: (id: string) => void;
@@ -91,20 +144,45 @@ export function ChatProvider({ session, children }: { session: ChatSession; chil
     () => appFolderFetch(session, "chat"),
     [session.fetch, session.storageUrl, session.webId, session.mode],
   );
-  const client = useMemo(
-    () =>
-      new ChatClient(
-        folderFetch,
-        session.storageUrl,
-        session.webId,
-        publicFetch,
-        session.displayName,
-        notify,
-      ),
-    [folderFetch, session.storageUrl, session.webId, publicFetch, session.displayName, notify],
+  const sessionVersion = useOptionalAccounts()?.sessionVersion;
+  const grants = roomGrantsFor(
+    JSON.stringify([
+      sessionVersion ?? null,
+      session.mode === "solid" ? (session.accountId ?? null) : session.mode,
+      session.webId,
+      session.storageUrl,
+    ]),
   );
+  const client = useMemo(() => {
+    const made = new ChatClient(
+      folderFetch,
+      session.storageUrl,
+      session.webId,
+      publicFetch,
+      session.displayName,
+      notify,
+      grants,
+      session.mode,
+    );
+    made.inContacts = (person) => isContact(made, person);
+    return made;
+  }, [
+    folderFetch,
+    session.storageUrl,
+    session.webId,
+    publicFetch,
+    session.displayName,
+    notify,
+    grants,
+    session.mode,
+  ]);
   const [revision, setRevision] = useState(0);
   const local = useMemo(() => new ChatLocalState(session.webId), [session.webId]);
+  const remote = useMemo(() => new RemoteRooms(client, local), [client, local]);
+  const grantRevision = useSyncExternalStore(grants.subscribe, grants.snapshot, grants.snapshot);
+  const blocked = useBlockedPeople(client, local);
+  const [safety, askSafety] = useState<SafetyQuestion>();
+  const { ids: blockedIds, reread: rereadBlocked } = blocked;
   const notifySaved = useRef<(message: Message) => void>(() => {});
   useLayoutEffect(() => {
     notifySaved.current = (message) => {
@@ -166,20 +244,37 @@ export function ChatProvider({ session, children }: { session: ChatSession; chil
   }, [webId, storageUrl, mode]);
   const outbox = useSyncExternalStore(queue.subscribe, queue.snapshot, queue.snapshot);
   const rooms = useRef<string[]>([]);
+  const [tracked, setTracked] = useState<readonly string[]>([]);
+  // Rooms in other pods are read beside the list, never as part of it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a change or a new consent is the trigger
+  useEffect(() => {
+    remote.refresh(tracked);
+  }, [remote, tracked, revision, grantRevision]);
   const [details, setDetails] = useState(false);
   const [currentRoom, setCurrentRoom] = useState<string>();
   const invalidate = useCallback(() => setRevision((value) => value + 1), []);
+  // Before the reads below it start, so what they count and preview already leaves them out.
+  const applied = useRef<{ client: ChatClient; ids: ReadonlySet<string> }>(undefined);
+  useLayoutEffect(() => {
+    const before = applied.current;
+    applied.current = { client, ids: blockedIds };
+    client.setBlocked(blockedIds);
+    if (before && before.ids !== blockedIds) invalidate();
+  }, [client, blockedIds, invalidate]);
   reread.current = invalidate;
   const trackRooms = useCallback((joined: JoinedRoom[]) => {
     const next = joined.map((room) => room.url);
     if (JSON.stringify(rooms.current) !== JSON.stringify(next)) {
       rooms.current = next;
+      setTracked(next);
       window.dispatchEvent(new Event("suite-push-topics-changed"));
     }
   }, []);
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
     const changed = (url: string) => {
+      if (url === blockedUrl(session.storageUrl) || url === formerBlockedUrl(session.storageUrl))
+        rereadBlocked.current();
       if (
         url === session.storageUrl ||
         url.startsWith(`${session.storageUrl}chat/`) ||
@@ -191,13 +286,22 @@ export function ChatProvider({ session, children }: { session: ChatSession; chil
       }
     };
     const unsubscribe = session.subscribe?.(changed);
-    const poll = session.subscribe ? undefined : setInterval(invalidate, 30_000);
+    // A pod on a server tells this page about changes only when the page is returned to.
+    const poll =
+      session.mode === "demo" && session.subscribe
+        ? undefined
+        : setInterval(
+            () => {
+              if (!session.subscribe || document.visibilityState === "visible") invalidate();
+            },
+            session.subscribe ? LIST_POLL_MS : 30_000,
+          );
     return () => {
       unsubscribe?.();
       clearTimeout(timer);
       clearInterval(poll);
     };
-  }, [session, invalidate]);
+  }, [session, invalidate, rereadBlocked]);
   useEffect(() => {
     const disconnect = queue.connect();
     const online = () => {
@@ -228,6 +332,11 @@ export function ChatProvider({ session, children }: { session: ChatSession; chil
       revision,
       invalidate,
       trackRooms,
+      remote,
+      grantRevision,
+      blocked,
+      safety,
+      askSafety,
       outbox,
       send,
       retrySend,
@@ -245,6 +354,10 @@ export function ChatProvider({ session, children }: { session: ChatSession; chil
       revision,
       invalidate,
       trackRooms,
+      remote,
+      grantRevision,
+      blocked,
+      safety,
       outbox,
       send,
       retrySend,
@@ -311,13 +424,82 @@ export function useAsync<T>(
     : { status: "loading", data: undefined, error: undefined, retry };
 }
 export function useRooms() {
-  const { client, trackRooms } = useChat();
+  const { client, trackRooms, remote, grantRevision } = useChat();
   const load = useCallback(() => client.joinedRooms(), [client]);
   const result = useAsync(load);
   useEffect(() => {
     if (result.data) trackRooms(result.data);
   }, [result.data, trackRooms]);
-  return result;
+  const read = useSyncExternalStore(remote.subscribe, remote.snapshot, remote.snapshot);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the store's own changes are the trigger
+  const data = useMemo(
+    () => result.data && remote.overlay(result.data),
+    [result.data, remote, read, grantRevision],
+  );
+  return { ...result, data };
+}
+/** Everything in a page of messages that shows, so an unchanged page is never read twice. */
+const signature = (messages: readonly Message[]): string =>
+  JSON.stringify(
+    messages.map(({ id, content, updated, deleted, task, reactions }) => [
+      id,
+      content,
+      updated,
+      deleted,
+      task?.title,
+      reactions.map(({ emoji, count }) => [emoji, count]),
+    ]),
+  );
+/**
+ * Look for new messages in the conversation on screen. A pod on a server does not say when
+ * another person writes, so its newest day is read every few seconds, and the whole view only
+ * when that changed. A pod that does not answer is asked less often.
+ */
+export function useRoomUpdates(url: string, shown: readonly Message[] | undefined) {
+  const { client, session, invalidate } = useChat();
+  const onScreen = useRef(shown);
+  useLayoutEffect(() => {
+    onScreen.current = shown;
+  }, [shown]);
+  const watched = session.mode !== "demo";
+  useEffect(() => {
+    if (!watched) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    let wait = ROOM_POLL_MS;
+    // What the last refresh was for: a view that still differs after it is not asked again.
+    let asked: string | undefined;
+    const look = async () => {
+      if (document.visibilityState === "visible" && navigator.onLine !== false) {
+        try {
+          const before = new Date();
+          const { messages } = await client.messages(url, {
+            before,
+            days: 1,
+            signal: controller.signal,
+            background: true,
+          });
+          const next = signature(messages);
+          if (controller.signal.aborted) return;
+          const day = `/${before.toISOString().slice(0, 10).replaceAll("-", "/")}`;
+          const now = onScreen.current?.filter(({ id }) => id.includes(day));
+          if (now && signature(now) !== next && asked !== next) {
+            asked = next;
+            invalidate();
+          }
+          wait = ROOM_POLL_MS;
+        } catch {
+          wait = Math.min(wait * 2, MAX_ROOM_POLL_MS);
+        }
+      }
+      if (!controller.signal.aborted) timer = setTimeout(look, wait);
+    };
+    timer = setTimeout(look, wait);
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [client, invalidate, url, watched]);
 }
 /**
  * Chats SolidOS registered in the owner's type index (read-only rooms). Read once per client,
@@ -353,6 +535,23 @@ export function useMessages(url: string, since?: string) {
         next = result.next;
         if (!next) break;
         before = next;
+        // A room quiet for more than a week opens at its last conversation, not on a blank page.
+        if (!page && !all.length) {
+          const latest = await client
+            .latestMessage(url, { withBlocked: true })
+            .catch(() => undefined);
+          const at = new Date(latest?.published ?? NaN);
+          if (at.getTime() < next.getTime() + 86_400_000) {
+            const week = await client.messages(url, {
+              before: at,
+              ...(since ? { since: new Date(since) } : {}),
+            });
+            all.push(...week.messages);
+            next = week.next;
+            if (!next) break;
+            before = next;
+          }
+        }
       }
       const messages = [...new Map(all.map((message) => [message.id, message])).values()].sort(
         (a, b) => (a.published ?? "").localeCompare(b.published ?? "") || a.id.localeCompare(b.id),
@@ -389,18 +588,80 @@ export function useSend(url: string) {
     send: (text: string, inReplyTo?: string) => chat.send(url, text, inReplyTo),
   };
 }
-export function useUnread() {
-  const { client } = useChat();
-  const rooms = useRooms();
-  const urls = (rooms.data ?? [])
-    .filter((room) => !("error" in room))
-    .map((room) => room.url)
-    .join("\n");
-  const load = useCallback(
-    () => client.unreadCounts(urls ? urls.split("\n").map((url) => ({ url })) : []),
-    [client, urls],
+/**
+ * Unread counts and latest messages for the conversation list. One read of each room's last seven
+ * days answers both; a room quiet for longer is looked up once per visit, after that read, two
+ * rooms at a time and at most `MAX_QUIET_ROOMS` of them. The previous answers stay on screen
+ * while a refresh runs.
+ */
+export function useRoomSummaries(
+  rooms: readonly JoinedRoom[] | undefined,
+): AsyncResult<Record<string, RoomSummary>> {
+  const { client, remote } = useChat();
+  const key = JSON.stringify(
+    (rooms ?? []).flatMap((room) =>
+      "error" in room || room.remote ? [] : [[room.url, room.created ?? null]],
+    ),
   );
-  return useAsync(load);
+  const result = useAsync(
+    useCallback(
+      (signal: AbortSignal) =>
+        client.roomSummaries(
+          (JSON.parse(key) as [string, string | null][]).map(([url, created]) => ({
+            url,
+            created: created ?? undefined,
+          })),
+          { signal },
+        ),
+      [client, key],
+    ),
+    true,
+    client,
+  );
+  const read = useSyncExternalStore(remote.subscribe, remote.snapshot, remote.snapshot);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the store's own changes are the trigger
+  const elsewhere = useMemo(() => remote.summaries(), [remote, read]);
+  const [quiet, setQuiet] = useState<{ client: ChatClient; found: Record<string, Message> }>();
+  const summaries = result.data;
+  useEffect(() => {
+    if (!summaries) return;
+    let live = true;
+    const urls = Object.entries(summaries)
+      .filter(([, summary]) => !summary.latest && summary.older)
+      .map(([url]) => url)
+      .slice(0, MAX_QUIET_ROOMS);
+    if (!urls.length) return;
+    void (async () => {
+      const found: Record<string, Message> = {};
+      const next = async () => {
+        for (let url = urls.shift(); live && url !== undefined; url = urls.shift()) {
+          // A preview is optional: a room that cannot be looked up simply shows none.
+          const message = await client.latestMessage(url).catch(() => undefined);
+          if (message) found[url] = message;
+        }
+      };
+      await Promise.all([next(), next()]);
+      if (live) setQuiet({ client, found });
+    })();
+    return () => {
+      live = false;
+    };
+  }, [client, summaries]);
+  const data = useMemo(() => {
+    // One's own pod not answering says nothing about rooms in others.
+    if (!summaries) return Object.keys(elsewhere).length ? elsewhere : undefined;
+    const found = quiet?.client === client ? quiet.found : {};
+    return {
+      ...elsewhere,
+      ...Object.fromEntries(
+        Object.entries(summaries).map(([url, summary]) => {
+          const latest = summary.latest ?? found[url];
+          return [url, latest ? { ...summary, latest } : summary];
+        }),
+      ),
+    };
+  }, [client, summaries, quiet, elsewhere]);
+  return { ...result, data };
 }
 export function useReadPreferences() {
   const { client } = useChat();
@@ -445,18 +706,20 @@ export function useChatActions() {
         invalidate();
       }
     }
+    async function join(url: string, known?: KnownRoom): Promise<void> {
+      await client.join(url);
+      if (known) local.setKnownRoom(url, known);
+      window.dispatchEvent(
+        new CustomEvent(INVITATIONS_JOINED, { detail: { webId: client.webId } }),
+      );
+      invalidate();
+    }
     return {
       status: "ready" as const,
       data: client,
       error: undefined,
       retry: invalidate,
-      async join(url: string) {
-        await client.join(url);
-        window.dispatchEvent(
-          new CustomEvent(INVITATIONS_JOINED, { detail: { webId: client.webId } }),
-        );
-        invalidate();
-      },
+      join: (url: string) => join(url),
       addMembers: (url: string, people: readonly string[]) =>
         membership(url, () => client.addMembers(url, people)),
       removeMembers: (url: string, people: readonly string[]) =>
@@ -478,10 +741,16 @@ export function useChatActions() {
           invalidate();
         }
       },
-      async leave(url: string) {
+      /** Resolves to what puts the room back, under the name it was known by. */
+      async leave(url: string): Promise<() => Promise<void>> {
+        const known = local.knownRoom(url);
         await client.leave(url);
+        local.setKnownRoom(url, undefined);
         dismissRoomInvitations(client.webId, url);
         invalidate();
+        // Best effort: until it works, the next inbox check settles it, as before.
+        await settleRoomDismissal(client, url).catch(() => undefined);
+        return () => join(url, known);
       },
       async edit(url: string, subject: string, text: string) {
         await client.edit(url, subject, text);

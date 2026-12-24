@@ -9,10 +9,13 @@ export type JsonValue =
   | { [key: string]: JsonValue };
 export type Snapshot = { [key: string]: JsonValue };
 
-/** Validate rather than silently dropping undefined, non-finite values or engine class instances. */
 /**
+ * Validate rather than silently dropping undefined, non-finite values or engine class instances.
  * Check that a snapshot is acyclic plain JSON with valid comment anchors, without building
  * its serialised string (a whole workbook can be tens of MiB).
+ *
+ * One key is dropped: JSON can hold `__proto__`, which no spreadsheet uses, and code that looks
+ * it up by name would reach the prototype every object shares.
  */
 export function assertSnapshot(snapshot: Snapshot): void {
   const ancestors = new Set<object>();
@@ -31,6 +34,10 @@ export function assertSnapshot(snapshot: Snapshot): void {
     } else {
       for (const key of Reflect.ownKeys(value)) {
         if (typeof key !== "string") throw new TypeError("Snapshot keys must be strings");
+        if (key === "__proto__") {
+          delete (value as Snapshot)[key];
+          continue;
+        }
         visit((value as Snapshot)[key]);
       }
     }

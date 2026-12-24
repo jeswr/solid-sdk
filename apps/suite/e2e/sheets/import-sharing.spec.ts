@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { expect } from "@playwright/test";
-import { accessible, fileMenu, test, waitForEngine } from "./fixtures";
+import { accessible, chooseFrom, fileMenu, test, waitForEngine } from "./fixtures";
 
 test("imports a CSV into a new sheet, persists it, and opens sharing", async ({ page }, info) => {
   await page.goto("/sheets/new");
@@ -33,21 +33,15 @@ test("imports a CSV into a new sheet, persists it, and opens sharing", async ({ 
   await expect(share).toBeHidden();
 });
 
-test("opens data validation and conditional formatting from the Data ribbon", async ({ page }) => {
-  // Compact phone mode deliberately hides the ribbon; the wide projects cover these controls.
-  test.skip((page.viewportSize()?.width ?? 0) < 640, "The compact editor has no ribbon");
+test("opens data validation and conditional formatting from the menus", async ({ page }) => {
   await page.goto("/sheets/new");
   await waitForEngine(page);
-  const grid = page.getByTestId("univer-container");
-  await grid.getByRole("tab", { name: "Data", exact: true }).click();
-  await grid.getByRole("button", { name: "Data validation", exact: true }).click();
-  await page.getByText("Data validation management", { exact: true }).click();
-  const sidebar = grid.locator('[data-u-comp="sidebar"][aria-expanded="true"]');
+  const sidebar = page.locator('[data-u-comp="sidebar"][aria-expanded="true"]');
+  await chooseFrom(page, "Data", "Data validation…");
   await expect(sidebar.getByText("Data validation management", { exact: true })).toBeVisible();
   await expect(sidebar.getByRole("button", { name: "Add Rule", exact: true })).toBeVisible();
   await sidebar.getByRole("button", { name: "Close sidebar", exact: true }).click();
-  await grid.getByRole("button", { name: "Conditional Formatting", exact: true }).click();
-  await page.getByText("Manage Conditional Formatting", { exact: true }).click();
+  await chooseFrom(page, "Format", "Conditional formatting…");
   await expect(sidebar).toBeVisible();
   await expect(sidebar.getByText("Conditional Formatting", { exact: true })).toBeVisible();
 });

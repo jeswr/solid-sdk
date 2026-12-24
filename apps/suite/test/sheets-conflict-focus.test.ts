@@ -25,7 +25,10 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/session/pod-session", () => ({
   usePodSessionState: () => ({ status: "ready", session: mocks.session }),
 }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: mocks.push }) }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: mocks.push }),
+  useSearchParams: () => new URLSearchParams(),
+}));
 vi.mock("next-themes", () => ({ useTheme: () => ({ resolvedTheme: "light" }) }));
 vi.mock("@/components/interim-shell/suite-frame", () => ({
   SuiteFrame: ({
@@ -217,14 +220,14 @@ it("acknowledges saved workbook revisions for both renames and engine edits", as
 });
 
 it.each([
-  "http://other.example/sheets/book/",
+  "https://192.168.0.1/sheets/book/",
   "not a URL",
 ])("explains the credential boundary when rejecting shared workbook link %s", async (container) => {
   const { calls } = await setup();
   calls.length = 0;
   const editor = await mount(h(SheetEditor, { container }));
   expect(editor.host.querySelector('[role="alert"]')?.textContent).toContain(
-    "direct workbook link in its owner's",
+    "direct link to a spreadsheet",
   );
   expect(calls).toEqual([]);
   expect(mocks.mount).not.toHaveBeenCalled();
@@ -238,11 +241,8 @@ it("opens a private shared workbook with the account after the consent click", a
   const sessionFetch = vi.fn<typeof fetch>(async (input, init) =>
     access ? pod.fetch(input, init) : new Response(null, { status: 403 }),
   );
-  const revokeIndex = vi.fn();
-  const revokeSnapshot = vi.fn();
-  const grantResource = vi.fn(async (url: string) => ({
-    revoke: url.endsWith("index.ttl") ? revokeIndex : revokeSnapshot,
-  }));
+  const revoke = vi.fn();
+  const grantResource = vi.fn(async (_url: string) => ({ revoke }));
   const reader = {
     ...options,
     podRoot: "https://pod.example/bob/",
@@ -258,26 +258,29 @@ it("opens a private shared workbook with the account after the consent click", a
   expect(sessionFetch).not.toHaveBeenCalled();
   await click(button(editor.host, "Open with your account"));
   await vi.waitFor(() => expect(alert()).toContain("Ask its owner to share it with you."));
-  expect(revokeIndex).toHaveBeenCalledOnce();
-  expect(revokeSnapshot).toHaveBeenCalledOnce();
+  expect(revoke).toHaveBeenCalledOnce();
   access = true;
   sessionFetch.mockClear();
   await click(button(editor.host, "Retry"));
   expect(sessionFetch).not.toHaveBeenCalled();
   const address = new URL(book.container);
-  for (const name of ["index.ttl", "workbook.json"])
-    expect(alert()).toContain(`${address.host}${address.pathname}${name}`);
+  expect(alert()).toContain(`${address.host}${address.pathname}`);
+  expect(alert()).toContain("everything inside it");
   await click(button(editor.host, "Open with your account"));
   await vi.waitFor(() => expect(mocks.mount).toHaveBeenCalled());
-  // Only the index and snapshot are granted: the grid shows the snapshot without the cell log,
-  // and nothing under collab/ is read with the account or publicly.
-  expect(mocks.mount.mock.calls[0]?.[1].collaboration).toBeUndefined();
+  // The folder is granted, so the grid opens with the edit log, and only with the account.
+  expect(mocks.mount.mock.calls[0]?.[1].collaboration?.readOnly).toBe(false);
+  expect(mocks.mount.mock.calls[0]?.[1].readOnly).toBe(false);
   const collab = (calls: unknown[][]) =>
     calls.some(([input]) =>
       String(input instanceof Request ? input.url : input).includes("/collab/"),
     );
-  expect(collab(sessionFetch.mock.calls)).toBe(false);
+  expect(collab(sessionFetch.mock.calls)).toBe(true);
   expect(collab(publicFetch.mock.calls)).toBe(false);
+  // Nothing outside the one workbook, and none of the reader's own files.
+  expect(sessionFetch.mock.calls.every(([input]) => String(input).startsWith(book.container))).toBe(
+    true,
+  );
   await editor.unmount();
 });
 
@@ -306,7 +309,7 @@ it("requires fresh consent when the active workbook reader changes", async () =>
   await editor.render(h(SheetEditor, { container: book.container }));
   expect(nextFetch).not.toHaveBeenCalled();
   await click(button(editor.host, "Open with your account"));
-  expect(nextGrant).toHaveBeenCalledTimes(2);
+  expect(nextGrant).toHaveBeenCalledTimes(1);
   await editor.unmount();
 });
 
@@ -467,7 +470,7 @@ it.each([
 it.each([
   "list",
   "editor",
-])("deletes from the %s and clears offline pending data before reconnect", async (view) => {
+])("deletes from the %s only once every edit is on the pod, so Undo has them", async (view) => {
   const { service, book } = await setup(false);
   const entry = pendingSaves.acquire(service, book);
   entry.setOnline(false);
@@ -476,24 +479,43 @@ it.each([
   const screen = await mount(
     view === "list" ? h(SheetsList) : h(SheetEditor, { container: book.container }),
   );
-  const trigger =
-    view === "list"
-      ? screen.host.querySelector<HTMLButtonElement>('[aria-label="Actions for Conflict"]')
-      : button(screen.host, "File");
-  if (!trigger) throw new Error("Missing menu trigger");
-  await key(trigger, "ArrowDown");
-  const remove = [...document.querySelectorAll('[role="menuitem"]')].find(
-    (item) => item.textContent === "Delete",
-  );
-  if (!remove) throw new Error("Missing delete menu item");
-  await click(remove);
-  await click(button(document, "Delete"));
-  await vi.waitFor(() => expect(pendingSaves.get(book.container, WEBID)).toBeUndefined());
+  const remove = async () => {
+    const trigger =
+      view === "list"
+        ? screen.host.querySelector<HTMLButtonElement>('[aria-label="Actions for Conflict"]')
+        : button(screen.host, "File");
+    if (!trigger) throw new Error("Missing menu trigger");
+    await key(trigger, "ArrowDown");
+    const item = [...document.querySelectorAll('[role="menuitem"]')].find(
+      ({ textContent }) => textContent === "Delete",
+    );
+    if (!item) throw new Error("Missing delete menu item");
+    await click(item);
+  };
+  const trash = vi.spyOn(service, "trash");
+  await remove();
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  });
+  expect(trash).not.toHaveBeenCalled();
+  expect(entry.dirty).toBe(true);
+  expect((await service.open(book.container)).metadata.title).toBe("Conflict");
+  await act(async () => {
+    vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(true);
+    entry.setOnline(true);
+    await vi.waitFor(() => expect(entry.dirty).toBe(false));
+  });
+  await remove();
+  await act(async () => {
+    await vi.waitFor(() => expect(trash).toHaveBeenCalled());
+    await trash.mock.results[0]?.value;
+  });
+  await act(async () => {});
   await expect(service.open(book.container)).rejects.toMatchObject({
     name: "WorkbookNotFoundError",
   });
+  expect(pendingSaves.get(book.container, WEBID)).toBeUndefined();
   const save = vi.spyOn(service, "save");
-  vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(true);
   window.dispatchEvent(new Event("online"));
   const closing = new Event("beforeunload", { cancelable: true });
   window.dispatchEvent(closing);

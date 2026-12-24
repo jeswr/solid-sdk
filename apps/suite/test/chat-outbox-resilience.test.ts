@@ -327,15 +327,18 @@ describe("legacy import (L2, L3, M1) and body reads (L4)", () => {
     await queue.ready;
     expect(sdk.pending()).toEqual([]);
     expect(queue.snapshot().map((item) => [item.localId, item.status])).toEqual([
-      ["old", "sending"],
-      ["second", "sending"],
+      ["old", "failed"],
+      ["second", "failed"],
     ]);
     await queue.discard(queue.snapshot()[0]!.id);
     expect(new ChatLocalState(webId).read("outbox", foreign)).toEqual([
       { ...entry, localId: "second" },
     ]);
     online = true;
+    // Never sent by itself: that host is asked only once the person opens the room again.
     await queue.flush();
+    expect(send).not.toHaveBeenCalled();
+    await queue.retry(queue.snapshot()[0]!.id);
     expect(send).toHaveBeenCalledOnce();
     expect(send.mock.calls[0]?.[0]).toBe(foreign);
     expect(queue.snapshot().map((item) => item.status)).toEqual([undefined]);

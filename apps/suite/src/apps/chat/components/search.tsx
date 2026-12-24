@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, LoadingSkeleton } from "@jeswr/suite-ui";
 import Link from "next/link";
@@ -102,7 +103,7 @@ export function ChatSearchPage({ query }: { query: string }) {
         )}
       </p>
       {!term ? (
-        <p>Search messages across your joined rooms.</p>
+        <p>Search messages across your conversations.</p>
       ) : search.status === "loading" ? (
         // The persistent status line above already announces the search.
         <div aria-hidden="true">
@@ -147,12 +148,13 @@ export function ChatSearchPage({ query }: { query: string }) {
                       className="chat-search-result"
                       href={resultHref(room.url, message.id, message.inReplyTo !== undefined)}
                     >
-                      <strong>
-                        <SearchRoomName room={room} fallback="Untitled conversation" />
-                      </strong>
                       <span className="chat-search-meta">
-                        <span>
+                        <strong>
                           <PersonName webId={message.author ?? ""} />
+                        </strong>
+                        <span>
+                          {room.isDirect ? "with" : "in"}{" "}
+                          <SearchRoomName room={room} fallback="Untitled conversation" />
                         </span>
                         <time dateTime={message.published}>
                           {message.published

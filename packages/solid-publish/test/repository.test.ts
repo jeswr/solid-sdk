@@ -89,8 +89,8 @@ describe("pod source, Type Index and public artifacts", () => {
     const repo = publishRepository(pod.storage, pod.fetch, owner);
     const created = await repo.createSite("field", siteData);
     const page = await repo.createPage(created, "first", pageData);
-    const { site } = await repo.publish(created, page, page.data, true);
-    const folder = `${repo.publicUrl(site)}${pageData.slug}/`;
+    const live = await repo.publish(created, page, page.data, true);
+    const folder = `${repo.publicUrl(live.site)}${pageData.slug}/`;
     const options = {
       ...{ fetch: pod.fetch, webId: owner, root, model: "acp" as const },
       kind: "folder" as const,
@@ -102,7 +102,36 @@ describe("pod source, Type Index and public artifacts", () => {
     const shared = [agent(owner, "manager"), agent("https://bob.example/#me", "editor")];
     const result = await setGrants([folder], shared, { ...options, expected, ownOnly: true });
     expect(result.failed).toEqual([]);
-    await expect(repo.refreshPublic(site)).resolves.toBeDefined();
+    const changed = { ...live.page.data, title: "A new title" };
+    await repo.publish(live.site, live.page, changed, true);
+    const html = await (await pod.fetch(`${folder}index.html`)).text();
+    expect(html).toContain("A new title");
+  });
+  it("keeps updating a site whose page folder is open to everyone by a rule of its own", async () => {
+    const pod = await podFixture();
+    const repo = publishRepository(pod.storage, pod.fetch, owner);
+    const created = await repo.createSite("field", siteData);
+    const page = await repo.createPage(created, "first", pageData);
+    const live = await repo.publish(created, page, page.data, true);
+    const folder = `${repo.publicUrl(live.site)}${pageData.slug}/`;
+    const options = {
+      ...{ fetch: pod.fetch, webId: owner, root, model: "wac" as const },
+      kind: "folder" as const,
+    };
+    const grant = (agent: { type: "webid"; id: string } | { type: "public" }, role: string) => ({
+      ...{ agent, role: role as "manager" | "viewer", inherited: false, source: "" },
+    });
+    const own = [
+      grant({ type: "webid", id: owner }, "manager"),
+      grant({ type: "public" }, "viewer"),
+    ];
+    const expected = await readGrants(folder, options);
+    const result = await setGrants([folder], own, { ...options, expected, ownOnly: true });
+    expect(result.failed).toEqual([]);
+    const changed = { ...live.page.data, title: "A new title" };
+    await repo.publish(live.site, live.page, changed, true);
+    const html = await (await pod.fetch(`${folder}index.html`)).text();
+    expect(html).toContain("A new title");
   });
   it("saves on a server that sends no version with a write, unless another writer got in", async () => {
     // Community Solid Server's PUT has no ETag, so no site could be created there at all.
@@ -410,7 +439,9 @@ describe("pod source, Type Index and public artifacts", () => {
       fetch,
       owner,
     );
-    await expect(noDelete.unpublish(published.site, published.page)).rejects.toThrow("offline");
+    await expect(noDelete.unpublish(published.site, published.page)).rejects.toMatchObject({
+      cause: { message: "offline" },
+    });
     expect(parsePage(page.url, (await storage.readRdf(page.url)).dataset)?.status).toBe(
       "published",
     );

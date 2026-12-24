@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 // The whole life of an account on a real server, and two people working together.
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { type Locator, type Page, test } from "@playwright/test";
 import { encodeRef } from "../../src/lib/refs";
 import { markKnownGap } from "./known-gaps";
@@ -136,6 +137,7 @@ test.describe("two people", () => {
   /** The link a person would paste into a message, once sharing has finished saving. */
   async function copiedLink(page: Page, dialog: Locator): Promise<string> {
     await dialog.getByRole("button", { name: "Copy link", exact: true }).click();
+    await expect(dialog.getByText("Link copied", { exact: true })).toBeVisible();
     const link = await page.evaluate(() => navigator.clipboard.readText());
     await dialog.getByRole("button", { name: "Done", exact: true }).click();
     return link;
@@ -244,6 +246,105 @@ test.describe("two people", () => {
     await page.close();
   });
 
+  test("a room in Alice's pod takes messages from both, once Bob agrees to open it", async () => {
+    const page = await alice.context.newPage();
+    await page.goto("/chat/new");
+    const form = page.getByRole("dialog");
+    await form.getByLabel("Room name").fill("Allotment");
+    const people = form.getByRole("combobox");
+    await people.fill(bob.person.webId);
+    await form.getByRole("button", { name: "Add person" }).click();
+    await form.getByRole("button", { name: "Create room" }).click();
+    // Told through his inbox where that works here; the link is what Alice can always send.
+    await page.getByRole("button", { name: "Open conversation" }).click();
+    await page.waitForURL(/\/chat\/r\//);
+    const link = page.url();
+    const message = page.getByRole("textbox", { name: "Message", exact: true });
+    await message.fill("Alice: the shed key is under the pot");
+    await message.press("Enter");
+    const log = page.getByRole("log", { name: "Messages" });
+    await expect(log).toContainText("the shed key is under the pot");
+    await settled(page);
+
+    const theirs = await bob.context.newPage();
+    const asked: string[] = [];
+    theirs.on("request", (request) => {
+      if (request.url().startsWith(alice.person.storage)) asked.push(request.url());
+    });
+    await theirs.goto(link);
+    const open = theirs.getByRole("button", { name: "Open with your account", exact: true });
+    await expect(open).toBeVisible();
+    await settled(theirs);
+    // Not one request to Alice's pod before Bob agreed to it.
+    expect(asked).toEqual([]);
+    await open.click();
+    const theirLog = theirs.getByRole("log", { name: "Messages" });
+    await expect(theirLog).toContainText("the shed key is under the pot");
+    await theirs.getByRole("button", { name: "Join room" }).click();
+    const reply = theirs.getByRole("textbox", { name: "Message", exact: true });
+    await reply.fill("Bob: thanks, watering tonight");
+    await reply.press("Enter");
+    await expect(theirLog).toContainText("watering tonight");
+    await theirs
+      .getByRole("article")
+      .filter({ hasText: "shed key" })
+      .getByRole("button", { name: "Add reaction" })
+      .click();
+    await theirs.getByRole("menuitem", { name: "React with 👍" }).click();
+    await expect(theirs.getByRole("button", { name: /1 reaction, including you/ })).toBeVisible();
+    // Alice's open page finds the reply by itself.
+    await expect(log).toContainText("watering tonight", { timeout: 25_000 });
+    await message.fill("Alice: lovely");
+    await message.press("Enter");
+    await expect(theirLog).toContainText("lovely", { timeout: 25_000 });
+    await theirs.locator('.chat-composer input[type="file"]').setInputFiles({
+      name: "rota.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("Bob: Tuesdays"),
+    });
+    await expect(theirs.locator(".chat-draft-files")).toContainText("rota.txt");
+    await reply.press("Enter");
+    await expect(theirLog.getByRole("button", { name: "Download rota.txt" })).toBeVisible();
+    await settled(theirs);
+    await settled(page);
+
+    await page.reload();
+    await expect(log).toContainText("the shed key is under the pot");
+    await expect(log).toContainText("watering tonight");
+    await log.getByRole("link", { name: "rota.txt" }).click();
+    await expect(page.getByText("Bob: Tuesdays")).toBeVisible();
+
+    // The permission is not kept: Bob is asked again, and the room waits for him under its name.
+    asked.length = 0;
+    await theirs.goto("/chat");
+    const waiting = theirs.getByRole("navigation", { name: "Conversations" });
+    await expect(waiting.getByRole("link", { name: /Allotment/ })).toBeVisible();
+    await settled(theirs);
+    expect(asked).toEqual([]);
+    await waiting.getByRole("link", { name: /Allotment/ }).click();
+    await open.click();
+    await expect(theirLog).toContainText("the shed key is under the pot");
+    await expect(theirLog).toContainText("watering tonight");
+    await expect(theirLog).toContainText("lovely");
+
+    // A file kept there is saved under the same permission.
+    const [download] = await Promise.all([
+      theirs.waitForEvent("download"),
+      theirLog.getByRole("button", { name: "Download rota.txt" }).click(),
+    ]);
+    expect(await readFile(await download.path(), "utf8")).toBe("Bob: Tuesdays");
+    await theirs.getByRole("button", { name: "Conversation options" }).click();
+    await theirs.getByRole("menuitem", { name: "Leave room" }).click();
+    await expect(waiting.getByRole("link", { name: /Allotment/ })).toHaveCount(0);
+    await settled(theirs);
+    asked.length = 0;
+    // Left, with the permission given back: his page is quiet towards Alice's pod.
+    await theirs.waitForTimeout(12_000);
+    expect(asked).toEqual([]);
+    await theirs.close();
+    await page.close();
+  });
+
   test("a shared Tasks project takes tasks from both people", async () => {
     const page = await alice.context.newPage();
     await page.goto("/tasks/inbox");
@@ -339,21 +440,86 @@ test.describe("two people", () => {
     await page.close();
   });
 
-  test("a shared spreadsheet opens for the other person", async () => {
+  test("a shared spreadsheet takes edits from both people, and none from a viewer", async () => {
+    // Several reloads of a page that loads a whole spreadsheet engine.
+    test.slow();
     const page = await alice.context.newPage();
     await page.goto("/sheets/new");
-    const cell = (on: Page) => on.locator('canvas[id^="univer-sheet-main-canvas"]');
-    await cell(page).click({ position: { x: 80, y: 32 } });
-    await page.keyboard.type("Compost");
-    await page.keyboard.press("Enter");
+    /** Type in column A. Cells are drawn on a canvas, so a row is a distance from the top. */
+    const type = async (on: Page, row: number, text: string) => {
+      await on
+        .locator('canvas[id^="univer-sheet-main-canvas"]')
+        .click({ position: { x: 80, y: 32 + (row - 1) * 24 } });
+      await on.keyboard.type(text);
+      await on.keyboard.press("Enter");
+    };
+    const grid = (on: Page) => on.getByRole("region", { name: "Spreadsheet grid", exact: true });
+    const editable = (on: Page) => expect(grid(on)).toHaveAttribute("data-editable", "true");
+    const again = async (on: Page) => {
+      await on.reload();
+      const consent = on.getByRole("button", { name: "Open with your account", exact: true });
+      await consent.or(grid(on)).first().waitFor();
+      if (await consent.isVisible()) await consent.click();
+    };
+    await editable(page);
+    await type(page, 1, "Compost");
     await expect(page.getByText(/^Saved/).first()).toBeVisible();
     await page.getByRole("button", { name: "Share", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: /^Share / });
     await shareWithBob(page, dialog, "Editor");
     const theirs = await openShared(await copiedLink(page, dialog));
-    expect(await sheetCsv(theirs)).toBe("Compost");
-    // Sheets does not yet edit workbooks in another person's pod, whatever role they gave.
-    await expect(theirs.getByText("View only").first()).toBeVisible();
+    await test.step("an editor changes a cell, and the owner reads it back", async () => {
+      await editable(theirs);
+      expect(await sheetCsv(theirs)).toBe("Compost");
+      await type(theirs, 2, "Netting");
+      await settled(theirs);
+      await again(page);
+      await editable(page);
+      expect(await sheetCsv(page)).toBe("Compost\r\nNetting");
+    });
+    await test.step("both edit at once, and both changes survive", async () => {
+      await Promise.all([type(page, 3, "Twine"), type(theirs, 4, "Canes")]);
+      await Promise.all([settled(page), settled(theirs)]);
+      await Promise.all([again(page), again(theirs)]);
+      await Promise.all([editable(page), editable(theirs)]);
+      const both = "Compost\r\nNetting\r\nTwine\r\nCanes";
+      expect(await sheetCsv(page)).toBe(both);
+      expect(await sheetCsv(theirs)).toBe(both);
+    });
+    await test.step("a viewer reads it but can't change it", async () => {
+      await page.getByRole("button", { name: "Share", exact: true }).click();
+      const row = dialog.getByRole("listitem").filter({ hasText: bob.person.name });
+      await row.getByRole("combobox").click();
+      await page.getByRole("option", { name: "Viewer", exact: true }).click();
+      await expect(row.getByRole("combobox")).toContainText("Viewer");
+      await dialog.getByRole("button", { name: "Done", exact: true }).click();
+      await settled(page);
+      await again(theirs);
+      await expect(theirs.getByText(/^View only\./)).toBeVisible();
+      await expect(grid(theirs)).toHaveAttribute("data-editable", "false");
+      const before = await sheetCsv(theirs);
+      await theirs
+        .locator('canvas[id^="univer-sheet-main-canvas"]')
+        .click({ position: { x: 80, y: 32 } });
+      await theirs.keyboard.press("M");
+      // The grid says why nothing was written.
+      const refused = theirs
+        .getByRole("dialog")
+        .filter({ hasText: "This spreadsheet is view only" });
+      await expect(refused).toBeVisible();
+      await theirs.keyboard.press("Enter");
+      await expect(refused).toHaveCount(0);
+      expect(await sheetCsv(theirs)).toBe(before);
+      await again(page);
+      expect(await sheetCsv(page)).toBe(before);
+    });
+    await test.step("the other person finds it again from their own list", async () => {
+      await theirs.goto("/sheets");
+      const opened = theirs.getByRole("region", { name: "Opened from other people" });
+      await opened.getByRole("link", { name: /^Untitled spreadsheet/ }).click();
+      await theirs.getByRole("button", { name: "Open with your account", exact: true }).click();
+      await expect(grid(theirs)).toHaveAttribute("data-editable", "false");
+    });
     await theirs.close();
     await page.close();
   });

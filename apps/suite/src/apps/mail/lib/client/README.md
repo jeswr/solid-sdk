@@ -38,10 +38,12 @@ Preferences Document. A missing pointer is an explicit `missing` outcome; unread
 profiles and registration failures produce `failed`, without hiding a successful
 mail import. No index or preferences document is bootstrapped by this client.
 
-The reader renders only `sanitizeMessageHtml` output in `sandbox=""`, with no
-same-origin access and a restrictive CSP. Remote image URLs are removed by the
-sanitizer. Height cannot safely be measured across that boundary, so HTML mail
-uses a fixed-height scrolling frame. Plain mail stays React text, with quote
+The reader renders only `sanitizeMessageHtml` output, in a frame whose sandbox never
+allows scripts and whose CSP blocks every request (`components/message-html.tsx`). The
+frame shares the page's origin so the reader can measure its height and open `mailto:`
+links in Compose. Never add `allow-scripts` to it: the two together would give a message
+the whole app. Links open in a new tab without an opener or referrer. Remote image URLs
+are removed by the sanitizer. Plain mail stays React text, with quote
 segments behind a disclosure. Quote-parser size/line limits fall back to a plain-text preview capped at
 65,536 UTF-16 code units, with an original-message download. Display names are retained in
 the model; unnamed addresses remain usable. Folder unread badges count conversations
@@ -51,8 +53,10 @@ The provider serializes optimistic read/star/archive writes. Ordered field patch
 remain visible until a sufficiently recent request completes; failure removes only
 that mutation's patch, so it cannot undo a later change. Requests are fenced by
 generation, and mail change events are coalesced before refreshing subscribers.
-Archive toasts restore only Inbox/Archive memberships changed by that operation,
-per message. Already archived messages produce no write or Undo action. Import
+`file(placement)` moves messages; the state layer remembers each one's earlier places, so
+Undo restores exactly those. Messages already in place are filed again too, which finishes an
+interrupted move and otherwise writes nothing; they get no Undo action. Going back to the Inbox and
+deleting for good act only on the messages in the folder the person is in. Import
 callbacks are fenced by wizard lifetime and import generation.
 
 <!-- AUTHORED-BY Claude Opus 5.5 -->
@@ -70,6 +74,10 @@ callbacks are fenced by wizard lifetime and import generation.
   leaves them out. `client.ownerAddresses(account)` reads them.
 - `recentCorrespondents` (`correspondents.ts`) lists people from at most 500 message documents
   of Sent and Inbox (`client.folderSample`; only those documents are read) for
-  `rankRecipients`; Compose reads it only once an address is typed.
+  `rankRecipients`; Compose reads it, and Contacts (`state/people.ts`), only once an address is
+  typed.
+- `emailAppLink` (`handoff.ts`) hands a message to the device's email app, since a pod can't
+  deliver mail; `paste` names what was too long for the link. `fileInSent` then files the draft in
+  Sent once the person says it went.
 - `attachToDraft` / `detachFromDraft` store files under `mail/attachments/<account>/` and list
   them on the draft; discarding a draft deletes its files. Nothing is sent from here.

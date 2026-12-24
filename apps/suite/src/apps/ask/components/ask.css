@@ -1,225 +1,289 @@
 /* AUTHORED-BY Codex (GPT-6.1 Sol) */
+/* AUTHORED-BY Claude Opus 5.6 */
 .ask-workspace {
-  max-width: 960px;
+  display: flex;
+  flex-direction: column;
+  max-width: 760px;
+  min-height: 100%;
   margin-inline: auto;
-  padding: var(--space-8) var(--space-6) var(--space-12);
+  padding: var(--space-10) var(--space-6) var(--space-8);
   color: var(--foreground);
 }
-.ask-intro {
-  margin-bottom: var(--space-6);
-}
-.ask-emblem {
-  color: var(--app-ask);
-  margin-bottom: var(--space-3);
-}
-.ask-intro h1,
-.ask-intro h2 {
-  font-size: var(--text-2xl);
+.ask-workspace > h1 {
+  font-size: var(--text-3xl, var(--text-2xl));
   font-weight: 650;
   letter-spacing: -0.025em;
-  margin-bottom: var(--space-2);
+  line-height: 1.2;
+  margin-bottom: var(--space-5);
 }
-.ask-intro p,
-.ask-muted {
-  color: var(--foreground-muted);
+/* Once there is an answer, the heading makes room for it. */
+.ask-workspace[data-started] {
+  padding-top: var(--space-5);
 }
-.ask-muted,
-.ask-method,
-.ask-source-meta,
-.ask-demo,
-.ask-eyebrow {
-  font-size: var(--text-sm);
-}
-.ask-demo {
-  margin-top: var(--space-3);
-}
-.ask-question,
-.ask-answer,
-.ask-sources {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: var(--space-5);
+.ask-workspace[data-started] > h1 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 .ask-question {
-  display: grid;
-  gap: var(--space-3);
+  position: sticky;
+  top: var(--space-3);
+  z-index: 2;
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  padding-left: var(--space-3);
+  background: var(--surface);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-2);
+}
+.ask-question:focus-within {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
 }
 .ask-question textarea {
-  min-height: 100px;
-  resize: vertical;
-}
-.ask-question-foot,
-.ask-mode,
-.ask-source-head,
-.ask-source-meta,
-.ask-answer-header,
-.ask-eyebrow {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-}
-.ask-question-foot,
-.ask-answer-header {
-  justify-content: space-between;
-}
-.ask-question-foot,
-.ask-source-meta,
-.ask-answer-header {
-  flex-wrap: wrap;
-}
-.ask-mode {
-  border-top: 1px solid var(--border);
-  padding-top: var(--space-4);
-}
-.ask-scopes {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-  margin-block: var(--space-4);
-}
-.ask-coverage {
-  margin-bottom: var(--space-5);
-}
-.ask-start {
-  padding-block: var(--space-4);
-}
-.ask-suggestions {
-  display: flex;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-}
-.ask-suggestions button {
-  white-space: normal;
-  height: auto;
-  text-align: left;
-  padding: var(--space-3);
-}
-.ask-answer,
-.ask-sources {
-  margin-top: var(--space-5);
-}
-.ask-answer h2,
-.ask-sources h2 {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  max-height: 30vh;
+  padding: 9px var(--space-1);
+  field-sizing: content;
   font-size: var(--text-lg);
-  font-weight: 600;
+  line-height: 1.45;
+  resize: none;
+  background: transparent;
 }
-.ask-method {
-  color: var(--foreground-muted);
+/* The box around it shows the focus, for the text and the button together. */
+.ask-workspace .ask-question textarea,
+.ask-workspace .ask-question textarea:focus-visible {
+  border: 0;
+  box-shadow: none;
+  outline: none;
 }
+.ask-question button {
+  width: 44px;
+  height: 44px;
+}
+.ask-privacy {
+  margin-top: var(--space-3);
+}
+.ask-privacy,
+.ask-muted,
+.ask-understood,
+.ask-source-line,
+.ask-source-app,
 .ask-asked {
   color: var(--foreground-muted);
-  margin-block: var(--space-2) var(--space-5);
-}
-.ask-answer-text {
-  font-size: var(--text-lg);
-  line-height: 1.8;
-  margin-bottom: var(--space-5);
-}
-.ask-answer-text p {
-  margin-block: var(--space-3);
-  overflow-wrap: anywhere;
-}
-.ask-citation {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 30px;
-  min-height: 30px;
-  margin-inline: var(--space-1);
-  border-radius: var(--radius-sm);
-  background: var(--surface-2);
-  color: var(--foreground);
-  border: 1px solid var(--border);
-  vertical-align: super;
   font-size: var(--text-sm);
 }
+.ask-mode {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+.ask-notice {
+  margin-top: var(--space-4);
+  padding: var(--space-3);
+  background: var(--surface-2);
+  border-radius: var(--radius-md);
+}
+.ask-result {
+  margin-top: var(--space-6);
+}
+.ask-start,
+.ask-next {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.ask-start button,
+.ask-next button {
+  max-width: 100%;
+  height: auto;
+  min-height: 40px;
+  padding: var(--space-2) var(--space-4);
+  white-space: normal;
+  text-align: left;
+  font-weight: 450;
+  border-radius: 999px;
+}
+.ask-start p {
+  flex-basis: 100%;
+  margin-top: var(--space-2);
+}
+.ask-asked {
+  margin-bottom: var(--space-2);
+  overflow-wrap: anywhere;
+}
+.ask-text {
+  font-size: var(--text-2xl);
+  font-weight: 550;
+  line-height: 1.4;
+  letter-spacing: -0.012em;
+  text-wrap: pretty;
+}
+.ask-text[data-long] {
+  font-size: var(--text-lg);
+  font-weight: 450;
+  line-height: 1.6;
+  letter-spacing: 0;
+}
+.ask-text p {
+  overflow-wrap: anywhere;
+}
+.ask-text svg {
+  display: inline;
+  margin-right: var(--space-2);
+  vertical-align: -3px;
+  color: var(--foreground-muted);
+}
+.ask-answer .ask-muted,
+.ask-understood {
+  margin-top: var(--space-3);
+}
+.ask-understood span {
+  color: var(--foreground);
+}
+.ask-citation,
+.ask-number {
+  margin-left: 3px;
+  font-size: var(--text-sm);
+  color: var(--foreground-muted);
+}
+.ask-number {
+  margin: 0 var(--space-2) 0 0;
+}
 .ask-warning {
-  display: inline-block;
   margin-left: var(--space-2);
   padding-inline: var(--space-2);
   font-size: var(--text-sm);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--surface-2);
-  color: var(--foreground);
 }
 .ask-unsupported {
   border-left: 3px solid var(--foreground-muted);
   padding-left: var(--space-3);
 }
-.ask-sources ol,
-.ask-sidebar ul {
-  list-style: none;
-  padding: 0;
+.ask-scopes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-top: var(--space-5);
 }
-.ask-sources li {
-  padding-block: var(--space-4);
-  border-bottom: 1px solid var(--border);
-  overflow-wrap: anywhere;
+.ask-sources {
+  margin-top: var(--space-5);
 }
-.ask-source-head {
-  font-weight: 600;
+.ask-sources h2,
+.ask-sidebar h2 {
   margin-bottom: var(--space-2);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--foreground-muted);
 }
-.ask-source-head svg {
+.ask-sources ol {
+  padding: 0;
+  list-style: none;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+.ask-sources li + li {
+  border-top: 1px solid var(--border);
+}
+.ask-source {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 56px;
+  padding: var(--space-2) var(--space-4);
+  color: var(--foreground);
+}
+.ask-source:hover {
+  background: var(--surface-2);
+}
+.ask-source > svg {
   flex-shrink: 0;
 }
-.ask-source-head a {
+.ask-source-words {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.ask-source-title {
+  font-weight: 550;
+}
+.ask-source-title,
+.ask-source-line {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ask-next {
+  margin-top: var(--space-5);
+}
+.ask-next svg {
+  color: var(--foreground-muted);
+}
+.ask-agent {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 40px;
+  padding-inline: var(--space-3);
   color: var(--foreground);
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-.ask-source-meta {
-  margin-top: var(--space-3);
+.ask-how {
+  margin-top: auto;
+  padding-top: var(--space-10);
+  font-size: var(--text-sm);
   color: var(--foreground-muted);
 }
-.ask-source-meta a {
-  color: var(--foreground);
-  text-decoration: underline;
-}
-.ask-disclosure {
-  margin-top: var(--space-4);
-  font-size: var(--text-sm);
-}
-.ask-disclosure summary {
+.ask-how summary {
+  width: fit-content;
   cursor: pointer;
-  font-weight: 600;
   padding-block: var(--space-2);
 }
-.ask-disclosure p {
-  margin-top: var(--space-3);
-  color: var(--foreground-muted);
+.ask-how p {
+  max-width: 62ch;
+  margin-top: var(--space-2);
+}
+.ask-how button {
+  display: inline;
+  height: auto;
+  padding: 0;
+  font-size: inherit;
+  text-decoration: underline;
+}
+.ask-sent {
+  max-height: 40vh;
+  overflow-y: auto;
+  padding-left: var(--space-5);
+  list-style: disc;
 }
 .ask-sidebar {
   padding: var(--space-4);
 }
-.ask-sidebar h2 {
-  margin-block: var(--space-6) var(--space-2);
-  font-size: var(--text-base);
-  font-weight: 600;
+.ask-sidebar ul {
+  list-style: none;
+  padding: 0;
 }
 .ask-sidebar li button {
-  white-space: normal;
-  height: auto;
-  text-align: left;
   justify-content: flex-start;
-  padding-block: var(--space-3);
   width: 100%;
-}
-.ask-eyebrow {
-  align-items: flex-start;
-  color: var(--foreground-muted);
-}
-.ask-eyebrow svg {
-  flex-shrink: 0;
-}
-.ask-notice {
-  background: var(--surface-2);
-  border-radius: var(--radius-md);
-  padding: var(--space-3);
-  margin-bottom: var(--space-4);
+  height: auto;
+  padding-block: var(--space-2);
+  white-space: normal;
+  text-align: left;
+  font-weight: 450;
 }
 .ask-sr {
   position: absolute;
@@ -233,18 +297,29 @@
 .ask-workspace a:focus-visible,
 .ask-workspace summary:focus-visible {
   outline: 2px solid var(--ring);
-  outline-offset: 3px;
+  outline-offset: -2px;
 }
 @media (max-width: 600px) {
   .ask-workspace {
-    padding: var(--space-5) var(--space-3) var(--space-10);
+    padding: var(--space-5) var(--space-4) var(--space-6);
   }
-  .ask-question,
-  .ask-answer,
-  .ask-sources {
-    padding: var(--space-4);
+  .ask-workspace[data-started] {
+    padding-top: var(--space-3);
   }
-  .ask-answer-text {
+  .ask-workspace > h1 {
+    font-size: var(--text-2xl);
+    margin-bottom: var(--space-4);
+  }
+  .ask-text {
+    font-size: var(--text-xl);
+  }
+  .ask-text[data-long] {
     font-size: var(--text-base);
+  }
+  .ask-source {
+    padding-inline: var(--space-3);
+  }
+  .ask-source-app {
+    display: none;
   }
 }

@@ -10,7 +10,21 @@ const server = {
   subdomain: SUITE_CSS_PODS === "subdomain",
 };
 
-const GAPS: { on: (at: typeof server) => boolean; reason: string; titles: string[] }[] = [];
+const GAPS: { on: (at: typeof server) => boolean; reason: string; titles: string[] }[] = [
+  {
+    on: ({ acp }) => acp,
+    reason: "Forms can take answers without showing them to others with WAC only, and says so",
+    titles: [
+      "a form open to anyone takes answers that only its author can read, until it closes",
+      "a form for one person asks before using their account, and refuses everyone else",
+    ],
+  },
+  {
+    on: ({ acp }) => acp,
+    reason: "Chat gives a room's members access with WAC only",
+    titles: ["a room in Alice's pod takes messages from both, once Bob agrees to open it"],
+  },
+];
 
 /** Marks the running test as expected to fail when it is a known gap on this server. */
 export function markKnownGap(info: TestInfo) {

@@ -1,12 +1,12 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { SessionResourceGrant } from "@/shell/session/types";
 import { loadOfflineCopy, saveOfflineCopy } from "../lib/collaboration/offline-copy";
-import type { OpenedWorkbook, Snapshot, SnapshotSaved, WorkbookService } from "../lib/contract";
-import { WorkbookLinkError, WorkbookNotFoundError } from "../lib/contract";
+import type { OpenedWorkbook, Snapshot, SnapshotSaved } from "../lib/contract";
+import { PrivateWorkbookError, WorkbookLinkError, WorkbookNotFoundError } from "../lib/contract";
 import { pendingSaves } from "../lib/pending-saves";
 import { directChild } from "../lib/workbook/layout";
 import { useWorkbookService } from "../state/service";
@@ -20,30 +20,15 @@ export function useWorkbook(container: string) {
   // Set while the workbook shown is this device's last stored copy, not the pod's.
   const [offlineCopy, setOfflineCopy] = useState<Date>();
   const writer = useRef<ReturnType<typeof pendingSaves.acquire> | undefined>(undefined);
+  const [behind, setBehind] = useState(false);
+  // Edits from an earlier visit that can no longer be saved: only this screen has them.
+  const [stranded, setStranded] = useState(false);
+  const editable = useRef(false);
   const own = container.startsWith(service.root) && directChild(service.root, container);
-  // Each service is bound to one shell account and session.
-  const granted = useRef<{
-    container: string;
-    service: WorkbookService;
-    handle: SessionResourceGrant;
-  }>(undefined);
-  const open = useCallback(async () => {
-    if (own) return { opened: await service.open(container), shared: false };
-    const grant = granted.current;
-    const account = grant?.container === container && grant.service === service;
-    try {
-      const opened = await service.openShared(container, account ? { account } : undefined);
-      return { opened, shared: true };
-    } catch (error) {
-      // Any failed account read (denied, missing, network) ends the grant rather than leaving
-      // it live for a later read; the reader can consent again from the prompt.
-      if (account) {
-        grant.handle.revoke();
-        if (granted.current === grant) granted.current = undefined;
-      }
-      throw error;
-    }
-  }, [container, service, own]);
+  const open = useCallback(
+    () => (own ? service.open(container) : service.openShared(container)),
+    [container, service, own],
+  );
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt explicitly retries opening the workbook
   useEffect(() => {
@@ -57,37 +42,62 @@ export function useWorkbook(container: string) {
     setError(undefined);
     setOfflineCopy(undefined);
     pendingSaves.connect(window, () => navigator.onLine);
+    setBehind(false);
+    setStranded(false);
+    editable.current = false;
+    const attach = (entry: ReturnType<typeof pendingSaves.acquire>) => {
+      writer.current = entry;
+      const update = () => {
+        if (!entry.workbook.readOnly) editable.current = true;
+        setWorkbook(entry.workbook);
+        setStatus(entry.status);
+        setBehind(entry.behind);
+      };
+      detach = entry.subscribe(update);
+      update();
+    };
     void open().then(
-      ({ opened, shared }) => {
+      (opened) => {
         if (!live) return;
-        // Shared links have no writer and never consume another account's pending edits.
-        if (shared) {
+        // Without the account a shared workbook has no writer, and never consumes the edits
+        // waiting for one that has.
+        if (!own && !opened.account) {
           setWorkbook(opened);
           setStatus("saved");
           return;
         }
-        const pending = pendingSaves.get(container, service.webId);
+        const pending = pendingSaves.get(container, webId);
         pending?.setReadOnly(opened.readOnly === true);
         const entry = pendingSaves.acquire(service, pending?.workbook ?? opened);
-        writer.current = entry;
-        if (webId) {
+        if (own && webId) {
           // Keep what the pod holds, then each acknowledged save, for opening offline.
           void saveOfflineCopy(webId, opened);
           detachSaved = entry.onSaved(
             (snapshot) => void saveOfflineCopy(webId, { ...entry.workbook, snapshot }),
           );
         }
-        const update = () => {
-          setWorkbook(entry.workbook);
-          setStatus(entry.status);
-        };
-        detach = entry.subscribe(update);
-        update();
+        // Edits held from an earlier visit had write access, whatever the workbook says now.
+        if (pending) editable.current = true;
+        setStranded(pending?.dirty === true && opened.readOnly === true);
+        attach(entry);
       },
       async (failure: unknown) => {
         if (!live) return;
+        const kept = own ? undefined : pendingSaves.get(container, webId);
+        if (
+          kept?.dirty &&
+          (failure instanceof WorkbookNotFoundError || failure instanceof PrivateWorkbookError)
+        ) {
+          // The owner deleted it or stopped sharing it before these edits were saved: show them,
+          // so they can still be copied.
+          kept.setReadOnly(true);
+          editable.current = true;
+          setStranded(true);
+          attach(kept);
+          return;
+        }
         if (failure instanceof WorkbookNotFoundError && failure.reason === "missing" && own)
-          pendingSaves.drop(container, service.webId);
+          pendingSaves.drop(container, webId);
         const unreachable =
           !(failure instanceof WorkbookNotFoundError) && !(failure instanceof WorkbookLinkError);
         const copy =
@@ -134,13 +144,18 @@ export function useWorkbook(container: string) {
   }, [container, service, open, own, attempt]);
 
   const scheduleSave = useCallback((read: () => Snapshot) => writer.current?.schedule(read), []);
+  const follow = useCallback((read: () => Snapshot) => writer.current?.follow(read), []);
   const onSaved = useCallback((listener: SnapshotSaved) => writer.current?.onSaved(listener), []);
+  const refresh = useCallback(
+    (revision: string) => void writer.current?.refresh(revision).catch(() => undefined),
+    [],
+  );
   const reload = async (loaded?: SnapshotSaved) => {
     try {
-      const { opened, shared } = await open();
+      const opened = await open();
       loaded?.(opened.snapshot, opened.version.snapshotEtag);
-      if (shared) setWorkbook(opened);
-      else writer.current?.reset(opened);
+      if (writer.current) writer.current.reset(opened);
+      else setWorkbook(opened);
       return opened.snapshot;
     } catch (failure) {
       if (failure instanceof WorkbookNotFoundError) {
@@ -161,6 +176,7 @@ export function useWorkbook(container: string) {
     error,
     status,
     scheduleSave,
+    follow,
     onSaved,
     rename: (title: string) => writer.current?.rename(title),
     reload,
@@ -182,12 +198,27 @@ export function useWorkbook(container: string) {
     flush: () => writer.current?.flush(),
     discard: () => writer.current?.discard(),
     retryOpen: () => setAttempt((value) => value + 1),
-    /** Present for a shared workbook the account may be able to open; call from the consent click. */
+    /** Whether the workbook belongs to someone else. */
+    shared: !own,
+    /** Editing was possible on this visit and no longer is; unsaved edits are kept on screen. */
+    lostEditing: workbook?.readOnly === true && editable.current,
+    /** Whether an edit made here is still waiting to be saved, asked at the moment of the call. */
+    isUnsaved: () => writer.current?.dirty === true,
+    /** The edits on screen can't be saved here any more, and the edit log would undo them. */
+    stranded,
+    /** The owner's pod refused this account's first write: the workbook is view only. */
+    refuse: () => writer.current?.setReadOnly(true),
+    /** Someone else's save is on the pod but not on screen: call `catchUp` when it suits. */
+    behind,
+    catchUp: (show: (snapshot: Snapshot, revision: string) => Snapshot) =>
+      writer.current?.catchUp(show),
+    /** Someone else may have saved the workbook. */
+    refresh,
+    /** Present until a shared workbook is opened with the account; call from the consent click. */
     openWithAccount:
-      !own && grantShared
+      !own && !workbook?.account && grantShared
         ? async () => {
-            const handle = await grantShared(container);
-            granted.current = { container, service, handle };
+            await grantShared(container);
             setAttempt((value) => value + 1);
           }
         : undefined,

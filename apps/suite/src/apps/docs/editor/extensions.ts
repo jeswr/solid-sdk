@@ -20,12 +20,15 @@ import { CommentDecorations, CommentMark } from "../lib/editor/comment-decoratio
 import { normaliseDestination, normaliseImageDestination } from "../lib/editor/destination";
 import { normaliseHtmlLists } from "../lib/editor/html-lists";
 import { editorShortcut, validLink } from "../lib/editor/logic";
+import { normalisePastedHtml } from "../lib/editor/paste-html";
 import { Suggestions } from "../lib/editor/suggestions";
 import { normaliseTableSpan } from "../lib/editor/table-spans";
 import { Autoformat } from "./autoformat";
+import { caretKeys } from "./caret-keys";
 import type { ImageConsent } from "./document-fetch";
 import { FindDecorations } from "./find-plugin";
 import { clearFormatting } from "./formatting";
+import { lastParagraph } from "./last-paragraph";
 import { protectiveLinkRel } from "./link-rel";
 import { privateImage } from "./private-image";
 import { SuggestionDelete, SuggestionInsert } from "./suggestion-marks";
@@ -34,44 +37,46 @@ import { textStyleExtensions } from "./text-style";
 const SafeStarterKit = StarterKit.extend({
   addExtensions() {
     return (this.parent?.() ?? []).map((extension) =>
-      extension.name === "orderedList"
-        ? extension.extend({
-            addAttributes(this: { parent: () => Record<string, Attribute> }) {
-              const attrs = this.parent();
-              return {
-                ...attrs,
-                type: {
-                  ...attrs.type,
-                  // HTML's type selector is case insensitive. A data attribute
-                  // lets CSS distinguish a/A and i/I across browser engines.
-                  renderHTML: (attributes: Record<string, unknown>) => ({
-                    type: attributes.type,
-                    "data-list-type": attributes.type,
-                  }),
-                },
-              };
-            },
-          })
-        : extension.name === "codeBlock"
-          ? extension.extend({ marks: "suggestionInsert suggestionDelete" })
-          : extension.name === "link"
-            ? extension.extend({
-                addAttributes(this: { parent: (() => Record<string, Attribute>) | undefined }) {
-                  const attrs = this.parent?.() ?? {};
-                  return {
-                    ...attrs,
-                    rel: {
-                      ...attrs.rel,
-                      parseHTML: (element: HTMLElement) =>
-                        protectiveLinkRel(element.getAttribute("rel")),
-                      renderHTML: (attrs: Record<string, unknown>) => ({
-                        rel: protectiveLinkRel(attrs.rel),
-                      }),
-                    },
-                  };
-                },
-              })
-            : extension,
+      extension.name === "trailingNode"
+        ? extension.extend({ addProseMirrorPlugins: () => [lastParagraph()] })
+        : extension.name === "orderedList"
+          ? extension.extend({
+              addAttributes(this: { parent: () => Record<string, Attribute> }) {
+                const attrs = this.parent();
+                return {
+                  ...attrs,
+                  type: {
+                    ...attrs.type,
+                    // HTML's type selector is case insensitive. A data attribute
+                    // lets CSS distinguish a/A and i/I across browser engines.
+                    renderHTML: (attributes: Record<string, unknown>) => ({
+                      type: attributes.type,
+                      "data-list-type": attributes.type,
+                    }),
+                  },
+                };
+              },
+            })
+          : extension.name === "codeBlock"
+            ? extension.extend({ marks: "suggestionInsert suggestionDelete" })
+            : extension.name === "link"
+              ? extension.extend({
+                  addAttributes(this: { parent: (() => Record<string, Attribute>) | undefined }) {
+                    const attrs = this.parent?.() ?? {};
+                    return {
+                      ...attrs,
+                      rel: {
+                        ...attrs.rel,
+                        parseHTML: (element: HTMLElement) =>
+                          protectiveLinkRel(element.getAttribute("rel")),
+                        renderHTML: (attrs: Record<string, unknown>) => ({
+                          rel: protectiveLinkRel(attrs.rel),
+                        }),
+                      },
+                    };
+                  },
+                })
+              : extension,
     );
   },
 });
@@ -87,6 +92,7 @@ const PasteDestinations = Extension.create({
             // keeps pasted images inert until the editor's node view handles them.
             const fragment = document.createElement("template");
             fragment.innerHTML = html;
+            normalisePastedHtml(fragment.content);
             normaliseHtmlLists(fragment.content);
             for (const element of fragment.content.querySelectorAll("ins, del")) {
               if (element.getAttributeNames().some((key) => key.startsWith("data-suggestion-")))
@@ -113,6 +119,11 @@ const PasteDestinations = Extension.create({
 
 const EditorKeys = Extension.create({
   name: "docsKeys",
+  // Reads the caret before any other extension handles the key.
+  priority: 1000,
+  addProseMirrorPlugins() {
+    return [caretKeys()];
+  },
   addKeyboardShortcuts() {
     return {
       "Mod-e": () => this.editor.commands.toggleCode(),
@@ -130,16 +141,20 @@ const EditorKeys = Extension.create({
       },
       Tab: () => {
         const e = this.editor;
-        if (e.isActive("table")) return e.commands.goToNextCell();
+        // Tab in the last cell adds a row, as in other editors, instead of leaving the document.
+        if (e.isActive("table"))
+          return e.commands.goToNextCell() || e.chain().addRowAfter().goToNextCell().run();
         if (e.isActive("taskItem")) {
           if (e.state.selection.$from.depth >= 7) return true;
-          return e.commands.sinkListItem("taskItem");
+          e.commands.sinkListItem("taskItem");
+          return true;
         }
-        return e.commands.sinkListItem("listItem");
+        // The first item has nothing to go under; the key still belongs to the list.
+        return e.commands.sinkListItem("listItem") || e.isActive("listItem");
       },
       "Shift-Tab": () =>
         this.editor.isActive("table")
-          ? this.editor.commands.goToPreviousCell()
+          ? this.editor.commands.goToPreviousCell() || true
           : this.editor.commands.liftListItem(
               this.editor.isActive("taskItem") ? "taskItem" : "listItem",
             ),

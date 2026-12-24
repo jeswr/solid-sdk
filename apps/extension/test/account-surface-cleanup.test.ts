@@ -40,7 +40,7 @@ function mount(): MountedAccountSurface {
 function mountSurfaceDom(): void {
   document.body.innerHTML = `
     <section id="signed-out" hidden>
-      <jeswr-login-panel id="login-panel"></jeswr-login-panel>
+      <div id="login-form"></div>
     </section>
     <section id="busy" hidden></section>
     <section id="signed-in" hidden>
@@ -214,10 +214,5 @@ describe('mountAccountSurface — listener lifecycle (long-lived side panel)', (
     expect(onMessageListeners).toHaveLength(0);
     mount();
     expect(onMessageListeners).toHaveLength(1);
-  });
-
-  it('exposes the live bridge controller via .controller', () => {
-    const { controller } = mount();
-    expect(controller).toBeDefined();
   });
 });

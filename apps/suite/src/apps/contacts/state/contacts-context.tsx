@@ -42,9 +42,16 @@ function browserStorage() {
 }
 
 const Context = createContext<ContactsController | null>(null);
-const StarsContext = createContext<{ stars: ReadonlySet<string>; toggle(id: string): void }>({
+interface Starred {
+  stars: ReadonlySet<string>;
+  toggle(id: string): void;
+  /** Stars the kept contact if a merged-away one was starred. Returns the undo. */
+  merge(kept: string, others: readonly string[]): () => void;
+}
+const StarsContext = createContext<Starred>({
   stars: new Set(),
   toggle: () => {},
+  merge: () => () => {},
 });
 const DismissedContext = createContext<{
   dismissed: ReadonlySet<string>;
@@ -121,7 +128,8 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
     controller?.setOnline(connection !== "offline");
     const snapshot = controller?.getSnapshot();
     if (connection === "online" && snapshot?.offline) void controller?.refresh();
-    if (connection === "offline" && snapshot?.status === "error") void controller?.refresh();
+    if (connection === "offline" && (snapshot?.status === "error" || snapshot?.refreshError))
+      void controller?.refresh();
   }, [connection, controller]);
   // The shell's sync status counts the changes waiting in Contacts' own queue.
   useEffect(() => {
@@ -161,7 +169,9 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
     syncDismissed();
     void controller.refresh();
     let timer: ReturnType<typeof setTimeout>;
-    const unsubscribe = pod.subscribe(() => {
+    const unsubscribe = pod.subscribe((url) => {
+      // The controller reads what it writes itself.
+      if (controller.isWriting(url)) return;
       clearTimeout(timer);
       timer = setTimeout(() => {
         void controller.refresh();
@@ -189,17 +199,34 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
   if (session.status === "error")
     return <div role="alert">This browser couldn't open the demo pod's storage.</div>;
   if (!controller || session.status !== "ready") return <div role="status">Opening Contacts…</div>;
+  const { webId } = session.session;
+  const toggle = (id: string) => {
+    try {
+      // Start from what is stored now: a merge can finish long after the stars it was given.
+      setStars(toggleStar(localStorage, webId, readStars(localStorage, webId), id));
+    } catch {
+      toast.error("This browser could not save your starred contacts.");
+    }
+  };
+  const starred = (id: string) => {
+    try {
+      return readStars(localStorage, webId).has(id);
+    } catch {
+      return false;
+    }
+  };
   return (
     <Context value={controller}>
       <StarsContext
         value={{
           stars,
-          toggle: (id) => {
-            try {
-              setStars(toggleStar(localStorage, session.session.webId, stars, id));
-            } catch {
-              toast.error("This browser could not save your starred contacts.");
-            }
+          toggle,
+          merge: (kept, others) => {
+            if (starred(kept) || !others.some(starred)) return () => {};
+            toggle(kept);
+            return () => {
+              if (starred(kept)) toggle(kept);
+            };
           },
         }}
       >

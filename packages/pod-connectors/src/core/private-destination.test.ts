@@ -984,6 +984,92 @@ describe("private writer confirmation", () => {
   });
 });
 
+describe("a pod below its server's storage description", () => {
+  const root = TEST_POD_ROOT;
+  const target = `${root}integrations/bank-statements/statement.ttl`;
+  const { origin } = new URL(root);
+  const wellKnown = `${origin}/.well-known/solid`;
+
+  /** Community Solid Server: one description for all of its pods, above each of them. */
+  function server(
+    described = wellKnown,
+    answer: () => Response = () =>
+      Response.json(
+        {
+          "@context": ["https://www.w3.org/ns/solid/notification/v1"],
+          id: wellKnown,
+          subscription: [],
+        },
+        { headers: { "content-type": "application/ld+json" } },
+      ),
+    acl?: string,
+  ) {
+    const pod = createMemoryPod();
+    const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      const url = String(input);
+      if (url === described && !url.startsWith(root)) return answer();
+      if (acl && url === `${root}.acl`)
+        return new Response(init?.method === "HEAD" ? null : acl, {
+          headers: { "content-type": "text/turtle", etag: '"shared"' },
+        });
+      const response = await pod.fetch(input, init);
+      if (url === root)
+        response.headers.append(
+          "link",
+          `<${described}>; rel="http://www.w3.org/ns/solid/terms#storageDescription"`,
+        );
+      return response;
+    });
+    const verify = createSessionPrivateDestinationVerifier({
+      fetch,
+      storageUrl: root,
+      webId: TEST_WEBID,
+    });
+    const outside = () =>
+      fetch.mock.calls
+        .filter(([url]) => !String(url).startsWith(root))
+        .map(([url, init]) => `${init?.method ?? "GET"} ${url} ${init?.redirect}`);
+    return { verify, outside };
+  }
+
+  // Every import on a real Community Solid Server was refused: the description was out of bounds.
+  it("accepts a private destination, reading only that description outside the pod", async () => {
+    const { verify, outside } = server();
+    await expect(verify(target)).resolves.toBe(true);
+    expect(new Set(outside())).toEqual(new Set([`GET ${wellKnown} manual`]));
+  });
+
+  it("never reads a description on another origin, and goes by the pod's own rules", async () => {
+    const { verify, outside } = server("https://elsewhere.test/.well-known/solid");
+    await expect(verify(target)).resolves.toBe(true);
+    expect(outside()).toEqual([]);
+  });
+
+  it("never asks for a description that is no web address", async () => {
+    const { verify, outside } = server("data:application/ld+json,{}");
+    await expect(verify(target)).rejects.toMatchObject({ name: "CapabilitiesError" });
+    expect(outside()).toEqual([]);
+  });
+
+  it("does not follow the description somewhere else", async () => {
+    const { verify, outside } = server(
+      wellKnown,
+      () => new Response(null, { status: 302, headers: { location: `${origin}/bob/secret` } }),
+    );
+    await expect(verify(target)).rejects.toMatchObject({ code: "description-unreachable" });
+    expect(new Set(outside())).toEqual(new Set([`GET ${wellKnown} manual`]));
+  });
+
+  it("still finds a pod that others can read not private", async () => {
+    const policy = ownerPolicy(TEST_WEBID, true);
+    const [owner] = policy.grants;
+    if (!owner) throw new Error("Expected an owner grant");
+    policy.grants.push({ ...owner, modes: new Set(["read"]), who: [[{ kind: "public" }]] });
+    const { verify } = server(undefined, undefined, await writeWac(policy, root, `${root}.acl`));
+    await expect(verify(target)).resolves.toBe(false);
+  });
+});
+
 it("re-exports the shared pod-access checks through both connector entry points", () => {
   expect(publicChecks).toBe(podAccessChecks);
   expect(createOwnerOnlyDestinationChecks).toBe(podAccessChecks);

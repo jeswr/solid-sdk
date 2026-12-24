@@ -12,8 +12,8 @@ these drafts before entering them in the dashboard.
 
 ## Single purpose
 
-Let people sign in to their Solid accounts in the browser and control which account and
-data each supported website can access.
+Connect the browser to a person's own Solid accounts: save pages to their data store, and
+control which account and data each supported website can access.
 
 ## Permission: `storage`
 
@@ -43,7 +43,8 @@ Add the “Open Solid side panel” item to the extension toolbar icon's context
 opens the persistent account and access manager. The ordinary toolbar click opens the
 quick account popup. It also adds “Fill from pod” to the context menu of editable form
 fields; the click is routed only to that tab and frame, and opens the form-fill review
-window.
+window. On web pages it adds “Save page to your pod”, “Save link to your pod” and “Save selection
+to your pod”, which open a form the user checks before anything is saved.
 
 ## Permission: `scripting`
 
@@ -52,6 +53,10 @@ approved. Each dynamic registration matches one exact scheme, hostname, and port
 top frame. The worker updates these registrations when access changes, expires, or the
 worker starts. It removes registrations when access ends. The worker independently checks
 the current grant on every request, including calls saved by an already-open page.
+
+Also read the current page once when the user opens the save form for it: its description,
+selected text, and any recipe or event details it publishes for search engines. The reader is
+packaged code, runs in the isolated world of the top frame, and changes nothing in the page.
 
 ## Permission: `alarms`
 
@@ -104,8 +109,8 @@ that data stays local or travels directly to user-chosen services must not be pr
 |---|---|
 | Personally identifiable information | Account addresses, display names, profile photo addresses, and user-chosen account labels support account selection. An approved site sees only the account bound to its grant. When the user asks to fill a form, the extension reads their name, email address, phone number, organisation and postal addresses from their own profile and address book (where their pod has a personal knowledge store, it reads every fact in that store inside the extension to decide which postal address is current, uses only that address, and discards the rest), shows them for review, and writes only approved values into that page. Choosing Fill shares those values with the website. The values are not stored or sent to the developer; remembered per-site choices (which kinds of detail were allowed, not the values) are kept until sign-out or profile removal. |
 | Authentication information | Account tokens and non-exportable security keys stay in worker storage. Sign-in exchanges go to the chosen provider; authenticated data requests go to approved pod destinations. Websites never receive tokens or private keys. The extension does not store passwords. |
-| Web history | Limited site origins and resource addresses are retained in access decisions, application mappings, and cache metadata. The extension does not record general browsing history. Disclose this limited URL handling conservatively for Jesse's review. |
-| Website content | The extension handles the pod data requested by approved apps, may cache it locally, and returns permitted results to those apps. To offer form filling, it automatically inspects form fields on visited pages, locally in the browser: labels, autocomplete hints, accessible names, field names, IDs and placeholders. It does not read typed values or send this to anyone, and profile data is only fetched when the user asks to fill. It does not scrape arbitrary page contents. |
+| Web history | Limited site origins and resource addresses are retained in access decisions, application mappings, and cache metadata. Pages the user chooses to save are written to their own pod; for the browser session the extension keeps their addresses to say when a page is already saved. The extension does not record general browsing history. Disclose this limited URL handling conservatively for Jesse's review. |
+| Website content | The extension handles the pod data requested by approved apps, may cache it locally, and returns permitted results to those apps. To offer form filling, it automatically inspects form fields on visited pages, locally in the browser: labels, autocomplete hints, accessible names, field names, IDs and placeholders. It does not read typed values or send this to anyone, and profile data is only fetched when the user asks to fill. When the user opens the save form for a page, it reads that page's address, title, description, selected text and published recipe or event details, shows them for editing, and on Save writes them only to the user's own pod. |
 | Personal communications / location | Not collected. Form-fill contact details are disclosed under personally identifiable information. Jesse should review whether postal-address filling also needs the location category. |
 
 The extension has no dedicated collection of health, financial, payment, location, personal

@@ -1,10 +1,12 @@
 // AUTHORED-BY Codex
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
   Badge,
   Button,
+  Checkbox,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -21,14 +23,14 @@ import {
   TooltipTrigger,
   toast,
 } from "@jeswr/suite-ui";
-import { LayoutGrid, List, Plus, RefreshCw, Star } from "lucide-react";
+import { LayoutGrid, List, Plus, RefreshCw, Star, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { TemplateLauncher } from "@/components/templates/template-picker";
 import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
-import { AppFrame } from "@/shell/app-frame";
+import { AppFrame, AppHeading } from "@/shell/app-frame";
 import { setDocumentTitle } from "../../../shell/lib/document-title";
 import { copyDocument } from "../editor/copy";
 import { type LocalDraft, listLocalDrafts } from "../editor/drafts";
@@ -38,15 +40,17 @@ import { useDialogFocus } from "../hooks/use-dialog-focus";
 import { useDocsStore } from "../hooks/use-docs-store";
 import { useListView } from "../hooks/use-list-view";
 import { useStarred } from "../hooks/use-starred";
+import { listDocuments, SORTS } from "../lib/list";
 import type { DocumentEntry } from "../lib/model";
 import { ActionsMenu } from "./actions-menu";
 import { DocsError, DocsSidebar } from "./common";
-import { DeleteDialog } from "./delete-dialog";
+import { DocsSelect } from "./docs-select";
 import { DocumentGrid } from "./document-grid";
 import { DownloadMenu } from "./download-menu";
 import { ImportDialog } from "./import-dialog";
 import { ModifiedTime } from "./modified-time";
-import { trashDocumentWithUndo } from "./trash-actions";
+import { ShareDocument } from "./share-document";
+import { trashDocumentsWithUndo } from "./trash-actions";
 export function DocumentList({ session }: { session: PodSession }) {
   const listRef = useRef<HTMLDivElement>(null);
   const refreshRef = useRef<HTMLButtonElement>(null);
@@ -67,7 +71,8 @@ export function DocumentList({ session }: { session: PodSession }) {
   const filter = params.get("filter") ?? "all";
   const query = params.get("q") ?? "";
   const { starred, toggle } = useStarred();
-  const { view, choose: chooseView } = useListView();
+  const { view, choose: chooseView, sort, chooseSort } = useListView();
+  const [chosen, setChosen] = useState<readonly string[]>([]);
   const [entries, setEntries] = useState<DocumentEntry[] | null>(null);
   const [localDrafts, setLocalDrafts] = useState<{ webId: string; entries: LocalDraft[] } | null>(
     null,
@@ -75,7 +80,9 @@ export function DocumentList({ session }: { session: PodSession }) {
   const drafts = localDrafts?.webId === session.webId ? localDrafts.entries : [];
   const [error, setError] = useState(false);
   const [renaming, setRenaming] = useState<{ entry: DocumentEntry; title: string } | null>(null);
-  const [deleting, setDeleting] = useState<DocumentEntry | null>(null);
+  const [sharing, setSharing] = useState<DocumentEntry | null>(null);
+  /** On their way to Trash: gone from the list at once, back if that fails. */
+  const [leaving, setLeaving] = useState<readonly string[]>([]);
   const [importing, setImporting] = useState(false);
   const [busy, setBusy] = useState(false);
   const loadGeneration = useRef(0);
@@ -111,13 +118,16 @@ export function DocumentList({ session }: { session: PodSession }) {
       ++loadGeneration.current;
     };
   }, [reload]);
-  const rows = entries
-    ?.filter(
-      (entry) =>
-        (filter !== "starred" || starred.includes(entry.url)) &&
-        entry.title.toLocaleLowerCase().includes(query.toLocaleLowerCase()),
-    )
-    .sort((a, b) => (b.modified ?? "").localeCompare(a.modified ?? ""));
+  const rows =
+    entries &&
+    listDocuments(
+      entries.filter((entry) => !leaving.includes(entry.url)),
+      { filter, query, sort, starred, now: Date.now() },
+    );
+  // A document that has left the view is no longer part of the selection.
+  const selected = (rows ?? []).filter((entry) => chosen.includes(entry.url));
+  const choose = (url: string, on: boolean) =>
+    setChosen((current) => (on ? [...current, url] : current.filter((item) => item !== url)));
   const act = async (task: () => Promise<void>) => {
     setBusy(true);
     try {
@@ -128,12 +138,46 @@ export function DocumentList({ session }: { session: PodSession }) {
       setBusy(false);
     }
   };
+  const remove = (gone: readonly DocumentEntry[]) =>
+    act(async () => {
+      const urls = gone.map((entry) => entry.url);
+      const stars = urls.filter((url) => starred.includes(url));
+      setLeaving((current) => [...current, ...urls]);
+      setChosen((current) => current.filter((url) => !urls.includes(url)));
+      try {
+        const moved = await trashDocumentsWithUndo(gone, session, async (restored) => {
+          for (const url of stars) {
+            const back = restored.get(url);
+            if (back) toggle(back);
+          }
+          await reload();
+        });
+        for (const url of stars) if (moved.includes(url)) toggle(url);
+        await reload();
+      } finally {
+        setLeaving((current) => current.filter((url) => !urls.includes(url)));
+      }
+    });
+  // The row that had focus has gone: land on the one in its place.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when a document leaves the list
+  useEffect(() => {
+    if (leaving.length && document.activeElement === document.body) focusFallback()?.focus();
+  }, [leaving]);
   const rowActions = (entry: DocumentEntry) => (
     <ActionsMenu label={`Actions for ${entry.title || "Untitled document"}`}>
       {(choose) => (
         <>
           <DropdownMenuItem asChild>
             <Link href={`/docs/d/${encodeRef(entry.url)}`}>Open</Link>
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            disabled={entry.readOnly}
+            onSelect={choose(() => {
+              dialogRowIndex.current = (rows ?? []).findIndex((row) => row.url === entry.url);
+              setSharing(entry);
+            })}
+          >
+            Share
           </DropdownMenuItem>
           <DropdownMenuItem
             disabled={entry.readOnly}
@@ -177,10 +221,10 @@ export function DocumentList({ session }: { session: PodSession }) {
             variant="destructive"
             onSelect={choose(() => {
               dialogRowIndex.current = (rows ?? []).findIndex((row) => row.url === entry.url);
-              setDeleting(entry);
+              void remove([entry]);
             })}
           >
-            Move to trash
+            Delete
           </DropdownMenuItem>
         </>
       )}
@@ -192,27 +236,13 @@ export function DocumentList({ session }: { session: PodSession }) {
       flush
       sidebar={<DocsSidebar filter={filter} />}
       search={{ placeholder: "Search documents", action: "/docs", scopeLabel: "Docs" }}
-      actions={
-        <IconButton
-          ref={refreshRef}
-          label="Refresh documents"
-          variant="ghost"
-          onClick={() => void reload()}
-        >
-          <RefreshCw aria-hidden="true" />
-        </IconButton>
-      }
     >
       <div className="docs-list" ref={listRef}>
         <div className="docs-list-heading">
           <div>
-            <h1 className="docs-list-title">
-              {filter === "starred"
-                ? "Starred documents"
-                : filter === "recent"
-                  ? "Recent documents"
-                  : "All documents"}
-            </h1>
+            <AppHeading>
+              {filter === "starred" ? "Starred" : filter === "recent" ? "Recent" : "Documents"}
+            </AppHeading>
           </div>
           <div className="docs-list-create">
             {/* biome-ignore lint/a11y/useSemanticElements: a fieldset would add form semantics to a toggle pair */}
@@ -234,6 +264,20 @@ export function DocumentList({ session }: { session: PodSession }) {
                 <LayoutGrid aria-hidden="true" />
               </IconButton>
             </div>
+            <DocsSelect
+              label="Sort by"
+              value={sort}
+              options={SORTS}
+              change={(value) => chooseSort(value as typeof sort)}
+            />
+            <IconButton
+              ref={refreshRef}
+              label="Refresh documents"
+              variant="ghost"
+              onClick={() => void reload()}
+            >
+              <RefreshCw aria-hidden="true" />
+            </IconButton>
             <TemplateLauncher app="docs" session={session} />
             <Button variant="outline" onClick={() => setImporting(true)}>
               Upload
@@ -272,6 +316,38 @@ export function DocumentList({ session }: { session: PodSession }) {
             }}
           />
         )}
+        {selected.length > 0 && (
+          <div className="docs-selection" role="toolbar" aria-label="Selected documents">
+            <span role="status">{selected.length} selected</span>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                const star = selected.some((entry) => !starred.includes(entry.url));
+                for (const entry of selected)
+                  if (starred.includes(entry.url) !== star) toggle(entry.url);
+              }}
+            >
+              <Star aria-hidden="true" />
+              {selected.every((entry) => starred.includes(entry.url)) ? "Unstar" : "Star"}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={selected.some((entry) => entry.readOnly)}
+              onClick={() => {
+                dialogRowIndex.current = 0;
+                void remove(selected);
+              }}
+            >
+              <Trash2 aria-hidden="true" />
+              Delete
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => setChosen([])}>
+              Clear selection
+            </Button>
+          </div>
+        )}
         {error ? (
           <DocsError title="We couldn't load your documents">
             <Button onClick={() => void reload()}>Retry</Button>
@@ -295,18 +371,26 @@ export function DocumentList({ session }: { session: PodSession }) {
               decorative
             />
             <h2>
-              {query || filter === "starred"
-                ? "No documents match your filters"
-                : "No documents yet"}
+              {query
+                ? `No documents match “${query}”`
+                : filter === "starred"
+                  ? "No starred documents"
+                  : filter === "recent"
+                    ? "Nothing changed in the last 30 days"
+                    : "No documents yet"}
             </h2>
             <p>
-              {query || filter === "starred"
-                ? "Try another search or clear your filters."
-                : "Create a document or upload a .docx or Markdown file."}
+              {query
+                ? "Check the spelling, or search for part of the title."
+                : filter === "starred"
+                  ? "Star a document to keep it within easy reach."
+                  : filter === "recent"
+                    ? "Older documents are under All documents."
+                    : "Create a document, or upload a Word, Markdown, HTML or text file."}
             </p>
             <Button asChild>
-              <Link href={query || filter === "starred" ? "/docs" : "/docs/new"}>
-                {query || filter === "starred" ? "Clear filters" : "New document"}
+              <Link href={query || filter !== "all" ? "/docs" : "/docs/new"}>
+                {query ? "Clear search" : filter !== "all" ? "All documents" : "New document"}
               </Link>
             </Button>
           </div>
@@ -317,6 +401,15 @@ export function DocumentList({ session }: { session: PodSession }) {
             <caption className="sr-only">Your documents</caption>
             <thead>
               <tr>
+                <th scope="col" className="docs-pick">
+                  <Checkbox
+                    aria-label="Select all documents"
+                    checked={
+                      selected.length === rows.length || (selected.length ? "indeterminate" : false)
+                    }
+                    onCheckedChange={(on) => setChosen(on ? rows.map((entry) => entry.url) : [])}
+                  />
+                </th>
                 <th scope="col">Name</th>
                 <th scope="col" className="docs-owner">
                   Owner
@@ -331,7 +424,14 @@ export function DocumentList({ session }: { session: PodSession }) {
             </thead>
             <tbody>
               {rows.map((entry) => (
-                <tr key={entry.url}>
+                <tr key={entry.url} data-selected={chosen.includes(entry.url) || undefined}>
+                  <td className="docs-pick">
+                    <Checkbox
+                      aria-label={`Select ${entry.title || "Untitled document"}`}
+                      checked={chosen.includes(entry.url)}
+                      onCheckedChange={(on) => choose(entry.url, on === true)}
+                    />
+                  </td>
                   <td className="docs-name">
                     <Link href={`/docs/d/${encodeRef(entry.url)}`}>
                       <FileTypeIcon
@@ -369,6 +469,7 @@ export function DocumentList({ session }: { session: PodSession }) {
             <DialogTitle>Rename document</DialogTitle>
             <DialogDescription>Choose a title for this document.</DialogDescription>
             <form
+              className="docs-form"
               onSubmit={(event) => {
                 event.preventDefault();
                 if (!renaming) return;
@@ -398,23 +499,15 @@ export function DocumentList({ session }: { session: PodSession }) {
             </form>
           </DialogContent>
         </Dialog>
-        <DeleteDialog
-          open={deleting !== null}
-          busy={busy}
-          focusFallback={focusFallback}
-          onOpenChange={(open) => !open && setDeleting(null)}
-          onConfirm={() => {
-            if (!deleting) return;
-            void act(async () => {
-              const complete = await trashDocumentWithUndo(deleting.url, session, reload);
-              await reload();
-              if (complete) {
-                if (starred.includes(deleting.url)) toggle(deleting.url);
-                setDeleting(null);
-              }
-            });
-          }}
-        />
+        {sharing && (
+          <ShareDocument
+            url={sharing.url}
+            title={sharing.title}
+            session={session}
+            onClose={() => setSharing(null)}
+            onCloseAutoFocus={() => focusFallback()?.focus()}
+          />
+        )}
       </div>
     </AppFrame>
   );

@@ -89,8 +89,11 @@ describe("built-ins", () => {
           expect(
             template.content.sections.every((section) => section.name && section.titles.length),
           ).toBe(true);
-        if (template.content.format === "markdown")
+        if (template.content.format === "markdown") {
           expect(template.content.markdown.startsWith("# ")).toBe(true);
+          // The chooser shows the words of the page, not its Markdown.
+          expect(template.previewText).not.toMatch(/^\s*(#|- )|\n\n/m);
+        }
       }
     }
   });

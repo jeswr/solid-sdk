@@ -102,6 +102,35 @@ it("offers retry after an opening error", async () => {
   });
 });
 
+// Closing the page on a change that had not reached the pod lost it without a word.
+it("asks before the page closes while a recipe is saved, also after leaving Recipes", async () => {
+  const { session, store } = fixture();
+  const asks = () => !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+  let save = () => {};
+  vi.mocked(store.create).mockImplementationOnce(
+    (value) =>
+      new Promise((resolve) => {
+        save = () => resolve({ url: `${store.container}soup`, etag: '"1"', data: value });
+      }),
+  );
+  vi.mocked(openRecipeStore).mockResolvedValueOnce(store);
+  let current: ReturnType<typeof useRecipes> | undefined;
+  function Consumer() {
+    current = useRecipes();
+    return null;
+  }
+  const view = await mount(h(RecipesProvider, { session, children: h(Consumer) }));
+  expect(asks()).toBe(false);
+  await act(async () => {
+    current?.actions.save(data);
+  });
+  expect(asks()).toBe(true);
+  await view.unmount();
+  expect(asks()).toBe(true);
+  await act(async () => save());
+  expect(asks()).toBe(false);
+});
+
 it("explains privacy refusals and edit conflicts without exposing pod URLs", async () => {
   const { session, store } = fixture();
   vi.mocked(store.create)

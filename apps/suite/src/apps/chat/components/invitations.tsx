@@ -1,13 +1,14 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, toast } from "@jeswr/suite-ui";
 import Link from "next/link";
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { trimIds } from "@/lib/account-id-set";
 import { encodeRef } from "@/lib/refs";
-import { classifyChatError, type Invitation } from "../lib/client";
+import { classifyChatError, type Invitation, remoteRoom } from "../lib/client";
 import { useAsync, useChat } from "../state/chat-context";
 import {
   DISMISSALS_CHANGED,
@@ -16,9 +17,12 @@ import {
   invitationDismissals,
   MAX_DISMISSALS,
 } from "../state/local-state";
+import { nameWithoutAsking } from "./remote-room";
 
 /** Unverified rows listed before "Show all"; verified rows are always listed. */
 const MAX_UNVERIFIED_SHOWN = 20;
+/** How often the inbox is looked at while Chat is on screen. */
+const INVITATION_POLL_MS = 120_000;
 
 function senderHost({ actor, senders }: Invitation): string {
   // Several Offers name this room with different senders: none of the claims is singled out.
@@ -61,20 +65,24 @@ function InvitationRow({ invitation, dismiss }: { invitation: Invitation; dismis
         {name}
       </Link>
       <p className="chat-hint">{senderHost(invitation)}</p>
-      <Button
-        variant="ghost"
-        size="sm"
-        aria-label={`Dismiss invitation to ${name}`}
-        onClick={dismiss}
-      >
-        Dismiss
-      </Button>
+      <div className="chat-invitation-actions">
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-label={`Dismiss invitation to ${name}`}
+          onClick={dismiss}
+        >
+          Dismiss
+        </Button>
+        <BlockSender invitation={invitation} />
+      </div>
     </li>
   );
 }
 /**
- * Rows Chat could not check: rooms in other pods, and own-pod claims whose room could not be
- * read. They are never links, and print host and slug only, never the poster's whole URL.
+ * Rows Chat could not check. A room in another pod links to the page that asks before anything is
+ * requested from it; an own-pod claim whose room could not be read is no link. Both print host
+ * and slug only, never the poster's whole URL.
  */
 function UncheckedInvitationRow({
   invitation,
@@ -85,26 +93,58 @@ function UncheckedInvitationRow({
   own: boolean;
   dismiss(): void;
 }) {
+  const { client } = useChat();
+  const linked = remoteRoom(invitation.room, client.storageUrl) !== undefined;
   return (
     <li className="chat-invitation" data-room={invitation.room} data-verified="false">
-      <span style={{ overflowWrap: "anywhere" }}>
-        Room invitation ({roomLabel(invitation.room)}), not checked
-      </span>
+      {linked ? (
+        <Link href={`/chat/r/${encodeRef(invitation.room)}`} className="chat-room-link">
+          Room invitation ({roomLabel(invitation.room)})
+        </Link>
+      ) : (
+        <span style={{ overflowWrap: "anywhere" }}>
+          Room invitation ({roomLabel(invitation.room)}), not checked
+        </span>
+      )}
       <p className="chat-hint">{senderHost(invitation)}</p>
       <p className="chat-hint">
         {own
           ? "Opens once Chat can check this room in your pod"
-          : "Opens when Chat supports rooms in other pods"}
+          : linked
+            ? "Kept in another pod. Chat asks before opening it."
+            : "Chat can't open this address"}
       </p>
-      <Button
-        variant="ghost"
-        size="sm"
-        aria-label={`Dismiss invitation to ${roomLabel(invitation.room)}`}
-        onClick={dismiss}
-      >
-        Dismiss
-      </Button>
+      <div className="chat-invitation-actions">
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-label={`Dismiss invitation to ${roomLabel(invitation.room)}`}
+          onClick={dismiss}
+        >
+          Dismiss
+        </Button>
+        <BlockSender invitation={invitation} />
+      </div>
     </li>
+  );
+}
+/** Block the one person an invitation names; several names are nobody in particular. */
+function BlockSender({ invitation: { actor } }: { invitation: Invitation }) {
+  const { client, session, askSafety } = useChat();
+  if (!actor || actor === session.webId || !URL.canParse(actor)) return null;
+  const name = nameWithoutAsking(client, actor);
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      aria-label={`Block ${name}`}
+      onClick={(event) => {
+        const button = event.currentTarget;
+        askSafety({ kind: "block", webId: actor, name, claimed: true, returnTo: () => button });
+      }}
+    >
+      Block
+    </Button>
   );
 }
 /** More than three rows collapse behind their count. */
@@ -122,7 +162,8 @@ function Collapsed({ summary, children }: { summary: string; children: ReactNode
   );
 }
 export function Invitations() {
-  const { client, session } = useChat();
+  const { client, session, blocked } = useChat();
+  const polled = session.mode !== "demo";
   // Sidebar and drawer copies share the client's in-flight scan, room checks included.
   const result = useAsync(
     useCallback((signal) => client.invitations({ signal }), [client]),
@@ -171,8 +212,15 @@ export function Invitations() {
       result.retry();
     };
     window.addEventListener("focus", focus);
-    return () => window.removeEventListener("focus", focus);
-  }, [result.retry]);
+    // Chat left open still finds an invitation that arrives; a demo pod receives none.
+    const poll = setInterval(() => {
+      if (polled && document.visibilityState === "visible") focus();
+    }, INVITATION_POLL_MS);
+    return () => {
+      window.removeEventListener("focus", focus);
+      clearInterval(poll);
+    };
+  }, [result.retry, polled]);
   // The activated button leaves the page: focus moves to the first revealed row.
   useEffect(() => {
     if (!showAll) return;
@@ -205,7 +253,9 @@ export function Invitations() {
   const live =
     result.data?.invitations.filter(
       (invitation) =>
-        !hidden.has(invitation.room) && !keysFor(invitation.room).every((key) => hidden.has(key)),
+        !(invitation.actor && blocked.ids.has(invitation.actor)) &&
+        !hidden.has(invitation.room) &&
+        !keysFor(invitation.room).every((key) => hidden.has(key)),
     ) ?? [];
   const unverified = live.filter((invitation) => !invitation.verified);
   const overflow = unverified.slice(MAX_UNVERIFIED_SHOWN);

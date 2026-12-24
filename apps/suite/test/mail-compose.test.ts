@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+
 import { describe, expect, it } from "vitest";
 import {
   ComposeError,
@@ -11,6 +12,7 @@ import {
   reply,
   replyAll,
 } from "../src/apps/mail/lib/compose";
+import { quotedDate } from "../src/apps/mail/lib/compose/replies";
 
 const alice = { email: "alice@example.org", name: "Alice Example" };
 const bob = { email: "bob@example.org", name: "Bob Example" };
@@ -591,7 +593,7 @@ describe("reply, reply-all and forward drafts", () => {
       subject: "Re: A synthetic note",
       inReplyTo: "<parent@example.org>",
       references: ["<root@example.org>", "<parent@example.org>"],
-      text: "\r\n\r\nOn Mon, 26 Oct 2026 12:34:56 GMT, Alice Example <alice@example.org> wrote:\r\n> Hello Bob!\r\n> \r\n> Regards,\r\n> Alice\r\n> > previous line",
+      text: `\r\n\r\nOn ${quotedDate(time)}, Alice Example <alice@example.org> wrote:\r\n> Hello Bob!\r\n> \r\n> Regards,\r\n> Alice\r\n> > previous line`,
     });
     expect(original.to).toEqual([bob]);
     expect(draft.to[0]).not.toBe(alice);
@@ -633,9 +635,7 @@ describe("reply, reply-all and forward drafts", () => {
       bob.email,
     ]);
     expect(draft.to).toEqual([{ email: alice.email }]);
-    expect(draft.text).toBe(
-      "\r\n\r\nOn Mon, 26 Oct 2026 12:34:56 GMT, alice@example.org wrote:\r\n> ",
-    );
+    expect(draft.text).toBe(`\r\n\r\nOn ${quotedDate(time)}, alice@example.org wrote:\r\n> `);
   });
   it("supports Cc-only reply-all recipients", () => {
     expect(replyAll({ ...original, to: [], cc: [cara] }, [alice.email])).toMatchObject({

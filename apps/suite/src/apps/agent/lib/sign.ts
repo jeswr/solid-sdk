@@ -1,7 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-// AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
-import { issueApproval } from "@jeswr/agent-mandate/approval";
+import { type Approval, issueApproval } from "@jeswr/agent-mandate/approval";
 import { type ControlStatementClaims, issueControlStatement } from "@jeswr/agent-mandate/control";
 import {
   type ActionProposal,
@@ -37,6 +36,9 @@ export function createAgentSigner(
   now = () => new Date(),
 ) {
   return {
+    /** Sign a decision about a memory with this device's key. The caller stores the document. */
+    signMemory: (claims: Approval) =>
+      withApprovalKey(session, (key) => issueApproval(claims, key, now())),
     async signApproval(proposal: ActionProposal, decision: "approve" | "deny") {
       if (Date.parse(proposal.validUntil) <= now().getTime())
         throw new Error("This proposal has expired.");

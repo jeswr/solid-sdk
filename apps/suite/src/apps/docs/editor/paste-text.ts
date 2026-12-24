@@ -1,0 +1,21 @@
+// AUTHORED-BY Claude Opus 5.6
+import { Slice } from "@tiptap/pm/model";
+import type { EditorView } from "@tiptap/pm/view";
+import { importMarkdown } from "../lib/convert/markdown";
+import { looksLikeMarkdown } from "../lib/editor/markdown-paste";
+
+/**
+ * Plain text that is written as Markdown (from a code editor, a chat or a README) keeps its
+ * headings, lists and tables. Paste without formatting still pastes the characters as they are.
+ */
+export function pasteMarkdown(text: string, plain: boolean, view: EditorView): Slice | null {
+  if (plain || !looksLikeMarkdown(text)) return null;
+  if (view.state.selection.$from.parent.type.spec.code) return null;
+  try {
+    const document = view.state.schema.nodeFromJSON(importMarkdown(text, "").json);
+    document.check();
+    return Slice.maxOpen(document.content);
+  } catch {
+    return null;
+  }
+}

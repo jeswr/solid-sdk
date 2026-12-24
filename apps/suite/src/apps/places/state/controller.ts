@@ -41,12 +41,17 @@ export interface PlacesState {
     filename: string;
   };
 }
-/** One serialized mutation queue; confirmed values plus pending patches govern rollback. */
+/**
+ * One serialized mutation queue; confirmed values plus pending patches govern rollback. Changes
+ * made before `dispose` are still saved, because the person has seen them; only an import stops.
+ * `onBusy` is told when changes begin to wait for the storage, and when none does.
+ */
 export function placesController(
   repository: PlacesRepository,
   demo: boolean,
   failed: (message: string) => void,
   warn: (message: string) => void = () => {},
+  onBusy: (busy: boolean) => void = () => {},
 ) {
   let state: PlacesState = {
     status: "loading",
@@ -73,6 +78,16 @@ export function placesController(
     if (!alive) return;
     state = { ...state, ...next };
     for (const listener of listeners) listener();
+  };
+  /** Changes on their way. Unlike `state.saving` this is also kept once Places has closed. */
+  let waiting = 0;
+  const begin = () => {
+    if (!waiting++) onBusy(true);
+    publish({ snapshot: visible(), saving: state.saving + 1 });
+  };
+  const finish = () => {
+    if (!--waiting) onBusy(false);
+    publish({ snapshot: visible(), saving: Math.max(0, state.saving - 1) });
   };
   const visible = () => {
     const byUrl = new Map(confirmed.places.map((place) => [place.url, place]));
@@ -167,15 +182,15 @@ export function placesController(
     patch: PlacePatch,
     { form = false }: { form?: boolean } = {},
   ): Promise<boolean> {
+    if (!alive) return Promise.resolve(false);
     if (holds(place, patch)) return Promise.resolve(true);
     const id = ++nextEdit;
     edits.set(id, { url: place.url, patch });
     ++generation;
-    publish({ snapshot: visible(), saving: state.saving + 1 });
+    begin();
     let changed = false;
     let unanswered = false;
     const task = queue.then(async () => {
-      if (!alive) return;
       const known = confirmed.places.find((item) => item.url === place.url);
       if (!known && !form) throw new Error("Place no longer exists");
       // Another device, or an attempt whose answer was lost, has saved the same already.
@@ -216,7 +231,7 @@ export function placesController(
       )
       .finally(() => {
         edits.delete(id);
-        publish({ snapshot: visible(), saving: Math.max(0, state.saving - 1) });
+        finish();
         // `refresh` waits for saves, so the last one shows the places an overtaken opening left.
         if (alive && (changed || unanswered || state.status === "loading") && opening === undefined)
           void refresh();
@@ -227,9 +242,10 @@ export function placesController(
    * to undefined once `failed` has explained why there is none.
    */
   async function write<T>(work: () => Promise<T>, problem: string): Promise<T | undefined> {
+    if (!alive) return undefined;
     ++generation;
-    publish({ saving: state.saving + 1 });
-    const task = queue.then(() => (alive ? work() : undefined));
+    begin();
+    const task = queue.then(work);
     queue = task.then(
       () => {},
       () => {},
@@ -245,7 +261,7 @@ export function placesController(
         );
       return undefined;
     } finally {
-      publish({ snapshot: visible(), saving: Math.max(0, state.saving - 1) });
+      finish();
       if (alive && state.status === "loading" && opening === undefined) void refresh();
     }
   }
@@ -352,7 +368,7 @@ export function placesController(
     const active = new AbortController();
     operation = active;
     ++generation;
-    publish({ saving: state.saving + 1 });
+    begin();
     publishImport({
       stage: "saving",
       error: "",
@@ -388,7 +404,7 @@ export function placesController(
         failed("Some history could not be saved. You can safely retry this file.");
       throw reason;
     } finally {
-      publish({ saving: Math.max(0, state.saving - 1) });
+      finish();
       if (alive) await refresh();
     }
   }

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 
 import { verifyApproval } from "@jeswr/agent-mandate";
 import {
@@ -15,8 +16,21 @@ import {
 import { createRdfEngine } from "@jeswr/rdf-engine/node";
 import { StorageError } from "@jeswr/storage-client";
 // biome-ignore lint/style/useNodejsImportProtocol: agent imports require bare package names
-import { createHash, randomUUID } from "crypto";
+import { randomUUID } from "crypto";
 import { DataFactory as df, type Store } from "n3";
+import {
+  approvalEvidenceUrl,
+  decodeMemory,
+  isRefused,
+  type MemoryEvidence,
+  memoryFileName,
+  memoryTarget,
+  memoryTermsDigest,
+  memoryName as name,
+  parseMemoryEvidence,
+  rememberBatch,
+  writeMemoryEvidence,
+} from "./contract.js";
 import { communicationRules } from "./rules.js";
 import type { AgentMemory, AgentMemoryOptions, RecalledMemory, RememberProposal } from "./types.js";
 
@@ -28,8 +42,6 @@ const PROV = "http://www.w3.org/ns/prov#";
 const MAX_BYTES = 1_048_576;
 const TRIG = "application/trig";
 const JSON_TYPE = "application/json";
-const approvalEvidenceUrl = (target: string) => `${target}.approval.json`;
-type ApprovalEvidence = Parameters<AgentMemory["approveRemember"]>[1];
 function iri(value: string): string {
   if (!/^[a-z][a-z0-9+.-]*:[^\s<>"{}|\\^`]+$/i.test(value))
     throw new TypeError("Expected an absolute IRI");
@@ -82,11 +94,6 @@ export function createAgentMemory(options: AgentMemoryOptions): AgentMemory {
     tail = result.catch(() => {});
     return result;
   }
-  function name(url: string, parent: string): string {
-    if (!url.startsWith(parent) || !/^[A-Za-z0-9._~-]+\.trig$/.test(url.slice(parent.length)))
-      throw new TypeError("Expected a directly contained memory TriG resource");
-    return url.slice(parent.length);
-  }
   async function readText(url: string, contentType: string, limit: number) {
     const response = await storage.read(url, { accept: contentType });
     if (
@@ -123,19 +130,16 @@ export function createAgentMemory(options: AgentMemoryOptions): AgentMemory {
       bytes.set(chunk, offset);
       offset += chunk.byteLength;
     }
-    const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-    return { text, etag: response.etag };
+    return { text: decodeMemory(bytes), etag: response.etag };
   }
   async function read(url: string) {
     const { text, etag } = await readText(url, TRIG, maxBytes);
     return { trig: text, etag };
   }
-  function termsDigest(url: string, target: string, trig: string) {
-    const terms = JSON.stringify(["remember", ownerWebId, agentId, url, target, trig]);
-    return `sha-256:${createHash("sha256").update(terms).digest("hex")}`;
-  }
+  const termsDigest = (url: string, target: string, trig: string) =>
+    memoryTermsDigest({ ownerWebId, agentId, pending: url, target, trig });
   function proposal(url: string, trig: string, data: Nanopublications): RememberProposal {
-    const target = new URL(name(url, pending), container).href;
+    const target = memoryTarget(url, container);
     return {
       kind: "remember",
       id: url,
@@ -145,32 +149,16 @@ export function createAgentMemory(options: AgentMemoryOptions): AgentMemory {
       nanopublications: data.nanopubs.map((np) => np.id),
     };
   }
-  async function readEvidence(target: string): Promise<ApprovalEvidence | undefined> {
+  async function readEvidence(target: string): Promise<MemoryEvidence | undefined> {
     try {
       const { text } = await readText(approvalEvidenceUrl(target), JSON_TYPE, MAX_BYTES);
-      const value: unknown = JSON.parse(text);
-      if (
-        value &&
-        typeof value === "object" &&
-        "id" in value &&
-        typeof value.id === "string" &&
-        "document" in value &&
-        typeof value.document === "string"
-      )
-        return { id: value.id, document: value.document };
+      return parseMemoryEvidence(text);
     } catch (error) {
-      if (
-        !(
-          missing(error) ||
-          error instanceof TypeError ||
-          error instanceof RangeError ||
-          error instanceof SyntaxError
-        )
-      )
+      if (!(missing(error) || error instanceof TypeError || error instanceof RangeError))
         throw error;
     }
   }
-  function verifyEvidence(approval: ApprovalEvidence, url: string, digest: string) {
+  function verifyEvidence(approval: MemoryEvidence, url: string, digest: string) {
     return verifyApproval(approval.document, {
       id: approval.id,
       ownerWebId,
@@ -267,6 +255,7 @@ export function createAgentMemory(options: AgentMemoryOptions): AgentMemory {
         return [];
       const scope = new Set((mandate.memoryScope ?? DEFAULT_MEMORY_SCOPE).map(category));
       if (scope.size === 0 || requested?.some((cat) => !scope.has(cat))) return [];
+      const refused = await options.loadRefused();
       const results: RecalledMemory[] = [];
       let count = 0;
       for await (const entry of storage.listAll(container, { revalidate: true })) {
@@ -283,7 +272,9 @@ export function createAgentMemory(options: AgentMemoryOptions): AgentMemory {
         if (!approval) continue;
         const { trig } = await read(entry.url);
         const url = new URL(filename, pending).href;
-        const result = await verifyEvidence(approval, url, termsDigest(url, entry.url, trig));
+        const digest = termsDigest(url, entry.url, trig);
+        if (isRefused(refused, url, digest)) continue;
+        const result = await verifyEvidence(approval, url, digest);
         if (!result.valid || result.approval.decision !== "approve") continue;
         // Use the signed proposal's base IRI, as promotion does for the same bytes.
         const data = await parseNanopublications(trig, url);
@@ -362,39 +353,21 @@ export function createAgentMemory(options: AgentMemoryOptions): AgentMemory {
           key === undefined
             ? randomUUID()
             : pkgId("agent-memory", "remember", ownerWebId, agentId, key).slice(9);
-        const filename = `${pkgId("agent-memory", ownerWebId, batchId).slice(9)}.trig`;
+        const filename = memoryFileName(ownerWebId, batchId);
         // A replayed key returns what it staged (re-queuing a still-pending approval).
         const previous = key === undefined ? undefined : await existing(filename);
         if (previous) return previous;
-        return stage(
-          {
-            batch_id: batchId,
-            worker: { agent_id: agentId, agent_label: "Agent memory" },
-            sources: [{ id: "origin", kind: "document", url: origin.source }],
-            claims: [
-              {
-                id: "claim",
-                assertion: createFactAssertion(ownerWebId, input.fact),
-                categories,
-                epistemic:
-                  origin.kind === "owner-conversation" ? "SelfReportedExplicit" : "Inferred",
-                evidence: [{ source: "origin", ...(origin.quote ? { quote: origin.quote } : {}) }],
-                ...(origin.kind === "inference" ? { inference: { rule: origin.rule } } : {}),
-              },
-            ],
-          },
-          filename,
-        );
+        return stage(rememberBatch(ownerWebId, agentId, input, batchId), filename);
       });
     },
     approveRemember(url, approval) {
       name(url, pending);
       const signed = { id: approval.id, document: approval.document };
       return mutate(async () => {
-        const evidence = JSON.stringify(signed);
+        const evidence = writeMemoryEvidence(signed);
         if (new TextEncoder().encode(evidence).length > MAX_BYTES)
           throw new RangeError("Memory approval exceeds the size limit");
-        const target = new URL(name(url, pending), container).href;
+        const target = memoryTarget(url, container);
         let snapshot: Awaited<ReturnType<typeof read>>;
         let alreadyMoved = false;
         try {
@@ -418,6 +391,8 @@ export function createAgentMemory(options: AgentMemoryOptions): AgentMemory {
           throw new Error("Memory does not conform to SHACL shapes");
         // Validation may take time; do not promote under an approval that expired meanwhile.
         await verify();
+        if (isRefused(await options.loadRefused(), url, digest))
+          throw new Error("Memory approval refused: deny");
         if (!alreadyMoved) {
           try {
             await storage.create(container, snapshot.trig, {
@@ -441,7 +416,11 @@ export function createAgentMemory(options: AgentMemoryOptions): AgentMemory {
     importCommunicationRules(input) {
       const snapshot = structuredClone(input);
       return mutate(async () => {
-        const filename = `${pkgId("agent-memory", ownerWebId, "communication-rules").slice(9)}.trig`;
+        const refused = await options.loadRefused();
+        // A refusal covers an address for good, so an import after one needs an address of its own.
+        let filename = memoryFileName(ownerWebId, "communication-rules");
+        for (let next = 2; refused.has(new URL(filename, pending).href); next++)
+          filename = memoryFileName(ownerWebId, `communication-rules-${next}`);
         const previous = await existing(filename);
         if (previous) return previous;
         if (!/^[a-f0-9]{40}$/i.test(snapshot.commit))

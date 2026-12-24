@@ -1,11 +1,13 @@
 // AUTHORED-BY Claude Opus 5.5
 import { describe, expect, it } from "vitest";
 import {
+  combinedUsage,
   FREQUENT_LIMIT,
   frequentContacts,
   MAX_USAGE_ENTRIES,
   readUsage,
   recordUsage,
+  saveUsage,
   usageKey,
 } from "../src/apps/contacts/state/usage";
 
@@ -107,5 +109,19 @@ describe("Contacts usage counts", () => {
     const all = new Map(contacts.map((c, i) => [c.id, { count: 1, last: i }]));
     expect(frequentContacts(contacts, all)).toHaveLength(FREQUENT_LIMIT);
     expect(frequentContacts(contacts, all, 2).map((c) => c.id)).toEqual(["c29", "c28"]);
+  });
+
+  it("adds up what was done with contacts that are merged, and can put a count back", () => {
+    const usage = new Map([
+      ["kept", { count: 2, last: 50 }],
+      ["copy", { count: 3, last: 90 }],
+    ]);
+    expect(combinedUsage(usage, ["kept", "copy", "unused"])).toEqual({ count: 5, last: 90 });
+    expect(combinedUsage(usage, ["unused"])).toBeUndefined();
+    const storage = memory();
+    const saved = saveUsage(storage, me, usage, "kept", { count: 5, last: 90 });
+    expect(readUsage(storage, me).get("kept")).toEqual({ count: 5, last: 90 });
+    expect(saveUsage(storage, me, saved, "kept", undefined).has("kept")).toBe(false);
+    expect([...readUsage(storage, me).keys()]).toEqual(["copy"]);
   });
 });

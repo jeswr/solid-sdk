@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // biome-ignore-all lint/style/noNonNullAssertion: DOM assertions establish the controls before use.
-import type { ComponentProps } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type {
   ThreadView as Conversation,
@@ -9,7 +9,7 @@ import type {
   ImportResult,
   ThreadRow,
 } from "../src/apps/mail/lib/client";
-import { MailClient } from "../src/apps/mail/lib/client";
+import { folderIriFromKey, MailClient } from "../src/apps/mail/lib/client";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { encodeRef } from "../src/lib/refs";
 import { AccountsContext } from "../src/shell/session/accounts-context";
@@ -22,7 +22,15 @@ const mocks = vi.hoisted(() => ({
   pathname: "/mail/inbox",
   account: "imported",
   mode: "demo" as "demo" | "solid" | "extension",
-  actions: { markRead: vi.fn(), star: vi.fn(), archive: vi.fn(), forRows: vi.fn() },
+  actions: {
+    markRead: vi.fn(),
+    star: vi.fn(),
+    forRows: vi.fn(),
+    move: vi.fn(),
+    deleteForever: vi.fn(),
+    empty: vi.fn(() => Promise.resolve(true)),
+    label: vi.fn(),
+  },
   setAccount: vi.fn(),
   invalidate: vi.fn(),
   error: vi.fn(),
@@ -55,10 +63,11 @@ vi.mock("../src/apps/mail/state/mail-context", () => ({
   useMailSearch: () => ready(rows),
 }));
 
+// Loaded after the DOM above: the dialogs look for it once, when their module loads.
 import { ImportWizard } from "../src/apps/mail/components/import-wizard";
 import { NoMail, ThreadList } from "../src/apps/mail/components/thread-list";
 import { ThreadView } from "../src/apps/mail/components/thread-view";
-import { FolderPage, SearchPage } from "../src/apps/mail/components/views";
+import { FolderPage, SearchPage, ThreadPage } from "../src/apps/mail/components/views";
 
 let client: MailClient;
 let conversation: Conversation;
@@ -136,6 +145,7 @@ beforeEach(() => {
       key: "inbox",
       title: "Inbox",
       system: true,
+      stored: true,
       total: 2,
       unread: 2,
     },
@@ -431,7 +441,8 @@ it.each([
   );
   expect(view.host.querySelector('.mail-chip[data-slot="badge"]')?.textContent).toBe("Inbox");
   expect(view.host.querySelector(".mail-chip button")).toBeNull();
-  expect(view.host.querySelector(".mail-expand")?.textContent).toBe("Expand all");
+  // One message has nothing to expand.
+  expect(view.host.querySelector(".mail-expand")).toBeNull();
   // The original is fetched through the pod-scoped client, never a credential-less link.
   expect(view.host.querySelector("a[download]")).toBeNull();
   const fetched = vi
@@ -537,7 +548,7 @@ it.each([
   expect(message.demoSent).toBe(originalDemoSent);
 });
 // AUTHORED-BY Claude Opus 5.5
-it("leaves a reply draft out of Archive, Mark unread and Star on the thread", async () => {
+it("leaves a reply draft out of Mark unread and Star on the thread", async () => {
   const sent = conversation.messages[0]!;
   const draft = {
     ...sent,
@@ -548,8 +559,6 @@ it("leaves a reply draft out of Archive, Mark unread and Star on the thread", as
   };
   conversation.messages.push(draft);
   const view = await mount(h(ThreadView, { iri: conversation.iri }));
-  await click(view.host.querySelector('[aria-label="Archive thread"]')!);
-  expect(mocks.actions.archive).toHaveBeenCalledWith([sent.iri], conversation.iri);
   await click(view.host.querySelector('[aria-label="Mark unread"]')!);
   expect(mocks.actions.markRead).toHaveBeenLastCalledWith([sent.iri], false, conversation.iri);
   // The draft's own star does not make the thread starred.
@@ -563,8 +572,8 @@ it("offers to remove only a sent message's labels, not one on an unsent draft", 
   const work = `${client.root("imported")}folders/work.ttl#it`;
   const later = `${client.root("imported")}folders/later.ttl#it`;
   folders.push(
-    { iri: work, key: "work", title: "Work", system: false, total: 1, unread: 0 },
-    { iri: later, key: "later", title: "Later", system: false, total: 1, unread: 0 },
+    { iri: work, key: "work", title: "Work", system: false, stored: true, total: 1, unread: 0 },
+    { iri: later, key: "later", title: "Later", system: false, stored: true, total: 1, unread: 0 },
   );
   sent.labels = [work];
   // Another app labelled the reply draft "Later"; the sent message does not carry it.
@@ -592,4 +601,196 @@ it("offers to remove only a sent message's labels, not one on an unsent draft", 
   await click(view.host.querySelector('[aria-label="Remove Work label"]')!);
   expect(labelled).toHaveBeenCalledExactlyOnceWith(sent.iri, work, false);
   await view.unmount();
+});
+
+const labelled = (label: string) =>
+  document.querySelector<HTMLElement>(`[aria-label="${label}"]`) as HTMLElement;
+function confirmButton(text: string) {
+  return [...document.querySelectorAll('[role="alertdialog"] button')].find(
+    (node) => node.textContent === text,
+  )!;
+}
+it("moves the open conversation at once and goes back to the list", async () => {
+  conversation.messages[0]!.labels = [folders[0]!.iri];
+  const view = await mount(h(ThreadView, { iri: conversation.iri, back: "/mail/inbox?x=1" }));
+  for (const [label, place] of [
+    ["Archive", "archive"],
+    ["Report spam", "spam"],
+    ["Delete", "trash"],
+  ] as const) {
+    await click(labelled(label));
+    expect(mocks.actions.move).toHaveBeenLastCalledWith(
+      [{ iri: conversation.iri, subject: conversation.subject }],
+      place,
+      "inbox",
+    );
+    expect(mocks.router.push).toHaveBeenLastCalledWith("/mail/inbox?x=1");
+  }
+  await view.unmount();
+});
+it("offers mail in Trash its way back, and deletes it for good only after asking", async () => {
+  conversation.messages[0]!.labels = [folderIriFromKey(client.root("imported"), "trash")];
+  const view = await mount(h(ThreadView, { iri: conversation.iri }));
+  expect(labelled("Archive")).toBeNull();
+  await click(labelled("Move to Inbox"));
+  expect(mocks.actions.move).toHaveBeenCalledWith([expect.anything()], "inbox", "trash");
+  await click(labelled("Delete for good"));
+  await click(labelled("Delete for good"));
+  expect(mocks.actions.deleteForever).not.toHaveBeenCalled();
+  await click(confirmButton("Delete for good"));
+  expect(mocks.actions.deleteForever).toHaveBeenCalledExactlyOnceWith([expect.anything()], "trash");
+  await view.unmount();
+});
+it("offers what suits the open folder when only part of a conversation is in Trash", async () => {
+  // A reply that came after the conversation was deleted used to offer only "Delete for good".
+  const place = (key: string) => folderIriFromKey(client.root("imported"), key);
+  const first = conversation.messages[0]!;
+  first.labels = [place("trash")];
+  conversation.messages.push({ ...first, iri: `${first.iri}2`, labels: [place("inbox")] });
+  const shown = async (folder?: string) => {
+    const view = await mount(h(ThreadView, { iri: conversation.iri, folder }));
+    const result = ["Archive", "Move to Inbox", "Not spam", "Delete", "Delete for good"].filter(
+      (label) => labelled(label),
+    );
+    await view.unmount();
+    return result;
+  };
+  for (const folder of [undefined, "inbox", "starred", "spam"])
+    expect(await shown(folder)).toEqual(["Archive", "Delete"]);
+  expect(await shown("trash")).toEqual(["Move to Inbox", "Delete for good"]);
+  conversation.messages[1]!.labels = [place("archive")];
+  expect(await shown()).toEqual(["Move to Inbox", "Delete"]);
+  conversation.messages[1]!.labels = [place("sent")];
+  expect(await shown()).toEqual(["Archive", "Delete"]);
+  conversation.messages[1]!.labels = [place("spam")];
+  expect(await shown()).toEqual(["Not spam", "Delete for good"]);
+  // The page for one conversation knows the folder from its way back.
+  mocks.params.set("back", "/mail/trash?x=1");
+  const page = await mount(h(ThreadPage, { reference: encodeRef(conversation.iri) }));
+  await click(labelled("Delete for good"));
+  await click(labelled("Delete for good"));
+  expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain(
+    "messages in Trash",
+  );
+  await click(confirmButton("Cancel"));
+  await page.unmount();
+});
+it("files the selected rows, or the focused one by key, and empties Trash after asking", async () => {
+  const view = await mount(
+    h(ThreadList, { rows, title: "Inbox", folder: "inbox", refresh: vi.fn() }),
+  );
+  expect(labelled("Delete")).toBeNull();
+  await click(view.host.querySelectorAll(".mail-row-check input")[1]!);
+  await click(labelled("Delete"));
+  expect(mocks.actions.move).toHaveBeenLastCalledWith([rows[1]], "trash", "inbox");
+  const row = view.host.querySelector("tr")!;
+  await key(row, "#");
+  expect(mocks.actions.move).toHaveBeenLastCalledWith([rows[0]], "trash", "inbox");
+  await key(row, "e");
+  expect(mocks.actions.move).toHaveBeenLastCalledWith([rows[0]], "archive", "inbox");
+  await key(row, "!");
+  expect(mocks.actions.move).toHaveBeenLastCalledWith([rows[0]], "spam", "inbox");
+  await view.unmount();
+  mocks.actions.move.mockClear();
+  const trash = await mount(
+    h(ThreadList, { rows, title: "Trash", folder: "trash", refresh: vi.fn() }),
+  );
+  const first = trash.host.querySelector("tr")!;
+  await key(first, "e");
+  await key(first, "#");
+  expect(mocks.actions.move).not.toHaveBeenCalled();
+  await click(confirmButton("Cancel"));
+  expect(mocks.actions.deleteForever).not.toHaveBeenCalled();
+  await click(button(trash.host, "Empty Trash"));
+  expect(mocks.actions.empty).not.toHaveBeenCalled();
+  await click(confirmButton("Empty Trash"));
+  expect(mocks.actions.empty).toHaveBeenCalledExactlyOnceWith("imported", "trash");
+  await trash.unmount();
+});
+it("keeps the keyboard's place when rows are filed or deleted", async () => {
+  rows.push({ ...rows[0]!, iri: `${rows[0]!.iri}-3`, subject: "Seeds" });
+  const all = rows;
+  const focused = () => document.activeElement?.getAttribute("aria-label");
+  const page = (key: string) => h(FolderPage, { folderKey: key });
+  const row = (view: { host: HTMLElement }, index: number) =>
+    view.host.querySelectorAll<HTMLElement>("tr")[index]!;
+  const view = await mount(page("inbox"));
+  await act(() => row(view, 1).focus());
+  await key(row(view, 1), "e");
+  rows = [all[0]!, all[2]!];
+  await view.render(page("inbox"));
+  expect(focused()).toBe("Seeds");
+  // The last row hands over to the one above it.
+  await key(row(view, 1), "#");
+  rows = [all[0]!];
+  await view.render(page("inbox"));
+  expect(focused()).toBe("Saturday at the garden");
+  // The toolbar's own button goes with the selection.
+  await click(view.host.querySelector(".mail-row-check input")!);
+  await act(() => labelled("Archive").focus());
+  await click(labelled("Archive"));
+  rows = [];
+  await view.render(page("inbox"));
+  expect(document.activeElement).toBe(view.host.querySelector("h1"));
+  await view.unmount();
+
+  // Archived mail keeps its row under a label.
+  rows = all;
+  const label = await mount(
+    h(ThreadList, { rows, title: "Work", folder: "label:Work", refresh: vi.fn() }),
+  );
+  await click(label.host.querySelectorAll(".mail-row-check input")[1]!);
+  await act(() => labelled("Archive").focus());
+  await click(labelled("Archive"));
+  expect(focused()).toBe("Train booking");
+  await key(row(label, 1), "e");
+  expect(focused()).toBe("Train booking");
+  await label.unmount();
+
+  folders.push({
+    ...folders[0]!,
+    iri: folderIriFromKey(client.root("imported"), "trash"),
+    key: "trash",
+    title: "Trash",
+  });
+  const trash = await mount(page("trash"));
+  const closed = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  await act(() => row(trash, 0).focus());
+  await key(row(trash, 0), "#");
+  await click(confirmButton("Cancel"));
+  await closed();
+  expect(focused()).toBe("Saturday at the garden");
+  await key(row(trash, 0), "#");
+  await click(confirmButton("Delete for good"));
+  expect(mocks.actions.deleteForever).toHaveBeenCalledExactlyOnceWith([all[0]], "trash");
+  rows = all.slice(1);
+  await trash.render(page("trash"));
+  await closed();
+  expect(focused()).toBe("Train booking");
+  await click(button(trash.host, "Empty Trash"));
+  await click(confirmButton("Empty Trash"));
+  await closed();
+  expect(document.activeElement).toBe(trash.host.querySelector("h1"));
+  await trash.unmount();
+});
+it("shows formatted mail in a frame that can't run or load anything", async () => {
+  conversation.messages[0]!.html =
+    '<p>Hi <a href="mailto:mira@example.org">Mira</a><img alt=""></p>';
+  const view = await mount(h(ThreadView, { iri: conversation.iri }));
+  const frame = view.host.querySelector("iframe")!;
+  // Scripts together with same-origin would give a message the whole app.
+  expect(frame.getAttribute("sandbox")?.split(" ").sort()).toEqual([
+    "allow-popups",
+    "allow-popups-to-escape-sandbox",
+    "allow-same-origin",
+  ]);
+  const source = frame.getAttribute("srcdoc")!;
+  expect(source).toContain("default-src 'none'; img-src 'none'");
+  expect(source).toContain('<base target="_blank">');
+  expect(view.host.textContent).toContain("Images in this message aren't shown.");
+  await view.unmount();
+  conversation.messages[0]!.html = "<p>Hi</p>";
+  const plain = await mount(h(ThreadView, { iri: conversation.iri }));
+  expect(plain.host.textContent).not.toContain("Images in this message");
+  await plain.unmount();
 });

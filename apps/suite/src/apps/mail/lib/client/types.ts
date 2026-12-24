@@ -1,17 +1,23 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+import type { Place } from "../model";
 import type { QuotedText } from "../quotes";
 export interface FolderView {
   iri: string;
   key: string;
   title: string;
   system: boolean;
+  /** Whether the pod has the folder yet; the system folders are listed either way. */
+  stored: boolean;
   total: number;
   unread: number;
 }
 export interface ThreadRow {
   iri: string;
   subject: string;
+  /** Who wrote, the latest first; "me" for the reader. */
   participants: string[];
+  /** Who it went to, when only the reader wrote in it. */
+  recipients?: string[];
   snippet: string;
   latest: Date;
   count: number;
@@ -46,11 +52,13 @@ export interface MessageView {
   starred: boolean;
   /** Filed under Drafts: editable and discardable, never sent from here. */
   draft: boolean;
-  /** An app-created draft filed in Sent by demo Send; imported Sent mail is excluded. */
+  /** Written here and filed in Sent; imported Sent mail is excluded. */
   demoSent: boolean;
   labels: string[];
   attachments: AttachmentView[];
 }
+/** Where each message is kept: its new places for a move, its old ones for Undo. */
+export type Placement = { iri: string; places: Place[] }[];
 export interface ThreadView {
   iri: string;
   subject: string;

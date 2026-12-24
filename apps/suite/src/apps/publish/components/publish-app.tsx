@@ -1,15 +1,32 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.6
 "use client";
-import { Button, EmptyState, ErrorState, LoadingSkeleton, Toaster } from "@jeswr/suite-ui";
-import { ArrowLeft, Globe2, PenLine, Plus } from "lucide-react";
-import { useState } from "react";
+import type { StoredPage, StoredSite } from "@jeswr/solid-publish";
+import {
+  Button,
+  EmptyState,
+  ErrorState,
+  IconButton,
+  LoadingSkeleton,
+  Toaster,
+} from "@jeswr/suite-ui";
+import { Globe2, LayoutGrid, PenLine, Plus } from "lucide-react";
+import { Suspense, useMemo, useState } from "react";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
 import { useConnectionState } from "@/shell/sync/connection-state";
+import { RequiresOnline } from "@/shell/sync/requires-online";
+import { pageUrlFor, siteKeyOf, siteUrlFor } from "../lib/address";
+import { previewPages } from "../lib/preview";
 import { PublishProvider, usePublish } from "../state/publish-context";
+import { usePublishSearchItems } from "../state/use-search-items";
 import { PageEditor } from "./page-editor";
-import { SiteDialog, SiteView } from "./site-view";
+import { goTo, PlaceLink, usePlace } from "./place";
+import { copyLink } from "./public-link";
+import { PreviewDialog, SiteThumbnail } from "./site-preview";
+import { SiteDialog } from "./site-settings";
+import { changed, dayOf, SiteView, siteStatus, startPage } from "./site-view";
 import "./publish.css";
 
 function Boot({
@@ -26,59 +43,142 @@ function Boot({
       <AppHeading>{error ? "Couldn't open Publish" : "Opening Publish"}</AppHeading>
       {error ? (
         <ErrorState error="unreachable" actions={{ retry }}>
-          <p>
-            {message ??
-              "We couldn't confirm private storage for your drafts. Check your connection and pod permissions, then retry."}
-          </p>
+          <p>{message ?? "Your sites couldn't be opened. Check your connection and try again."}</p>
         </ErrorState>
       ) : (
-        <LoadingSkeleton label="Opening your publishing workspace" preset="list" />
+        <LoadingSkeleton label="Opening your sites" preset="list" />
       )}
     </div>
   );
 }
+/** One site at a glance: what it looks like, who can see it, and the next thing to do. */
+function SiteCard({ site, pages }: { site: StoredSite; pages: StoredPage[] }) {
+  const { repository, session } = usePublish();
+  const [preview, setPreview] = useState(false);
+  const status = siteStatus(site, pages);
+  const live = pages.filter((page) => page.data.status === "published").length;
+  const drafts = pages.length - live;
+  const root = repository.publicUrl(site);
+  const front = new URL("index.html", root).href;
+  const content = useMemo(() => previewPages(pages), [pages]);
+  const updated = new Date(
+    Math.max(Number(site.data.modified), ...pages.map((page) => Number(changed(page)))),
+  );
+  const look = { siteUrl: site.url, publicUrl: root, site: site.data, pages: content };
+  return (
+    <article className="pub-site-card">
+      <SiteThumbnail {...look} />
+      <div className="pub-site-words">
+        <h2>
+          <PlaceLink to={{ site: siteKeyOf(site.url) }}>{site.data.name}</PlaceLink>
+        </h2>
+        {site.data.description && <p>{site.data.description}</p>}
+        <p className="pub-muted">
+          <span className="pub-status" data-state={status === "public" ? "published" : "draft"}>
+            {status === "public" ? "Public" : status === "private" ? "Private" : "Not finished"}
+          </span>
+          {live} published{drafts > 0 && `, ${drafts} ${drafts === 1 ? "draft" : "drafts"}`} ·
+          Updated {dayOf(updated)}
+        </p>
+        <div className="pub-actions">
+          <Button size="sm" onClick={() => startPage(site.url, "post")}>
+            <Plus size={15} aria-hidden="true" />
+            New post
+          </Button>
+          {status === "public" && session.mode !== "demo" ? (
+            <Button size="sm" variant="outline" asChild>
+              <a href={front} target="_blank" rel="noopener noreferrer">
+                View site
+              </a>
+            </Button>
+          ) : (
+            <Button size="sm" variant="outline" onClick={() => setPreview(true)}>
+              {status === "public" ? "View site" : "Preview"}
+            </Button>
+          )}
+          {status === "public" && (
+            <Button size="sm" variant="ghost" onClick={() => copyLink(front)}>
+              Copy link
+            </Button>
+          )}
+        </div>
+      </div>
+      <PreviewDialog
+        {...look}
+        open={preview}
+        onClose={() => setPreview(false)}
+        note={
+          status === "public"
+            ? "Your site as readers see it."
+            : "Only you can see this. It is how your site will look once published."
+        }
+      />
+    </article>
+  );
+}
 function Workspace() {
+  usePublishSearchItems();
   const { snapshot, workspace, session } = usePublish();
-  const [selectedSite, selectSite] = useState<string>();
-  const [selectedPage, selectPage] = useState<string>();
+  const place = usePlace();
   const [creating, setCreating] = useState(false);
   const connection = useConnectionState();
-  const site = snapshot.sites.find((s) => s.url === selectedSite);
-  const pages = site ? (snapshot.pages[site.url] ?? []) : [];
-  const page = pages.find((p) => p.url === selectedPage);
-  function choose(url?: string) {
-    selectSite(url);
-    selectPage(undefined);
-  }
+  const siteUrl = place.site && siteUrlFor(session.storageUrl, place.site);
+  const site = snapshot.sites.find((entry) => entry.url === siteUrl);
+  const pages = (site && snapshot.pages[site.url]) || NO_PAGES;
+  const pageUrl = site && place.page && pageUrlFor(site.url, place.page);
+  const page = pages.find((entry) => entry.url === pageUrl);
+  const ready = snapshot.status === "ready";
+  if (ready && site && pageUrl && (page || place.fresh))
+    return (
+      <PageEditor
+        key={pageUrl}
+        site={site}
+        pages={pages}
+        url={pageUrl}
+        stored={page}
+        fresh={place.fresh ?? "post"}
+      />
+    );
+  // An address that names nothing here: deleted, another account's, or mistyped.
+  const lost = ready && ((place.site && !site) || pageUrl);
+  /** The one thing to create from here: the sidebar's button, and the round one on phones. */
+  const create =
+    !ready || lost
+      ? undefined
+      : site
+        ? { label: "New post", disabled: false, onClick: () => startPage(site.url, "post") }
+        : {
+            label: "New site",
+            disabled: connection !== "online",
+            onClick: () => setCreating(true),
+          };
   return (
     <AppFrame
       app="publish"
       sidebar={
         <div className="pub-sidebar">
-          <nav aria-label="Sites">
-            <Button
-              variant={!site ? "secondary" : "ghost"}
-              aria-pressed={!site}
-              onClick={() => choose()}
-            >
-              All sites
+          {create && (
+            <Button disabled={create.disabled} onClick={create.onClick}>
+              <Plus size={16} aria-hidden="true" />
+              {create.label}
             </Button>
-            {snapshot.sites.map((value) => (
-              <Button
-                key={value.url}
-                variant={site?.url === value.url ? "secondary" : "ghost"}
-                onClick={() => choose(value.url)}
-                aria-pressed={site?.url === value.url}
+          )}
+          <nav aria-label="Your sites">
+            <PlaceLink to={{}} aria-current={place.site ? undefined : "page"}>
+              <LayoutGrid size={16} aria-hidden="true" />
+              All sites
+            </PlaceLink>
+            {snapshot.sites.map((entry) => (
+              <PlaceLink
+                key={entry.url}
+                to={{ site: siteKeyOf(entry.url) }}
+                aria-current={site?.url === entry.url ? "page" : undefined}
               >
                 <Globe2 size={16} aria-hidden="true" />
-                {value.data.name}
-              </Button>
+                {entry.data.name}
+              </PlaceLink>
             ))}
           </nav>
-          <p className="pub-sidebar-note">Write privately. Publish when you're ready.</p>
-          {session.mode === "demo" && (
-            <p className="pub-muted">Demo · fictional writing and example public URLs</p>
-          )}
         </div>
       }
     >
@@ -89,13 +189,13 @@ function Workspace() {
           </p>
         )}
         {snapshot.invalid.length > 0 && (
-          <p className="pub-muted" role="status">
-            {snapshot.invalid.length}{" "}
-            {snapshot.invalid.length === 1 ? "item couldn't" : "items couldn't"} be read. Your pod
-            data has been left in place.
+          <p className="pub-notice" role="status">
+            {snapshot.invalid.length === 1
+              ? "One item couldn't be read. It has been left as it is."
+              : `${snapshot.invalid.length} items couldn't be read. They have been left as they are.`}
           </p>
         )}
-        {snapshot.error && (
+        {snapshot.error && ready && (
           <div className="pub-notice" role="alert">
             <p>{snapshot.error}</p>
             <Button
@@ -104,95 +204,80 @@ function Workspace() {
               disabled={snapshot.pending > 0 || connection !== "online"}
               onClick={() => void workspace.load()}
             >
-              Reload from pod
+              Reload
             </Button>
           </div>
         )}
         {snapshot.status === "loading" ? (
           <LoadingSkeleton label="Loading your sites" preset="grid" />
         ) : snapshot.status === "error" ? (
-          <ErrorState error="unreachable" actions={{ retry: () => void workspace.load() }} />
-        ) : page && site ? (
           <>
-            <Button className="pub-back" variant="ghost" onClick={() => selectPage(undefined)}>
-              <ArrowLeft size={16} aria-hidden="true" />
-              Back to pages
+            <AppHeading>Couldn't open Publish</AppHeading>
+            <ErrorState error="unreachable" actions={{ retry: () => void workspace.load() }}>
+              <p>{snapshot.error}</p>
+            </ErrorState>
+          </>
+        ) : lost ? (
+          <>
+            <AppHeading>This isn't here</AppHeading>
+            <p>It may have been deleted, or belong to another account.</p>
+            <Button onClick={() => goTo(site ? { site: place.site as string } : {}, "replace")}>
+              {site ? `Go to ${site.data.name}` : "See your sites"}
             </Button>
-            <PageEditor key={page.url} site={site} page={page} pages={pages} />
           </>
         ) : site ? (
-          <SiteView key={site.url} site={site} pages={pages} openPage={selectPage} />
+          <SiteView key={site.url} site={site} pages={pages} />
         ) : (
           <>
-            <header className="pub-page-header">
-              <div>
-                <p className="pub-eyebrow">Your own web</p>
-                <AppHeading>Your sites</AppHeading>
-                <p className="pub-muted">Make something worth sharing. Keep it in your pod.</p>
-              </div>
-              <Button onClick={() => setCreating(true)} disabled={connection !== "online"}>
-                <Plus size={16} aria-hidden="true" />
-                Create site
-              </Button>
-            </header>
+            <AppHeading className="pub-heading">Sites</AppHeading>
             {snapshot.sites.length ? (
               <div className="pub-site-grid">
-                {snapshot.sites.map((value) => {
-                  const entries = snapshot.pages[value.url] ?? [];
-                  return (
-                    <article className="pub-site-card" key={value.url}>
-                      <div className="pub-card-icon">
-                        <PenLine size={26} aria-hidden="true" />
-                      </div>
-                      <p className="pub-eyebrow">{value.data.theme} theme</p>
-                      <h2>
-                        <Button variant="link" onClick={() => choose(value.url)}>
-                          {value.data.name}
-                        </Button>
-                      </h2>
-                      <p>{value.data.description || "A new place for your words."}</p>
-                      <div className="pub-card-footer">
-                        <span>
-                          {entries.length} {entries.length === 1 ? "page" : "pages"} ·{" "}
-                          {entries.filter((p) => p.data.status === "published").length} published
-                        </span>
-                        <span className="pub-status">
-                          {value.data.publicUrl ? "Public" : "Private drafts"}
-                        </span>
-                      </div>
-                    </article>
-                  );
-                })}
+                {snapshot.sites.map((entry) => (
+                  <SiteCard
+                    key={entry.url}
+                    site={entry}
+                    pages={snapshot.pages[entry.url] ?? NO_PAGES}
+                  />
+                ))}
               </div>
             ) : (
               <EmptyState
-                title="Your first site starts here"
-                body="A blog, a project or a place to collect your ideas. Write in Markdown and share a public link when you're ready."
+                title="Make a site of your own"
+                body="A blog, a project, a page about you. Name it, write something, and share the link when you're ready."
                 icon={<PenLine aria-hidden="true" />}
                 primaryAction={
-                  <Button disabled={connection !== "online"} onClick={() => setCreating(true)}>
-                    Create your first site
-                  </Button>
+                  <RequiresOnline>
+                    <Button onClick={() => setCreating(true)}>Create site</Button>
+                  </RequiresOnline>
                 }
               />
             )}
           </>
         )}
-        <div className="pub-save-status" role="status" aria-live="polite">
-          {snapshot.pending ? "Saving to your pod… Keep this tab open until saving finishes." : ""}
-        </div>
         <SiteDialog
           open={creating}
           close={() => setCreating(false)}
           created={(url) => {
             setCreating(false);
-            choose(url);
+            goTo({ site: siteKeyOf(url) });
           }}
         />
       </div>
+      {create && (
+        <IconButton
+          className="pub-fab"
+          size="icon"
+          label={create.label}
+          disabled={create.disabled}
+          onClick={create.onClick}
+        >
+          <Plus aria-hidden="true" />
+        </IconButton>
+      )}
     </AppFrame>
   );
 }
+const NO_PAGES: StoredPage[] = [];
 function Session() {
   const state = usePodSessionState();
   if (state.status === "loading") return <Boot />;
@@ -210,7 +295,9 @@ function Session() {
       session={state.session}
       fallback={(error, retry, message) => <Boot error={error} retry={retry} message={message} />}
     >
-      <Workspace />
+      <Suspense fallback={<Boot />}>
+        <Workspace />
+      </Suspense>
     </PublishProvider>
   );
 }

@@ -102,8 +102,8 @@ export function SpotifyClientForm({
   return (
     <div>
       <p>
-        Connect with your own Spotify app. A Spotify Premium account may be required for
-        development-mode API access; Spotify's account and user limits still apply.
+        For people who are happy to register an app with Spotify. Spotify may ask for a Premium
+        account.
       </p>
       <ol>
         <li>
@@ -118,18 +118,15 @@ export function SpotifyClientForm({
           , sign in and choose Create app.
         </li>
         <li>
-          Enter an app name and description, select Web API, and register this exact Redirect URI:{" "}
-          <code>{redirect}</code>.
+          Enter an app name and description, select Web API, and enter this exact address as the
+          Redirect URI: <code>{redirect}</code>.
         </li>
         <li>
           Save the app. In Settings, copy its Client ID and paste it below. If connecting another
           account, add it under User Management.
         </li>
       </ol>
-      <p>
-        This uses PKCE. Only the public Client ID is saved in your pod preferences. Never paste a
-        client secret.
-      </p>
+      <p>Only the Client ID is saved in your pod. Never paste a client secret here.</p>
       <form
         onSubmit={(event) => {
           event.preventDefault();

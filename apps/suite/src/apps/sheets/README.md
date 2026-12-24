@@ -7,6 +7,15 @@ The service in `lib/workbook/index.ts` stores guarded snapshots and derived CSV/
 projections on the active pod.
 The demo session uses the same service against the browser's persistent demo pod.
 
+The editor has one header (back, name, save state, comments, charts, Share), one row of menus
+(File, Edit, View, Insert, Format, Data) and Univer's toolbar in its one-row form. Below
+1024 px the menus fold into one Menu button and the toolbar is hidden; every toolbar action is
+also in a menu. `components/sheet-data-menus.tsx` lists the entries and
+`lib/engine/commands.ts` maps each to a Univer command. An entry runs after its menu has
+closed and focus is back in the grid, so the command sees the person's selection. Charts and
+comments open in one side panel each, never both; on a phone the panel covers the grid.
+`lib/engine/theme.ts` gives Univer the suite's colours.
+
 The Data menu sorts the selected range or whole sheet A–Z / Z–A by a column, with
 an optional header row. It also creates/removes a range filter and clears its criteria.
 The column header filter controls offer values and conditions. Filter resources round-trip
@@ -24,7 +33,7 @@ The initial comments-loading lock blocks sort and replacement; find and filter r
 available.
 
 Edit → Insert or edit link and Ctrl/Cmd+K in the grid open the cell link editor.
-The ribbon and a linked cell's popup also offer link editing and removal. Links display
+The toolbar and a linked cell's popup also offer link editing and removal. Links display
 their label inside the cell and remain clickable in view-only workbooks. Editing and
 removal are blocked while comments load or Write access is unavailable, including native
 commands issued from an already-open popup.
@@ -56,8 +65,8 @@ Verification includes both `acl:default` and legacy `acl:defaultForNew` grants. 
 or mixed-policy RDF blocks sharing changes even when an own WAC-looking ACL already exists.
 Every policy read is checked regardless of filename, and changed ACL discovery endpoints block writes.
 
-Shared links open a direct child of another pod's `sheets/` folder on any server with the same
-protocol as the signed-in storage, where no segment of the owner pod's path is named `sheets`. On first open
+Shared links open a direct child of another pod's `sheets/` folder, on the signed-in
+storage's origin or at any other public HTTPS address (private and local addresses are refused), where no segment of the owner pod's path is named `sheets`. On first open
 Sheets asks the owner pod, with one anonymous, redirect-refusing HEAD, whether it is a storage
 root (`Link: <http://www.w3.org/ns/pim/space#Storage>; rel="type"`). A storage is accepted at
 any depth; a container with other types is refused. Without a typed answer (a private or
@@ -67,22 +76,47 @@ the owner pod the same way: storages never overlap, so an ancestor that is a sto
 since some servers mark it as a storage above their per-user pods). With no answer there
 either, the owner pod must sit at the reader's pod depth, which on a server that mixes depths
 and keeps every pod root private can still admit a non-workbook path or refuse a real workbook
-(sst-57a3). On another server the owner pod may also be the whole origin, as it is where every pod
-has a hostname of its own.
+(sst-57a3).
 The answer is kept for the session's service and reused by the log, history and grants. The
 server's access control still decides what a grant can read. Public workbooks open anonymously. For a private workbook (401 or 403),
 a Solid account can choose "Open with your account" (sst-imb.57.1). The prompt names
-`index.ttl` and `workbook.json`. The click grants the session those two addresses and
-reopens the workbook view-only. Switching accounts requires fresh consent. If the
-account is denied, Sheets revokes both grants and asks the reader to contact the owner.
-Any other failed account read (missing workbook, network error) also revokes both grants.
+the workbook's address. The click grants the session that one folder and reopens the workbook.
+Switching accounts, or reloading the page, requires fresh consent. If the
+account is denied, Sheets revokes the grant and asks the reader to contact the owner.
+Any other failed account read (missing workbook, network error) also revokes it.
 If another feature already holds a grant covering the workbook, pod-auth returns that grant;
 the Solid session counts its holders (sst-3f71), so this revoke lets go of Sheets' handles only
 and the other feature's grant stays until it lets go too.
-Credentials in URLs, ambiguous paths and redirects are refused with an
-explanation. Reads stay within the validated workbook;
-mutations remain restricted to the user's own Sheets container. Shared views never acquire a
-writer or consume another account's pending edits.
+Addresses that aren't public HTTPS on another origin, credentials in URLs, ambiguous paths and redirects are refused with an
+explanation.
+
+With the account, a person who may write gets the full editor. Every request stays inside the
+validated workbook folder, refuses redirects and is capped at 64 MiB. A `WAC-Allow` answer that
+proves there is no Write opens the workbook view-only; without an answer the first refused save
+decides. Edits go through the same `collab/<id>/` log as the owner's and through the same
+guarded save, so both people's changes merge. An editor of someone else's workbook:
+
+- never captures or prunes versions. Capture must prove that the versions are not readable more
+  widely than the workbook, and that needs the access documents, which an editor cannot read.
+  The owner's own saves capture versions. The history can be browsed and copied, not restored.
+- never folds the collaboration log or removes any of it, and never deletes the workbook.
+- cannot manage sharing, and nothing is written to either person's Type Index.
+
+When Write is withdrawn while editing, the grid locks and the unsaved edits stay on screen with
+"Keep my changes as a copy", which writes a new workbook in the person's own storage, and a
+download. The same is offered when the workbook is opened again later and this device still holds
+edits its owner's pod never received (`showUnsentEdits` in `lib/collaboration/device-copies.ts`):
+they are shown in the view-only grid, and this device drops them once they are in a copy. Only
+cells are held between visits. A workbook the account can no longer read at all shows an error,
+and its edits stay on the device until it can.
+
+Opening someone else's workbook does not change its file. One made before workbooks had an instance
+id is edited without a log until the first save here gives it one, and the grid then reopens on
+that log. If the first write is refused, the workbook opens view only.
+
+"Make a copy" writes a new workbook from any shared one. Anonymous views never acquire a
+writer or consume another account's pending edits. The demo session cannot grant access to
+another person's storage, so its shared workbook stays view-only.
 
 An explicit lack of Write in either authoritative resource's `WAC-Allow` header opens
 the editor with “View only”. A save rejected with 403 switches the mounted engine to
@@ -92,9 +126,9 @@ Existing local edits remain available to download or copy after write access is 
 Reopening view-only preserves their pending queue and unload warning across repeated navigation.
 Reopening after Write is restored unlocks those edits and resumes saves when online.
 
-At phone widths the compact engine hides the ribbon, leaving the File menu, a single-line
+At phone widths the compact engine hides the toolbar, leaving the Menu button, a single-line
 formula bar and horizontally scrolling sheet tabs with a fixed add button. The header
-truncates long titles and save messages to leave room for Share.
+keeps the menu, Comments and Share, and truncates long titles and save messages beside them.
 
 The list and editor chrome use native links, labelled controls and suite dialogs. The grid
 is engine-rendered: canvas cell contents and cell navigation are not fully exposed to screen
@@ -103,11 +137,18 @@ audit the rendered list, editor and dialog DOM at 375, 768 and 1280 px in light 
 themes, failing on serious or critical axe violations. Automated DOM audits do not certify
 canvas cell navigation. CSV export provides a text representation of the active sheet's values.
 
-The list searches spreadsheet names without changing stored data. First-run, empty search,
+The list sorts by last change or name and searches names from the top bar (`?q=`), without
+changing stored data. "Shared with me" opens the suite's shared page filtered to Sheets.
+Below the person's own spreadsheets, "Opened from other people" lists those this account has
+opened on this device (`lib/opened-shared.ts`: addresses and names in local storage, at most 50). First-run, empty search,
 load-error and missing-workbook views use the suite's shared state components. Retry repeats
 the failed read; clearing search restores the list. Offline and view-only notices explain
 when a connection or Write access is needed. The Playwright flows live in `e2e/sheets/`,
 use the remembered demo session and persistent demo pod, and import `e2e/fixtures/sheets-import.csv`.
+
+Delete, in the list and in the File menu, moves the workbook's folder to Drive's Trash at once and
+offers Undo (`components/trash-actions.ts`). It waits for every edit to be saved first, because
+Undo brings back what is on the pod.
 
 Autosave serializes all writes, debounces edits for one second, holds edits offline, retries
 on reconnection, and stops on conflicts until a version is chosen. Collaborative edits also
@@ -303,6 +344,8 @@ and scatter charts, an A1 range on the original sheet (optionally sheet-qualifie
 a title, legend, and series from rows or columns. Text edges are detected as headers;
 blank/non-numeric cells are gaps, and numeric text is accepted. Pie uses positive values
 from the first series; scatter pairs the first numeric series with each remaining series.
+A column with no numbers in it is left out of the series and the legend, a chart of cells with no
+numbers is refused with the reason, and axis names are shortened or skipped until they fit.
 Series colours use the shared `--chart-1` through `--chart-5` theme tokens. Each SVG has
 an accessible title and a series summary. The strip updates after cell edits and formula
 results, and the editor uses native labelled keyboard controls.
@@ -431,4 +474,6 @@ opening the collaboration log or comments, and shows edits still queued from an 
 It reloads from the pod when the connection returns, including when the connection returned
 while the copy was being read. Shared workbooks are not stored. Signing out deletes these
 copies, and the collaborative mirror (`suite.sheets.workbook:`) unless it holds edits that may
-not have reached the pod: that one stays for the account and the sign-out notice counts it.
+not have reached the pod: that one stays for the account and the sign-out notice counts it. For
+other people's workbooks, sign-out also removes them from the list of those opened
+(`forgetOthersWorkbooks`), except for one that holds edits never sent.

@@ -3,36 +3,59 @@ import { createElement, type ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { act, click, h, mount } from "./drive-ui-dom";
 
+const env = vi.hoisted(() => ({
+  params: "",
+  contact: undefined as { url: string; data: Record<string, unknown> } | undefined,
+  people: [] as { url: string; data: Record<string, unknown> }[],
+  groups: [] as { url: string; data: { name: string; members: string[] } }[],
+  book: true,
+  status: "ready",
+}));
+const push = vi.hoisted(() => vi.fn());
 const mutations = vi.hoisted(() => ({ create: vi.fn(), update: vi.fn(), setLabel: vi.fn() }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push }),
+  useSearchParams: () => new URLSearchParams(env.params),
+}));
 vi.mock("next/link", () => ({
   default: ({ children, ...props }: { children: ReactNode; href: string }) =>
     createElement("a", props, children),
 }));
 vi.mock("../src/apps/contacts/state/contacts-context", () => ({
-  useContact: () => ({
-    status: "ready",
-    book: { url: "https://alice.demo.pod/contacts/book.ttl" },
-    data: { people: [], groups: [] },
+  useContact: (ref: string) => ({
+    ...(ref ? { contact: env.contact } : {}),
+    status: env.status,
+    ...(env.book ? { book: { url: "https://alice.demo.pod/contacts/book.ttl" } } : {}),
+    data: { people: env.people, groups: env.groups },
   }),
   useContactMutations: () => mutations,
 }));
 
 import { ContactEditor } from "../src/apps/contacts/components/contact-form";
+import type { ContactData } from "../src/apps/contacts/lib/model";
+import { EditConflictError } from "../src/apps/contacts/state/controller";
 
 beforeEach(() => {
   vi.clearAllMocks();
+  Object.assign(env, {
+    params: "",
+    contact: undefined,
+    people: [],
+    groups: [],
+    book: true,
+    status: "ready",
+  });
   vi.stubGlobal("HTMLFormElement", window.HTMLFormElement);
   vi.stubGlobal("DocumentFragment", window.DocumentFragment);
 });
 
-async function editor(width: number) {
+async function editor(width: number, contactRef?: string) {
   vi.stubGlobal("matchMedia", () => ({
     matches: width >= 1024,
     addEventListener() {},
     removeEventListener() {},
   }));
-  const view = await mount(h(ContactEditor));
+  const view = await mount(h(ContactEditor, contactRef ? { contactRef } : null));
   const form = document.querySelector(".con-form") as HTMLFormElement;
   return {
     ...view,
@@ -47,7 +70,7 @@ async function editor(width: number) {
 }
 async function fill(input: HTMLInputElement, value: string) {
   await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, value);
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")?.set?.call(input, value);
     input.dispatchEvent(new Event("input", { bubbles: true }));
     input.dispatchEvent(new Event("change", { bubbles: true }));
   });
@@ -132,4 +155,282 @@ it("adds a contact with a birthday and a photo address, labelled and validated (
     }),
     expect.any(String),
   );
+});
+
+// AUTHORED-BY Claude Opus 5.6
+const BOOK = "https://alice.demo.pod/contacts/";
+const person = (id: string, data: Record<string, unknown>) => ({
+  url: `${BOOK}people/${id}.ttl`,
+  data,
+});
+
+it("opens filled in from another app's link, and saves what it was given", async () => {
+  env.params =
+    "name=Bram+Kerst&email=bram%40example.org&webid=https%3A%2F%2Fbram.example%2Fcard%23me";
+  env.people = [
+    person("other", { name: "B. Kerst", webId: "https://bram.example/card#me" }),
+    person("mail", { name: "Office", emails: ["mailto:bram@example.org"] }),
+  ];
+  const view = await editor(375);
+  expect(view.field("name").value).toBe("Bram Kerst");
+  expect(view.field("emails.0.value").value).toBe("bram@example.org");
+  expect(view.field("webId").value).toBe("https://bram.example/card#me");
+  // Someone already saved is offered instead of a second copy.
+  expect(view.form.textContent).toContain("Office already uses this email");
+  expect(view.form.textContent).toContain("B. Kerst already has this account");
+  mutations.create.mockResolvedValue(undefined);
+  await submit(view.form);
+  expect(mutations.create).toHaveBeenCalledWith(
+    {
+      name: "Bram Kerst",
+      emails: ["mailto:bram@example.org"],
+      phones: [],
+      webId: "https://bram.example/card#me",
+    },
+    expect.any(String),
+  );
+});
+
+it("never fills an existing contact's form from the link", async () => {
+  env.params = "name=Mallory&email=mallory%40example.org";
+  env.contact = person("mira", { name: "Mira" });
+  const view = await editor(375, "mira");
+  expect(view.field("name").value).toBe("Mira");
+  expect(view.field("emails.0.value")).toBeNull();
+});
+
+it("shows no empty email or phone row when editing a contact without one", async () => {
+  env.contact = person("mira", { name: "Mira", phones: ["tel:+442079460018"] });
+  const view = await editor(1280, "mira");
+  expect(view.form.querySelectorAll('input[name^="emails."]')).toHaveLength(0);
+  expect(view.form.querySelectorAll('input[name^="phones."]')).toHaveLength(1);
+  await click(view.button("Add email"));
+  expect(document.activeElement).toBe(view.field("emails.0.value"));
+});
+
+it("takes a number typed the local way, and says how it will be saved", async () => {
+  vi.spyOn(navigator, "language", "get").mockReturnValue("en-GB");
+  vi.stubEnv("TZ", "Europe/London");
+  const view = await editor(375);
+  expect(view.form.textContent).not.toContain("country code");
+  await fill(view.field("name"), "Mira");
+  await fill(view.field("phones.0.value"), "0161 496 0000");
+  const help = document.getElementById("con-phones.0.value-help");
+  expect(help?.textContent).toBe("Will be saved as +441614960000");
+  expect(view.field("phones.0.value").getAttribute("aria-describedby")).toBe(help?.id);
+  mutations.create.mockResolvedValue(undefined);
+  await submit(view.form);
+  expect(mutations.create).toHaveBeenCalledWith(
+    expect.objectContaining({ phones: ["tel:+441614960000"] }),
+    expect.any(String),
+  );
+});
+
+it("explains the country code only once a number needs it", async () => {
+  vi.spyOn(navigator, "language", "get").mockReturnValue("pt-PT");
+  const view = await editor(375);
+  await fill(view.field("name"), "Mira");
+  await fill(view.field("phones.0.value"), "912 345 678");
+  await submit(view.form);
+  expect(view.form.textContent).toContain("Start with + and the country code");
+  expect(mutations.create).not.toHaveBeenCalled();
+});
+
+it("changes labels with plain check boxes", async () => {
+  const id = `${BOOK}people/mira.ttl#this`;
+  env.contact = person("mira", { name: "Mira" });
+  env.groups = [
+    { url: `${BOOK}groups/family.ttl`, data: { name: "Family", members: [id] } },
+    { url: `${BOOK}groups/work.ttl`, data: { name: "Work", members: [] } },
+  ];
+  mutations.setLabel.mockResolvedValue(undefined);
+  const view = await editor(375, "mira");
+  const box = (name: string) =>
+    [...view.form.querySelectorAll("label")]
+      .find((label) => label.textContent === name)
+      ?.querySelector("input") as HTMLInputElement;
+  expect([box("Family").checked, box("Work").checked]).toEqual([true, false]);
+  await act(async () => box("Family").click());
+  await act(async () => box("Work").click());
+  await submit(view.form);
+  expect(mutations.setLabel.mock.calls).toEqual([
+    [id, `${BOOK}groups/family.ttl#this`, false],
+    [id, `${BOOK}groups/work.ttl#this`, true],
+  ]);
+  expect(mutations.update).not.toHaveBeenCalled();
+});
+
+// Saving: the form used to close at once, so a save that then failed lost what was typed.
+const alert = (view: { form: HTMLFormElement }) =>
+  [...view.form.querySelectorAll('[role="alert"]')].map((node) => node.textContent).join(" ");
+const mira = `${BOOK}people/mira.ttl#this`;
+const dialogButton = (text: string) =>
+  [...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')].find(
+    (button) => button.textContent === text,
+  ) as HTMLButtonElement;
+
+it("stays open with what was typed when an edit fails to save, and saves it on the next try", async () => {
+  env.contact = person("mira", { name: "Mira", note: "Old" });
+  const view = await editor(375, "mira");
+  await fill(view.field("name"), "Mira Vance");
+  mutations.update.mockRejectedValueOnce(new Error("no"));
+  await submit(view.form);
+  expect(push).not.toHaveBeenCalled();
+  expect(alert(view)).toContain("aren't saved yet");
+  expect(view.field("name").value).toBe("Mira Vance");
+  mutations.update.mockResolvedValue(undefined);
+  await submit(view.form);
+  expect(mutations.update).toHaveBeenLastCalledWith(
+    mira,
+    { name: "Mira Vance" },
+    { name: "Mira", note: "Old" },
+  );
+  expect(push).toHaveBeenCalledTimes(1);
+});
+
+it("waits for the save, and saves once however often it is asked", async () => {
+  env.contact = person("mira", { name: "Mira" });
+  const view = await editor(375, "mira");
+  await fill(view.field("name"), "Mira Vance");
+  let done = () => {};
+  mutations.update.mockReturnValue(new Promise<void>((resolve) => (done = resolve)));
+  await submit(view.form);
+  expect(view.button("Saving…").getAttribute("aria-disabled")).toBe("true");
+  await submit(view.form);
+  expect(mutations.update).toHaveBeenCalledTimes(1);
+  expect(push).not.toHaveBeenCalled();
+  await act(async () => done());
+  expect(push).toHaveBeenCalledTimes(1);
+});
+
+it("keeps what is typed while a save is running", async () => {
+  env.contact = person("mira", { name: "Mira" });
+  const view = await editor(375, "mira");
+  await fill(view.field("name"), "Mira Vance");
+  let done = () => {};
+  mutations.update.mockReturnValueOnce(new Promise<void>((resolve) => (done = resolve)));
+  await submit(view.form);
+  // Back to the first name: no longer a change to the form, but one to what was just saved.
+  await fill(view.field("name"), "Mira");
+  await act(async () => done());
+  expect(push).not.toHaveBeenCalled();
+  expect(alert(view)).toContain("except for what you changed since");
+  mutations.update.mockResolvedValue(undefined);
+  await submit(view.form);
+  expect(mutations.update).toHaveBeenLastCalledWith(mira, { name: "Mira" }, { name: "Mira Vance" });
+  expect(push).toHaveBeenCalledTimes(1);
+});
+
+it("retries a new contact in the same document, and its labels alone once it is saved", async () => {
+  env.groups = [{ url: `${BOOK}groups/family.ttl`, data: { name: "Family", members: [] } }];
+  const view = await editor(375);
+  await fill(view.field("name"), "Mira");
+  await act(async () => view.form.querySelector<HTMLInputElement>('[type="checkbox"]')?.click());
+  mutations.create.mockRejectedValueOnce(new Error("no"));
+  await submit(view.form);
+  mutations.create.mockResolvedValue(undefined);
+  mutations.setLabel.mockRejectedValueOnce(new Error("no"));
+  await submit(view.form);
+  const urls = mutations.create.mock.calls.map(([, url]) => url);
+  expect(urls).toHaveLength(2);
+  expect(urls[0]).toBe(urls[1]);
+  expect(push).not.toHaveBeenCalled();
+  expect(alert(view)).toContain("The contact is saved, but its labels aren't");
+  mutations.setLabel.mockResolvedValue(undefined);
+  mutations.update.mockResolvedValue(undefined);
+  await submit(view.form);
+  expect(mutations.create).toHaveBeenCalledTimes(2);
+  expect(mutations.setLabel).toHaveBeenLastCalledWith(
+    `${urls[0]}#this`,
+    `${BOOK}groups/family.ttl#this`,
+    true,
+  );
+  expect(push).toHaveBeenCalledTimes(1);
+});
+
+const theirs: ContactData = { name: "Mira", note: "From my phone", phones: ["tel:12345"] };
+async function conflicted() {
+  env.contact = person("mira", { name: "Mira", note: "Old" });
+  const view = await editor(375, "mira");
+  await fill(view.field("note"), "Mine");
+  mutations.update.mockRejectedValueOnce(new EditConflictError(["note"], theirs));
+  await submit(view.form);
+  const dialog = document.querySelector('[role="alertdialog"]');
+  expect(dialog?.textContent).toContain("Yours: Mine");
+  expect(dialog?.textContent).toContain("Changed elsewhere: From my phone");
+  expect(push).not.toHaveBeenCalled();
+  mutations.update.mockResolvedValue(undefined);
+  return view;
+}
+
+// A field changed on another device while the form was open used to be overwritten silently.
+it("asks which to keep when a field was changed elsewhere, and saves mine over it", async () => {
+  await conflicted();
+  await click(dialogButton("Save mine"));
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+  expect(mutations.update).toHaveBeenLastCalledWith(
+    mira,
+    { note: "Mine" },
+    { name: "Mira", note: "From my phone" },
+  );
+  expect(push).toHaveBeenCalledTimes(1);
+});
+
+it("takes the other version into the form, which stays open", async () => {
+  const view = await conflicted();
+  await click(dialogButton("Use the other version"));
+  expect(view.field("note").value).toBe("From my phone");
+  expect(push).not.toHaveBeenCalled();
+  // The note the form opened with is a change again.
+  await fill(view.field("note"), "Old");
+  await submit(view.form);
+  expect(mutations.update).toHaveBeenLastCalledWith(
+    mira,
+    { note: "Old" },
+    { name: "Mira", note: "From my phone" },
+  );
+});
+
+it("changes nothing when the person goes back to editing", async () => {
+  const view = await conflicted();
+  await click(dialogButton("Keep editing"));
+  expect(view.field("note").value).toBe("Mine");
+  expect(mutations.update).toHaveBeenCalledTimes(1);
+  await submit(view.form);
+  expect(mutations.update).toHaveBeenLastCalledWith(
+    mira,
+    { note: "Mine" },
+    { name: "Mira", note: "Old" },
+  );
+});
+
+it("keeps the form when the contact is deleted or can't be read meanwhile", async () => {
+  env.contact = person("mira", { name: "Mira" });
+  const view = await editor(375, "mira");
+  await fill(view.field("name"), "Mira Vance");
+  for (const change of [
+    { status: "loading" },
+    { status: "error" },
+    { status: "ready", contact: undefined },
+    { book: false },
+  ]) {
+    Object.assign(env, change);
+    await view.render(h(ContactEditor, { contactRef: "mira" }));
+    expect(view.field("name").isConnected).toBe(true);
+    expect(view.field("name").value).toBe("Mira Vance");
+  }
+  expect(alert(view)).toContain("This contact was deleted");
+});
+
+it("renames a contact that holds an unusual number and email", async () => {
+  env.contact = person("mira", {
+    name: "Mira",
+    phones: ["tel:0123 456"],
+    emails: ["mailto:mira@intranet"],
+  });
+  const view = await editor(375, "mira");
+  await fill(view.field("name"), "Mira Vance");
+  mutations.update.mockResolvedValue(undefined);
+  await submit(view.form);
+  expect(mutations.update).toHaveBeenCalledWith(mira, { name: "Mira Vance" }, env.contact?.data);
 });

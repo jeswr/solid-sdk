@@ -41,9 +41,23 @@ conversations with any unread member, including replies outside that folder. Pur
 referenced message in the candidate threads, including replies in other folders, before sorting.
 Paging is stable over the loaded snapshot; it does not imply server paging.
 `setRead`, `setLabel`, `setStarred` and
-`archive` persist conditional mutations. Stars are collection membership; read state is
+`setPlaces` persist conditional mutations. Stars are collection membership; read state is
 `schema:dateRead`. Membership is maintained as folder `schema:hasPart` and message
 `sioc:has_container`, preserving other labels. Cross-document writes are sequential.
+
+A message is kept in at most one *place*: Inbox, Archive, Spam or Trash (`filing.ts`). `setPlaces`
+lists it in the new place before it leaves the old one, so an interrupted move shows it twice and
+never nowhere; repeating the move finishes it. Sent, Starred and labels are not places: they stay
+on a message in Trash or Spam, but paging, counts, search and suggestions show such mail only in
+Trash or Spam itself. `deleteForever` deletes only a message kept in the place it is given, Trash
+or Spam; any other message only leaves that place's list. The message document goes first, under
+its validator, so a message put back meanwhile keeps its files. Its own `.eml` and the files stored
+under its own name follow, never another address the document lists, then its conversation and
+folder entries; one failure does not stop the rest.
+
+`createDraft` takes the form's `DraftCreation`, so repeating a failed first save finishes that draft
+instead of adding a copy. `updateDraft` returns the new version even when refiling or retitling
+fails; the next save repeats both.
 
 `importMbox(chunks, storageRoot, account, mintId)` is an async generator over mboxrd bytes,
 including extracted Gmail Takeout mbox files. It decodes MIME with postal-mime, honors
@@ -60,7 +74,7 @@ Generated identifiers use reversible tilde escaping, avoiding encoded path delim
 retaining original Message-IDs and folder titles as metadata. System folders use reserved
 `folders/system%3A<id>.ttl` documents (the colon is percent-encoded because Community Solid
 Server refuses a literal one; mail stored under the older `system:` spelling still opens); custom label keys retain their
-case and escape colons, so even a custom `system:inbox` label stays distinct. Archive and star
+case and escape colons, so even a custom `system:inbox` label stays distinct. Filing and star
 mutations use the same reserved system documents.
 `sendDemoDraft` conditionally turns an app draft into a Sent message, stamps its send date,
 and updates its thread and both folder memberships (creating Sent when absent), returning the

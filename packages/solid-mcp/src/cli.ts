@@ -27,10 +27,14 @@ async function main(): Promise<void> {
   const { podRoot, webId, readOnly } = config;
   // An invalid client IRI stops this server only, not other tools that share the config.
   const clientIri = cliClientIri(config);
+  // This runs on the person's own computer, so its clock setting is theirs. Plain UTC usually
+  // means a container or server that nobody configured, so then the tools ask for a zone.
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const server = createSolidMcpServer({
     podRoot,
     webId,
     readOnly,
+    ...(timeZone && timeZone !== "UTC" ? { timeZone } : {}),
     // Without a configured client IRI the personal tools refuse and say how to set one.
     ...(clientIri === undefined ? {} : { clientInfo: { clientId: clientIri } }),
     fetch: await createCliFetch(config),

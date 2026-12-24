@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 /**
- * A read-only view of a Sheets workbook in somebody else's pod. Sheets itself opens only the
- * signed-in storage's workbooks, and the workbook's folder lists nothing but internal files.
+ * A read-only look at a Sheets workbook in somebody else's pod, whose folder lists nothing but
+ * internal files. Sheets opens the workbook itself.
  */
 import { deserializeSnapshot, parseWorkbook, workbookLayout } from "@/apps/sheets/lib/model";
 import type { DriveClient } from "../client/client";

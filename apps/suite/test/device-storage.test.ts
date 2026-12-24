@@ -238,6 +238,30 @@ describe("purging and counting", () => {
     expect(countUnsavedKeys([alice.webId], localStorage).presentations).toBe(3);
     localStorage.setItem(slides, JSON.stringify([deck("1")]));
     expect(countUnsavedKeys([alice.webId], localStorage).presentations).toBe(1);
+    // Other people's presentations are a list of addresses, not work that could be lost.
+    localStorage.setItem(slides.replace("drafts", "shared"), JSON.stringify([deck("4")]));
+    expect(countUnsavedKeys([alice.webId], localStorage).presentations).toBe(1);
+    purgeDeviceKeys(alice, [], [localStorage]);
+    expect(localStorage.getItem(slides.replace("drafts", "shared"))).toBeNull();
+    expect(localStorage.getItem(slides)).not.toBeNull();
+    // Answers to a form wait like other unsaved work; a visitor's belong to no account.
+    const answers = (who: string) => `forms:answers:${who}:https://host.example/f.ttl#form`;
+    for (const who of [alice.webId, "visitor"])
+      localStorage.setItem(answers(who), JSON.stringify({ id: "1", inputs: { a: "", b: "Hi" } }));
+    localStorage.setItem(
+      `${answers(alice.webId)}2`,
+      JSON.stringify({ id: "2", inputs: { a: "" } }),
+    );
+    localStorage.setItem(`${answers(alice.webId)}3`, "{}");
+    expect(countUnsavedKeys([alice.webId], localStorage).formAnswers).toBe(1);
+    purgeDeviceKeys(alice, [], [localStorage]);
+    expect(localStorage.getItem(answers(alice.webId))).not.toBeNull();
+    // The names of other people's spreadsheets go with the unsent edits they were kept for.
+    localStorage.setItem(`suite.sheets.opened.v1:${alice.webId}`, "[]");
+    discardUnsavedKeys(alice.webId, localStorage);
+    expect(Object.keys(localStorage)).toEqual([answers("visitor")]);
+    localStorage.clear();
+    localStorage.setItem(slides, JSON.stringify([deck("1")]));
     const told = vi.fn();
     const stop = onDiscardUnsaved(told);
     discardUnsavedKeys(alice.webId, localStorage);

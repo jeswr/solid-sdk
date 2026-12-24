@@ -80,9 +80,9 @@ it("wires the actual session, frame, empty sidebar and empty main with valid hea
   const main = view.host.querySelector("main") as HTMLElement;
   const sidebar = view.host.querySelector('[aria-label="Conversations"]') as HTMLElement;
   expect(main.textContent).toContain("No conversations yet");
-  expect(sidebar.textContent).toContain("New room");
-  expect(sidebar.textContent).toContain("Rooms");
-  expect(sidebar.textContent).toContain("Direct messages");
+  expect(sidebar.querySelector('a[href="/chat/new"]')?.textContent).toBe("New conversation");
+  expect(sidebar.querySelector("h2")?.textContent).toBe("Conversations");
+  expect(sidebar.textContent).toContain("Your rooms and direct messages show here.");
   expect(sidebar.textContent).not.toContain("No conversations yet");
   await accessible(main);
   await accessible(sidebar);
@@ -167,7 +167,7 @@ it("prefers the search page field for slash and renders real client results acce
   await key(link, "/");
   expect(document.activeElement).toBe(drawerField);
 });
-it("opens the search page on narrow screens when the sidebar field is hidden", async () => {
+it("shows the conversation list as the page on narrow screens, with its own search field", async () => {
   setup();
   const matchMedia = window.matchMedia;
   vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
@@ -177,8 +177,13 @@ it("opens the search page on narrow screens when the sidebar field is hidden", a
   const view = await mount(h(ChatApp, { children: h(ChatLanding) }));
   const main = view.host.querySelector("main") as HTMLElement;
   await act(() => main.focus());
+  expect(main.querySelector("h1")?.textContent).toBe("Chat");
+  expect(main.querySelector('a[href="/chat/new"]')?.textContent).toBe("New conversation");
+  expect(main.textContent).toContain("No conversations yet");
   await key(main, "/");
-  expect(mocks.push).toHaveBeenCalledWith("/chat/search");
+  expect(document.activeElement).toBe(main.querySelector("[data-chat-search]"));
+  expect(mocks.push).not.toHaveBeenCalled();
+  await accessible(main);
 });
 it("leaves slash in layers and navigates to search when no field is visible", async () => {
   setup();

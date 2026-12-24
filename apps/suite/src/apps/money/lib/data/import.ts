@@ -119,6 +119,8 @@ export async function previewImport(
   }));
 }
 interface ImportPlan {
+  /** Marks whose save this is: two windows resuming one import write the same plan otherwise. */
+  attempt?: string;
   account: string;
   currency: string;
   format: "csv" | "ofx";
@@ -142,6 +144,15 @@ async function readPlan(client: MoneyClient, key: string) {
   if (!response.ok && response.status !== 404) throw new MoneyIoError(response.status);
   const previous: ImportPlan | undefined = response.ok ? await response.json() : undefined;
   return { journal, response, previous };
+}
+/**
+ * The version of a plan this import has just saved. Community Solid Server's answer to a save
+ * names none, so the plan is read back, and counts only if it is still this attempt's.
+ */
+async function savedPlanVersion(client: MoneyClient, key: string, saved: ImportPlan) {
+  const { response, previous } = await readPlan(client, key);
+  if (previous?.attempt !== saved.attempt) throw new MoneyIoError(412);
+  return response.headers.get("etag") ?? "";
 }
 /** Recovery fills missing deterministic rows; keep pending rows until it has finished. */
 export async function assertImportDeletionAllowed(client: MoneyClient, derivedFrom?: string) {
@@ -206,17 +217,20 @@ export async function commitImport(
   if (previous?.status === "completed") throw alreadyImported();
   if (previous && !recover) throw new PendingImportError();
   if (previous) checkImportTarget(previous, account, currency, format);
-  const plan: ImportPlan = previous ?? {
-    account,
-    currency,
-    format,
-    options,
-    selection: preview.map(({ include, category, duplicate }) => ({
-      include,
-      category,
-      duplicate,
-    })),
-    status: "pending",
+  const plan: ImportPlan = {
+    ...(previous ?? {
+      account,
+      currency,
+      format,
+      options,
+      selection: preview.map(({ include, category, duplicate }) => ({
+        include,
+        category,
+        duplicate,
+      })),
+      status: "pending",
+    }),
+    attempt: crypto.randomUUID(),
   };
   let condition = previous
     ? { etag: response.headers.get("etag") ?? "" }
@@ -239,7 +253,9 @@ export async function commitImport(
           "application/json",
           condition,
         );
-        condition = { etag: reserved.headers.get("etag") ?? "" };
+        condition = {
+          etag: reserved.headers.get("etag") ?? (await savedPlanVersion(client, key, plan)),
+        };
         conditionalHeaders(condition);
         return original.ok ? original : store.put(path, body, contentType, sourceCondition);
       },

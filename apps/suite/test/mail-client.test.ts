@@ -18,6 +18,7 @@ import { parseQuery, SearchQueryError } from "../src/apps/mail/lib/search";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
 import { mailboxChunks, mailboxFixture } from "./fixtures/mail-mbox";
+import { inArchive } from "./mail/helpers";
 
 const root = DEMO_ROOT;
 const account = "imported";
@@ -65,6 +66,11 @@ describe("MailClient demo pod integration", () => {
     expect(folders.map((f) => f.key)).toEqual([
       "inbox",
       "starred",
+      "sent",
+      "drafts",
+      "archive",
+      "spam",
+      "trash",
       "label:Garden~20club",
       "label:Important",
       "label:Travel",
@@ -82,7 +88,7 @@ describe("MailClient demo pod integration", () => {
       count: 5,
       unread: true,
       hasAttachment: false,
-      participants: ["Noel Reed", "Garden friends", "Alex Moss", "Mira Vale"],
+      participants: ["Noel Reed", "Mira Vale"],
     });
     expect(page.items[0]?.snippet).not.toContain("\n");
     expect((await client.threads(account, inbox, 9, 3)).next).toBeNull();
@@ -127,7 +133,7 @@ describe("MailClient demo pod integration", () => {
     expect((await client.folders(account)).find((f) => f.iri === custom)?.total).toBe(1);
     await client.label(ids[0]!, custom, false);
     expect((await client.folders(account)).find((f) => f.iri === custom)?.total).toBe(0);
-    expect(await client.archive(ids)).toEqual({ done: ids, failed: [] });
+    expect(await client.file(inArchive(ids))).toEqual({ done: ids, failed: [] });
     expect((await client.threads(account, inbox)).total).toBe(0);
     expect(
       (await client.threads(account, folderIriFromKey(client.root(account), "archive"))).total,
@@ -136,7 +142,7 @@ describe("MailClient demo pod integration", () => {
     const result = await client.markRead([missing, ids[0]!], true);
     expect(result.done).toEqual([ids[0]]);
     expect(result.failed[0]).toMatchObject({ iri: missing, error: expect.any(MailError) });
-    expect((await client.archive([missing, ids[1]!])).failed).toHaveLength(1);
+    expect((await client.file(inArchive([missing, ids[1]!]))).failed).toHaveLength(1);
     await expect(
       client.label(ids[0]!, folderIriFromKey(client.root("other"), "inbox"), true),
     ).rejects.toThrow("same account");
@@ -171,8 +177,25 @@ describe("MailClient demo pod integration", () => {
   it("provides an empty inbox for missing mail, folders and accounts without hiding access failures", async () => {
     const { client, inbox } = setup();
     expect(await client.accounts()).toEqual([]);
-    expect(await client.folders(account)).toEqual([
-      { iri: inbox, key: "inbox", title: "Inbox", system: true, unread: 0, total: 0 },
+    const folders = await client.folders(account);
+    expect(folders[0]).toEqual({
+      iri: inbox,
+      key: "inbox",
+      title: "Inbox",
+      system: true,
+      stored: false,
+      unread: 0,
+      total: 0,
+    });
+    // The same folders whatever the pod holds, so each can be opened before it has mail.
+    expect(folders.map((folder) => folder.title)).toEqual([
+      "Inbox",
+      "Starred",
+      "Sent",
+      "Drafts",
+      "Archive",
+      "Spam",
+      "Trash",
     ]);
     expect(await client.threads(account, inbox)).toEqual({ items: [], next: null, total: 0 });
     expect(await client.search(account, "")).toEqual([]);
@@ -531,7 +554,7 @@ describe("Round one client regressions", () => {
     message = (await client.thread(thread.iri)).messages[0]!;
     expect(message.truncated).toBe(true);
     expect((await client.markRead([message.iri], true)).failed).toEqual([]);
-    expect((await client.archive([message.iri])).failed).toEqual([]);
+    expect((await client.file(inArchive([message.iri]))).failed).toEqual([]);
     // Unexpected parser errors still surface; validation errors have a per-message fallback.
     const quotes = await import("../src/apps/mail/lib/quotes");
     const split = vi.spyOn(quotes, "splitQuotedText");
@@ -619,7 +642,8 @@ describe("Round one client regressions", () => {
     const { client, pod, inbox } = await imported(1);
     const owner = new MailClient(pod.fetch, root, "mailto:mira@example.org");
     const row = (await owner.threads(account, inbox)).items[0]!;
-    expect(row.participants).toEqual(["me", "Garden friends", "Alex Moss"]);
+    expect(row.participants).toEqual(["me"]);
+    expect(row.recipients).toEqual(["Garden friends", "Alex Moss"]);
     expect((await owner.thread(row.iri)).messages[0]).toMatchObject({
       from: "me <mira@example.org>",
       to: ["Garden friends <friends@example.org>"],
@@ -645,7 +669,7 @@ describe("Round one client regressions", () => {
     expect(page.items[0]).toMatchObject({
       subject: "Re: Saturday at the garden",
       count: 4,
-      participants: ["Noel Hart", "Mira Vale", "Alex Moss"],
+      participants: ["Noel Hart", "Alex Moss", "Mira Vale"],
     });
     const views = await Promise.all(page.items.map((row) => client.thread(row.iri)));
     const messages = views.flatMap((view) => view.messages);
@@ -672,7 +696,7 @@ describe("Round two client regressions", () => {
     const error = new Error("connection lost");
     const load = vi.spyOn(client.store, "load").mockRejectedValue(error);
     const iri = `${client.root(account)}messages/missing.ttl#it`;
-    expect(await client.archive([iri])).toEqual({ done: [], failed: [{ iri, error }] });
+    expect(await client.file(inArchive([iri]))).toEqual({ done: [], failed: [{ iri, error }] });
     expect(load).toHaveBeenCalledOnce();
     load.mockRestore();
   });
@@ -703,11 +727,11 @@ describe("Round two client regressions", () => {
       failing === "archive" ? destination : failing === "message" ? message.iri : inbox,
     );
     blocked = true;
-    const result = await client.archive([message.iri]);
+    const result = await client.file(inArchive([message.iri]));
     expect(result.done).toEqual([]);
     expect(result.failed).toMatchObject([{ iri: message.iri, error: { code: "conflict" } }]);
     expect(attempts[0]).toBe(documentOf(destination));
-    expect(attempts.filter((url) => url === failureUrl)).toHaveLength(2);
+    expect(attempts.filter((url) => url === failureUrl)).toHaveLength(3);
     // A new client simulates a refresh, with no optimistic state or recovery closure.
     const reader = new MailClient(pod.fetch, root);
     const sourcePage = await reader.threads(account, inbox);
@@ -717,7 +741,10 @@ describe("Round two client regressions", () => {
     if (failing === "archive") expect(sourcePage.total).toBe(1);
     else expect(destinationPage.total).toBe(1);
     blocked = false;
-    expect(await client.archive([message.iri])).toEqual({ done: [message.iri], failed: [] });
+    expect(await client.file(inArchive([message.iri]))).toEqual({
+      done: [message.iri],
+      failed: [],
+    });
     expect((await reader.threads(account, inbox)).total).toBe(0);
     expect((await reader.threads(account, destination)).total).toBe(1);
     expect((await reader.thread(row.iri)).messages[0]?.labels).toEqual([destination]);
@@ -738,7 +765,10 @@ describe("Round two client regressions", () => {
       }
       return original(loaded, dataset);
     });
-    expect(await client.archive([message.iri])).toEqual({ done: [message.iri], failed: [] });
+    expect(await client.file(inArchive([message.iri]))).toEqual({
+      done: [message.iri],
+      failed: [],
+    });
     expect(save.mock.calls.filter(([doc]) => doc.url === documentOf(inbox))).toHaveLength(2);
     expect((await client.store.load(documentOf(inbox))).mailbox.folder(inbox).title).toBe(
       "Concurrent title",
@@ -767,7 +797,7 @@ describe("Round two client regressions", () => {
     const iris = messages.map((message) => message.iri);
     expect((await client.markRead(iris, true)).failed).toEqual([]);
     await client.star(iris[0]!, true);
-    expect((await client.archive(iris)).failed).toEqual([]);
+    expect((await client.file(inArchive(iris))).failed).toEqual([]);
   });
   it("searches decoded sender, To and Cc names as well as their addresses, including the owner", async () => {
     const { client, inbox, pod } = setup();
@@ -806,7 +836,8 @@ it("falls back to addresses when headers have no display names", async () => {
     ),
   );
   const row = (await client.threads(account, inbox)).items[0]!;
-  expect(row.participants).toEqual(["sender@example.org", "reader@example.net", "cc@example.org"]);
+  expect(row.participants).toEqual(["sender@example.org"]);
+  expect(row.recipients).toBeUndefined();
   expect((await client.thread(row.iri)).messages[0]).toMatchObject({
     from: "sender@example.org",
     to: ["reader@example.net"],

@@ -144,7 +144,9 @@ describe("Publish third review regressions", () => {
     pod.intercept((url) =>
       url === `${folder}.acl` ? new Response(null, { status: 503 }) : undefined,
     );
-    const failure = pod.repo.refreshPublic(pod.site);
+    // New settings rewrite every page; an unchanged one would be left alone.
+    const renamed = await pod.repo.saveSite(pod.site, { ...siteData, name: "Renamed" });
+    const failure = pod.repo.refreshPublic(renamed);
     await expect(failure).rejects.toBeInstanceOf(PublicationError);
     await expect(failure).rejects.toThrow(`Couldn't read permissions for ${folder}`);
   });
@@ -244,12 +246,14 @@ describe("Publish third review regressions", () => {
     const extra = await pod.storage.head(`${folder}extra.txt`);
     await pod.storage.delete(extra.url, { ifMatch: extra.etag as string });
     pod.warning.mockClear();
-    await pod.repo.publish(
+    const back = await pod.repo.publish(
       renamed.site,
       renamed.page,
       { ...renamed.page.data, slug: "second" },
       false,
     );
+    // The folder now has public rules of its own, and its page can still be updated.
+    await pod.repo.publish(back.site, back.page, { ...back.page.data, body: "Again" }, false);
     expect(pod.warning).not.toHaveBeenCalled();
   });
   it("warns about an unreadable Type Index once per repository instance", async () => {

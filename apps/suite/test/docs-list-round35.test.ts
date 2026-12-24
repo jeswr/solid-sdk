@@ -22,7 +22,7 @@ const state = vi.hoisted(() => ({
   trash: vi.fn(),
 }));
 vi.mock("../src/apps/docs/components/trash-actions", () => ({
-  trashDocumentWithUndo: state.trash,
+  trashDocumentsWithUndo: state.trash,
 }));
 vi.mock("next/navigation", () => ({
   useRouter: () => state.router,
@@ -45,10 +45,23 @@ beforeEach(() => {
       disconnect() {}
     },
   );
+  vi.stubGlobal("matchMedia", () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
   state.store.list.mockReset();
   state.store.read.mockReset();
   state.store.save.mockReset();
 });
+
+/** The Rename dialog opens once the menu has closed and returned focus, on a later timer. */
+const titleInput = () =>
+  vi.waitFor(() => {
+    const input = document.querySelector<HTMLInputElement>("#rename-title");
+    if (!input) throw new Error("The Rename dialog is not open yet");
+    return input;
+  });
 
 it("round52 Rename retries preserve another tab's latest pod body, format and word count", async () => {
   const url = entry("Plan").url;
@@ -97,7 +110,7 @@ it("round52 Rename retries preserve another tab's latest pod body, format and wo
         .find((node) => node.textContent === "Rename")
         ?.click(),
     );
-    const input = document.querySelector<HTMLInputElement>("#rename-title") as HTMLInputElement;
+    const input = await titleInput();
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
         input,
@@ -144,6 +157,7 @@ it.each([
       (node) => node.textContent === "Rename",
     );
     await act(async () => item?.click());
+    await titleInput();
   };
   try {
     await rename("First");
@@ -157,7 +171,7 @@ it.each([
       await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
       await rename(target === "same document" ? "First" : "Second");
     }
-    const input = document.querySelector<HTMLInputElement>("#rename-title") as HTMLInputElement;
+    const input = await titleInput();
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
         input,
@@ -247,7 +261,7 @@ it.each([
 
 it.each([
   "Rename",
-  "Move to trash",
+  "Share",
 ])("round38 Escape from keyboard %s returns focus to the invoking row Actions button", async (action) => {
   state.store.list.mockResolvedValue([
     entry("First"),
@@ -269,7 +283,7 @@ it.each([
         item.focus();
         item.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
       });
-      const selector = action === "Rename" ? '[role="dialog"]' : '[role="alertdialog"]';
+      const selector = '[role="dialog"]';
       await vi.waitFor(() => expect(document.querySelector(selector)).not.toBeNull());
       await act(async () =>
         (document.querySelector(selector) as HTMLElement).dispatchEvent(
@@ -308,7 +322,7 @@ it.each([
     ) as HTMLElement;
     expect(rename).toBeDefined();
     await act(async () => rename.click());
-    const input = document.querySelector("#rename-title") as HTMLInputElement;
+    const input = await titleInput();
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
         input,
@@ -341,7 +355,7 @@ it.each([
   state.store.list.mockResolvedValue(entries);
   state.trash.mockImplementation(async () => {
     state.store.list.mockResolvedValue(entries.filter((row) => row !== removed));
-    return true;
+    return [removed.url];
   });
   const { root } = await mount();
   try {
@@ -351,22 +365,15 @@ it.each([
       trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     });
     const item = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find(
-      (node) => node.textContent === "Move to trash",
+      (node) => node.textContent === "Delete",
     ) as HTMLElement;
     await act(async () => {
       item.focus();
       item.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     });
-    await vi.waitFor(() => expect(document.querySelector('[role="alertdialog"]')).not.toBeNull());
-    const confirm = Array.from(
-      document.querySelectorAll<HTMLElement>('[role="alertdialog"] button'),
-    ).find((node) => node.textContent === "Move to trash") as HTMLElement;
-    await act(async () => {
-      confirm.focus();
-      confirm.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    });
-    await vi.waitFor(() => expect(document.querySelector('[role="alertdialog"]')).toBeNull());
-    expect(trigger.isConnected).toBe(false);
+    await vi.waitFor(() => expect(state.trash).toHaveBeenCalled());
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    await vi.waitFor(() => expect(trigger.isConnected).toBe(false));
     await vi.waitFor(() =>
       expect(document.activeElement).toBe(
         position === "only"
@@ -400,7 +407,7 @@ it("round46 renaming a row out of the active filter restores focus to the remain
       rename.focus();
       rename.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     });
-    const input = document.querySelector<HTMLInputElement>("#rename-title") as HTMLInputElement;
+    const input = await titleInput();
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
         input,
@@ -410,10 +417,54 @@ it("round46 renaming a row out of the active filter restores focus to the remain
     });
     await act(async () => button("Save title").click());
     await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
-    expect(trigger.isConnected).toBe(false);
+    await vi.waitFor(() => expect(trigger.isConnected).toBe(false));
     await vi.waitFor(() => expect(document.activeElement).toBe(button("Refresh documents")));
   } finally {
     await act(async () => root.unmount());
     state.params = new URLSearchParams();
+  }
+});
+
+it("puts a document back in the list, with its star, when Delete fails or is undone", async () => {
+  const plan = entry("Plan");
+  localStorage.setItem("suite.docs.starred", JSON.stringify([plan.url]));
+  state.store.list.mockResolvedValue([plan]);
+  const { host, root } = await mount();
+  const rows = () => host.querySelector("tbody")?.textContent ?? "";
+  const remove = async () => {
+    await act(async () =>
+      button("Actions for Plan").dispatchEvent(
+        new MouseEvent("pointerdown", { bubbles: true, button: 0 }),
+      ),
+    );
+    const item = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find(
+      (node) => node.textContent === "Delete",
+    );
+    await act(async () => item?.click());
+  };
+  const stars = () => JSON.parse(localStorage.getItem("suite.docs.starred") as string);
+  try {
+    const failing = deferred<string[]>();
+    state.trash.mockReset().mockReturnValueOnce(failing.promise);
+    await remove();
+    // It leaves at once, before storage has answered.
+    await vi.waitFor(() => expect(rows()).toBe(""));
+    await act(async () => failing.resolve([]));
+    await vi.waitFor(() => expect(rows()).toContain("Plan"));
+    expect(stars()).toEqual([plan.url]);
+
+    state.trash.mockImplementationOnce(async () => {
+      state.store.list.mockResolvedValue([]);
+      return [plan.url];
+    });
+    await remove();
+    await vi.waitFor(() => expect(stars()).toEqual([]));
+    state.store.list.mockResolvedValue([plan]);
+    await act(async () => state.trash.mock.lastCall?.[2](new Map([[plan.url, plan.url]])));
+    expect(rows()).toContain("Plan");
+    expect(stars()).toEqual([plan.url]);
+  } finally {
+    await act(async () => root.unmount());
+    localStorage.clear();
   }
 });

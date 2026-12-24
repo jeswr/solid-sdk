@@ -12,6 +12,16 @@ import {
 import { ALICE, MemoryPod, parse, ROOT } from "./contacts-support";
 
 describe("contacts injected transport", () => {
+  test("checks the size of what is written, and lets a deletion through", async () => {
+    const fetch = vi.fn();
+    const transport = new ContactsTransport(ROOT, fetch);
+    await transport.checkSize([{ url: ALICE, etag: '"1"' }]);
+    const dataset = await parse("<#a> <#b> <#c>, <#d> .", ALICE);
+    await expect(
+      transport.checkSize([{ url: ALICE, etag: null, dataset, limits: { bytes: 99, quads: 1 } }]),
+    ).rejects.toThrow("exceeds the quad limit");
+    expect(fetch).not.toHaveBeenCalled();
+  });
   test("preserves RangeError transport failures and abort reasons", async () => {
     const reason = new RangeError("cancelled body");
     const controller = new AbortController();

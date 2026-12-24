@@ -10,8 +10,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useChipSearch } from "@/components/chips";
 import { useSuiteEnvironment } from "@/shell/environment";
 import {
-  CommentsControls,
   CommentsSidebar,
+  CommentsToggle,
   type MentionSearch,
 } from "../components/comments-sidebar";
 import { documentScopedFetch } from "../editor/document-fetch";
@@ -274,18 +274,39 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
             .setMeta("addToHistory", false),
         );
     };
-    const update = () => {
-      decorate();
-      redraw((value) => value + 1);
-    };
     decorate();
+    // The highlights follow edits by themselves. Comments that have no highlight of their own
+    // are looked up again once typing pauses, along with the order of the list.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const update = () => {
+      if (!threads.length) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        decorate();
+        redraw((value) => value + 1);
+      }, 200);
+    };
     editor.on("update", update);
-    editor.on("selectionUpdate", update);
     return () => {
+      clearTimeout(timer);
       editor.off("update", update);
-      editor.off("selectionUpdate", update);
     };
   }, [editor, threads, active, activate, filter]);
+  // Whether there is text to comment on, which most selection changes leave as it was.
+  useEffect(() => {
+    if (!editor) return;
+    let empty = editor.state.selection.empty;
+    const update = () => {
+      if (editor.state.selection.empty === empty && empty) return;
+      empty = editor.state.selection.empty;
+      redraw((value) => value + 1);
+    };
+    // Not "transaction": the menus dispatch one when they are redrawn, which would never end.
+    editor.on("selectionUpdate", update);
+    return () => {
+      editor.off("selectionUpdate", update);
+    };
+  }, [editor]);
   const close = () => {
     setOpen(false);
     setComposer(undefined);
@@ -367,12 +388,10 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
     step,
     reason: selectionReason,
     controls: (
-      <CommentsControls
+      <CommentsToggle
         count={threads.filter(({ root }) => !root.resolved).length}
         open={open}
         toggle={toggle}
-        add={add}
-        reason={selectionReason}
       />
     ),
     sidebar: open ? (

@@ -2,6 +2,7 @@
 export * from "./account.js";
 export * from "./attachment.js";
 export * from "./drafts.js";
+export * from "./filing.js";
 export * from "./folder.js";
 export * from "./helpers.js";
 export * from "./importer.js";

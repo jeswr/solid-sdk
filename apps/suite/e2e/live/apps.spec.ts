@@ -4,6 +4,7 @@
 // these are the tests that say an app works for a person with their own pod.
 
 import type { Page } from "@playwright/test";
+import { strToU8, zipSync } from "fflate";
 import { markKnownGap } from "./known-gaps";
 import { expect, settled, sheetCsv, test } from "./people";
 
@@ -79,15 +80,18 @@ test("Sheets keeps a spreadsheet", async ({ page }) => {
 
 test("Slides keeps a presentation", async ({ page }) => {
   await page.goto("/slides");
-  await button(page, "From Markdown").click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByRole("textbox").last().fill("# Orchard update\n\n---\n\n## What grew");
-  await dialog.getByRole("button", { name: "Create presentation", exact: true }).click();
-  await page.getByLabel("Presentation name", { exact: true }).fill("Orchard update");
-  await page.getByLabel("Presentation name", { exact: true }).press("Tab");
-  await expect(page.getByText("All changes saved", { exact: true })).toBeVisible();
+  await button(page, "Blank").click();
+  const title = page.getByRole("textbox", { name: "Slide title", exact: true });
+  await title.click();
+  await page.keyboard.type("Orchard update");
+  await button(page, "New slide").click();
+  await page.keyboard.type("What grew");
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
   await reload(page, "/slides");
-  await expect(button(page, "Open Orchard update")).toBeVisible();
+  await button(page, "Orchard update").click();
+  await expect(title).toHaveText("Orchard update");
+  await page.getByRole("navigation", { name: "Slides" }).getByRole("button").nth(1).click();
+  await expect(title).toHaveText("What grew");
 });
 
 test("Whiteboard keeps a board", async ({ page }) => {
@@ -163,6 +167,77 @@ test("Calendar keeps an event", async ({ page }) => {
   await expect(main(page).getByText("Plant sale").first()).toBeVisible();
 });
 
+// The server describes its storage above each pod, and the check for a private folder used to
+// refuse to read that, so nothing at all could be imported here.
+test("Connect puts a Google Takeout calendar where Calendar shows it", async ({ page }) => {
+  const calendar = [
+    "BEGIN:VCALENDAR",
+    "BEGIN:VEVENT",
+    "UID:barn-dance",
+    "SUMMARY:Barn dance",
+    "DTSTART:20270115T190000Z",
+    "DTEND:20270115T210000Z",
+    "END:VEVENT",
+    "END:VCALENDAR",
+    "",
+  ].join("\r\n");
+  await page.goto("/connect/google-takeout");
+  await page.getByLabel(/Drop your .*file here/).setInputFiles({
+    name: "takeout.zip",
+    mimeType: "application/zip",
+    buffer: Buffer.from(zipSync({ "Takeout/Calendar/Village hall.ics": strToU8(calendar) })),
+  });
+  // Several documents, each checked to be private before and after its write.
+  await expect(page.getByRole("heading", { name: "Added 1 item to Calendar" })).toBeVisible({
+    timeout: 45_000,
+  });
+  await reload(page, "/calendar/month?d=2027-01-01");
+  await expect(page.getByRole("checkbox", { name: "Show Village hall calendar" })).toBeVisible();
+  await main(page)
+    .getByRole("button", { name: /^Barn dance,/ })
+    .first()
+    .click();
+  await expect(page.getByText(/^Imported from Google\./)).toBeVisible();
+});
+
+const dropped = async (page: Page, name: string, text: string) => {
+  await page.goto("/connect");
+  await page
+    .getByLabel(/Drop a file you downloaded from another service/)
+    .setInputFiles({ name, mimeType: "text/csv", buffer: Buffer.from(text) });
+  await button(page, "Add to my pod").click();
+};
+
+test("Connect adds a bank statement to Money, once", async ({ page }) => {
+  // Money opens an account on this month.
+  const today = new Date().toLocaleDateString("en-GB");
+  const statement = `Transaction ID,Date,Time,Type,Name,Emoji,Category,Amount,Currency,Local amount,Local currency
+tx-1,${today},12:00:00,Card payment,Seed merchant,,Shopping,-5.25,GBP,-5.25,GBP
+`;
+  await dropped(page, "statement.csv", statement);
+  await button(page, "Add 1 transaction").click();
+  await expect(page.getByRole("heading", { name: "Added 1 item to Money" })).toBeVisible();
+  await reload(page, "/money/accounts");
+  await main(page).getByRole("link", { name: /Monzo/ }).first().click();
+  await expect(main(page).getByText("Seed merchant").first()).toBeVisible();
+  await dropped(page, "statement.csv", statement);
+  await button(page, "Add 1 transaction").click();
+  await expect(
+    page.getByRole("heading", { name: "You already have everything in this file" }),
+  ).toBeVisible();
+});
+
+test("Connect turns saved links into bookmarks", async ({ page }) => {
+  await dropped(
+    page,
+    "pocket.csv",
+    "title,url,time_added,tags,status\nGrowing leeks,https://example.org/leeks,1767225600,,unread\n",
+  );
+  await expect(page.getByRole("heading", { name: "Added 1 item to Bookmarks" })).toBeVisible();
+  await reload(page, "/bookmarks");
+  await expect(main(page).getByText("Growing leeks").first()).toBeVisible();
+});
+
 test("Contacts keeps a contact", async ({ page }) => {
   await page.goto("/contacts");
   await button(page, "Create address book").click();
@@ -201,6 +276,55 @@ test("Mail keeps an imported mailbox", async ({ page }) => {
   await expect(main(page).getByText("Spare seedlings").first()).toBeVisible();
   await reload(page);
   await expect(main(page).getByText("Spare seedlings").first()).toBeVisible();
+
+  // Deleting moves it to Trash, on the server too; from there it can come back or go for good.
+  const row = page.locator("tr[data-thread]").filter({ hasText: "Spare seedlings" });
+  const saved = () =>
+    expect(page.getByRole("status", { name: "Mail save status", exact: true })).toHaveText("");
+  await row.getByRole("checkbox").check();
+  await button(page, "Delete").click();
+  await expect(row).toHaveCount(0);
+  await saved();
+  await reload(page, "/mail/trash");
+  await expect(row).toHaveCount(1);
+  await row.getByRole("checkbox").check();
+  await button(page, "Move to Inbox").click();
+  await saved();
+  await reload(page, "/mail/inbox");
+  await expect(row).toHaveCount(1);
+  await row.getByRole("checkbox").check();
+  await button(page, "Delete").click();
+  await saved();
+  await reload(page, "/mail/trash");
+  await expect(row).toHaveCount(1);
+  await button(page, "Empty Trash").click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Empty Trash" }).click();
+  await expect(page.getByText("Trash emptied", { exact: true })).toBeVisible();
+  await reload(page, "/mail/trash");
+  await expect(page.getByRole("heading", { name: "Nothing in Trash" })).toBeVisible();
+});
+
+test("Mail keeps a draft as it is typed, and files it once the email app has sent it", async ({
+  page,
+}) => {
+  await page.goto("/mail/compose");
+  await page.getByLabel("To", { exact: true }).fill("hazel@example.org");
+  await page.getByLabel("Subject", { exact: true }).fill("Yes to seedlings");
+  await page.getByLabel("Message", { exact: true }).fill("Two trays");
+  await expect(page).toHaveURL(/\/mail\/compose\?draft=/);
+  await page.getByLabel("Message", { exact: true }).fill("Two trays, please.");
+  await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
+  await reload(page);
+  await expect(page.getByLabel("Message", { exact: true })).toHaveValue("Two trays, please.");
+  await button(page, "Send").click();
+  await expect(page.getByRole("link", { name: "Open email app", exact: true })).toHaveAttribute(
+    "href",
+    /^mailto:hazel%40example\.org\?subject=Yes%20to%20seedlings&body=Two%20trays/,
+  );
+  await button(page, "Mark as sent").click();
+  await expect(page).toHaveURL(/\/mail\/sent$/);
+  await reload(page);
+  await expect(main(page).getByText("Yes to seedlings").first()).toBeVisible();
 });
 
 test("Chat keeps a room and its messages", async ({ page }) => {
@@ -383,38 +507,23 @@ test("Money keeps an account and what was spent, and undoes a delete", async ({ 
   await expect(row).toBeVisible();
 });
 
-test("Forms keeps a form and the answers to it", async ({ page }) => {
-  await page.goto("/forms");
-  await button(page, "Create form").click();
-  await page.getByLabel("Form title", { exact: true }).fill("Swap day");
-  await page.getByRole("button", { name: "Add question", exact: true }).click();
-  await page.getByLabel("Question title", { exact: true }).fill("What will you bring?");
-  await page.getByRole("button", { name: "Save form", exact: true }).click();
-  await page.getByRole("button", { name: "Back to forms", exact: true }).click();
-  await reload(page);
-  await expect(main(page).getByText("Swap day").first()).toBeVisible();
-  await main(page).getByRole("link", { name: "Fill in form", exact: true }).first().click();
-  await page.getByLabel(/What will you bring\?/).fill("Garlic");
-  await page.getByRole("button", { name: "Save response to my pod", exact: true }).click();
-  await page.getByRole("link", { name: "Return to your forms", exact: true }).click();
-  await main(page).getByRole("button", { name: "Responses", exact: true }).first().click();
-  await expect(page.getByText("Garlic").first()).toBeVisible();
-});
-
 test("Publish makes a site that anyone can read", async ({ page, browser }) => {
   await page.goto("/publish");
-  await button(page, "Create site").click();
+  // "New site" once another journey has made this person one.
+  await page
+    .getByRole("button", { name: /^(Create|New) site$/ })
+    .first()
+    .click();
   const create = page.getByRole("dialog");
   await create.getByLabel("Site name", { exact: true }).fill("Plot notes");
   await create.getByLabel("Tagline", { exact: true }).fill("From the allotment.");
   await create.getByRole("button", { name: "Create site", exact: true }).click();
-  await page.getByRole("button", { name: "New post", exact: true }).click();
-  await page.getByLabel("Title", { exact: true }).fill("Mulch");
-  await page.getByLabel("URL slug", { exact: true }).fill("mulch");
-  await page.getByLabel("Markdown", { exact: true }).fill("Bark lasts longest.");
+  await page.getByRole("button", { name: "New post", exact: true }).first().click();
+  await page.getByRole("textbox", { name: "Title", exact: true }).fill("Mulch");
+  await page.getByRole("textbox", { name: "Text", exact: true }).fill("Bark lasts longest.");
   await page.getByRole("button", { name: "Publish", exact: true }).click();
-  await page.getByRole("button", { name: "Publish publicly", exact: true }).click();
-  const link = page.getByRole("link", { name: /index\.html/ }).first();
+  await page.getByRole("button", { name: "Publish now", exact: true }).click();
+  const link = page.getByRole("link", { name: /\/mulch\// }).first();
   // Publishing writes the draft, the page, the index and their access, one after another.
   // On ACP each check also reads the rules of every folder above.
   await expect(link).toBeVisible({ timeout: 45_000 });

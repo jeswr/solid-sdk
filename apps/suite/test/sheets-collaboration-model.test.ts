@@ -83,3 +83,20 @@ it("styles compare by value, keeping unknown IDs and inline styles as they are",
   expect(styleValue(styles, { it: 1 })).toEqual({ it: 1 });
   expect(styleValue(styles, undefined)).toBeUndefined();
 });
+
+it("opens a workbook whose saved co-editing record names no sheets", () => {
+  // Another person's file can hold anything here. It used to throw while the sheets were seeded.
+  const doc = new Y.Doc();
+  const damaged = {
+    sheetOrder: ["data"],
+    sheets: { data: { rowCount: 3, columnCount: 2, cellData: { 0: { 0: { v: "Kept" } } } } },
+    collaboration: {},
+  } as unknown as Snapshot;
+  doc.transact(() => seedSheets(doc, damaged));
+  const state = sheetStates(doc).get("data");
+  if (!state) throw new Error("Missing data sheet");
+  expect([...cells(state).values()]).toEqual([{ v: "Kept" }]);
+  expect(axes(state).rowIds).toHaveLength(3);
+  expect(snapshotAxes(damaged, "data", state)).toEqual(checkpoint(doc).sheets.data);
+  doc.destroy();
+});

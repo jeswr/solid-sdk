@@ -237,6 +237,13 @@ const MIME: Record<string, string> = {
   jsonld: "application/ld+json",
 };
 
+/** Mail moves messages between threads and folders itself, and stores each before it lets go. */
+const mailContext = (ctx: FileImportContext): FileImportContext => ({
+  ...ctx,
+  write: (doc, conditions) => ctx.write({ ...doc, recomputed: true }, conditions),
+  remove: (slug) => ctx.remove(slug, { superseded: true }),
+});
+
 export interface ArchiveOptions extends MailWriterOptions {
   inflationBudget?: InflationBudget;
   maxReconciliationSubjects?: number;
@@ -399,7 +406,7 @@ export async function importArchive(
       skipped++;
       return;
     }
-    mail ??= createMailWriter(ctx, account, options);
+    mail ??= createMailWriter(mailContext(ctx), account, options);
     for (const folder of labels.folders) folders.set(folder.key, folder);
     const thrid = headers.get("x-gm-thrid");
     const fallbackId = `takeout-${(await sha256(raw)).slice(0, 32)}`;

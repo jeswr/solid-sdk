@@ -152,7 +152,7 @@ it("shows initial, loading, empty and skipped-room states with retry", async () 
   const view = await mount(tree(""));
   const status = view.host.querySelector('[role="status"]');
   expect(search).not.toHaveBeenCalled();
-  expect(view.host.textContent).toContain("Search messages across your joined rooms.");
+  expect(view.host.textContent).toContain("Search messages across your conversations.");
   await accessible(view.host);
   await view.render(tree("missing"));
   expect(view.host.querySelector('[aria-label="Searching messages"]')).not.toBeNull();
@@ -218,7 +218,7 @@ it("ignores stale responses after the query changes or becomes empty", async () 
   expect(view.host.querySelectorAll(".chat-search-results li")).toHaveLength(0);
   await view.render(tree(""));
   expect(secondSignal?.aborted).toBe(true);
-  expect(view.host.textContent).toContain("Search messages across your joined rooms.");
+  expect(view.host.textContent).toContain("Search messages across your conversations.");
   expect(search).toHaveBeenCalledTimes(2);
 });
 
@@ -302,7 +302,9 @@ it("names a direct message result after the other person, like the sidebar", asy
     skipped: [{ ...dm, url: `${ROOT}chat/rooms/dm2/` }],
   });
   const view = await mount(tree("garden"));
-  expect(view.host.querySelector(".chat-search-result strong")?.textContent).toBe(Bob);
+  // Who, where and when, on one line.
+  expect(view.host.querySelector(".chat-search-result strong")?.textContent).toBe(ME);
+  expect(view.host.querySelector(".chat-search-meta")?.textContent).toContain(`with ${Bob}`);
   expect(view.host.querySelector(".chat-search-skipped p")?.textContent).toContain(Bob);
   expect(view.host.textContent).not.toContain("Untitled");
 });

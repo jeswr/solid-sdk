@@ -28,7 +28,7 @@ export async function resetMailDemo(page: Page) {
   await page.unroute("**/__mail-test-reset");
   await seedDemoSession(page);
   await page.goto("/mail");
-  await expect(page.getByRole("heading", { name: "Mail", level: 1, exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Inbox", level: 1, exact: true })).toBeVisible();
 }
 /** Imports the fictional sample mailbox (18 messages, two with a file) and opens the Inbox. */
 export async function importSampleMailbox(page: Page) {

@@ -10,10 +10,13 @@ import {
   type StoredPage,
   type StoredSite,
 } from "@jeswr/solid-publish";
+import { StorageError } from "@jeswr/storage-client";
 import { mapConcurrent } from "@/lib/parallel";
 
 /** Each site's pages are themselves read a dozen at a time. */
 const SITE_CONCURRENCY = 4;
+/** How long a deleted draft can be brought back. */
+export const UNDO_TIME = 6000;
 
 export interface PublishData {
   sites: StoredSite[];
@@ -24,39 +27,11 @@ export interface PublishSnapshot extends PublishData {
   status: "loading" | "ready" | "error";
   pending: number;
   error: string | null;
-  /** Public sites whose saved settings or page order are not yet on the public copy. */
+  /** Public sites whose readers do not yet see everything that is saved. */
   outdated: readonly string[];
 }
 type Change = (data: PublishData) => PublishData;
-/**
- * Where the set of outdated public sites survives a reload (M1 of the dec16 L9 review): the
- * provider keeps it per account on this device. A store that throws is treated as empty.
- */
-export interface OutdatedStore {
-  load(): readonly string[];
-  save(urls: readonly string[]): void;
-}
-/** The device-storage key of an account's outdated public sites; removed on sign-out. */
-export function outdatedKey(webId: string, root: string): string {
-  return `publish:outdated:1:${JSON.stringify([webId, root])}`;
-}
-/** An {@link OutdatedStore} over device storage, or none where storage is unavailable. */
-export function deviceOutdatedStore(
-  storage: Pick<Storage, "getItem" | "setItem" | "removeItem"> | undefined,
-  key: string,
-): OutdatedStore | undefined {
-  if (!storage) return undefined;
-  return {
-    load() {
-      const parsed: unknown = JSON.parse(storage.getItem(key) ?? "[]");
-      return Array.isArray(parsed) ? parsed : [];
-    },
-    save(urls) {
-      if (urls.length) storage.setItem(key, JSON.stringify(urls));
-      else storage.removeItem(key);
-    },
-  };
-}
+export const CHANGED_ELSEWHERE = "This was changed in another tab or on another device.";
 /** Shown instead of a failure from an account that is no longer signed in: it names no pod URLs. */
 export const STALE_ACCOUNT_FAILURE =
   "A Publish change from an account that is no longer signed in didn't finish saving. Switch back to that account and reload to check it.";
@@ -69,7 +44,6 @@ export function createPublishWorkspace(
   root: string,
   failure: (message: string) => void,
   isCurrent: () => boolean = () => true,
-  remembered?: OutdatedStore,
 ) {
   let baseline: PublishData = { sites: [], pages: {}, invalid: [] };
   let pending: { id: number; preview: Change }[] = [];
@@ -80,37 +54,32 @@ export function createPublishWorkspace(
     error: null,
     outdated: [],
   };
-  // Settings and page order reach the public copy only when the owner asks (sst-1ngc).
+  // The public files say themselves whether they are up to date (`repository.isCurrent`), so this
+  // needs no memory: whatever a closed tab left unfinished is found when Publish next opens.
   const outdated = new Set<string>();
-  try {
-    for (const url of remembered?.load() ?? []) if (typeof url === "string") outdated.add(url);
-  } catch {
-    // Unreadable device storage only loses the reminder; the update button stays available.
-  }
-  function persistOutdated() {
-    try {
-      remembered?.save([...outdated]);
-    } catch {
-      // Device storage may be full or blocked; the in-memory set still drives this session.
-    }
-  }
-  function markOutdated(url: string) {
-    if (outdated.has(url)) return;
-    outdated.add(url);
-    persistOutdated();
-  }
-  function clearOutdated(url: string) {
-    if (!outdated.delete(url)) return;
-    persistOutdated();
-  }
+  const refreshing = new Set<string>();
+  /** Drafts out of sight that are deleted once there has been time to undo that. */
+  const leaving = new Map<string, () => void>();
+  let uploads = 0;
   let generation = 0;
+  let checking = 0;
   let nextId = 0;
   let active = true;
   let queue = Promise.resolve();
   const listeners = new Set<() => void>();
   function emit(status = snapshot.status, error = snapshot.error) {
     if (!active) return;
-    const visible = pending.reduce((value, change) => change.preview(value), baseline);
+    let visible = pending.reduce((value, change) => change.preview(value), baseline);
+    if (leaving.size)
+      visible = {
+        ...visible,
+        pages: Object.fromEntries(
+          Object.entries(visible.pages).map(([url, pages]) => [
+            url,
+            pages.filter((entry) => !leaving.has(entry.url)),
+          ]),
+        ),
+      };
     snapshot = { ...visible, status, pending: pending.length, error, outdated: [...outdated] };
     for (const listener of listeners) listener();
   }
@@ -156,73 +125,95 @@ export function createPublishWorkspace(
       }
       if (!active || version !== generation || pending.length) return;
       baseline = { sites, pages, invalid };
-      // A site that was deleted or is no longer public has no public copy to be behind.
-      const live = new Set(sites.filter((s) => s.data.publicUrl).map((s) => s.url));
-      for (const url of [...outdated]) if (!live.has(url)) clearOutdated(url);
+      outdated.clear();
       emit("ready", null);
+      void catchUp();
     } catch (error) {
       if (active && version === generation)
         emit(
           baseline.sites.length ? "ready" : "error",
           error instanceof PublicationError
             ? error.message
-            : "Couldn't open Publish. Reconnect or check your pod permissions, then retry.",
+            : "Couldn't open Publish. Check your connection and try again.",
         );
     }
+  }
+  /** Finish what an interrupted update left, and bring sites made by an older Publish up to date. */
+  async function catchUp() {
+    const check = ++checking;
+    for (const { url } of baseline.sites) {
+      const value = baseline.sites.find((entry) => entry.url === url);
+      if (!value?.data.publicUrl) continue;
+      const items = baseline.pages[url] as StoredPage[];
+      const invalid = baseline.invalid.filter((entry) =>
+        entry.url.startsWith(new URL("./", url).href),
+      );
+      let current = true;
+      try {
+        current = await repository.isCurrent(value, { items, invalid });
+      } catch {
+        // The public site can't be read now. It is checked again the next time Publish opens.
+      }
+      if (!active || check !== checking) return;
+      if (!current && baseline.sites.some((entry) => entry.url === url)) void refresh(url);
+    }
+  }
+  /**
+   * After a failed write, take what storage really holds: the write may have half happened, or
+   * another tab or device may have got there first.
+   */
+  async function reread(siteUrl: string) {
+    try {
+      const { items: sites, invalid } = await repository.listSites();
+      const found = sites.find((entry) => entry.url === siteUrl);
+      if (found) baseline = replaceSite(baseline, found);
+      else if (!invalid.some((entry) => entry.url === siteUrl))
+        baseline = withoutSite(siteUrl)(baseline);
+      await rereadPages(siteUrl);
+    } catch {
+      // Storage can't be reached at all, so what was last read still stands.
+    }
+  }
+  async function rereadPages(siteUrl: string) {
+    const { items } = await repository.listPages(site(siteUrl));
+    baseline = { ...baseline, pages: { ...baseline.pages, [siteUrl]: items } };
+  }
+  /** Bring the public files up to date after the writes already queued. */
+  function refresh(siteUrl: string): Promise<boolean> {
+    outdated.add(siteUrl);
+    if (refreshing.has(siteUrl)) return Promise.resolve(true);
+    refreshing.add(siteUrl);
+    return mutate(
+      (value) => value,
+      async () => {
+        refreshing.delete(siteUrl);
+        const current = site(siteUrl);
+        if (current.data.publicUrl) {
+          baseline = replaceSite(baseline, await repository.refreshPublic(current));
+          // It also finishes an unpublish that stopped, which makes that page a draft.
+          await rereadPages(siteUrl).catch(() => {});
+        }
+        outdated.delete(siteUrl);
+      },
+    );
   }
   const navigation = typeof window === "undefined" ? undefined : window;
   function beforeUnload(event: BeforeUnloadEvent) {
     event.preventDefault();
     event.returnValue = "";
   }
-  function beforeNavigate(event: MouseEvent) {
-    if (
-      event.defaultPrevented ||
-      event.button !== 0 ||
-      event.ctrlKey ||
-      event.metaKey ||
-      event.shiftKey ||
-      event.altKey
-    )
-      return;
-    const anchor =
-      event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
-    if (
-      !anchor ||
-      anchor.hasAttribute("download") ||
-      (anchor.target && anchor.target.toLowerCase() !== "_self")
-    )
-      return;
-    // This listener is only registered on a real window (see guardNavigation), so
-    // `window` is always defined here.
-    const target = new URL(anchor.href);
-    const current = new URL(window.location.href);
-    if (
-      target.origin === current.origin &&
-      target.pathname === current.pathname &&
-      target.search === current.search
-    )
-      return;
-    if (!window.confirm("Changes are still saving to your pod. Leave this page?")) {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-    }
-  }
-  function guardNavigation(on: boolean) {
-    if (on) {
+  /** Ask before the tab closes while anything is on its way. */
+  function guardNavigation() {
+    if (pending.length || uploads || leaving.size)
       navigation?.addEventListener("beforeunload", beforeUnload);
-      navigation?.document.addEventListener("click", beforeNavigate, true);
-    } else {
-      navigation?.removeEventListener("beforeunload", beforeUnload);
-      navigation?.document.removeEventListener("click", beforeNavigate, true);
-    }
+    else navigation?.removeEventListener("beforeunload", beforeUnload);
   }
   function mutate(preview: Change, persist: () => Promise<void>): Promise<boolean> {
     const id = ++nextId;
     const owned = isCurrent();
     ++generation;
     pending = [...pending, { id, preview }];
-    guardNavigation(true);
+    guardNavigation();
     emit("ready", null);
     const task = queue.then(async () => {
       try {
@@ -233,21 +224,52 @@ export function createPublishWorkspace(
           ? STALE_ACCOUNT_FAILURE
           : error instanceof PublicationError || error instanceof TypeError
             ? error.message
-            : "Couldn't save this change. Your editor draft is still on this device. Reload before trying again.";
+            : error instanceof StorageError && error.code === "precondition-failed"
+              ? CHANGED_ELSEWHERE
+              : "Couldn't save this change. Check your connection and try again.";
         // The provider supplies the shell's global toast, which survives route unmount.
         failure(message);
         if (active) snapshot = { ...snapshot, error: message };
         return false;
       } finally {
         pending = pending.filter((item) => item.id !== id);
-        if (!pending.length) guardNavigation(false);
+        guardNavigation();
         emit();
       }
     });
     queue = task.then(() => {});
     return task;
   }
+  const withoutSite =
+    (siteUrl: string): Change =>
+    (value) => ({
+      ...value,
+      sites: value.sites.filter((s) => s.url !== siteUrl),
+      pages: Object.fromEntries(Object.entries(value.pages).filter(([url]) => url !== siteUrl)),
+    });
+  function deletePage(siteUrl: string, url: string) {
+    const without: Change = (value) => ({
+      ...value,
+      pages: {
+        ...value.pages,
+        [siteUrl]: (value.pages[siteUrl] ?? []).filter((p) => p.url !== url),
+      },
+    });
+    return mutate(without, async () => {
+      const gone = page(siteUrl, url);
+      try {
+        const saved = await repository.deletePage(site(siteUrl), gone);
+        baseline = without(replaceSite(baseline, saved));
+      } catch (error) {
+        if (gone.data.status === "published") outdated.add(siteUrl);
+        await reread(siteUrl);
+        throw error;
+      }
+    });
+  }
   return {
+    /** Editors that have closed with a save on its way, by page. */
+    closing: new Map<string, Promise<unknown>>(),
     getSnapshot: () => snapshot,
     subscribe(listener: () => void) {
       listeners.add(listener);
@@ -257,6 +279,8 @@ export function createPublishWorkspace(
     },
     load,
     dispose() {
+      // Nobody is left to undo these.
+      for (const finish of [...leaving.values()]) finish();
       active = false;
       ++generation;
       listeners.clear();
@@ -291,47 +315,136 @@ export function createPublishWorkspace(
         ),
       };
     },
+    /** Keep a picture privately with the site. Saves already queued are not held up by it. */
+    async addPicture(siteUrl: string, picture: Blob): Promise<string> {
+      uploads++;
+      guardNavigation();
+      try {
+        // The site itself may still be on its way.
+        await queue;
+        return await repository.addPicture(site(siteUrl), picture);
+      } finally {
+        uploads--;
+        guardNavigation();
+      }
+    },
+    /**
+     * `draft` saves privately: a published page keeps its public copy, and the new words beside
+     * it until `publish`. `discard` drops those words again.
+     */
     savePage(
       siteUrl: string,
       url: string,
       data: PageData,
-      mode: "draft" | "publish" | "unpublish",
+      mode: "draft" | "publish" | "unpublish" | "discard",
       confirmed = false,
     ) {
-      const patch = {
-        ...data,
-        status:
-          mode === "publish"
-            ? ("published" as const)
-            : mode === "unpublish"
-              ? ("draft" as const)
-              : data.status,
-      };
       return mutate(
         (value) => {
           const original = value.pages[siteUrl]?.find((p) => p.url === url);
-          return original ? replacePage(value, siteUrl, { ...original, data: patch }) : value;
+          if (!original) return value;
+          const { changes, ...page } = original;
+          if (mode === "publish")
+            return replacePage(value, siteUrl, { ...page, data: { ...data, status: "published" } });
+          if (mode === "discard") return replacePage(value, siteUrl, page);
+          if (mode === "unpublish")
+            return replacePage(value, siteUrl, {
+              ...page,
+              data: { ...(changes?.data ?? page.data), status: "draft" },
+            });
+          return replacePage(
+            value,
+            siteUrl,
+            page.data.status === "published"
+              ? { ...page, changes: { url: "", etag: "", data } }
+              : { ...page, data },
+          );
         },
         async () => {
-          const currentSite = site(siteUrl);
-          const currentPage = page(siteUrl, url);
-          if (mode === "draft")
-            baseline = replacePage(
-              baseline,
-              siteUrl,
-              await repository.savePage(currentSite, currentPage, data),
-            );
-          else {
-            const result =
-              mode === "publish"
-                ? await repository.publish(currentSite, currentPage, data, confirmed)
-                : await repository.unpublish(currentSite, currentPage);
-            baseline = replacePage(replaceSite(baseline, result.site), siteUrl, result.page);
-            // Publishing and unpublishing rebuild the public copy from the saved settings.
-            clearOutdated(siteUrl);
+          try {
+            const currentSite = site(siteUrl);
+            const currentPage = page(siteUrl, url);
+            const store = (saved: StoredPage) => {
+              baseline = replacePage(baseline, siteUrl, saved);
+            };
+            if (mode === "discard")
+              store(await repository.discardChanges(currentSite, currentPage));
+            else if (mode === "draft")
+              store(
+                currentPage.data.status === "published"
+                  ? await repository.saveChanges(currentSite, currentPage, data)
+                  : await repository.savePage(currentSite, currentPage, {
+                      ...data,
+                      status: "draft",
+                    }),
+              );
+            else {
+              const result =
+                mode === "publish"
+                  ? await repository.publish(currentSite, currentPage, data, confirmed)
+                  : await repository.unpublish(currentSite, currentPage);
+              baseline = replaceSite(baseline, result.site);
+              store(result.page);
+              // In a site that wasn't public, any other page marked as published became a draft.
+              if (
+                !currentSite.data.publicUrl &&
+                baseline.pages[siteUrl]?.some(
+                  (other) => other.url !== url && other.data.status === "published",
+                )
+              )
+                outdated.add(siteUrl);
+              // Publishing and unpublishing rebuild the public copy from the saved settings, and
+              // finish another page's unpublish if that stopped.
+              if (outdated.delete(siteUrl)) await rereadPages(siteUrl).catch(() => {});
+            }
+          } catch (error) {
+            if (mode !== "draft") outdated.add(siteUrl);
+            await reread(siteUrl);
+            throw error;
           }
         },
       );
+    },
+    deletePage,
+    /** Delete a draft that can still be brought back for a moment. */
+    deleteDraft(siteUrl: string, url: string) {
+      let settle!: (deleted: boolean | Promise<boolean>) => void;
+      const deleted = new Promise<boolean>((done) => {
+        settle = done;
+      });
+      const end = () => {
+        clearTimeout(timer);
+        return leaving.delete(url);
+      };
+      const finish = () => {
+        end();
+        settle(deletePage(siteUrl, url));
+      };
+      const timer = setTimeout(finish, UNDO_TIME);
+      leaving.set(url, finish);
+      guardNavigation();
+      emit();
+      return {
+        /** Whether it was really deleted, once that is known. */
+        deleted,
+        undo() {
+          if (!end()) return;
+          guardNavigation();
+          emit();
+          settle(false);
+        },
+      };
+    },
+    deleteSite(siteUrl: string) {
+      return mutate(withoutSite(siteUrl), async () => {
+        try {
+          await repository.deleteSite(site(siteUrl));
+          baseline = withoutSite(siteUrl)(baseline);
+        } catch (error) {
+          await reread(siteUrl);
+          throw error;
+        }
+      });
     },
     settings(url: string, data: SiteData) {
       return mutate(
@@ -346,8 +459,8 @@ export function createPublishWorkspace(
         },
         async () => {
           const saved = await repository.saveSite(site(url), data);
-          if (saved.data.publicUrl) markOutdated(url);
           baseline = replaceSite(baseline, saved);
+          if (saved.data.publicUrl) void refresh(url);
         },
       );
     },
@@ -388,22 +501,12 @@ export function createPublishWorkspace(
           }
         } finally {
           // A partial reorder still leaves the public order behind the saved one.
-          if (moved && target.data.publicUrl) markOutdated(siteUrl);
+          if (moved && target.data.publicUrl) void refresh(siteUrl);
         }
       });
     },
-    /** Rebuild the public copy from the saved site and its published pages, on request only. */
-    updatePublic(siteUrl: string) {
-      return mutate(
-        (value) => value,
-        async () => {
-          const current = site(siteUrl);
-          if (!current.data.publicUrl) return;
-          baseline = replaceSite(baseline, await repository.refreshPublic(current));
-          clearOutdated(siteUrl);
-        },
-      );
-    },
+    /** Try again to bring the public files up to date. */
+    updatePublic: refresh,
   };
 }
 export type PublishWorkspace = ReturnType<typeof createPublishWorkspace>;

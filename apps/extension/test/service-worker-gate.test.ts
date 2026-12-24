@@ -1248,7 +1248,7 @@ function profileMessage(type: string, extra: Record<string, unknown> = {}) {
 describe('ProfileStore runtime API and adversarial isolation', () => {
   const actions = [
     { type: 'SOLID_PROFILES_LIST' },
-    { type: 'SOLID_PROFILE_ADD', webId: 'https://hostile.example/#me' },
+    { type: 'SOLID_PROFILE_ADD', address: 'https://hostile.example/#me' },
     { type: 'SOLID_PROFILE_RENAME', profileId: '1', label: 'Hijacked' },
     { type: 'SOLID_PROFILE_REMOVE', profileId: '1' },
     { type: 'SOLID_PROFILE_SET_DEFAULT', profileId: '2' },
@@ -1334,33 +1334,125 @@ describe('ProfileStore runtime API and adversarial isolation', () => {
     vi.doMock('../src/background/auth-flow', () => ({ initiateLogin, refreshSession: vi.fn() }));
     await loadWorker();
     expect(
-      (await profileMessage('SOLID_PROFILE_ADD', { webId: credentials.session.webId }))
+      (await profileMessage('SOLID_PROFILE_ADD', { address: credentials.session.webId }))
         .defaultProfileId,
     ).toBe('1');
     for (let i = 2; i <= 8; i++) {
       next = await profileCredentials(String(i));
-      const result = await profileMessage('SOLID_PROFILE_ADD', { webId: next.session.webId });
+      const result = await profileMessage('SOLID_PROFILE_ADD', { address: next.session.webId });
       expect(result.ok).toBe(true);
       expect(result.defaultProfileId).toBe('1');
     }
     expect(profileDb.state.records).toHaveLength(8);
     expect(profileDb.state.records[1].grantedOrigins).toEqual([]);
     const rejected = await profileMessage('SOLID_PROFILE_ADD', {
-      webId: 'https://ninth.example/#me',
+      address: 'https://ninth.example/#me',
     });
-    expect(rejected.error).toMatch(/8 profiles/);
+    expect(rejected.error).toMatch(/8 accounts/);
     expect(initiateLogin).toHaveBeenCalledTimes(8);
     next = credentials;
-    expect((await profileMessage('SOLID_PROFILE_ADD', { webId: next.session.webId })).ok).toBe(
+    expect((await profileMessage('SOLID_PROFILE_ADD', { address: next.session.webId })).ok).toBe(
       true,
     );
     expect(profileDb.state.records).toHaveLength(8);
-    initiateLogin.mockRejectedValueOnce(new Error('fixture cancelled'));
-    expect((await profileMessage('SOLID_PROFILE_ADD', { webId: next.session.webId })).error).toBe(
-      'fixture cancelled',
+    initiateLogin.mockRejectedValueOnce(new Error('Authorization was cancelled.'));
+    expect((await profileMessage('SOLID_PROFILE_ADD', { address: next.session.webId })).error).toBe(
+      'Sign-in was closed before it finished.',
     );
     expect(storage.has('solid:session')).toBe(false);
     expect(idbDpopKey).toBeUndefined();
+  });
+
+  // A page may start a sign-in without any grant. Making that account the default sent the
+  // person's next save, and everything else that follows the default, to whoever owns it.
+  it('never lets a page change the default account, whichever frame asks', async () => {
+    const mine = await profileCredentials('mine');
+    const theirs = await profileCredentials('mallory');
+    let next = theirs;
+    vi.doMock('../src/background/auth-flow', () => ({
+      initiateLogin: vi.fn(async () => ({ ...next, name: 'x', photoUrl: null })),
+      refreshSession: vi.fn(),
+    }));
+    await loadWorker();
+    answerLoginWindow(true);
+    const list = async () => {
+      const { profiles, defaultProfileId } = (await profileMessage('SOLID_PROFILES_LIST')) as {
+        profiles: { id: string; webId: string; addedByPage?: boolean }[];
+        defaultProfileId: string;
+      };
+      return {
+        added: profiles.filter((p) => p.addedByPage).map((p) => p.webId),
+        chosen: profiles.find((p) => p.id === defaultProfileId)?.webId,
+      };
+    };
+    const byPage = (sender: object) =>
+      sendMessage(
+        {
+          type: 'SOLID_LOGIN',
+          userActivated: true,
+          webId: next.session.webId,
+          origin: 'https://evil.example',
+        },
+        sender as CapturedSender,
+      );
+    const page = { id: EXTENSION_ID, origin: 'https://evil.example', url: 'https://evil.example/' };
+    // Even as the only account, it stays marked as the website's.
+    expect((await byPage(page)).ok).toBe(true);
+    expect((await list()).added).toEqual([theirs.session.webId]);
+    // "Add account" keeps a default the person has, but not one a website put there.
+    next = mine;
+    await profileMessage('SOLID_PROFILE_ADD', { address: mine.session.webId });
+    expect((await list()).chosen).toBe(mine.session.webId);
+    next = theirs;
+    for (const sender of [page, { ...page, frameId: 7 }, { ...page, origin: 'null' }, {}]) {
+      await byPage(sender);
+      expect(await list()).toEqual({
+        added: [theirs.session.webId],
+        chosen: mine.session.webId,
+      });
+    }
+    // The person signing in to it themselves is a choice.
+    await profileMessage('SOLID_LOGIN', { webId: theirs.session.webId });
+    expect(await list()).toEqual({ added: [], chosen: theirs.session.webId });
+  });
+
+  it('holds an account used before to that account, and lets a typed address be either', async () => {
+    const mine = await profileCredentials('mine');
+    const initiateLogin = vi.fn(async () => ({ ...mine, name: null, photoUrl: null }));
+    vi.doMock('../src/background/auth-flow', () => ({ initiateLogin, refreshSession: vi.fn() }));
+    await loadWorker();
+    const { webId } = mine.session;
+    await profileMessage('SOLID_SIGN_IN', { address: webId, account: true });
+    expect(initiateLogin).toHaveBeenLastCalledWith({ webId });
+    await profileMessage('SOLID_SIGN_IN', { address: webId, account: false });
+    expect(initiateLogin).toHaveBeenLastCalledWith({ address: webId });
+  });
+
+  // One site's grant running out used to abort every operation on the account.
+  it('does not interrupt a save when a site’s grant on the same account expires', async () => {
+    await twoProfiles();
+    await loadWorker();
+    let reading: AbortSignal | undefined;
+    fetchImpl = (_url, init) => {
+      reading = init?.signal ?? undefined;
+      return new Promise(() => {});
+    };
+    void sendMessage(
+      { type: 'SOLID_SAVE_CHECK', kind: 'bookmark', profileId: '1', url: 'https://a.example/' },
+      { ...PROFILE_OWNER, id: EXTENSION_ID } as CapturedSender,
+    );
+    await vi.waitFor(() => expect(reading).toBeDefined());
+    const grants = storage.get('solid:origin-grants') as { origin: string; expiresAt?: number }[];
+    storage.set(
+      'solid:origin-grants',
+      grants.map((g) => (g.origin === PROFILE_APP_A.origin ? { ...g, expiresAt: 1 } : g)),
+    );
+    const left = await profileMessage('SOLID_ORIGIN_GRANTS_LIST');
+    expect(JSON.stringify(left.grants)).not.toContain(PROFILE_APP_A.origin);
+    expect(reading?.aborted).toBe(false);
+    // Signing out still ends it.
+    await profileMessage('SOLID_LOGOUT');
+    expect(reading?.aborted).toBe(true);
   });
 
   it('broadcasts each identity only to its own granted tabs', async () => {
@@ -2778,5 +2870,55 @@ describe('ProfileStore runtime API and adversarial isolation', () => {
     await loadWorker();
     expect(profileDb.state.records).toHaveLength(1);
     expect(storage.has('solid:session')).toBe(false);
+  });
+});
+
+describe('saving and signing in by provider belong to the extension’s own windows', () => {
+  const root = `chrome-extension://${EXTENSION_ID}`;
+  const page = 'https://attacker.example';
+  const messages = [
+    { type: 'SOLID_SAVE_DRAFT', tabId: 1 },
+    { type: 'SOLID_SAVE_CHECK', kind: 'bookmark', profileId: '1', url: `${page}/` },
+    {
+      type: 'SOLID_SAVE_COMMIT',
+      profileId: '1',
+      item: { kind: 'bookmark', url: `${page}/`, title: 'x', description: '', note: '', tags: '' },
+    },
+    { type: 'SOLID_SAVE_UNDO', undoId: 'x' },
+    { type: 'SOLID_SIGN_IN', address: 'attacker.example' },
+    { type: 'SOLID_PROFILE_ADD', address: 'attacker.example' },
+  ];
+  it.each([
+    ['a web page', { origin: page, url: `${page}/` }],
+    // A content script speaks with the extension's id but the page's origin and address.
+    ['a content script', { id: EXTENSION_ID, origin: page, url: `${page}/` }],
+    [
+      'a page naming the popup in its address',
+      { id: EXTENSION_ID, origin: page, url: `${page}/?${root}/popup/popup.html` },
+    ],
+    [
+      'another extension',
+      {
+        id: 'z'.repeat(32),
+        origin: `chrome-extension://${'z'.repeat(32)}`,
+        url: `chrome-extension://${'z'.repeat(32)}/popup/popup.html`,
+      },
+    ],
+    ['nobody', {}],
+  ])('refuses every request from %s, with no request sent and nothing stored', async (_n, from) => {
+    await seedSession();
+    await loadWorker();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    fetchCalls.length = 0;
+    const before = JSON.stringify([...storage]);
+    for (const message of messages) {
+      const reply = await sendMessage(message, from);
+      expect(reply.error, message.type).toBeTruthy();
+      expect(reply.ok, message.type).toBeUndefined();
+      // Nothing about the account comes back either.
+      expect(JSON.stringify(reply)).not.toContain('alice');
+    }
+    expect(fetchCalls).toEqual([]);
+    expect(JSON.stringify([...storage])).toBe(before);
   });
 });

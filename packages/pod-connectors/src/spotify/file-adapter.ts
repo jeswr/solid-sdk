@@ -111,7 +111,7 @@ function playId(item: Play): Promise<string> {
  * the older extended `MyData/endsong_N.json` and account `StreamingHistoryN.json` names.
  * Each row's own fields decide whether it is an extended or a basic record.
  */
-function historyEntry(name: string): boolean {
+export function isSpotifyHistoryFile(name: string): boolean {
   return (
     /^(?:Spotify Extended Streaming History\/)?Streaming_History_(?:Audio|Video)_[A-Za-z0-9_-]+\.json$/.test(
       name,
@@ -229,7 +229,7 @@ export const spotifyFileAdapter: FileImportAdapter = {
     if (input.zip) {
       const entries = await zipDirectory(file, SPOTIFY_FILE_LIMITS.entries);
       const inflationBudget = new InflationBudget(SPOTIFY_FILE_LIMITS.inflatedBytes);
-      const selected = entries.filter((entry) => historyEntry(entry.name));
+      const selected = entries.filter((entry) => isSpotifyHistoryFile(entry.name));
       if (selected.length === 0)
         throw new Error("No Spotify streaming history found in this archive.");
       for (const entry of selected) {

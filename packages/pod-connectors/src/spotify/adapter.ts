@@ -95,6 +95,8 @@ export function createSpotifyAdapter(limits?: RunLimits): IntegrationAdapter {
           forClass,
           writeMode: merge ? "merge" : "replace",
           ...(carriedForward?.length ? { carriedForward } : {}),
+          // Spotify recalculates the top lists; a song leaving one is not lost.
+          ...(slug.startsWith("music/top-") ? { recomputed: true } : {}),
         });
       };
       const track = (value: SpotifyTrack | null | undefined, slug: string, ds: Store) => {

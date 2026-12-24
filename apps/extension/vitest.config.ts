@@ -32,8 +32,12 @@ const measuredThresholds = {
 // chrome.* extension APIs are stubbed per-test; the e2e Playwright suite (against a
 // LOCAL CSS) covers the integrated extension. See e2e/playwright.config.ts.
 export default defineConfig({
+  // The Suite's calendar modules, which saving an event uses, import their siblings by `@/`.
+  resolve: { alias: [{ find: /^@\//, replacement: new URL('../suite/src/', import.meta.url).pathname }] },
   test: {
     environment: 'node',
+    // Worker tests load the whole worker again for each case, storage packages included.
+    testTimeout: 15_000,
     include: ['test/**/*.test.ts'],
     setupFiles: ['test/setup-layout.ts'],
     exclude: ['node_modules/**', 'dist/**', 'e2e/**'],

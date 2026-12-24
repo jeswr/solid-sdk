@@ -2,7 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 import { createMemoryPod, TEST_POD_ROOT, TEST_WEBID } from "@jeswr/pod-connectors/testing";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { act, click, h, mount } from "./drive-ui-dom";
+import { act, h, mount } from "./drive-ui-dom";
 
 let session: { webId: string; storageUrl: string; fetch: typeof fetch };
 vi.mock("../src/apps/home/components/home-app", () => ({ useHomeSession: () => session }));
@@ -30,16 +30,8 @@ beforeEach(() => {
   session = { webId: TEST_WEBID, storageUrl: TEST_POD_ROOT, fetch: createMemoryPod().fetch };
 });
 afterEach(() => vi.restoreAllMocks());
-function button(host: HTMLElement, label: string) {
-  const found = [...host.querySelectorAll("button")].find((item) => item.textContent === label);
-  if (!found) throw new Error(`Missing ${label} button`);
-  return found;
-}
-
-it("offers a real WHOOP export import beside its demo/API connection", async () => {
+it("reads a WHOOP export without any set-up by this site", async () => {
   const { host } = await mount(h(ConnectFlow, { service: "whoop" }));
-  await click(button(host, "Continue"));
-  await click(button(host, "Import an export file"));
   const input = host.querySelector<HTMLInputElement>('input[type="file"]');
   if (!input) throw new Error("Missing WHOOP export input");
   expect(input.accept).toContain(".zip");
@@ -58,26 +50,4 @@ it("offers a real WHOOP export import beside its demo/API connection", async () 
     .map((key) => localStorage.getItem(key))
     .join("\n");
   expect(saved).toContain('"mode":"file"');
-});
-
-// AUTHORED-BY Codex GPT-6
-it("lists only the WHOOP scopes used by the import", async () => {
-  const { host } = await mount(h(ConnectFlow, { service: "whoop" }));
-  // Four data scopes; `offline` is no longer requested because refresh is not implemented.
-  expect(host.querySelectorAll('input[type="checkbox"]')).toHaveLength(4);
-  expect(host.textContent).not.toContain("Your WHOOP profile");
-  expect(host.textContent).not.toContain("Keep the connection available");
-});
-
-it.each([
-  ["whoop", "WHOOP"],
-  ["garmin", "Garmin"],
-])("returns from file mode to the %s connection", async (service, name) => {
-  const { host } = await mount(h(ConnectFlow, { service }));
-  await click(button(host, "Continue"));
-  await click(button(host, "Import an export file"));
-  expect(host.querySelector('input[type="file"]')).not.toBeNull();
-  await click(button(host, `Use ${name} connection`));
-  expect(host.querySelector('input[type="file"]')).toBeNull();
-  expect(button(host, "Import an export file")).toBeDefined();
 });

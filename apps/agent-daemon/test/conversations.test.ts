@@ -1146,3 +1146,29 @@ it("ends the session on an outbox terms mismatch from a conversation proposal", 
   expect(h.executor.runOutboxOnce).not.toHaveBeenCalled();
   expect(await h.turns()).toHaveLength(1);
 });
+
+it("looks at a conversation in use every two seconds, then less often, then not at all", async () => {
+  const h = harness();
+  let now = AT;
+  const w = watcher(h, { now: () => now });
+  await w.pass();
+  expect(w.nextPoll()).toBeUndefined();
+  await h.turn(0, "Hello");
+  await w.pass();
+  expect(h.converse).toHaveBeenCalledOnce();
+  expect(w.nextPoll()).toBe(2_000);
+  // The pass that follows its own reply finds nothing left to answer.
+  await w.pass();
+  expect(await w.changed()).toBe(false);
+  // A new turn is reported once: the ordinary pass answers it, with all its checks.
+  await h.turn(2, "And another thing");
+  expect(await w.changed()).toBe(true);
+  expect(await w.changed()).toBe(false);
+  expect(h.converse).toHaveBeenCalledOnce();
+  await w.pass();
+  expect(h.converse).toHaveBeenCalledTimes(2);
+  now = AT + 3 * 60_000;
+  expect(w.nextPoll()).toBe(5_000);
+  now = AT + 11 * 60_000;
+  expect(w.nextPoll()).toBeUndefined();
+});

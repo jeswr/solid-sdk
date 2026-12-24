@@ -8,21 +8,24 @@ import { buildTask } from "@jeswr/solid-task-model/task";
 import { Container } from "@solid/object";
 import { DataFactory } from "n3";
 import { createConcurrentMapper } from "../../../../lib/parallel";
-import { personLabel } from "../text/person";
 import { ensureContainer, loadChat, loadMemberChat, type MemberReadOptions, saveChat } from "./io";
 import { readableContainers, readRoomLayout } from "./layout";
 import type { ChatMessage } from "./messages";
 import { roomContainer, roomIndex } from "./paths";
-import { ChatNode, NS, readText } from "./rdf";
+import { ChatNode, NS, readRefs, readText } from "./rdf";
 import { httpIri, isoDate, text } from "./validation";
 
-export async function loadProfileName(
+/** What a person's own profile says: their name, and the storages they declare as theirs. */
+export interface PersonProfile {
+  name: string | undefined;
+  storages: string[];
+}
+export async function loadProfile(
   fetch: typeof globalThis.fetch,
   publicFetch: typeof globalThis.fetch,
   storage: string,
   webId: string,
-  fallback?: string,
-): Promise<string> {
+): Promise<PersonProfile> {
   const url = new URL(httpIri(webId));
   const local = isWithinPodScope(storage, webId);
   const anonymous: typeof globalThis.fetch = (input, init) => {
@@ -36,11 +39,15 @@ export async function loadProfileName(
     local ? storage : `${url.origin}/`,
     webId,
   );
-  return (
-    readText(document.dataset, webId, `${NS.FOAF}name`)?.trim() ||
-    readText(document.dataset, webId, `${NS.VCARD}fn`)?.trim() ||
-    (fallback ?? personLabel(webId))
-  );
+  return {
+    name:
+      readText(document.dataset, webId, `${NS.FOAF}name`)?.trim() ||
+      readText(document.dataset, webId, `${NS.VCARD}fn`)?.trim() ||
+      undefined,
+    storages: readRefs(document.dataset, webId, `${NS.PIM}storage`).filter((root) =>
+      root.endsWith("/"),
+    ),
+  };
 }
 export async function loadRoomFiles(
   fetch: typeof globalThis.fetch,
