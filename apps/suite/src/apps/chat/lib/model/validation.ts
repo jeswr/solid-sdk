@@ -19,6 +19,8 @@ export class ChatModelError extends Error {
       | "too-many"
       /** Access could not be confirmed against the member list; `repairRoomAccess` rechecks. */
       | "access-unverified"
+      /** The server's access rules are of a kind Chat cannot write, so it would admit nobody. */
+      | "access-unsupported"
       /** The room is a SolidOS chat, which Chat reads but does not write. */
       | "read-only",
     /** For `duplicate`: the stored message's ID (its member container's day, in a v2 room). */

@@ -12,7 +12,7 @@ import {
 import { assertWithinPodScope, createPodScopedFetch, refuseRedirects } from "@jeswr/guarded-fetch";
 import type { MessageTask } from "@jeswr/solid-chat-interop";
 import type { DatasetCore } from "@rdfjs/types";
-import { AclResource, Authorization, Container } from "@solid/object";
+import { Container } from "@solid/object";
 import { DataFactory, Store } from "n3";
 import { containerExists } from "@/lib/existing-container";
 import { type ConcurrentMapper, createConcurrentMapper } from "../../../../lib/parallel";
@@ -45,6 +45,7 @@ import {
   type ReactionInput,
   type UndoInput,
 } from "./reactions";
+import { accessModel, letsOthersWrite, managedStatement, rulesFor, writers } from "./room-access";
 import {
   buildRoomAcl,
   type ChatRoom,
@@ -55,12 +56,6 @@ import {
 } from "./rooms";
 import { ChatModelError, httpIri, segment, strongEtag } from "./validation";
 
-/** Every subject with an `acl:mode` is a rule, whether or not it is typed `acl:Authorization`. */
-class AclRules extends AclResource {
-  get rules(): Iterable<Authorization> {
-    return this.subjectsOf(`${NS.ACL}mode`, Authorization);
-  }
-}
 export interface ChatDocument {
   url: string;
   dataset: Store;
@@ -695,7 +690,20 @@ export function removeMessage(
     true,
   );
 }
-/** Creates a new container, its advertised WAC ACL, then its descriptor. Never overwrites a room. */
+/** The access document of the pod's root, if it has one. */
+async function rootRules(
+  fetch: typeof globalThis.fetch,
+  base: string,
+): Promise<ChatDocument | undefined> {
+  try {
+    return await loadChat(fetch, base, await advertisedAcl(fetch, base, base));
+  } catch (error) {
+    if ((error instanceof RdfFetchError || error instanceof ChatIoError) && error.status === 404)
+      return undefined;
+    throw error;
+  }
+}
+/** Creates a new container, the access document it advertises, then its descriptor. Never overwrites a room. */
 export async function createRoom(
   fetch: typeof globalThis.fetch,
   storage: string,
@@ -757,29 +765,24 @@ export async function createRoom(
       if (!(error instanceof RdfFetchError && error.status === 404)) throw error;
     }
   }
+  const model = await accessModel(fetch, base, aclUrl, () => rootRules(fetch, base));
   const rootAcl = await create(
     aclUrl,
-    buildRoomAcl(room, aclUrl, input.creator, input.members, "v2"),
+    rulesFor(model, room, aclUrl, buildRoomAcl(room, aclUrl, input.creator, input.members, "v2")),
   );
   if (rootAcl === null) {
     const existing = await loadChat(fetch, base, aclUrl);
     // Members may only read the root: any other mode (Append, Write, Control or unknown) for
     // anyone but the owner refuses, typed or not, since some WAC servers honour untyped rules.
-    for (const rule of new AclRules(existing.dataset, DataFactory).rules) {
-      if (
-        [...rule.mode].some((mode) => mode !== `${NS.ACL}Read`) &&
-        ([...rule.agent].some((agent) => agent !== input.creator) ||
-          rule.agentClass.size > 0 ||
-          rule.agentGroup !== undefined)
-      )
-        throw new ChatModelError("unsafe-acl");
-    }
+    if (letsOthersWrite(model, room, aclUrl, existing.dataset, input.creator))
+      throw new ChatModelError("unsafe-acl");
   }
   await ensureContainer(fetch, base, `${room}members/`);
   for (const member of new Set([input.creator, ...input.members])) {
     const container = await memberContainer(room, member);
     const acl = await claim(container);
-    await create(acl, buildRoomAcl(container, acl, input.creator, input.members, "v2", member));
+    const rules = buildRoomAcl(container, acl, input.creator, input.members, "v2", member);
+    await create(acl, rulesFor(model, container, acl, rules));
   }
   const etag = await create(url, dataset);
   if (etag === null && resume) return loadChat(fetch, base, url);
@@ -801,11 +804,9 @@ async function advertisedAcl(
   const acl = assertWithinPodScope(base, new URL(ref, container).href);
   return assertWithinPodScope(container, acl);
 }
-/** The rules Chat owns in a room or member-container ACL; every other rule belongs to the owner. */
-const MANAGED_RULES = ["owner", "members", "writer"] as const;
 /**
  * Bring an ACL's Chat-owned rules (`#owner`, `#members`, `#writer`) to the ones `build` returns,
- * conditional on the version that was read. Every other rule in the document is kept as it is:
+ * said in the server's own access model, conditional on the version that was read. Every other rule in the document is kept as it is:
  * only the pod owner holds Control, so those are grants the owner made by other means (finding
  * 4). Nothing is written when the owned rules already match. Returns whether a write was made.
  */
@@ -817,14 +818,15 @@ async function syncAcl(
 ): Promise<boolean> {
   const acl = await advertisedAcl(fetch, base, container);
   const { document, condition } = await optionalCondition(fetch, base, acl);
-  const owned = new Set<string>(MANAGED_RULES.map((name) => `${acl}#${name}`));
-  const built = await build(acl, document.dataset);
+  const owned = managedStatement(acl);
+  const model = await accessModel(fetch, base, acl, () => rootRules(fetch, base));
+  const built = rulesFor(model, container, acl, await build(acl, document.dataset));
   const kept = new Store();
   let stale = 0;
   let same = 0;
   for (const quad of document.dataset) {
-    if (!owned.has(quad.subject.value)) kept.add(quad);
-    else if (built.has(quad)) same++;
+    if (built.has(quad)) same++;
+    else if (!owned(quad)) kept.add(quad);
     else stale++;
   }
   if (!stale && same === built.size) return false;
@@ -846,7 +848,7 @@ async function folderOwner(
   dataset: Store,
   listed: ReadonlySet<string>,
 ): Promise<string | undefined> {
-  for (const agent of new Authorization(`${acl}#writer`, dataset, DataFactory).agent)
+  for (const agent of writers(acl, dataset))
     if (listed.has(agent) && (await memberContainer(room, agent)) === folder) return agent;
   return undefined;
 }
@@ -1070,7 +1072,7 @@ async function removeEmptyFolder(
 ): Promise<void> {
   const acl = await advertisedAcl(fetch, base, url);
   const rules = await optionalCondition(fetch, base, acl);
-  if (new Authorization(`${acl}#writer`, rules.document.dataset, DataFactory).agent.size) return;
+  if (writers(acl, rules.document.dataset).size) return;
   const listing = await loadChat(fetch, base, url);
   if (new Container(url, listing.dataset, DataFactory).contains.size) return;
   checked(
