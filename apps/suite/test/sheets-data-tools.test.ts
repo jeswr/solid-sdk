@@ -101,7 +101,7 @@ import {
 } from "../src/apps/sheets/lib/collaboration/model";
 import type { WorkbookCollaboration } from "../src/apps/sheets/lib/collaboration/persistence";
 import type { SheetEngine, Snapshot } from "../src/apps/sheets/lib/contract";
-import type { DataTools } from "../src/apps/sheets/lib/data/contract";
+import type { DataTools, DuplicateRequest } from "../src/apps/sheets/lib/data/contract";
 import { mountUniver } from "../src/apps/sheets/lib/engine/univer";
 import type { PivotSettings } from "../src/apps/sheets/lib/pivot/model";
 import { suggestPivot } from "../src/apps/sheets/lib/pivot/suggest";
@@ -290,7 +290,7 @@ describe("drop-downs", () => {
   });
 });
 
-const ALL = { scope: "table", header: true, columns: [0, 1, 2] } as const;
+const ALL: DuplicateRequest = { scope: "table", header: true, columns: [0, 1, 2] };
 describe("removing duplicates", () => {
   it("takes whole rows out and undoes them all at once", async () => {
     const { tools, select, down, undo, reopen } = await open(

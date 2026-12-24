@@ -13,6 +13,7 @@ import {
   type ISheetDataValidationRule,
   type IStyleData,
   IUndoRedoService,
+  type Nullable,
   numfmt,
 } from "@univerjs/core";
 import {
@@ -87,12 +88,12 @@ const parseChoices = (list: string): string[] => {
 /** What only the engine's own wiring uses. */
 interface Wiring {
   /** What to draw for a cell: with the number format of the formula that filled it, and headings. */
-  drawn<Cell extends ICellDataForSheetInterceptor | null | undefined>(
-    cell: Cell,
+  drawn(
+    cell: Nullable<ICellDataForSheetInterceptor>,
     sheetId: string,
     row: number,
     column: number,
-  ): Cell | ICellDataForSheetInterceptor;
+  ): Nullable<ICellDataForSheetInterceptor>;
   /** A copy of the workbook with the cells that formulas filled; see `withSpills`. */
   filled(snapshot: Snapshot): Snapshot;
   dispose(): void;

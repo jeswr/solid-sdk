@@ -78,7 +78,7 @@ function cellsOf(variant: Variant | null): PivotCell[][] | undefined | ErrorValu
     Array.from({ length: array.getColumnCount() }, (__, column) => cellOf(array.get(row, column))),
   );
 }
-function cellOf(value: BaseValueObject | null | undefined): PivotCell {
+function cellOf(value: ReturnType<ArrayValueObject["get"]>): PivotCell {
   if (!value || value.isNull()) return { value: null };
   if (value.isError()) return { value: { error: (value as ErrorValueObject).getErrorType() } };
   return {
