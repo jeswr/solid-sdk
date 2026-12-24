@@ -9,7 +9,7 @@ import { createDemoPod } from "../../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../../src/lib/demo-pod/seed";
 import type { PodSession } from "../../src/lib/session/pod-session";
 
-const setup = async () => {
+const setup = async (refuse: (method: string) => boolean = () => false) => {
   const pod = createDemoPod({
     root: DEMO_ROOT,
     seed: await buildDemoSeed(Date.now(), { calendar: false }),
@@ -23,6 +23,8 @@ const setup = async () => {
     subscribe: pod.subscribe,
     reset: async () => {},
   };
+  const refusing: typeof fetch = async (input, init) =>
+    refuse(init?.method ?? "GET") ? new Response(null, { status: 403 }) : pod.fetch(input, init);
   const opened = await connectSlides(session);
   await opened.initialise();
   const client = createSolidDriveClient({
@@ -31,7 +33,12 @@ const setup = async () => {
     fetch: pod.fetch,
   });
   const drive = new URL("drive/", DEMO_ROOT).href;
-  return { opened, repository: deletingToTrash(opened, session), client, drive };
+  return {
+    opened,
+    repository: deletingToTrash(opened, { ...session, fetch: refusing }),
+    client,
+    drive,
+  };
 };
 
 it("puts a deleted presentation in Drive's Trash under its title, and it comes back whole", async () => {
@@ -54,4 +61,16 @@ it("takes a presentation that is already gone as deleted", async () => {
   await opened.remove(item);
   await expect(repository.remove(item)).resolves.toBeUndefined();
   expect(await listTrash(client, drive)).toEqual([]);
+});
+
+it("says so when a presentation can't be moved, and leaves it where it is", async () => {
+  for (const methods of [
+    ["GET", "HEAD"],
+    ["PUT", "POST", "DELETE", "PATCH"],
+  ]) {
+    const { opened, repository } = await setup((method) => methods.includes(method));
+    const item = await repository.create({ ...newDeck(), name: "" });
+    await expect(repository.remove(item)).rejects.toThrow();
+    expect((await opened.read(item.url)).url).toBe(item.url);
+  }
 });
