@@ -28,11 +28,13 @@
 //                  caller fall through to a less-safe default; deny is fail-closed).
 //   - If NEITHER matches → notApplicable (the policy says nothing about this
 //     request; the caller decides the default — typically deny for usage control).
-//   - An otherwise applicable prohibition with indeterminate recipient membership
-//     denies before conflict resolution. Only confirmed nonmembership (or another
+//   - An otherwise applicable prohibition with indeterminate recipient membership, or
+//     with a dateTime that is not an instant, denies before conflict resolution. Only
+//     confirmed nonmembership or a readable time outside the constraint (or another
 //     unsatisfied conjunct) can rule it out; unavailable evidence cannot grant.
 
 import { safeIri } from "@jeswr/rdf-serialize";
+import { compareInstants } from "./instant.js";
 import type {
   ActiveDuty,
   Decision,
@@ -108,7 +110,7 @@ function evaluateStandard(
   if (prohibitionMatches.some(({ status }) => status === undefined)) {
     return result(
       "deny",
-      "A potentially applicable prohibition has indeterminate recipient membership; denying (fail-closed).",
+      "A potentially applicable prohibition has indeterminate recipient membership or an unreadable dateTime; denying (fail-closed).",
       matchedPermissions,
       matchedProhibitions,
       [],
@@ -277,7 +279,7 @@ function toDecisionRule(rule: OdrlRule, type: "permission" | "prohibition"): Dec
 }
 
 /**
- * Does `rule` apply to `request`? `undefined` preserves indeterminate membership.
+ * Does `rule` apply to `request`? `undefined` preserves an indeterminate constraint.
  * A confirmed false conjunct rules out the rule regardless of constraint order.
  */
 function ruleMatchStatus(
@@ -386,7 +388,7 @@ export function constraintSatisfied(
   return constraintStatus(c, request, now, options) === true;
 }
 
-/** Internal tri-state result: unavailable membership evidence is indeterminate. */
+/** Internal tri-state result: unavailable membership and unreadable times are indeterminate. */
 function constraintStatus(
   c: OdrlConstraint,
   request: RequestContext,
@@ -446,44 +448,64 @@ function requestValueFor(
   return undefined;
 }
 
-/** Apply the operator between the request value and the constraint right-operand. */
+/**
+ * Apply the operator between the request value and the constraint right-operand.
+ * `undefined` when a temporal value that is not an instant leaves the result undecided.
+ */
 function compare(
   requestValue: string | number | ReadonlyArray<string | number>,
   c: OdrlConstraint,
   operator: string,
-): boolean {
+): boolean | undefined {
   const rights = Array.isArray(c.rightOperand) ? c.rightOperand : [c.rightOperand];
   // The ordering / equality operators are SCALAR — reduce an array request value
   // to its first element (a multi-valued request asserted against `eq`/`gt`/… uses
   // the first value; set membership uses the set operators below).
   const scalar = (Array.isArray(requestValue) ? requestValue[0] : requestValue) as string | number;
   const right0 = rights[0] as string | number;
+  const ordered = (holds: (order: number) => boolean): boolean | undefined => {
+    const order = compareScalars(scalar, right0, c);
+    return order === undefined ? undefined : holds(order);
+  };
 
   switch (operator) {
     case "eq":
       return scalarsEqual(scalar, right0, c);
     case "neq":
-      return !scalarsEqual(scalar, right0, c);
+      return not(scalarsEqual(scalar, right0, c));
     case "gt":
-      return numericOrTemporalCompare(scalar, right0, c) > 0;
+      return ordered((order) => order > 0);
     case "gteq":
-      return numericOrTemporalCompare(scalar, right0, c) >= 0;
+      return ordered((order) => order >= 0);
     case "lt":
-      return numericOrTemporalCompare(scalar, right0, c) < 0;
+      return ordered((order) => order < 0);
     case "lteq":
-      return numericOrTemporalCompare(scalar, right0, c) <= 0;
+      return ordered((order) => order <= 0);
     case "isAnyOf":
-      return asArray(requestValue).some((rv) => rights.some((r) => scalarsEqual(rv, r, c)));
+      return any(asArray(requestValue), (rv) => any(rights, (r) => scalarsEqual(rv, r, c)));
     case "isNoneOf":
-      return asArray(requestValue).every((rv) => rights.every((r) => !scalarsEqual(rv, r, c)));
+      return not(any(asArray(requestValue), (rv) => any(rights, (r) => scalarsEqual(rv, r, c))));
     case "isAllOf": {
       // Every right-operand must be present in the request value set.
       const rvSet = asArray(requestValue);
-      return rights.every((r) => rvSet.some((rv) => scalarsEqual(rv, r, c)));
+      return not(any(rights, (r) => not(any(rvSet, (rv) => scalarsEqual(rv, r, c)))));
     }
     default:
       return false;
   }
+}
+
+/** Three-valued negation and disjunction: an undecided member decides nothing. */
+function not(value: boolean | undefined): boolean | undefined {
+  return value === undefined ? undefined : !value;
+}
+
+function any<T>(
+  values: readonly T[],
+  test: (value: T) => boolean | undefined,
+): boolean | undefined {
+  const results = values.map(test);
+  return results.includes(true) || (results.includes(undefined) ? undefined : false);
 }
 
 /** Coerce a scalar-or-array to an array (for set operators). */
@@ -494,12 +516,13 @@ function asArray(
 }
 
 /** Equality with type-aware coercion (numeric / temporal / lexical). */
-function scalarsEqual(a: string | number, b: string | number, c: OdrlConstraint): boolean {
-  const cmp = tryNumericOrTemporal(a, b, c);
-  if (cmp !== undefined) {
-    return cmp === 0;
-  }
-  return String(a) === String(b);
+function scalarsEqual(
+  a: string | number,
+  b: string | number,
+  c: OdrlConstraint,
+): boolean | undefined {
+  const order = compareScalars(a, b, c);
+  return order === undefined ? undefined : order === 0;
 }
 
 /** A 3-way sign compare (-1, 0, +1) over already-typed, comparable primitives. */
@@ -508,47 +531,24 @@ function cmp3<T extends string | number>(a: T, b: T): number {
 }
 
 /**
- * A 3-way compare (<0, 0, >0) treating the values as numbers when both parse as
- * numbers, as instants when the left-operand is `dateTime`, else lexically. Used by
- * the ordering operators. Throws nothing — falls back to a lexical compare.
+ * A 3-way compare (<0, 0, >0). Temporal when the constraint's left-operand or datatype is
+ * dateTime or date: exact instants, and `undefined` when either value is not an instant, so
+ * that text order never stands in for time. Otherwise numeric when both sides are finite
+ * numbers, else lexical.
  */
-function numericOrTemporalCompare(
-  a: string | number,
-  b: string | number,
-  c: OdrlConstraint,
-): number {
-  const typed = tryNumericOrTemporal(a, b, c);
-  if (typed !== undefined) {
-    return typed;
-  }
-  return cmp3(String(a), String(b));
-}
-
-/**
- * Attempt a typed 3-way compare; returns `undefined` if the values are not
- * comparably typed (caller falls back to lexical). Temporal when the constraint's
- * left-operand or datatype is dateTime; numeric when both sides parse as finite
- * numbers.
- */
-function tryNumericOrTemporal(
+function compareScalars(
   a: string | number,
   b: string | number,
   c: OdrlConstraint,
 ): number | undefined {
   const isTemporal =
     c.leftOperand === "dateTime" || c.datatype === `${XSD}dateTime` || c.datatype === `${XSD}date`;
-  if (isTemporal) {
-    const ta = Date.parse(String(a));
-    const tb = Date.parse(String(b));
-    // Both sides must parse to a valid instant, else fall back to lexical (undefined).
-    return Number.isNaN(ta) || Number.isNaN(tb) ? undefined : cmp3(ta, tb);
-  }
+  if (isTemporal) return compareInstants(a, b);
   // Only treat as numeric when BOTH parse to a finite number and the strings were
   // genuinely numeric (avoid "" → 0). Guard empty/whitespace.
-  if (!isFiniteNumber(a) || !isFiniteNumber(b)) {
-    return undefined;
-  }
-  return cmp3(Number(a), Number(b));
+  return isFiniteNumber(a) && isFiniteNumber(b)
+    ? cmp3(Number(a), Number(b))
+    : cmp3(String(a), String(b));
 }
 
 /** True if the value is a number, or a non-empty string that parses to a finite number. */
