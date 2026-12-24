@@ -107,9 +107,10 @@ function Abilities() {
           imported from Strava, and anything about your health in notes, events or other files.
         </li>
         <li>
-          If changes are allowed, it can remove an event, task, contact, note or saved link you ask it
-          to. Notes and contacts go to the Trash first. It can't delete any other files, change who
-          can see your files, or invite anyone.
+          If you allow changes, it can remove events, tasks, contacts, notes and saved links. Notes
+          and contacts go to the Trash, where you can get them back. Events, tasks and links are
+          deleted for good. Assistants can make mistakes, so check before you approve a removal. It
+          can't delete any other files, change who can see your files, or invite anyone.
         </li>
       </ul>
     </div>
