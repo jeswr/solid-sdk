@@ -102,7 +102,8 @@ export function parseConfirmation(
  * Make sure that only the owner can write the container, and that nobody else could write what
  * it already holds. Closing a shared container would otherwise turn every record in it into
  * the owner's word, forged ones included, so that is refused and left to
- * {@link resetConfirmations}.
+ * {@link resetConfirmations}. An empty one holds nothing to trust and is closed here: that is
+ * also what a first confirmation leaves behind when it is cut off part way.
  */
 async function requireOwnerOnlyContainer(
   fetchFn: PodFetch,
@@ -110,13 +111,13 @@ async function requireOwnerOnlyContainer(
   ownerWebId: string,
 ): Promise<void> {
   const writers = await containerWriters(fetchFn, container, ownerWebId);
-  if (writers === "others")
+  if (writers === "others" && (await listWholeContainer(fetchFn, container)).length > 0)
     throw new Error(
       `Someone else can write ${container}, or its records were not checked, so no confirmation in it counts. ` +
         "Call resetConfirmations to delete its records, then confirm again.",
     );
-  if (writers === "unset") {
-    // The parent's rules applied until now. Lock first, then look: nothing is trusted between.
+  if (writers !== "owner") {
+    // Others could write until now. Lock first, then look: nothing is trusted between.
     await writeUntrustedOwnerOnlyAcl(fetchFn, container, ownerWebId);
     if ((await listWholeContainer(fetchFn, container)).length > 0)
       throw new Error(
@@ -127,8 +128,25 @@ async function requireOwnerOnlyContainer(
   await writeOwnerOnlyAcl(fetchFn, container, ownerWebId);
 }
 
+/** How many folders deep a reset goes. This package makes none, so any is somebody else's. */
+const MAX_FOLDER_DEPTH = 16;
+
+/** Delete everything in a container, the contents of its folders first. */
+async function emptyContainer(fetchFn: PodFetch, container: string, depth = 0): Promise<void> {
+  if (depth > MAX_FOLDER_DEPTH)
+    throw new Error(`resetConfirmations: the folders in ${container} go too deep`);
+  // The listing refuses anything outside its own container, so this only ever goes down.
+  for (const url of await listWholeContainer(fetchFn, container)) {
+    if (url.endsWith("/")) await emptyContainer(fetchFn, url, depth + 1);
+    const res = await fetchFn(url, { method: "DELETE", redirect: "manual" });
+    refuseRedirect(res, "DELETE", url);
+    if (!res.ok && res.status !== 404)
+      throw new Error(`resetConfirmations: could not delete ${url}: HTTP ${res.status}`);
+  }
+}
+
 /**
- * Delete every record in the confirmations container and leave it writable by the owner only.
+ * Delete every record and folder in the confirmations container and leave it writable by the owner only.
  * This is the way to close a container that someone else could write: changing its access
  * control by hand would make their records look like the owner's. Until the container is empty
  * nothing in it is trusted, so a reset that fails part way is safe and can be run again.
@@ -140,12 +158,7 @@ export async function resetConfirmations(
 ): Promise<void> {
   if (!isSafeContainer(container)) throw new Error("resetConfirmations: unsafe container");
   await writeUntrustedOwnerOnlyAcl(fetchFn, container, ownerWebId);
-  for (const url of await listWholeContainer(fetchFn, container)) {
-    const res = await fetchFn(url, { method: "DELETE", redirect: "manual" });
-    refuseRedirect(res, "DELETE", url);
-    if (!res.ok && res.status !== 404)
-      throw new Error(`resetConfirmations: could not delete ${url}: HTTP ${res.status}`);
-  }
+  await emptyContainer(fetchFn, container);
   if ((await listWholeContainer(fetchFn, container)).length > 0)
     throw new Error(`resetConfirmations: ${container} still holds records`);
   await writeOwnerOnlyAcl(fetchFn, container, ownerWebId);
@@ -153,7 +166,8 @@ export async function resetConfirmations(
 
 /**
  * Write an owner confirmation (ACL-first, overwrite — a re-confirm updates the digest). Throws
- * when anyone but the owner can write the container, and changes nothing in it.
+ * when anyone but the owner can write the container and it already holds something, and then
+ * changes nothing.
  */
 export async function writeConfirmation(
   fetchFn: PodFetch,

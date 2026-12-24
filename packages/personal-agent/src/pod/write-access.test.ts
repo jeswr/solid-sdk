@@ -30,14 +30,16 @@ let refuseDelete: boolean;
 let describesContainer: boolean;
 let link: (url: string) => string | undefined;
 const turtle = { headers: { "content-type": "text/turtle" } };
-/** What the server lists: every document in the container but the access control. */
-function listing(): Promise<string> {
+/** What the server lists: every document and folder in the container but the access control. */
+function listing(container: string): Promise<string> {
   const writer = new Writer();
   if (describesContainer)
     writer.addQuad(namedNode(container), namedNode(RDF_TYPE), namedNode(`${LDP}Container`));
-  for (const document of documents.keys())
-    if (!document.endsWith(".acl"))
-      writer.addQuad(namedNode(container), namedNode(`${LDP}contains`), namedNode(document));
+  const children = [...documents.keys()]
+    .filter((document) => document.startsWith(container) && !document.endsWith(".acl"))
+    .map((document) => container + document.slice(container.length).replace(/\/.*/, "/"));
+  for (const child of new Set(children))
+    writer.addQuad(namedNode(container), namedNode(`${LDP}contains`), namedNode(child));
   return new Promise((resolve, reject) =>
     writer.end((error, body) => (error ? reject(error) : resolve(body))),
   );
@@ -51,10 +53,12 @@ const podFetch = (async (input: string | URL | Request, init?: RequestInit) => {
     return new Response(null, { status: 201 });
   }
   if (method === "DELETE") {
-    if (refuseDelete) return new Response(null, { status: 409 });
+    const holds = (document: string) => target.endsWith("/") && document.startsWith(target);
+    if (refuseDelete || [...documents.keys()].some(holds))
+      return new Response(null, { status: 409 });
     return new Response(null, { status: documents.delete(target) ? 204 : 404 });
   }
-  if (method === "GET" && target === container) return new Response(await listing(), turtle);
+  if (method === "GET" && target.endsWith("/")) return new Response(await listing(target), turtle);
   const found = documents.get(target);
   const headers = new Headers(found ? { "content-type": found.type } : {});
   const acl = link(target);
@@ -229,6 +233,78 @@ describe("a record that others could write when it was made", () => {
         ? new Response(null, { status: 204 })
         : podFetch(input, init)) as typeof fetch;
     await expect(resetConfirmations(lying, container, owner)).rejects.toThrow(/still holds/);
+    expect(await readP2()).toBeUndefined();
+  });
+
+  // The locking document of the first try used to read as "someone else can write" for ever.
+  it.each([
+    "GET",
+    "PUT",
+  ])("does not block the first confirmation after a try that lost its connection (%s)", async (lost) => {
+    documents.clear();
+    let left = lost === "PUT" ? 1 : 0;
+    const cut = (async (input: string | URL | Request, init?: RequestInit) => {
+      if (init?.method === "PUT" && lost === "PUT" && left-- === 0) throw new TypeError("offline");
+      if (String(input) === container && (init?.method ?? "GET") === lost)
+        throw new TypeError("offline");
+      return podFetch(input, init);
+    }) as typeof fetch;
+    await expect(writeConfirmation(cut, container, owner, confirmation)).rejects.toThrow();
+    expect([...documents.keys()]).toEqual([containerAcl]);
+    await confirm();
+    expect(await read()).toEqual(confirmation);
+  });
+
+  it("closes an empty container that someone else could write", async () => {
+    documents.clear();
+    documents.set(containerAcl, acl(shared));
+    await confirm();
+    expect(documents.get(containerAcl)?.body).not.toContain(agent);
+    expect(await read()).toEqual(confirmation);
+  });
+
+  it("is not trusted when it arrives while an empty shared container is being closed", async () => {
+    documents.clear();
+    documents.set(containerAcl, acl(shared));
+    const body = await serializeConfirmation(p2, p2Url);
+    const raced = (async (input: string | URL | Request, init?: RequestInit) => {
+      if (init?.method === "PUT") documents.set(p2Url, { body, type: "text/turtle" });
+      return podFetch(input, init);
+    }) as typeof fetch;
+    await expect(writeConfirmation(raced, container, owner, confirmation)).rejects.toThrow(
+      /resetConfirmations/,
+    );
+    expect(await readP2()).toBeUndefined();
+    expect(await read()).toBeUndefined();
+  });
+
+  it("is deleted by a reset together with the folders beside it", async () => {
+    await forge(shared);
+    for (const path of ["sub/x.ttl", "sub/deeper/y.ttl", "other/z.ttl"])
+      documents.set(container + path, { body: "", type: "text/turtle" });
+    const kept = "https://pod.example/agent/proposals/p1.ttl";
+    documents.set(kept, { body: "", type: "text/turtle" });
+    await reset();
+    expect([...documents.keys()].sort()).toEqual([containerAcl, kept].sort());
+    await confirm();
+    expect(await read()).toEqual(confirmation);
+  });
+
+  it("is not trusted after a reset that meets folders without end, or a folder pointing out", async () => {
+    await forge(shared);
+    documents.set(`${container}${"a/".repeat(20)}x.ttl`, { body: "", type: "text/turtle" });
+    await expect(reset()).rejects.toThrow(/too deep/);
+    expect(await readP2()).toBeUndefined();
+
+    const outside = "https://pod.example/agent/proposals/p1.ttl";
+    const deleted: string[] = [];
+    const escaping = (async (input: string | URL | Request, init?: RequestInit) => {
+      if (init?.method === "DELETE") deleted.push(String(input));
+      if (String(input) !== `${container}a/`) return podFetch(input, init);
+      return new Response(`<> a <${LDP}Container>; <${LDP}contains> <${outside}>.`, turtle);
+    }) as typeof fetch;
+    await expect(resetConfirmations(escaping, container, owner)).rejects.toThrow(/cannot read/);
+    expect(deleted).not.toContain(outside);
     expect(await readP2()).toBeUndefined();
   });
 
