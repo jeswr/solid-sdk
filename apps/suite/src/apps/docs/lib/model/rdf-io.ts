@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 // Ported from apps/pod-docs/src/rdf-io.ts.
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate
 /**
@@ -24,15 +25,31 @@ import { ConcurrencyValidatorError, ResourceDeleteError, ResourceWriteError } fr
 export const REVALIDATE_HEADERS = { "cache-control": "no-cache" } as const;
 
 /**
+ * For a document itself. Its whole text is one literal and each earlier version another, so a long
+ * report passes the usual limits (1 MB for a literal, 16 MB in all). Anything that could be saved
+ * must open again.
+ */
+export const DOCUMENT_BUDGET = {
+  maxBytes: 128 * 1024 * 1024,
+  maxTermLength: 32 * 1024 * 1024,
+  maxTotalTermLength: 128 * 1024 * 1024,
+} as const;
+
+/**
  * Fetch + parse a pod RDF document, always revalidating any cached copy.
  *
  * Same contract as `fetchRdf` (errors propagate as `RdfFetchError`; keep the
  * returned `etag` for conditional writes).
  *
  * @param fetchImpl - required account-scoped fetch implementation.
+ * @param budget - {@link DOCUMENT_BUDGET} for a document; otherwise the library's limits.
  */
-export function readRdf(url: string, fetchImpl: typeof fetch): Promise<FetchedRdf> {
-  return fetchRdf(url, { fetch: fetchImpl, headers: REVALIDATE_HEADERS });
+export function readRdf(
+  url: string,
+  fetchImpl: typeof fetch,
+  budget?: typeof DOCUMENT_BUDGET,
+): Promise<FetchedRdf> {
+  return fetchRdf(url, { ...budget, fetch: fetchImpl, headers: REVALIDATE_HEADERS });
 }
 
 export { serializeTurtle };
