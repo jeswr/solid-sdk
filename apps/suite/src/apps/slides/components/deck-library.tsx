@@ -406,9 +406,9 @@ export function DeckLibrary({
       {importing && (
         <ImportDialog
           onClose={() => setImporting(false)}
-          onImport={(deck) => {
+          onOpen={(url) => {
             setImporting(false);
-            onOpen(store.add(deck));
+            onOpen(url);
           }}
         />
       )}

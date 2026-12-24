@@ -386,6 +386,13 @@ export function createDeckRepository(
         })
       ).url;
     },
+    /** Takes back an upload to this presentation that no slide came to show. */
+    async discardImage(deck: string, picture: string) {
+      if (!deck.startsWith(container) || !isUploadedTo(deck, picture))
+        throw new TypeError("This picture was not uploaded to this presentation");
+      const { etag } = await storage.head(picture);
+      await storage.delete(picture, { ifMatch: await strongVersion(picture, etag) });
+    },
     /** Every picture uploaded to a presentation, whether or not a slide still shows it. */
     async pictures(deck: string): Promise<string[]> {
       const found: string[] = [];
