@@ -70,15 +70,12 @@ function inUse(urls: readonly string[]) {
 }
 
 /** Wait, unless the person stops it meanwhile. */
-function until(ready: Promise<void>, signal: AbortSignal | undefined): Promise<void> {
+export function until<T>(ready: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
   if (!signal) return ready;
-  signal.throwIfAborted();
+  if (signal.aborted) return Promise.reject(signal.reason);
   return new Promise((resolve, reject) => {
     const stop = () => reject(signal.reason);
     signal.addEventListener("abort", stop, { once: true });
-    void ready.then(() => {
-      signal.removeEventListener("abort", stop);
-      resolve();
-    });
+    void ready.then(resolve, reject).finally(() => signal.removeEventListener("abort", stop));
   });
 }

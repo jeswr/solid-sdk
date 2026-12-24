@@ -6,6 +6,7 @@
  * changed.
  */
 import type { DriveClient, DriveItem } from "../client/client";
+import type { OfficeBounds } from "../preview/office";
 import { previewKind } from "../view/view";
 import { type Excerpt, excerptOf, fold, foldedHasWords } from "./match";
 import type { FileWords } from "./pdf-text";
@@ -21,7 +22,7 @@ export const MAX_READ_BYTES = 60 * MB;
 const MAX_KEPT = 20_000_000;
 
 /** How far into an Office file a search looks. */
-const EVERYTHING = { sheets: 50, rows: 20_000, slides: 500 };
+const EVERYTHING = { sheets: 50, rows: 20_000, slides: 500, columns: 500, cell: 32_767 };
 
 /** The largest file that is read, by the kind of text in it. */
 const LIMITS: Partial<Record<ReturnType<typeof previewKind>, number>> = {
@@ -55,16 +56,15 @@ export async function wordsOf(
   kind: ReturnType<typeof previewKind>,
   blob: Blob,
   limit: number,
-  office: { sheets: number; rows: number; slides: number },
+  office: OfficeBounds,
 ): Promise<FileWords> {
   if (kind === "pdf") {
     const { readPdf } = await import("./pdf-reader");
     return readPdf(await blob.arrayBuffer(), limit);
   }
   if (kind === "docx" || kind === "xlsx" || kind === "pptx") {
-    const { MAX_OFFICE_TEXT, officePreview } = await import("../preview/office");
-    const text = await officePreview(kind, new Uint8Array(await blob.arrayBuffer()), office);
-    return { text, complete: text !== "" && text.length < MAX_OFFICE_TEXT };
+    const { officeWords } = await import("../preview/office");
+    return officeWords(kind, new Uint8Array(await blob.arrayBuffer()), office);
   }
   const text = decode(new Uint8Array(await blob.arrayBuffer()));
   return { text: text.slice(0, limit), complete: text.length <= limit };
@@ -151,14 +151,15 @@ export async function searchInside<T extends DriveItem>(
         return;
       }
       const kind = previewKind(item.contentType, item.name);
-      const { text, complete } = await wordsOf(kind, blob, TEXT_KEPT, EVERYTHING).then(
-        (words) => ({ text: words.text.replace(/\s+/gu, " "), complete: words.complete }),
-        () => ({ text: "", complete: false }),
-      );
-      kept = { text, complete, folded: fold(text) };
+      const read: FileWords = await wordsOf(kind, blob, TEXT_KEPT, EVERYTHING).catch(() => ({
+        text: "",
+        complete: false,
+      }));
+      const text = read.text.replace(/\s+/gu, " ");
+      kept = { text, complete: read.complete, folded: fold(text) };
       signal.throwIfAborted();
       // Without a version there is no telling when it has changed.
-      if (item.etag || item.modified) keep(cache, key, kept);
+      if (!read.retry && (item.etag || item.modified)) keep(cache, key, kept);
     }
     if (foldedHasWords(kept.folded, words)) {
       found.set(item, excerptOf(kept.text, words));

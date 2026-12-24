@@ -3,6 +3,7 @@
  * Deleting and moving on a slow server: the row goes when the person asks, not many seconds later
  * when the server has done it, and comes back if it couldn't be done.
  */
+import { createUndoStack } from "@jeswr/suite-sdk/undo";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { DriveClient, DriveItem } from "../src/apps/drive/lib/client/client";
 import { act, deferred, h, mount } from "./drive-ui-dom";
@@ -50,13 +51,13 @@ async function leave(
   options?: { undoable?: boolean; noUndo?: boolean },
 ) {
   const end = deferred<readonly DriveItem[]>();
-  let used = () => {};
+  let note = (_live: boolean) => {};
   const done = leavingOf(client).run(
     items,
     async (filed) => {
       const gone = await end.promise;
       if (gone.length > 0 && !options?.noUndo) {
-        used = noteFiled();
+        note = noteFiled();
         filed();
       }
       return gone;
@@ -68,12 +69,12 @@ async function leave(
   finish.push(async () => {
     end.resolve([]);
     await done.catch(() => {});
-    used();
+    note(false);
   });
   return {
     done,
     /** Its Undo has been used. */
-    undone: () => used(),
+    undone: () => note(false),
     end: (gone: readonly DriveItem[]) => act(async () => void (end.resolve(gone), await done)),
     fail: () => act(async () => void (end.reject(new Error("no")), await done.catch(() => {}))),
   };
@@ -193,7 +194,7 @@ it("Ctrl+Z means the newest thing: one done during a slow deletion goes first", 
   const slow = await leave([A]);
   const renamed = noteFiled();
   expect(press(document.body).defaultPrevented).toBe(false);
-  renamed();
+  renamed(false);
   expect(press(document.body).defaultPrevented).toBe(true);
   await slow.end([]);
 });
@@ -222,6 +223,51 @@ it("pressing Ctrl+Z twice during two deletions takes back both", async () => {
   one.undone();
   await two.end([B]);
   expect(mocks.undo).toHaveBeenCalledTimes(2);
+});
+
+// The history takes back one change at a time, and the second press was lost.
+it("waits for the history while it is busy with another change", async () => {
+  await mount(h(List, { items: [A, B] }));
+  const stack = createUndoStack();
+  const [one, two] = [await leave([A]), await leave([B])];
+  press(document.body);
+  press(document.body);
+  const restoring = deferred<void>();
+  const taken: string[] = [];
+  const file = (label: string, change: typeof one) =>
+    stack.push({
+      label,
+      scope: "drive",
+      undo: async () => {
+        change.undone();
+        if (label === "A") await restoring.promise;
+        taken.push(label);
+      },
+    });
+  mocks.undo.mockImplementation(() => stack.undo("drive"));
+  file("A", one);
+  await one.end([A]);
+  file("B", two);
+  await two.end([B]);
+  expect(taken).toEqual([]);
+  restoring.resolve();
+  await vi.waitFor(() => expect(taken).toEqual(["A", "B"]));
+  await vi.waitFor(() => expect(mocks.toast.dismiss).toHaveBeenCalledTimes(2));
+  mocks.undo.mockImplementation(async () => ({ status: "done" }));
+});
+
+it("doesn't take back something else that was done while the history was busy", async () => {
+  await mount(h(List, { items: [A, B] }));
+  const change = await leave([A]);
+  press(document.body);
+  mocks.undo.mockResolvedValueOnce({ status: "busy" });
+  await change.end([A]);
+  const renamed = noteFiled();
+  await vi.waitFor(() =>
+    expect(mocks.toast).toHaveBeenCalledWith(expect.stringContaining("Something else came first")),
+  );
+  expect(mocks.undo).toHaveBeenCalledTimes(1);
+  renamed(false);
 });
 
 it("closing the page while a change runs asks first", async () => {

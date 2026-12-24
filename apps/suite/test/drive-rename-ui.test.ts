@@ -428,6 +428,25 @@ describe("a message while items are copied, moved or deleted", () => {
     }
   });
 
+  it("stops a deletion while the server still hasn't answered", async () => {
+    mocks.toast.loading.mockReturnValue("t1");
+    await mount(tree([A]));
+    mocks.client.stat.mockReturnValueOnce(new Promise(() => {}));
+    vi.useFakeTimers();
+    try {
+      const deleting = actions.trash([A]);
+      await act(async () => vi.advanceTimersByTime(1000));
+      expect(at(A)).toBeNull();
+      await cancel();
+      await act(async () => void (await deleting));
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(mocks.toast).toHaveBeenCalledWith("Nothing was deleted");
+    expect(mocks.toast.error).not.toHaveBeenCalled();
+    expect(at(A)).not.toBeNull();
+  });
+
   it("can't be stopped once originals are being removed", async () => {
     mocks.client.list.mockResolvedValue([]);
     await mount(tree([F]));

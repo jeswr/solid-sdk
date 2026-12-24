@@ -20,6 +20,8 @@ const START_MS = 30_000;
 /** The reader stops itself well before this, unless a file has found a way round that. */
 const READ_MS = 4_000;
 const UNREAD: FileWords = { text: "", complete: false };
+/** The script never came, or stopped: a poor connection rather than the file. */
+const FAILED: FileWords = { ...UNREAD, retry: true };
 
 export async function readPdf(
   bytes: ArrayBuffer,
@@ -36,7 +38,7 @@ export async function readPdf(
     try {
       worker = makeWorker();
     } catch {
-      resolve(UNREAD);
+      resolve(FAILED);
       return;
     }
     const finish = (words: FileWords) => {
@@ -44,14 +46,14 @@ export async function readPdf(
       worker.terminate();
       resolve(words);
     };
-    let timer = setTimeout(finish, START_MS, UNREAD);
+    let timer = setTimeout(finish, START_MS, FAILED);
     worker.onmessage = ({ data }: MessageEvent<FileWords | "ready">) => {
       if (data !== "ready") return finish(data);
       clearTimeout(timer);
       timer = setTimeout(finish, READ_MS, UNREAD);
       worker.postMessage({ bytes, limit } satisfies PdfRequest, [bytes]);
     };
-    worker.onerror = () => finish(UNREAD);
-    worker.onmessageerror = () => finish(UNREAD);
+    worker.onerror = () => finish(FAILED);
+    worker.onmessageerror = () => finish(FAILED);
   });
 }

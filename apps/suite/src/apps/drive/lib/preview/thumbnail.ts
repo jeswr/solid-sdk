@@ -200,7 +200,13 @@ export async function makeThumbnail(
     return lines ? { kind: "text", text: lines } : undefined;
   }
   if (isPage(kind)) {
-    const { text: words } = await wordsOf(kind, blob, 1200, { sheets: 1, rows: 12, slides: 2 });
+    const { text: words } = await wordsOf(kind, blob, 1200, {
+      sheets: 1,
+      rows: 12,
+      slides: 2,
+      columns: 26,
+      cell: 512,
+    });
     // A workbook's words are its sheet's name, then rows that start with their number.
     if (kind === "xlsx")
       return table(

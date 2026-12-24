@@ -6,7 +6,7 @@
  */
 import { toast } from "@jeswr/suite-ui";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
-import { useOptionalUndo } from "@/shell/undo/provider";
+import { type UndoActions, useOptionalUndo } from "@/shell/undo/provider";
 import type { DriveClient, DriveItem } from "../lib/client/client";
 
 type Version = Pick<DriveItem, "url"> & Partial<Pick<DriveItem, "etag" | "modified">>;
@@ -20,21 +20,42 @@ const versionOf = (item: Version) =>
 let actions = 0;
 /** When the changes were filed that Ctrl+Z would still take back. */
 const filings = new Set<number>();
-/** Note that an Undo was filed. The answer is called once it has been used. */
-export function noteFiled(): () => void {
+/** Note that an Undo was filed. The answer tells later whether it can still be used. */
+export function noteFiled(): (live: boolean) => void {
   actions += 1;
   const at = actions;
   filings.add(at);
-  return () => filings.delete(at);
+  return (live) => void (live ? filings.add(at) : filings.delete(at));
+}
+const newestFiling = () => Math.max(0, ...filings);
+
+const BUSY_MS = 250;
+const BUSY_TRIES = 240;
+let undoing = Promise.resolve();
+/** Use the Undo that was filed as number `at`. The history takes back one change at a time. */
+function takeBack(undo: UndoActions, at: number, done: () => void): void {
+  undoing = undoing.then(async () => {
+    for (let tries = 0; filings.has(at); tries += 1) {
+      // The history can only take back its newest change, which is another one by now.
+      if (newestFiling() !== at || tries === BUSY_TRIES) {
+        toast("Something else came first. Press Undo once more to take back the earlier change.");
+        break;
+      }
+      const { status } = await undo.undo().catch(() => ({ status: "failed" }));
+      if (status !== "busy") break;
+      await new Promise((resolve) => setTimeout(resolve, BUSY_MS));
+    }
+    done();
+  });
 }
 
 /** A change that is still being made and will file an Undo of its own. */
 interface Work {
   readonly started: number;
-  /** Whether it filed that Undo: not every server lets a change be taken back. */
-  filed: boolean;
+  /** The number of the Undo it filed: not every server lets a change be taken back. */
+  filed?: number;
   /** What to do with it once it is done, because the person has asked for it back. */
-  wanted?: (outcome: "undo" | "nothing" | "impossible") => void;
+  wanted?: (outcome: "nothing" | "impossible" | number) => void;
 }
 
 const stay = (event: BeforeUnloadEvent) => {
@@ -63,7 +84,7 @@ class Leaving {
   readonly snapshot = () => this.#items;
   /** The change that Ctrl+Z means now, if that is one still being made: the newest not yet asked for. */
   get latest(): Work | undefined {
-    const filed = Math.max(0, ...filings);
+    const filed = newestFiling();
     const works = [...this.#work]
       .filter(({ started }) => started > filed)
       .sort((a, b) => b.started - a.started);
@@ -100,12 +121,12 @@ class Leaving {
     });
     let gone: readonly string[] = [];
     actions += 1;
-    const work: Work = { started: actions, filed: false };
+    const work: Work = { started: actions };
     if (undoable) this.#work.add(work);
     hold(1);
     try {
       const result = await change(() => {
-        work.filed = true;
+        work.filed = newestFiling();
       });
       gone = goneOf(result);
       return result;
@@ -117,7 +138,7 @@ class Leaving {
       });
       this.#work.delete(work);
       hold(-1);
-      work.wanted?.(gone.length === 0 ? "nothing" : work.filed ? "undo" : "impossible");
+      work.wanted?.(gone.length === 0 ? "nothing" : (work.filed ?? "impossible"));
       if (left.length > 0) setTimeout(() => this.#forget(left), SETTLE_MS);
     }
   }
@@ -178,9 +199,10 @@ export function useUndoOfLeaving(client: DriveClient): void {
       if (event.repeat || work.wanted) return;
       const id = toast.loading("Undoing as soon as it's done…");
       work.wanted = (outcome) => {
-        toast.dismiss(id);
-        if (outcome === "undo") void undo.undo();
-        else if (outcome === "impossible") toast("This change can't be undone.");
+        const done = () => toast.dismiss(id);
+        if (typeof outcome === "number") return takeBack(undo, outcome, done);
+        done();
+        if (outcome === "impossible") toast("This change can't be undone.");
       };
     };
     window.addEventListener("keydown", onKey, true);

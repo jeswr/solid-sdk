@@ -48,7 +48,7 @@ import { unconfirmedIdentityMessage } from "../lib/client/commit";
 import { DriveDeletePendingError } from "../lib/client/deletion";
 import { isOwnStorage } from "../lib/client/ownership";
 import { isCheckedTag } from "../lib/client/server-gaps";
-import { DriveOperationInProgressError } from "../lib/client/source-operations";
+import { DriveOperationInProgressError, until } from "../lib/client/source-operations";
 import { documentApp, documentHref } from "../lib/documents/documents";
 import { foreignHrefFor, hrefFor } from "../lib/files/urls";
 import type { FolderColour } from "../lib/model/prefs";
@@ -1303,10 +1303,13 @@ export function useDriveActions() {
         QUIET_MS,
       );
       try {
-        items = await Promise.all(
-          items.map(async (item) =>
-            item.etag !== undefined ? item : { ...item, ...(await client.stat(item.url)) },
+        items = await until(
+          Promise.all(
+            items.map(async (item) =>
+              item.etag !== undefined ? item : { ...item, ...(await client.stat(item.url)) },
+            ),
           ),
+          transfer.watch.signal,
         );
         const result = await refreshAfter(
           client,
@@ -1377,7 +1380,8 @@ export function useDriveActions() {
         );
         if (!result.warnings?.length) filed();
       } catch (error) {
-        toast.error(errorMessage(error, "Couldn't delete"));
+        if (wasCancelled(error)) toast("Nothing was deleted");
+        else toast.error(errorMessage(error, "Couldn't delete"));
       } finally {
         transfer.end();
       }

@@ -54,10 +54,13 @@ class Clock {
   readonly #end = performance.now() + MAX_TIME;
   #steps = 0;
   #codes = 0;
+  /** Set as soon as any words may have been left out. */
+  cut = false;
   /** Counts an entry in a font's table; false once there are too many. */
   code(): boolean {
     this.step();
     this.#codes += 1;
+    if (this.#codes > MAX_CODES) this.cut = true;
     return this.#codes <= MAX_CODES;
   }
   step(): void {
@@ -101,6 +104,7 @@ class Reader {
     const { text } = this;
     const character = text[this.at];
     if (character === undefined || depth > MAX_DEPTH) {
+      if (character !== undefined) this.clock.cut = true;
       this.at = text.length;
       return undefined;
     }
@@ -308,6 +312,7 @@ class PdfFile {
       if (type === "ObjStm") packed.push(stored);
     }
     if (!this.encrypted) for (const stored of packed) this.#unpack(stored);
+    if (this.#objects.size >= MAX_OBJECTS) clock.cut = true;
   }
 
   /** An object's own value; `5 0 R` on its own is a reference. */
@@ -358,7 +363,11 @@ class PdfFile {
 
   /** The contents of a stream, unpacked. Empty when it is packed in a way that isn't read here. */
   data(stored: Stored | undefined): string {
-    if (!stored?.stream || this.#unpacked > MAX_UNPACKED) return "";
+    if (!stored?.stream) return "";
+    if (this.#unpacked > MAX_UNPACKED) {
+      this.clock.cut = true;
+      return "";
+    }
     const filter = this.get(dictOf(stored.value)?.get("Filter"));
     const filters = (Array.isArray(filter) ? filter : filter === undefined ? [] : [filter]).map(
       (entry) => nameOf(this.get(entry)),
@@ -368,11 +377,14 @@ class PdfFile {
     for (const name of filters) {
       if (name === "FlateDecode" || name === "Fl") packed = this.#inflate(packed);
       else if (name === "ASCII85Decode" || name === "A85") {
-        packed = fromAscii85(packed, MAX_UNPACKED - this.#unpacked, this.clock);
+        packed = fromAscii85(packed, MAX_UNPACKED - this.#unpacked + 1, this.clock);
         this.#unpacked += packed.length;
-      } else return "";
+      } else {
+        this.clock.cut = true;
+        return "";
+      }
     }
-    this.#unpacked += packed.length;
+    if (filters.length === 0) this.#unpacked += packed.length;
     return toBinary(packed);
   }
 
@@ -389,6 +401,7 @@ class PdfFile {
         inflate.push(packed.subarray(at, at + 0x4000), at + 0x4000 >= packed.length);
     } catch (error) {
       if (error instanceof OutOfTime) throw error;
+      this.clock.cut = true;
       // A damaged end leaves what came before it readable.
     }
     const whole = new Uint8Array(parts.reduce((size, part) => size + part.length, 0));
@@ -406,7 +419,11 @@ class PdfFile {
     const seen = new Set<Dict>();
     const visit = (value: Value | undefined, inherited: Dict | undefined, depth: number) => {
       const node = this.dict(value);
-      if (!node || seen.has(node) || depth > MAX_DEPTH || pages.length >= MAX_PAGES) return;
+      if (!node || seen.has(node)) return;
+      if (depth > MAX_DEPTH || pages.length >= MAX_PAGES) {
+        this.clock.cut = true;
+        return;
+      }
       seen.add(node);
       const resources = this.dict(node.get("Resources")) ?? inherited;
       const kids = this.get(node.get("Kids"));
@@ -549,17 +566,17 @@ function compositeWidths(file: PdfFile, font: Dict): Font["width"] {
   const standard = Number(file.get(descendant?.get("DW")) ?? 1000);
   const widths = new Map<number, number>();
   const list = file.get(descendant?.get("W"));
-  const entries = Array.isArray(list) ? list.map((entry) => file.get(entry)) : [];
-  for (let n = 0; n + 1 < entries.length; ) {
-    const from = Number(entries[n]);
-    const next = entries[n + 1];
+  const entries = Array.isArray(list) ? list : [];
+  for (let n = 0; n + 1 < entries.length && file.clock.code(); ) {
+    const from = Number(file.get(entries[n]));
+    const next = file.get(entries[n + 1]);
     if (Array.isArray(next)) {
-      for (const [index, width] of next.entries())
-        if (file.clock.code()) widths.set(from + index, Number(width));
+      for (let index = 0; index < next.length && file.clock.code(); index += 1)
+        widths.set(from + index, Number(file.get(next[index])));
       n += 2;
     } else {
       const last = Math.min(Number(next), from + 0xffff, LAST_CODE);
-      const width = Number(entries[n + 2]);
+      const width = Number(file.get(entries[n + 2]));
       for (let code = from; code <= last && file.clock.code(); code += 1) widths.set(code, width);
       n += 3;
     }
@@ -575,7 +592,10 @@ function compositeWidths(file: PdfFile, font: Dict): Font["width"] {
 function simpleWidths(file: PdfFile, font: Dict): Font["width"] {
   const first = Number(file.get(font.get("FirstChar")) ?? 0);
   const list = file.get(font.get("Widths"));
-  const widths = Array.isArray(list) ? list.map((entry) => Number(file.get(entry))) : [];
+  // A code is one byte.
+  const widths = (Array.isArray(list) ? list.slice(0, 256) : []).map((entry) =>
+    Number(file.get(entry)),
+  );
   // The fonts that every reader has come without widths; half the letter size is about right.
   return (raw) =>
     [...raw].reduce((sum, code) => sum + (widths[code.charCodeAt(0) - first] ?? 500), 0) / 1000;
@@ -593,6 +613,8 @@ function readFont(file: PdfFile, font: Dict | undefined): Font {
   if (composite)
     return {
       decode: (raw) => {
+        // Its codes mean nothing without a table of its own.
+        if (table.size === 0) file.clock.cut = true;
         let out = "";
         for (let at = 0; at + 1 < raw.length; at += 2)
           out += table.get(codeOf(raw.slice(at, at + 2))) ?? "";
@@ -606,7 +628,8 @@ function readFont(file: PdfFile, font: Dict | undefined): Font {
   const named = new Map<number, string>();
   let code = 0;
   const differences = file.get(dictOf(encoding)?.get("Differences"));
-  for (const entry of Array.isArray(differences) ? differences : []) {
+  // At most a name for each code that one byte can be, and a number before each.
+  for (const entry of Array.isArray(differences) ? differences.slice(0, 512) : []) {
     if (typeof entry === "number") code = entry;
     else if (entry instanceof Name) {
       named.set(code, glyph(entry.name));
@@ -653,6 +676,7 @@ function drawnText(
   const show = (value: Value | undefined) => {
     if (!(value instanceof Bytes)) return true;
     const raw = value.raw.slice(0, MAX_STRING);
+    if (raw !== value.raw) file.clock.cut = true;
     drawn += font.width(raw) * size;
     return add(font.decode(raw));
   };
@@ -727,7 +751,9 @@ function drawnText(
       case "Do": {
         const form = file.stored(file.dict(resources?.get("XObject"))?.get(nameOf(last) ?? ""));
         const dict = dictOf(form?.value);
-        if (depth < MAX_FORMS && nameOf(file.get(dict?.get("Subtype"))) === "Form")
+        if (nameOf(file.get(dict?.get("Subtype"))) !== "Form") break;
+        if (depth >= MAX_FORMS) file.clock.cut = true;
+        else
           drawnText(
             file,
             file.data(form),
@@ -746,7 +772,10 @@ function drawnText(
 
 /** Hands over the text of each page, until `add` has had enough. */
 function drawPages(file: PdfFile, add: (text: string) => boolean): void {
-  if (file.encrypted) return;
+  if (file.encrypted) {
+    file.clock.cut = true;
+    return;
+  }
   const fonts = new Map<Dict, Font>();
   for (const { page, resources } of file.pages()) {
     const contents = file.stored(page.get("Contents"));
@@ -762,6 +791,8 @@ export interface FileWords {
   readonly text: string;
   /** Whether that is all the text there is; a scan or a locked file has none that can be read. */
   readonly complete: boolean;
+  /** That it was no fault of the file, so it is worth trying again. */
+  readonly retry?: boolean;
 }
 
 /** At most `limit` characters of a PDF's text. */
@@ -773,11 +804,11 @@ export function pdfText(bytes: Uint8Array, limit: number): FileWords {
     length += text.length;
     return length < limit;
   };
-  let complete = true;
+  const clock = new Clock();
   try {
-    drawPages(new PdfFile(bytes, new Clock()), add);
+    drawPages(new PdfFile(bytes, clock), add);
   } catch {
-    complete = false;
+    clock.cut = true;
     // It took too long, or is damaged. What was read until then can still be found.
   }
   const text = parts
@@ -789,5 +820,5 @@ export function pdfText(bytes: Uint8Array, limit: number): FileWords {
     .replace(/(\p{L})[-\u00ad]\n(\p{Ll})/gu, "$1$2")
     .toWellFormed()
     .trim();
-  return { text, complete: complete && length < limit && text !== "" };
+  return { text, complete: !clock.cut && length < limit && text !== "" };
 }

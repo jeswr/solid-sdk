@@ -102,6 +102,85 @@ describe("whether that is all of it", () => {
   });
 });
 
+// Search said "No results" for a word on page 501.
+describe("a file of which only a part was read", () => {
+  const more = (kids: string, objects: Record<number, string>) =>
+    page(text("(start) Tj"), {
+      objects: { 2: `<< /Type /Pages /Kids [3 0 R ${kids}] >>`, ...objects },
+    });
+  const leaf = (contents: string) =>
+    `<< /Type /Page /Contents ${contents} /Resources << /Font << /F1 5 0 R >> >> >>`;
+  const ids = (count: number) => Array.from({ length: count }, (_, n) => n + 10);
+  const pages = (count: number, contents: string) =>
+    Object.fromEntries(ids(count).map((id) => [id, leaf(contents)]));
+  const kids = (count: number) =>
+    ids(count)
+      .map((id) => `${id} 0 R`)
+      .join(" ");
+  const nested = (depth: number) => `${"[".repeat(depth)}(x)${"]".repeat(depth)}`;
+  const forms = Object.fromEntries(
+    ids(7).map((id) => [
+      id,
+      stream(
+        `${text(`(form ${id}) Tj`)} /X Do`,
+        `/Subtype /Form /Resources << /Font << /F1 5 0 R >> /XObject << /X ${id + 1} 0 R >> >>`,
+      ),
+    ]),
+  );
+  it.each<[string, string]>([
+    ["pages after the 500th", more(kids(500), pages(500, "4 0 R"))],
+    [
+      "a page packed another way",
+      more("10 0 R", { 10: leaf("11 0 R"), 11: stream("x", "/Filter /LZWDecode") }),
+    ],
+    [
+      "a damaged page",
+      more("10 0 R", { 10: leaf("11 0 R"), 11: stream("x9x9x9", "/Filter /FlateDecode") }),
+    ],
+    [
+      "more than is unpacked",
+      more(kids(18), { ...pages(18, "8 0 R"), 8: flate(`${" ".repeat(1024 * 1024)}`) }),
+    ],
+    [
+      "a font without a table",
+      more("10 0 R", { 10: leaf("4 0 R").replace("5 0 R", "11 0 R"), 11: "<< /Subtype /Type0 >>" }),
+    ],
+    [
+      "too many objects",
+      `${page(text("(start) Tj"))}\n${Array.from({ length: 100_000 }, (_, n) => `${n + 6} 0 obj 1`).join("\n")}`,
+    ],
+    ["a very long string", page(text(`(${"a".repeat(70_000)}) Tj`))],
+    ["lists within lists", page(text(`(start) Tj ${nested(50)} TJ`))],
+    [
+      "pages too deep in the tree",
+      more("10 0 R", {
+        ...Object.fromEntries(
+          ids(45).map((id) => [id, `<< /Type /Pages /Kids [${id + 1} 0 R] >>`]),
+        ),
+        55: leaf("4 0 R"),
+      }),
+    ],
+    [
+      "drawings within drawings",
+      page(`${text("(start) Tj")} /X Do`, {
+        objects: forms,
+        resources: "/XObject << /X 10 0 R >>",
+      }),
+    ],
+  ])("says so for %s", (_, file) => {
+    const words = pdfText(bytes(file), 100_000);
+    expect(words.text).not.toBe("");
+    expect(words.complete).toBe(false);
+  });
+
+  it("but reads ten megabytes that are unpacked", () => {
+    // Only the amount counts here, not how fast this machine is.
+    vi.spyOn(performance, "now").mockReturnValue(0);
+    const file = more(kids(10), { ...pages(10, "8 0 R"), 8: flate(" ".repeat(1024 * 1024)) });
+    expect(pdfText(bytes(file), 1000)).toEqual({ text: "start", complete: true });
+  });
+});
+
 it("takes no text from the names that every JavaScript object has", () => {
   const font =
     "<< /Subtype /Type1 /Encoding << /Differences [65 /constructor /aconstructor /b] >> >>";

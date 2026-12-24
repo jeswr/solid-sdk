@@ -41,12 +41,18 @@ export function useOfferUndo() {
       return;
     }
     if (description) toast(description, { duration: OFFER_MS });
-    const used = noteFiled();
+    const note = noteFiled();
     history.current.push({
       label,
       undo: async () => {
-        used();
-        if (!(await undo({ quiet: true }))) throw new Error("Not everything could be put back");
+        note(false);
+        try {
+          if (!(await undo({ quiet: true }))) throw new Error("Not everything could be put back");
+        } catch (error) {
+          // It stays in the history, to be tried again.
+          note(true);
+          throw error;
+        }
       },
     });
   }, []);

@@ -12,6 +12,7 @@ const worker = {
 };
 const make = () => worker as unknown as Worker;
 const unread = { text: "", complete: false };
+const failed = { ...unread, retry: true };
 const words = { text: "lease", complete: true };
 beforeEach(() => void vi.useFakeTimers());
 afterEach(() => {
@@ -46,14 +47,14 @@ it("stops a file that never ends, but waits longer for the script itself", async
 it.each(["onerror", "onmessageerror"] as const)("gives no words after %s", async (event) => {
   const reading = readPdf(new ArrayBuffer(4), 10, make);
   worker[event]?.();
-  expect(await reading).toEqual(unread);
+  expect(await reading).toEqual(failed);
 });
 
 it("gives no words when no worker can be made, and reads here where there are none", async () => {
   const refuse = () => {
     throw new Error("refused");
   };
-  expect(await readPdf(new ArrayBuffer(4), 10, refuse)).toEqual(unread);
+  expect(await readPdf(new ArrayBuffer(4), 10, refuse)).toEqual(failed);
   expect(await readPdf(new ArrayBuffer(4), 10, null)).toEqual(unread);
 });
 

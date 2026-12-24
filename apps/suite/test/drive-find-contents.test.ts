@@ -235,6 +235,23 @@ describe("searching inside files", () => {
     expect(await count("start")).toBe(1);
   });
 
+  it("tries a file again when its reader couldn't be loaded", async () => {
+    vi.doMock("../src/apps/drive/lib/find/pdf-reader", () => ({
+      readPdf: async () => ({ text: "", complete: false, retry: true }),
+    }));
+    try {
+      const { client, readLimited } = reader({ "a.pdf": pdf });
+      const search = () => searchInside(client, [file("a.pdf")], ["lantern"], { signal: live() });
+      expect((await search()).unsearched).toBe(1);
+      vi.doUnmock("../src/apps/drive/lib/find/pdf-reader");
+      vi.resetModules();
+      expect((await search()).hits).toHaveLength(1);
+      expect(readLimited).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.doUnmock("../src/apps/drive/lib/find/pdf-reader");
+    }
+  });
+
   it("counts files of unknown size as large until they are read", async () => {
     const body = "x".repeat(9 * MB);
     const readLimited = vi.fn(async () => new Blob([body]));
