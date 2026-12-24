@@ -749,3 +749,23 @@ it("can only be looked at when its owner lets anyone read it, and is never saved
   expect(screen.queryByRole("button", { name: "Rectangle" })).toBeNull();
   expect(http.mock.calls.every(([, init]) => (init?.method ?? "GET") !== "PUT")).toBe(true);
 });
+
+it("styles what a tool will draw, not what was chosen before it", () => {
+  // The pen's colour used to go to the shape that was still selected.
+  render(
+    <BoardEditor
+      board={board}
+      repository={{ save: vi.fn() } as unknown as BoardAccess}
+      onBack={() => {}}
+      onChange={() => {}}
+      retain={() => {}}
+      onCopy={() => {}}
+      hasDraft={false}
+    />,
+  );
+  draw();
+  expect(screen.getByLabelText("Shape height")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Pen (P)" }));
+  expect(screen.queryByLabelText("Shape height")).toBeNull();
+  expect(screen.queryByRole("group", { name: "Fill colour" })).toBeNull();
+});

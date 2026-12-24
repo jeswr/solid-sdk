@@ -1387,6 +1387,12 @@ export function BoardEditor({
         (root.current?.clientHeight ?? 500) / 2,
       ]),
     );
+  /** Colours and widths are then chosen for what will be drawn, not for what was selected. */
+  const chooseTool = (next: Tool) => {
+    setTool(next);
+    // Two shapes stay chosen for the arrow, which can join them.
+    if (isDrawing(next) && next !== "arrow") setSelection([]);
+  };
   const selectAll = () => {
     const now = current.current.present;
     setTool("select");
@@ -1483,7 +1489,7 @@ export function BoardEditor({
         });
     }
     const chosen = event.shiftKey ? undefined : TOOLS.find((t) => t.key.toLowerCase() === key);
-    if (chosen && chosen.id !== "image") does(() => setTool(chosen.id));
+    if (chosen && chosen.id !== "image") does(() => chooseTool(chosen.id));
   };
   const actualSize = () => zoom(1 / view.zoom);
   /** The drawing to hand over: all of it, or the chosen shapes when that is asked for. */
@@ -1558,7 +1564,7 @@ export function BoardEditor({
   const live = useRef({} as Record<string, (...args: never[]) => void>);
   const handlers = {
     onTool: (next: Tool, byPointer: boolean) => {
-      setTool(next);
+      chooseTool(next);
       if (byPointer) root.current?.focus({ preventScroll: true });
     },
     onKeep: () => setKeep((value) => !value),
