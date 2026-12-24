@@ -264,19 +264,36 @@ test("the song that was pressed stays in view when the player appears", async ({
     .nth(index)
     .getByRole("button", { name: /^Pause / });
   await expect(pressed).toBeFocused();
-  const box = await rows(page).nth(index).locator("strong").boundingBox();
-  const bar = await player(page).boundingBox();
-  if (!box || !bar) throw new Error("Not on the page");
-  expect(box.y + box.height).toBeLessThanOrEqual(bar.y);
-  // The player grows when it has something to say. "Loading song…" used to cover the pressed row,
-  // for a moment that depends on the machine, so this makes the player taller itself.
-  const covered = await player(page).evaluate(async (bar, index) => {
-    bar.style.paddingTop = `${Number.parseFloat(getComputedStyle(bar).paddingTop) + 40}px`;
-    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    const name = document.querySelectorAll(".mus-row")[index]?.querySelector("strong");
-    return (name?.getBoundingClientRect().bottom ?? 0) - bar.getBoundingClientRect().top;
-  }, index);
-  expect(covered).toBeLessThanOrEqual(0);
+  // How far the player reaches over the song's name, at most, in the frames that are painted. The
+  // player grows for "Loading song…" just now, and an intersection observer takes both positions in
+  // the frame itself, after the page has reacted to the new size.
+  const covered = (frames: number, taller = 0) =>
+    player(page).evaluate(
+      async (bar, { index, frames, taller }) => {
+        bar.style.paddingTop = `${Number.parseFloat(getComputedStyle(bar).paddingTop) + taller}px`;
+        let most = Number.NEGATIVE_INFINITY;
+        for (let frame = 0; frame < frames; frame++) {
+          const name = document.querySelectorAll(".mus-row")[index]?.querySelector("strong");
+          if (!name) throw new Error("The song is not on the page");
+          const seen = await new Promise<IntersectionObserverEntry[]>((resolve) => {
+            const observer = new IntersectionObserver((entries) => {
+              observer.disconnect();
+              resolve(entries);
+            });
+            observer.observe(name);
+            observer.observe(bar);
+          });
+          const at = (element: Element) =>
+            seen.find((entry) => entry.target === element)?.boundingClientRect;
+          most = Math.max(most, (at(name)?.bottom ?? Infinity) - (at(bar)?.top ?? 0));
+        }
+        return most;
+      },
+      { index, frames, taller },
+    );
+  expect(await covered(60)).toBeLessThanOrEqual(0);
+  // Whatever the player has to say, and however long it says it.
+  expect(await covered(3, 40)).toBeLessThanOrEqual(0);
 });
 
 test("a downloaded album plays from this device, and can be removed from it", async ({ page }) => {
