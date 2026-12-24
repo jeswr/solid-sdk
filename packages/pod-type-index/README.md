@@ -98,6 +98,10 @@ Discovery retains support for legacy untyped indexes. Bootstrap requires reporte
 `allow` (a publicly listed one, to a session that signs only after a 401), the root's own access document may report
 them instead. A private document is then created only in a folder that does report them, which shows that anonymous
 readers are refused there (not that no other agent has access: use `checkOwnerOnly` for that); otherwise registration fails with `forbidden` and may leave an empty `settings/`.
+A server that reports `allow` nowhere (Community Solid Server with ACP) leaves both questions to the optional
+`ownerOnlyInside(container, signal)`, which answers from the access documents, for example with
+`checkOwnerOnlyAuto({ …, url: container, forNewMember: true })` from `@jeswr/pod-access`. Without it registration on
+such a pod fails with `forbidden` unless the index exists. It is never asked where the server did report access.
 Only a confirmed 404 permits creation. `storage.create` uses a decoded `name` when it reproduces
 the target URL and `exactUrl` when encoding the name would change a link. Both use a Solid PUT
 with `If-None-Match: *`. Edits require a strong observed ETag and `writeRdf` with `ifMatch`;

@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Claude Sonnet 5.5
 import { isSafeAbsoluteIri } from "@jeswr/model-runtime";
 import type { RdfReadResult, ReadResult, StorageClient } from "@jeswr/storage-client";
@@ -28,7 +29,7 @@ import {
   serialize,
   TYPE,
 } from "./rdf.js";
-import type { FoundRegistration, TypeSource } from "./types.js";
+import type { FoundRegistration, TypeIndexOptions, TypeSource } from "./types.js";
 
 // Hoisted (not inline) for bundler-lexer safety; no `g`/`y` flag, so no shared `lastIndex` state.
 const STRONG_ETAG_PATTERN = /^"[\x21\x23-\x7E\x80-\xFF]*"$/;
@@ -102,7 +103,11 @@ function rawCount(subject: Resource, predicate: string): number {
   ).size;
 }
 
-export function solidIndex(storage: StorageClient, profile: string) {
+export function solidIndex(
+  storage: StorageClient,
+  profile: string,
+  ownerOnlyInside?: TypeIndexOptions["ownerOnlyInside"],
+) {
   const normalized = requireScoped(storage, profile);
   const profileUrl = documentUrl(normalized);
   if (!isSafeAbsoluteIri(storage.root) || !isSafeAbsoluteIri(profile)) {
@@ -216,11 +221,16 @@ export function solidIndex(storage: StorageClient, profile: string) {
   const owns = (allow: Awaited<ReturnType<StorageClient["head"]>>["allow"]) =>
     Boolean(allow?.write && allow.control);
 
+  /** Only a plain `true` from the caller's check counts; without a check nothing is known. */
+  const judgedOwnerOnly = async (container: string, signal: AbortSignal) =>
+    ownerOnlyInside !== undefined && (await ownerOnlyInside(container, signal)) === true;
+
   /**
    * Refuse to bootstrap unless the session shows Write and Control on the storage root. On a root
    * anyone may list, a session that signs requests only after a 401 is answered as anonymous, and
    * storage-client then reports no `allow` at all. The root's own access document settles it when
-   * its answer shows those modes. Returns whether that was needed.
+   * its answer shows those modes. A server that never reports `allow` (Community Solid Server with
+   * ACP) leaves the question to `ownerOnlyInside`. Returns whether the root itself was silent.
    */
   async function requireOwner(signal: AbortSignal): Promise<boolean> {
     const root = await storage.head(storage.root, { signal });
@@ -228,7 +238,9 @@ export function solidIndex(storage: StorageClient, profile: string) {
     const document = root.links.get("acl")?.[0]?.target;
     if (root.allow === null && document !== undefined && storage.isWithinStorage(document)) {
       try {
-        if (owns((await storage.head(document, { signal })).allow)) return true;
+        const { allow } = await storage.head(document, { signal });
+        if (owns(allow)) return true;
+        if (allow === null && (await judgedOwnerOnly(storage.root, signal))) return true;
       } catch (cause) {
         if (![401, 403, 404].includes((cause as Partial<StorageError>)?.status as number))
           throw cause;
@@ -266,9 +278,13 @@ export function solidIndex(storage: StorageClient, profile: string) {
       await storage.create(storage.root, null, { kind: "container", name: "settings", signal });
     }
     // Such a session gets its own `allow` only where an anonymous request is refused. Without one
-    // here, the root passes its public access on and a private document would be public too.
-    if (secret && anonymous && !owns((await storage.head(parent, { signal })).allow))
-      throw error("forbidden", document.url, "PUT");
+    // here, the root passes its public access on and a private document would be public too, unless
+    // the server never reports one and the caller's check finds the folder to be the owner's alone.
+    if (secret && anonymous) {
+      const { allow } = await storage.head(parent, { signal });
+      if (!owns(allow) && !(allow === null && (await judgedOwnerOnly(parent, signal))))
+        throw error("forbidden", document.url, "PUT");
+    }
     // Keep named creates for adapters that handle conventional settings files.
     // Linked URLs can contain characters such as ":" that name encoding changes.
     const name = decodeURIComponent(document.url.slice(parent.length));

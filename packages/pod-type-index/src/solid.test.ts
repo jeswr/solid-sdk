@@ -1,12 +1,13 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { createSolidBackend } from "@jeswr/storage-client/solid";
 import { NS } from "@jeswr/suite-vocab";
 import { Writer } from "n3";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createTypeIndex } from "./index.js";
+import { createTypeIndex, type TypeIndexOptions } from "./index.js";
 import { createMemoryStorage as testingMemory } from "./testing.js";
 
 const ROOT = "https://pod.example/alice/";
@@ -26,10 +27,10 @@ const fail = (code: ConstructorParameters<typeof StorageError>[0], status: numbe
 async function put(storage: StorageClient, url: string, body: string, contentType = "text/turtle") {
   await storage.write(url, prefix + body, { contentType, ifMatch: "*" });
 }
-async function setup(card = "") {
+async function setup(card = "", more: Partial<TypeIndexOptions> = {}) {
   const storage = testingMemory({ root: ROOT });
   await put(storage, CARD, card);
-  const index = createTypeIndex({ storage, features: storage.features, profile: WEBID });
+  const index = createTypeIndex({ storage, features: storage.features, profile: WEBID, ...more });
   return { storage, index };
 }
 async function linkLegacy(storage: StorageClient, body = reg()) {
@@ -453,9 +454,15 @@ describe("Solid discovery and bootstrap adversarial cases", () => {
         root = null,
         settings = Owner,
         document = `${ROOT}.acl`,
-      }: { root?: unknown; settings?: unknown; document?: string } = {},
+        ownerOnlyInside,
+      }: {
+        root?: unknown;
+        settings?: unknown;
+        document?: string;
+        ownerOnlyInside?: TypeIndexOptions["ownerOnlyInside"];
+      } = {},
     ) {
-      const made = await setup();
+      const made = await setup("", ownerOnlyInside && { ownerOnlyInside });
       const original = made.storage.head;
       vi.spyOn(made.storage, "head").mockImplementation(async (url, opts) => {
         if (url === document) {
@@ -513,6 +520,65 @@ describe("Solid discovery and bootstrap adversarial cases", () => {
       create.mockClear();
       await expect(index.register(CLASS, LOCATION)).rejects.toMatchObject({ code: "forbidden" });
       expect(create).not.toHaveBeenCalled();
+    });
+
+    describe("on a server that reports access nowhere, as with ACP", () => {
+      const silent = { root: null, settings: null };
+
+      it("asks the caller about the root and the settings folder, and then creates", async () => {
+        const ownerOnlyInside = vi.fn(async () => true);
+        const { index } = await listed(null, { ...silent, ownerOnlyInside });
+        await index.register(CLASS, LOCATION);
+        expect(await index.find(CLASS)).toEqual([LOCATION.container]);
+        const asked = ownerOnlyInside.mock.calls as unknown as [string, AbortSignal][];
+        expect(new Set(asked.map(([url]) => url))).toEqual(new Set([ROOT, `${ROOT}settings/`]));
+        expect(asked.every(([, signal]) => signal instanceof AbortSignal)).toBe(true);
+      });
+
+      it.each([
+        ["no", false],
+        ["something that is not a plain yes", { private: false }],
+      ])("creates nothing when the caller answers %s about the root", async (_name, answer) => {
+        const ownerOnlyInside = async () => answer as boolean;
+        const { index, create } = await listed(null, { ...silent, ownerOnlyInside });
+        await expect(index.register(CLASS, LOCATION)).rejects.toMatchObject({ code: "forbidden" });
+        expect(create).not.toHaveBeenCalled();
+      });
+
+      it("creates no private document when only the settings folder is open to others", async () => {
+        const ownerOnlyInside = async (url: string) => url === ROOT;
+        const { index, create } = await listed(null, { ...silent, ownerOnlyInside });
+        await expect(index.register(CLASS, LOCATION)).rejects.toMatchObject({ code: "forbidden" });
+        expect(create.mock.calls.map(([parent]) => parent)).toEqual([ROOT]);
+      });
+
+      it("rejects with what the caller's check throws", async () => {
+        const ownerOnlyInside = async () => {
+          throw fail("unavailable" as never, 503);
+        };
+        const { index, create } = await listed(null, { ...silent, ownerOnlyInside });
+        await expect(index.register(CLASS, LOCATION)).rejects.toMatchObject({ status: 503 });
+        expect(create).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ["the root", Owner, { root: Listed, settings: Owner }],
+        ["the root's access document", { ...Owner, control: false }, silent],
+        ["the settings folder", Owner, { root: null, settings: Listed }],
+      ])("never lets the caller overrule what the server says of %s", async (_n, access, more) => {
+        const ownerOnlyInside = vi.fn(async () => true);
+        const { index } = await listed(access, { ...more, ownerOnlyInside });
+        await expect(index.register(CLASS, LOCATION)).rejects.toMatchObject({ code: "forbidden" });
+        expect(ownerOnlyInside).not.toHaveBeenCalled();
+      });
+
+      it("does not ask when the root's access document cannot be read", async () => {
+        const ownerOnlyInside = vi.fn(async () => true);
+        const denied = fail("forbidden", 403);
+        const { index } = await listed(denied, { ...silent, ownerOnlyInside });
+        await expect(index.register(CLASS, LOCATION)).rejects.toMatchObject({ code: "forbidden" });
+        expect(ownerOnlyInside).not.toHaveBeenCalled();
+      });
     });
   });
 

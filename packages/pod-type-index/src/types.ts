@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import type { Features } from "@jeswr/storage-capabilities";
 import type { CreateOptions, StorageClient } from "@jeswr/storage-client";
 
@@ -38,6 +39,16 @@ export interface TypeIndexOptions {
    * which StorageClient does not expose. There is no global-fetch fallback.
    */
   fetch?: typeof fetch;
+  /**
+   * Whether something newly created in `container` could be reached by the signed-in person alone,
+   * who also controls the container. Solid only, and asked only where the server reports nothing
+   * about the session's own access, as Community Solid Server does with ACP: without it, a pod
+   * there that has no index yet cannot be given one. Answer from the access documents, for example
+   * `checkOwnerOnlyAuto({ …, url: container, forNewMember: true })` in `@jeswr/pod-access`, and
+   * answer `true` only when it found the container private. Anything else creates nothing; what it
+   * throws, `register` rejects with.
+   */
+  ownerOnlyInside?: (container: string, signal: AbortSignal) => Promise<boolean>;
 }
 
 /**
