@@ -62,6 +62,8 @@ test("a reaction says who chose it, and the list has everyone", async ({ page })
   await openStory(page, "Lisbon weekend");
   const message = page.getByRole("article").filter({ hasText: "tile museum be non-negotiable" });
   const chip = message.getByRole("button", { name: "👍 1 reaction, including you", exact: true });
+  // The explanation is for the keyboard: focus alone, without a key pressed, does not show it.
+  await page.keyboard.press("Tab");
   await chip.focus();
   await expect(page.getByRole("tooltip")).toHaveText("You reacted with 👍");
   await page.keyboard.press("Escape");

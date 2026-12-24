@@ -19,7 +19,8 @@ test.beforeEach(async ({ page }) => {
   await resetChatDemo(page);
 });
 async function accessible(page: Page) {
-  await expect(page).toHaveTitle("Chat · Solid Suite");
+  // "Book club · Chat" with a conversation open, "Chat · Solid Suite" without.
+  await expect(page).toHaveTitle(/· Chat$|^Chat · /);
   // Radix animates the closing portal; wait for its content to leave the DOM
   // before scanning the full page (keep every axe rule enabled).
   await expect(page.locator("[data-radix-popper-content-wrapper]")).toHaveCount(0);
