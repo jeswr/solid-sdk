@@ -191,9 +191,17 @@ test("an earlier version comes back from the pod", async () => {
   await page.goto("/slides");
   await page.getByRole("button", { name: "Barn dance", exact: true }).click();
   await slideTitle(page).click();
+  // The copy is made behind the save, and a reload would interrupt it.
+  const kept = page.waitForResponse(
+    (response) =>
+      response.request().method() === "PUT" &&
+      /\/\.versions\/.*\/index\.ttl$/.test(response.url()) &&
+      response.ok(),
+  );
   await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.type("Not this");
   await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await kept;
   await settled(page);
   await page.reload();
   await page.getByRole("button", { name: "File", exact: true }).click();
@@ -219,9 +227,18 @@ test("a deleted presentation can be taken back from Trash", async () => {
   await page.goto("/slides");
   await page.getByRole("button", { name: "Options for Apple day", exact: true }).click();
   await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+  // It moves once it can no longer be undone.
+  const moved = page.waitForResponse(
+    (response) =>
+      response.request().method() === "DELETE" &&
+      response.url().includes("/slides/") &&
+      response.ok(),
+    { timeout: 40_000 },
+  );
   await expect(page.getByText("Deleted “Apple day”")).toBeVisible();
   await page.mouse.move(0, 0);
-  await expect(page.getByText("Deleted “Apple day”")).toBeHidden();
+  await moved;
+  await settled(page);
   const restore = page.getByRole("button", { name: "Restore: Apple day", exact: true });
   await expect(async () => {
     await page.goto("/drive/trash");
