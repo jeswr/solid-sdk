@@ -468,6 +468,9 @@
   border-top: 1px solid var(--border);
   background: var(--surface);
 }
+.dark .hlt-sheet form .hlt-form-actions {
+  background: var(--surface-3);
+}
 .hlt-save-status {
   position: fixed;
   bottom: var(--space-4);

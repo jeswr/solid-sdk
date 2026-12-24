@@ -1593,6 +1593,9 @@ button.mon-chip:not(:disabled):hover {
   border-top: 1px solid var(--border);
   background: var(--surface);
 }
+.dark .mon-entry-actions {
+  background: var(--surface-3);
+}
 .mon-entry-actions > :first-child {
   flex: 1;
 }

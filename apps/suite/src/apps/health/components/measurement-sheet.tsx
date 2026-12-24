@@ -460,8 +460,7 @@ export function MeasurementSheet({
             </p>
           )}
           <p className="hlt-muted hlt-small">
-            Type an earlier time as “yesterday 8am”. Dates without a time use your current local
-            time for today, or local noon for other dates.
+            A day without a time is saved as now for today, and as noon for any other day.
           </p>
           <p role="alert">{form.formState.errors.at?.message}</p>
           <label htmlFor="hlt-note">Note (optional)</label>

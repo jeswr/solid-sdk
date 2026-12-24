@@ -294,7 +294,7 @@ it("saves them, reads them back and gives them to another health app", async () 
 it("opens the page of each from search", () => {
   const folder = `${ROOT}health/`;
   for (const id of ["glucose", "temperature", "oxygen", "height"])
-    expect(healthHref(`${folder}observations/2026-11.ttl#abc-${id}`, folder)).toBe(
+    expect(healthHref(`${folder}observations/2026-11.ttl#reading-${id}`, folder)).toBe(
       `/health/m/${id}`,
     );
 });
