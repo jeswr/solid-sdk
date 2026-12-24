@@ -32,10 +32,11 @@ function photosAsked(page: Page): Set<string> {
   return urls;
 }
 /** What the server answers someone who isn't signed in. */
-async function strangerGets(browser: Browser, url: string): Promise<number> {
-  const context = await browser.newContext({ ignoreHTTPSErrors: true });
+async function strangerGets(browser: Browser, url: string): Promise<number | undefined> {
+  const context = await newContext(browser);
   try {
-    return (await context.request.get(url)).status();
+    const page = await context.newPage();
+    return (await page.goto(url))?.status();
   } finally {
     await context.close();
   }
@@ -139,7 +140,7 @@ test("Journal brings in another app's file, photo and all", async ({ page }) => 
   await button(page, "Swallows").click();
   const reader = page.locator(".jn-reader");
   await expect(reader).toContainText("They left this morning.");
-  await expect(reader).toContainText("14 August 2023");
+  await expect(reader).toContainText("August 14, 2023");
   await expect(reader.getByRole("img")).toBeVisible();
   await button(page, "Close").click();
   const wordless = page.locator(".jn-entry").filter({ hasText: /^Photo/ });
