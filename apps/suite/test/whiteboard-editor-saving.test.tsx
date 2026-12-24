@@ -1,10 +1,18 @@
 // AUTHORED-BY Claude Opus 5.6
 import { createRequire } from "node:module";
-import { addElement, emptyScene, imageReference, rectangle } from "@jeswr/excalidraw-scene";
+import {
+  addElement,
+  emptyScene,
+  imageReference,
+  rectangle,
+  serializeScene,
+} from "@jeswr/excalidraw-scene";
+import { serializeScene as describeScene } from "@jeswr/solid-drawing";
 import { StorageError } from "@jeswr/storage-client";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import "./drive-ui-dom";
 import { BoardEditor } from "../src/apps/whiteboard/components/editor";
+import { SharedBoardView } from "../src/apps/whiteboard/components/shared-board";
 import { WhiteboardApp } from "../src/apps/whiteboard/components/whiteboard-app";
 import { activateDraftOwner, BoardDrafts, PICTURE_ROOM } from "../src/apps/whiteboard/lib/drafts";
 import { BoardCanvasError } from "../src/apps/whiteboard/lib/drawing-io";
@@ -624,4 +632,74 @@ it("deletes at once, names the board and can undo", async () => {
   expect(screen.getByText("Deleted “Plan”")).toBeTruthy();
   await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Undo" })));
   expect(screen.getByRole("article", { name: "Plan" })).toBeTruthy();
+});
+
+it("sends the last edit to someone else's board before letting go of their pod", async () => {
+  const id = "https://bob.example/whiteboards/b1.ttl";
+  const files = [id, id.replace(".ttl", ".excalidraw")] as const;
+  const description = describeScene(id, { sceneDocument: files[1], title: "Bob’s plan" } as never);
+  const order: string[] = [];
+  const signedIn = (async (url: RequestInfo | URL, init: RequestInit = {}) => {
+    if (init.method === "PUT") {
+      order.push("saved");
+      return new Response(null, { status: 204, headers: { etag: '"2"' } });
+    }
+    return String(url) === id
+      ? new Response(await description, { headers: { "content-type": "text/turtle" } })
+      : new Response(serializeScene(board.scene), {
+          headers: { etag: '"1"', "wac-allow": 'user="read write"' },
+        });
+  }) as typeof fetch;
+  // Bob has shared it with this person alone.
+  vi.stubGlobal("fetch", async () => new Response("no", { status: 401 }));
+  const other = {
+    ...session,
+    fetch: signedIn,
+    grantResource: async () => ({ revoke: () => order.push("let go") }),
+  } as unknown as Parameters<typeof SharedBoardView>[0]["session"];
+  const { unmount } = render(
+    <SharedBoardView
+      files={files}
+      session={other}
+      headerSlot={null}
+      onBack={() => {}}
+      onCopy={() => {}}
+    />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: /with (my|your) account/i }));
+  await screen.findByRole("application", { name: "Whiteboard canvas" });
+  expect(shapes()).toBe(1);
+  draw();
+  expect(shapes()).toBe(2);
+  unmount();
+  await vi.waitFor(() => expect(order).toContain("let go"));
+  expect(order).toEqual(["saved", "let go", "let go"]);
+});
+
+it("can only be looked at when its owner lets anyone read it, and is never saved", async () => {
+  const id = "https://bob.example/whiteboards/b1.ttl";
+  const files = [id, id.replace(".ttl", ".excalidraw")] as const;
+  const description = describeScene(id, { sceneDocument: files[1], title: "Bob’s plan" } as never);
+  const http = vi.fn(async (url: RequestInfo | URL, _init?: RequestInit) =>
+    String(url) === id
+      ? new Response(await description, { headers: { "content-type": "text/turtle" } })
+      : new Response(serializeScene(board.scene), {
+          headers: { etag: '"1"', "wac-allow": 'user="read", public="read"' },
+        }),
+  );
+  vi.stubGlobal("fetch", http);
+  render(
+    <SharedBoardView
+      files={files}
+      session={{ ...session, fetch: vi.fn() } as never}
+      headerSlot={null}
+      onBack={() => {}}
+      onCopy={() => {}}
+    />,
+  );
+  await screen.findByRole("application", { name: "Whiteboard canvas" });
+  draw();
+  expect(shapes()).toBe(1);
+  expect(screen.queryByRole("button", { name: "Rectangle" })).toBeNull();
+  expect(http.mock.calls.every(([, init]) => (init?.method ?? "GET") !== "PUT")).toBe(true);
 });

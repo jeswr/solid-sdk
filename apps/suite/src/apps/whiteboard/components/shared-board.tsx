@@ -9,6 +9,7 @@ import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import type { SessionResourceGrant } from "@/shell/session/types";
 import type { Board } from "../lib/repository";
 import { openSharedBoard, PrivateBoardError, type SharedBoard } from "../lib/shared-board";
+import type { BoardAutosave } from "../state/autosave";
 import { BoardEditor } from "./editor";
 
 /** How often another person's board is checked for what others have drawn. */
@@ -46,12 +47,29 @@ export function SharedBoardView({
       active = false;
     };
   }, [descriptor, canvas, account]);
-  // Leaving the board ends the use of the account on the other pod.
-  useEffect(
-    () => () => {
-      for (const grant of grants.current.splice(0)) grant.revoke();
+  // Leaving the board ends the use of the account on the other pod, once the last edit is sent.
+  const writers = useRef(new Set<BoardAutosave>());
+  const left = useRef(false);
+  const release = useCallback(() => {
+    if (!left.current || writers.current.size) return;
+    for (const grant of grants.current.splice(0)) grant.revoke();
+  }, []);
+  useEffect(() => {
+    left.current = false;
+    return () => {
+      left.current = true;
+      release();
+    };
+  }, [release]);
+  const onWriter = useCallback(
+    (_id: string, writer: BoardAutosave) => {
+      writers.current.add(writer);
+      return () => {
+        writers.current.delete(writer);
+        release();
+      };
     },
-    [],
+    [release],
   );
   const watch = useCallback((check: () => void) => {
     const timer = setInterval(() => {
@@ -114,6 +132,7 @@ export function SharedBoardView({
         headerSlot={headerSlot}
         watch={watch}
         onBack={onBack}
+        onWriter={onWriter}
         onChange={(next) => setOpened({ board: next, access })}
         retain={(_board, pending) => {
           unsaved.current = pending;

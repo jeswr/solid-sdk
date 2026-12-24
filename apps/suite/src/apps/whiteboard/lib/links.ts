@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 
 /** A shape's link, when it is one that is safe to open. */
-export function linkOf(e: { link?: unknown }): string | null {
+export function linkOf(e: { [field: string]: unknown }): string | null {
   if (typeof e.link !== "string" || e.link.length > 4000) return null;
   try {
     const url = new URL(e.link);

@@ -268,9 +268,9 @@ export function BoardEditor({
   /** Someone else's board that this person may look at and no more. */
   readOnly?: boolean;
   onShare?: (() => void) | undefined;
-  /** Calls back when the board may have changed in the pod. */
   /** What another tab had saved for this new board before it got here. */
   joined?: Arrival | undefined;
+  /** Calls back when the board may have changed in the pod. */
   watch?: ((check: () => void) => () => void) | undefined;
 }) {
   const [state, setState] = useState(() => history(board.scene)),
@@ -947,6 +947,12 @@ export function BoardEditor({
     }
     // A palm resting on the screen while the pen draws is no second finger.
     if (event.pointerType === "touch" && gesture.current?.pen) return;
+    // Nor is one that was there before the pen came down.
+    if (event.pointerType === "pen") {
+      pointers.current.clear();
+      pinch.current = null;
+      drop();
+    }
     pointers.current.set(event.pointerId, s);
     if (pointers.current.size === 2) {
       const [a, b] = [...pointers.current.values()];
