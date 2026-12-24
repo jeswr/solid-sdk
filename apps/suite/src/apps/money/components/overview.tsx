@@ -39,6 +39,7 @@ import { PaceChart, WorthChart } from "./charts";
 import { dayHeading, dayText, monthName, monthTitle, untilText } from "./format";
 import { AccountDialog, Amount, amountText, MoneySelect } from "./money-forms";
 import { IncompleteNotice, SkippedNotice, WithheldBalance } from "./money-states";
+import { PriceChange } from "./recurring";
 import { TransactionList } from "./transaction-list";
 
 const ACCOUNT_ICONS = { savings: PiggyBank, "credit card": CreditCard, cash: Banknote };
@@ -416,6 +417,11 @@ export function OverviewScreen() {
                                     : ""
                                 }`}
                           </p>
+                          <PriceChange
+                            payment={recurring.find(
+                              ({ key }) => payment.key === `${key}@${payment.date}`,
+                            )}
+                          />
                         </div>
                         <Sum value={payment.amount} signed={payment.amount.minor > 0} />
                       </li>

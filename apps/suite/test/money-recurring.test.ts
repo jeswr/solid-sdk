@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it } from "vitest";
 import {
   describeRecurrence,
@@ -445,5 +446,33 @@ describe("recurring payments", () => {
         describeRecurrence({ frequency: "monthly", day }).replace("Monthly on the ", ""),
       ),
     ).toEqual(["1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd", "23rd", "31st"]);
+  });
+});
+
+describe("a price that changed", () => {
+  const change = (amounts: string[]) =>
+    recurringPayments(
+      amounts.map((amount, index) => row("Songbird Music", `2026-0${index + 1}-03`, amount)),
+      `2026-0${amounts.length}-20`,
+    )[0]?.change;
+  it("says what it was, what it is and since when", () => {
+    expect(change(["-9.99", "-9.99", "-9.99", "-11.99"])).toEqual({
+      from: "-9.99",
+      to: "-11.99",
+      up: true,
+      by: "2.00",
+      date: "2026-04-03",
+    });
+    expect(change(["-9.99", "-9.99", "-7.99", "-7.99"])).toMatchObject({
+      up: false,
+      by: "2.00",
+      date: "2026-03-03",
+    });
+    expect(change(["100", "100", "100", "110"])).toMatchObject({ up: true, by: "10.00" });
+  });
+  it("says nothing of a steady price, an old change or a bill that always varies", () => {
+    expect(change(["-9.99", "-9.99", "-9.99"])).toBeUndefined();
+    expect(change(["-9.99", "-9.99", "-11.99", "-11.99", "-11.99", "-11.99"])).toBeUndefined();
+    expect(change(["-80", "-84", "-88", "-91"])).toBeUndefined();
   });
 });

@@ -189,6 +189,8 @@ export interface ReportChange {
   /** Whole-percent change, rounded half away from zero; null when the baseline is zero. */
   percent: number | null;
 }
+/** What each category cost in the period before, for "is it going up?". */
+export type SpentBefore = ReadonlyMap<string | null, Money>;
 export interface CategoryBar {
   id: string | null;
   label: string;
@@ -212,6 +214,7 @@ export interface MoneyReport {
   expense: ReportChange;
   net: ReportChange;
   categories: CategoryBar[];
+  before: SpentBefore;
   months: MonthBar[];
   /** Non-transfer rows in the period left out because their amount isn't exact. */
   skipped: number;
@@ -279,6 +282,9 @@ export function buildReport(
         share: spent > 0 ? sizeOf(row.total) / spent : 0,
       }))
       .sort((a, b) => b.minor - a.minor || a.label.localeCompare(b.label)),
+    before: new Map(
+      spendingByCategory(rows, previous, { currency }).map((row) => [row.categoryId, row.total]),
+    ),
     months: monthsBetween(current).map((month) => {
       const total = byMonth.get(month);
       const value = total ?? money(currency, 0);

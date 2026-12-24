@@ -20,8 +20,34 @@ export interface RecurringPayment {
   readonly ids: readonly string[];
   readonly lastDate: string;
   readonly nextDate: string;
+  /** A steady amount that changed in one of its last few payments, such as a price rise. */
+  readonly change?: AmountChange;
   /** The next date (plus a few days' grace) has passed without the payment. */
   readonly late: boolean;
+}
+
+export interface AmountChange {
+  /** Signed decimal strings, as `amount` is. */
+  readonly from: string;
+  readonly to: string;
+  /** More is paid than before (or more comes in), and by how much, unsigned. */
+  readonly up: boolean;
+  readonly by: string;
+  /** The first payment at the new amount. */
+  readonly date: string;
+}
+/** A change this many payments ago is no longer news. */
+export const CHANGE_NEWS = 3;
+/**
+ * The last change in payments given latest first, when the amount before it was steady (twice the
+ * same). A bill that varies every time has no price to rise.
+ */
+function lastChange(payments: readonly Payment[]) {
+  const [latest] = payments;
+  const at = payments.findIndex((payment) => payment.minor !== latest?.minor);
+  const before = payments[at];
+  if (at < 1 || at > CHANGE_NEWS || before?.minor !== payments[at + 1]?.minor) return undefined;
+  return { from: before as Payment, to: payments[at - 1] as Payment };
 }
 
 /** Bills vary (energy, phone): one-offs within a fifth of a schedule's amount look like it. */
@@ -369,14 +395,26 @@ export function recurringPayments(
       // 29 February in a century year that isn't a leap year.
       if (next === undefined || next + STOPPED_AFTER_DAYS < todayDay) return;
       const latest = payments[run.indexes[0] as number] as Payment;
+      const change = lastChange(run.indexes.map((position) => payments[position] as Payment));
+      const text = (minor: number) =>
+        formatMoney({
+          currency: group.currency as Parameters<typeof formatMoney>[0]["currency"],
+          minor,
+        });
       output.push({
         key: `${key}#${index}`,
         accountId: group.accountId,
         payee: group.payee,
         currency: group.currency,
-        amount: formatMoney({
-          currency: group.currency as Parameters<typeof formatMoney>[0]["currency"],
-          minor: run.amount,
+        amount: text(run.amount),
+        ...(change && {
+          change: {
+            from: text(change.from.minor),
+            to: text(change.to.minor),
+            up: Math.abs(change.to.minor) > Math.abs(change.from.minor),
+            by: text(Math.abs(change.to.minor - change.from.minor)),
+            date: dateOf(change.to.day),
+          },
         }),
         recurrence: run.rule,
         count: run.indexes.length,

@@ -24,7 +24,9 @@ import {
   type ReportPreset,
   reportCurrencies,
   reportRows,
+  type SpentBefore,
 } from "../lib/data/reports";
+import { formatMoney, money as moneyOf } from "../lib/reports";
 import { useIncompleteFigures, useMoney } from "../state/money-context";
 import { CategoryIcon, categoryLook } from "./category-look";
 import { MonthBars } from "./charts";
@@ -185,7 +187,7 @@ function ReportBody({
         marked={(month) => month >= current.start.slice(0, 7) && month <= current.end.slice(0, 7)}
       />
       <div className="mon-columns">
-        <Categories report={report} detail={detail} />
+        <Categories report={report} detail={detail} versus={versus} />
         <WorthPanel currency={currency} />
       </div>
     </>
@@ -244,7 +246,15 @@ function Total({
 }
 
 /** Spending by top-level category; one with categories under it opens to show them. */
-function Categories({ report, detail }: { report: MoneyReport; detail: MoneyReport }) {
+function Categories({
+  report,
+  detail,
+  versus,
+}: {
+  report: MoneyReport;
+  detail: MoneyReport;
+  versus: string;
+}) {
   const { categories } = useMoney();
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const largest = Math.max(1, ...report.categories.map((row) => row.minor));
@@ -271,6 +281,19 @@ function Categories({ report, detail }: { report: MoneyReport; detail: MoneyRepo
       </span>
     </div>
   );
+  const change = (row: CategoryBar, before: SpentBefore) => {
+    const was = before.get(row.id)?.minor ?? 0;
+    const by = moneyOf(report.currency, Math.abs(row.minor - was));
+    return (
+      <p className="mon-hint">
+        {by.minor === 0
+          ? `Same as ${versus}`
+          : was === 0
+            ? `None in ${versus}`
+            : `${amountText(formatMoney(by), by.currency)} ${row.minor > was ? "more" : "less"} than ${versus}`}
+      </p>
+    );
+  };
   return (
     <section className="mon-panel" aria-labelledby="mon-report-categories">
       <h2 id="mon-report-categories">Spending by category</h2>
@@ -291,6 +314,7 @@ function Categories({ report, detail }: { report: MoneyReport; detail: MoneyRepo
                   <div className="mon-bar-track" aria-hidden="true">
                     <span style={{ width: `${(row.minor / largest) * 100}%` }} />
                   </div>
+                  {change(row, report.before)}
                   {split && row.id && (
                     <button
                       type="button"
@@ -316,6 +340,7 @@ function Categories({ report, detail }: { report: MoneyReport; detail: MoneyRepo
                       {parts.map((part) => (
                         <li key={part.id}>
                           {line(part, part.id === row.id ? `${row.label} itself` : part.label)}
+                          {change(part, detail.before)}
                         </li>
                       ))}
                     </ul>

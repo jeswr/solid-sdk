@@ -107,6 +107,54 @@ export async function saveBudgetAssignments(
   );
 }
 
+/** A month's budgets with these amounts in place of the ones they change. */
+export function withAssignments(
+  files: readonly BudgetFile[],
+  month: string,
+  changes: readonly Allocation[],
+): BudgetFile[] {
+  const keys = new Set(changes.map(keyOf));
+  const own = files.find((file) => file.month === month)?.assignments ?? [];
+  return [
+    ...files.filter((file) => file.month !== month),
+    { month, assignments: [...own.filter((row) => !keys.has(keyOf(row))), ...changes] },
+  ];
+}
+
+/** From one category to another, or from what is ready to assign when `from` is left out. */
+export interface BudgetMove {
+  readonly from?: string | undefined;
+  readonly to: string;
+  readonly amount: Money;
+}
+/** What moving an amount changes in a month, and what those amounts were, for a safe write. */
+export function budgetMove(assignments: readonly Allocation[], { from, to, amount }: BudgetMove) {
+  const sides = [
+    { categoryId: to, by: amount.minor },
+    ...(from === undefined ? [] : [{ categoryId: from, by: -amount.minor }]),
+  ];
+  const was = sides.flatMap(({ categoryId }) =>
+    assignments.filter(
+      (row) => row.categoryId === categoryId && row.amount.currency === amount.currency,
+    ),
+  );
+  return {
+    was,
+    changes: sides.map(({ categoryId, by }) => ({
+      categoryId,
+      amount: money(
+        amount.currency,
+        (was.find((row) => row.categoryId === categoryId)?.amount.minor ?? 0) + by,
+      ),
+    })),
+    /** The amounts to go back to: one that wasn't set goes back to nothing. */
+    back: sides.map(({ categoryId }) => ({
+      categoryId,
+      amount: was.find((row) => row.categoryId === categoryId)?.amount ?? money(amount.currency, 0),
+    })),
+  };
+}
+
 /** Income and descendants of Income are reserved for inflows, not spending envelopes. */
 export function incomeCategoryIds(categories: readonly Category[]): Set<string> {
   const ids = new Set<string>();

@@ -161,3 +161,24 @@ export async function correctBalance(client: MoneyClient, was: Balance, amount: 
     read,
   );
 }
+
+/** Its transactions would be left with an account that isn't there. */
+export const ACCOUNT_IN_USE =
+  "This account has transactions. Move or delete them first, then delete the account.";
+/** Deletes an account that nothing is recorded in. Returns what `restoreAccount` needs. */
+export async function deleteAccount(client: MoneyClient, id: string) {
+  const store = storeOf(client);
+  const loaded = await store.read(id.slice(0, id.indexOf("#")));
+  const rows = await allTransactions(client);
+  if (rows.some((row) => [row.account, row.debitAccount, row.creditAccount].includes(id)))
+    throw new Error(ACCOUNT_IN_USE);
+  if (loaded.exists) await store.remove(loaded.url, loaded.condition);
+  return loaded;
+}
+export async function restoreAccount(
+  client: MoneyClient,
+  { url, document }: Awaited<ReturnType<typeof deleteAccount>>,
+) {
+  const store = storeOf(client);
+  if (!(await store.read(url)).exists) await store.write(url, document, { create: true });
+}

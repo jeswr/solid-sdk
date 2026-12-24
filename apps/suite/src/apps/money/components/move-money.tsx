@@ -1,0 +1,175 @@
+// AUTHORED-BY Claude Opus 5.6
+"use client";
+import { Button, Input, toast } from "@jeswr/suite-ui";
+import { useId, useState } from "react";
+import { money as amountOf, type CurrencyBudget, formatMoney, parseMoney } from "../lib/budget";
+import {
+  type BudgetFile,
+  budgetMove,
+  saveBudgetAssignments,
+  withAssignments,
+} from "../lib/data/budget";
+import type { Category } from "../lib/model";
+import { type Snapshot, useMoney } from "../state/money-context";
+import { categoryLook } from "./category-look";
+import { amountText, Modal, MoneySelect, typedAmount } from "./money-forms";
+
+/** The money that has come in and isn't set aside for a category. */
+const READY = "ready";
+
+/** Moves part of one category's budget to another, such as to cover one that is over. */
+export function MoveMoney({
+  budget,
+  month,
+  to: startTo,
+  categories,
+  onClose,
+}: {
+  budget: CurrencyBudget;
+  month: string;
+  /** The category to cover, which starts with what it is over by. */
+  to?: string | undefined;
+  /** The ones money can be set aside for. */
+  categories: readonly Category[];
+  onClose: () => void;
+}) {
+  const money = useMoney();
+  const id = useId();
+  const { currency } = budget;
+  const say = (minor: number) => amountText(formatMoney(amountOf(currency, minor)), currency);
+  const leftIn = (categoryId: string) =>
+    categoryId === READY
+      ? budget.availableToBudget
+      : (budget.envelopes.find((row) => row.categoryId === categoryId)?.available ?? 0);
+  const nameOf = (categoryId: string) =>
+    categoryId === READY
+      ? "Ready to assign"
+      : (categories.find((row) => row.id === categoryId)?.label ?? "");
+  /** Most first, and what isn't set aside for anything before all of them. */
+  const sources = [
+    READY,
+    ...categories.map((row) => row.id).sort((a, b) => leftIn(b) - leftIn(a)),
+  ].filter((categoryId) => leftIn(categoryId) > 0);
+  const over = startTo ? Math.max(0, -leftIn(startTo)) : 0;
+  const [to, setTo] = useState(startTo ?? "");
+  const [from, setFrom] = useState(
+    () => sources.find((source) => leftIn(source) >= over) ?? sources[0] ?? "",
+  );
+  const start = over ? formatMoney(amountOf(currency, over)) : "";
+  const [typed, setTyped] = useState(start);
+  const [error, setError] = useState("");
+  const save = async () => {
+    const read = typed.trim()
+      ? typedAmount(currency, typed, { known: start })
+      : { message: "Enter an amount, such as 12.50" };
+    if (read.message !== undefined || read.value === undefined) return setError(read.message ?? "");
+    if (!from || !to) return setError("Choose where the money comes from and where it goes.");
+    const amount = parseMoney(currency, read.value);
+    if (amount.minor > leftIn(from))
+      return setError(
+        `${nameOf(from)} has ${say(leftIn(from))} left. Move less, or choose another.`,
+      );
+    const assignments = money.budgets.find((file) => file.month === month)?.assignments ?? [];
+    const move = budgetMove(assignments, { from: from === READY ? undefined : from, to, amount });
+    const show = (changes: BudgetFile["assignments"]) => (snapshot: Snapshot) => ({
+      ...snapshot,
+      budgets: withAssignments(snapshot.budgets, month, changes),
+    });
+    const { mutate, session } = money;
+    onClose();
+    const saved = await mutate(
+      () => saveBudgetAssignments(session, month, move.changes, move.was),
+      show(move.changes),
+    );
+    if (!saved) return;
+    toast.success(`Moved ${say(amount.minor)} from ${nameOf(from)} to ${nameOf(to)}`, {
+      duration: 8000,
+      action: {
+        label: "Undo",
+        onClick: () =>
+          void mutate(
+            () => saveBudgetAssignments(session, month, move.back, move.changes),
+            show(move.back),
+          ),
+      },
+    });
+  };
+  const option = (categoryId: string) => ({
+    value: categoryId,
+    label: `${nameOf(categoryId)} · ${say(leftIn(categoryId))}`,
+    ...(categoryId === READY ? {} : { look: categoryLook(categoryId, money.categories) }),
+  });
+  return (
+    <Modal
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      title={startTo ? `Cover ${nameOf(startTo)}` : "Move money"}
+      description={
+        startTo
+          ? `It is ${say(over)} over. Take that from somewhere with money left.`
+          : "Change where this month's money is set aside. Nothing leaves your accounts."
+      }
+      initialFocus={`${id}-amount`}
+    >
+      {sources.length ? (
+        <form
+          className="mon-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void save();
+          }}
+        >
+          <label htmlFor={`${id}-amount`}>
+            Amount ({currency})
+            <Input
+              id={`${id}-amount`}
+              inputMode="decimal"
+              autoComplete="off"
+              placeholder="0.00"
+              value={typed}
+              aria-invalid={Boolean(error)}
+              aria-describedby={`${id}-error`}
+              onChange={(event) => {
+                setTyped(event.target.value);
+                setError("");
+              }}
+            />
+          </label>
+          <MoneySelect
+            label="From"
+            value={from}
+            onChange={(value) => {
+              setFrom(value);
+              setError("");
+              if (value === to) setTo("");
+            }}
+            options={sources.map(option)}
+          />
+          <MoneySelect
+            label="To"
+            placeholder="Choose a category"
+            value={to}
+            onChange={(value) => {
+              setTo(value);
+              setError("");
+            }}
+            options={categories.filter((row) => row.id !== from).map((row) => option(row.id))}
+          />
+          <p id={`${id}-error`} role="alert" className="mon-rules-error">
+            {error}
+          </p>
+          <Button type="submit" disabled={money.saving}>
+            Move money
+          </Button>
+        </form>
+      ) : (
+        <p>
+          No category has money left, and all that has come in is set aside. When more comes in, set
+          an amount for the category.
+        </p>
+      )}
+    </Modal>
+  );
+}
