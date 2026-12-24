@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
 import { createHash } from "node:crypto";
+import { parse } from "@jeswr/shacl-forms";
 import { describe, expect, it } from "vitest";
 import {
   type Answer,
@@ -13,7 +14,7 @@ import {
   toValues,
 } from "../src/apps/forms/lib/answers";
 import { answersCsv } from "../src/apps/forms/lib/csv";
-import { validate } from "../src/apps/forms/lib/data/store";
+import { readingModel, validate, writeAnswer } from "../src/apps/forms/lib/data/store";
 import { qrCode, qrPath } from "../src/apps/forms/lib/qr";
 import {
   addSection,
@@ -142,6 +143,32 @@ describe("“Other”", () => {
     });
   });
 
+  // Taking "Other" away used to leave only the word "Other" where people had written their own.
+  it("keeps what people wrote after it is no longer offered", async () => {
+    const { form, food, coming, diet } = rsvp();
+    const own = otherKey(coming);
+    const values = { [coming.key]: "Other", [own]: "On Sunday", [diet.key]: ["Vegan"] };
+    const subject = "https://pod.example/answers/1#it";
+    const { graph } = await writeAnswer(askIf(form, food, undefined), subject, values);
+    const { other: _other, ...without } = coming;
+    for (const now of [without, changeType(without, "text")]) {
+      const later = replaceQuestion(form, now);
+      const read = parse(readingModel(later), subject, graph);
+      expect(answerTexts(now, read)).toEqual(["On Sunday"]);
+    }
+    const [summary] = summarise(replaceQuestion(form, without), [received(form, values)]);
+    expect(summary).toMatchObject({ others: ["On Sunday"] });
+    // Choices that are things rather than words never had one.
+    const { datatype: _datatype, ...untyped } = without;
+    const things = {
+      ...untyped,
+      options: [{ value: "https://a.example/", termType: "NamedNode" as const }],
+    };
+    expect(readingModel(replaceQuestion(form, things)).fields.map(({ key }) => key)).not.toContain(
+      own,
+    );
+  });
+
   it("stays when a question moves between one choice and several, and goes otherwise", () => {
     const { coming } = rsvp();
     expect(changeType(coming, "choices").other).toBe(true);
@@ -237,6 +264,42 @@ describe("a section that follows an answer", () => {
     const { options: _options, ...text } = coming;
     expect(replaceQuestion(form, { ...text, kind: "text" }).fields[0]?.kind).toBe("text");
     expect(replaceQuestion(replaceQuestion(form, text), coming).fields).toEqual(form.fields);
+  });
+
+  // The choices pass through each other's words while they are typed, letter by letter. The rule
+  // used to stay with whichever choice read the same for a moment, and so asked the wrong people.
+  it("keeps to its choice while that is typed through another choice's words", () => {
+    const type = (from: FormModel, at: number, ...steps: string[]) =>
+      steps.reduce((now, step) => {
+        const coming = now.fields[0] as FieldDescriptor;
+        const values = (coming.options ?? []).map(({ value }, index) =>
+          index === at ? step : value,
+        );
+        return replaceQuestion(now, { ...coming, ...literal(...values) });
+      }, from);
+    const answers = (form: FormModel) => form.groups[0]?.askedIf?.answers;
+    const { form, food, coming } = rsvp();
+    const no = askIf(form, food, { path: coming.path, answers: ["No"] });
+    const typed = type(no, 1, "", "Y", "Ye", "Yes", "Yes,", "Yes, late");
+    expect(answers(typed)).toEqual(["Yes, late"]);
+    // Another choice typed through the deciding one's words leaves it alone.
+    expect(answers(type(form, 1, "Yes", "Yes, late"))).toEqual(["Yes"]);
+    // A rule whose choice has gone isn't taken up by whatever is typed next.
+    const gone = askIf(form, food, { path: coming.path, answers: ["Perhaps"] });
+    expect(answers(type(gone, 1, "Yes", "Yes, late"))).toEqual(["Perhaps"]);
+    // While two read the same it is unsettled, which the form says.
+    expect(unfinished(type(no, 1, "Ye", "Yes"))).toContainEqual({
+      message: "Choose who is asked “New section”.",
+    });
+  });
+
+  // Preview used to hide a section that is stored, and shown to people, as asked of everyone.
+  it("is asked of everyone until an answer that is still offered is chosen for it", () => {
+    const { form, food, coming } = rsvp();
+    for (const answers of [[], ["Perhaps"]]) {
+      const open = askIf(form, food, { path: coming.path, answers });
+      expect(sectionsFor(open, { [coming.key]: "No" })).toHaveLength(2);
+    }
   });
 
   it("insists in SHACL again once the section is asked of everyone", () => {

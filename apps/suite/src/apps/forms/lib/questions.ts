@@ -104,6 +104,7 @@ export const OTHER = "Other";
 const OTHER_PART = "-other";
 /** Where the words written beside "Other" are kept. */
 export const otherKey = (field: FieldDescriptor) => `${field.key}${OTHER_PART}`;
+export const otherPath = (path: string) => `${path}${OTHER_PART}`;
 
 /**
  * The form as SHACL has it. A choice is a closed list there, so "Other" is one of its choices, and
@@ -125,7 +126,7 @@ export function withOthers(form: FormModel): StoredForm {
           ],
         },
         {
-          path: `${path}${OTHER_PART}`,
+          path: otherPath(path),
           key: otherKey(field),
           kind: "text" as const,
           label: `${field.label ?? "Question"} (other)`,
@@ -144,7 +145,7 @@ export function withOthers(form: FormModel): StoredForm {
 function foldOthers(form: StoredForm): FormModel {
   const others = new Map(
     form.fields.flatMap((field) => {
-      const text = form.fields.find(({ path }) => path === `${field.path}${OTHER_PART}`);
+      const text = form.fields.find(({ path }) => path === otherPath(field.path));
       const fits =
         text?.kind === "text" &&
         text.key === otherKey(field) &&
@@ -208,9 +209,10 @@ export function askedSections(
   given: (field: FieldDescriptor) => readonly string[],
 ): Section[] {
   const heard = new Map<string, readonly string[]>();
-  return sections(form).filter(({ askedIf, fields }) => {
-    // A section that follows a later question, or one that has gone, is asked rather than lost.
-    const answers = askedIf && heard.get(askedIf.path);
+  return sections(form).filter(({ iri, askedIf, fields }) => {
+    // One that follows a later question, or a question or choice that has gone, is asked rather
+    // than lost, as it is once stored (`storable`).
+    const answers = askedIf && iri && follows(form, iri) && heard.get(askedIf.path);
     const is = !answers || answers.some((answer) => askedIf.answers.includes(answer));
     for (const field of fields) heard.set(field.path, is ? given(field) : []);
     return is;
@@ -259,19 +261,32 @@ const numbered = (form: FormModel, fields: FieldDescriptor[]): FormModel => ({
   fields: fields.map((field, order) => ({ ...field, order })),
 });
 
+/**
+ * The answer a section follows, after one choice was reworded. Choices pass through each other's
+ * words while they are typed ("No" by way of "Yes" to "Yes, late"). An answer never moves to words
+ * that another choice has: it waits, matching nothing, and goes on once the two differ again.
+ */
+function followed(answer: string, old: Options, now: Options): string {
+  const count = (options: Options, words: string) =>
+    options.filter(({ value }) => value === words).length;
+  const at = old.findIndex(({ value }, index) => {
+    if (value === answer) return count(old, value) === 1;
+    const waiting = !count(old, answer) && count(old, value) > 1 && value !== "";
+    // Only for the choice being typed: one letter more or less than what the answer waited at.
+    const typed = value.startsWith(answer) || answer.startsWith(value);
+    return waiting && typed && now[index]?.value !== value;
+  });
+  const next = now[at]?.value;
+  return next === undefined || count(now, next) > 1 ? answer : next;
+}
 /** Put a question's new version in. A choice that is reworded stays the one a section follows. */
 export function replaceQuestion(form: FormModel, field: FieldDescriptor): FormModel {
   const old = form.fields.find((item) => item.key === field.key)?.options ?? [];
   const now = field.options ?? [];
-  const reworded = new Map(
-    old.length === now.length
-      ? old.flatMap(({ value }, index) =>
-          old.filter((option) => option.value === value).length === 1
-            ? [[value, (now[index] as Options[number]).value] as const]
-            : [],
-        )
-      : [],
-  );
+  const follow = (answer: string) =>
+    old.length === now.length && !(field.other && answer === OTHER)
+      ? followed(answer, old, now)
+      : answer;
   return {
     ...form,
     fields: form.fields.map((item) => (item.key === field.key ? field : item)),
@@ -279,10 +294,7 @@ export function replaceQuestion(form: FormModel, field: FieldDescriptor): FormMo
       group.askedIf?.path === field.path
         ? {
             ...group,
-            askedIf: {
-              ...group.askedIf,
-              answers: group.askedIf.answers.map((answer) => reworded.get(answer) ?? answer),
-            },
+            askedIf: { ...group.askedIf, answers: group.askedIf.answers.map(follow) },
           }
         : group,
     ),

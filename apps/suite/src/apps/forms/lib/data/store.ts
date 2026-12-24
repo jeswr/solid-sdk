@@ -13,6 +13,7 @@ import {
   type FormModel,
   type FormValues,
   formFrom,
+  otherPath,
   storable,
   withOthers,
 } from "../questions";
@@ -85,7 +86,20 @@ const interrupted = (error: unknown) =>
  * not make their answers disappear, so only each question's kind of value is held to.
  */
 export function readingModel(form: FormModel): FormModel {
-  const stored = withOthers(form);
+  const paths = new Set(form.fields.map(({ path }) => path));
+  // What people wrote beside "Other" is read after it is no longer offered, or the type changed.
+  const wrote = ({ path, kind, datatype, options }: FormModel["fields"][number]) =>
+    (kind === "choice"
+      ? options?.every(({ termType }) => termType === "Literal")
+      : kind === "text" || kind === "multiline") &&
+    (datatype === undefined || datatype.endsWith("#string")) &&
+    !paths.has(otherPath(path));
+  const stored = withOthers({
+    ...form,
+    fields: form.fields.map((field) =>
+      wrote(field) ? { ...field, options: field.options ?? [], other: true } : field,
+    ),
+  });
   const loose = {
     ...stored,
     // Which sections people were asked can change too.

@@ -138,9 +138,9 @@ function oneText(field: FieldDescriptor, value: FormValue): string {
   return short(field.options?.find((option) => option.value === text)?.label ?? text);
 }
 const short = (text: string) => (text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT)}…` : text);
-/** What somebody wrote beside "Other". */
+/** What somebody wrote beside "Other", also once the question no longer offers it. */
 function ownWords(field: FieldDescriptor, values: FormValues): string | undefined {
-  const own = field.other && Object.hasOwn(values, otherKey(field)) && values[otherKey(field)];
+  const own = Object.hasOwn(values, otherKey(field)) && values[otherKey(field)];
   const [first] = Array.isArray(own) ? own : [own];
   return typeof first === "string" && first.trim() ? short(first) : undefined;
 }
