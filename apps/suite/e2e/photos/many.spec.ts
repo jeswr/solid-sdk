@@ -182,9 +182,8 @@ test("a photo that couldn't be restored is left out when the trash is emptied", 
   page,
 }) => {
   await open(page);
-  const names = await page
-    .locator("a[data-photo-ref] img")
-    .evaluateAll((images) => images.slice(0, 2).map((image) => image.getAttribute("alt")));
+  const box = page.locator(".pho-tile").first().getByRole("checkbox");
+  const name = ((await box.getAttribute("aria-label")) ?? "").replace("Select ", "");
   await page.locator("a[data-photo-ref]").first().focus();
   await page.keyboard.press(" ");
   await act(page, "Delete");
@@ -209,7 +208,7 @@ test("a photo that couldn't be restored is left out when the trash is emptied", 
   await page.getByRole("button", { name: "Empty trash", exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Empty trash", exact: true }).click();
   await expect(page.locator(".pho-trash-card")).toHaveCount(1);
-  await expect(page.locator(".pho-trash-card")).toContainText(names[0] as string);
+  await expect(page.locator(".pho-trash-card")).toContainText(name);
 });
 
 // Safari can't read the date that an album's page made up for its month, and showed a crash.
