@@ -15,12 +15,20 @@ export const canTell = (session: PodSession | undefined): boolean =>
   session !== undefined && session.mode !== "demo";
 
 /**
+ * What a notice says: the name on the first line and the message after it, which is what
+ * `sharedItemsFromInbox` and the notifications tray read.
+ */
+export function noticeText(name: string, message = ""): string {
+  const text = message.trim().slice(0, MESSAGE_LIMIT);
+  return [name.replace(/\s+/g, " ").trim(), ...(text ? [text] : [])].join("\n");
+}
+
+/**
  * Leave a notice for people who were just given access, from the sharer's own press of Add.
  * Resolves with those who could not be told, whatever the reason; their access is saved.
  *
  * Inboxes are chosen by the people who own them, on any site, so they are found and written to
- * without this account's credentials. A name on the first line and the message after it is what
- * `sharedItemsFromInbox` and the notifications tray read.
+ * without this account's credentials.
  */
 export async function tellShared(
   session: PodSession,
@@ -36,13 +44,12 @@ export async function tellShared(
     fetch: (input, init) => publicFetch(input, init),
     ownStorageRoots: [session.storageUrl],
   });
-  const message = shared.message?.trim().slice(0, MESSAGE_LIMIT);
-  const content = [shared.name.replace(/\s+/g, " ").trim(), ...(message ? [message] : [])];
+  const content = noticeText(shared.name, shared.message);
   const told = await Promise.all(
     shared.people.map(async (webId) => {
       const { delivered } = await notify(webId, {
         ...shareNotification(shared.url, shared.role),
-        content: content.join("\n"),
+        content,
         actor: session.webId,
       }).catch(() => ({ delivered: false }));
       return delivered;

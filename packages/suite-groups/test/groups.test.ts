@@ -521,6 +521,20 @@ describe("sharing, invitations and Family", () => {
     expect(notify).toHaveBeenCalledTimes(1);
     await expect(directory.share(group.id, [], "viewer")).rejects.toThrow("Choose a resource");
   });
+  it("sends the sharer's words, and nothing at all when they choose not to notify", async () => {
+    const { directory, notify } = make();
+    const group = await directory.create("Team", [bob]);
+    const file = `${root}file`;
+    await directory.share(group.id, file, "viewer", { notice: false });
+    expect(addGrant).toHaveBeenCalledTimes(1);
+    expect(notify).not.toHaveBeenCalled();
+    // Not told then, so a later share that notifies still tells them.
+    await directory.share(group.id, file, "viewer", { notice: { content: "Plan\nFor Sunday" } });
+    expect(notify).toHaveBeenCalledExactlyOnceWith(
+      bob,
+      expect.objectContaining({ object: file, content: "Plan\nFor Sunday" }),
+    );
+  });
   it("does not notify when one of multiple resource grants fails", async () => {
     const { directory, notify } = make();
     const group = await directory.create("Team", [bob]);

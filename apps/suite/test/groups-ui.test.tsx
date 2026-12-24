@@ -4,6 +4,7 @@
 import { readGrants, removeGrant } from "@jeswr/pod-access/roles";
 import {
   GROUP_UNSAFE,
+  GROUP_UNSUPPORTED,
   GROUPS_UNVERIFIED,
   type GroupDirectory,
   type UnverifiedFolder,
@@ -613,13 +614,12 @@ it("words keeping a single group", async () => {
   ).toBeTruthy();
   expect(directory.verifyFolder).not.toHaveBeenCalled();
 });
-it("shows why ACP group sharing is unavailable", async () => {
+it("says nothing about groups in the share dialog on a pod that can't share with them", async () => {
   setup();
-  vi.mocked(groupDirectory).mockRejectedValueOnce(
-    new Error("Group sharing is available on WAC pods only. ACP is unsupported."),
-  );
+  vi.mocked(groupDirectory).mockRejectedValueOnce(new Error(GROUP_UNSUPPORTED));
   render(<GroupSharingHost session={session} url={`${root}drive/file.txt`} />);
-  expect(await screen.findByText(/Group sharing is available on WAC pods only/)).toBeTruthy();
+  await waitFor(() => expect(screen.queryByRole("region", { name: "Group sharing" })).toBeNull());
+  expect(screen.queryByText(GROUP_UNSUPPORTED)).toBeNull();
   expect(
     (screen.getByRole("button", { name: "Share with group" }) as HTMLButtonElement).disabled,
   ).toBe(true);
@@ -1027,7 +1027,7 @@ it("shares as Editor and reports members who could not be notified", async () =>
   await pickFamily();
   fireEvent.change(screen.getByLabelText("Group role"), { target: { value: "editor" } });
   fireEvent.click(screen.getByRole("button", { name: "Share with group" }));
-  expect(await screen.findByText(/Some members could not receive a notification/)).toBeTruthy();
+  expect(await screen.findByText(/some members couldn't be told\. Copy the link/)).toBeTruthy();
   expect(directory.share).toHaveBeenCalledWith(
     `${root}groups/family.ttl#this`,
     [`${root}drive/file.txt`],

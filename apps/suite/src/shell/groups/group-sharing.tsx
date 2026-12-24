@@ -3,7 +3,12 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { type RoleGrant, readGrants, removeGrant } from "@jeswr/pod-access/roles";
-import { GROUP_UNSAFE, type SharedGroup } from "@jeswr/suite-groups";
+import {
+  GROUP_UNSAFE,
+  GROUP_UNSUPPORTED,
+  type GroupNotice,
+  type SharedGroup,
+} from "@jeswr/suite-groups";
 import { Button, type SharingPerson, toast } from "@jeswr/suite-ui";
 import {
   createContext,
@@ -34,7 +39,7 @@ export type GroupRole = "viewer" | "editor";
 /** The dialog's one Add button shares with the groups that were picked through this. */
 export interface GroupSharingHandle {
   /** Resolves true once every group has access; a failure is shown in the group section. */
-  share(groups: readonly string[], role: GroupRole): Promise<boolean>;
+  share(groups: readonly string[], role: GroupRole, notice?: GroupNotice): Promise<boolean>;
 }
 /**
  * Shared by every suite sharing dialog; group identity stays symbolic in the ACL. Lists the groups
@@ -91,6 +96,7 @@ export function GroupSharing({
   const [complete, setComplete] = useState<ReadonlySet<string>>(new Set());
   const [message, setMessage] = useState("");
   const [ready, setReady] = useState(false);
+  const [unsupported, setUnsupported] = useState(false);
   const [saving, setSaving] = useState(false);
   // Unmounting (the dialog closed) asks a share in flight to stop; its hold lasts until it
   // settles or times out, since the write may still land. A removal only narrows access, so it
@@ -108,6 +114,7 @@ export function GroupSharing({
   useEffect(() => {
     let live = true;
     setReady(false);
+    setUnsupported(false);
     void (async () => {
       const directory = await groupDirectory(session);
       const groups = await directory.list();
@@ -146,6 +153,11 @@ export function GroupSharing({
       }
     })().catch((error) => {
       if (!live) return;
+      // Nothing the person can do about it here: Groups & family in Settings says why.
+      if (error instanceof Error && error.message === GROUP_UNSUPPORTED) {
+        setUnsupported(true);
+        return;
+      }
       setMessage(
         error instanceof Error
           ? error.message === GROUP_UNSAFE
@@ -180,7 +192,7 @@ export function GroupSharing({
   useEffect(() => onChoices?.(choices, shared), [onChoices, choices, shared]);
   // The dialog checks its own state before calling; `disabled` may be one render behind here.
   useImperativeHandle(ref, () => ({
-    share: (ids, role) => save((signal) => share(signal, ids, role)),
+    share: (ids, role, notice) => save((signal) => share(signal, ids, role, notice)),
   }));
   /** `removing` is the group that `write` takes access from. */
   async function save(
@@ -231,14 +243,23 @@ export function GroupSharing({
       setRevision((value) => value + 1);
     }
   }
-  async function share(signal: AbortSignal, ids: readonly string[], role: GroupRole) {
+  async function share(
+    signal: AbortSignal,
+    ids: readonly string[],
+    role: GroupRole,
+    notice?: GroupNotice,
+  ) {
     const directory = await groupDirectory(session);
     for (const id of ids) {
       signal.throwIfAborted();
-      const results = await directory.share(id, targets, role, { signal });
+      const results = await directory.share(id, targets, role, {
+        signal,
+        ...(notice !== undefined && { notice }),
+      });
       onShared?.({ id, name: groups.find((group) => group.id === id)?.name ?? id });
       if (results.some((result) => !result.delivered)) {
-        const message = "Access saved. Some members could not receive a notification.";
+        const message =
+          "Access saved, but some members couldn't be told. Copy the link and send it to them.";
         setMessage(message);
         toast.warning(message);
       }
@@ -276,6 +297,7 @@ export function GroupSharing({
       left += (await directory.retract(target, { group: id })).failed.length;
     if (left) throw new Error("The group may still open some of what this contains.");
   }
+  if (unsupported) return null;
   return (
     <section className="su-stack" aria-label="Group sharing">
       {grants.length > 0 && <h3>Groups with access</h3>}

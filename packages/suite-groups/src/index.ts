@@ -120,8 +120,13 @@ export interface DeletionReview {
 }
 export const GROUP_PRIVACY =
   "Anyone can read the names of your groups and the account IDs of their members: servers need that to check who is in a group. Labels in Contacts stay private.";
+/**
+ * What members read when something is shared with their group: the text of the notice, or false
+ * to share without telling anyone. AUTHORED-BY Claude Opus 5.6.
+ */
+export type GroupNotice = false | { content: string };
 export const GROUP_UNSUPPORTED =
-  "Group sharing is available on WAC pods only. ACP and other access systems do not support groups here yet.";
+  "This pod can't share with a group. You can still share with people one at a time.";
 export const GROUP_TARGET =
   "Groups can't be given access to your whole pod, your settings or the groups folder. Choose a specific item.";
 /** Delivery receipts kept in the private settings: the newest, oldest dropped first. */
@@ -919,7 +924,7 @@ export class GroupDirectory {
     });
   }
   /** One delivery attempt per member/target, claimed durably before posting. Never re-send on a retry. */
-  notifyOnce(id: string, target: string, summary: string) {
+  notifyOnce(id: string, target: string, summary: string, content?: string) {
     this.document(id);
     return this.serial(async () => {
       const group = (await this.list()).find((group) => group.id === id);
@@ -942,6 +947,7 @@ export class GroupDirectory {
               actor: this.session.webId,
               object: target,
               summary,
+              ...(content && { content }),
             }),
           );
       }
@@ -957,7 +963,7 @@ export class GroupDirectory {
     id: string,
     resource: string | readonly string[],
     role: "viewer" | "editor",
-    { signal }: { signal?: AbortSignal } = {},
+    { signal, notice }: { signal?: AbortSignal; notice?: GroupNotice } = {},
   ) {
     this.document(id);
     if (role !== "viewer" && role !== "editor")
@@ -986,7 +992,13 @@ export class GroupDirectory {
       );
     }
     signal?.throwIfAborted();
-    return this.notifyOnce(id, target, shareNotification(target, role).summary as string);
+    if (notice === false) return [];
+    return this.notifyOnce(
+      id,
+      target,
+      shareNotification(target, role).summary as string,
+      notice?.content,
+    );
   }
   /**
    * Contents follow their collection: every shareable group with access to `source` (a shared

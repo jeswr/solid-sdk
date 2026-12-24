@@ -294,7 +294,7 @@ it("keeps a picked group a group through every retry, and drops it once it has a
   await waitFor(() => expect(share).toHaveBeenCalledTimes(1));
   add();
   await waitFor(() => expect(share).toHaveBeenCalledTimes(2));
-  expect(share).toHaveBeenLastCalledWith([TEAM], "viewer");
+  expect(share).toHaveBeenLastCalledWith([TEAM], "viewer", false);
   expect(chips()).toContain("Garden team");
   act(() => groupChoices.report([], [{ webId: TEAM, displayName: "Garden team · 3 members" }]));
   expect(screen.queryByRole("list", { name: /selected/i })).toBeNull();
@@ -325,7 +325,29 @@ it("adds people and groups with one role and one button", async () => {
   add();
   await waitFor(() => expect(order).toEqual([DANA, TEAM]));
   expect(setPerson.mock.calls[0]?.[2]).toBe("editor");
-  expect(share).toHaveBeenCalledExactlyOnceWith([TEAM], "editor");
+  expect(share).toHaveBeenCalledExactlyOnceWith([TEAM], "editor", false);
+});
+
+// The note used to say that people in a group aren't told, while each of them was, also with
+// "Notify people" unticked, and without the item's name or what the sharer wrote.
+it("tells a group's members what the sharer wrote, and nothing when they choose not to", async () => {
+  const { open } = show({ caps: { ...caps, notifyAgents: true } });
+  open();
+  await pick("garden", /Garden team/);
+  const message = screen.getByLabelText<HTMLInputElement>("Message");
+  fireEvent.change(message, { target: { value: "For Sunday" } });
+  add();
+  await waitFor(() =>
+    expect(share).toHaveBeenCalledExactlyOnceWith([TEAM], "viewer", {
+      content: "notes.md\nFor Sunday",
+    }),
+  );
+  // Written for them: whoever is added next doesn't get it.
+  await waitFor(() => expect(message.value).toBe(""));
+  share.mockClear();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Notify people" }));
+  add();
+  await waitFor(() => expect(share).toHaveBeenCalledExactlyOnceWith([TEAM], "viewer", false));
 });
 
 it("never grants a wider role than the one shown once a group is picked", async () => {
@@ -337,7 +359,7 @@ it("never grants a wider role than the one shown once a group is picked", async 
   await pick("garden", /Garden team/);
   expect(screen.getByRole("combobox", { name: "New person's role" }).textContent).toBe("Viewer");
   add();
-  await waitFor(() => expect(share).toHaveBeenCalledWith([TEAM], "viewer"));
+  await waitFor(() => expect(share).toHaveBeenCalledWith([TEAM], "viewer", false));
   expect(setPerson.mock.calls[0]?.[2]).toBe("viewer");
 });
 
@@ -404,7 +426,7 @@ it("never saves a group's address as a person while groups are still loading", a
   act(() => groupChoices.report([{ webId: late, displayName: "Book team · 3 members" }], []));
   await type(late);
   add();
-  await waitFor(() => expect(share).toHaveBeenCalledWith([late], "viewer"));
+  await waitFor(() => expect(share).toHaveBeenCalledWith([late], "viewer", false));
   expect(setPerson).not.toHaveBeenCalled();
 });
 

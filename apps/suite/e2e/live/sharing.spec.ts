@@ -16,6 +16,18 @@ async function writeDocument(page: Page, title: string, text: string) {
   return page.getByRole("dialog");
 }
 
+/** Bob takes notices: on from an earlier journey, unless this one is run by itself. */
+async function takesNotices(theirs: Page) {
+  await theirs.goto("/shared");
+  const turnOn = theirs.getByRole("button", { name: "Turn on notices", exact: true });
+  const list = theirs.getByRole("list", { name: "Shared items", exact: true });
+  await turnOn.or(list).first().waitFor();
+  if (await turnOn.isVisible()) {
+    await turnOn.click();
+    await expect(turnOn).toHaveCount(0);
+  }
+}
+
 test("someone hears that a document was shared with them, and opens it without a link", async () => {
   test.slow();
   const page = await people.alice.context.newPage();
@@ -67,18 +79,54 @@ test("someone hears that a document was shared with them, and opens it without a
   });
 });
 
+test("a document shared with a group reaches the people in it", async () => {
+  test.slow();
+  const page = await people.alice.context.newPage();
+  await page.goto("/settings/groups");
+  // Access rules on these servers can't name a group: said once, in Settings, in plain words.
+  if (process.env.SUITE_CSS_ACCESS?.startsWith("acp")) {
+    await expect(page.getByText(/^This pod can't share with a group\./)).toBeVisible();
+    const dialog = await writeDocument(page, "Rota", "Bob waters on Monday.");
+    await expect(dialog.getByRole("region", { name: "People with access" })).toBeVisible();
+    await expect(dialog.getByRole("region", { name: "Group sharing" })).toHaveCount(0);
+    return;
+  }
+  const theirs = await people.bob.context.newPage();
+  await takesNotices(theirs);
+  await test.step("Alice makes a group with Bob in it", async () => {
+    const create = page.getByRole("region", { name: "Create group", exact: true });
+    await create.getByLabel("Group name", { exact: true }).fill("Allotment");
+    await create.getByRole("combobox", { name: "Add people" }).fill(people.bob.person.webId);
+    await create.getByRole("button", { name: "Add person", exact: true }).click();
+    await create.getByRole("button", { name: "Create group", exact: true }).click();
+    await expect(page.getByRole("region", { name: "Allotment", exact: true })).toBeVisible();
+  });
+  await test.step("and shares a document with it, with a message", async () => {
+    const dialog = await writeDocument(page, "Watering rota", "Bob waters on Monday.");
+    await dialog.getByRole("combobox", { name: "Add people", exact: true }).fill("Allotment");
+    await dialog.getByRole("option", { name: /Allotment/ }).click();
+    await dialog.getByRole("textbox", { name: "Message", exact: true }).fill("Swap if you like.");
+    await dialog.getByRole("button", { name: "Add", exact: true }).click();
+    const groups = dialog.getByRole("region", { name: "Group sharing", exact: true });
+    await expect(groups.getByText("Allotment · viewer", { exact: true })).toBeVisible();
+    await settled(page);
+    await expect(groups.getByText(/couldn't be told/)).toHaveCount(0);
+  });
+  await test.step("Bob is told, and opens it as a member", async () => {
+    await theirs.goto("/notifications");
+    const notice = theirs.getByRole("listitem").filter({ hasText: "Watering rota" });
+    await expect(notice).toContainText("Swap if you like.");
+    await theirs.goto("/shared");
+    await theirs.getByRole("link", { name: "Watering rota", exact: true }).click();
+    await theirs.getByRole("button", { name: "Open with your account", exact: true }).click();
+    await expect(body(theirs)).toContainText("Bob waters on Monday.");
+  });
+});
+
 test("what is shared from each app opens in that app from Shared with me", async () => {
   test.slow();
   const theirs = await people.bob.context.newPage();
-  await theirs.goto("/shared");
-  // On from the journey before this one, unless it is run by itself.
-  const turnOn = theirs.getByRole("button", { name: "Turn on notices", exact: true });
-  const list = theirs.getByRole("list", { name: "Shared items", exact: true });
-  await turnOn.or(list).first().waitFor();
-  if (await turnOn.isVisible()) {
-    await turnOn.click();
-    await expect(turnOn).toHaveCount(0);
-  }
+  await takesNotices(theirs);
   const page = await people.alice.context.newPage();
   const share = async (press: string) => {
     await page.getByRole("button", { name: press, exact: true }).click();

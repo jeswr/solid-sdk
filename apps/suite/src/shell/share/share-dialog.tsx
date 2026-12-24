@@ -41,7 +41,7 @@ import {
 } from "@jeswr/suite-ui";
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { shortWebId } from "@/lib/profile/display-name";
-import { canTell, MESSAGE_LIMIT, tellShared } from "@/lib/shared/tell";
+import { canTell, MESSAGE_LIMIT, noticeText, tellShared } from "@/lib/shared/tell";
 import { useDateFormat } from "@/lib/use-date-format";
 import { refusalMessage } from "@/lib/wac-view";
 import type { GroupsSession } from "../groups/client";
@@ -698,13 +698,21 @@ function SharingContent({
     const added: string[] = [];
     /** Whose access was being saved when the add stopped. */
     const attempt = { webId: "" };
+    // Read before the people are added: telling them empties the box.
+    const groupNotice = notify && tells && { content: noticeText(name, message) };
     if (pickedPeople.length) await addPeople();
     // Groups are written by their own library, after the people: one save at a time.
     if (pickedGroups.length && added.length === pickedPeople.length && active() && !guard.busy())
-      await groupSharing.current?.share(
+      await shareWithGroups();
+    async function shareWithGroups() {
+      const written = message;
+      const shared = await groupSharing.current?.share(
         pickedGroups.map((group) => addressOf(group.webId)),
         newRole === "editor" ? "editor" : "viewer",
+        groupNotice,
       );
+      if (shared && active()) setMessage((now) => (now === written ? "" : now));
+    }
     async function addPeople() {
       await act(
         "add",
@@ -903,7 +911,7 @@ function SharingContent({
                 onChange={setRole}
                 disabled={grantsDisabled}
               />
-              {tells && !(selected.length > 0 && selected.every(isGroup)) && (
+              {tells && (
                 <>
                   <label className={styles.check}>
                     <input
@@ -926,11 +934,6 @@ function SharingContent({
                     </>
                   )}
                 </>
-              )}
-              {tells && selected.some(isGroup) && (
-                <p className="text-sm text-muted-foreground">
-                  People in a group aren't notified. Copy the link and send it to them.
-                </p>
               )}
               {caps.grantExpiry && (
                 <DurationChips

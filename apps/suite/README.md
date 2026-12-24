@@ -346,7 +346,9 @@ on ACP, LWS and unknown access models.
 
 Drive/Docs and the shared Tasks/Sheets dialogs offer groups with member counts, preserve
 symbolic group grants when people are edited, and send each member one inbox Announce
-attempt per group/resource. Removing a group from a multi-resource item (a Tasks project)
+attempt per group/resource, with the item's name and the sharer's message, or none when "Notify
+people" is unticked. On a pod that can't share with groups the dialog leaves them out and Settings
+says so. Removing a group from a multi-resource item (a Tasks project)
 removes the data folder first, and the dialog keeps listing a group while any backing resource
 still holds it. Permissions displays groups and expandable membership.
 Removing a member ends group-derived access when the server next checks membership;
