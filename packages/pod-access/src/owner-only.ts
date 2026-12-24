@@ -8,6 +8,7 @@ import { Policy } from "@solid/object";
 import { DataFactory } from "n3";
 import {
   type AboveThePod,
+  containersAbove,
   type DetectedAccessControl,
   detect,
   detectAccessControl,
@@ -17,9 +18,11 @@ import {
   locate,
   type OwnerOnlySweep,
   ownerOnlyConflict,
+  readAhead,
   shared,
   shownDialect,
   shownModel,
+  walkReads,
   withSignal,
 } from "./access-detect.js";
 
@@ -94,7 +97,7 @@ export interface OwnerOnlyOptions extends Pick<AccessClientOptions, "storage" | 
  * including another check's abort, as a refusal.
  */
 export function createOwnerOnlySweep(): OwnerOnlySweep {
-  return { heads: new Map(), documents: new Map(), above: new Map() };
+  return walkReads();
 }
 
 /** Deliberately excludes policy text, identifiers and transport error messages. */
@@ -287,8 +290,9 @@ async function inspect(
   explicitModel: boolean,
   audience?: Audience,
   forNewMember = false,
+  expected: readonly string[] = [],
 ): Promise<Inspection> {
-  const { storage, url, ownerWebId, sweep } = options;
+  const { storage, url, ownerWebId, sweep = walkReads() } = options;
   const evaluated: string[] = [];
   const done = (result: OwnerOnlyResult, decidedBy?: string): Inspection => ({
     result,
@@ -307,9 +311,11 @@ async function inspect(
     let container = false;
     let evidence = false;
     let current: string | undefined = url;
+    // Detection has just walked these: ask for all of them again, together.
+    readAhead(storage, expected, sweep);
     for (let depth = 0; current !== undefined && depth < 64; depth++) {
       const target: string = current;
-      const head = await shared(sweep?.heads, target, () =>
+      const head = await shared(sweep.heads, target, () =>
         storage.head(target, { revalidate: true }),
       );
       if (head.url !== current || head.status !== 200) return done(refused("unknown"));
@@ -337,12 +343,16 @@ async function inspect(
       // document never establishes private access. On ACP only CSS leaves a resource without an
       // ACR, and it then applies the ancestors' member rules alone; a missing ACR anywhere else,
       // or one the server names with the ACP relation, refuses.
-      const document = await shared(sweep?.documents, found.endpoint, () =>
-        loadAccessDocument(storage, found.endpoint),
+      const document = await shared(sweep.documents, found.endpoint, () =>
+        loadAccessDocument(storage, found.endpoint, sweep.documentHeads),
       );
       if (!document) {
         if (model === "acp" && (acpDialect !== "css" || found.acpLink))
           return done(refused("unknown"));
+        // Nothing of its own: whatever decides is above, so ask for all of that together.
+        // What detection has walked is already asked for.
+        if (depth === 0 && !expected.length)
+          readAhead(storage, containersAbove(current, root), sweep);
         current = parent(current, root);
         continue;
       }
@@ -406,7 +416,7 @@ async function inspect(
       if (current === root) {
         // A source audience may be understated, so it needs no word on the folders above.
         if (acpDialect === "css" && !audience?.own) {
-          const above = await shared(sweep?.above, root, () =>
+          const above = await shared(sweep.above, root, () =>
             publicFromAbove(root, options.publicFetch ?? globalThis.fetch, options.signal),
           );
           if (above === "unknown" || (audience && above === "public"))
@@ -509,7 +519,10 @@ async function auto(
     "storage" | "url" | "ownerWebId" | "signal" | "forNewMember" | "sweep" | "publicFetch"
   >,
 ): Promise<OwnerOnlyAutoResult> {
-  const detected = await detect(options.storage, options.url, options.sweep);
+  // Without a caller's sweep, judging reads everything afresh: a policy that changed after
+  // detection is seen, and refused.
+  const walked: string[] = [];
+  const detected = await detect(options.storage, options.url, options.sweep, walked);
   const reported = ({ result, decidedBy, evaluated }: Inspection): OwnerOnlyAutoResult => ({
     ...result,
     detected,
@@ -527,6 +540,7 @@ async function auto(
         false,
         undefined,
         options.forNewMember,
+        walked,
       );
       const { result } = inspection;
       if (!result.private && result.reasons.some((entry) => entry.reason === "non-owner"))
@@ -537,7 +551,15 @@ async function auto(
   const dialect = detected.model === "acp" ? detected.dialect : undefined;
   try {
     return reported(
-      await inspect(options, detected.model, dialect, true, undefined, options.forNewMember),
+      await inspect(
+        options,
+        detected.model,
+        dialect,
+        true,
+        undefined,
+        options.forNewMember,
+        walked,
+      ),
     );
   } catch {
     // inspect throws only OwnerOnlyConflictError: the document changed after detection.

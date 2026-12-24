@@ -543,15 +543,18 @@ export async function discoverContentTargets(
       throw new DriveAccessError("Missing access-control discovery (expose Link through CORS)");
     return headers.get("link") ?? "";
   };
-  const visit = async (
-    folder: string,
-    verifyHeaders: ResourceAssertion["verifyHeaders"],
-  ): Promise<void> => {
+  const head = async (url: string): Promise<Headers> => {
+    const response = await http(url, { method: "HEAD", cache: "no-store" });
+    if (!response.ok) throw errorFor(response.status, url);
+    requireDiscovery(url, response.headers);
+    return response.headers;
+  };
+  const list = async (folder: string) => {
     const current = await fetchRdf(folder, {
       fetch: (input, init) => http(input, { ...init, cache: "no-store" }),
     });
-    verifyHeaders(current.response.headers);
-    const links = requireDiscovery(folder, current.response.headers);
+    const { headers } = current.response;
+    const links = requireDiscovery(folder, headers);
     // A partial containment page cannot prove that a candidate is ordinary
     // content. Do not silently omit resources beyond the first page.
     for (const link of links.matchAll(/<([^>]*)>\s*((?:;\s*[^,]*)*)/g)) {
@@ -559,27 +562,29 @@ export async function discoverContentTargets(
       if ((rel?.[1] ?? rel?.[2] ?? "").split(/\s+/).includes("next"))
         throw new DriveAccessError("Incomplete containment discovery");
     }
-    const folders: { url: string; verifyHeaders: ResourceAssertion["verifyHeaders"] }[] = [];
     const members = [...new Container(folder, current.dataset, DataFactory).contains];
     for (const child of members) validateMember(folder, child.id);
-    for (const item of members) {
-      const response = await http(item.id, { method: "HEAD", cache: "no-store" });
-      if (!response.ok) throw errorFor(response.status, item.id);
-      requireDiscovery(item.id, response.headers);
-      if (item.id.endsWith("/"))
-        folders.push({
-          url: item.id,
-          verifyHeaders: access.captureEndpoint(item.id, response.headers),
-        });
-    }
-    for (const folder of folders) await visit(folder.url, folder.verifyHeaders);
+    return { headers, members: members.map(({ id }) => id) };
+  };
+  /** Discover one item, and the members of a folder whose HEAD and listing agree. */
+  const visit = async (url: string, known?: Headers): Promise<string[]> => {
+    const [headers, listing] = await Promise.allSettled([
+      known ?? head(url),
+      url.endsWith("/") ? list(url) : undefined,
+    ]);
+    if (headers.status === "rejected") throw headers.reason;
+    if (listing.status === "rejected") throw listing.reason;
+    if (!listing.value) return [];
+    access.captureEndpoint(url, headers.value)(listing.value.headers);
+    return listing.value.members;
   };
   try {
-    const root = await http(storageUrl, { method: "HEAD", cache: "no-store" });
-    if (!root.ok) throw errorFor(root.status, storageUrl);
-    requireDiscovery(storageUrl, root.headers);
-    if (root.headers.get("x-solid-demo-access-control") !== "none")
-      await visit(storageUrl, access.captureEndpoint(storageUrl, root.headers));
+    const root = await head(storageUrl);
+    // Every item is still visited, but a level at a time: one request in a row per item made
+    // each write wait longer the more the pod held. Eight at once, so at most sixteen requests.
+    if (root.get("x-solid-demo-access-control") !== "none")
+      for (let urls = await visit(storageUrl, root); urls.length; )
+        urls = (await mapConcurrent(urls, (url) => visit(url))).flat();
   } catch (cause) {
     throw new DriveAccessError(
       cause,
