@@ -48,7 +48,10 @@ async function open(page: Page) {
   await holds(page, 30);
 }
 const holds = (page: Page, count: number) =>
-  expect(page.locator(".pho-page .pho-grid")).toHaveAttribute("data-count", String(count));
+  expect(page.locator(".pho-page .pho-grid")).toHaveAttribute("data-count", String(count), {
+    // The demo puts its sample photos there first, which takes a busy machine longer.
+    timeout: 30_000,
+  });
 const uploads = (page: Page) => page.getByRole("region", { name: "Uploads", exact: true });
 const choose = (page: Page, from: number, to: number) =>
   page.getByLabel("Upload photos and videos", { exact: true }).setInputFiles(

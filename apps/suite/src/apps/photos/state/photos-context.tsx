@@ -292,6 +292,8 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
     alive.current = true;
     let timer: ReturnType<typeof setTimeout>;
     let live = true;
+    /** While the demo's sample is being put there, a part of it is not worth showing. */
+    let filled = false;
     // The sample library is downloaded only for the demo.
     const ready =
       session.mode === "demo"
@@ -300,6 +302,7 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
     void ready.then(
       async () => {
         await showCopy.current();
+        filled = true;
         if (live) return refresh();
       },
       () => live && setStatus("error"),
@@ -310,7 +313,7 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
       ++generation.current;
       clearTimeout(timer);
       timer = setTimeout(() => {
-        if (live) void refresh();
+        if (live && filled) void refresh();
       }, 120);
     });
     return () => {
@@ -476,20 +479,37 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
     },
     [io, preferences, run],
   );
-  /** `refs`: the photos, when they left the library too recently to be among the trash shown. */
+  /** `from`: the photos, when they left the library too recently to be among the trash shown. */
   const restore = useCallback(
-    (urls: string[], refs?: readonly string[]): Promise<boolean> => {
+    (urls: string[], from: readonly LibraryPhoto[] = []): Promise<boolean> => {
       let complete = true;
+      /** What comes back, as far as it is known here. */
+      const back = new Map(
+        from.length
+          ? from.map((photo) => [photo.ref, photo])
+          : baseline.current.trash
+              .filter((item) => urls.includes(item.url))
+              .map(({ photo, record: { originalUrl } }): [string, LibraryPhoto] => [
+                `${originalUrl}#it`,
+                {
+                  ...photo,
+                  url: originalUrl,
+                  ref: `${originalUrl}#it`,
+                  etag: null,
+                  readOnly: false,
+                },
+              ]),
+      );
+      const returned = (s: Snapshot, photos: Iterable<LibraryPhoto>) => {
+        const there = new Set(s.photos.map(({ ref }) => ref));
+        return orderLibrary([...s.photos, ...[...photos].filter(({ ref }) => !there.has(ref))]);
+      };
       const patch: Patch = (s) => ({
         ...s,
+        photos: returned(s, back.values()),
         trash: s.trash.filter((item) => !urls.includes(item.url)),
       });
-      const returning = new Set(
-        refs ??
-          baseline.current.trash
-            .filter((item) => urls.includes(item.url))
-            .map(({ record }) => `${record.originalUrl}#it`),
-      );
+      const returning = new Set(back.keys());
       return run(patch, async () => {
         // A photo should come back only once its files are private again, so that none is shared
         // unsaid. If that takes too long it comes back open to the same people as before. The wait
@@ -532,6 +552,10 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
         if (restored.length) announce(`${plural(restored.length, "photo")} restored`);
         return (s) => ({
           ...s,
+          photos: returned(
+            s,
+            restored.flatMap((ref) => back.get(ref) ?? []),
+          ),
           trash: s.trash.filter((item) => !urls.includes(item.url) || failed.has(item.url)),
         });
       }).then((ok) => ok && complete);
@@ -620,7 +644,11 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
               duration: 10000,
               action: {
                 label: "Undo",
-                onClick: () => restore(urls, [...moved]),
+                onClick: () =>
+                  restore(
+                    urls,
+                    photos.filter(({ ref }) => moved.has(ref)),
+                  ),
               },
             },
           );

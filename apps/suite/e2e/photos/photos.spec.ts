@@ -112,7 +112,7 @@ test("plays the demo video and an uploaded one, and keeps videos in collections"
   page,
 }, info) => {
   await page.goto("/photos");
-  await expect(opens(page).first()).toBeVisible();
+  await holds(page, 30);
   const demo = page.getByRole("link", { name: /^Open Evening at the harbour, video, 0:08/ });
   await expect(demo.locator(".pho-video-badge")).toHaveText("0:08");
   await demo.click();
@@ -203,7 +203,8 @@ async function navigate(page: Page, name: string) {
 const opens = (page: Page) => page.locator(".pho-page a[data-photo-ref]");
 const total = (page: Page) => page.locator(".pho-page .pho-grid");
 async function holds(page: Page, count: number) {
-  await expect(total(page)).toHaveAttribute("data-count", String(count));
+  // The demo puts its sample photos there first, which takes a busy machine longer.
+  await expect(total(page)).toHaveAttribute("data-count", String(count), { timeout: 30_000 });
 }
 async function saved(page: Page) {
   await expect(page.locator(".pho-save-status")).not.toHaveText(/^(Saving|Deleting|Restoring)/);

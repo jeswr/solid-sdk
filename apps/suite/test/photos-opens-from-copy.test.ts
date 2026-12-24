@@ -47,7 +47,6 @@ it("shows the library of the last visit at once, then what changed since", async
       return pod.fetch(input, init);
     },
     subscribe: () => () => {},
-    reset: async () => {},
   };
   let state!: ReturnType<typeof usePhotos>;
   function Probe() {

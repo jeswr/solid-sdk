@@ -262,3 +262,27 @@ it("rounds the time that is left", () => {
   expect(timeLeft(4.4 * 60_000)).toBe("About 4 minutes left");
   expect(timeLeft(125 * 60_000)).toBe("About 2 hours left");
 });
+
+// A pause to save mobile data ended by itself when Photos was opened again.
+it("stays paused for the next visit, until the person goes on", async () => {
+  const first = setup();
+  first.queue.add([file("p1"), file("p2"), file("p3")], true);
+  first.queue.start();
+  await vi.waitFor(() => expect(first.order).toEqual(["p1"]));
+  first.queue.pause();
+  await first.answer("p1");
+  await vi.waitFor(() => expect(first.statuses()).toEqual(["done", "queued", "queued"]));
+  first.queue.close();
+  const second = setup();
+  second.queue.start();
+  await vi.waitFor(() => expect(second.queue.snapshot()).toMatchObject({ paused: true }));
+  await vi.waitFor(() => expect(second.statuses()).toEqual(["queued", "queued"]));
+  expect(second.order).toEqual([]);
+  second.queue.resume();
+  await second.answer("p2");
+  await second.answer("p3");
+  await vi.waitFor(() => expect(second.statuses()).toEqual(["done", "done"]));
+  second.queue.close();
+  const { started } = await uploadStore(ME, POD).all();
+  expect([...started].filter((key) => key.startsWith("paused:"))).toEqual([]);
+});

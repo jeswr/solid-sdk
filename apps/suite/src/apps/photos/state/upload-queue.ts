@@ -67,6 +67,7 @@ interface Entry extends QueuedUpload {
 const RETRY_MS = 5_000;
 const TRIES = 4;
 const SHOW_MS = 200;
+const pausedKey = (batch: string) => `paused:${batch}`;
 const EMPTY: UploadState = {
   items: [],
   paused: false,
@@ -105,6 +106,8 @@ export class UploadQueue {
   private shown = EMPTY;
   private readonly listeners = new Set<() => void>();
   private readonly batch = crypto.randomUUID();
+  /** This page's own files, and those of closed pages that it has taken up. */
+  private readonly batches = new Set([this.batch]);
   private readonly releases: (() => void)[] = [];
   private retry: ReturnType<typeof setTimeout> | undefined;
   private showing: ReturnType<typeof setTimeout> | undefined;
@@ -181,16 +184,24 @@ export class UploadQueue {
   }
   pause() {
     this.paused = true;
+    // A pause lasts, e.g. until the person is back on Wi-Fi, also when the page is closed.
+    const { store } = this.work;
+    if (store)
+      this.keeping = this.keeping.then(() => store.start(pausedKey(this.batch))).catch(() => {});
     this.show(true);
   }
   resume() {
-    this.paused = false;
+    this.unpause();
     this.go();
+  }
+  private unpause() {
+    this.paused = false;
+    this.forget([...this.batches].map((batch) => ({ id: pausedKey(batch) })));
   }
   /** Stops what has not begun; a file that is being saved is finished. */
   stop() {
     this.drop(["queued", "missing"]);
-    this.paused = false;
+    this.unpause();
     this.waiting = false;
     clearTimeout(this.retry);
     if (!this.active) this.settle();
@@ -202,7 +213,7 @@ export class UploadQueue {
         entry.tries = 0;
         this.set(entry, "queued");
       }
-    this.paused = false;
+    this.unpause();
     this.go();
   }
   uploadDuplicates() {
@@ -260,7 +271,7 @@ export class UploadQueue {
     this.forget(gone);
     this.show(true);
   }
-  private forget(entries: readonly Entry[]) {
+  private forget(entries: readonly Pick<Entry, "id">[]) {
     const { store } = this.work;
     if (!store || !entries.length) return;
     this.keeping = this.keeping
@@ -313,6 +324,8 @@ export class UploadQueue {
     if (this.closed) return;
     // Read again: the page that had them may have finished some.
     const { kept, started } = await store.all();
+    this.batches.add(batch);
+    if (started.has(pausedKey(batch))) this.paused = true;
     for (const { file, ...upload } of kept) {
       if (upload.batch !== batch || this.entries.some(({ id }) => id === upload.id)) continue;
       this.entries.push({
