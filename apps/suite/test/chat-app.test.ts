@@ -88,15 +88,12 @@ it("wires the actual session, frame, empty sidebar and empty main with valid hea
   await accessible(main);
   await accessible(sidebar);
 });
-it("renders the polling capability fallback once and keeps unread/read hooks in the actual frame", async () => {
+it("says nothing about how the room is kept up to date, and keeps unread/read hooks in the actual frame", async () => {
   const client = setup(false);
   const room = await client.createRoom({ name: "Polling room", members: [] });
   await client.send(room.url, "Hello");
   const view = await mount(h(ChatApp, { children: h(RoomView, { url: room.url }) }));
-  expect(view.host.querySelectorAll(".chat-room-header .chat-hint")).toHaveLength(1);
-  expect(view.host.querySelector(".chat-room-header .chat-hint")?.textContent).toBe(
-    "Updates every 30 s",
-  );
+  expect(view.host.textContent).not.toMatch(/Updates every/);
   expect(view.host.querySelector("main h1")?.textContent).toBe("Polling room");
   expect(view.host.querySelector('[data-slot="badge"]')).toBeNull();
   expect(view.host.textContent).not.toContain("Load earlier messages");

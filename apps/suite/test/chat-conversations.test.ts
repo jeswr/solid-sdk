@@ -281,7 +281,7 @@ it("offers Message and Contacts on a person, from their name in a room", async (
   });
   const view = await mount(h(ChatApp, { children: h(RoomView, { url: room.url }) }));
   const name = (person: string) =>
-    personButton(view.host, ".chat-message-meta button", person) as HTMLElement;
+    personButton(view.host, ".chat-message-name button", person) as HTMLElement;
   await vi.waitFor(() => expect(name("Bob Fennick")).toBeDefined());
   const menu = async (person: string) => {
     await key(name(person), "Enter");
@@ -379,12 +379,12 @@ it("heads a direct message with the person and a room with its members, each wit
     await key(document.querySelector('[role="menu"]') as Element, "Escape");
     return items;
   };
-  const always = ["Search in this conversation", "Pin to the top", "Mute", "Archive"];
-  expect(await options()).toEqual([...always, "Copy link", "Remove from my list"]);
+  const always = ["Mark as unread", "Search in this conversation", "Pin to the top", "Mute", "Archive"];
+  expect(await options()).toEqual([...always, "Copy link", "Remove from my list", "Starred messages"]);
   const room = await client.createRoom({ name: "Garden", members: [BOB] });
   await view.render(h(ChatApp, { children: h(RoomView, { url: room.url }) }));
   await vi.waitFor(() =>
     expect(header().querySelector(".chat-members")?.getAttribute("aria-label")).toBe("2 members"),
   );
-  expect(await options()).toEqual([...always, "Copy invite link", "Leave room"]);
+  expect(await options()).toEqual([...always, "Copy invite link", "Leave room", "Starred messages"]);
 });

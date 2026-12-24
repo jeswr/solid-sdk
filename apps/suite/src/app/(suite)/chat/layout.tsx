@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { ChatApp } from "@/apps/chat/components/chat-app";
 import "@/apps/chat/components/chat.css";
+import "@/apps/chat/components/chat-message.css";
 import "@/apps/chat/components/chat-media.css";
 import "@/apps/chat/components/chat-emoji.css";
 import "@/apps/chat/components/chat-reactions.css";

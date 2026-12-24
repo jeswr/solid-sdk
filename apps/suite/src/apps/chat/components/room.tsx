@@ -30,31 +30,17 @@ import {
   LoadingSkeleton,
   toast,
 } from "@jeswr/suite-ui";
-import {
-  Archive,
-  ArrowLeft,
-  Bell,
-  BellOff,
-  CloudOff,
-  Info,
-  Link2,
-  LogOut,
-  MoreHorizontal,
-  Pin,
-  Search,
-  Unplug,
-  UserPlus,
-} from "lucide-react";
+import { ArrowLeft, CloudOff, MoreHorizontal, Star, UserPlus } from "lucide-react";
 import Link from "next/link";
 import { notFound, usePathname, useRouter, useSearchParams } from "next/navigation";
 import { type ReactNode, Suspense, useCallback, useEffect, useId, useRef, useState } from "react";
 import { decodeIdentifierRef, decodeRef, encodeIdentifierRef, encodeRef } from "@/lib/refs";
 import { useRouteParams } from "@/lib/route-params";
-import { AppHeading, useAppShell } from "@/shell/app-frame";
+import { AppHeading } from "@/shell/app-frame";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { RequiresOnline } from "@/shell/sync/requires-online";
 import { classifyChatError, type Message, remoteRoom } from "../lib/client";
-import { messageResource, roomContainer, roomSettings } from "../lib/model";
+import { messageResource, roomContainer } from "../lib/model";
 import { messagePreview, personLabel } from "../lib/text";
 import { threadRoots } from "../lib/timeline";
 import {
@@ -67,17 +53,20 @@ import {
   useRoomUpdates,
   useSend,
 } from "../state/chat-context";
+import { readPastDay, usePastMessages } from "../state/past-messages";
 import { unreachable } from "../state/remembered";
-import { useChangeSettings, useChatPreferences } from "../state/settings";
+import { useSeen } from "../state/seen";
 import { AddPeopleDialog } from "./add-people";
 import { ChatAvatar, directPartner, RoomAvatar } from "./avatar";
 import { ChatFailure, PersonName, RoomName, useProfile } from "./chat-app";
 import { Composer } from "./composer";
+import { ConversationMenuItems } from "./conversation-menu";
+import { messageElement } from "./message";
+import { PastBar } from "./past-messages";
 import { PersonMenu } from "./person-menu";
 import { RemoteFailure, RoomGate, roomHost } from "./remote-room";
 import { UnblockButton } from "./safety";
-import { roomSearchHref } from "./search";
-import { copyRoomLink } from "./share-link";
+import { starredHref } from "./starred";
 import { ThreadPane } from "./thread";
 import { Timeline } from "./timeline";
 import { AccessCheck } from "./who-else";
@@ -188,6 +177,14 @@ function DirectAvatar({ webId, children }: { webId: string; children: ReactNode 
     </PersonMenu>
   );
 }
+/** Shown where the conversation list is a page of its own rather than a sidebar. */
+function BackLink() {
+  return (
+    <Link href="/chat" className="chat-back" aria-label="Back to conversations">
+      <ArrowLeft size={20} aria-hidden="true" />
+    </Link>
+  );
+}
 /** One line for a conversation shown as it was last read. What is written meanwhile is queued. */
 function AwayNote({
   offline,
@@ -257,8 +254,11 @@ export function RoomView({
   url,
   messageId,
   thread,
+  day,
 }: {
   url: string;
+  /** Opens the conversation at that day instead of its latest messages. */
+  day?: string | undefined;
   messageId?: string | undefined;
   /** The open thread's first message; null when the thread link was not valid. */
   thread?: string | null | undefined;
@@ -269,9 +269,9 @@ export function RoomView({
   const messages = useMessages(url, room.data?.created);
   useRoomUpdates(url, messages.data?.messages);
   const send = useSend(url);
+  const seen = useSeen(room.data, messages.data?.messages);
   const actions = useChatActions();
   const { session, client, local, blocked, details, setDetails, setCurrentRoom } = useChat();
-  const inShell = useAppShell();
   const composer = useRef<() => void>(null);
   const [editing, setEditing] = useState<Message>();
   const [deleting, setDeleting] = useState<Message>();
@@ -281,6 +281,9 @@ export function RoomView({
   const [busy, setBusy] = useState(false);
   // Adding people here started and was never confirmed: the creator is asked to check access.
   const [deleteError, setDeleteError] = useState("");
+  /** The message a dialog was opened from: its buttons are gone once it is deleted. */
+  const asked = useRef("");
+  const [said, setSaid] = useState("");
   const read = useRef(0);
   const readSaved = useRef(0);
   const saveRead = useRef<() => void>(undefined);
@@ -291,13 +294,21 @@ export function RoomView({
   const seek = messageId ?? thread ?? undefined;
   const jump = useRef({ seek, pages: 0, cursor: "" });
   const [exhausted, setExhausted] = useState<string>();
+  // An old day, or an old message a link names, is read where it is instead of from today back.
+  const past = usePastMessages(
+    url,
+    { day, message: thread === undefined && exhausted === messageId ? messageId : undefined },
+    room.data?.created,
+  );
+  const pastReply = past?.data?.reply;
+  useEffect(() => {
+    if (pastReply && messageId !== undefined) router.replace(roomHref(url, messageId));
+  }, [pastReply, messageId, router, url]);
   const isJoined = joined.data?.some((room) => room.url === url);
   // The read position when the room opened, kept while it stays open so the "New messages"
   // line does not vanish as soon as the room is marked read. A room joined from here was already
   // on screen, so it gets no such line.
   const preferences = useReadPreferences();
-  const settings = roomSettings(useChatPreferences()?.settings, url);
-  const { changeRoom } = useChangeSettings();
   const [opened, setOpened] = useState<{ lastRead: number | null | undefined }>();
   useEffect(() => {
     if (opened || joined.status === "loading" || preferences.status === "loading") return;
@@ -306,10 +317,13 @@ export function RoomView({
       lastRead: isJoined && preferences.data ? (marker?.lastRead ?? null) : undefined,
     });
   }, [opened, joined.status, isJoined, preferences.status, preferences.data, url]);
+  // Older messages on screen say nothing about whether the latest have been read.
+  const looksBack = useRef(false);
+  looksBack.current = !!past;
   // Until it is known where to open the room, nothing on screen counts as read.
   const onRendered = useCallback(
     (at: number) => {
-      if (opened) setRenderedAt((known) => Math.max(known, at));
+      if (opened && !looksBack.current) setRenderedAt((known) => Math.max(known, at));
     },
     [opened],
   );
@@ -341,7 +355,6 @@ export function RoomView({
     const cursor = messages.data.next?.toISOString();
     if (!cursor || jump.current.pages >= 4) {
       setExhausted(seek);
-      if (messageId) setMessageNotice("This message couldn't be found in the loaded history.");
       return;
     }
     // A paging render can still expose the previous snapshot. Consume each cursor once.
@@ -350,7 +363,7 @@ export function RoomView({
     jump.current.pages++;
     historyRequest.current = true;
     messages.loadOlder();
-  }, [seek, messageId, messages.data, messages.status, messages.loadOlder]);
+  }, [seek, messages.data, messages.status, messages.loadOlder]);
   // A link to a reply opens the thread it belongs to, which shows the reply in context.
   const linkedReply =
     messageId !== undefined &&
@@ -474,32 +487,9 @@ export function RoomView({
     };
   }, [actions, url, isJoined, messages.data, room.data, renderedAt, offline]);
   useEffect(() => () => saveRead.current?.(), []);
-  const leave = (direct: boolean) => {
-    setBusy(true);
-    void actions
-      .leave(url)
-      .then(
-        // Leaving needs no confirmation: it only edits the user's room list, and Undo joins
-        // again (sst-ndcw F18).
-        (undo) => {
-          toast(direct ? "Conversation removed from your list" : "You left this room", {
-            action: {
-              label: "Undo",
-              onClick: () => {
-                void undo().catch(() => toast.error("Couldn't undo"));
-              },
-            },
-          });
-          // Leaving a room in another pod also closes it, so there is nothing here to stay on.
-          if (!client.canOpen(url)) router.replace("/chat");
-        },
-        () => toast.error(direct ? "Couldn't remove it" : "Couldn't leave this room"),
-      )
-      .finally(() => setBusy(false));
-  };
   const notice = (
     <p key="message-notice" className="chat-message-notice" role="status" aria-atomic="true">
-      {messageNotice}
+      {messageNotice || <span className="sr-only">{said}</span>}
     </p>
   );
   // Every state shares this wrapper, so the notice above stays one element for a screen reader,
@@ -519,6 +509,9 @@ export function RoomView({
   if (!room.data && room.status === "loading")
     return split(
       <div className="chat-room">
+        <header className="chat-room-header">
+          <BackLink />
+        </header>
         {notice}
         <LoadingSkeleton preset="list" label="Opening conversation" />
       </div>,
@@ -561,6 +554,7 @@ export function RoomView({
     (data.creator === session.webId ||
       !!data.memberContainers?.some((member) => member.owner === session.webId));
   const list = messages.data?.messages ?? [];
+  const view = past ?? messages;
   // A delivered send stays in the outbox until the timeline rereads it; the shortcut must reach
   // it meanwhile. Reread messages win, so a later edit or delete is never shadowed.
   const lastOwn = [
@@ -576,6 +570,11 @@ export function RoomView({
       (a, b) => (a.published ?? "").localeCompare(b.published ?? "") || a.id.localeCompare(b.id),
     )
     .at(-1);
+  /** What is written while looking back belongs with the latest messages: go there. */
+  const sendHere = (text: string) => {
+    send.send(text);
+    if (past) router.replace(roomHref(url));
+  };
   const attach = (file: File) => client.attach(url, file);
   const detach = (address: string) => client.deleteAttachment(url, address);
   /** Between two people a quoted line is enough of a reply, with no thread to open. */
@@ -590,6 +589,8 @@ export function RoomView({
   const confirmDelete = (message: Message) => {
     setDeleteError("");
     setDeleteModeration(message.author !== session.webId);
+    asked.current = message.id;
+    setSaid("");
     setDeleting(message);
   };
   // The thread pane also sees the thread's own week; the room's timeline stays continuous.
@@ -613,10 +614,7 @@ export function RoomView({
   const roomPane = (
     <div className="chat-room">
       <header className="chat-room-header">
-        {/* Shown where the conversation list is a page of its own rather than a sidebar. */}
-        <Link href="/chat" className="chat-back" aria-label="Back to conversations">
-          <ArrowLeft size={20} aria-hidden="true" />
-        </Link>
+        <BackLink />
         {data.isDirect ? (
           <DirectAvatar webId={directPartner(data, session.webId)}>
             <RoomAvatar room={data} />
@@ -626,21 +624,34 @@ export function RoomView({
         )}
         <div className="chat-room-heading">
           <AppHeading>
-            <RoomName room={data} />
+            {/* The name leads to who is in it and what was shared, as in any messenger. */}
+            <button
+              type="button"
+              className="chat-room-name"
+              title="Conversation details"
+              aria-expanded={details}
+              onClick={() => setDetails(!details)}
+            >
+              <RoomName room={data} />
+            </button>
           </AppHeading>
           {!data.isDirect && (
-            <ul
-              className="chat-members"
-              aria-label={`${data.members.length} ${data.members.length === 1 ? "member" : "members"}`}
-            >
-              {data.members.slice(0, 4).map((member) => (
-                <MemberAvatar key={member} webId={member} />
-              ))}
-              {data.members.length > 4 && <li>+{data.members.length - 4}</li>}
-            </ul>
+            <>
+              <ul
+                className="chat-members"
+                aria-label={`${data.members.length} ${data.members.length === 1 ? "member" : "members"}`}
+              >
+                {data.members.slice(0, 4).map((member) => (
+                  <MemberAvatar key={member} webId={member} />
+                ))}
+                {data.members.length > 4 && <li>+{data.members.length - 4}</li>}
+              </ul>
+              <p className="chat-member-count">
+                {data.members.length} {data.members.length === 1 ? "member" : "members"}
+              </p>
+            </>
           )}
           {data.remote && <p className="chat-hint">Kept at {roomHost(url)}</p>}
-          {!session.subscribe && <p className="chat-hint">Updates every 30 s</p>}
         </div>
         {runs && data.memberContainers !== undefined && !data.isDirect && (
           <RequiresOnline>
@@ -649,16 +660,6 @@ export function RoomView({
             </IconButton>
           </RequiresOnline>
         )}
-        {!inShell && (
-          <IconButton
-            label={details ? "Hide details" : "Show details"}
-            variant="ghost"
-            aria-pressed={details}
-            onClick={() => setDetails(!details)}
-          >
-            <Info size={20} aria-hidden="true" />
-          </IconButton>
-        )}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <IconButton label="Conversation options" variant="ghost">
@@ -666,67 +667,13 @@ export function RoomView({
             </IconButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" aria-label="Conversation options">
-            {inList && !data.solidOs && (
+            <ConversationMenuItems room={data} joined={inList} />
+            {inList && (
               <DropdownMenuItem asChild>
-                <Link href={roomSearchHref(url)}>
-                  <Search size={16} aria-hidden="true" />
-                  Search in this conversation
+                <Link href={starredHref(url)}>
+                  <Star size={16} aria-hidden="true" />
+                  Starred messages
                 </Link>
-              </DropdownMenuItem>
-            )}
-            {isJoined && (
-              <>
-                {(
-                  [
-                    [
-                      "pinned",
-                      Pin,
-                      settings.pinned ? "Unpin" : "Pin to the top",
-                      settings.pinned ? "Unpinned" : "Pinned to the top",
-                    ],
-                    [
-                      "muted",
-                      settings.muted ? Bell : BellOff,
-                      settings.muted ? "Unmute" : "Mute",
-                      settings.muted ? "Unmuted" : "Muted",
-                    ],
-                    [
-                      "archived",
-                      Archive,
-                      settings.archived ? "Move out of archive" : "Archive",
-                      settings.archived ? "Moved out of the archive" : "Archived",
-                    ],
-                  ] as const
-                ).map(([setting, Icon, label, done]) => (
-                  <DropdownMenuItem
-                    key={setting}
-                    disabled={offline}
-                    onSelect={() =>
-                      void changeRoom(url, setting, !settings[setting]).then(
-                        (saved) => saved && toast(done),
-                      )
-                    }
-                  >
-                    <Icon size={16} aria-hidden="true" />
-                    {label}
-                  </DropdownMenuItem>
-                ))}
-              </>
-            )}
-            <DropdownMenuItem onSelect={() => copyRoomLink(client, url)}>
-              <Link2 size={16} aria-hidden="true" />
-              {data.isDirect || data.solidOs ? "Copy link" : "Copy invite link"}
-            </DropdownMenuItem>
-            {data.remote && (
-              <DropdownMenuItem onSelect={() => client.grants.close(url)}>
-                <Unplug size={16} aria-hidden="true" />
-                Stop using my account there
-              </DropdownMenuItem>
-            )}
-            {isJoined && (
-              <DropdownMenuItem disabled={busy} onSelect={() => leave(data.isDirect)}>
-                <LogOut size={16} aria-hidden="true" />
-                {data.isDirect ? "Remove from my list" : "Leave room"}
               </DropdownMenuItem>
             )}
           </DropdownMenuContent>
@@ -749,25 +696,28 @@ export function RoomView({
         <LoadingSkeleton preset="list" label="Loading messages" />
       ) : (
         <Timeline
+          key={past ? "past" : "latest"}
           url={url}
           room={data.solidOs ? undefined : data}
-          messages={list}
-          messageId={messageId}
-          historyLoading={historyRequest}
-          outgoing={send.data}
-          loading={messages.status === "loading" && !!messages.data}
-          hasOlder={!!messages.data?.next}
+          messages={view.data?.messages ?? []}
+          messageId={past ? past.data?.landed : messageId}
+          {...(past ? {} : { historyLoading: historyRequest })}
+          outgoing={past ? [] : send.data}
+          loading={view.status === "loading" && !!view.data}
+          hasOlder={!!view.data?.next}
           blank={
-            messages.data
-              ? undefined
-              : "Messages show here once Chat can reach this conversation again."
+            past
+              ? ""
+              : messages.data
+                ? undefined
+                : "Messages show here once Chat can reach this conversation again."
           }
           canRewrite={canRewrite}
           canModerate={canModerate}
           readOnly={!!data.solidOs}
           direct={data.isDirect}
           onRendered={onRendered}
-          loadOlder={messages.loadOlder}
+          loadOlder={view.loadOlder}
           onEdit={setEditing}
           onDelete={confirmDelete}
           onTask={setTask}
@@ -775,9 +725,11 @@ export function RoomView({
           discard={send.discard}
           onThread={data.solidOs ? undefined : (root) => router.push(roomHref(url, root))}
           onQuote={data.isDirect && canWrite && !unread ? quote : undefined}
-          lastRead={opened?.lastRead}
+          lastRead={past ? undefined : opened?.lastRead}
+          seen={seen}
         />
       )}
+      {past && <PastBar past={past} onLatest={() => router.replace(roomHref(url))} />}
       {joined.status === "error" && joined.data && !noted(joined) && (
         <ChatFailure error={joined.error} retry={joined.retry} />
       )}
@@ -839,7 +791,7 @@ export function RoomView({
           url={url}
           room={data}
           focus={composer}
-          send={send.send}
+          send={sendHere}
           attach={attach}
           detach={detach}
           editing={editing}
@@ -858,7 +810,13 @@ export function RoomView({
         open={!!deleting}
         onOpenChange={(open) => !open && !busy && setDeleting(undefined)}
       >
-        <AlertDialogContent className="chat-dialog">
+        <AlertDialogContent
+          className="chat-dialog"
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            messageElement(asked.current)?.focus();
+          }}
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>
               {deleteModeration ? "Remove message?" : "Delete message?"}
@@ -882,7 +840,10 @@ export function RoomView({
                     : actions.moderate(url, deleting.id)
                 )
                   .then(
-                    () => setDeleting(undefined),
+                    () => {
+                      setDeleting(undefined);
+                      setSaid(deleteModeration ? "Message removed" : "Message deleted");
+                    },
                     () => setDeleteError("Couldn't delete the message. Try again."),
                   )
                   .finally(() => setBusy(false));
@@ -913,7 +874,9 @@ export function RoomView({
         url={url}
         room={data}
         root={threadRoot ?? ""}
+        messageId={thread ?? undefined}
         messages={threadList}
+        seen={seen}
         outgoing={send.data}
         state={threadState}
         partial={
@@ -986,7 +949,8 @@ function RoomRouteContent({
   reference: string;
   thread?: string | undefined;
 }) {
-  const messageReference = useSearchParams().get("message");
+  const search = useSearchParams();
+  const messageReference = search.get("message");
   const { client } = useChat();
   let url: string;
   let messageId: string | undefined;
@@ -1023,7 +987,12 @@ function RoomRouteContent({
   }
   return (
     <RoomGate key={url} url={url}>
-      <RoomView url={url} messageId={messageId} thread={thread} />
+      <RoomView
+        url={url}
+        messageId={messageId}
+        thread={thread}
+        day={readPastDay(search.get("on"))}
+      />
     </RoomGate>
   );
 }

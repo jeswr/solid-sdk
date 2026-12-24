@@ -4,7 +4,7 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { notifySavedText } from "@jeswr/suite-sdk/chips";
-import { Button, FileTypeIcon, IconButton, toast } from "@jeswr/suite-ui";
+import { Button, IconButton, toast } from "@jeswr/suite-ui";
 import { Paperclip, Send, X } from "lucide-react";
 import {
   type Ref,
@@ -19,16 +19,13 @@ import { usePodSessionState } from "@/lib/session/pod-session";
 import { RequiresOnline, useNeedsConnection } from "@/shell/sync/requires-online";
 import type { Message, Room } from "../lib/client";
 import { ChatModelError } from "../lib/model";
-import {
-  attachmentLabel,
-  editDraft,
-  joinAttachments,
-  shownDraft,
-  splitAttachments,
-} from "../lib/text";
+import { editDraft, joinAttachments, shownDraft, splitAttachments } from "../lib/text";
 import { useChat, useChatActions, useDraft } from "../state/chat-context";
+import { useKeepUploaded } from "../state/media";
+import { DraftFile } from "./draft-file";
 import { EmojiButton } from "./emoji";
 import { MentionField } from "./mention-field";
+import { VoiceButton } from "./voice";
 
 /** Files taken from one choice, paste or drop. */
 export const MAX_FILES_AT_ONCE = 10;
@@ -82,6 +79,8 @@ export function Composer({
   const { text: draft, files } = splitAttachments(whole, url);
   const setDraft = (text: string) => setWhole(joinAttachments(text, files));
   const [saving, setSaving] = useState(false);
+  const [said, setSaid] = useState("");
+  const keep = useKeepUploaded();
   const field = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const form = useRef<HTMLFormElement>(null);
@@ -112,6 +111,7 @@ export function Composer({
       try {
         const address = await attach(file);
         uploaded.current.add(address);
+        keep(address, file);
         // Read again: the sender may have typed, or left the room, while the file uploaded.
         const now = splitAttachments(local.draft(draftKey), url);
         local.setDraft(draftKey, joinAttachments(now.text, [...now.files, address]));
@@ -125,6 +125,23 @@ export function Composer({
     }
     setUploading("");
     field.current?.focus();
+  };
+  /** A recording goes as a message of its own: what is being written stays where it is. */
+  const sendRecording = async (file: File) => {
+    if (!attach) return;
+    setUploading("your voice message");
+    try {
+      const address = await attach(file);
+      keep(address, file);
+      send(joinAttachments("", [address]));
+    } catch {
+      // The recording is only here now: it is kept until it is sent or the message is dismissed.
+      toast.error("Couldn't send your voice message.", {
+        duration: Number.POSITIVE_INFINITY,
+        action: { label: "Try again", onClick: () => void sendRecording(file) },
+      });
+    }
+    setUploading("");
   };
   const removeFile = (address: string) => {
     setWhole(
@@ -188,7 +205,9 @@ export function Composer({
   const id = useId();
   useEffect(() => {
     setEdited(editing?.content ?? "");
-    if (editing) field.current?.focus();
+    if (!editing) return;
+    setSaid("");
+    field.current?.focus();
   }, [editing]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: resizing follows the draft text
   useLayoutEffect(() => {
@@ -218,6 +237,8 @@ export function Composer({
           ).catch(() => {});
         onEdit(undefined);
         setWhole("");
+        setSaid("Message edited");
+        field.current?.focus();
       } catch {
         toast.error("Couldn't save your edit. Your draft is still here.");
       } finally {
@@ -293,12 +314,14 @@ export function Composer({
           id={id}
           field={field}
           room={room}
-          rows={2}
+          rows={1}
           placeholder={label === "Message" ? "Write a message…" : `${label}…`}
           draft={draft}
           onDraft={setDraft}
           caret={caret}
-          disabled={!!disabledReason || saving}
+          disabled={!!disabledReason}
+          // Not disabled while an edit is saved: that would drop the focus.
+          readOnly={saving}
           aria-describedby={`${id}-hint`}
           onPaste={(event) => {
             // Text copied with a picture of itself (from a document or a sheet) stays text.
@@ -323,8 +346,16 @@ export function Composer({
             }
           }}
         />
+        {attach && !editing && !content.trim() && (
+          <VoiceButton
+            room={url}
+            disabled={!canAttach}
+            onRecorded={(file) => void sendRecording(file)}
+          />
+        )}
         <Button
           type="submit"
+          className="chat-send"
           aria-label={editing ? "Save edit" : "Send message"}
           disabled={!content.trim() || !!disabledReason || saving || !!uploading}
         >
@@ -336,23 +367,17 @@ export function Composer({
         <ul className="chat-draft-files" aria-label="Attached files">
           {files.map((file) => (
             <li key={file}>
-              <FileTypeIcon name={attachmentLabel(file)} size={24} decorative />
-              <span className="chat-file-name">{attachmentLabel(file)}</span>
-              <IconButton
-                label={`Remove ${attachmentLabel(file)}`}
-                size="icon-sm"
-                variant="ghost"
+              <DraftFile
+                url={file}
                 disabled={saving || !!uploading}
-                onClick={() => removeFile(file)}
-              >
-                <X size={14} aria-hidden="true" />
-              </IconButton>
+                onRemove={() => removeFile(file)}
+              />
             </li>
           ))}
         </ul>
       )}
       <p className="chat-hint" role="status">
-        {uploading && `Uploading ${uploading}…`}
+        {uploading ? `Uploading ${uploading}…` : <span className="sr-only">{said}</span>}
       </p>
       {disabledReason ? (
         <p className="chat-hint" id={`${id}-hint`}>

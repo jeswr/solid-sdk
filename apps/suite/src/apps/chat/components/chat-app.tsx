@@ -15,7 +15,7 @@ import {
 import { MessageSquare, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { type ReactNode, useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useEffect, useState, useSyncExternalStore } from "react";
 import { useSearchFocus } from "@/apps/mail/state/search-focus";
 import { encodeRef } from "@/lib/refs";
 import { useRoutePathname } from "@/lib/route-params";
@@ -23,19 +23,11 @@ import { AppFrame, AppHeading, useAppShell } from "@/shell/app-frame";
 import { AppSession } from "@/shell/app-session";
 import type { LocalSearchItem } from "@/shell/search/local-source";
 import { useAppSearchItems } from "@/shell/search/search-context";
-import {
-  type ChatClient,
-  classifyChatError,
-  formerAttachment,
-  ownAttachment,
-  type Room,
-  roomTitle,
-} from "../lib/client";
+import { type ChatClient, classifyChatError, type Room, roomTitle } from "../lib/client";
 import { roomSettings } from "../lib/model";
 import { personLabel } from "../lib/text";
 import {
   ChatProvider,
-  useAsync,
   useChat,
   useReadPreferences,
   useRoom,
@@ -44,13 +36,14 @@ import {
 import { unreachable } from "../state/remembered";
 import { searchItems } from "../state/search-items";
 import { useChatPreferences } from "../state/settings";
-import { FileRow } from "./attachments";
 import { ChatAvatar } from "./avatar";
 import { BackgroundWatch, ConversationsNav, ConversationsPage } from "./conversation-list";
-import { canRemoveMember, DeleteFile, RemoveMember } from "./members";
+import { canRemoveMember, RemoveMember } from "./members";
 import { PersonMenu } from "./person-menu";
 import { RemoteFailure, roomHost } from "./remote-room";
+import { RoomAbout } from "./room-about";
 import { SafetyDialogs, useHiddenRoom } from "./safety";
+import { SharedMedia } from "./shared-media";
 import { ChatShortcuts } from "./shortcuts";
 
 export function ChatFailure({ error, retry }: { error: unknown; retry: () => void }) {
@@ -152,7 +145,6 @@ function Details({ url }: { url: string }) {
   const { client, setDetails, session } = useChat();
   const inShell = useAppShell();
   const room = useRoom(url);
-  const files = useAsync(useCallback(() => client.files(url), [client, url]));
   const failure = (error: unknown, retry: () => void) =>
     client.canOpen(url) ? (
       <ChatFailure error={error} retry={retry} />
@@ -169,6 +161,7 @@ function Details({ url }: { url: string }) {
           </IconButton>
         </div>
       )}
+      {room.data && !room.data.isDirect && <RoomAbout room={room.data} />}
       {room.data?.remote && (
         <p className="chat-hint">
           Kept at {roomHost(url)}. Whoever runs that pod can read and change everything in it.
@@ -184,31 +177,14 @@ function Details({ url }: { url: string }) {
           ))}
         </ul>
       )}
-      <h3>Files</h3>
-      {files.status === "error" && files.data === undefined ? (
+      <SharedMedia
+        url={url}
+        room={room.data}
         // The same pod not answering is said once, above.
-        !(room.status === "error" && !room.data) && failure(files.error, files.retry)
-      ) : files.status === "loading" && !files.data ? (
-        <LoadingSkeleton preset="list" count={2} />
-      ) : files.data?.length ? (
-        <ul>
-          {files.data.map((file) => (
-            <li key={file}>
-              <FileRow url={file} />
-              {room.data && ownAttachment(room.data, session.webId, file) ? (
-                <DeleteFile room={room.data} file={file} />
-              ) : (
-                room.data &&
-                formerAttachment(room.data, session.webId, file) && (
-                  <DeleteFile room={room.data} file={file} moderate />
-                )
-              )}
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p>No files in this room.</p>
-      )}
+        failure={(error, retry) =>
+          !(room.status === "error" && !room.data) && failure(error, retry)
+        }
+      />
     </div>
   );
 }

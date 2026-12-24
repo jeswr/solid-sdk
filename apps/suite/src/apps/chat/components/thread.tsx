@@ -9,6 +9,7 @@ import type { Message, Room } from "../lib/client";
 import { threadMessages } from "../lib/timeline";
 import { type Outgoing, useChat } from "../state/chat-context";
 import { Composer } from "./composer";
+import type { MessageActions } from "./message";
 import { Timeline } from "./timeline";
 
 /**
@@ -39,6 +40,7 @@ export function ThreadPane({
   discard,
   onClose,
   room,
+  seen,
 }: {
   url: string;
   root: string;
@@ -66,6 +68,7 @@ export function ThreadPane({
   discard: (id: string) => void;
   onClose: () => void;
   room?: Room | undefined;
+  seen?: MessageActions["seen"];
 }) {
   const { session } = useChat();
   const [editing, setEditing] = useState<Message>();
@@ -154,6 +157,8 @@ export function ThreadPane({
             retry={retry}
             discard={discard}
             room={room}
+            direct={room?.isDirect}
+            seen={seen}
           />
           {!replies.length && <p className="chat-hint chat-thread-empty">No replies yet.</p>}
           <Composer

@@ -59,12 +59,21 @@ function Inline({ nodes, room }: { nodes: InlineNode[]; room?: string | undefine
   ));
 }
 /** `room` shows files uploaded to that room as files: below the words, or in the line they are in. */
-export function MessageText({ text, room }: { text: string; room?: string | undefined }) {
+export function MessageText({
+  text,
+  room,
+  about,
+}: {
+  text: string;
+  room?: string | undefined;
+  /** Who sent it and when, said beside its pictures when one is opened. */
+  about?: string | undefined;
+}) {
   const parts = room === undefined ? { text, files: [] } : messageAttachments(text, room);
   return (
     <>
       {parts.text.trim() && <MessageWords text={parts.text} room={room} />}
-      <MessageFiles files={parts.files} />
+      <MessageFiles files={parts.files} about={about} />
     </>
   );
 }

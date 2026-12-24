@@ -373,11 +373,18 @@ export function AllReactions({ reactions }: { reactions: Reactions }) {
   );
 }
 /** "Add reaction" and "Who reacted" for a message's menu. Pass `menuClosed` to that menu. */
-export function ReactionMenuItems({ reactions }: { reactions: Reactions }) {
+export function ReactionMenuItems({
+  reactions,
+  picker = true,
+}: {
+  reactions: Reactions;
+  /** False in a menu that already shows the quick reactions. */
+  picker?: boolean;
+}) {
   const { message, readOnly, reacting, react, openAfterMenu } = reactions;
   return (
     <>
-      {!readOnly && (
+      {picker && !readOnly && (
         <DropdownMenuSub>
           <DropdownMenuSubTrigger disabled={reacting}>Add reaction</DropdownMenuSubTrigger>
           <DropdownMenuPortal>

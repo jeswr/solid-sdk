@@ -3,21 +3,8 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import {
-  Button,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuPortal,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
-  DropdownMenuTrigger,
-  IconButton,
-  toast,
-} from "@jeswr/suite-ui";
-import { ArrowDown, MoreHorizontal, SmilePlus } from "lucide-react";
+import { Button } from "@jeswr/suite-ui";
+import { ArrowDown } from "lucide-react";
 import {
   type KeyboardEvent,
   type RefObject,
@@ -28,32 +15,19 @@ import {
   useRef,
   useState,
 } from "react";
-import { dateLocale, formatTime } from "@/lib/dates";
-import type { Message, Room } from "../lib/client";
-import { messagePlainText, personLabel } from "../lib/text";
+import { dateLocale } from "@/lib/dates";
+import type { Message } from "../lib/client";
+import { messagePlainText } from "../lib/text";
 import {
   buildTimeline,
   mainTimeline,
-  type ThreadSummary,
   threadMessages,
   threadSummaries,
   unlandedSends,
-  visibleReactions,
 } from "../lib/timeline";
-import { type Outgoing, useChat, useChatActions } from "../state/chat-context";
-import { ChatAvatar } from "./avatar";
-import { useProfile } from "./chat-app";
-import { EmojiChoices, REACTION_EMOJI } from "./emoji";
-import { MessageText } from "./message-text";
-import { PersonMenu } from "./person-menu";
+import { type Outgoing, useChat } from "../state/chat-context";
+import { type MessageActions, MessageArticle, type TimelineMessage } from "./message";
 
-type TimelineMessage = Message & {
-  status?: "sending" | "failed" | undefined;
-  unsaved?: true | undefined;
-  kept?: true | undefined;
-  stale?: true | undefined;
-  queueId?: string | undefined;
-};
 function dayLabel(day: string) {
   const now = new Date();
   const key = (date: Date) =>
@@ -64,11 +38,6 @@ function dayLabel(day: string) {
     ? "Yesterday"
     : new Date(`${day}T12:00:00`).toLocaleDateString(dateLocale(), { dateStyle: "long" });
 }
-/** The article of a message, wherever a refresh has put it. */
-const messageElement = (id: string) =>
-  [...document.querySelectorAll<HTMLElement>("[data-message-id]")].find(
-    (node) => node.dataset.messageId === id,
-  );
 /** A message's own part of its address: the rest changes when the pod files it in a day. */
 const fragment = (id: string) => id.split("#")[1] ?? id;
 /** The message being read, and how far down the list its top edge is. */
@@ -87,383 +56,8 @@ function placeIn(list: HTMLElement): Place | null {
     ? { id: first.dataset.messageId as string, top: first.getBoundingClientRect().top - edge }
     : null;
 }
-function MessageArticle({
-  url,
-  message,
-  grouped,
-  tabIndex,
-  onFocus,
-  onEdit,
-  onDelete,
-  onTask,
-  retry,
-  discard,
-  canRewrite,
-  canModerate = false,
-  readOnly = false,
-  direct = false,
-  highlighted,
-  thread,
-  onThread,
-  room,
-  onQuote,
-}: {
-  url: string;
-  message: TimelineMessage;
-  grouped: boolean;
-  tabIndex: number;
-  onFocus: () => void;
-  onEdit: (message: Message) => void;
-  onDelete: (message: Message) => void;
-  onTask: (message: Message) => void;
-  retry: (id: string) => void;
-  discard: (id: string) => void;
-  canRewrite: boolean;
-  canModerate?: boolean;
-  /** A room Chat only reads (a SolidOS chat): no reactions. */
-  readOnly?: boolean;
-  /** A direct message: a person's menu leaves out opening the conversation already open. */
-  direct?: boolean;
-  highlighted: boolean;
-  /** The replies to this message, shown in the main timeline only. */
-  thread?: ThreadSummary | undefined;
-  /** Opens the thread rooted at the given message; absent inside a thread. */
-  onThread?: ((root: string) => void) | undefined;
-  /** The conversation, for a report to say where it was written and who runs it. */
-  room?: Room | undefined;
-  onQuote?: ((message: Message) => void) | undefined;
-}) {
-  const { session, blocked, askSafety } = useChat();
-  const actions = useChatActions();
-  const [shown, setShown] = useState(false);
-  const isBlocked = message.author !== undefined && blocked.ids.has(message.author);
-  const article = useRef<HTMLElement>(null);
-  // A ref guards double submits; chips stay focusable (aria-disabled) so focus is never dropped.
-  // IconButton's `disabled` is aria-disabled too, so the picker returns focus to its trigger.
-  const busy = useRef(false);
-  const [reacting, setReacting] = useState(false);
-  const chips = useRef<HTMLFieldSetElement>(null);
-  const addReaction = useRef<HTMLButtonElement>(null);
-  const refocus = useRef(false);
-  const quoting = useRef(false);
-  const react = (emoji: string) => {
-    if (busy.current) return;
-    busy.current = true;
-    refocus.current = !!chips.current?.contains(document.activeElement);
-    setReacting(true);
-    void actions
-      .react(url, message.id, emoji)
-      .catch(() => {
-        refocus.current = false;
-        toast.error("Couldn't update reaction");
-      })
-      .finally(() => {
-        busy.current = false;
-        setReacting(false);
-      });
-  };
-  // Removing the last reaction of an emoji unmounts the focused chip; keep focus in the message.
-  useLayoutEffect(() => {
-    // Only the first refresh after a finished write may move focus; a chip that survives that
-    // refresh clears the request, so a later poll never steals focus or scrolls the timeline.
-    if (!message.reactions || !refocus.current || busy.current) return;
-    refocus.current = false;
-    const active = document.activeElement;
-    if (active && active !== document.body && active.isConnected) return;
-    addReaction.current?.focus();
-  }, [message.reactions]);
-  const { shown: chosen, hidden } = visibleReactions(message.reactions);
-  const profile = useProfile(message.author ?? "");
-  const name =
-    profile.displayName || (message.author ? personLabel(message.author) : "Unknown author");
-  const time = message.published ? formatTime(message.published) : "Unknown time";
-  if (isBlocked && !shown)
-    return (
-      <article
-        ref={article}
-        className="chat-message chat-blocked-message"
-        data-message-id={message.id}
-        data-highlighted={highlighted ? "" : undefined}
-        tabIndex={tabIndex}
-        aria-label={`Message from someone you blocked, ${time}`}
-        onFocus={onFocus}
-      >
-        <p>Message from someone you blocked</p>
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => {
-            setShown(true);
-            article.current?.focus({ preventScroll: true });
-          }}
-        >
-          Show
-        </Button>
-      </article>
-    );
-  return (
-    <article
-      ref={article}
-      className="chat-message"
-      data-message-id={message.id}
-      data-highlighted={highlighted ? "" : undefined}
-      data-grouped={grouped ? "" : undefined}
-      tabIndex={tabIndex}
-      aria-label={`${name}, ${time}`}
-      onFocus={onFocus}
-    >
-      {grouped ? (
-        <span className="chat-avatar-space" aria-hidden="true" />
-      ) : (
-        <PersonMenu webId={message.author ?? ""} name={name} direct={direct} decorative>
-          <ChatAvatar id={message.author ?? ""} name={name} />
-        </PersonMenu>
-      )}
-      <div className="chat-message-body">
-        <div className="chat-message-meta">
-          {!grouped && (
-            <PersonMenu webId={message.author ?? ""} name={name} direct={direct}>
-              <strong>{name}</strong>
-            </PersonMenu>
-          )}
-          <time className="chat-timestamp" dateTime={message.published} title={message.published}>
-            {time}
-          </time>
-          {message.edited && <span className="chat-edited">edited</span>}
-          {isBlocked && (
-            <Button
-              size="sm"
-              variant="link"
-              className="chat-hide-message"
-              onClick={() => {
-                setShown(false);
-                article.current?.focus({ preventScroll: true });
-              }}
-            >
-              Hide
-            </Button>
-          )}
-        </div>
-        {message.deleted ? (
-          <p className="chat-deleted">Message deleted</p>
-        ) : (
-          <MessageText text={message.content} room={url} />
-        )}
-        {message.task && !message.deleted && (
-          <p className="chat-task-marker">Task: {message.task.title}</p>
-        )}
-        {onThread && thread && (
-          <Button
-            size="sm"
-            variant="link"
-            className="chat-thread-summary"
-            onClick={() => onThread(message.id)}
-          >
-            {thread.count} {thread.count === 1 ? "reply" : "replies"}
-            {thread.lastReply && (
-              <span className="chat-hint"> · last reply {formatTime(thread.lastReply)}</span>
-            )}
-          </Button>
-        )}
-        {onThread && message.inReplyTo !== undefined && !message.status && (
-          <Button
-            size="sm"
-            variant="link"
-            className="chat-thread-summary"
-            onClick={() => onThread(message.inReplyTo as string)}
-          >
-            Replied in a thread · View thread
-          </Button>
-        )}
-        {!message.deleted && !message.status && message.reactions.length > 0 && (
-          <fieldset ref={chips} className="chat-reactions" aria-label="Reactions">
-            {chosen.map(({ emoji, count, reactedByMe }) => (
-              <Button
-                key={emoji}
-                size="sm"
-                variant="outline"
-                className="chat-reaction"
-                aria-pressed={reactedByMe}
-                aria-label={`${emoji} ${count} ${count === 1 ? "reaction" : "reactions"}${reactedByMe ? ", including you" : ""}`}
-                aria-disabled={reacting || readOnly || undefined}
-                onClick={() => !readOnly && react(emoji)}
-              >
-                <span aria-hidden="true">{emoji}</span> {count}
-              </Button>
-            ))}
-            {hidden > 0 && <span className="chat-reaction-more">+{hidden} more</span>}
-          </fieldset>
-        )}
-        {message.status === "sending" && <p className="chat-delivery">Sending…</p>}
-        {message.status === "failed" && (
-          <div className="chat-send-failure" role="status">
-            <span>
-              {message.stale
-                ? "Not sent: this message was written over a day ago, and the room may have changed since. Retry sends it to the room as it is now."
-                : message.kept
-                  ? "Not sent. It's kept on this device until you retry or discard it."
-                  : message.unsaved
-                    ? "Couldn't send message. It wasn't saved for offline sending."
-                    : "Couldn't send message."}
-            </span>
-            <Button size="sm" variant="outline" onClick={() => retry(message.id)}>
-              Retry
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                discard(message.id);
-                // Discard cannot stop a request another tab already has on the wire (#601 F11).
-                if (message.queueId)
-                  toast(
-                    "Message discarded. If another open tab was already sending it, it may still arrive.",
-                  );
-              }}
-            >
-              Discard
-            </Button>
-          </div>
-        )}
-      </div>
-      {!message.deleted && !message.status && (
-        <div className="chat-message-tools">
-          {!readOnly && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <IconButton
-                  ref={addReaction}
-                  label="Add reaction"
-                  size="icon-sm"
-                  variant="ghost"
-                  disabled={reacting}
-                >
-                  <SmilePlus size={18} aria-hidden="true" />
-                </IconButton>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent
-                align="end"
-                className="chat-reaction-picker"
-                aria-label="Add reaction"
-              >
-                <EmojiChoices emoji={REACTION_EMOJI} verb="React with" onPick={react} />
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <IconButton
-                label="Message actions"
-                className="chat-message-menu"
-                size="icon-sm"
-                variant="ghost"
-              >
-                <MoreHorizontal size={18} aria-hidden="true" />
-              </IconButton>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
-              align="end"
-              className="chat-message-actions"
-              onCloseAutoFocus={(event) => {
-                if (!quoting.current) return;
-                quoting.current = false;
-                // On to the message field, once the menu has let go of the focus.
-                event.preventDefault();
-                onQuote?.(message);
-              }}
-            >
-              {onQuote && (
-                <DropdownMenuItem
-                  onSelect={() => {
-                    quoting.current = true;
-                  }}
-                >
-                  Reply with a quote
-                </DropdownMenuItem>
-              )}
-              {!readOnly && (
-                <DropdownMenuSub>
-                  <DropdownMenuSubTrigger disabled={reacting}>Add reaction</DropdownMenuSubTrigger>
-                  <DropdownMenuPortal>
-                    <DropdownMenuSubContent
-                      className="chat-reaction-picker"
-                      aria-label="Add reaction"
-                    >
-                      <EmojiChoices emoji={REACTION_EMOJI} verb="React with" onPick={react} />
-                    </DropdownMenuSubContent>
-                  </DropdownMenuPortal>
-                </DropdownMenuSub>
-              )}
-              {message.author === session.webId && canRewrite && (
-                <>
-                  <DropdownMenuItem onSelect={() => onEdit(message)}>Edit</DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => onDelete(message)}>Delete</DropdownMenuItem>
-                </>
-              )}
-              {message.author !== session.webId && canModerate && (
-                <DropdownMenuItem onSelect={() => onDelete(message)}>
-                  Remove message
-                </DropdownMenuItem>
-              )}
-              {!canRewrite && (
-                <DropdownMenuLabel className="chat-hint">
-                  {readOnly
-                    ? "Chat shows this SolidOS chat read-only"
-                    : "Editing needs write access to this room"}
-                </DropdownMenuLabel>
-              )}
-              {onThread && (
-                <DropdownMenuItem onSelect={() => onThread(message.inReplyTo ?? message.id)}>
-                  Reply in thread
-                </DropdownMenuItem>
-              )}
-              <DropdownMenuItem onSelect={() => onTask(message)}>Turn into task</DropdownMenuItem>
-              <DropdownMenuItem
-                onSelect={() => {
-                  void navigator.clipboard.writeText(messagePlainText(message.content, url)).then(
-                    () => toast.success("Message copied"),
-                    () => toast.error("Couldn't copy message"),
-                  );
-                }}
-              >
-                Copy text
-              </DropdownMenuItem>
-              {message.author !== session.webId && room && (
-                <DropdownMenuItem
-                  onSelect={() =>
-                    askSafety({
-                      kind: "report",
-                      room,
-                      message,
-                      name,
-                      returnTo: () => messageElement(message.id),
-                    })
-                  }
-                >
-                  Report message
-                </DropdownMenuItem>
-              )}
-              {message.author !== undefined && message.author !== session.webId && !isBlocked && (
-                <DropdownMenuItem
-                  onSelect={() =>
-                    askSafety({
-                      kind: "block",
-                      webId: message.author as string,
-                      name,
-                      returnTo: () => messageElement(message.id),
-                    })
-                  }
-                >
-                  Block {name}
-                </DropdownMenuItem>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      )}
-    </article>
-  );
-}
+/** Pages of earlier messages read by themselves to fill the window. */
+const MAX_FILL_PAGES = 4;
 export function Timeline({
   url,
   messages,
@@ -473,23 +67,13 @@ export function Timeline({
   loading,
   hasOlder,
   loadOlder,
-  onEdit,
-  onDelete,
-  onTask,
-  retry,
-  discard,
-  canRewrite,
-  canModerate = false,
-  readOnly = false,
-  direct = false,
   onRendered,
   thread,
   onThread,
   lastRead,
-  room,
   blank,
-  onQuote,
-}: {
+  ...actions
+}: MessageActions & {
   url: string;
   messages: Message[];
   messageId?: string | undefined;
@@ -498,33 +82,16 @@ export function Timeline({
   loading: boolean;
   hasOlder: boolean;
   loadOlder: () => void;
-  onEdit: (message: Message) => void;
-  onDelete: (message: Message) => void;
-  onTask: (message: Message) => void;
-  retry: (id: string) => void;
-  discard: (id: string) => void;
-  canRewrite: boolean;
-  canModerate?: boolean;
-  /** A room Chat only reads (a SolidOS chat): no reactions, edits or replies. */
-  readOnly?: boolean;
-  /** The conversation is a direct message with one person. */
-  direct?: boolean;
   onRendered?: (at: number) => void;
   /** Show only this thread (its root, then its replies) instead of the room's main timeline. */
   thread?: string | undefined;
-  /** Opens a thread from the main timeline. */
-  onThread?: ((root: string) => void) | undefined;
   /**
    * The reader's last-read time when the room opened (null: never read). A "New messages" line
    * then marks the first later message from someone else; undefined shows no line.
    */
   lastRead?: number | null | undefined;
-  /** The conversation the messages are from; without it, none can be reported. */
-  room?: Room | undefined;
   /** What an empty list says instead of being the beginning of the conversation. */
   blank?: string | undefined;
-  /** Starts a message that quotes this one; absent where there is nowhere to write it. */
-  onQuote?: ((message: Message) => void) | undefined;
 }) {
   const { session, blocked } = useChat();
   const blockedIds = blocked.ids;
@@ -868,6 +435,17 @@ export function Timeline({
     if (node && !nearBottom.current && node.scrollTop <= 2 && node.scrollHeight > node.clientHeight)
       askOlder.current();
   }, [loading, messages]);
+  // A few recent messages leave most of the window empty while there are earlier ones to show. A
+  // few pages are enough for that; past those, the button is there.
+  const filled = useRef(0);
+  useEffect(() => {
+    const node = scroll.current;
+    if (!node || loading || !hasOlder || messageId || filled.current >= MAX_FILL_PAGES) return;
+    if (!node.clientHeight || node.scrollHeight > node.clientHeight) return;
+    filled.current++;
+    historyRequest.current = true;
+    loadOlder();
+  }, [loading, hasOlder, messageId, loadOlder, historyRequest]);
   const focusIndex = (index: number) => {
     const row = rows[Math.max(0, Math.min(rows.length - 1, index))];
     if (!row) return;
@@ -994,22 +572,12 @@ export function Timeline({
               message={message}
               // The "New messages" line starts a new block, so its first message says whose it is.
               grouped={grouped && firstUnread !== message.id}
-              direct={direct}
               highlighted={highlighted === message.id}
               tabIndex={focused === message.id ? 0 : -1}
               onFocus={() => setFocused(message.id)}
-              onEdit={onEdit}
-              onDelete={onDelete}
-              onTask={onTask}
-              retry={retry}
-              discard={discard}
-              canRewrite={canRewrite}
-              canModerate={canModerate}
-              readOnly={readOnly}
               thread={summaries?.get(message.id)}
               onThread={thread === undefined ? onThread : undefined}
-              room={room}
-              onQuote={onQuote}
+              {...actions}
             />
           </div>
         ))}
