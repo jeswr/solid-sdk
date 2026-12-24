@@ -240,6 +240,7 @@
 .con-birthdays ul {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 4px 16px;
   margin: 0;
   padding: 0;
@@ -1023,6 +1024,7 @@
 }
 .con-wizard .con-drop-help {
   max-width: 44ch;
+  margin-top: var(--space-2);
   color: var(--muted-foreground);
 }
 .con-import-table {
