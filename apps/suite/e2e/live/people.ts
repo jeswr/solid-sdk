@@ -25,6 +25,8 @@ export interface Person {
 /** Every uncaught exception since a test last emptied this. */
 export const pageErrors: string[] = [];
 const pending = new WeakMap<Page, Set<Request>>();
+/** What each page last asked of the pod, for a journey that fails where it can't be watched. */
+const history = new WeakMap<Page, string[]>();
 /** Whether an address is on a server under test, or a pod on its own hostname there. */
 const onServer = (url: string) =>
   HOST
@@ -40,12 +42,24 @@ const track = (page: Page) => {
     pageErrors.push(`${page.url()} ${error.stack ?? error.message}`);
   });
   const active = new Set<Request>();
+  const asked: string[] = [];
   pending.set(page, active);
+  history.set(page, asked);
   page.on("request", (request) => {
     if (onServer(request.url())) active.add(request);
   });
   for (const event of ["requestfinished", "requestfailed"] as const)
-    page.on(event as "requestfinished", (request) => active.delete(request));
+    page.on(event as "requestfinished", async (request) => {
+      if (!active.delete(request)) return;
+      const time = new Date().toISOString().slice(11, 23);
+      const response =
+        event === "requestfailed" ? null : await request.response().catch(() => null);
+      // Addresses only: a sign-in's secrets are in queries, headers and bodies.
+      asked.push(
+        `${time} ${request.method()} ${new URL(request.url()).pathname} ${response?.status() ?? "failed"}`,
+      );
+      if (asked.length > 80) asked.shift();
+    });
 };
 
 export async function newContext(browser: Browser, options: { width?: number } = {}) {
@@ -70,9 +84,34 @@ export async function newContext(browser: Browser, options: { width?: number } =
     };
     clipboard.readText = async () => copied;
   });
+  // `onWrite` stands here, in front of the page's own requests.
+  await context.addInitScript(() => {
+    const send = window.fetch;
+    window.fetch = async (input, init) => {
+      const { answerWrite } = window as { answerWrite?: (write: object) => Promise<WriteAnswer> };
+      const request = input instanceof window.Request ? input : undefined;
+      const method = init?.method ?? request?.method ?? "GET";
+      if (!answerWrite || /^(get|head|options)$/i.test(method)) return send(input, init);
+      const url = request?.url ?? new URL(String(input), location.href).href;
+      const answer = await answerWrite({ method, url });
+      if (answer === "refuse") throw new TypeError("Failed to fetch");
+      return answer === "send" ? send(input, init) : send(input, { ...init, body: answer.body });
+    };
+  });
   context.on("page", track);
   return context;
 }
+
+type WriteAnswer = "send" | "refuse" | { body: string };
+/**
+ * Decide what becomes of each write `page` sends from now on: sent, sent with another body, or
+ * refused as if there were no connection. Playwright's own `route` misses some requests of a page
+ * with a service worker in WebKit, so this asks inside the page.
+ */
+export const onWrite = (
+  page: Page,
+  answer: (write: { method: string; url: string }) => WriteAnswer | Promise<WriteAnswer>,
+) => page.exposeFunction("answerWrite", answer);
 
 /**
  * Runs in a page of the identity provider: requests with client credentials and DPoP, as the
@@ -320,7 +359,7 @@ export const test = base.extend<{ page: Page }, { me: SignedIn }>({
     },
     { scope: "worker" },
   ],
-  page: async ({ me }, use) => {
+  page: async ({ me }, use, info) => {
     const page = await me.context.newPage();
     const problems = pageErrors;
     problems.length = 0;
@@ -337,6 +376,8 @@ export const test = base.extend<{ page: Page }, { me: SignedIn }>({
         problems.push(`${response.status()} ${response.request().method()} ${response.url()}`);
     });
     await use(page);
+    if (info.status !== info.expectedStatus)
+      console.log(`The page's last pod requests:\n${history.get(page)?.join("\n")}`);
     await page.close();
     expect.soft(problems.splice(0)).toEqual([]);
   },

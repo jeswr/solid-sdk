@@ -6,6 +6,7 @@ import { type Page, test } from "@playwright/test";
 import {
   createPerson,
   expect,
+  onWrite,
   type Person,
   pageErrors,
   type SignedIn,
@@ -150,10 +151,10 @@ async function leaveUnsaved(app: App, me: SignedIn, words: string) {
   const other = await me.context.newPage();
   await other.goto("/home");
   let refused = 0;
-  await open.route(`${me.person.storage}**`, (route) => {
-    if (["GET", "HEAD", "OPTIONS"].includes(route.request().method())) return route.continue();
+  await onWrite(open, ({ url }) => {
+    if (!url.startsWith(me.person.storage)) return "send";
     refused++;
-    return route.abort();
+    return "refuse";
   });
   await app.add(open, words);
   await open.waitForTimeout(3000);

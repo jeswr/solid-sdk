@@ -5,7 +5,7 @@ import { type Locator, type Page, test } from "@playwright/test";
 import { encodeRef } from "../../src/lib/refs";
 import { markKnownGap } from "./known-gaps";
 import { LIVE_BROWSER } from "./origins";
-import { expect, pageErrors, type SignedIn, settled, signedIn } from "./people";
+import { expect, onWrite, pageErrors, type SignedIn, settled, signedIn } from "./people";
 
 const PICTURE = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAoAAAAFCAIAAADzBuo/AAAAFklEQVR4nGNk+M+ABzDhkxxWuqzhPwAyBgIJ8o0QmgAAAABJRU5ErkJggg==",
@@ -161,16 +161,8 @@ test("a private file in a slides folder that isn't a presentation still opens in
   await shareWithBob(page, dialog, "Viewer");
   await dialog.getByRole("button", { name: "Done", exact: true }).click();
   // Something else is written there with Alice's next save.
-  const postData =
-    '<#it> a <https://schema.org/ItemList>; <https://schema.org/name> "Seeds to buy".';
-  await page.route(deck, async (route) => {
-    if (route.request().method() !== "PUT") return route.continue();
-    // WebKit sends the page's own body on. Only Chromium knows the test servers' names by itself;
-    // the other browsers reach them through a proxy, which this request uses too.
-    if (LIVE_BROWSER === "webkit")
-      return route.fulfill({ response: await route.fetch({ postData }) });
-    return route.continue({ postData });
-  });
+  const body = '<#it> a <https://schema.org/ItemList>; <https://schema.org/name> "Seeds to buy".';
+  await onWrite(page, ({ method, url }) => (method === "PUT" && url === deck ? { body } : "send"));
   const written = page.waitForResponse(
     (response) => response.url() === deck && response.request().method() === "PUT" && response.ok(),
   );
