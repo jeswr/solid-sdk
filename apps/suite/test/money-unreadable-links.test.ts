@@ -21,7 +21,7 @@ import {
   bulkCategorise,
   deleteTransaction,
   READ_ONLY_TRANSACTION,
-  TRANSFER_LEGS_TOGETHER,
+  TRANSFER_WITHOUT_ACCOUNTS,
   UNREADABLE_DESCRIPTION,
   updateTransaction,
 } from "../src/apps/money/lib/data/ledger";
@@ -295,8 +295,9 @@ describe("an older producer's transfer node without account links (int6 money F2
     const { client, listed } = await withLegacyTransfer();
     for (const postingTime of ["2026-10-30", "2026-11-01"])
       await expect(updateTransaction(client, listed, { ...listed, postingTime })).rejects.toThrow(
-        TRANSFER_LEGS_TOGETHER,
+        TRANSFER_WITHOUT_ACCOUNTS,
       );
+    await expect(deleteTransaction(client, listed)).rejects.toThrow(TRANSFER_WITHOUT_ACCOUNTS);
     expect(await allTransactions(client)).toHaveLength(1);
   });
   it("is skipped and counted by a rule run instead of aborting it", async () => {

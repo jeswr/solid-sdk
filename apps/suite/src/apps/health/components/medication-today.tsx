@@ -54,6 +54,9 @@ export function MedicationToday() {
                 entry={entry}
                 now={clock}
                 doses={doses}
+                several={today.some(
+                  (other) => other !== entry && other.record.iri === entry.record.iri,
+                )}
               />
             ))}
           </ul>
