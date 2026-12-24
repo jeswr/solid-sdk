@@ -25,6 +25,8 @@ export interface PodOwner {
 export interface Registered {
   forClass: string;
   container: string;
+  /** The folder is the one thing that is registered, and not a place for many. */
+  itself?: boolean;
 }
 /** One spelling for an address: `café/`, `caf%c3%a9/` and `caf%C3%A9/` are the same folder. */
 const spelled = (url: string) =>
@@ -100,10 +102,18 @@ export function typedSubjects(dataset: DatasetCore): Map<string, Set<string>> {
 
 /** Folders where people besides the owner write. */
 const SHARED = ["chat", "drive"];
+const ROOMS = [`${NS.POD_CHAT}ChatRoom`, `${NS.MEETING}LongChat`];
+const isRoom = ({ url, dataset }: PodDocument) =>
+  !!dataset &&
+  url.endsWith("/index.ttl") &&
+  [...typedSubjects(dataset).values()].some((types) => ROOMS.some((type) => types.has(type)));
+const folderOf = (url: string) => new URL("./", url).href;
 
 export class PodSource {
   readonly #documents: ReadonlyMap<string, PodDocument>;
   readonly #registered: readonly Registered[];
+  /** The folders of chat rooms, wherever they are: their members write in them. */
+  readonly #rooms: readonly string[];
   readonly #names = new Map<string, string>();
   readonly #cache = new Map<string, unknown>();
 
@@ -116,13 +126,19 @@ export class PodSource {
   ) {
     const root = spelled(owner.storageUrl);
     this.#registered = registered
-      .map(({ forClass, container }) => ({ forClass, container: spelled(container) }))
+      .map((place) => ({ ...place, container: spelled(place.container) }))
       .filter(
         ({ container }) =>
           container.startsWith(root) &&
           container !== root &&
           !SHARED.includes(container.slice(root.length).split("/", 1).join()),
       );
+    this.#rooms = [
+      ...documents.filter(isRoom).map(({ url }) => spelled(folderOf(url))),
+      ...this.#registered.flatMap(({ forClass, container, itself }) =>
+        itself && ROOMS.includes(forClass) ? [container] : [],
+      ),
+    ];
     this.#documents = new Map(documents.map((document) => [document.url, document]));
     this.name(owner.webId, owner.name);
   }
@@ -135,14 +151,38 @@ export class PodSource {
    */
   isKept(url: string, folders: readonly string[], classes: readonly string[] = []): boolean {
     const folder = this.path(url).split("/", 1).join();
-    if (folders.includes(folder)) return true;
-    if (SHARED.includes(folder) || !classes.length || !this.#registered.length) return false;
     const address = spelled(url);
+    if (SHARED.includes(folder) || this.isInRoom(url)) return false;
+    if (folders.includes(folder)) return true;
     return this.#registered.some(
       ({ forClass, container }) =>
         classes.includes(forClass) &&
         (container.endsWith("/") ? address.startsWith(container) : address === container),
     );
+  }
+  /** Whether a chat room is here, where others than the owner write. */
+  isInRoom(url: string): boolean {
+    const address = spelled(url);
+    return this.#rooms.some((room) => address.startsWith(room));
+  }
+  /**
+   * The files that describe the chat rooms of the owner: `chat/<room>/`, `chat/rooms/<room>/`, or
+   * the ones that are registered. Any deeper one is a file that a member of a room wrote.
+   */
+  rooms(): readonly PodDocument[] {
+    return this.documents.filter((document) => {
+      if (!isRoom(document)) return false;
+      if (/^chat\/(?:rooms\/)?[^/]+\/index\.ttl$/u.test(this.path(document.url))) return true;
+      const folder = spelled(folderOf(document.url));
+      return this.#registered.some(
+        ({ forClass, container, itself }) =>
+          ROOMS.includes(forClass) &&
+          (folder === container ||
+            (!itself &&
+              folderOf(folder.slice(0, -1)) === container &&
+              !this.#rooms.includes(container))),
+      );
+    });
   }
   /** The documents that an app keeps. */
   kept(folders: readonly string[], classes?: readonly string[]): readonly PodDocument[] {

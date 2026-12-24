@@ -35,8 +35,8 @@ it("reads the folders that the owner's index names, inside the pod", async () =>
   );
   expect(found).toEqual([
     { forClass, container: `${ROOT}people/` },
-    { forClass, container: `${ROOT}one.ttl` },
-    { forClass: `${NS.VCARD}AddressBook`, container: `${ROOT}friends/` },
+    { forClass, container: `${ROOT}one.ttl`, itself: true },
+    { forClass: `${NS.VCARD}AddressBook`, container: `${ROOT}friends/`, itself: true },
     { forClass, container: "https://bob.pod.example/people/" },
   ]);
 });

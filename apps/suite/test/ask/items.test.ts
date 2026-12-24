@@ -411,6 +411,11 @@ describe("chats", () => {
   it("leaves out a room whose list of members was tampered with", async () => {
     const items = await read(
       rdf("chat/rooms/bad/index.ttl", `<#it> sioc:space_of <members/x/>.`),
+      rdf(
+        "chat/rooms/worse/index.ttl",
+        `<#other> a <${NS.POD_CHAT}ChatRoom>. <#it> sioc:space_of <../bad/>.`,
+      ),
+      rdf("chat/rooms/worse/2026/12/20.ttl", note("a", BOB, "Hi")),
       rdf("chat/rooms/bad/2026/12/20.ttl", note("a", BOB, "Hi")),
       rdf("chat/rooms/none/index.ttl", `<#it> dct:title "A page called index".`),
     );
@@ -777,6 +782,34 @@ describe("where a chat is kept", () => {
     expect(await chatsIn(talk("drive/Shared/"), [{ forClass, container }])).toEqual([]);
     const rooms = await chatsIn([...talk("chat/long/"), ...talk("chat/long/members/bob/")]);
     expect(rooms.map(({ url }) => url)).toEqual([`${ROOT}chat/long/2026/12/20/chat.ttl#m`]);
+    // Not even when the outer one can't be read.
+    expect(await chatsIn(talk("chat/rooms/r1/members/bob/"))).toEqual([]);
+    const all = [{ forClass, container: `${ROOT}talks/` }];
+    expect(await chatsIn(talk("talks/family/"), all)).toHaveLength(1);
+    expect(await chatsIn(talk("talks/family/members/bob/"), all)).toEqual([]);
+    const itself = [{ forClass, container: `${ROOT}talks/`, itself: true }];
+    expect(await chatsIn(talk("talks/family/"), itself)).toEqual([]);
+  });
+  it.each([
+    "work/team/",
+    "contacts/team/",
+    "tasks/team/",
+  ])("takes nothing but messages from a room at %s", async (room) => {
+    const planted = [
+      rdf(`${room}2026/12/20/c.ttl`, `<#this> a vcard:Individual; vcard:fn "My Bank".`),
+      rdf(`${room}2026/12/20/t.ttl`, `<#it> a wf:Task, wf:Open; dct:title "Pay Bob".`),
+    ];
+    const registered = ["Individual", "AddressBook"].map((name) => ({
+      forClass: `${NS.VCARD}${name}`,
+      container: `${ROOT}work/`,
+    }));
+    registered.push({ forClass: `${NS.WF}Tracker`, container: `${ROOT}work/` });
+    const found = await podItems(
+      [...talk(room), ...planted],
+      { storageUrl: ROOT, webId: ALICE, name: "Alice Wilder" },
+      { now, timeZone: "Europe/London", registered },
+    );
+    expect(found.filter(({ kind }) => kind !== "chat")).toEqual([]);
   });
 });
 

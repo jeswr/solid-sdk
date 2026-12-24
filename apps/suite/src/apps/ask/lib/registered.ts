@@ -37,15 +37,16 @@ export async function registeredFolders(
     const { locations } = await readTypeIndexes(session.fetch, session.webId, dataset, storage, {
       budget: new DiscoveryBudget({ signal: limited }),
     });
-    return locations.map(({ forClass, container, instance }) => ({
-      forClass,
+    return locations.map(({ forClass, container, instance }) => {
+      if (container) return { forClass, container };
       // An address book, a tracker or a chat is the file that describes the folder it is in.
-      container:
-        container ??
-        (INDEXES.has(forClass)
-          ? new URL("./", instance as string).href
-          : documentOf(instance as string)),
-    }));
+      const file = documentOf(instance as string);
+      return {
+        forClass,
+        container: INDEXES.has(forClass) ? new URL("./", file).href : file,
+        itself: true,
+      };
+    });
   } catch {
     // The suite's own folders are known without it.
     return [];

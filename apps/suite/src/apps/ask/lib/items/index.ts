@@ -81,7 +81,7 @@ const isPart = (type: string) =>
 async function itemsOf(document: PodDocument, source: PodSource): Promise<PodItem[]> {
   const { dataset } = document;
   // Chat reads its rooms itself, and knows who may write where.
-  if (source.path(document.url).startsWith("chat/")) return [];
+  if (source.path(document.url).startsWith("chat/") || source.isInRoom(document.url)) return [];
   if (!dataset) return textFile(document, source);
   const types = new Set([...typedSubjects(dataset).values()].flatMap((found) => [...found]));
   const readers = READERS.filter(
