@@ -580,3 +580,50 @@ it("returns to the button when the page settled on its full address under the di
   await settle();
   expect(focused()).toBe("new");
 });
+
+it("goes to the neighbour, not to the first of several alike, when a dialog deletes one", async () => {
+  const card = (id: string) =>
+    `<div id="${id}"><button id="${id}-menu" aria-haspopup="menu" aria-label="More actions"></button></div>`;
+  draw(`<h1>Cards</h1><div>${["a", "b", "c", "d"].map(card).join("")}</div>`);
+  get("c-menu").focus();
+  document.body.insertAdjacentHTML(
+    "beforeend",
+    `<div role="dialog" id="dialog"><button id="yes">Delete</button></div>`,
+  );
+  get("yes").focus();
+  get("dialog").remove();
+  get("c").remove();
+  await settle();
+  expect(focused()).toBe("d-menu");
+});
+it("returns to the button after Cancel too when the page settled under the dialog", async () => {
+  history.replaceState(null, "", "/calendar");
+  draw(`<h1 id="title">Calendar</h1><button id="new">Create calendar</button>`);
+  get("new").focus();
+  document.body.insertAdjacentHTML(
+    "beforeend",
+    `<div role="dialog" id="dialog"><input id="name"><button id="cancel">Cancel</button></div>`,
+  );
+  get("name").focus();
+  history.replaceState(null, "", "/calendar/week");
+  get("name").dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true }));
+  get("cancel").focus();
+  get("dialog").remove();
+  await settle();
+  expect(focused()).toBe("new");
+});
+it("leaves focus on a panel that the app chose", async () => {
+  draw(
+    `<h1>Tasks</h1><ul><li id="one"><a href="/1" id="first">One</a></li><li><a href="/2" id="second">Two</a></li></ul>`,
+  );
+  document.body.insertAdjacentHTML(
+    "beforeend",
+    `<div role="dialog" id="panel" tabindex="-1"><input id="note"></div>`,
+  );
+  get("note").focus();
+  get("first").focus();
+  get("one").remove();
+  get("panel").focus();
+  await settle();
+  expect(focused()).toBe("panel");
+});

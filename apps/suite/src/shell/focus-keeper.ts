@@ -50,6 +50,8 @@ interface Place {
   area: Element | null;
   signature: string;
   hole?: Hole;
+  /** Nothing like it was left when it went, so one that comes later is the same control. */
+  only?: boolean;
 }
 
 const address = () => location.pathname + location.search;
@@ -226,9 +228,12 @@ export function keepFocus(): () => void {
    * Focus is nowhere, or on a dialog itself, where Radix puts it when a control in it goes, or
    * when another dialog over it closes.
    */
-  const isKnownOverlay = (el: Element | null) =>
-    !!el && places.some(({ overlay }) => overlay === el);
-  const adrift = () => nothingFocused() || isKnownOverlay(document.activeElement);
+  const isOwnOverlay = (el: Element | null) => {
+    const overlay = places.at(-1)?.overlay;
+    if (!el || !overlay) return false;
+    return el === overlay || el === places.findLast((place) => place.overlay !== overlay)?.overlay;
+  };
+  const adrift = () => nothingFocused() || isOwnOverlay(document.activeElement);
 
   const toHeading = (): boolean => {
     // Not one that is being written in an editor.
@@ -287,7 +292,7 @@ export function keepFocus(): () => void {
       if (!isAt(earlier, place.url)) break;
       if (focus(earlier.el)) return;
       // A phone's + button goes while its dialog is open, and is drawn again after.
-      const again = earlier.overlay ? undefined : twin(earlier.signature);
+      const again = earlier.only ? twin(earlier.signature) : undefined;
       if ((again && focus(again)) || beside(earlier)) return;
     }
     if (nothingFocused()) toHeading();
@@ -310,6 +315,7 @@ export function keepFocus(): () => void {
         // Later records may take away what this one was in.
         if (target.isConnected) break;
       }
+      place.only = !!place.hole && !place.overlay && !twin(place.signature);
     }
     // The control itself, or the form it is in, was only busy.
     const freed = records.find(
@@ -345,7 +351,7 @@ export function keepFocus(): () => void {
   const onFocusIn = ({ target }: FocusEvent) => {
     if (!(target instanceof HTMLElement)) return;
     const last = places.at(-1);
-    if (last && !last.el.isConnected && isKnownOverlay(target)) return;
+    if (last && !last.el.isConnected && isOwnOverlay(target)) return;
     stay();
     clearTimeout(leaving);
     letGo = false;
@@ -378,7 +384,10 @@ export function keepFocus(): () => void {
   /** The page settled on its full address under an open dialog, which is still being used. */
   const stillHere = () => {
     const last = places.at(-1);
-    if (last?.overlay && last.el === document.activeElement) last.later = address();
+    if (!last?.overlay || last.el !== document.activeElement) return;
+    last.later = address();
+    const opener = places.findLast((place) => !place.overlay);
+    if (opener?.el.isConnected) opener.later = address();
   };
   const onPointerDown = (event: PointerEvent) => {
     stillHere();

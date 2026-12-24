@@ -62,6 +62,7 @@ for (const [path, name] of [
     // The drawer is a dialog too, hidden from everyone while this one is over it.
     const open = page.getByRole("dialog", { includeHidden: true });
     await expect(open).toHaveCount(inDrawer ? 2 : 1);
+    await expect(open.last()).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(open).toHaveCount(inDrawer ? 1 : 0);
     await expect(opener).toBeFocused();
