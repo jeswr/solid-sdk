@@ -34,9 +34,11 @@ describe("tables of contacts", () => {
       ['5" pipe', "2"],
     ]);
   });
-  it("takes the first of two columns with the same title", () => {
-    const { cards } = readCsvContacts("Name,Name\r\nAnn Lee,Bo Ray");
-    expect(cards.map(({ fn }) => fn)).toEqual(["Ann Lee"]);
+  it("takes a label from the first of two columns with the same title", () => {
+    const { cards } = readCsvContacts(
+      "Name,Phone 1 - Label,Phone 1 - Label,Phone 1 - Value\r\nAnn,Work,Home,020 7946 0000",
+    );
+    expect(cards[0]?.tels).toMatchObject([{ parameters: { TYPE: ["work"] } }]);
   });
   it("reads Google Contacts, with several values in a cell and its own names for them", () => {
     const card = only({
