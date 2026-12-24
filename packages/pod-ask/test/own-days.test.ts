@@ -1,34 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
 /** A student with a café job, and a gardener with clients: what the second round of testers asked. */
 import { describe, expect, it } from "vitest";
-import { answerQuestion, type PodItem } from "../src/index.js";
-import { make, options } from "./pod.js";
-
-type Row = readonly [question: string, ...parts: string[]];
-/** It is 18:30 on Wednesday 23 December 2026, and the owner is Alice Moreau. */
-const answer = (question: string, items: readonly PodItem[]) =>
-  answerQuestion(question, items, options);
-const check = (text: string, parts: readonly string[]) => {
-  for (const part of parts)
-    if (part.startsWith("!")) expect(text).not.toContain(part.slice(1));
-    else expect(text).toContain(part);
-};
-const holds = (rows: readonly Row[], items: readonly PodItem[]) =>
-  it.each(rows)("%s", (question, ...parts) => {
-    const { text, unchecked, sources } = answer(question, items);
-    check(text, parts);
-    expect(unchecked).toBeUndefined();
-    for (const source of sources) expect(items).toContain(source);
-  });
-const event = (title: string, start: string, end: string, more: Partial<PodItem> = {}) =>
-  make("event", title, { start, end, ...more });
-const task = (title: string, more: Partial<PodItem> = {}) =>
-  make("task", title, { done: false, ...more });
-const pay = (title: string, date: string, value: number, more: Partial<PodItem> = {}) =>
-  make("transaction", title, { date, amount: { value, currency: "GBP" }, ...more });
-const fact = (label: string, value: string) => ({ label, value });
-const contact = (name: string, text = "", label = "") =>
-  make("contact", name, { text, ...(label ? { facts: [fact("label", label)] } : {}) });
+import type { PodItem } from "../src/index.js";
+import { make } from "./pod.js";
+import { answer, check, contact, event, fact, holds, pay, task } from "./rows.js";
 
 const calendar: readonly PodItem[] = [
   event("Shift at the café", "2026-12-15T17:00:00Z", "2026-12-15T21:00:00Z"),
@@ -254,7 +229,7 @@ describe("lists, letters and papers", () => {
       ["Who gets the house in my will?", "doesn't mention “house”"],
       ["Who is running the choir?", "Denis Holt", "Gwen Asher", "!Garage"],
       ["Who runs the book club?", "None of your contacts says who runs"],
-      ["What is my bank pin?", "Nothing in your pod says so directly"],
+      ["What is my bank pin?", "Nothing in your pod", "!9,000"],
       ["Did I win a prize?", "Nothing in your pod says so directly"],
       ["How long do I bake the victoria sponge?", "25 minutes", "!eggs"],
       ["Does the victoria sponge have gluten?", "nothing else with “gluten”", "!Yes"],

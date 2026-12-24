@@ -298,18 +298,27 @@ const payeeOf = ({ item }: Entry) =>
     .split(/ [·|–-] /u)[0]
     ?.trim()
     .toLowerCase() ?? "";
-/** Money from somebody who was paid, no more than that, and later or on the same day. */
-export const cameBack = (entry: Entry, paid: readonly Entry[]): boolean =>
-  value(entry) > 0 &&
-  paid.some(
-    (one) =>
-      payeeOf(one) === payeeOf(entry) &&
-      (one.date?.day ?? "") <= (entry.date?.day ?? "") &&
-      -value(one) >= value(entry) &&
-      one.item.amount?.currency === entry.item.amount?.currency,
-  );
+const purse = (entry: Entry) => `${payeeOf(entry)}\u0000${entry.item.amount?.currency}`;
+/** Whether money is from somebody who was paid, no more than that, and later or on the same day. */
+export function cameBack(paid: readonly Entry[]): (entry: Entry) => boolean {
+  const byPayee = new Map<string, Entry[]>();
+  for (const entry of paid) {
+    const own = byPayee.get(purse(entry));
+    if (own) own.push(entry);
+    else byPayee.set(purse(entry), [entry]);
+  }
+  return (entry) =>
+    value(entry) > 0 &&
+    !!byPayee
+      .get(purse(entry))
+      ?.some(
+        (one) => (one.date?.day ?? "") <= (entry.date?.day ?? "") && -value(one) >= value(entry),
+      );
+}
 const allOut = (corpus: Corpus) =>
   corpus.entries.filter((entry) => entry.item.kind === "transaction" && value(entry) < 0);
+const says = (entry: Entry, what: RegExp) =>
+  what.test(`${entry.item.title} ${entry.item.group ?? ""}`);
 
 export const spending: Answerer = (context) => {
   const { corpus, reading, claims } = context;
@@ -429,17 +438,18 @@ export const spending: Answerer = (context) => {
     : [];
   // What is earned is not a present, and not what a shop gave back.
   const earning = income && /\bearn/u.test(full);
-  const unearned = earning
-    ? back.filter(
-        (entry) =>
-          /\b(?:gifts?|presents?|refunds?)\b/iu.test(
-            `${entry.item.title} ${entry.item.group ?? ""}`,
-          ) || cameBack(entry, allOut(corpus)),
-      )
-    : [];
-  const earned = back.filter((entry) => !unearned.includes(entry));
-  const chosen = pay.length ? pay : income ? (earned.length ? earned : back) : out;
-  const leftOut = income && chosen === earned ? unearned : [];
+  const refunded = income && /\brefund/u.test(full);
+  const isBack = earning || refunded ? cameBack(allOut(corpus)) : () => false;
+  const unearned = new Set(
+    earning
+      ? back.filter((entry) => says(entry, /\b(?:gifts?|presents?|refunds?)\b/iu) || isBack(entry))
+      : [],
+  );
+  const earned = refunded
+    ? back.filter((entry) => says(entry, /\brefund/iu) || isBack(entry))
+    : back.filter((entry) => !unearned.has(entry));
+  const chosen = pay.length ? pay : income ? earned : out;
+  const leftOut = income && chosen === earned ? [...unearned] : [];
   const byDate = [...chosen].sort((a, b) => (b.date?.at ?? 0) - (a.date?.at ?? 0));
   const { today } = corpus.calendar;
   const topic = typed(reading, terms);
@@ -449,7 +459,16 @@ export const spending: Answerer = (context) => {
     : outside
       ? `${both ? ` on ${filedAs}` : ""}, leaving out ${unwanted.filedAs},`
       : ` on ${filedAs}`;
-  const understood = `${income ? "Money received" : "Spending"}${topic ? (outside ? `${both ? ` on ${filedAs}` : ""} that is not ${unwanted.filedAs}` : categoryName ? ` in ${categoryName}` : ` that mentions “${topic}”`) : ""}${during(period)}`;
+  const understood = `${refunded ? "Refunds" : income ? "Money received" : "Spending"}${topic ? (outside ? `${both ? ` on ${filedAs}` : ""} that is not ${unwanted.filedAs}` : categoryName ? ` in ${categoryName}` : ` that mentions “${topic}”`) : ""}${during(period)}`;
+  if (!chosen.length && leftOut.length)
+    return result(
+      "not-found",
+      `Nothing came in${say(period)} that looks like earnings. ${written(totals(leftOut))} came in that looks like gifts or refunds: ${listed(leftOut.map(({ item }) => quote(titleOf(item), 80)))}.`,
+      leftOut,
+      understood,
+    );
+  if (!chosen.length && refunded && !terms.length)
+    return result("not-found", `I found no refund${say(period)}.`, [], understood);
   if (!chosen.length) {
     // A word that is nowhere has its own answer.
     if (terms.length > 1 && !terms.every((term) => corpus.knows(term))) return undefined;
@@ -615,11 +634,12 @@ export const spending: Answerer = (context) => {
     );
   // Without a subject, what came in is a refund only when it is from somebody who was paid.
   const payees = new Set(chosen.map(({ item }) => item.title));
+  const isReturn = income ? () => false : cameBack(chosen);
   const refunds = terms.length ? back : back.filter(({ item }) => payees.has(item.title));
   // "Peak & Pine · Refund" is money back for the shoes from Peak & Pine.
   const alsoBack = income
     ? []
-    : pool.filter((entry) => !refunds.includes(entry) && cameBack(entry, chosen));
+    : pool.filter((entry) => !refunds.includes(entry) && isReturn(entry));
   if (!income && !outside && refunds.length)
     text.push(`You also got ${written(totals(refunds))} back.`);
   if (!income && !outside && alsoBack.length)

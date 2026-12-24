@@ -14,7 +14,9 @@ import {
   titleOf,
   whenOf,
 } from "../phrases.js";
+import { fold } from "../words.js";
 import { type Answerer, asks, during, inPeriod, overlaps } from "./common.js";
+import { relationIn } from "./state.js";
 
 interface Shift {
   readonly entry: Entry;
@@ -49,10 +51,16 @@ export function shiftsOf(corpus: Corpus): Shift[] {
 /** "Bob's late shift" is not the owner's. */
 function isOfOthers(title: string, corpus: Corpus): boolean {
   const [, name = ""] = /^(\p{L}+)['’]s?\s/u.exec(title) ?? [];
-  return !!name && !/^(?:today|tomorrow|mother|father)$/iu.test(name) && !corpus.isOwner(name);
+  return (
+    !!name &&
+    !corpus.isOwner(name) &&
+    (!!relationIn(name.toLowerCase()) ||
+      corpus.people.some(({ tokens: [first] }) => first === fold(name)))
+  );
 }
+/** "Cancelled: yoga" and "Yoga (postponed)", and not "Cancelled flight refund call". */
 export const CANCELLED =
-  /^\W*(?:cancell?ed|postponed)\b|[([]\s*(?:cancell?ed|postponed)\s*[)\]]|[-–:]\s*(?:cancell?ed|postponed)\W*$/iu;
+  /^\W*(?:CANCELL?ED|POSTPONED)\b|^\W*(?:[Cc]ancell?ed|[Pp]ostponed)\s*(?:[-–—:)\]]|$)|[([]\s*(?:[Cc]ancell?ed|CANCELL?ED|[Pp]ostponed|POSTPONED)\s*[)\]]|[-–—:]\s*(?:[Cc]ancell?ed|CANCELL?ED|[Pp]ostponed|POSTPONED)\W*$/u;
 
 const YES =
   /^(?:am|are) (?:i|we) (?:working|(?:back )?(?:at|in) work|on (?:shift|duty|call|nights|days|earlies|lates|a shift))$|^(?:do|will) (?:i|we) (?:have to |need to |have |got )?(?:work|(?:a |any )?shifts?)$|^have (?:i|we) got (?:a |any )?shifts?$/u;

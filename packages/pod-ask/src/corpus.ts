@@ -71,6 +71,10 @@ const HEALTH_NAMES: Record<string, string> = {
 };
 const bookingType = (item: PodItem) => stem(fold(fact(item, "type")?.value ?? ""));
 
+/** "Tom Price (tom@example.org)", as email says who it is from. */
+const ADDRESS = /\s*[(<]([^\s()<>@]{1,100}@[^\s()<>@]{1,200})[)>]\s*$/u;
+const withoutAddress = (name: string): string => name.replace(ADDRESS, "").trim() || name.trim();
+
 export class Corpus {
   readonly entries: readonly Entry[];
   readonly people: readonly Person[];
@@ -224,9 +228,10 @@ export class Corpus {
   #names(): Person[] {
     const names = new Map<string, Person>();
     const add = (name: string | undefined) => {
-      const tokens = words(fold(name ?? ""));
-      if (name && tokens.length && !names.has(tokens.join(" ")))
-        names.set(tokens.join(" "), { name: name.trim(), tokens });
+      const called = withoutAddress(name ?? "");
+      const tokens = words(fold(called));
+      if (tokens.length && !names.has(tokens.join(" ")))
+        names.set(tokens.join(" "), { name: called, tokens });
     };
     for (const { item } of this.entries) if (item.kind === "contact") add(item.title);
     for (const { item } of this.entries) {
@@ -243,12 +248,31 @@ export class Corpus {
   }
 
   isOwner(name: string | undefined): boolean {
-    return !!name && !!this.owner && fold(name) === fold(this.owner);
+    return !!name && !!this.owner && fold(withoutAddress(name)) === fold(this.owner);
+  }
+
+  #contacts?: ReadonlyMap<string, PodItem>;
+  /** Whether a message is from a contact, and from the address of that contact if it has one. */
+  isFromContact({ from }: PodItem): boolean {
+    this.#contacts ??= new Map(
+      this.entries.flatMap(({ item }) =>
+        item.kind === "contact" ? [[words(fold(item.title)).join(" "), item] as const] : [],
+      ),
+    );
+    const contact = this.#contacts.get(this.person(from ?? "")?.tokens.join(" ") ?? "");
+    const [, address] = ADDRESS.exec(from ?? "") ?? [];
+    const known = (contact?.facts ?? []).flatMap(({ value }) => (value.includes("@") ? value : []));
+    return (
+      !!contact &&
+      (!address ||
+        !known.length ||
+        known.some((one) => one.trim().toLowerCase() === address.toLowerCase()))
+    );
   }
 
   /** The person that a name in an item means, so that "Bob" and "Bob Meadow" are one. */
   person(name: string): Person | undefined {
-    const tokens = words(fold(name));
+    const tokens = words(fold(withoutAddress(name)));
     if (!this.#named) {
       const [full, first] = [new Map<string, Person>(), new Map<string, Person | undefined>()];
       for (const person of this.people) {

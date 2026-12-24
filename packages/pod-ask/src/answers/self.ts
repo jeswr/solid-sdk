@@ -72,7 +72,12 @@ export const aboutAsk: Answerer = (context) => {
       ? undefined
       : cannot("I only read your pod, and it doesn't have the weather.");
   if (
-    !reading.mentions.length &&
+    // "Who won the half marathon?" can name whoever sent an email about it.
+    !reading.mentions.some(({ people }) =>
+      corpus.entries.some(
+        ({ item }) => item.kind === "contact" && people.some(({ name }) => name === item.title),
+      ),
+    ) &&
     !corpus.entries.some((entry) => saysIt(entry)) &&
     asks(context, ONLINE)
   )

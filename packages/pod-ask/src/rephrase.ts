@@ -6,7 +6,8 @@
 
 import { relationIn, relative } from "./answers/state.js";
 import { addDays, daysBetween, MONTHS, WEEKDAYS, weekday } from "./calendar.js";
-import { type Corpus, fact } from "./corpus.js";
+import { type Corpus, type Entry, fact } from "./corpus.js";
+import { quote } from "./phrases.js";
 import { fold, stems } from "./words.js";
 
 export interface Rephrased {
@@ -18,6 +19,7 @@ const DAY =
   "(today|tomorrow|tonight|this week|next week|this weekend|this morning|this afternoon|this evening|yesterday)";
 const BILL =
   "(rent|mortgage|council tax|electricity|electric|gas|water|energy|broadband|internet|wifi|phone|mobile|insurance|gym|membership|netflix|spotify|subscriptions?)";
+const NAMED = "((?!school|work|normal|nursery|college|uni|bed|sleep|the)\\p{L}{3,20})";
 const WHO =
   "(?!(?:i|we|you|it|my|our|the|this|that|there|he|she|they|a|an|any|all|everyone|anyone)\\b)(\\p{L}[\\p{L}'’-]*(?: \\p{Lu}[\\p{L}'’-]*)?)";
 
@@ -136,7 +138,7 @@ const RULES: readonly (readonly [RegExp, string, string?])[] = (
     ],
     ["(?:is|are) (?:the |my |our )?(.{2,40}?) paid for", "Have I paid for $1?"],
     [
-      "what did (?:i|we) (?:get|score) (?:on|for|in) (?:the |my |our )?(.{2,40})",
+      "what did (?:i|we) (?:score (?:on|for|in)|get (?:on|for|in)(?! (?:my |our |the )?.*\\b(?:birthday|christmas|easter|anniversary|wedding|present|leaving)\\b)) (?:the |my |our )?(.{2,40})",
       "What is my mark for $1?",
     ],
     ["whose turn is it to (.{2,40})", "Who has the task to $1?"],
@@ -236,8 +238,30 @@ const INSTEAD: readonly (readonly [RegExp, string, string?])[] = (
       "Who is my $1 insurance issued by?",
     ],
     [
-      "(?:is|are) (?:the |my |our )?(.{2,30}?) insured (?:until|till|for|on|in) .+",
+      "(?:is|are) (?:the |my |our )?(.{2,30}?) insured (?:until|till) .+",
       "When does my $1 insurance expire?",
+    ],
+    [
+      "(?:is|are) (?:the |my |our )?(.{2,30}?) insured (?:for|on|in|with) .+",
+      "When does my $1 insurance expire?",
+      "I can only see when it runs out, not who or what it covers.",
+    ],
+    [
+      "how old (?:will|is) (.{2,30}?) (?:be|turning|going to be)(?: (?:on|at) (?:his|her|their|my) next birthday| (?:next|this) (?:month|week|year|birthday))",
+      "How old is $1?",
+    ],
+    ["am i allergic to (.{2,30})", "Do I have a $1 allergy?"],
+    [
+      "(?:is|are) (?:the |my |our )?(car|van|house|home|flat|boat|bike|motorbike|dog|cat|phone|laptop|caravan)(?: still)? insured",
+      "When does my $1 insurance expire?",
+    ],
+    [
+      `(when (?:do|does|are|is|will) .{2,40}? (?:go|goes|going)) back to ${NAMED}(?:['’]?s)?`,
+      "$1 to $2's?",
+    ],
+    [
+      "how (?:long|many (?:days|nights)) are we in (.{2,30}?)(?: for)?",
+      "How long is my trip to $1?",
     ],
     [
       "what (?:did|does) (.{2,30}?) say in (?:her|his|their|the) letter",
@@ -320,10 +344,61 @@ const trimmed = (asked: string) =>
     .replace(/[\s?.!]+$/u, "");
 const filled = (question: string, match: RegExpExecArray) =>
   question.replace(/\$(\d)/gu, (_all, at: string) => match[Number(at)] ?? "");
+/** "France", when only a list for "Brittany" says it and that is what the trip is called. */
+function byGroup(asked: string, corpus: Corpus): Rephrased | undefined {
+  const match =
+    /^(?:when|what time|how long|where) .*\b(?:to|in|from|for) (\p{L}{4,30})(?: for)?\W*$/iu.exec(
+      asked,
+    );
+  const [term] = stems(match?.[1] ?? "");
+  if (!match?.[1] || !term) return undefined;
+  const isTrip = ({ item }: Entry) => item.kind === "trip" || item.kind === "booking";
+  if (corpus.entries.some((one) => isTrip(one) && (one.title.has(term) || one.side.has(term))))
+    return undefined;
+  for (const one of corpus.entries) {
+    const group = one.item.kind === "task" && one.title.has(term) ? one.item.group : undefined;
+    const parts = stems(group ?? "");
+    if (
+      group &&
+      parts.length &&
+      corpus.entries.some(
+        ({ item, title }) => item.kind === "trip" && parts.every((p) => title.has(p)),
+      )
+    )
+      return {
+        question: asked.replace(match[1], group.replace(/\$/gu, "")),
+        preface: `Your task ${quote(one.item.title, 80)} is under ${quote(group, 60)}, so I took that to be the trip.`,
+      };
+  }
+  return undefined;
+}
+
 /** The question with its apostrophes, and in plainer words where it would be misread. */
 export function plainly(asked: string, corpus: Corpus): Rephrased | undefined {
   const own = possessives(asked, corpus);
   const bare = trimmed(own);
+  const [, called = ""] =
+    /^(?:when|where|what time)(?:'s|s| is) (.{2,30}?)['’]?s party$/iu.exec(bare) ?? [];
+  // "Steve's party" is "Steve's 40th" in the calendar.
+  const party =
+    called &&
+    corpus.entries.find(
+      ({ item }) =>
+        item.kind === "event" &&
+        fold(item.title).startsWith(`${fold(called)}'s `) &&
+        /['’]s \d+(?:st|nd|rd|th)\b/iu.test(item.title),
+    );
+  if (party)
+    return {
+      question: `${bare.slice(0, bare.toLowerCase().indexOf(called.toLowerCase()))}${party.item.title}?`,
+    };
+  if (
+    /\bnext job$/iu.test(bare) &&
+    !corpus.entries.some(({ item, title }) => item.kind === "event" && title.has("job"))
+  )
+    return { question: bare.replace(/\bjob$/iu, "work event?") };
+  const grouped = byGroup(bare, corpus);
+  if (grouped) return grouped;
   if (bare.length <= 160)
     for (const [pattern, question, preface] of INSTEAD) {
       const match = pattern.exec(bare);

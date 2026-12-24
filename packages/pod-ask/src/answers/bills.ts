@@ -272,7 +272,7 @@ export const refund: Answerer = (context) => {
   const out = payments(corpus, false);
   const paid = new Set(out.map(({ item }) => titleOf(item).toLowerCase()));
   // Money from somebody who was paid is only a refund when it is no more than that, and later.
-  const isBack = (entry: Entry) => cameBack(entry, out);
+  const isBack = cameBack(out);
   const drop = new Set(
     ["refund", "get", "receiv", "receive", "arrive", "arriv", "come", "yet", "money"].map(stem),
   );

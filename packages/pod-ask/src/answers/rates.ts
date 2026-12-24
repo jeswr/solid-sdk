@@ -371,11 +371,12 @@ export const billDay: Answerer = (context) => {
   // A contract or a letter may say it: "Rent £485 a month, due on the 1st".
   const agreed = mine
     ? undefined
-    : corpus.entries.flatMap((entry) => {
-        if (!["document", "note", "email"].includes(entry.item.kind)) return [];
+    : [...corpus.entries].sort(contractFirst).flatMap((entry) => {
+        if (!["document", "note"].includes(entry.item.kind)) return [];
         const line = linesOf(entry).find(
           (one) =>
             /\bdue\b|\bpaid on\b|\bpayable\b/iu.test(one) &&
+            !/\b(?:was|were|used to)\b/iu.test(one) &&
             /\d/u.test(one) &&
             terms.every((term) => stems(one).includes(term)),
         );
@@ -392,6 +393,11 @@ export const billDay: Answerer = (context) => {
     mine ? "When you were last paid" : `When ${filedAs} was last paid`,
   );
 };
+
+/** A contract says more than a note, and a new one more than an old one. */
+const contractFirst = (a: Entry, b: Entry) =>
+  Number(b.item.kind === "document") - Number(a.item.kind === "document") ||
+  (b.date?.at ?? 0) - (a.date?.at ?? 0);
 
 const OWING = /\bow(?:e|es|ed|ing)\b/gu;
 /** "What does Maya owe me?" is in a table that has a column for what is left to pay. */

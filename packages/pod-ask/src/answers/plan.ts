@@ -225,7 +225,7 @@ function linesLeft({ item }: Entry): string[] {
     .filter((line) => line !== item.title && !/^#/u.test(line));
 }
 const BUYING =
-  /^(?:buy|order|purchase|pick up|collect)\b|^(?:get|find) (?:(?:some|a|an|more|new)\b|\S+$)|\b(?:presents?|gifts?)\b/iu;
+  /^(?:buy|order|purchase|pick up)\b|^(?:get|find) (?:(?:some|a|an|more|new)\b|\S+$)|\b(?:presents?|gifts?)\b/iu;
 const SHOPPING_LIST = /\bshopping\b|\bgrocer(?:y|ies)\b|\bto buy\b/iu;
 
 /** "What do I need to buy?" */

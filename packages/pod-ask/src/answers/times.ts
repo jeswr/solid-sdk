@@ -194,6 +194,9 @@ const ASKS_WHEN =
 const GOING = stemmed("take catch travel visit go");
 const WENT =
   /\b(?:been|gone|go|went|tak(?:e|en)|took|visit(?:ed)?|travel(?:led)?|fly|flew|flown|stay(?:ed)?|last|previous|most recent)\b/u;
+/** "When are we going to France?" is not when something for it has to be bought. */
+const TO_A_PLACE =
+  /^when (?:am|are|do|will) (?:i|we) (?:going|go|flying|travelling|driving|off|leaving for|be in|in)\b/u;
 const DUE = /\b(?:due|deadline|task|todo)\b/u;
 const PAYING = stemmed("pay buy spend");
 
@@ -512,7 +515,7 @@ export const when: Answerer = (context) => {
   const suits = (_span: Span, { item }: Entry) =>
     paying
       ? item.kind === "transaction" && (item.amount?.value ?? 0) < 0
-      : named && !DUE.test(full)
+      : (named && !DUE.test(full)) || TO_A_PLACE.test(full)
         ? item.kind !== "task"
         : // A task to take the books back does not say when the library closes.
           (item.kind !== "task" ||
@@ -535,6 +538,13 @@ export const when: Answerer = (context) => {
     );
   claims.says(past ? /\b(?:last|previous|most recent|recently)\b/gu : /\b(?:next|soon)\b/gu);
   let hits = dated(context, terms, past, suits);
+  // A call that mentions tax is not the day on which tax is due.
+  if (/\bdue\b/u.test(full) && asked)
+    hits = hits.filter(
+      ({ entry }) =>
+        !["event", "booking", "trip"].includes(entry.item.kind) ||
+        terms.every((term) => entry.title.has(term) || entry.side.has(term)),
+    );
   // Without a day: "Is the open day on Sunday?" is answered by the day that it is on.
   const { period } = reading;
   const elsewhere = period ? dated(context, terms, past, suits, { label: "" }) : [];
@@ -682,7 +692,24 @@ export const when: Answerer = (context) => {
       titleOf(entry.item).toLowerCase() === titleOf(item).toLowerCase() &&
       !["booking", "transaction"].includes(item.kind),
   );
-  if (clash) {
+  // "Parents' evening, Ella" and "Parents' evening, Jack" are one evening to the parents.
+  const nameParts = (entry: Entry) =>
+    titleOf(entry.item)
+      .toLowerCase()
+      .split(/, | [-–:] |: /u);
+  const alike = others.filter(
+    ({ entry, span }) =>
+      item.kind === "event" &&
+      span.start.day === first.span.start.day &&
+      nameParts(entry).length > 1 &&
+      nameParts(entry)[0] === nameParts(first.entry)[0],
+  );
+  if (alike.length && alike.length < 5) {
+    for (const other of alike) {
+      text.push(sentence(other, context));
+      sources.push(other.entry);
+    }
+  } else if (clash) {
     text.push(`There is also one of the same name ${whenOf(clash.span, corpus)}.`);
     sources.push(clash.entry);
   } else if (
@@ -1003,7 +1030,7 @@ function workplace({ corpus, claims }: Context) {
   claims.terms(["work", "workplac", "offic"]);
   return result(
     "fact",
-    `The work in your calendar is most often at ${first[0]}: ${first[1].length} of ${all} events with a place.`,
+    `The work in your calendar is most often at ${quote(first[0], 160)}: ${first[1].length} of ${all} events with a place.`,
     first[1],
     "Where most of your work events are",
   );

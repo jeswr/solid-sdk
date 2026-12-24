@@ -1,7 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Things people ask about their own days, money and lists, where another reading would mislead. */
-import { clockText, onDay } from "../calendar.js";
-import { type Corpus, type Entry, fact, type Mention, passages } from "../corpus.js";
+import { clockText, daysBetween, onDay } from "../calendar.js";
+import { type Corpus, type Entry, fact, type Mention, passages, type Span } from "../corpus.js";
+import type { PodItem } from "../items.js";
+import type { Period } from "../period.js";
 import {
   amountOf,
   capital,
@@ -14,8 +16,8 @@ import {
   titleOf,
   whenOf,
 } from "../phrases.js";
-import { stemmed, stems } from "../words.js";
-import { type Answerer, asks, during, having, inPeriod, occurrence } from "./common.js";
+import { fold, stemmed, stems, words } from "../words.js";
+import { type Answerer, asks, during, having, inPeriod, occurrence, overlaps } from "./common.js";
 import { isOwn } from "./gaps.js";
 import { isTransfer, totals, value, written } from "./money.js";
 import { ended, linesOf } from "./passage.js";
@@ -28,55 +30,88 @@ const has = (text: string, terms: readonly string[]) => {
   return terms.length > 0 && terms.every((term) => found.has(term));
 };
 
+/** How many minutes of a span are within these days. */
+function minutesIn({ start, end }: Span, period: Period | undefined, until?: number): number {
+  if (!start.time || !end?.time) return 0;
+  // The calendar has the instant of a time, so days are counted back from it.
+  const clock = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
+  const whole = Math.round((Math.min(end.at, until ?? end.at) - start.at) / 60_000);
+  const before =
+    period?.from && start.day < period.from
+      ? daysBetween(start.day, period.from) * 1440 - clock(start.time)
+      : 0;
+  const after =
+    period?.to && end.day > period.to
+      ? (daysBetween(period.to, end.day) - 1) * 1440 + clock(end.time)
+      : 0;
+  return Math.max(0, whole - before - after);
+}
+
 const HOURS =
   /^how (?:many (hours|shifts)|much) (?:do|did|have|had|am|are|will|was) (?:i|we)(?: (?:have|got|to|be|been|work|working|worked|do|doing|done|at work))*( left| to go| coming up| remaining)?$/u;
 /** "How many hours did I work last week?" adds up the shifts in the calendar. */
 export const hoursWorked: Answerer = (context) => {
   const { corpus, reading } = context;
   const match = HOURS.exec(reading.text.trim().replace(/[\s?.!,]+$/u, ""));
-  if (!match || !/\bwork|\bshifts\b/u.test(match[0]) || !reading.text.trim()) return undefined;
+  if (!match || !/\bwork|\bshifts\b/u.test(match[0])) return undefined;
   const all = shiftsOf(corpus);
-  const { period, past } = reading;
+  const { period } = reading;
   const left = !!match[2];
+  // "Have I worked" is about what is done, and "have I got to work" is not.
+  const past = !left && (reading.past || /\b(?:did|had|was|worked|done)\b/u.test(match[0]));
   if (!all.length || (!period && !left)) return undefined;
   if (!asks(context, HOURS)) return undefined;
   const now = corpus.calendar.now.at;
+  const counting = match[1] === "shifts";
   const found = all.filter(
     ({ span }) =>
-      (!period || inPeriod(span.start, period)) &&
+      (!period || inPeriod(span.start, period) || (!counting && minutesIn(span, period) > 0)) &&
       (left ? span.start.at > now : !past || span.start.at <= now),
   );
   const when = period ? ` ${period.label}` : "";
-  const understood = `${match[1] === "shifts" ? "Shifts" : "Hours of the shifts"} in your calendar${left ? " that are still to come" : ""}${during(period)}`;
+  const understood = `${counting ? "Shifts" : "Hours of the shifts"} in your calendar${left ? " that are still to come" : ""}${during(period)}`;
   if (!found.length)
     return result(
       "not-found",
-      `Your calendar has no ${left ? "more shifts" : "shifts"}${when}.`,
+      `Your calendar has no ${left ? "more shifts" : "shifts"}${when}${past && all.some(({ span }) => period && inPeriod(span.start, period)) ? " that have started" : ""}.`,
       [],
       understood,
     );
+  const days = counting ? undefined : period;
   const minutes = found.reduce(
-    (sum, { span }) => sum + (span.end ? Math.round((span.end.at - span.start.at) / 60_000) : 0),
+    (sum, { span }) => sum + minutesIn(span, days, past ? now : undefined),
     0,
   );
+  const untimed = found.filter(({ span }) => !span.start.time || !span.end?.time);
+  const running = past && found.some(({ span }) => span.end?.time && span.end.at > now);
+  const cut = found.some(({ span }) => minutesIn(span, days) < minutesIn(span, undefined));
   const hours = Math.floor(minutes / 60);
   const size = [
-    hours || !minutes ? amountOf(hours, "hour") : "",
+    hours ? amountOf(hours, "hour") : "",
     minutes % 60 ? amountOf(minutes % 60, "minute") : "",
   ]
     .filter(Boolean)
     .join(" and ");
+  const name = ({ entry }: { entry: Entry }) => quote(titleOf(entry.item), 60);
   const each = listed(
-    found.map(({ entry, span }) => `${quote(titleOf(entry.item), 60)} ${whenOf(span, corpus)}`),
+    found.map((shift) => `${name(shift)} ${whenOf(shift.span, corpus)}`),
     6,
   );
-  const lead =
-    match[1] === "shifts"
-      ? `You ${past && !left ? "had" : "have"} ${amountOf(found.length, "shift")}${left ? " left" : ""}${when}, ${size} in all`
-      : `Your shifts${when}${left ? " that are left" : ""} come to ${size}`;
+  const lead = counting
+    ? `You ${past ? "had" : "have"} ${amountOf(found.length, "shift")}${left ? " left" : ""}${when}${size ? `, ${size} in all` : ""}`
+    : size
+      ? `Your shifts${when}${left ? " that are left" : ""} come to ${size}`
+      : `I can't tell how many hours: no shift${when} has times`;
+  const notes = [
+    untimed.length && size
+      ? `${listed(untimed.map(name))} ${untimed.length === 1 ? "has no times and is" : "have no times and are"} not counted.`
+      : "",
+    running ? "The one that is on now is counted up to this moment." : "",
+    cut ? `Only the hours${when} are counted.` : "",
+  ].filter(Boolean);
   return result(
     "total",
-    `${lead}: ${each}. That goes by the times in your calendar.`,
+    [`${lead}: ${each}. That goes by the times in your calendar.`, ...notes].join(" "),
     found.map(({ entry }) => entry),
     understood,
   );
@@ -98,15 +133,23 @@ function personIn(said: string, corpus: Corpus, mentions: readonly Mention[]) {
     : undefined;
 }
 /** Whether a payment names this person: "Rosa Fernandes", or "K Osei" for Kwame Osei. */
-function isWith(title: string, name: string): boolean {
-  const said: string[] = title.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-  const parts: string[] = name.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+function isWith(title: string, name: string, corpus: Corpus): boolean {
+  const said = words(fold(title));
+  const parts = words(fold(name));
   const last = parts.at(-1) ?? "";
   const at = said.indexOf(last);
   if (at < 0) return false;
   const [first = ""] = parts.filter((part) => !/^(?:dr|mr|mrs|ms|miss|prof)$/u.test(part));
   const before = said[at - 1];
-  return first === last || (!!before && (before === first || before === first[0]));
+  if (first === last || before === first) return true;
+  // "K Osei" is nobody in particular when Kofi is an Osei too.
+  return (
+    before === first[0] &&
+    !corpus.people.some(
+      ({ tokens }) =>
+        tokens.at(-1) === last && tokens[0]?.[0] === before && tokens.join(" ") !== parts.join(" "),
+    )
+  );
 }
 
 const SENT =
@@ -125,7 +168,7 @@ export const moneyFrom: Answerer = (context) => {
         entry.item.kind === "transaction" &&
         value(entry) > 0 &&
         !isTransfer(entry) &&
-        isWith(entry.item.title, person.name) &&
+        isWith(entry.item.title, person.name, corpus) &&
         (!period || inPeriod(entry.date, period)),
     )
     .sort(newest);
@@ -146,7 +189,7 @@ export const moneyFrom: Answerer = (context) => {
           `${written(totals([entry]))}${entry.date ? ` ${onDay(entry.date.day, today)}` : ""} (${quote(titleOf(entry.item), 60)})`,
       ),
       5,
-    )}.`,
+    )}.${/\b(?:lent|lend|back)\b/u.test(reading.full) ? " Your pod doesn't say what that was for." : ""}`,
     found,
     understood,
   );
@@ -155,7 +198,14 @@ export const moneyFrom: Answerer = (context) => {
 const OWE =
   /^(?:do|did) (?:i|we) (?:still )?owe (.{2,40}?)(?: (?:any money|anything|any|money|something))?$|^(?:who|what|how much)(?: money)? do (?:i|we) (?:still )?owe(?: (?:any )?money)?(?: to)?(?: (?:people|anyone|anybody|everyone|everybody|.{2,40}?))??$/u;
 const EVERYBODY = /^(?:any(?:one|body)|people|every(?:one|body)|somebody|someone)$/u;
-const TO_PAY = /^(?:pay|repay|settle|transfer|reimburse)\b|\bowe\b|\bpay .{2,40} back\b/iu;
+const TO_PAY = /^(?:pay|repay|settle|transfer|reimburse)\b|\bpay .{2,40} back\b/iu;
+/** What makes a task to pay a debt, and not "Pay attention" or "Transfer photos". */
+const A_DEBT =
+  /[£$€]\s?\d|\b\d+(?:\.\d\d)? ?(?:pounds|euros?|dollars|quid)\b|\bback\b|\b(?:bills?|invoices?|rent|tax|fees?|deposit|subs|fines?|balance|money|debts?|loan)\b/iu;
+/** "You owe me £20", said to the owner. */
+const THEY_SAY =
+  /\byou (?:still |also |now )?owe (?:me|us)\b|\byou (?:still |also |now )?owe\b.*(?:[£$€]\s?\d|\bmoney\b)|^(?:still )?owe me\b/iu;
+const NOT_OWED = /\b(?:don['’]?t|do not|doesn['’]?t|no longer|never|not) (?:\w+ )?owe\b/iu;
 /** "Do I owe Josh anything?": the tasks to pay somebody, and what people wrote. */
 export const owed: Answerer = (context) => {
   const { corpus, reading } = context;
@@ -170,27 +220,31 @@ export const owed: Answerer = (context) => {
   if (!anybody && !person && reading.mentions.length !== 1) return undefined;
   const names = reading.mentions[0]?.people.map(({ name }) => name) ?? [];
   const wanted = person ? [person.name] : names;
-  const first = (name: string) => name.split(" ")[0]?.toLowerCase() ?? "";
   // "Pay Josh" can be any Josh, and "Pay Josh Whitby" only that one.
-  const isNamed = (title: string) =>
-    wanted.some((name) => {
-      const low = title.toLowerCase();
+  const isNamed = (title: string) => {
+    const said = ` ${words(fold(title)).join(" ")} `;
+    return wanted.some((name) => {
+      const tokens = words(fold(name));
       return (
-        low.includes(name.toLowerCase()) ||
-        (new RegExp(`\\b${first(name).replace(/[^\p{L}]/gu, ".")}\\b(?! \\p{Lu})`, "iu").test(
-          title,
-        ) &&
+        said.includes(` ${tokens.join(" ")} `) ||
+        (said.includes(` ${tokens[0]} `) &&
           !corpus.people.some(
-            (other) => !wanted.includes(other.name) && low.includes(other.name.toLowerCase()),
+            (other) =>
+              other.tokens.length > 1 &&
+              !wanted.includes(other.name) &&
+              said.includes(` ${other.tokens.join(" ")} `),
           ))
       );
     });
+  };
+  const isDebt = ({ title, text = "" }: PodItem) =>
+    A_DEBT.test(`${title} ${text}`) || corpus.mentions(title).length > 0;
   const tasks = corpus.entries.filter(
     (entry) =>
       isOwn(entry, corpus) &&
       !entry.item.done &&
       TO_PAY.test(entry.item.title) &&
-      (anybody || isNamed(entry.item.title)),
+      (anybody ? isDebt(entry.item) : isNamed(entry.item.title)),
   );
   const lines = corpus.entries
     .filter(
@@ -198,17 +252,16 @@ export const owed: Answerer = (context) => {
         (item.kind === "chat" || item.kind === "email") &&
         !!item.from &&
         !corpus.isOwner(item.from) &&
+        // A stranger who writes "you owe" is after money, and is no evidence of a debt.
+        corpus.isFromContact(item) &&
         (anybody || wanted.includes(corpus.person(item.from)?.name ?? item.from)),
     )
     .sort(newest)
     .flatMap((entry) => {
-      const line = passages(entry.item.text ?? "").find((one) =>
-        /\bowes? me\b|\byou (?:still )?owe\b|\bowing\b/iu.test(one),
+      const line = passages(entry.item.text ?? "").find(
+        (one) => THEY_SAY.test(one) && !NOT_OWED.test(one),
       );
-      return line &&
-        corpus.people.some(({ name }) => name === corpus.person(entry.item.from ?? "")?.name)
-        ? [{ entry, line }]
-        : [];
+      return line ? [{ entry, line }] : [];
     })
     .slice(0, 3);
   if (anybody && !tasks.length && !lines.length) return undefined;
@@ -276,21 +329,33 @@ const LEADS =
   /^who (?:is |are )?(?:running|runs?|leading|leads?|in charge of|organi[sz]ing|organi[sz]es?|heading|heads?|directing|directs?|conducting|conducts?|managing|manages?|chairing|chairs?|coaching|coaches) (?:the |my |our )?(.{2,60})$/u;
 const LEADER =
   /\b(?:runs?|leads?|leader|directors?|chair(?:s|man|woman|person)?|secretary|president|organi[sz]\w+|manag\w+|heads?|captain|coach\w*|conduct\w+|treasurer|in charge)\b/iu;
+/** What was, and what somebody else does. */
+const NOT_THEY =
+  /\b(?:used to|until|former(?:ly)?|previous(?:ly)?|retired|ex|was|were|her|his|their|hates?|wants?|not|no longer)\b|['’]s (?:mum|dad|mother|father|sister|brother|wife|husband|son|daughter|partner|boss)\b/iu;
 /** "Who is running the choir?", from what the contacts say. */
 export const leaders: Answerer = (context) => {
   const { corpus, reading } = context;
   const [, said = ""] = LEADS.exec(reading.text.trim().replace(/[\s?.!,]+$/u, "")) ?? [];
   const terms = corpus.stemsOf(said);
   if (!terms.length || reading.mentions.length || reading.period) return undefined;
-  const found = corpus.entries.filter(
-    ({ item }) =>
-      item.kind === "contact" &&
-      LEADER.test(`${item.text ?? ""} ${fact(item, "role")?.value ?? ""}`) &&
-      has(
-        [item.text, ...(item.facts ?? []).map(({ value }) => value)].filter(Boolean).join(" "),
-        terms,
-      ),
-  );
+  if (/^(?:late|low|out|away|for|in|on|behind|errands)\b/u.test(said)) return undefined;
+  /** What a contact says about it: "Runs the choir.", or the role and where they have it. */
+  const saying = ({ item }: Entry) => {
+    const place = [fact(item, "organisation")?.value, fact(item, "organization")?.value];
+    const role = fact(item, "role")?.value;
+    const labels = (item.facts ?? []).map(({ value }) => value).join(" ");
+    return [
+      ...passages(item.text ?? "").flatMap((one) => one.split(/(?<=[.!?;])\s+/u)),
+      ...(role ? [[role, ...place].filter(Boolean).join(", ")] : []),
+    ].find(
+      (one) =>
+        LEADER.test(one) &&
+        !NOT_THEY.test(one) &&
+        // "Musical director." is of the choir that the contact is filed under.
+        (has(one, terms) || (one.split(" ").length <= 3 && has(labels, terms))),
+    );
+  };
+  const found = corpus.entries.filter((entry) => entry.item.kind === "contact" && saying(entry));
   if (!found.length) {
     // A letter that says "runs out" is no answer, and a task or an event may name somebody.
     if (
@@ -315,9 +380,9 @@ export const leaders: Answerer = (context) => {
   return result(
     found.length > 1 ? "list" : "fact",
     `${listed(
-      found.map(({ item }) => {
-        const note = clean(item.text ?? fact(item, "role")?.value ?? "", 160);
-        return `${clean(item.title, 80)} (${quote(note.replace(/[.]$/u, ""), 160)})`;
+      found.map((entry) => {
+        const note = clean(saying(entry) ?? "", 160);
+        return `${clean(entry.item.title, 80)} (${quote(note.replace(/[.]$/u, ""), 160)})`;
       }),
     )}.`,
     found,
@@ -327,18 +392,26 @@ export const leaders: Answerer = (context) => {
 
 const GETS =
   /^who (?:gets?|inherits?|is getting|will (?:get|inherit)|did i leave|have i left) (?:the |my |our )?(.{2,40}?)(?: to)?( in (?:my|the|our) will)?$/u;
+/** "My will", "Last will and testament" and "Mum's will (draft)", but not "Things Bob will do". */
+const A_WILL =
+  /^(?:my |our |the |draft |new |last |latest |living |\p{L}+(?: \p{L}+)?['’]s |\p{L}+ (?:and|&) \p{L}+['’]s )*will(?: and testament| & testament)?(?: (?:draft|final|copy|notes?|signed|\d+|v\d+))*\s*(?:$|[(:,.–—-])/iu;
 /** "Who gets the piano in my will?" */
 export const inherits: Answerer = (context) => {
   const { corpus, reading } = context;
   const match = GETS.exec(reading.text.trim().replace(/[\s?.!,]+$/u, ""));
-  const wills = corpus.entries.filter(
-    ({ item }) =>
-      ["document", "note"].includes(item.kind) &&
-      /\bwill\b/iu.test(item.title) &&
-      !/^(?:i|we|he|she|it|they|\p{L}+) will\b/iu.test(item.title),
+  if (!match || reading.period) return undefined;
+  const all = corpus.entries.filter(
+    ({ item }) => ["document", "note"].includes(item.kind) && A_WILL.test(item.title),
   );
+  // "Mum's will" is no answer about the owner's.
+  const [me = ""] = words(fold(corpus.owner ?? ""));
+  const own = all.filter(({ item }) => {
+    const [, whose] = /(\p{L}+)['’]s\b.*\bwill\b/iu.exec(item.title) ?? [];
+    return !whose || fold(whose) === me;
+  });
+  const wills = match[2] ? own : all;
   const terms = corpus.stemsOf(match?.[1] ?? "");
-  if (!match || !terms.length || (!match[2] && !wills.length)) return undefined;
+  if (!terms.length || (!match[2] && !wills.length)) return undefined;
   const found = wills.flatMap((entry) => {
     const line = passages(entry.item.text ?? "").find((one) => has(one, terms));
     return line ? [{ entry, line }] : [];
@@ -361,14 +434,16 @@ export const inherits: Answerer = (context) => {
         "not-found",
         wills.length
           ? `${quote(titleOf((wills[0] as Entry).item), 80)} doesn't mention ${what}.`
-          : "I found no will in your pod.",
-        wills,
+          : all.length
+            ? `I found no will of your own in your pod, only ${listed(all.map(({ item }) => quote(titleOf(item), 80)))}.`
+            : "I found no will in your pod.",
+        wills.length ? wills : all,
         `Who gets ${what}`,
       );
 };
 
 const BUY =
-  /^(?:do|did) (?:i|we) (?:still )?(?:need|have) (?:to (?:buy|get|pick up|order) )?(?:any |more |some |the |another )*(.{2,40})$|^(?:have|did) (?:i|we) (?:already )?(?:bought|buy|got|get) (?:any |the |some )*(.{2,40})$|^is there (?:any |some )?(.{2,40}) on (?:the|my|our) (?:shopping|grocery) list$/u;
+  /^(?:do|did) (?:i|we) (?:still )?(?:need(?: to (?:buy|get|pick up|order))?|have to (?:buy|get|pick up|order)) (?:any |more |some |the |another )*(.{2,40})$|^(?:(?:have|did) (?:i|we) (?:already )?(?:bought|buy|got|get)|do (?:i|we) (?:already )?have(?! to\b)) (?:any |the |some )*(.{2,40})$|^(?:is|are) (?:there )?(?:any |some |the )?(.{2,40}) on (?:the|my|our) (?:shopping |grocery )?list$/u;
 /** "Do I need to buy milk?", from the ticks on a shopping list. */
 export const toBuy: Answerer = (context) => {
   const { corpus, reading } = context;
@@ -381,16 +456,19 @@ export const toBuy: Answerer = (context) => {
   const said = match?.[1] ?? match?.[2] ?? match?.[3] ?? "";
   const terms = corpus.stemsOf(said);
   if (!match || !terms.length || reading.period) return undefined;
-  const found = corpus.entries
+  const madeAt = ({ item, date }: Entry) => item.modified ?? date?.day ?? "";
+  const all = corpus.entries
     .filter(({ item }) => /\bshopping\b|\bgrocer(?:y|ies)\b|\bto buy\b/iu.test(item.title))
     .flatMap((entry) =>
       (entry.item.checks ?? [])
         .filter(({ text }) => has(text, terms))
         .map((check) => ({ entry, check })),
     );
-  const [first] = found;
-  if (!first) return undefined;
+  if (!all.length) return undefined;
   context.claims.all();
+  // Last month's list doesn't say what is needed now.
+  const latest = all.reduce((a, b) => (madeAt(b.entry) > madeAt(a.entry) ? b : a)).entry;
+  const found = all.filter(({ entry }) => entry === latest);
   const open = found.filter(({ check }) => !check.done);
   const needs = match[1] !== undefined;
   const yes = match[3] !== undefined ? "Yes" : needs === !!open.length ? "Yes" : "No";
@@ -398,9 +476,10 @@ export const toBuy: Answerer = (context) => {
   return result(
     "fact",
     `${yes}. ${listed(
-      shown.map(
-        ({ entry, check }) =>
-          `${quote(check.text, 80)} is ${check.done ? "ticked off" : "not ticked off yet"} in ${quote(titleOf(entry.item), 60)}`,
+      shown.map(({ entry, check }) =>
+        match[3] === undefined
+          ? `${quote(check.text, 80)} is ${check.done ? "ticked off" : "not ticked off yet"} in ${quote(titleOf(entry.item), 60)}`
+          : `${quote(check.text, 80)} is on ${quote(titleOf(entry.item), 60)}, ${check.done ? "and ticked off" : "not ticked off yet"}`,
       ),
     )}.`,
     shown.map(({ entry }) => entry),
@@ -432,10 +511,11 @@ export const attends: Answerer = (context) => {
   if (!first || found.length > 1) return undefined;
   context.claims.all();
   const { entry, span } = first;
+  const over = isOver(span, corpus);
   const who = entry.item.people?.find((one) => names.includes(corpus.person(one)?.name ?? one));
   return result(
     "fact",
-    `${clean(who ?? "", 80)} is on the list for ${quote(titleOf(entry.item), 80)}, ${whenOf(span, corpus)}. Your calendar doesn't say whether they have said yes.`,
+    `${clean(who ?? "", 80)} ${over ? "was" : "is"} on the list for ${quote(titleOf(entry.item), 80)}, ${whenOf(span, corpus)}. Your calendar doesn't say whether they ${over ? "came" : "have said yes"}.`,
     [entry],
     `Whether ${clean(who ?? "", 80)} is down for ${quote(titleOf(entry.item), 80)}`,
     [first],
@@ -493,15 +573,19 @@ export const restOfDay: Answerer = (context) => {
     .flatMap((entry) =>
       entry.spans
         .filter((span) => span.start.day <= today && span.lastDay >= today && !isOver(span, corpus))
+        // "Tonight" is not the whole of what is left.
+        .filter((span) => overlaps(span, period))
         .map((span) => ({ entry, span })),
     )
     .sort((a, b) => a.span.start.at - b.span.start.at);
   const tasks = corpus.entries.filter((entry) => isOwn(entry, corpus) && entry.due?.day === today);
-  const understood = `What is still to come ${period.label}`;
+  // "Today, Thursday 24 December" says no more than "today" here.
+  const when = period.fromTime ? period.label : "today";
+  const understood = `What is still to come ${when}`;
   if (!events.length && !tasks.length)
     return result(
       "not-found",
-      `Nothing is left in your calendar today, and no open task is due.`,
+      `Nothing is left in your calendar ${when}, and no open task is due today.`,
       [],
       understood,
     );
@@ -509,7 +593,7 @@ export const restOfDay: Answerer = (context) => {
     "list",
     [
       events.length
-        ? `Still to come today: ${listed(
+        ? `Still to come ${when}: ${listed(
             events.map(({ entry, span }) => {
               const title = quote(titleOf(entry.item), 80);
               return span.start.at <= now.at && span.start.time
@@ -518,7 +602,7 @@ export const restOfDay: Answerer = (context) => {
             }),
             8,
           )}.`
-        : "Nothing is left in your calendar today.",
+        : `Nothing is left in your calendar ${when}.`,
       tasks.length
         ? `${capital(amountOf(tasks.length, "open task"))} ${tasks.length === 1 ? "is" : "are"} due today: ${listed(tasks.map(({ item }) => quote(titleOf(item), 80)))}.`
         : "",

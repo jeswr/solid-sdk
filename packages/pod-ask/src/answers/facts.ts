@@ -882,7 +882,8 @@ export const who: Answerer = (context) => {
   const tasks = having(corpus, work, ["task"]).filter(({ entry }) =>
     work.every((term) => entry.title.has(term)),
   );
-  if (work.length && tasks.length === 1 && !travel) {
+  // "Who is my mortgage with?" is not about who has to ring the bank.
+  if (work.length && tasks.length === 1 && !travel && !/\bwith\W*$/u.test(full)) {
     const [{ entry }] = tasks as [(typeof tasks)[number]];
     claims.terms(verbs);
     const name = assignee(entry.item, corpus);

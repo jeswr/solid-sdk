@@ -142,7 +142,7 @@ describe("the journey that is meant", () => {
 
 describe("work", () => {
   holds([
-    ["Where do I work?", "most often at Northbank Studio: 3 of 4 events", "!Harbour steps"],
+    ["Where do I work?", "most often at “Northbank Studio”: 3 of 4 events", "!Harbour steps"],
     ["Where is my office?", "Northbank Studio"],
     ["How many hours have I worked this month?", "!lasts", "!lasted"],
     ["Did my wages come in this month?", "Yes. You received £2,760.00"],

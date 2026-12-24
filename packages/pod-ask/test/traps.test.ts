@@ -67,7 +67,7 @@ const conditions: readonly Trap[] = [
   ["Is the open day on Saturday 2 January?", "answers", "Yes.", "Saturday 2 January"],
   ["Is the piano lesson on Monday?", "answers", "!Yes", "29 December"],
   ["Is the design review tomorrow?", "answers", "Yes.", "14:00"],
-  ["Is the design review cancelled?", "closest"],
+  ["Is the design review cancelled?", "answers", "Nothing in your pod says so", "14:00"],
   ["Is Bob coming to the design review?", "answers", "on the list", "Design review", "!Yes"],
   ["Does the launch clash with the open day?", "closest"],
   ["Will the launch go well?", "closest"],
