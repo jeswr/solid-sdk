@@ -1,21 +1,20 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 import { ensurePrivateContainerAccess } from "@jeswr/pod-access/roles";
-import { createMemoryCache } from "@jeswr/storage-capabilities/cache";
 import { createPodClient } from "@jeswr/storage-client";
 import { createTemplateStore } from "@jeswr/suite-templates";
 import { warnRegistrationFailed } from "../registration-notice";
+import { sessionCapabilitiesCache } from "../session/capabilities-cache";
 import type { PodSession } from "../session/pod-session";
 
 const stores = new WeakMap<PodSession, Promise<ReturnType<typeof createTemplateStore>>>();
 export function templatesForSession(session: PodSession) {
   let store = stores.get(session);
   if (!store) {
-    store = createPodClient({
-      fetch: session.fetch,
-      storage: session.storageUrl,
-      capabilities: createMemoryCache(),
-    })
+    store = sessionCapabilitiesCache(session)
+      .then((capabilities) =>
+        createPodClient({ fetch: session.fetch, storage: session.storageUrl, capabilities }),
+      )
       .then(({ storage }) =>
         createTemplateStore({
           storage,

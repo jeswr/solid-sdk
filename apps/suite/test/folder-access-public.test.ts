@@ -1,6 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
 import { afterEach, expect, it, vi } from "vitest";
 
+vi.mock("../src/lib/session/capabilities-cache", () => ({
+  sessionCapabilitiesCache: async () => undefined,
+}));
 vi.mock("@jeswr/storage-client", () => ({ createPodClient: async () => ({ storage: {} }) }));
 vi.mock("@jeswr/pod-access", () => ({
   checkOwnerOnlyAuto: async ({ publicFetch }: { publicFetch: typeof fetch }) => {

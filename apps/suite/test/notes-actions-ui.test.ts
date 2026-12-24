@@ -59,6 +59,9 @@ vi.mock("../src/apps/docs/lib/model/store", () => ({
     },
   }),
 }));
+vi.mock("../src/lib/session/capabilities-cache", () => ({
+  sessionCapabilitiesCache: async () => undefined,
+}));
 vi.mock("@jeswr/storage-client", async (original) => ({
   ...(await original<typeof import("@jeswr/storage-client")>()),
   createPodClient: async () => {
