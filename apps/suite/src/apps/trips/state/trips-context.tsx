@@ -32,12 +32,23 @@ export function TripsProvider({
   useEffect(() => {
     let active = true;
     let state: TripsState | undefined;
+    // Changes on their way finish when the person moves to another app, but not when the page
+    // closes. Each opening of Trips has a listener of its own: an earlier one may still be saving.
+    const askBeforeClosing = (event: BeforeUnloadEvent) => event.preventDefault();
     setReady(undefined);
     setFailed(false);
     void openTrips(session).then(
       ({ store, snapshot }) => {
         if (!active) return;
-        state = createTripsState(store, snapshot, (message) => toast.error(message));
+        state = createTripsState(
+          store,
+          snapshot,
+          (message) => toast.error(message),
+          (busy) =>
+            busy
+              ? addEventListener("beforeunload", askBeforeClosing)
+              : removeEventListener("beforeunload", askBeforeClosing),
+        );
         setReady({ state, store, session });
       },
       () => {
