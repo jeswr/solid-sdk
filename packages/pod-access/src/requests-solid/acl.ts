@@ -203,6 +203,8 @@ async function grantArgs(
       root: storage,
       model,
       kind: target.endsWith("/") ? "folder" : "resource",
+      // An approval is the owner's own decision about this item.
+      ownRule: true,
     },
   ];
 }

@@ -1,7 +1,11 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { describe, expect, test } from "vitest";
 import { defaultSniff } from "../src/sniff.js";
 import {
+  aac,
+  adtsFrame,
+  aiff,
   avif,
   concat,
   flac,
@@ -61,6 +65,21 @@ describe("magic-byte sniffer: accepted formats", () => {
     ["ogg opus", oggOpus(), "audio/ogg", ".ogg"],
     ["mp3 with ID3", id3(), "audio/mpeg", ".mp3"],
     ["mp3 frames", mp3Frames(2), "audio/mpeg", ".mp3"],
+    ["raw aac", aac(), "audio/aac", ".aac"],
+    [
+      "raw aac behind an ID3 tag",
+      concat("ID3", [4, 0, 0, 0, 0, 0, 10], new Uint8Array(10), aac()),
+      "audio/aac",
+      ".aac",
+    ],
+    [
+      "raw aac behind an ID3 tag with a footer",
+      concat("ID3", [4, 0, 0x10, 0, 0, 0, 10], new Uint8Array(20), aac()),
+      "audio/aac",
+      ".aac",
+    ],
+    ["aiff", aiff(), "audio/aiff", ".aiff"],
+    ["aifc", aiff("AIFC"), "audio/aiff", ".aiff"],
   ])("%s", (_name, bytes, contentType, extension) => {
     expect(defaultSniff(bytes)).toEqual({ contentType, extension });
   });
@@ -264,6 +283,50 @@ describe("type comes from magic bytes alone", () => {
 
   test("a big-endian ftyp size field is read from the first four bytes", () => {
     expect(type(concat(u32(24), "ftypisom", u32(0), "isom", "mp42"))).toBe("video/mp4");
+  });
+});
+
+// Byte-level cases of both checks are in pod-media-store's sniff-formats.test.ts; the file is shared.
+describe("raw AAC and AIFF", () => {
+  test.each([
+    ["two ADTS frames", aac(2)],
+    ["an ADTS chain that breaks", concat(aac(3), new Uint8Array(100))],
+    [
+      "an ADTS chain with other parameters",
+      concat(aac(2), [0xff, 0xf1, 0x4c, 0x80, 0x0c, 0x9f, 0]),
+    ],
+    ["an ADTS chain of fewer channels", concat(aac(2), [0xff, 0xf1, 0x50, 0x40, 0x0c, 0x9f, 0])],
+    ["ADTS frames that do not start at once", concat([0], aac(4))],
+    ["AIFF cut inside COMM", aiff().slice(0, 37)],
+    ["an IFF picture", concat("FORM", u32(30), "ILBM", aiff().slice(12))],
+    ["AIFF with no sampling rate", concat(aiff().slice(0, 28), new Uint8Array(10))],
+    ["AIFF with no COMM chunk", concat("FORM", u32(14), "AIFF", "NAME", u32(2), "ab")],
+    ["AIFF with an unprintable chunk name", concat(aiff().slice(0, 12), [7], aiff().slice(13))],
+    ["AIFF of 33 bits", concat(aiff().slice(0, 26), [0, 33], aiff().slice(28))],
+    ["AIFC of 65 bits", concat(aiff("AIFC").slice(0, 26), [0, 65], aiff("AIFC").slice(28))],
+    ["the reserved MPEG-2 profile", concat(aac(3)).map((b, i) => [b, 0xf9, 0xd0][i % 100] ?? b)],
+    ["a reserved sampling rate", concat(aac(3)).map((b, i) => (i % 100 === 2 ? 0x74 : b))],
+    ["AIFF of no channels", concat(aiff().slice(0, 20), [0, 0], aiff().slice(22))],
+    ["AIFC with no compression type", concat("FORM", u32(30), "AIFC", aiff().slice(12))],
+    ["a 3D model in text", concat("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")],
+    ["a binary FBX", concat("Kaydara FBX Binary  \0\x1a\0", u32le(7400), new Uint8Array(40))],
+  ])("%s is refused", (_name, bytes) => {
+    expect(defaultSniff(bytes)).toBeUndefined();
+  });
+
+  test("ADTS with a CRC and AIFF with a chunk before COMM are recognised", () => {
+    expect(type(aac(3).map((b, i) => (i % 100 === 1 ? 0xf0 : b)))).toBe("audio/aac");
+    const named = concat("FORM", u32(42), "AIFF", "NAME", u32(3), "abc\0", aiff().slice(12));
+    expect(type(named)).toBe("audio/aiff");
+  });
+
+  test("the answer does not depend on how much of the file is handed in", () => {
+    const damagedLater = concat(aac(41), new Uint8Array(70_000));
+    const { length } = damagedLater;
+    for (const size of [4096, 5000, 65_536]) {
+      expect(defaultSniff(damagedLater.slice(0, size), length)?.contentType).toBe("audio/aac");
+    }
+    expect(adtsFrame()).toHaveLength(100);
   });
 });
 

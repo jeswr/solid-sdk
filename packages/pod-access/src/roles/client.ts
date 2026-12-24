@@ -15,10 +15,12 @@ import { roleError } from "./errors.js";
 import { load, request, requireOk, type Snapshot } from "./http.js";
 import { modesToRole, rolesToModes } from "./mapping.js";
 import {
+  addWacRule,
   agentKey,
   appendAcp,
   detachAcp,
   dropInertAcp,
+  heldByCopyOnly,
   MATERIALIZED_FROM,
   materialize,
   properties,
@@ -291,6 +293,8 @@ async function plan(
   options: GrantMutationOptions & Pick<SetGrantsOptions, "ownOnly">,
   agent?: AgentRef,
   securing = false,
+  /** Give this row a rule of its own beside the ones it holds, without changing its access. */
+  own?: Row,
 ): Promise<Write | undefined> {
   const before = options.ownOnly && !snapshot.own ? new Map<string, Row>() : editableRows(snapshot);
   const keys = new Set([...before.keys(), ...desired.keys()]);
@@ -322,7 +326,7 @@ async function plan(
     !(snapshot.own && hasSecuringMark(snapshot.own.dataset, snapshot.own.url, options.webId));
   // Moves must also preserve an existing empty own ACR. An empty ACP selection still
   // inherits controls; WAC's empty selection is refused by the lockout check below.
-  if (!changes.length && !residue && !(options.ownOnly && !snapshot.own) && !unmarked)
+  if (!changes.length && !residue && !(options.ownOnly && !snapshot.own) && !unmarked && !own)
     return undefined;
   const me = agentKey({ type: "webid", id: options.webId });
   // Require direct, independently established management; public/group/client access
@@ -374,6 +378,14 @@ async function plan(
         snapshot.ownUrl,
       );
     }
+    if (own)
+      addWacRule(
+        dataset,
+        snapshot.resource,
+        own.agent,
+        own.modes,
+        folderScope(snapshot, options) ? ["accessTo", "default"] : ["accessTo"],
+      );
     // Sealing replaces own access with exactly the desired principals: no other principal
     // class (public or authenticated Append included) and no rule left without a principal.
     if (options.ownOnly)
@@ -719,14 +731,21 @@ async function prepareAgent(
     )
       throw roleError("unsupported", url, "Identity is unsupported by this access model");
     const order: Role[] = ["viewer", "commenter", "editor", "manager"];
-    if (beforeRole && order.indexOf(beforeRole) >= order.indexOf(grant.role)) return [];
+    const held = !!beforeRole && order.indexOf(beforeRole) >= order.indexOf(grant.role);
+    const own = snapshot.model === "wac" ? snapshot.own : undefined;
+    if (held && !(options.ownRule && own)) return [];
     const mapped = rolesToModes(grant.role, options.kind ?? "resource", {
       ...options,
       model: snapshot.model,
     });
-    const modes = new Set(current.get(key)?.modes);
-    for (const mode of mapped.resource) modes.add(mode);
-    if (mapped.acr.length) modes.add("control");
+    const given = new Set(mapped.resource);
+    if (mapped.acr.length) given.add("control");
+    if (held && own) {
+      if (!heldByCopyOnly(new Store([...own.dataset]), snapshot.resource, agent, given)) return [];
+      const kept = await plan(snapshot, current, options, agent, false, { agent, modes: given });
+      return [kept as Write];
+    }
+    const modes = new Set([...(current.get(key)?.modes ?? []), ...given]);
     desired.set(key, { agent, modes });
   } else {
     if (
@@ -787,9 +806,15 @@ async function prepareAgent(
     const commentWrite = await plan(comments, next, options, agent);
     if (commentWrite) writes.push(commentWrite);
   }
+  // Announced only when this call adds or raises the agent's role.
+  if (grant && writes.length && announceable(agent, options.webId))
+    announcements.push({ url, agent: agent.id, role: grant.role });
   return writes;
 }
-/** Add/raise one principal only. Replays at an equal or higher role perform no write. */
+/**
+ * Add/raise one principal only. Replays at an equal or higher role perform no write, except the
+ * one direct rule that `ownRule` asks for.
+ */
 export async function addGrant(
   urls: string[],
   grant: RoleGrant,
@@ -798,13 +823,9 @@ export async function addGrant(
   const mutation = { ...options };
   const selected = copyGrant(grant);
   requireNotifier(mutation);
-  return applyBatch(urls, mutation, async (url, announcements) => {
-    const writes = await prepareAgent(url, selected.agent, mutation, selected);
-    // addGrant only writes when it adds or raises this agent's role.
-    if (writes.length && announceable(selected.agent, mutation.webId))
-      announcements.push({ url, agent: selected.agent.id, role: selected.role });
-    return writes;
-  });
+  return applyBatch(urls, mutation, (url, announcements) =>
+    prepareAgent(url, selected.agent, mutation, selected, announcements),
+  );
 }
 /**
  * Plan `addGrant` for each URL without writing: throws the first refusal (`owner-lockout`,
