@@ -37,6 +37,7 @@ import { ChatAvatar, RoomAvatar } from "./avatar";
 import { ChatFailure, PersonName, RoomName } from "./chat-app";
 import { Invitations } from "./invitations";
 import { ReopenRooms, roomHost } from "./remote-room";
+import { RoomLink } from "./room-link";
 import { BlockedPeopleEntry, useHiddenRoom } from "./safety";
 
 /** The newest thing said in a room, whether or not the pod has it yet. */
@@ -88,7 +89,7 @@ function ConversationRow({
   const pathname = useRoutePathname();
   return (
     <li>
-      <Link
+      <RoomLink
         href={path}
         aria-current={pathname === path || pathname.startsWith(`${path}/`) ? "page" : undefined}
         className="chat-room-link"
@@ -118,7 +119,7 @@ function ConversationRow({
             </span>
           )}
         </span>
-      </Link>
+      </RoomLink>
     </li>
   );
 }
@@ -143,7 +144,10 @@ function UnreadableRow({ room }: { room: UnreadableRoom }) {
             : "Couldn't be opened";
   return (
     <li className={own ? "chat-broken-room" : undefined}>
-      <Link href={`/chat/r/${encodeRef(room.url)}`} className={own ? undefined : "chat-room-link"}>
+      <RoomLink
+        href={`/chat/r/${encodeRef(room.url)}`}
+        className={own ? undefined : "chat-room-link"}
+      >
         {own ? (
           name
         ) : (
@@ -162,7 +166,7 @@ function UnreadableRow({ room }: { room: UnreadableRoom }) {
             </span>
           </>
         )}
-      </Link>
+      </RoomLink>
     </li>
   );
 }

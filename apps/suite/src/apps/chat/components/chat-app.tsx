@@ -14,7 +14,7 @@ import {
 } from "@jeswr/suite-ui";
 import { MessageSquare, X } from "lucide-react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { type ReactNode, useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { useSearchFocus } from "@/apps/mail/state/search-focus";
 import { encodeRef } from "@/lib/refs";
@@ -50,6 +50,8 @@ import { BackgroundWatch, ConversationsNav, ConversationsPage } from "./conversa
 import { canRemoveMember, DeleteFile, RemoveMember } from "./members";
 import { PersonMenu } from "./person-menu";
 import { RemoteFailure, roomHost } from "./remote-room";
+import { RoomPageRoute } from "./room";
+import { openRoom } from "./room-link";
 import { SafetyDialogs, useHiddenRoom } from "./safety";
 import { ChatShortcuts } from "./shortcuts";
 
@@ -250,6 +252,7 @@ function Chrome({ children }: { children: ReactNode }) {
   return (
     <AppFrame
       app="chat"
+      flush
       search={{
         placeholder: "Search messages",
         action: "/chat/search",
@@ -269,7 +272,8 @@ function Chrome({ children }: { children: ReactNode }) {
       <ChatShortcuts />
       <SafetyDialogs />
       {narrow && pathname !== "/chat" && <BackgroundWatch />}
-      {children}
+      {/* A conversation is shown by its address alone, whichever page it was opened from. */}
+      {pathname.startsWith("/chat/r/") ? <RoomPageRoute /> : children}
     </AppFrame>
   );
 }
@@ -308,7 +312,6 @@ function OpenLatestRoom() {
   const rooms = useRooms();
   const preferences = useReadPreferences();
   const settings = useChatPreferences()?.settings;
-  const router = useRouter();
   const hidden = useHiddenRoom();
   // While the pod can't be reached, what is known of the conversations is enough to open one.
   const known = unreachable(rooms) && !!rooms.data;
@@ -329,8 +332,8 @@ function OpenLatestRoom() {
     .sort((a, b) => (b.lastRead ?? -Infinity) - (a.lastRead ?? -Infinity))[0]?.roomId;
   const target = mostRecent ?? joined[0]?.url;
   useEffect(() => {
-    if (ready && target) router.replace(`/chat/r/${encodeRef(target)}`);
-  }, [router, ready, target]);
+    if (ready && target) openRoom(`/chat/r/${encodeRef(target)}`, { replace: true });
+  }, [ready, target]);
   if (rooms.status === "error" && !known)
     return <ChatFailure error={rooms.error} retry={rooms.retry} />;
   if (preferences.status === "error" && !ready)
@@ -338,6 +341,8 @@ function OpenLatestRoom() {
   return ready && !target ? (
     <ChatEmpty />
   ) : (
-    <LoadingSkeleton preset="list" label="Loading conversations" />
+    <div className="chat-state">
+      <LoadingSkeleton preset="list" label="Loading conversations" />
+    </div>
   );
 }

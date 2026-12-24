@@ -3,13 +3,16 @@
 import { useEffect } from "react";
 import { setDocumentTitle } from "@/shell/lib/document-title";
 
-const counted = /^\(\d+\+?\) /;
+const counted = /^(?:\(\d+\+?\) ?)+/;
 /** Puts the number of unread messages before the page's title: "(3) Garden club · Chat". */
 export function useUnreadTitle(unread: number) {
   useEffect(() => {
     const prefix = unread > 99 ? "(99+) " : unread > 0 ? `(${unread}) ` : "";
     const show = (prefix: string) => {
-      const title = `${prefix}${document.title.replace(counted, "")}`;
+      const name = document.title.replace(counted, "");
+      // Between two pages there is no title to put it before: the next one is on its way.
+      if (!name) return;
+      const title = `${prefix}${name}`;
       // As the shell's title, which is not the name the page is remembered by.
       if (title !== document.title) setDocumentTitle(title, document, "shell");
     };

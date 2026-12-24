@@ -98,7 +98,11 @@ export function NewRoomPage() {
   }, [existing, router]);
   // Wait for the list rather than show a form for a conversation that may already exist.
   if (existing || (partner && !rooms.data && rooms.status === "loading"))
-    return <LoadingSkeleton preset="list" label="Opening conversation" />;
+    return (
+      <div className="chat-state">
+        <LoadingSkeleton preset="list" label="Opening conversation" />
+      </div>
+    );
   return (
     <NewConversation key={linked.join(" ")} linked={linked} partner={partner} onShown={setForm} />
   );

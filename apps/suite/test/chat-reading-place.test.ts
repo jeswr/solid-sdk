@@ -239,3 +239,45 @@ it("counts replies in a thread as read once the latest message is in view", asyn
   await mount(list({ messages: [...messages, reply], onRendered: seen }));
   expect(seen).toHaveBeenLastCalledWith(START + 70 * 60_000);
 });
+
+it("fills the screen when a room opens with little to show, and reads ahead of the reader", async () => {
+  const loadOlder = vi.fn();
+  // Fewer messages than fit: earlier ones follow without being asked for.
+  const view = await mount(list({ messages: range(100, 103), loadOlder }));
+  expect(loadOlder).toHaveBeenCalledTimes(1);
+  await view.render(list({ messages: range(100, 103), loadOlder, loading: true }));
+  await view.render(list({ messages: range(60, 103), loadOlder }));
+  expect(loadOlder).toHaveBeenCalledTimes(1);
+  // The latest message stays in view.
+  expect(page.atEnd()).toBe(true);
+  // Within a screen of the top, before the reader has to stop there.
+  await page.scrollTo(25 * ROW);
+  expect(loadOlder).toHaveBeenCalledTimes(1);
+  await page.scrollTo(4 * ROW);
+  expect(loadOlder).toHaveBeenCalledTimes(2);
+});
+
+it("stops filling after a few pages, and when a page can't be read", async () => {
+  const loadOlder = vi.fn();
+  const view = await mount(list({ messages: range(50, 51), loadOlder }));
+  for (let page = 1; page < 9; page += 1) {
+    await view.render(list({ messages: range(50 - page, 51), loadOlder, loading: true }));
+    await view.render(list({ messages: range(50 - page, 51), loadOlder }));
+  }
+  expect(loadOlder).toHaveBeenCalledTimes(4);
+  await view.unmount();
+  loadOlder.mockClear();
+  const same = range(50, 51);
+  const other = await mount(list({ messages: same, loadOlder }));
+  await other.render(list({ messages: same, loadOlder, loading: true }));
+  await other.render(list({ messages: same, loadOlder }));
+  await other.render(list({ messages: same, loadOlder, outgoing: [] }));
+  expect(loadOlder).toHaveBeenCalledTimes(1);
+});
+
+it("doesn't call an empty page the beginning while there is more to read", async () => {
+  const view = await mount(list({ messages: [] }));
+  expect(view.host.textContent).not.toContain("This is the beginning");
+  await view.render(list({ messages: [], hasOlder: false }));
+  expect(view.host.textContent).toContain("This is the beginning of your conversation");
+});

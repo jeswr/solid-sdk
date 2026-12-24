@@ -7,7 +7,7 @@ export function generateStaticParams() {
   return process.env.NEXT_PUBLIC_SUITE_TARGET === "native" ? [{ ref: "__" }] : [];
 }
 
-/** The room itself renders in ./layout.tsx, which reads the ref from the pathname. */
+/** The room itself renders in the layout of Chat, which reads the ref from the pathname. */
 export default function RoomPage() {
   return null;
 }

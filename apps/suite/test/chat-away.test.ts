@@ -134,10 +134,8 @@ it("opens a conversation seen in this visit without a connection, and says so in
   expect(field(view.host).disabled).toBe(false);
   // Chat's own address leads to a conversation, not to an error.
   await view.render(app());
-  expect(mocks.replace).toHaveBeenCalledWith(
-    expect.stringMatching(
-      new RegExp(`^/chat/r/(${encodeRef(garden.url)}|${encodeRef(books.url)})$`),
-    ),
+  expect(window.location.pathname).toMatch(
+    new RegExp(`^/chat/r/(${encodeRef(garden.url)}|${encodeRef(books.url)})$`),
   );
 });
 
