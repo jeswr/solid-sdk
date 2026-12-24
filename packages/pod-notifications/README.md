@@ -255,7 +255,9 @@ restricts service and deletion URLs to the storage origin and advertised service
 redirects and cookies, caps responses at 64 KiB and setup/cleanup at ten seconds. Solid RDF uses direct
 `@rdfjs/wrapper` vocabulary accessors and `n3.Writer`, with no handwritten model class; only the
 bundled W3C notification context is allowed (`.../solid/notification/v1`, and the older
-`.../solid/notifications-context/v1` name for compatibility). Server expiry and topic/inbox binding are validated.
-Failed setup attempts roll back validated channels. Removal validates the entire batch before
+`.../solid/notifications-context/v1` name for compatibility). Server expiry and topic/inbox binding are validated,
+comparing normalised URLs. Failed setup attempts roll back validated channels; if the pod does not confirm
+that, `subscribe` rejects with `WebhookCleanupError`, whose `channels` may keep sending to the inbox until
+they expire and whose `cause` is the first failure. Removal validates the entire batch before
 DELETE, accepts 404/410, skips expired channels, and rejects failures so callers retain metadata
 for retries. The caller owns renewal and bounded cleanup signals.

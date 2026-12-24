@@ -67,6 +67,20 @@ export interface WebhookSubscriptions {
   ): Promise<void>;
 }
 
+/**
+ * A refused subscription may still be live: the pod did not confirm deleting `channels`, so it can
+ * go on sending to the inbox until they expire. `cause` is why the subscription was refused.
+ */
+export class WebhookCleanupError extends Error {
+  constructor(
+    readonly channels: readonly string[],
+    cause: unknown,
+  ) {
+    super("A refused push subscription could not be removed", { cause });
+    this.name = "WebhookCleanupError";
+  }
+}
+
 function https(value: string, fragment = false): string {
   const url = new URL(value);
   if (
@@ -92,6 +106,10 @@ function channelUrl(value: string, endpoint: string, storage: string): string {
   if (channel === scope || new URL(channel).search)
     throw new Error("Invalid push channel location");
   return channel;
+}
+/** Whether the pod named exactly the URL it was asked for, however it spells it. */
+function names(returned: string | undefined, requested: string): boolean {
+  return returned !== undefined && URL.canParse(returned) && https(returned) === https(requested);
 }
 async function requestBody(topic: string, inbox: string, expires: number): Promise<string> {
   const dataset = new Store();
@@ -132,6 +150,9 @@ async function boundedText(response: Response, signal: AbortSignal): Promise<str
     void reader.cancel().catch(() => {});
   }
 }
+
+/** Whether the channel is gone, by this DELETE or an earlier one. */
+const deleted = ({ ok, status }: Response) => ok || status === 404 || status === 410;
 
 /** Pod webhook lifecycle without opening a live stream or managing relay authentication. */
 export function createWebhookSubscriptions(
@@ -237,8 +258,14 @@ export function createWebhookSubscriptions(
             channel = channelUrl(subjects[0].value, endpoint, storage);
             cleanup.add(channel);
             if (
-              OptionalFrom.subjectPredicate(node, `${NOTIFY}topic`, NamedNodeAs.string) !== first ||
-              OptionalFrom.subjectPredicate(node, `${NOTIFY}sendTo`, NamedNodeAs.string) !== inbox
+              !names(
+                OptionalFrom.subjectPredicate(node, `${NOTIFY}topic`, NamedNodeAs.string),
+                first,
+              ) ||
+              !names(
+                OptionalFrom.subjectPredicate(node, `${NOTIFY}sendTo`, NamedNodeAs.string),
+                inbox,
+              )
             )
               throw new Error("Webhook channel binding changed");
             expiresAt = Date.parse(
@@ -266,17 +293,21 @@ export function createWebhookSubscriptions(
         return created;
       } catch (error) {
         // Partial setup never leaves live untracked topics. Cleanup uses a fresh bounded signal.
-        await Promise.allSettled(
+        const removed = await Promise.all(
           [...cleanup].map((channel) =>
             transport(channel, {
               method: "DELETE",
               redirect: "error",
               credentials: "omit",
               signal: AbortSignal.timeout(10_000),
-            }),
+            }).then(
+              (response) => !response.redirected && deleted(response),
+              () => false,
+            ),
           ),
         );
-        throw error;
+        const left = [...cleanup].filter((_, index) => !removed[index]);
+        throw left.length > 0 ? new WebhookCleanupError(left, error) : error;
       }
     },
     async remove({ protocol, storage, topics, signal }) {
@@ -315,8 +346,7 @@ export function createWebhookSubscriptions(
           credentials: "omit",
           signal,
         });
-        if (!response.ok && response.status !== 404 && response.status !== 410)
-          throw new Error("Push subscription cleanup pending");
+        if (!deleted(response)) throw new Error("Push subscription cleanup pending");
       }
     },
   };
