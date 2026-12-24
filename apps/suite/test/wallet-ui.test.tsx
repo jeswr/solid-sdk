@@ -1500,3 +1500,123 @@ it("never lets the browser leave for a file dropped while a form is open", async
   passInput().dispatchEvent(onBox);
   expect(onBox.defaultPrevented).toBe(false);
 });
+
+// A button's tooltip measures itself, which jsdom can't.
+const tooltips = () =>
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+const rows = () =>
+  [...document.querySelectorAll(".wallet-arrange li b")].map((element) => element.textContent);
+const three = ["Alpha", "Beta", "Gamma"].map((name) =>
+  cardOf(name, { name, kind: "membership", identifier: undefined }),
+);
+it("puts the cards in the order their owner wants, and keeps the keyboard on the card", async () => {
+  tooltips();
+  await holding(...three, cardOf("z", { name: "Zeta", kind: "ticket", favourite: true }));
+  const arrange = vi.spyOn(state, "arrange").mockResolvedValue();
+  await press("Arrange");
+  expect(rows()).toEqual(["Zeta", "Alpha", "Beta", "Gamma"]);
+  await press("Move Gamma up");
+  expect(rows()).toEqual(["Zeta", "Alpha", "Gamma", "Beta"]);
+  expect(document.activeElement).toBe(button("Move Gamma up"));
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Gamma, 2 of 3");
+  // Never above a favourite.
+  await press("Move Gamma to the top");
+  await press("Move Gamma up");
+  expect(rows()).toEqual(["Zeta", "Gamma", "Alpha", "Beta"]);
+  await press("Move Gamma down");
+  await press("Move Gamma to the top");
+  await press("Save order");
+  expect(
+    arrange.mock.calls[0]?.[0].map(({ item: { name }, position }) => [name, position]),
+  ).toEqual([
+    ["Gamma", 1],
+    ["Alpha", 2],
+    ["Beta", 3],
+  ]);
+  await vi.waitFor(() => expect(focused()?.trim()).toBe("Arrange"));
+});
+it("goes back to the usual order, and saves nothing on Cancel", async () => {
+  tooltips();
+  await holding(...three.map((entry, index) => ({ ...entry, position: 3 - index })));
+  expect(listed()).toEqual(["Gamma", "Beta", "Alpha"]);
+  const arrange = vi.spyOn(state, "arrange").mockResolvedValue();
+  await press("Arrange");
+  await press("Back to the usual order");
+  expect(rows()).toEqual(["Alpha", "Beta", "Gamma"]);
+  expect(() => button("Back to the usual order")).toThrow();
+  await press("Cancel");
+  expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain(
+    "Discard this order?",
+  );
+  expect(leavingNeedsWarning()).toBe(true);
+  await press("Discard");
+  await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+  expect(arrange).not.toHaveBeenCalled();
+});
+it("offers no order of one card, or of a part of them", async () => {
+  await holding(three[0] as WalletRecord);
+  expect(() => button("Arrange")).toThrow();
+  await holding(...three, passport);
+  expect(button("Arrange")).toBeTruthy();
+  await act(async () => window.history.replaceState(null, "", "/wallet?q=Alpha"));
+  expect(() => button("Arrange")).toThrow();
+});
+it("keeps a card's place when the card is edited", async () => {
+  const placed = { ...passport, position: 4 };
+  const save = vi.spyOn(state, "save").mockResolvedValue(placed);
+  await act(async () => root.render(<ItemForm item={placed} close={vi.fn()} />));
+  await fill("Notes", "Changed");
+  await press("Save changes");
+  expect(save.mock.calls[0]?.[0]).toMatchObject({ notes: "Changed", position: 4 });
+});
+it("offers a ticket to Calendar, and no card that isn't for one day", async () => {
+  await holding(
+    cardOf("t", { name: "Play", kind: "ticket", expires: day(3) }),
+    cardOf("gym", { name: "Gym", kind: "membership", identifier: "GYM108" }),
+  );
+  await press("Play");
+  expect(button("Add to calendar")).toBeTruthy();
+  await press("Close");
+  await press("Gym");
+  expect(() => button("Add to calendar")).toThrow();
+});
+// Each drag left its listeners behind when a second finger took another card.
+it("moves one card at a time, with the pointer that took it", async () => {
+  tooltips();
+  await holding(...three);
+  await press("Arrange");
+  const list = document.querySelectorAll<HTMLElement>(".wallet-arrange li");
+  list.forEach((row, index) => {
+    row.getBoundingClientRect = () => ({ top: index * 50, height: 50 }) as DOMRect;
+  });
+  const point = (target: EventTarget, type: string, pointerId: number, clientY = 0) =>
+    act(async () => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientY, button: 0 });
+      target.dispatchEvent(Object.assign(event, { pointerId }));
+    });
+  const grip = (index: number) => list[index]?.querySelector(".wallet-grip") as Element;
+  await point(grip(0), "pointerdown", 1, 25);
+  await point(grip(2), "pointerdown", 2, 125);
+  await point(window, "pointermove", 2, 0);
+  await point(window, "pointerup", 2, 0);
+  expect(rows()).toEqual(["Alpha", "Beta", "Gamma"]);
+  await point(window, "pointermove", 1, 90);
+  expect(list[0]?.style.order).toBe("1");
+  await point(window, "pointerup", 1, 90);
+  expect(rows()).toEqual(["Beta", "Alpha", "Gamma"]);
+  // A call or a gesture of the phone takes the finger away: nothing moves.
+  await point(grip(0), "pointerdown", 3, 25);
+  await point(window, "pointermove", 3, 140);
+  await point(window, "pointercancel", 3, 140);
+  await point(window, "pointermove", 3, 140);
+  await point(window, "pointerup", 3, 140);
+  expect(rows()).toEqual(["Beta", "Alpha", "Gamma"]);
+  expect(document.querySelector("[data-dragged]")).toBeNull();
+});

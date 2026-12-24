@@ -6,10 +6,14 @@ import { useCallback } from "react";
 import { type CardGroup, GROUP_LABELS } from "../lib/card-types";
 
 type Card = Pick<WalletRecord, "url">;
-/** What lies over the list: a card, its full-screen barcode, or the form that edits or adds one. */
+/**
+ * What lies over the list: a card, its full-screen barcode, the form that edits or adds one, or all
+ * the cards to be put in order.
+ */
 export type WalletLayer =
   | { view: "card" | "show" | "edit" | "renew"; card: Card }
-  | { view: "new"; type?: string };
+  | { view: "new"; type?: string }
+  | { view: "arrange" };
 /** Marks a history entry that this page added, so that closing goes back rather than forward. */
 const OURS = "walletLayer";
 /** The name a card goes by in an address: its file name, unique within the wallet folder. */

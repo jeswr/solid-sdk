@@ -27,3 +27,24 @@ export function arrangeCards<T extends WalletItemData>(
     past: ordered.filter(over).sort((a, b) => when(b) - when(a)),
   };
 }
+
+/**
+ * The place to save for each card that needs another one, to keep the cards as they are in
+ * `ordered`. Only those before the last one that was moved need a place: after them the usual
+ * order still holds, for new cards too. Favourites are always first, so they count by themselves.
+ */
+export function newPositions<T extends WalletItemData>(
+  ordered: readonly T[],
+): { item: T; position: number | undefined }[] {
+  return [true, false].flatMap((favourite) => {
+    const section = ordered.filter((item) => !!item.favourite === favourite);
+    const usual = usualOrder(section);
+    const last = section.findLastIndex((item, index) => item !== usual[index]);
+    return section
+      .map((item, index) => ({ item, position: index <= last ? index + 1 : undefined }))
+      .filter(({ item, position }) => item.position !== position);
+  });
+}
+/** The order the cards have when nobody has given them one. */
+export const usualOrder = <T extends WalletItemData>(items: readonly T[]): T[] =>
+  orderCards(items.map((item) => ({ ...item, position: undefined, item }))).map(({ item }) => item);
