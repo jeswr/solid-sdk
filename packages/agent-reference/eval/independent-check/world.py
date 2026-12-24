@@ -16,7 +16,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from checker import thumbprint
 
-PACKAGE = Path(__file__).resolve().parents[2] / "packages/agent-reference"
+PACKAGE = Path(__file__).resolve().parents[2]
 
 
 def public_key(label):

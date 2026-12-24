@@ -1,5 +1,5 @@
 <!-- AUTHORED-BY Claude Opus 5.6 -->
-# answerable-independent-check
+# Independent check of Answerable messages
 
 A second reader for Answerable messages, written in Python from `docs/specs/agent` without
 reading the reference implementation's checking code. It replays every message received in the

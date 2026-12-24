@@ -17,7 +17,7 @@ AWP = "https://w3id.org/jeswr/awp#"
 MESSAGE_CONTEXT = "https://w3id.org/jeswr/awp/context/v1"
 MAX_UNNAMED_NODES = 64  # MW-13: the only limit the specifications give a number for
 
-VOCAB = Path(__file__).resolve().parents[2] / "packages/agent-reference/vocab"
+VOCAB = Path(__file__).resolve().parents[2] / "vocab"
 PINNED = {
     MESSAGE_CONTEXT: "v1.jsonld",
     "https://www.w3.org/ns/credentials/v2": "credentials-v2.json",
