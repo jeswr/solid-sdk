@@ -32,6 +32,8 @@ export interface FilePreview {
   readonly kinds: readonly PreviewKind[];
   /** Records that could not be read, and would be left out. */
   readonly skipped: number;
+  /** Files that could not be read at all, where others could. */
+  readonly unread: number;
 }
 export interface FilePreviewOptions {
   readonly adapter: FileImportAdapter;
@@ -49,6 +51,9 @@ interface Held {
  * Read files without adding them. `undefined` when they are too large to read twice. A file with
  * nothing in it for this adapter counts for nothing. One that cannot be read leaves the others to
  * be counted, and its error is thrown only when there are no others.
+ *
+ * This reads a file as an import would, which can take seconds, and most of it does not pause: a
+ * page should run it in a worker, and end that to stop it.
  */
 export async function previewFileImport({
   adapter,
@@ -86,6 +91,7 @@ export async function previewFileImport({
   let skipped = 0;
   let failure: { readonly error: unknown } | undefined;
   let read = 0;
+  let unread = 0;
   for (const file of files)
     try {
       const report = await runFileImport({ adapter, file, podWriter, ...(signal && { signal }) });
@@ -94,10 +100,13 @@ export async function previewFileImport({
     } catch (error) {
       signal?.throwIfAborted();
       if (error instanceof NothingToImportError) read++;
-      else failure ??= { error };
+      else {
+        unread++;
+        failure ??= { error };
+      }
     }
   if (failure && !read) throw failure.error;
-  return { kinds: kindsOf([...held.values()].map(({ doc }) => doc)), skipped };
+  return { kinds: kindsOf([...held.values()].map(({ doc }) => doc)), skipped, unread };
 }
 
 /** A play has no name or date itself: they are on the track and the moment that it points to. */

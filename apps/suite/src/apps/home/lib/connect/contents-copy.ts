@@ -74,7 +74,7 @@ function examples({ forClass, items, names }: PreviewKind, adapterId: string): s
 }
 
 /** One line for each kind of thing. Kinds without a name of their own are counted together. */
-export function contentsCopy({ kinds, skipped }: FilePreview, adapterId: string): string[] {
+export function contentsCopy({ kinds, skipped, unread }: FilePreview, adapterId: string): string[] {
   const lines: string[] = [];
   let other = 0;
   for (const kind of kinds) {
@@ -96,6 +96,10 @@ export function contentsCopy({ kinds, skipped }: FilePreview, adapterId: string)
   if (skipped)
     lines.push(
       `${skipped.toLocaleString("en-GB")} that can't be read, so ${skipped === 1 ? "it is" : "they are"} left out`,
+    );
+  if (unread)
+    lines.push(
+      `${unread.toLocaleString("en-GB")} ${unread === 1 ? "file" : "files"} that can't be read, so ${unread === 1 ? "it is" : "they are"} left out`,
     );
   return lines;
 }

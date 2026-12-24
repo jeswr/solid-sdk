@@ -285,14 +285,22 @@ export function requireNothingElse(
 
 /** Moving an item would lose sharing set on it alone, so that is left to the app. */
 export async function requireNoOwnAccess(pod: PodPort, url: string, app: string): Promise<void> {
-  let own: boolean | undefined;
+  let own: boolean | "acp" | undefined;
   try {
     own = await withPodReadLimits(() => hasOwnAccess(pod, url));
   } catch {
     // Unknown, as below.
   }
-  // Under ACP every item may have rules of its own. Nothing is lost while they name only the owner.
-  if (own === undefined && (await audience(pod, url)) === "private") return;
+  if (own === "acp") {
+    // Nothing is lost while the rules in force name only the owner.
+    const seenBy = await audience(pod, url);
+    if (seenBy === "private") return;
+    if (seenBy === "shared")
+      throw new EverydayToolError(
+        `Other people can see this, and the way it is shared could be lost. Ask the person to do this in the ${app} app.`,
+      );
+    own = undefined;
+  }
   if (own !== false)
     throw new EverydayToolError(
       own

@@ -9,7 +9,7 @@ import {
   type UnknownReason,
   type UnreadFile,
 } from "@jeswr/pod-connectors";
-import { type Ref, useId, useState } from "react";
+import { type Ref, useEffect, useId, useRef, useState } from "react";
 import { ShellLink } from "@/shell/shell-link";
 import { appLinkFor } from "../../lib/connect/app-links";
 import { type ConnectorEntry, destinationsFor } from "../../lib/connect/catalogue";
@@ -153,6 +153,12 @@ function Checked({
   const other = detection.kind === "elsewhere" ? ELSEWHERE[detection.app] : undefined;
   const contents = useContents(file, match);
   const nothing = contents.state === "nothing";
+  const box = useRef<HTMLDivElement>(null);
+  // Add goes when there turns out to be nothing to add. Whoever was on it is not left nowhere.
+  useEffect(() => {
+    if (nothing && document.activeElement === document.body)
+      box.current?.querySelector("h2")?.focus();
+  }, [nothing]);
   const chosenByHand = !!match && !matches.includes(match);
   const guess = match?.guess && GUESSES[match.guess];
   const heading = other
@@ -174,7 +180,7 @@ function Checked({
   // The list stays once something is picked in it: arrow keys pick each service on the way.
   const choosing = canChoose && (correcting || detection.kind === "unknown");
   return (
-    <div className="hm-connect-result hm-connect-recognised">
+    <div ref={box} className="hm-connect-result hm-connect-recognised">
       <h2 ref={headingRef} tabIndex={-1}>
         {heading}
       </h2>

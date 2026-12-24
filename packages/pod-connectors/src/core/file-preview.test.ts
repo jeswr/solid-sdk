@@ -38,6 +38,7 @@ describe("what a file holds, before any of it is added", () => {
         },
       ],
       skipped: 0,
+      unread: 0,
     });
   });
 
@@ -90,6 +91,17 @@ describe("what a file holds, before any of it is added", () => {
     expect(held?.kinds.reduce((sum, { items }) => sum + items, 0)).toBe(records?.added);
   });
 
+  it("does not take a birthday for the time a contact is from", async () => {
+    const born = TAKEOUT_VCF.replace("EMAIL", "BDAY:1950-03-04\r\nEMAIL");
+    const archive = zipOf({ "Takeout/Contacts/All Contacts/All Contacts.vcf": born });
+    const [people] = (await preview("google-takeout", archive))?.kinds ?? [];
+    expect(people).toEqual({
+      forClass: `${NS.VCARD}Individual`,
+      items: 1,
+      names: ["Alex Example"],
+    });
+  });
+
   it("counts what several files of one download hold together", async () => {
     const second = 'Title,Date\n"Night Ferry",3/1/2026\n"Paper Lanterns",2/14/2026\n';
     const held = await preview("netflix", NETFLIX_CSV, second);
@@ -98,7 +110,7 @@ describe("what a file holds, before any of it is added", () => {
   });
 
   it("says when there is nothing to add, and keeps the count when one file of several is empty", async () => {
-    expect(await preview("netflix", "a,b\n1,2\n")).toEqual({ kinds: [], skipped: 0 });
+    expect(await preview("netflix", "a,b\n1,2\n")).toEqual({ kinds: [], skipped: 0, unread: 0 });
     const held = await preview("netflix", "a,b\n1,2\n", NETFLIX_CSV);
     expect(held?.kinds).toMatchObject([{ items: 2 }]);
   });
@@ -190,6 +202,7 @@ describe("the store behind a preview", () => {
     expect(await previewFileImport({ adapter, files })).toEqual({
       kinds: [{ forClass: CLASSES.WatchAction, items: 1, names: ["one.ttl"] }],
       skipped: 1,
+      unread: 0,
     });
   });
 
@@ -201,6 +214,7 @@ describe("the store behind a preview", () => {
     });
     const both = await previewFileImport({ adapter: damaged, files: [...files, ...files] });
     expect(both?.kinds).toMatchObject([{ items: 1 }]);
+    expect(both?.unread).toBe(1);
     const failed = previewFileImport({ adapter: damaged, files });
     await expect(failed).rejects.toBeInstanceOf(IntegrationSyncError);
     await expect(failed).rejects.toThrow("This file is damaged");

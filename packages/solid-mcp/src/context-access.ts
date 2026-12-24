@@ -122,6 +122,16 @@ export async function verifyContextAcl(
 
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6 (shared ACL lookup, audience of a new item)
+/**
+ * Servers also advertise ACP rules by the link that WAC uses: Community Solid Server as `.acr`,
+ * Inrupt's as `?ext=acr`. This only picks the check. That one reads the document itself, and
+ * answers for nothing but ACP.
+ */
+function namesAcp(link: string): boolean {
+  const { pathname, searchParams } = new URL(link);
+  return pathname.endsWith(".acr") || searchParams.get("ext") === "acr";
+}
+
 /** `url`'s own ACL, or the nearest ancestor's it inherits; a word when that cannot be known. */
 async function effectiveAcl(
   pod: PodPort,
@@ -139,10 +149,14 @@ async function effectiveAcl(
   for (;;) {
     const metadata = (await near.head?.(target)) as PodHeadResult;
     if (metadata.aclError) return "unverifiable";
-    // Community Solid Server advertises ACP rules by the same link as WAC's, under another name.
-    // Its document says which they are; the check for ACP reads that for itself.
-    if (metadata.acr?.length || (metadata.acl && /\.acr$/.test(new URL(metadata.acl).pathname)))
-      return "acp";
+    // WAC-Allow describes the resource itself. On an ancestor it reports that folder's own
+    // access, not what `url` inherits from its default rules, so only `url`'s counts (r4 L7).
+    if (target === url && metadata.wacAllow !== undefined) {
+      const permissions = parseWacAllow(metadata.wacAllow);
+      if (!permissions) return "unverifiable";
+      if (permissions.public.length) return "public";
+    }
+    if (metadata.acr?.length || (metadata.acl && namesAcp(metadata.acl))) return "acp";
     if (!metadata.acl && metadata.exists === false && target !== pod.root) {
       // Some servers say nothing about access to what isn't there. That may still turn out to be
       // ACP, which has a check for it; for WAC it stays unknown.
@@ -151,13 +165,6 @@ async function effectiveAcl(
       continue;
     }
     if (silent || !metadata.acl) return "unverifiable";
-    // WAC-Allow describes the resource itself. On an ancestor it reports that folder's own
-    // access, not what `url` inherits from its default rules, so only `url`'s counts (r4 L7).
-    if (target === url && metadata.wacAllow !== undefined) {
-      const permissions = parseWacAllow(metadata.wacAllow);
-      if (!permissions) return "unverifiable";
-      if (permissions.public.length) return "public";
-    }
     let acl: string;
     try {
       acl = await discoverWacAcl({ root: pod.root, head: async () => metadata }, target);
@@ -240,9 +247,16 @@ export async function sameInheritedAccess(pod: PodPort, a: string, b: string): P
   );
 }
 
-/** Whether an item has access rules of its own; undefined when that cannot be known. */
-export async function hasOwnAccess(pod: PodPort, url: string): Promise<boolean | undefined> {
+/**
+ * Whether an item has access rules of its own; undefined when that cannot be known. Under ACP
+ * every item may have some, which is `"acp"`.
+ */
+export async function hasOwnAccess(
+  pod: PodPort,
+  url: string,
+): Promise<boolean | "acp" | undefined> {
   const found = await effectiveAcl(pod, url);
+  if (found === "acp") return found;
   return typeof found === "string" ? undefined : found.target === url;
 }
 

@@ -5,7 +5,7 @@ import type { SolidMcpConfig } from "../src/auth.js";
 import { hasOwnAccess, ownerAudience, sameInheritedAccess } from "../src/context-access.js";
 import { requireNoOwnAccess } from "../src/everyday/writer.js";
 import { createFetchPodPortWithHead } from "../src/pod-port.js";
-import { connect, OWNER, ROOT, url } from "./everyday-pod.js";
+import { connect, everydayPod, OWNER, ROOT, url } from "./everyday-pod.js";
 
 const FRIEND = "https://friend.example/card#me";
 const NOTE = url("notes/a.ttl");
@@ -18,12 +18,16 @@ const rules = (path: string, who: readonly string[]) => `
 <${url(path)}.acr#a> a acp:AccessControl; acp:apply [ a acp:Policy; acp:allow acl:Read, acl:Write, acl:Control;
   acp:anyOf [ a acp:Matcher; acp:agent ${who.map((agent) => `<${agent}>`).join(", ")} ] ].`;
 
+const essRules = (who: readonly string[]) =>
+  rules("", who).replaceAll(".acr#", "?ext=acr#").replaceAll("a acp:AccessControlResource; ", "");
+
 /** A server that keeps documents in memory and advertises their rules the way CSS does. */
 class Server {
   documents = new Map<string, string>();
   /** Say nothing about the rules of what is not there, as some servers do. */
   silent = false;
   suffix = ".acr";
+  wacAllow = "";
   written: string[] = [];
   requests = vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const request = new Request(input, init);
@@ -47,6 +51,7 @@ class Server {
     const headers = new Headers({ "content-type": "text/turtle", etag: '"1"' });
     if (!at.endsWith(this.suffix) && !(this.silent && body === null))
       headers.append("link", `<${at}${this.suffix}>; rel="acl"`);
+    if (this.wacAllow && !at.endsWith(this.suffix)) headers.set("wac-allow", this.wacAllow);
     if (at === ROOT) headers.append("link", '<http://www.w3.org/ns/pim/space#Storage>; rel="type"');
     const response = new Response(request.method === "HEAD" ? null : body, {
       status: body === null ? 404 : 200,
@@ -122,6 +127,25 @@ describe("who can see a new item", () => {
     expect(await ownerAudience(port(), NOTE, OWNER)).toBe("unverifiable");
   });
 
+  it("knows the rules that Inrupt's server advertises", async () => {
+    server.suffix = "?ext=acr";
+    server.documents.delete(url(".acr"));
+    server.documents.set(url("?ext=acr"), essRules([OWNER]));
+    expect(await ownerAudience(port(), NOTE, OWNER)).toBe("private");
+    server.documents.set(url("?ext=acr"), essRules([OWNER, FRIEND]));
+    expect(await ownerAudience(port(), NOTE, OWNER)).toBe("shared");
+  });
+
+  it("believes a pod that says the public can reach the item", async () => {
+    server.documents.set(NOTE, "");
+    server.wacAllow = 'user="read write", public="append"';
+    expect(await ownerAudience(port(), NOTE, OWNER)).toBe("shared");
+    server.wacAllow = "public=";
+    expect(await ownerAudience(port(), NOTE, OWNER)).toBe("unverifiable");
+    server.wacAllow = 'user="read write", public=""';
+    expect(await ownerAudience(port(), NOTE, OWNER)).toBe("private");
+  });
+
   it("asks nothing outside the pod with the owner's sign-in", async () => {
     await expect(
       (async () => port().audience("https://else.example/a", OWNER))(),
@@ -130,6 +154,24 @@ describe("who can see a new item", () => {
     for (const [input] of server.requests.mock.calls)
       expect(new Request(input as string).url.startsWith(ROOT)).toBe(true);
   });
+});
+
+it("never takes the ACP way round a WAC lookup that failed", async () => {
+  const pod = await everydayPod();
+  await pod.put("notes/a.ttl", "");
+  let failed = false;
+  const flaky = {
+    ...pod.port,
+    read: async (...args: Parameters<typeof pod.port.read>) => {
+      if (args[0].endsWith(".acl") && !failed) {
+        failed = true;
+        throw Object.assign(new Error("HTTP 503"), { status: 503 });
+      }
+      return pod.port.read(...args);
+    },
+  };
+  await expect(requireNoOwnAccess(flaky, NOTE, "Notes")).rejects.toThrow(/could not confirm/);
+  expect(failed).toBe(true);
 });
 
 describe("the tools", () => {
@@ -155,12 +197,19 @@ describe("the tools", () => {
 
   it("let an item move when only the owner can see it, and leave a shared one alone", async () => {
     server.documents.set(NOTE, "");
-    expect(await hasOwnAccess(port(), NOTE)).toBeUndefined();
+    expect(await hasOwnAccess(port(), NOTE)).toBe("acp");
     expect(await sameInheritedAccess(port(), NOTE, url("notes/b.ttl"))).toBe(false);
     await requireNoOwnAccess(port(), NOTE, "Notes");
     server.documents.set(`${NOTE}.acr`, rules("notes/a.ttl", [OWNER, FRIEND]));
     await expect(requireNoOwnAccess(port(), NOTE, "Notes")).rejects.toThrow(
-      /could not confirm who can see this/,
+      /Other people can see this/,
     );
+    await expect(
+      requireNoOwnAccess(port({ publicFetch: undefined }), NOTE, "Notes"),
+    ).rejects.toThrow(/Other people can see this/);
+    server.documents.delete(`${NOTE}.acr`);
+    await expect(
+      requireNoOwnAccess(port({ publicFetch: undefined }), NOTE, "Notes"),
+    ).rejects.toThrow(/could not confirm who can see this/);
   });
 });

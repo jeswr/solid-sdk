@@ -19,6 +19,7 @@ const NAMES = [
   "http://www.w3.org/2006/vcard/ns#fn",
 ];
 const MAX_NAMES = 3;
+const BIRTHDAY = "http://www.w3.org/2006/vcard/ns#bday";
 
 /**
  * Records a write would drop: they are in the stored document, are not in the new one, and were
@@ -175,6 +176,8 @@ export function datedRecords(
         if (names.length < MAX_NAMES && !names.includes(object.value)) names.push(object.value);
         continue;
       }
+      // A birthday says nothing about when a contact was made or kept.
+      if (predicate.value === BIRTHDAY) continue;
       if (object.datatype.value !== `${XSD}date` && object.datatype.value !== `${XSD}dateTime`)
         continue;
       const date = new Date(object.value);

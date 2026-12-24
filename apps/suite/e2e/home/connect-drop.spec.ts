@@ -214,6 +214,40 @@ test("a dropped Google Takeout archive is recognised and listed in Home", async 
   await expect(page.getByText("Alex Example").first()).toBeVisible();
 });
 
+test("a long history is counted without stopping the page, and can be left at any time", async ({
+  page,
+}) => {
+  // Counting this took the page more than ten seconds while it was done on the page itself.
+  const watched = Array.from({ length: 20_000 }, (_, at) => ({
+    header: "YouTube",
+    title: `Watched film ${at}`,
+    titleUrl: `https://www.youtube.com/watch?v=${String(at).padStart(11, "a")}`,
+    time: new Date(Date.UTC(2024, 0, 1, 0, at)).toISOString(),
+  }));
+  await drop(
+    page,
+    Buffer.from(
+      zipOf({
+        "Takeout/YouTube and YouTube Music/history/watch-history.json": JSON.stringify(watched),
+      }),
+    ),
+  );
+  await expect(answer(page)).toHaveText("This looks like a Google Takeout archive");
+  const longest = await page.evaluate(async () => {
+    let [worst, last] = [0, performance.now()];
+    for (const end = last + 3000; last < end; ) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      const now = performance.now();
+      worst = Math.max(worst, now - last);
+      last = now;
+    }
+    return worst;
+  });
+  expect(longest).toBeLessThan(1000);
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect(answer(page)).toHaveCount(0);
+});
+
 test("a file for another service, an unknown one and a PDF each get a helpful answer by keyboard", async ({
   page,
 }) => {
@@ -236,7 +270,9 @@ test("a file for another service, an unknown one and a PDF each get a helpful an
   // A wrong answer is found out before anything is added, and another can be given at once.
   const service = page.getByLabel("Which service is it from?");
   await service.selectOption("Goodreads");
-  await expect(page.locator(".hm-connect-contents")).toHaveText(/Goodreads/);
+  await expect(page.locator(".hm-connect-contents")).toHaveText(
+    "We found nothing in this file that can be added.",
+  );
   await expect(page.getByRole("button", { name: "Add to my pod" })).toHaveCount(0);
   await expect(service).toHaveValue(/./);
   await accessible(page);

@@ -247,7 +247,8 @@ assistant adds appears in the Tasks app.
   rules cannot be read is always refused. ACP is judged by `PodPort.audience`, which both built-in
   ports have (the check is `@jeswr/pod-access`'s, the one the Suite's apps use). On a Community Solid
   Server it also needs `SolidMcpConfig.publicFetch`, or the storage port's discovery fetch, to ask
-  whether the folders above the pod are open to everybody. An existing Inbox or calendar that can't
+  whether the folders above the pod are open to everybody. `podRoot` must be the storage itself: for
+  a folder inside an ACP pod the answer is always no. An existing Inbox or calendar that can't
   be read is reported as such, never as a reason to write over it.
 - **Changing** uses `If-Match`, and rewrites only the statements that differ, so data an app or
   another program added stays. New words in an item that others can read need `allowShared: true`, as

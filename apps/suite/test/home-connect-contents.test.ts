@@ -12,9 +12,9 @@ const kind = (name: string, items: number, names: string[] = [], from?: string, 
   names,
   ...(from && to && { from: new Date(from), to: new Date(to) }),
 });
-const say = (id: string, kinds: ReturnType<typeof kind>[], skipped = 0) => {
+const say = (id: string, kinds: ReturnType<typeof kind>[], skipped = 0, unread = 0) => {
   setDateLocale("en-GB");
-  return contentsCopy({ kinds, skipped }, id);
+  return contentsCopy({ kinds, skipped, unread }, id);
 };
 
 describe("what a file holds, in words", () => {
@@ -71,5 +71,12 @@ describe("what a file holds, in words", () => {
       "1 that can't be read, so it is left out",
     ]);
     expect(say("netflix", [], 2)).toEqual(["2 that can't be read, so they are left out"]);
+    expect(say("netflix", [kind("WatchAction", 1)], 0, 1)).toEqual([
+      "1 title you watched",
+      "1 file that can't be read, so it is left out",
+    ]);
+    expect(say("netflix", [kind("WatchAction", 1)], 0, 2)[1]).toBe(
+      "2 files that can't be read, so they are left out",
+    );
   });
 });
