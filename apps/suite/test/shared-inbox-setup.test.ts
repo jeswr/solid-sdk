@@ -7,6 +7,7 @@ import type { PodSession } from "../src/lib/session/pod-session";
 import {
   canHaveInbox,
   InboxSetupError,
+  inboxState,
   onInboxChange,
   setUpInbox,
   turnOffInbox,
@@ -78,8 +79,10 @@ it.each([
       } as PodSession)
     : world.session;
   const listener = heard();
+  expect(await inboxState(session)).toBe("off");
   await setUpInbox(session);
   expect(listener).toHaveBeenCalledTimes(1);
+  expect(await inboxState(session)).toBe("on");
   // The rest of the profile is as it was.
   expect(await named(world)).toEqual({ inbox: [INBOX], size: 3 });
   // Nothing is left behind from the check.
@@ -99,6 +102,7 @@ it.each([
   expect((await named(world)).inbox).toEqual([INBOX]);
 
   await turnOffInbox(session);
+  expect(await inboxState(session)).toBe("off");
   expect(listener).toHaveBeenCalledTimes(3);
   expect(await named(world)).toEqual({ inbox: [], size: 2 });
   expect((await notice(world.stranger)).ok).toBe(false);
@@ -121,11 +125,14 @@ it("needs a profile in the account's own storage", async () => {
 it.each([
   ["in another storage", "<#me> <http://www.w3.org/ns/ldp#inbox> <https://other.example/inbox/> ."],
   ["that is not a folder", "<#me> <http://www.w3.org/ns/ldp#inbox> </alice/inbox> ."],
+  ["at the root of the storage", "<#me> <http://www.w3.org/ns/ldp#inbox> </alice/> ."],
   ["more than once", "<#me> <http://www.w3.org/ns/ldp#inbox> </alice/a/>, </alice/b/> ."],
 ])("leaves an inbox named %s alone", async (_, profile) => {
   const world = await person(profile);
   const before = await named(world);
-  await expect(setUpInbox(world.session)).rejects.toMatchObject({ problem: "profile" });
+  expect(await inboxState(world.session)).toBe("other");
+  await expect(setUpInbox(world.session)).rejects.toMatchObject({ problem: "other" });
+  await expect(turnOffInbox(world.session)).rejects.toMatchObject({ problem: "other" });
   expect(await named(world)).toEqual(before);
   expect(world.pod.has(INBOX)).toBe(false);
 });
@@ -148,6 +155,40 @@ it.each([
     message: "The inbox folder in your storage is already shared in another way.",
   });
   expect(await (await world.pod.fetch(`${INBOX}.acl`)).text()).toBe(before);
+  expect((await named(world)).inbox).toEqual([]);
+
+  // The same folder, named by the app that shared it: turning it off would break that app.
+  await world.pod.fetch(PROFILE, {
+    method: "PUT",
+    headers: { "content-type": "text/turtle" },
+    body: `<#me> <http://www.w3.org/ns/ldp#inbox> <${INBOX}> .`,
+  });
+  expect(await inboxState(world.session)).toBe("other");
+  await expect(turnOffInbox(world.session)).rejects.toMatchObject({ problem: "other" });
+  expect((await named(world)).inbox).toEqual([INBOX]);
+  expect(await (await world.pod.fetch(`${INBOX}.acl`)).text()).toBe(before);
+});
+
+it("is still known, and can be turned off, when the server stops answering halfway", async () => {
+  const world = await person();
+  let gone = false;
+  const session = {
+    ...world.session,
+    fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (gone) throw new TypeError("offline");
+      return world.session.fetch(input, init);
+    },
+    publicFetch: async () => {
+      gone = true;
+      throw new TypeError("offline");
+    },
+  } as PodSession;
+  await expect(setUpInbox(session)).rejects.toMatchObject({ problem: "failed" });
+  await expect(inboxState(session)).rejects.toMatchObject({ problem: "failed" });
+  gone = false;
+  expect(await inboxState(session)).toBe("on");
+  await turnOffInbox(session);
+  expect((await notice(world.stranger)).ok).toBe(false);
   expect((await named(world)).inbox).toEqual([]);
 });
 
@@ -189,7 +230,7 @@ it.each([
   [403, "profile"],
   [412, "failed"],
   [500, "failed"],
-])("closes the inbox again when the profile answers %i", async (status, problem) => {
+])("never opens the inbox when the profile answers %i", async (status, problem) => {
   const world = await person();
   const fetch: typeof globalThis.fetch = async (input, init) =>
     String(input) === PROFILE && !["GET", "HEAD"].includes(init?.method ?? "GET")

@@ -12,10 +12,21 @@ import {
 } from "../../../packages/suite-ui/node_modules/@testing-library/react";
 import type { PodSession, SessionState } from "../src/lib/session/types";
 
-const mocks = vi.hoisted(() => ({ setUpInbox: vi.fn(), turnOffInbox: vi.fn(), success: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  setUpInbox: vi.fn(),
+  inboxState: vi.fn(),
+  turnOffInbox: vi.fn(),
+  success: vi.fn(),
+}));
+const changes = new Set<() => void>();
 vi.mock("../src/lib/shared/inbox-setup", async (original) => ({
   ...(await original<typeof import("../src/lib/shared/inbox-setup")>()),
   setUpInbox: mocks.setUpInbox,
+  inboxState: mocks.inboxState,
+  onInboxChange: (listener: () => void) => {
+    changes.add(listener);
+    return () => changes.delete(listener);
+  },
   turnOffInbox: mocks.turnOffInbox,
 }));
 vi.mock("@jeswr/suite-ui", async (original) => ({
@@ -76,6 +87,7 @@ beforeEach(() => {
   snapshot = undefined;
   localStorage.clear();
   mocks.setUpInbox.mockReset().mockResolvedValue(undefined);
+  mocks.inboxState.mockReset().mockResolvedValue("on");
   mocks.turnOffInbox.mockReset().mockResolvedValue(undefined);
   mocks.success.mockReset();
 });
@@ -145,23 +157,53 @@ it.each([
   expect(document.querySelector("button")).toBeNull();
 });
 
-it("turns it off, or on, in Settings", async () => {
-  snapshot = ok;
-  render(<InboxSetting session={account()} />);
-  const off = () => screen.getByRole("button", { name: "Turn off notices" });
+const settings = () =>
+  render(
+    <main tabIndex={-1}>
+      <InboxSetting session={account()} />
+    </main>,
+  );
+const became = (state: string) =>
+  act(async () => {
+    mocks.inboxState.mockResolvedValue(state);
+    for (const listener of changes) listener();
+  });
+
+it("turns it off, or on, in Settings, and keeps the keyboard on the page", async () => {
+  settings();
+  const off = () => screen.findByRole("button", { name: "Turn off notices" });
   mocks.turnOffInbox.mockRejectedValueOnce(new InboxSetupError("failed"));
-  await act(async () => fireEvent.click(off()));
-  expect(screen.getByRole("alert").textContent).toBe("That didn't work. Try again.");
-  await act(async () => fireEvent.click(off()));
+  fireEvent.click(await off());
+  expect((await screen.findByRole("alert")).textContent).toBe("That didn't work. Try again.");
+  await act(async () => fireEvent.click(await off()));
   expect(screen.queryByRole("alert")).toBeNull();
-  await settles(none);
-  expect(turnOn()).not.toBeNull();
+  expect(mocks.success).toHaveBeenCalledWith("People's apps can no longer leave you notices");
+  expect(document.activeElement?.tagName).toBe("MAIN");
+  await became("off");
   expect(screen.queryByRole("button", { name: "Not now" })).toBeNull();
+  (document.activeElement as HTMLElement).blur();
+  await act(async () => fireEvent.click(turnOn() as HTMLElement));
+  expect(document.activeElement?.tagName).toBe("MAIN");
+});
+
+it("leaves another app's inbox to that app", async () => {
+  mocks.inboxState.mockResolvedValue("other");
+  settings();
+  expect(await screen.findByText(/Another app set up an inbox/)).toBeTruthy();
+  expect(document.querySelector("button")).toBeNull();
+});
+
+it("claims nothing when it couldn't check, and checks again", async () => {
+  mocks.inboxState.mockRejectedValueOnce(new InboxSetupError("failed"));
+  settings();
+  expect(await screen.findByText("Couldn't check whether notices are on.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Turn off notices" })).toBeNull();
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Try again" })));
+  expect(await screen.findByRole("button", { name: "Turn off notices" })).toBeTruthy();
 });
 
 // It was missing on a real server: Settings is not an app, so nothing had opened the account there.
 it("finds the account by itself on the Notifications page of Settings", async () => {
-  snapshot = ok;
   render(<NotificationSettings />);
   expect(await screen.findByRole("button", { name: "Turn off notices" })).toBeTruthy();
 });

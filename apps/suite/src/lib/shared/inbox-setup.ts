@@ -27,9 +27,10 @@ const FIELD: FieldSpec = normaliseField({
   mode: "iri",
 });
 
-export type InboxSetupProblem = "profile" | "shared" | "not-private" | "failed";
+export type InboxSetupProblem = "profile" | "other" | "shared" | "not-private" | "failed";
 const PROBLEMS: Record<InboxSetupProblem, string> = {
   profile: "Your profile can't be changed from here, so other people's apps couldn't find it.",
+  other: "Another app set up an inbox for you, so it can only be changed there.",
   shared: "The inbox folder in your storage is already shared in another way.",
   "not-private": "Your storage didn't keep notices private when we checked, so it stays off.",
   failed: "That didn't work. Try again.",
@@ -167,16 +168,42 @@ async function keepsNoticesPrivate(session: PodSession, url: string): Promise<bo
 
 const asSetupError = (cause: unknown) =>
   cause instanceof InboxSetupError ? cause : new InboxSetupError("failed", { cause });
+const changed = () => {
+  for (const listener of listeners) listener();
+};
+
+/** The inbox to use: the one the profile names, if it is a folder here, or else a new one. */
+function inboxOf({ storageUrl }: PodSession, named: readonly string[]): string {
+  const [url = `${storageUrl}inbox/`, second] = named;
+  if (second || !url.startsWith(storageUrl) || url === storageUrl || !url.endsWith("/"))
+    throw new InboxSetupError("other");
+  return url;
+}
+
+/**
+ * `on`: anyone can leave a notice that only the owner reads. `off`: nobody can. `other`: an app
+ * set it up in a way of its own, which is that app's to change. Rejects when it can't be told.
+ */
+export async function inboxState(session: PodSession): Promise<"on" | "off" | "other"> {
+  try {
+    const { named } = await profileOf(session);
+    const url = inboxOf(session, named);
+    if (!named.length) return "off";
+    const access = await (await folderAccess(session, url)).read();
+    return access === "open" ? "on" : access === "closed" ? "off" : "other";
+  } catch (cause) {
+    const error = asSetupError(cause);
+    if (error.problem === "other") return "other";
+    throw error;
+  }
+}
 
 /** Make the inbox and name it in the profile. Call only when its owner asked for it. */
 export async function setUpInbox(session: PodSession): Promise<void> {
   if (!canHaveInbox(session)) throw new InboxSetupError("profile");
   try {
     const profile = await profileOf(session);
-    // Named already, by another app perhaps: that one is theirs to keep.
-    const url = profile.named[0] ?? `${session.storageUrl}inbox/`;
-    if (profile.named.length > 1 || !url.startsWith(session.storageUrl) || !url.endsWith("/"))
-      throw new InboxSetupError("profile");
+    const url = inboxOf(session, profile.named);
     const made = await refuseRedirects(session.fetch)(url, {
       method: "PUT",
       headers: { "content-type": "text/turtle", "if-none-match": "*", link: CONTAINER },
@@ -188,33 +215,37 @@ export async function setUpInbox(session: PodSession): Promise<void> {
     // A new folder may inherit access for others; one that was there was shared on purpose.
     if (before === "shared" && !made.ok) throw new InboxSetupError("shared");
     if (before !== "open") await access.seal();
+    // Named before it opens: if this stops halfway, Settings still knows of it and can close it.
+    if (!profile.named.length) await profile.name(url);
     try {
       if (before !== "open") await access.open();
       if ((await access.read()) !== "open" || !(await keepsNoticesPrivate(session, url)))
         throw new InboxSetupError("not-private");
-      if (!profile.named.length) await profile.name(url);
     } catch (cause) {
       if (before !== "open") await access.close();
+      if (!profile.named.length) await (await profileOf(session)).name("");
       throw cause;
     }
   } catch (cause) {
     throw asSetupError(cause);
   }
-  for (const listener of listeners) listener();
+  changed();
 }
 
-/** Stop taking notices. The ones already there stay until their owner removes them. */
+/** Stop taking notices, from every app. Those already there stay until their owner removes them. */
 export async function turnOffInbox(session: PodSession): Promise<void> {
   try {
     const profile = await profileOf(session);
-    const own = profile.named.filter((url) => url.startsWith(session.storageUrl));
-    for (const url of own) {
+    const url = inboxOf(session, profile.named);
+    if (profile.named.length) {
       const access = await folderAccess(session, url);
-      if ((await access.read()) !== "closed") await access.close();
+      if ((await access.read()) === "open") await access.close();
+      // Others still have access that this didn't give: the app that gave it can take it away.
+      if ((await access.read()) !== "closed") throw new InboxSetupError("other");
+      await profile.name("");
     }
-    if (own.length) await profile.name("");
   } catch (cause) {
     throw asSetupError(cause);
   }
-  for (const listener of listeners) listener();
+  changed();
 }

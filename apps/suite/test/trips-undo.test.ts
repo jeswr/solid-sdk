@@ -328,13 +328,17 @@ describe("undo", () => {
     expect(await stored()).toEqual(whole);
   });
   it("says where a booking is that it kept but can't put back without its trip", async () => {
-    const { state, failure, trip, booking, stored } = await setup();
+    const { pod, storage, state, failure, trip, booking, stored } = await setup();
     const { id } = trip();
     const one = state.removeBooking(booking("Casa Azul").id, id);
     const all = state.removeTrip(id);
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    one();
-    // Two changes and an Undo queue up here, which can outlast settle() on a busy machine.
+    // Undo is pressed once the booking is off the trip, and before its document is deleted.
+    storage.write = async (...args) => {
+      storage.write = pod.write;
+      const written = await pod.write(...args);
+      one();
+      return written;
+    };
     await vi.waitFor(async () =>
       expect(await stored()).toEqual({ trips: [], bookings: ["Casa Azul"] }),
     );

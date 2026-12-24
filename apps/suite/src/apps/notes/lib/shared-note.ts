@@ -8,6 +8,8 @@ import type { StoredNote } from "./model/store";
 
 export const noteHref = (url: string) => `/notes/n/${encodeRef(url)}`;
 export class NoteLinkError extends Error {}
+/** The link leads to a file that isn't a note. */
+export class NotANoteError extends NoteLinkError {}
 /** A shared note its reader can't open: anonymously ("private") or with their account. */
 export class PrivateNoteError extends NoteLinkError {
   constructor(readonly reason: "private" | "denied") {
@@ -68,7 +70,7 @@ export async function readSharedNote(
       http(input, { ...init, credentials: "omit" }),
     );
     const note = parseNote(link.url, dataset, "active");
-    if (!note) throw new NoteLinkError("This shared note could not be read.");
+    if (!note) throw new NotANoteError("The link leads to a file that isn't a note.");
     return {
       note: {
         ...note,

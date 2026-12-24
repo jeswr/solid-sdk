@@ -4,7 +4,12 @@ import { afterEach, expect, it, vi } from "vitest";
 import { serializeTurtle } from "../src/apps/docs/lib/model/rdf-io";
 import { buildNote } from "../src/apps/notes/lib/model/note";
 import { createNotesStore } from "../src/apps/notes/lib/model/store";
-import { noteHref, noteLink, readSharedNote } from "../src/apps/notes/lib/shared-note";
+import {
+  NotANoteError,
+  noteHref,
+  noteLink,
+  readSharedNote,
+} from "../src/apps/notes/lib/shared-note";
 import { encodeRef } from "../src/lib/refs";
 import { harness, POD } from "./sheets-workbook-helpers";
 
@@ -130,7 +135,7 @@ it("refuses redirects and missing note bodies and propagates storage failures", 
           }),
       ),
     ),
-  ).rejects.toThrow("This shared note could not be read");
+  ).rejects.toThrow(NotANoteError);
   await expect(
     readSharedNote(
       REF,

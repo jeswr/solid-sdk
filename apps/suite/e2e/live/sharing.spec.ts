@@ -22,7 +22,7 @@ test("someone hears that a document was shared with them, and opens it without a
   await test.step("someone who takes no notices can't be told, and the sharer hears so", async () => {
     const dialog = await writeDocument(page, "Seed order", "Beans and peas.");
     await people.shareWithBob(page, dialog, "Viewer");
-    await expect(dialog.getByText(/can't get notices yet\. Copy the link/)).toBeVisible();
+    await expect(dialog.getByText(/couldn't be told\. Copy the link/)).toBeVisible();
     expect(await copiedLink(page, dialog)).toContain("/docs/d/");
   });
   const theirs = await people.bob.context.newPage();
@@ -50,7 +50,7 @@ test("someone hears that a document was shared with them, and opens it without a
     await dialog.getByRole("button", { name: "Add", exact: true }).click();
     await expect(people.bobIn(dialog).getByRole("combobox")).toContainText("Viewer");
     await settled(page);
-    await expect(dialog.getByText(/can't get notices yet/)).toHaveCount(0);
+    await expect(dialog.getByText(/couldn't be told/)).toHaveCount(0);
   });
   await test.step("Bob is told, with her message", async () => {
     await theirs.goto("/notifications");
@@ -174,6 +174,6 @@ test("what is shared from each app opens in that app from Shared with me", async
     await expect(theirs.getByRole("button", { name: "Turn on notices" })).toBeVisible();
     const dialog = await writeDocument(page, "Too late", "Nobody hears of this.");
     await people.shareWithBob(page, dialog, "Viewer");
-    await expect(dialog.getByText(/can't get notices yet\. Copy the link/)).toBeVisible();
+    await expect(dialog.getByText(/couldn't be told\. Copy the link/)).toBeVisible();
   });
 });

@@ -52,6 +52,9 @@ const { PhotoGrid } = await import("../src/apps/photos/components/photo-grid");
 const { PickPhotosDialog } = await import("../src/apps/photos/components/album-dialogs");
 const { PhotoInfo } = await import("../src/apps/photos/components/photo-info");
 const { PhotosApp } = await import("../src/apps/photos/components/photos-app");
+const { SharedAlbumScreen } = await import("../src/apps/photos/components/shared-screens");
+const { plainFileHref } = await import("../src/apps/drive/lib/files/urls");
+const { SharedLinkError } = await import("../src/apps/photos/lib/data/shared-library");
 const { getByRole, queryByRole } = createRequire(
   new URL("../../../packages/suite-ui/package.json", import.meta.url),
 )("@testing-library/dom") as Record<
@@ -411,4 +414,22 @@ it("starts Photos afresh when the account changes", async () => {
   account.session = signedIn("bob");
   await view.render(h(PhotosApp, null, "page again"));
   expect(started).toEqual(["https://alice.example/#me", "https://bob.example/#me"]);
+});
+
+it("hands a file that isn't an album back to Drive, and not one that has gone", async () => {
+  const url = "https://carol.example/photos/albums/list.ttl";
+  route.pathname = `/photos/a/${encodeRef(url)}`;
+  for (const [reason, href] of [
+    ["other", plainFileHref(url)],
+    ["missing", undefined],
+  ] as const) {
+    others.readSharedPhotos.mockRejectedValue(new SharedLinkError(reason));
+    const view = await mount(h(SharedAlbumScreen, { url }));
+    await vi.waitFor(() => expect(view.host.textContent).not.toMatch(/Opening shared/));
+    const drive = [...view.host.querySelectorAll("a")].find(
+      (link) => link.textContent === "Open in Drive",
+    );
+    expect(drive?.getAttribute("href")).toBe(href);
+    await view.unmount();
+  }
 });

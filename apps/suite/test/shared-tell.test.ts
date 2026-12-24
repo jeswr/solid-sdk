@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 // AUTHORED-BY Claude Opus 5.6
 import type { Notify } from "@jeswr/pod-access/notify";
 import { sharedItemsFromInbox } from "@jeswr/suite-sdk/shared";
@@ -26,11 +27,11 @@ it("tells each person what was shared, without the account, and says who wasn't 
   const notifier = vi.fn(() => notify);
   const message = `  Have a look\n${"x".repeat(MESSAGE_LIMIT)}`;
   expect(await tellShared(session, { ...shared, message }, notifier)).toEqual([CAROL]);
-  expect(notifier).toHaveBeenCalledWith({
-    webId: ME,
-    fetch: (session as { publicFetch: unknown }).publicFetch,
-    ownStorageRoots: ["https://alice.example/"],
-  });
+  const [options] = notifier.mock.calls[0] as unknown as [{ fetch: typeof fetch }];
+  expect(options).toMatchObject({ webId: ME, ownStorageRoots: ["https://alice.example/"] });
+  await options.fetch(BOB);
+  expect((session as { publicFetch: unknown }).publicFetch).toHaveBeenCalledWith(BOB, undefined);
+  expect(session.fetch).not.toHaveBeenCalled();
   const sent = notify.mock.calls[0]?.[1];
   expect(sent).toMatchObject({ actor: ME, object: URL_, summary: "Shared with you as Editor" });
   expect(sent?.content).toBe(`Spring plan\nHave a look\n${"x".repeat(MESSAGE_LIMIT - 12)}`);
@@ -47,6 +48,22 @@ it("sends the name alone when there is no message", async () => {
     CAROL,
   ]);
   expect(notify.mock.calls[0]?.[1].content).toBe("Spring plan");
+});
+
+it("finds an inbox that was turned on since the last share", async () => {
+  let inbox = "";
+  const publicFetch = vi.fn<typeof fetch>(async (_, init) =>
+    init?.method === "POST"
+      ? new Response(null, { status: 201 })
+      : new Response(`<${BOB}> <http://xmlns.com/foaf/0.1/name> "Bob" . ${inbox}`, {
+          headers: { "content-type": "text/turtle" },
+        }),
+  );
+  const mine = { ...session, publicFetch } as PodSession;
+  const share = { ...shared, people: [BOB] };
+  expect(await tellShared(mine, share)).toEqual([BOB]);
+  inbox = `<${BOB}> <http://www.w3.org/ns/ldp#inbox> <https://bob.example/inbox/> .`;
+  expect(await tellShared(mine, share)).toEqual([]);
 });
 
 it("tells nobody from the demo", async () => {

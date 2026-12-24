@@ -29,6 +29,7 @@ const ROOT = "https://pod.example/alice/";
 const url = `${ROOT}plan/`;
 const ME = `${ROOT}profile/card#me`;
 const BO = "https://bo.example/profile/card#me";
+const KIT = "https://kit.example/profile/card#me";
 const session = { webId: ME, storageUrl: ROOT } as PodSession;
 const signedIn = { status: "ready", session } as SessionState;
 /** What the address book gives; a string is the failure after it. */
@@ -84,7 +85,10 @@ it("says when a contact has no account ID", async () => {
 });
 function shareWithBo(caps = wacShareCapabilities) {
   vi.mocked(loadSharingContacts).mockResolvedValue({
-    people: [{ displayName: "Bo Lind", webId: BO }],
+    people: [
+      { displayName: "Bo Lind", webId: BO },
+      { displayName: "Kit Lane", webId: KIT },
+    ],
     unaddressed: [],
   });
   const adapter = new MemorySharingAdapter(
@@ -108,10 +112,11 @@ function shareWithBo(caps = wacShareCapabilities) {
     </SessionContext>,
   );
   return {
-    async pick() {
+    adapter,
+    async pick(name = /Bo Lind/) {
       await screen.findByRole("combobox", { name: "Add people" });
-      type("bo");
-      fireEvent.click(await screen.findByRole("option", { name: /Bo Lind/ }));
+      type(name.source.slice(0, 2));
+      fireEvent.click(await screen.findByRole("option", { name }));
     },
     add: () => fireEvent.click(screen.getByRole("button", { name: "Add" })),
     shared: () =>
@@ -127,6 +132,8 @@ it("shares with a contact found by name, with no contacts passed by the app", as
   await dialog.pick();
   dialog.add();
   await dialog.shared();
+  // A notice still goes out once the dialog is gone, so wait for it before the next test.
+  await vi.waitFor(() => expect(tellShared).toHaveBeenCalledTimes(1));
   // The dialog shows the app the item opens in, not a folder.
   expect(document.querySelector('[data-app="sheets"]')).toBeTruthy();
 });
@@ -146,7 +153,55 @@ it("tells the person, with the sharer's message", async () => {
     people: [BO],
     message: "For Sunday",
   });
-  expect(screen.queryByText(/can't get notices yet/)).toBeNull();
+  expect(screen.queryByText(/couldn't be told/)).toBeNull();
+});
+
+const note = () => screen.getByRole("textbox", { name: "Message" }) as HTMLInputElement;
+/** The whole of an Add is over, with whatever it sends. */
+const saved = async () => {
+  await screen.findByText("Saved");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+};
+
+it("keeps a message to the people it was written for", async () => {
+  const dialog = shareWithBo();
+  await dialog.pick();
+  fireEvent.change(note(), { target: { value: "Just for you" } });
+  dialog.add();
+  await vi.waitFor(() => expect(tellShared).toHaveBeenCalledTimes(1));
+  await vi.waitFor(() => expect(note().value).toBe(""));
+  await dialog.pick(/Kit Lane/);
+  dialog.add();
+  await vi.waitFor(() => expect(tellShared).toHaveBeenCalledTimes(2));
+  expect(tellShared.mock.calls[1]?.[1]).toMatchObject({ people: [KIT], message: "" });
+});
+
+it("tells those who were given access when the next person fails, who still gets the message", async () => {
+  const dialog = shareWithBo();
+  const write = dialog.adapter.setPerson.bind(dialog.adapter);
+  const failing = vi.spyOn(dialog.adapter, "setPerson").mockImplementation((...args) => {
+    if (args[1] === KIT) throw new Error("offline");
+    return write(...args);
+  });
+  await dialog.pick();
+  await dialog.pick(/Kit Lane/);
+  fireEvent.change(note(), { target: { value: "Hello both" } });
+  dialog.add();
+  await vi.waitFor(() => expect(tellShared).toHaveBeenCalledTimes(1));
+  expect(tellShared.mock.calls[0]?.[1]).toMatchObject({ people: [BO], message: "Hello both" });
+  expect(note().value).toBe("Hello both");
+  failing.mockRestore();
+  dialog.add();
+  await vi.waitFor(() => expect(tellShared).toHaveBeenCalledTimes(2));
+  expect(tellShared.mock.calls[1]?.[1]).toMatchObject({ people: [KIT], message: "Hello both" });
+});
+
+it("tells them although the latest sharing couldn't be loaded afterwards", async () => {
+  const dialog = shareWithBo();
+  await dialog.pick();
+  vi.spyOn(dialog.adapter, "load").mockRejectedValue(new Error("offline"));
+  dialog.add();
+  await vi.waitFor(() => expect(tellShared).toHaveBeenCalledTimes(1));
 });
 
 it("says who couldn't be told, so that they can be sent the link", async () => {
@@ -155,7 +210,7 @@ it("says who couldn't be told, so that they can be sent the link", async () => {
   await dialog.pick();
   dialog.add();
   expect(
-    await screen.findByText(/^Bo Lind can open this, but can't get notices yet\. Copy the link/),
+    await screen.findByText(/^Bo Lind can open this, but couldn't be told\. Copy the link/),
   ).toBeTruthy();
 });
 
@@ -164,12 +219,12 @@ it("tells nobody when the sharer says not to, or the dialog doesn't offer it", a
   await quiet.pick();
   fireEvent.click(screen.getByRole("checkbox", { name: /Notify/ }));
   quiet.add();
-  await quiet.shared();
+  await saved();
   cleanup();
   const without = shareWithBo({ ...wacShareCapabilities, notifyAgents: false });
   await without.pick();
   expect(screen.queryByRole("checkbox", { name: /Notify/ })).toBeNull();
   without.add();
-  await without.shared();
+  await saved();
   expect(tellShared).not.toHaveBeenCalled();
 });

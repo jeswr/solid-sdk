@@ -727,21 +727,6 @@ function SharingContent({
         },
         () => {
           if (added.length) onPeopleAdded?.(added.length);
-          if (!notify || !tells) return;
-          if (!adapter.notify) {
-            if (session && added.length)
-              void tellShared(session, { url, name, role: newRole, people: added, message }).then(
-                (missed) => {
-                  if (active()) setUntold(missed);
-                },
-              );
-          } else
-            void adapter.notify(url, added, message || undefined).catch(() => {
-              if (active())
-                setError(
-                  "Access was saved, but people couldn't be notified. Try notifying them separately.",
-                );
-            });
         },
         () => added.length > 0,
         undefined,
@@ -751,6 +736,32 @@ function SharingContent({
           if (refocus.current && last) refocus.current.row = last;
         },
       );
+      tell();
+    }
+    /** Whoever was given access hears of it, also when the next one failed or the dialog closed. */
+    function tell() {
+      if (!added.length || !notify || !tells) return;
+      const text = message;
+      // Written for these people: nobody added later gets it. Those who failed still can.
+      if (added.length === pickedPeople.length) setMessage("");
+      if (!adapter.notify) {
+        if (session)
+          void tellShared(session, {
+            url,
+            name,
+            role: newRole,
+            people: added,
+            message: text,
+          }).then((missed) => {
+            if (active()) setUntold((before) => [...new Set([...before, ...missed])]);
+          });
+      } else
+        void adapter.notify(url, added, text || undefined).catch(() => {
+          if (active())
+            setError(
+              "Access was saved, but people couldn't be notified. Try notifying them separately.",
+            );
+        });
     }
   }
   return (
@@ -879,7 +890,7 @@ function SharingContent({
                 onChange={setRole}
                 disabled={grantsDisabled}
               />
-              {tells && (
+              {tells && !(selected.length > 0 && selected.every(isGroup)) && (
                 <>
                   <label className={styles.check}>
                     <input
@@ -902,6 +913,11 @@ function SharingContent({
                     </>
                   )}
                 </>
+              )}
+              {tells && selected.some(isGroup) && (
+                <p className="text-sm text-muted-foreground">
+                  People in a group aren't notified. Copy the link and send it to them.
+                </p>
               )}
               {caps.grantExpiry && (
                 <DurationChips
@@ -1273,7 +1289,7 @@ function SharingContent({
       )}
       {untold.length > 0 && (
         <p role="status" className="text-sm">
-          {`${new Intl.ListFormat("en").format(untold.map((webId) => people.find((person) => person.webId === webId)?.name ?? shortWebId(webId)))} can open this, but can't get notices yet. Copy the link and send it to them.`}
+          {`${new Intl.ListFormat("en").format(untold.map((webId) => people.find((person) => person.webId === webId)?.name ?? shortWebId(webId)))} can open this, but couldn't be told. Copy the link and send it to them.`}
         </p>
       )}
       <div className={styles.footer}>

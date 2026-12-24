@@ -16,7 +16,7 @@ export const canTell = (session: PodSession | undefined): boolean =>
 
 /**
  * Leave a notice for people who were just given access, from the sharer's own press of Add.
- * Resolves with those who could not be told, for one having no inbox; their access is saved.
+ * Resolves with those who could not be told, whatever the reason; their access is saved.
  *
  * Inboxes are chosen by the people who own them, on any site, so they are found and written to
  * without this account's credentials. A name on the first line and the message after it is what
@@ -28,9 +28,12 @@ export async function tellShared(
   notifier: (options: CreateNotifyOptions) => Notify = createNotify,
 ): Promise<string[]> {
   if (session.mode === "demo") return [...shared.people];
+  const { publicFetch } = session;
   const notify = notifier({
     webId: session.webId,
-    fetch: session.publicFetch,
+    // A transport of its own: inboxes are remembered for a while per transport, and somebody may
+    // have turned theirs on since the last share.
+    fetch: (input, init) => publicFetch(input, init),
     ownStorageRoots: [session.storageUrl],
   });
   const message = shared.message?.trim().slice(0, MESSAGE_LIMIT);
