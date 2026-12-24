@@ -320,7 +320,7 @@ const cases: readonly (readonly [question: string, kind: string, text: string])[
   [
     "How much did I earn in December?",
     "total",
-    "You received £3,225.00 in December, in two payments.",
+    "You received £3,200.00 in December: “Northbank Studio · Salary”. That leaves out £25.00 that looks like gifts or refunds: “Shoe shop refund”.",
   ],
   [
     "How much is my rent?",

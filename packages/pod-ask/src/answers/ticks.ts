@@ -125,7 +125,13 @@ export const ticks: Answerer = ({ corpus, reading, claims }) => {
     );
   const wantsLeft =
     unticked || (full.search(LEFT) >= 0 && !/\b(?:ticked|crossed|checked) off\b/u.test(full));
-  const wantsDone = !wantsLeft && full.search(DONE) >= 0;
+  const wantsDone =
+    !wantsLeft &&
+    (full.search(DONE) >= 0 ||
+      // "What have I packed?" is not all that is on the list.
+      /^(?:what|which)(?: \p{L}+)? have (?:i|we) (?:packed|bought|got|booked|collected)\b/u.test(
+        full,
+      ));
   if (!wantsLeft && !wantsDone) return undefined;
   // The list has to be the one that is meant: named by an act, by the word "list", or in full.
   const named =

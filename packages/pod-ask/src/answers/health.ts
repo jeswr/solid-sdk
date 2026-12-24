@@ -187,7 +187,12 @@ function marked(
 ): PodAnswer {
   const { claims } = context;
   const { today } = context.corpus.calendar;
-  let span: Period = context.reading.period ?? { from: today, to: today, label: "today" };
+  // "Have I missed any doses?" is about more than today.
+  let span: Period =
+    context.reading.period ??
+    (/\b(?:miss|missed|skip|skipped|forgotten|forget)\b/u.test(context.reading.full)
+      ? { from: addDays(today, -6), to: today, label: "in the last seven days" }
+      : { from: today, to: today, label: "today" });
   // "At 7pm" names the dose of 19:00, which may be marked at 19:10: the whole day is shown.
   if (span.fromTime && span.fromTime === span.toTime && span.from)
     span = { from: span.from, to: span.from, label: onDay(span.from, today) };
@@ -699,6 +704,17 @@ export const jabs: Answerer = (context) => {
   )
     return undefined;
   const { terms, lacking } = named(context, all, JAB_WORDS);
+  // One that is booked is what "when is my flu jab?" asks for.
+  if (
+    /^(?:when|what time) (?:is|are)\b/u.test(full) &&
+    corpus.entries.some(
+      ({ item, spans }) =>
+        item.kind === "event" &&
+        item.title.search(JAB) >= 0 &&
+        spans.some(({ start }) => start.at > corpus.calendar.now.at),
+    )
+  )
+    return undefined;
   const { today } = corpus.calendar;
   const had = all.filter(({ date }) => !date || date.day <= today);
   if (lacking) return absent(context, had, terms, lacking, "immunisation");
@@ -1021,7 +1037,7 @@ export const workouts: Answerer = (context) => {
     !every.length ||
     ELSEWHERE.test(full) ||
     !(OWN.test(full) || brief(reading)) ||
-    /\bhow long have i been\b/u.test(full) ||
+    /\bhow long have i been\b|\bhow did (?:i|we) do (?:at|in)\b/u.test(full) ||
     // "Do we have swimming on Tuesday?" is about the calendar.
     /^(?:do|have) (?:we|i) (?:have|got)\b/u.test(full) ||
     /\b(?:next|will|should|tomorrow|plan\w*|run(?:ning|s)? (?:out|late|by|into|the|a)\b|ran (?:out|late|into|the|a)\b)/u.test(

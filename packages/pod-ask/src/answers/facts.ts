@@ -460,14 +460,17 @@ export const covered: Answerer = ({ corpus, reading, claims }) => {
       `Whether ${quote(typed(reading, terms), 80)} is valid${during(period)}`,
     );
   }
-  if (period || !JOURNEY.test(full.slice(said.length))) return undefined;
+  if (period) return undefined;
   const own = new Set(stems(before));
   const names = nameWords(corpus, reading);
   const terms = reading.subject.filter((term) => own.has(term));
   // "Will my insurance last for the trip?" names the paper first, and then the journey.
-  const papers = having(corpus, terms).filter(
+  const every = having(corpus, terms).filter(
     ({ entry }) => fact(entry.item, "expires") && terms.some((term) => entry.title.has(term)),
   );
+  // "My passport" is the owner's, where the one of somebody else is kept too.
+  const mine = every.filter(({ entry }) => corpus.isOwner(fact(entry.item, "holder")?.value));
+  const papers = every.length > 1 && /\bmy\b/u.test(before) && mine.length ? mine : every;
   const tail = stems(full.slice(said.length)).filter(
     (term) =>
       reading.subject.includes(term) && !own.has(term) && !WAY.has(term) && !names.has(term),
@@ -476,6 +479,8 @@ export const covered: Answerer = ({ corpus, reading, claims }) => {
     const span = occurrence(entry, corpus, false);
     return span && !isOver(span, corpus) ? [{ entry, span }] : [];
   });
+  // "For Ghent" is about a journey when a trip there is coming, and nothing else says so.
+  if (!JOURNEY.test(full.slice(said.length)) && (!tail.length || !trips.length)) return undefined;
   const [trip] = trips.sort((a, b) => a.span.start.at - b.span.start.at);
   const [paper] = papers;
   const day = paper && corpus.calendar.read(fact(paper.entry.item, "expires")?.value)?.day;
@@ -525,7 +530,7 @@ export const covered: Answerer = ({ corpus, reading, claims }) => {
   const lasts = day >= trip.span.lastDay;
   return result(
     "fact",
-    `${asks ? (lasts ? "Yes. " : "No. ") : ""}${quote(titleOf(paper.entry.item))} ${day < today ? "expired" : "expires"} on ${longDay(day, today)}, and ${quote(titleOf(trip.entry.item))} ends on ${longDay(trip.span.lastDay, today)}.`,
+    `${asks ? (lasts ? "Yes. " : "No. ") : ""}${quote(titleOf(paper.entry.item))} ${day < today ? "expired" : "expires"} on ${longDay(day, today)}, and ${quote(titleOf(trip.entry.item))} ends on ${longDay(trip.span.lastDay, today)}.${lasts && /passport/iu.test(paper.entry.item.title) ? " Many countries want a passport to last for months after the trip, so check their rule." : ""}`,
     [paper.entry, trip.entry],
     `The expiry date of ${quote(typed(reading, terms), 80)} and the end of your next trip`,
   );

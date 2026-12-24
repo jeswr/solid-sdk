@@ -17,7 +17,7 @@ export const planned: Answerer = (context) => {
   const match = asks(
     context,
     new RegExp(
-      `^(?:what (?:is|are) (?:we having |i having |there )?for|what (?:am|are) (?:i|we) (?:having|eating|cooking|making)(?: for)?|what is (?:planned )?for) (${MEAL}|to eat)$|^what is (?:on )?(?:my|the|our) (?:meal|dinner|menu) ?(?:plan|planned)?$|^(?:what is on )?(?:my |the )?(?:meal plan|menu)$|^what (?:am|are) (?:i|we) (?:cooking|eating|having to eat)$`,
+      `^(?:what (?:is|are) (?:we having |i having |there )?for|what (?:am|are) (?:i|we) (?:having|eating|cooking|making)(?: for)?|what is (?:planned )?for) (${MEAL}|to eat)$|^what are (?:we|you) having(?: for food)?$|^what is (?:on )?(?:my|the|our) (?:meal|dinner|menu) ?(?:plan|planned)?$|^(?:what is on )?(?:my |the )?(?:meal plan|menu)$|^what (?:am|are) (?:i|we) (?:cooking|eating|having to eat)$`,
       "u",
     ),
   );

@@ -74,13 +74,15 @@ const PHRASES: readonly (readonly [RegExp, string])[] = [
   [/\badds? up(?: to)?\b/gu, "total"],
   [/\b(since|from) the (?:very )?(?:start|beginning) of\b/gu, "$1"],
   [/\bwhose (?:house|place|home) (?:is|was) (it|that|the .+?)(?: at)?(?=\W*$)/gu, "where is $1"],
-  [/\bso far\b(?= (?:this|today|in)\b|\W*$)/gu, " "],
+  [/\bso far\b(?= (?:this|today|in|for|on|at)\b|\W*$)/gu, " "],
   [
     /\bhow much (?:money )?(did|have) (i|we) (?:get|got|gotten) back from\b/gu,
     "how much $1 $2 receive from",
   ],
   [/\bin date\b(?=\W*$)/gu, "still valid"],
   [/\bmusic by\b/gu, "songs by"],
+  [/\bwi-?fi (?:details?|code|login|info(?:rmation)?|key)\b/gu, "wifi password"],
+  [/\bnotice period\b/gu, "notice"],
   [/\bjobs(?= .*\bpriority\b)/gu, "tasks"],
   [
     /\bwhere (?:are|am) (?:we|i) (?:eating|having dinner) (?=tonight|this evening)/gu,

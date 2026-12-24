@@ -73,6 +73,10 @@ const called = ({ title, side }: Entry, terms: readonly string[]) =>
   terms.every((term) => title.has(term) || side.has(term));
 
 /** Items with a time that match, best first. Those that fit equally well are ordered by time. */
+/** A call with Mum is not a visit from her. */
+const isCallOnly = (full: string, { item }: Entry) =>
+  /\b(?:coming(?! up)|visiting|staying|arriving)\b/u.test(full) &&
+  /^(?:call|phone|ring|video|facetime|zoom)\b|\bcall$/iu.test(item.title);
 function dated(
   context: Question,
   terms: readonly string[],
@@ -116,6 +120,7 @@ function dated(
       fit -= 0.35;
     }
     if (!span || !suits(span, entry)) return [];
+    if (isCallOnly(reading.full, entry)) return [];
     if (wanted?.includes(item.kind)) fit += 0.3;
     // "The launch" is the thing that ends in that word, not a rehearsal for it.
     if (item.kind !== "task" && [...entry.title].at(-1) === terms.at(-1)) fit += 0.2;
@@ -464,6 +469,9 @@ export const when: Answerer = (context) => {
     )
   )
     return undefined;
+  // "When did I start at the cafe?" is not the day of a coffee there.
+  if (/^when did (?:i|we) (?:start|begin|join|leave|finish) (?:at|with|working)\b/u.test(full))
+    return undefined;
   const [, got] =
     /^when did (?:i|we) (?:last )?(?:get|renew) (?:my|our|the) (.+?)\W*$/u.exec(full) ?? [];
   const card =
@@ -677,8 +685,13 @@ export const when: Answerer = (context) => {
   if (clash) {
     text.push(`There is also one of the same name ${whenOf(clash.span, corpus)}.`);
     sources.push(clash.entry);
-  } else if (!asked || /\bmeetings\b|\bappointments\b|\bflights\b|\bevents\b/u.test(full)) {
-    for (const other of others.slice(0, 2)) {
+  } else if (
+    !asked ||
+    /\bmeetings\b|\bappointments\b|\bflights\b|\bevents\b|^when are (?:all )?(?:my|our|the) (?:\p{L}+ )?\p{L}+s\W*$/u.test(
+      full,
+    )
+  ) {
+    for (const other of others.slice(0, asked ? 5 : 2)) {
       text.push(sentence(other, context));
       sources.push(other.entry);
     }
@@ -713,7 +726,7 @@ export const when: Answerer = (context) => {
     text.unshift(first.span.start.at > now.at ? "Not yet." : "Yes.");
   else if (past && first.span.start.at > now.at)
     text.unshift("I found nothing like that before now. Coming up:");
-  else if (!asked && !past && over)
+  else if (!past && over && (!asked || /\bnext\b/u.test(full)))
     text.unshift("I found nothing like that coming up. The last one:");
   // A task that is open, or a day in the journal, does not say that something is so.
   else if (!asked && firm && HAPPENS.has(item.kind)) text.unshift("Yes.");
@@ -896,6 +909,13 @@ export const howLong: Answerer = (context) => {
   const [first] = stays.length ? stays : dated(context, terms, back);
   if (!first) return undefined;
   const { entry, span } = first;
+  // The ship that goes there says nothing of how long we stay.
+  if (
+    /\bhow (?:long|many days) (?:are|am|were|was|will) (?:we|i)\b.* (?:in|at)\b/u.test(full) &&
+    entry.item.kind === "booking" &&
+    bookingType(entry.item) !== "stay"
+  )
+    return undefined;
   const { today } = corpus.calendar;
   const name = quote(titleOf(entry.item));
   if (until || since) {
@@ -1135,6 +1155,7 @@ export const next: Answerer = (context) => {
         return entry.due && !entry.item.done && entry.due.day >= now.day
           ? [{ entry, span: { start: entry.due, lastDay: entry.due.day }, score: 1 }]
           : [];
+      if (isCallOnly(full, entry)) return [];
       const span = entry.spans.find(({ start }) =>
         start.time ? start.at > now.at : start.day > now.day,
       );
@@ -1266,7 +1287,9 @@ export const agenda: Answerer = (context) => {
   const week = !!period.from && !!period.to && daysBetween(period.from, period.to) < 7;
   const dayName = (text: string) =>
     week ? text.replace(/\((\w+day) \d{1,2} \p{L}+(, [\d:]{5})?\)$/u, "($1$2)") : text;
-  const parts = shown.map(({ entry, span }) => dayName(briefly(entry, span, single, today, period.from)));
+  const parts = shown.map(({ entry, span }) =>
+    dayName(briefly(entry, span, single, today, period.from)),
+  );
   if (shown.length) {
     const was = past || (period.to !== undefined && period.to < today);
     const lead = free ? "Not completely free: you have " : was ? "You had " : "You have ";

@@ -1269,7 +1269,28 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
     const text = labelled(one, shown);
     if (!text) return undefined;
     const number = shown.length === 1 ? numberIn(one.cells[(shown[0] as Column).at]) : undefined;
-    return finish("fact", `${stated} for ${name(one)}: ${text}.`, number);
+    // Another row has the same name, so what tells them apart has to be said: "Ecology (Essay plan)".
+    const alike = sheet.rows.filter(({ label, total }) => label === one.label && !total);
+    const more = sheet.rows.filter((row) => row !== one && !row.total);
+    const which = sheet.columns
+      .filter(
+        ({ at }) =>
+          !sheet.label.includes(at) &&
+          !shown.some((column) => column.at === at) &&
+          /^\p{L}/u.test(one.cells[at] ?? "") &&
+          new Set(sheet.rows.map((row) => row.cells[at])).size === sheet.rows.length,
+      )
+      .map(({ at }) => clean(one.cells[at] ?? "", 60));
+    const apart =
+      which[0] &&
+      more.length &&
+      (alike.length > 1 ||
+        more.some(({ label }, at) =>
+          more.some((row, other) => other !== at && row.label === label),
+        ))
+        ? ` (${which[0]})`
+        : "";
+    return finish("fact", `${stated} for ${name(one)}${apart}: ${text}.`, number);
   }
   if (filters.length && !columns.length)
     return finish(

@@ -19,6 +19,18 @@ import { compared, comparison, difference, versus, without } from "./answers/com
 import { awaited, lastContact, replied, wroteBack } from "./answers/contact.js";
 import { busiest, lastTime } from "./answers/days.js";
 import { bestDay, mood } from "./answers/diary.js";
+import {
+  attends,
+  hoursWorked,
+  inherits,
+  leaders,
+  moneyFrom,
+  myPeople,
+  owed,
+  partOf,
+  restOfDay,
+  toBuy,
+} from "./answers/everyday.js";
 import { attribute, covered, missingAttribute, owned, reachable, who } from "./answers/facts.js";
 import { clashes, clashing, companions, gaps, leaving, whereabouts } from "./answers/gaps.js";
 import { conditions, jabs, medicines, overview, readings, workouts } from "./answers/health.js";
@@ -82,7 +94,17 @@ const ANSWERERS: readonly Answerer[] = [
   myself,
   command,
   shared,
+  hoursWorked,
   shifts,
+  moneyFrom,
+  owed,
+  myPeople,
+  leaders,
+  inherits,
+  toBuy,
+  partOf,
+  restOfDay,
+  attends,
   gaps,
   clashes,
   clashing,
@@ -211,9 +233,18 @@ function standing(
   const isOff = (item: PodItem) =>
     ["event", "booking", "trip"].includes(item.kind) && CANCELLED.test(item.title);
   const off = all.sources.filter(isOff);
-  if (!off.length || /\bcancel|\bcalled off\b|\bpostpone|\bmoved\b/iu.test(question)) return all;
+  if (!off.length) return all;
   const others = corpus.entries.flatMap(({ item }) => (isOff(item) ? [] : [item]));
   const rest = answerFrom(new Corpus(others, corpus.calendar, corpus.owner));
+  // What was not an answer is no more of one for being cancelled, unless it was asked for by name.
+  if (!isClear(all) || CLUELESS.test(all.text)) {
+    const said = new Set(corpus.stemsOf(question));
+    const isNamed = off.some(
+      ({ title }) => corpus.stemsOf(title).filter((term) => said.has(term)).length > 1,
+    );
+    if (isClear(rest) || !isNamed) return rest;
+  }
+  if (/\bcancel|\bcalled off\b|\bpostpone|\bmoved\b/iu.test(question)) return all;
   const { today } = corpus.calendar;
   const notes = off.slice(0, 3).map((item) => {
     const spans = corpus.entryOf(item)?.spans ?? [];
@@ -224,7 +255,11 @@ function standing(
       .replace(/^[\s:–-]+|[\s:–-]+$/gu, "");
     return `${quote(name || item.title, 80)}${span ? ` ${onDay(span.start.day, today)}` : ""} is ${word}.`;
   });
-  const says = isClear(rest) && !CLUELESS.test(rest.text) && !UNKNOWN.test(rest.text);
+  const says =
+    isClear(rest) &&
+    !/^(?:I found nothing like that|No\. )/u.test(rest.text) &&
+    !CLUELESS.test(rest.text) &&
+    !UNKNOWN.test(rest.text);
   return says
     ? { ...rest, text: `${rest.text} ${notes.join(" ")}`, sources: [...rest.sources, ...off] }
     : {

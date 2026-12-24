@@ -419,7 +419,14 @@ function rules(calendar: Calendar, past: boolean): Rule[] {
             },
           ] as Rule,
         ]),
-    [/\b(?:at|over|for) (?:the )?new year\b(?!'?s)/gu, () => feast("1", 0)],
+    [
+      /\b(?:at|over|for) (?:the )?new year\b(?!'?s)/gu,
+      () => {
+        // The night before belongs to it.
+        const to = feast("1", 0).from as string;
+        return { from: `${Number(to.slice(0, 4)) - 1}-12-31`, to };
+      },
+    ],
     [
       new RegExp(
         `\\b(?:on )?(this |next |last )?(${WEEKDAYS.join("|")})s?(?: (morning|afternoon|evening|night))?\\b`,

@@ -27,7 +27,7 @@ const LONG = 4 * 60 * 60_000;
  * Everything called a shift, and what else takes hours in the same calendar, such as "Long day".
  * Without one thing that is called a shift, nothing here says what are working hours.
  */
-function shiftsOf(corpus: Corpus): Shift[] {
+export function shiftsOf(corpus: Corpus): Shift[] {
   const events = corpus.entries.filter(
     ({ item }) =>
       item.kind === "event" && !CANCELLED.test(item.title) && !isOfOthers(item.title, corpus),
@@ -59,7 +59,7 @@ const YES =
 const OFF =
   /^(?:am|are) (?:i|we) (?:off(?: work)?|not working)$|^(?:do|have) (?:i|we) (?:have |got )?(?:the day off|a day off)$/u;
 const WHICH =
-  /^(?:what|which) (?:shifts?|days?|hours) (?:(?:have|do|am|are|will) (?:i|we)(?: (?:got|have|on|doing|working|work|be working|do))*|are (?:mine|my shifts))$|^(?:what (?:is|are) |show me )?my (?:next )?(?:shifts?|rota|working hours|work schedule|shift pattern)$|^when (?:am|do|are) (?:i|we) (?:next )?(?:working|work|on shift|back at work|in work)(?: next)?$|^when is my next shift$|^how many shifts (?:have i got|do i have|am i (?:doing|working))$/u;
+  /^(?:what|which) (?:shifts?|days?|hours) (?:(?:have|do|am|are|will) (?:i|we)(?: (?:got|have|on|doing|working|work|be working|do))*|are (?:mine|my shifts))$|^(?:what (?:is|are) |show me )?my (?:next )?(?:shifts?|rota|working hours|work schedule|shift pattern)$|^when (?:am|do|are) (?:i|we) (?:next )?(?:working|work|on shift|back at work|in work)(?: next)?$|^when is my next shift$|^when (?:am|are) (?:i|we) (?:next )?(?:at|in) work(?: next)?$|^how many shifts (?:have i got|do i have|am i (?:doing|working))$/u;
 const EDGE =
   /^(?:what time|when) (?:do|am|will) i (start|finish|starting|finishing|get off|done|clock (?:on|off|in|out)|knock off)(?: (?:work|my shift))?$|^what time (?:is|does) (?:my )?(?:work|shift) (start|finish|end|over)$/u;
 const REST =

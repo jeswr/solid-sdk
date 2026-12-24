@@ -68,10 +68,10 @@ const conditions: readonly Trap[] = [
   ["Is the piano lesson on Monday?", "answers", "!Yes", "29 December"],
   ["Is the design review tomorrow?", "answers", "Yes.", "14:00"],
   ["Is the design review cancelled?", "closest"],
-  ["Is Bob coming to the design review?", "closest", "Design review"],
+  ["Is Bob coming to the design review?", "answers", "on the list", "Design review", "!Yes"],
   ["Does the launch clash with the open day?", "closest"],
   ["Will the launch go well?", "closest"],
-  ["Is my passport valid for Lisbon?", "closest"],
+  ["Is my passport valid for Lisbon?", "answers", "Yes.", "14 August 2028", "check their rule"],
   ["Is my insurance cheaper than last year?", "closest"],
 ];
 
@@ -280,7 +280,7 @@ const held: readonly Trap[] = [
   ["Who wrote the launch plan?", "closest", "!You. "],
   ["Which notes mention soup or sunflowers?", "closest"],
   ["Do I know anyone at Northbank Studio?", "closest", "!Yes"],
-  ["Does my passport expire before Lisbon?", "closest", "before Lisbon”", "14 August 2028"],
+  ["Does my passport expire before Lisbon?", "answers", "14 August 2028", "11 January"],
   ["What expired this month?", "answers", "expired on Tuesday 1 December"],
   ["How do I get to the open day?", "closest", "!Made soup"],
   ["Has Dana mended the gate?", "answers", "Yes", "Mend the gate"],

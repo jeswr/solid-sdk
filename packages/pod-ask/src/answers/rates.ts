@@ -25,7 +25,7 @@ import {
   REPEATED,
 } from "./common.js";
 import { isTransfer, MONEY_WORDS, pick, say, totals, value, written } from "./money.js";
-import { LIMIT, linesOf, rowOf } from "./passage.js";
+import { ended, LIMIT, linesOf, rowOf } from "./passage.js";
 
 const PAYING =
   /\b(?:spen[dt]|spending|pay|pays|paid|costs?|bills?|payments?|purchases?|expenses?|shop|outgoings)\b/u;
@@ -368,10 +368,23 @@ export const billDay: Answerer = (context) => {
   const at = Number(dayOf(last).slice(8));
   const same =
     before.length >= 2 && before.slice(0, 2).every((entry) => Number(dayOf(entry).slice(8)) === at);
+  // A contract or a letter may say it: "Rent £485 a month, due on the 1st".
+  const agreed = mine
+    ? undefined
+    : corpus.entries.flatMap((entry) => {
+        if (!["document", "note", "email"].includes(entry.item.kind)) return [];
+        const line = linesOf(entry).find(
+          (one) =>
+            /\bdue\b|\bpaid on\b|\bpayable\b/iu.test(one) &&
+            /\d/u.test(one) &&
+            terms.every((term) => stems(one).includes(term)),
+        );
+        return line ? [ended(`${quote(titleOf(entry.item), 80)} says: ${quote(line, 200)}`)] : [];
+      })[0];
   const asksNext = /\bnext\b|\b(?:do|will|am) i\b/u.test(full);
   const text = mine
     ? `${whether ? "Yes. " : ""}You were ${whether && period ? "" : "last "}paid ${onDay(dayOf(last), today)}: ${written(totals([last]))}, ${quote(titleOf(last.item), 80)}.`
-    : `Your pod doesn't say when ${filedAs} is due. You last paid it ${onDay(dayOf(last), today)}: ${written(totals([last]))}, ${quote(titleOf(last.item), 80)}.`;
+    : `${agreed ? `${agreed} You` : `Your pod doesn't say when ${filedAs} is due. You`} last paid it ${onDay(dayOf(last), today)}: ${written(totals([last]))}, ${quote(titleOf(last.item), 80)}.`;
   return result(
     "fact",
     `${text}${same ? ` The two before that were also on day ${at} of the month.` : ""}${paidMe && asksNext ? " Your pod doesn't say when the next one is." : ""}`,
@@ -391,7 +404,9 @@ export const owing: Answerer = ({ corpus, reading, claims }) => {
     ? [own]
     : mentions.map(({ people, said }) => people[0]?.name.split(" ")[0] ?? said);
   const drop = stemmed("owe owes owed owing still money settle");
-  const others = reading.terms.filter((term) => !drop.has(term));
+  const others = reading.terms.filter(
+    (term) => !drop.has(term) && !/^(?:mr|mrs|ms|dr|miss)$/u.test(term),
+  );
   const everybody = !mentions.length && !mine;
   const rows = having(corpus, others, ["sheet"]).flatMap(({ entry }) => {
     let heading = "";

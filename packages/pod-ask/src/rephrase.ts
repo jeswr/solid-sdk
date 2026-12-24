@@ -121,6 +121,31 @@ const RULES: readonly (readonly [RegExp, string, string?])[] = (
       "(?:how much )?(?:did|have|am|do) i (?:spend|spent|spending) (?:more )?on (.{2,40}?) (?:this month )?(?:compared (?:to|with)|versus|vs\\.?|than) last month",
       "Did I spend more on $1 this month than last month?",
     ],
+    [
+      "do (?:i|we) have ((?:£|\\$|€)?\\d[\\d,.]*(?: ?(?:pounds|euros|dollars|quid|k))?)(?: (?:in|saved).*)?",
+      "What is my bank balance?",
+    ],
+    [
+      "am i still paying (?:for )?(?:the |my |our )?(.{2,40})",
+      "When did I last pay for $1?",
+      "I can't tell whether it has stopped, only when you last paid.",
+    ],
+    [
+      "who (?:came|went|was) (?:to |in |at )?(.{2,40}?) with (?:me|us)|who did (?:i|we) go to (.{2,40}?) with",
+      "Who was at $1$2?",
+    ],
+    ["(?:is|are) (?:the |my |our )?(.{2,40}?) paid for", "Have I paid for $1?"],
+    [
+      "what did (?:i|we) (?:get|score) (?:on|for|in) (?:the |my |our )?(.{2,40})",
+      "What is my mark for $1?",
+    ],
+    ["whose turn is it to (.{2,40})", "Who has the task to $1?"],
+    ["when did (?:the |my |our )?(.{2,40}?) (?:stop|finish|end)(?:ped)?", "When was the last $1?"],
+    [
+      "can (?:i|we) make (?:it to )?(?:the |my |our )?(.{2,40})",
+      "Does anything clash with the $1?",
+      "I looked for anything else at that time.",
+    ],
     // Papers
     ["what(?:'s| is) my (?:insurance )?policy number", "What is my insurance number?"],
     ["what(?:'s| is) my (.{2,30}?) policy number", "What is my $1 insurance number?"],
@@ -189,6 +214,38 @@ const INSTEAD: readonly (readonly [RegExp, string, string?])[] = (
       "(?:what are |show me |any )?(?:my |the )?(?:high|highest|top)[- ]priority(?: (?:stuff|things?|items?|ones?|jobs?))?",
       "What are my high priority tasks?",
     ],
+    // Everyday words for being free, eating and what is late
+    [
+      "(?:do|will|have) (?:i|we) (?:have |got )?(?:any |enough )?time (?:for|to) (?:a |an |some )?(?:.{2,30}?)( (?:at|on|today|tomorrow|tonight|this|next|before|after|between)\\b.{0,40})",
+      "Am I free$1?",
+    ],
+    [
+      "what (?:are|am) (?:we|i) (?:having|eating)(?: for (?:dinner|tea|supper))?(?: on)?( (?:this |next )?(?:mon|tues|wednes|thurs|fri|satur|sun)day)",
+      "What is for dinner on$1?",
+    ],
+    [
+      "did (?:i|we) (?:have|eat) (?:any )?(breakfast|lunch|dinner|tea|supper)( (?:on |last |this )?(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|yesterday|today|night)(?: night)?)",
+      "What did I eat for $1$2?",
+    ],
+    [
+      "(.{4,60}?) (january|february|march|april|may|june|july|august|september|october|november|december)['’]?s (rent|wages|salary|bills?|gas|electricity|water|council tax|phone bill)(.*)",
+      "$1 the $3$4 in $2?",
+    ],
+    [
+      "who(?:'s|s| is) (?:the |my |our )?(.{2,30}?) insured (?:with|by)",
+      "Who is my $1 insurance issued by?",
+    ],
+    [
+      "(?:is|are) (?:the |my |our )?(.{2,30}?) insured (?:until|till|for|on|in) .+",
+      "When does my $1 insurance expire?",
+    ],
+    [
+      "what (?:did|does) (.{2,30}?) say in (?:her|his|their|the) letter",
+      "What does the letter from $1 say?",
+    ],
+    ["what (?:are|is) (.{2,30}?)['’]s? (?:jobs|chores|to-?dos)", "Which tasks are assigned to $1?"],
+    ["what am i (?:late|behind) (?:on|with|for)", "Which tasks are overdue?"],
+    ["where(?:'s|s| is) (.{2,30}?) live", "Where does $1 live?"],
     ["who teaches (?:me |my |our )?(.{2,40}?)(?: (?:class|lessons?))?", "Who is my $1 teacher?"],
     [
       "who(?:'s|s| is| was)? (?:picking|collecting|fetching) (?:up )?(?:the )?(?:kids|children|girls|boys)(?: up)?(?: from school)?(.*)",

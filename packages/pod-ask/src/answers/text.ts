@@ -7,7 +7,7 @@ import { quote, result, titleOf } from "../phrases.js";
 import type { Reading } from "../reading.js";
 import { isStop, stem, stemmed, stems } from "../words.js";
 import { type Answerer, during, inPeriod, nameWords, typed } from "./common.js";
-import { excerptOf, LIMIT, linesOf, prose } from "./passage.js";
+import { ended, excerptOf, LIMIT, linesOf, prose } from "./passage.js";
 
 /** Below this share of the question's words, weighed by how rare they are, nothing is shown. */
 const ENOUGH = 0.6;
@@ -172,15 +172,32 @@ export const excerpt: Answerer = ({ corpus, reading }) => {
       )
     : undefined;
   if (target) sources.splice(1, 0, target);
-  const text = excerptOf(target ?? first.entry, terms, corpus);
+  // "How long do I bake it?" is the line with the minutes, and not the ingredients.
+  const spell = /^how long\b/u.test(reading.full)
+    ? linesOf(first.entry).find(
+        (line) => /\b\d+ ?(?:-\d+ )?(?:min|hour|hr)/iu.test(line) && !/^ingredients\b/iu.test(line),
+      )
+    : undefined;
+  const text =
+    spell && first.entry.item.kind === "recipe"
+      ? ended(`${quote(titleOf(first.entry.item))} says: ${quote(spell, LIMIT)}`)
+      : excerptOf(target ?? first.entry, terms, corpus);
   // "Did Bram agree to pay for the cake?": words from different sentences are not a yes.
   const together = (text.match(/[^.!?;]+/gu) ?? []).some((sentence) => {
     const shown = new Set(stems(sentence));
     return terms.every((term) => shown.has(term));
   });
-  const indirect =
-    /^(?:is|are|am|was|were|do|does|did|have|has|had|will|can|should)\b/u.test(reading.full) &&
-    !together;
+  // What somebody else wrote is never the yes itself, and may be a trick.
+  const { from, kind: source } = first.entry.item;
+  const byOthers =
+    (source === "email" || source === "chat") && !!from && !corpus.isOwner(from) && !target;
+  const indirect = /^(?:is|are|am|was|were|do|does|did|have|has|had|will|can|should)\b/u.test(
+    reading.full,
+  )
+    ? !together || byOthers
+    : byOthers &&
+      !corpus.entries.some(({ item }) => item.kind === "contact" && from.startsWith(item.title)) &&
+      /^what is (?:my|our)\b/u.test(reading.full);
   // "When did I see the seal?" is the day of the photo of it.
   if (
     /^(?:when|what (?:day|date))\b/u.test(reading.full) &&

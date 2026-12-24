@@ -104,6 +104,11 @@ function stemmedList(words: string): readonly string[] {
   return [...stemmed(words)];
 }
 
+const ACTIONS = [
+  ...VERBS.flatMap(([, verbs]) => verbs),
+  ...stemmedList("call ring ask find check pay pack write plan read return collect print choose"),
+];
+
 /** "Have we booked the campsite?" and "Is the MOT done?" */
 export const state: Answerer = (context) => {
   const { corpus, reading } = context;
@@ -126,7 +131,11 @@ export const state: Answerer = (context) => {
   const tasks = having(corpus, terms, ["task"])
     .map(({ entry }) => entry)
     .filter(({ title }) => terms.every((term) => title.has(term)))
-    .filter(({ title }) => !does || does.some((verb) => title.has(verb)))
+    // "Tickets for the museum" has no verb, so it is a task to get them.
+    .filter(
+      ({ title }) =>
+        !does || does.some((verb) => title.has(verb)) || !ACTIONS.some((verb) => title.has(verb)),
+    )
     .sort((a, b) => (b.date?.at ?? 0) - (a.date?.at ?? 0));
   const [task, ...others] = tasks;
   if (pattern === LAST_DID) {
@@ -287,7 +296,7 @@ export const ages: Answerer = (context) => {
   if (
     corpus
       .stemsOf(about.replace(/ birthday\b.*$/u, " birthday"))
-      .some((term) => !own.has(term) && !/^(?:my|our|the|s)$/u.test(term)) ||
+      .some((term) => !own.has(term) && !/^(?:my|our|the|it|s)$/u.test(term)) ||
     (isAge && /['’]s? \S/u.test(about))
   )
     return undefined;

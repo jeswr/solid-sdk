@@ -15,7 +15,7 @@ import { capital, clean, dueOf, listed, money, quote, result, titleOf } from "..
 import { stem, stems } from "../words.js";
 import { type Answerer, asks, during, inPeriod } from "./common.js";
 import { isOwn } from "./gaps.js";
-import { isTransfer, say, totals, value, written } from "./money.js";
+import { cameBack, isTransfer, say, totals, value, written } from "./money.js";
 
 const dayOf = (entry: Entry) => entry.date?.day as string;
 const newest = (a: Entry, b: Entry) => dayOf(b).localeCompare(dayOf(a));
@@ -272,13 +272,7 @@ export const refund: Answerer = (context) => {
   const out = payments(corpus, false);
   const paid = new Set(out.map(({ item }) => titleOf(item).toLowerCase()));
   // Money from somebody who was paid is only a refund when it is no more than that, and later.
-  const isBack = (entry: Entry) =>
-    out.some(
-      (one) =>
-        titleOf(one.item).toLowerCase() === titleOf(entry.item).toLowerCase() &&
-        dayOf(one) <= dayOf(entry) &&
-        Math.abs(one.item.amount?.value ?? 0) >= (entry.item.amount?.value ?? 0),
-    );
+  const isBack = (entry: Entry) => cameBack(entry, out);
   const drop = new Set(
     ["refund", "get", "receiv", "receive", "arrive", "arriv", "come", "yet", "money"].map(stem),
   );

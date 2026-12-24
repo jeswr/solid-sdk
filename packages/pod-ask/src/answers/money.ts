@@ -293,6 +293,24 @@ export function pick(
   };
 }
 
+const payeeOf = ({ item }: Entry) =>
+  item.title
+    .split(/ [·|–-] /u)[0]
+    ?.trim()
+    .toLowerCase() ?? "";
+/** Money from somebody who was paid, no more than that, and later or on the same day. */
+export const cameBack = (entry: Entry, paid: readonly Entry[]): boolean =>
+  value(entry) > 0 &&
+  paid.some(
+    (one) =>
+      payeeOf(one) === payeeOf(entry) &&
+      (one.date?.day ?? "") <= (entry.date?.day ?? "") &&
+      -value(one) >= value(entry) &&
+      one.item.amount?.currency === entry.item.amount?.currency,
+  );
+const allOut = (corpus: Corpus) =>
+  corpus.entries.filter((entry) => entry.item.kind === "transaction" && value(entry) < 0);
+
 export const spending: Answerer = (context) => {
   const { corpus, reading, claims } = context;
   const { full, period } = reading;
@@ -409,7 +427,19 @@ export const spending: Answerer = (context) => {
   const pay = wages
     ? back.filter(({ item }) => /\b(?:salary|wages?|pay)\b/iu.test(item.group ?? ""))
     : [];
-  const chosen = pay.length ? pay : income ? back : out;
+  // What is earned is not a present, and not what a shop gave back.
+  const earning = income && /\bearn/u.test(full);
+  const unearned = earning
+    ? back.filter(
+        (entry) =>
+          /\b(?:gifts?|presents?|refunds?)\b/iu.test(
+            `${entry.item.title} ${entry.item.group ?? ""}`,
+          ) || cameBack(entry, allOut(corpus)),
+      )
+    : [];
+  const earned = back.filter((entry) => !unearned.includes(entry));
+  const chosen = pay.length ? pay : income ? (earned.length ? earned : back) : out;
+  const leftOut = income && chosen === earned ? unearned : [];
   const byDate = [...chosen].sort((a, b) => (b.date?.at ?? 0) - (a.date?.at ?? 0));
   const { today } = corpus.calendar;
   const topic = typed(reading, terms);
@@ -586,8 +616,20 @@ export const spending: Answerer = (context) => {
   // Without a subject, what came in is a refund only when it is from somebody who was paid.
   const payees = new Set(chosen.map(({ item }) => item.title));
   const refunds = terms.length ? back : back.filter(({ item }) => payees.has(item.title));
+  // "Peak & Pine · Refund" is money back for the shoes from Peak & Pine.
+  const alsoBack = income
+    ? []
+    : pool.filter((entry) => !refunds.includes(entry) && cameBack(entry, chosen));
   if (!income && !outside && refunds.length)
     text.push(`You also got ${written(totals(refunds))} back.`);
+  if (!income && !outside && alsoBack.length)
+    text.push(
+      `${listed(alsoBack.map((entry) => quote(titleOf(entry.item), 80)))} paid ${written(totals(alsoBack))} back.`,
+    );
+  if (leftOut.length)
+    text.push(
+      `That leaves out ${written(totals(leftOut))} that looks like gifts or refunds: ${listed(leftOut.map((entry) => quote(titleOf(entry.item), 80)))}.`,
+    );
   return measured(result("total", text.join(" "), byDate, understood), sumOf(chosen, !cost));
 };
 export function say(period: Period | undefined): string {
