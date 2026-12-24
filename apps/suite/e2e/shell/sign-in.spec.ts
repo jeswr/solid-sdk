@@ -135,6 +135,10 @@ test("unsafe next cannot redirect the demo outside the suite", async ({ page }) 
 });
 
 test("expired sessions keep content inert until reauthentication or signout", async ({ page }) => {
+  // The storage answers: one that can't be reached has another message, and no sign-in.
+  await page.route("https://example.org/storage/**", (route) =>
+    route.fulfill({ status: 401, headers: { "access-control-allow-origin": "*" } }),
+  );
   await page.goto("/signin");
   await page.getByRole("textbox", { name: "Account ID", exact: true }).fill("https://example.org/");
   await page.getByRole("button", { name: "Continue", exact: true }).click();

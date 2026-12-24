@@ -54,13 +54,18 @@ function itemOf(url: string, folders: ReadonlyMap<string, string>): Item | undef
  * Whether Chat gave this access and takes it away again: it follows the room's member list, so
  * access removed only here would come back with the next change to the members. Rooms without
  * member folders and direct messages have no Remove in Chat, so their switch works here.
+ *
+ * In a room with member folders, `#members` never holds Append (`buildRoomAcl`), so the rule says
+ * which kind of room it is even when the check stopped before it reached those folders.
  */
 function followsMembers(line: PermissionLine, room: string, urls: readonly string[]): boolean {
+  const folders = urls.some((url) => url.startsWith(`${room}members/`));
   return (
     !/\/dm-[a-f\d]{16}\/$/.test(room) &&
-    urls.some((url) => url.startsWith(`${room}members/`)) &&
-    line.resources.some(({ node, source }) =>
-      [`${source}#members`, `${source}#writer`].includes(node),
+    line.resources.some(
+      ({ node, source, modes }) =>
+        (node === `${source}#members` && (folders || !modes.includes("append"))) ||
+        (node === `${source}#writer` && folders),
     )
   );
 }
@@ -75,6 +80,28 @@ function roleIn(line: PermissionLine, folder: string) {
   return role === "viewer" && roleForModes(comments) !== "viewer" ? "commenter" : role;
 }
 
+interface Group {
+  item: Item;
+  inChat: boolean;
+  lines: PermissionLine[];
+}
+const covers = (line: PermissionLine, item: Item) => line.resources.some((r) => r.url === item.url);
+
+/**
+ * Two purposes are two shares, and so are two rules on the item itself of which one states a
+ * purpose: one switch must not take both. Only the parts beside an item that state none go with it.
+ */
+function byPurpose([key, group]: [string, Group]): [string, Group][] {
+  const stated = ({ purpose }: PermissionLine) => (purpose ? JSON.stringify(purpose) : "");
+  const purposes = new Set(group.lines.map(stated).filter(Boolean));
+  const direct = new Set(group.lines.filter((line) => covers(line, group.item)).map(stated));
+  if (purposes.size < 2 && direct.size < 2) return [[key, group]];
+  return [...new Set(group.lines.map(stated))].map((purpose) => [
+    JSON.stringify([key, purpose]),
+    { ...group, lines: group.lines.filter((line) => stated(line) === purpose) },
+  ]);
+}
+
 /** Join a row's lines that cover one document with its folder, or one chat room. */
 export function joinItems(
   row: AgentRow,
@@ -83,10 +110,11 @@ export function joinItems(
   ctx: {
     classify(url: string): Classification | undefined;
     nameOf?(url: string): string | undefined;
+    truncated?: boolean;
   },
 ): void {
   const urls = nodes.map((node) => node.url);
-  const groups = new Map<string, { item: Item; inChat: boolean; lines: PermissionLine[] }>();
+  const groups = new Map<string, Group>();
   for (const line of row.lines) {
     // Access given by a folder further up covers more than this item, so it stays apart.
     const items = line.resources.map((r) => itemOf(r.inheritedFrom ?? r.url, folders));
@@ -105,19 +133,14 @@ export function joinItems(
     group.lines.push(line);
     groups.set(key, group);
   }
-  for (const [key, { item, inChat, lines }] of groups) {
-    const purposes = new Set(
-      lines.flatMap(({ purpose }) => (purpose ? [JSON.stringify(purpose)] : [])),
-    );
-    const covers = (line: PermissionLine) => line.resources.some((r) => r.url === item.url);
-    // Two stated purposes are two shares. A document's line on its own already says it all.
-    if (purposes.size > 1 || (item.kind === "document" && lines.length === 1 && lines.some(covers)))
+  for (const [key, { item, inChat, lines }] of [...groups].flatMap(byPurpose)) {
+    // A document's line on its own already says it all.
+    if (item.kind === "document" && lines.length === 1 && covers(lines[0] as PermissionLine, item))
       continue;
     // The document or room itself first: it is what the rest is part of, and it is closed first.
-    const [first, ...rest] = [...lines].sort((a, b) => Number(covers(b)) - Number(covers(a))) as [
-      PermissionLine,
-      ...PermissionLine[],
-    ];
+    const [first, ...rest] = [...lines].sort(
+      (a, b) => Number(covers(b, item)) - Number(covers(a, item)),
+    ) as [PermissionLine, ...PermissionLine[]];
     const name = ctx.nameOf?.(item.url);
     const { folderScope: _, ...base } = first;
     const purpose = lines.find((line) => line.purpose)?.purpose;
@@ -140,7 +163,9 @@ export function joinItems(
       item: {
         ...item,
         ...(name ? { name } : {}),
-        ...(item.kind === "document" && !lines.some(covers) ? { kind: "parts" as const } : {}),
+        ...(item.kind === "document" && !lines.some((line) => covers(line, item))
+          ? { kind: "parts" as const }
+          : {}),
         ...(inChat ? { inChat: true as const } : {}),
       },
       inherited: lines.every((line) => line.inherited),
@@ -150,6 +175,9 @@ export function joinItems(
       item.kind === "room"
         ? roleForModes(joined.modes)
         : roleIn(joined, `${item.url.slice(0, -4)}/`);
+    // Each member writes in a folder of their own, which the check may not have reached.
+    if (inChat && ctx.truncated && joined.role === "viewer" && joined.item)
+      joined.item.unsure = true;
     row.lines = row.lines
       .map((line) => (line === first ? joined : line))
       .filter((line) => !rest.includes(line));

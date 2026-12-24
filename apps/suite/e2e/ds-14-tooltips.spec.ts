@@ -145,6 +145,8 @@ test("Back, shell toggles and pane close tooltips; a sheet closes with one Escap
 }, info) => {
   await page.goto("/dev/components/top-bar");
   await expect(page).toHaveTitle("My Drive · Drive · Solid Suite");
+  // The sidebar's state is read below, and settles once the page is ready.
+  await expect(page.locator("html[data-fixtures-hydrated]")).toHaveCount(1);
   const narrow = (info.project.use.viewport?.width ?? 1280) < 1024;
   if ((info.project.use.viewport?.width ?? 1280) < 768) {
     const back = page.getByRole("link", { name: "Back to fixtures" });

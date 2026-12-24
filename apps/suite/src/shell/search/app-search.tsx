@@ -22,6 +22,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { SuiteFrameProps } from "@/components/interim-shell/suite-frame";
+import { useBackLayer } from "../lib/back-layer";
 import { searchPageHref } from "../lib/search-results";
 import { runSearch, type SearchOutcome } from "../lib/search-run";
 import { ShellLink, useShellNavigate } from "../shell-link";
@@ -90,9 +91,14 @@ const EVERYWHERE = "\u0000all";
  */
 function SearchBoxWithSuite({ app, search, onLeave }: AppSearchProps & { onLeave?: () => void }) {
   const [value, setValue] = useState(search.query ?? "");
-  useEffect(() => setValue(search.query ?? ""), [search.query]);
   const [expanded, setExpanded] = useState(false);
   const [everywhere, setEverywhere] = useState(false);
+  const elsewhere = useRef(false);
+  elsewhere.current = everywhere;
+  useEffect(() => {
+    // Words meant for the whole suite are not the page's to change.
+    if (!elsewhere.current) setValue(search.query ?? "");
+  }, [search.query]);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const navigate = useShellNavigate();
@@ -183,6 +189,8 @@ function SearchBoxWithSuite({ app, search, onLeave }: AppSearchProps & { onLeave
             enabled={!everywhere}
             onToggle={() => {
               setEverywhere(!everywhere);
+              // The words no longer filter this page, or do so again.
+              if (!onLeave) search.onChange?.(everywhere ? value : "");
               setExpanded(true);
               input.current?.focus();
             }}
@@ -260,6 +268,7 @@ export function AppSearch({ app, search }: AppSearchProps) {
     left.current = true;
     setOpen(false);
   };
+  useBackLayer(phone && open, () => setOpen(false));
   if (!phone) return <SearchBoxWithSuite app={app} search={search} />;
   return (
     <Sheet open={open} onOpenChange={setOpen}>

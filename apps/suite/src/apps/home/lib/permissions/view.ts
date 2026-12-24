@@ -54,7 +54,7 @@ export interface AccessLeft {
   /** Chat rooms that still list this person as a member, by name. */
   rooms?: readonly string[];
 }
-type Place = PermissionLine["resources"][number];
+type Place = Pick<PermissionLine["resources"][number], "url" | "scope">;
 /**
  * Whether a grant on one of these places reaches the other. A grant on a folder's own resource
  * reaches its listing only, and one on its members leaves the listing out.
@@ -108,6 +108,24 @@ export function accessLeft(
     ...(rooms.length ? { rooms } : {}),
   };
 }
+/** Where a line reaches, with the document or room its places belong to. */
+const reach = ({ item, resources }: PermissionLine) => [
+  ...(item ? [{ url: item.url }] : []),
+  ...resources,
+];
+/** The row's other access to what this line covers, which stays when only the line is removed. */
+export function keptLines(
+  row: AgentRow,
+  line: PermissionLine,
+  removed: Readonly<Record<string, unknown>>,
+): PermissionLine[] {
+  return row.lines.filter(
+    (other) =>
+      other.key !== line.key &&
+      !removed[other.key] &&
+      reach(other).some((held) => reach(line).some((place) => overlaps(held, place))),
+  );
+}
 const listed = (names: readonly string[]) => new Intl.ListFormat("en").format(names);
 /** What a removal doesn't cover, in plain words; "" when it covers everything found. */
 export function leftText(name: string, left: AccessLeft | undefined): string {
@@ -154,7 +172,17 @@ const APP_FOLDERS: Readonly<Record<string, string>> = {
   whiteboards: "Whiteboard",
 };
 
+/** The top folder is no kind of data, whatever happens to be in it. */
+function topFolder({ folderScope, resources }: PermissionLine, storage: string) {
+  if (!resources.length || resources.some(({ url }) => url !== storage)) return undefined;
+  return folderScope === "resource" || resources.every(({ scope }) => scope === "resource")
+    ? "Top folder"
+    : "Whole pod";
+}
+
 export function dataTypeLabel(line: PermissionLine, storage: string): string {
+  const top = topFolder(line, storage);
+  if (top) return top;
   if (line.dataType) return line.dataType.label;
   // Binary files and app folders can have no primary subject to classify. The folder says which
   // app they belong to, relative to the pod root wherever the pod is mounted.
@@ -205,8 +233,11 @@ export function placesText(lines: readonly PermissionLine[], storage: string): s
   for (const { item, resources } of lines)
     if (item?.kind !== "parts") for (const { url } of resources) partly.delete(url);
   const urls = [...places.keys()];
+  const roots = lines.flatMap(({ resources }) => resources.filter(({ url }) => url === storage));
+  const listing = roots.length > 0 && roots.every(({ scope }) => scope === "resource");
   const found = urls.flatMap((url) => {
-    const name = placeName(url, storage, places.get(url));
+    const name =
+      url === storage && listing ? "your top folder" : placeName(url, storage, places.get(url));
     return name
       ? [{ url, name: partly.has(url) ? `the edits, pictures and comments of ${name}` : name }]
       : [];
@@ -272,11 +303,13 @@ const nameIn = (row: AgentRow, url: string) =>
 function dataText(lines: readonly PermissionLine[], storage: string): string {
   const types = new Map<string, PermissionLine[]>();
   for (const line of lines) {
-    const label = dataTypeLabel(line, storage);
+    // "Whole pod" says all there is to say.
+    const label = topFolder(line, storage)?.toLowerCase() ?? dataTypeLabel(line, storage);
     types.set(label, [...(types.get(label) ?? []), line]);
   }
   return [...types]
     .map(([label, held]) => {
+      if (held.every((line) => topFolder(line, storage))) return label;
       // One half of a folder's access: the rest of it stays, so say which half.
       const [only] = held;
       const scope = held.length === 1 && only ? folderScopeLabel(only, storage) : undefined;
@@ -343,15 +376,25 @@ export function consequenceText(
   name: string,
   storage: string,
   caps?: LabelCaps,
+  /** Other access to the same things (`keptLines`), which this leaves in place. */
+  kept: readonly PermissionLine[] = [],
 ): string {
   const purpose = purposeText(line, caps);
+  const data = dataText([line], storage);
+  if (kept.length) {
+    const ends = purpose
+      ? `${purpose} will stop working in ${name}`
+      : `This ends one way ${name} can open your ${data}`;
+    return `${ends}. ${name} still has access to your ${dataText(kept, storage)}`;
+  }
   return purpose
     ? `${purpose} will stop working in ${name}`
-    : `${name} will lose access to your ${dataText([line], storage)}`;
+    : `${name} will lose access to your ${data}`;
 }
 
 /** What the access lets someone do, as the line says it. */
 export function lineRole(line: PermissionLine): string {
+  if (line.item?.unsure) return "Can read, and may be able to send messages";
   return line.item?.kind === "room" && line.role !== "viewer" && line.role !== "manager"
     ? "Can read and send messages"
     : roleLabel(line.role);
@@ -360,6 +403,10 @@ export function lineRole(line: PermissionLine): string {
 export function dataTypeLabels(row: AgentRow, storage: string): string[] {
   return [...new Set(row.lines.map((line) => dataTypeLabel(line, storage)))];
 }
+
+/** Said where the only public access is what the account came with (`isSetUpOnly`). */
+export const SET_UP_PUBLIC =
+  "This is how your account was set up. Your profile is public so people can find you.";
 
 /** Said wherever public access to the groups folder is left in place. */
 export const GROUPS_STAY_PUBLIC =

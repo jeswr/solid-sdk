@@ -68,6 +68,8 @@ export interface PermissionItem {
   name?: string;
   /** Follows the room's member list, so it is taken away in Chat. */
   inChat?: true;
+  /** The check stopped early, so this access may include more than was found. */
+  unsure?: true;
 }
 export interface AgentRow {
   members?: string[];
@@ -88,7 +90,13 @@ export interface PermissionsSnapshot {
   unchecked?: string[];
   /** The access records folder isn't proven owner-only, so its records were not used. */
   recordsUntrusted?: boolean;
-  summary: { apps: number; people: number; publicItems: number };
+  summary: {
+    apps: number;
+    people: number;
+    publicItems: number;
+    /** How many of `publicItems` every account has public, such as the profile (`set-up.ts`). */
+    publicSetUp?: number;
+  };
 }
 export interface GrantRecord {
   created?: string;

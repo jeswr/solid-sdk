@@ -257,6 +257,7 @@ export function PermissionsPage() {
                       row={row}
                       binding={binding}
                       storage={session.storageUrl}
+                      webId={session.webId}
                       view={preferences.view}
                       technical={preferences.technical}
                     />

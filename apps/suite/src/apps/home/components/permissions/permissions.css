@@ -60,7 +60,7 @@
   background: var(--surface);
   overflow: clip;
 }
-.hm-permission-card[data-pseudo] {
+.hm-permission-card[data-pseudo]:not([data-set-up]) {
   border-color: var(--warning);
   background: color-mix(in oklch, var(--warning) 14%, var(--surface));
 }
