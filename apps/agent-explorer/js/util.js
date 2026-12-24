@@ -516,10 +516,8 @@
           ) {
             throw new Error("The trace file does not match the explorer index.");
           }
-          t = prepareTrace(Object.assign({}, index, t));
-          return Ax.linked.load(t, index.traceUrl).then(function () {
-            return t;
-          });
+          // Its linked RDF table is several times its size, and waits for a reader to open it.
+          return prepareTrace(Object.assign({}, index, t));
         })
         .catch(function (error) {
           traceLoads.delete(index.key); // an explicit retry may try again

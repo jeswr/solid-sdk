@@ -1307,10 +1307,21 @@ test("Explore keeps the inspector open when a shared table is unavailable", asyn
   for (const name of ["diagram", "phone"])
     vm.runInContext(readFileSync(root + "js/" + name + ".js", "utf8"), setup.context);
   const { E, container, node } = exploreDOM(setup);
-  await E.mount(container, { scenario: "age-check" });
+  const { seq } = trace.events.find((e) => e.kind === "check" && e.linked?.length);
+  await E.mount(container, { scenario: "age-check", seq });
+  assert.deepEqual(requests, [traceUrl]);
+  const linked = () => node("#inspector").innerHTML.split('<details class="rdf-linked"')[1];
+  assert.match(linked(), /Loading/);
+  // Opening the group asks for the table, and failing does not ask again by itself.
+  const open = { target: { open: true, matches: (s) => s.includes("linked"), contains: () => false } };
+  node("#inspector").toggle(open);
+  await new Promise(setImmediate);
+  node("#inspector").toggle(open);
+  await new Promise(setImmediate);
   assert.deepEqual(requests, [traceUrl, "data/traces/linked/age-check--baseline.json"]);
+  assert.match(linked(), /^ open>/);
   assert.match(node("#inspector").innerHTML, /The linked RDF views could not be loaded\./);
-  assert.match(node("#inspector").innerHTML, /Step 1 of /);
+  assert.match(node("#inspector").innerHTML, /Step \d+ of /);
   E.unmount();
 });
 

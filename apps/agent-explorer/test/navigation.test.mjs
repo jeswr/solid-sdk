@@ -719,6 +719,51 @@ test("navigation anchors exist in the bundled production views", async (t) => {
     },
   );
 
+  await t.test(
+    "the linked RDF table loads when a reader first opens it, and only then",
+    async (st) => {
+      const site = await openSite(dataDir);
+      if (site.skip) return st.skip(site.skip);
+      try {
+        const page = await site.page("home", 1440);
+        const tables = [];
+        page.on("request", (request) => {
+          if (request.url().includes("/linked/")) tables.push(new URL(request.url()).pathname);
+        });
+        const group = page.locator("#inspector .rdf-linked");
+        await page.evaluate(() =>
+          window.AX.go(
+            "#/explore?scenario=mortgage-main&config=baseline&step=11&seq=244&level=checks",
+          ),
+        );
+        await group.waitFor();
+        assert.equal(await group.evaluate((box) => box.open), false);
+        assert.deepEqual(tables, []);
+        // With the table out of reach the reader is told, and opening it again tries again.
+        await page.route("**/linked/**", (route) => route.abort());
+        await group.locator("summary").click();
+        await group.getByText("could not be loaded").waitFor();
+        assert.equal(tables.length, 1);
+        await page.unroute("**/linked/**");
+        await group.locator("summary").click();
+        await group.locator("summary").click();
+        await group.getByRole("heading", { name: "Recorded as" }).waitFor();
+        assert.deepEqual(tables, Array(2).fill("/data/traces/linked/mortgage-main--baseline.json"));
+        assert.ok(await group.locator("summary").evaluate((s) => s === document.activeElement));
+        // It stays open from one event to the next, and the table is not asked for again.
+        await page.evaluate(() =>
+          window.AX.go(
+            "#/explore?scenario=mortgage-main&config=baseline&step=11&seq=226&level=checks",
+          ),
+        );
+        await group.getByRole("heading", { name: "The rule as policy" }).waitFor();
+        assert.equal(tables.length, 2);
+      } finally {
+        await site.close();
+      }
+    },
+  );
+
   await t.test("letter-suffixed clause IDs render lowercase anchors", () => {
     const { html } = ax.markdown(
       "- **UNS-13a. A prose answer.** An agent MAY answer.\n\n- **UNS-13. Say what it is.**\n",
