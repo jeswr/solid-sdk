@@ -14707,7 +14707,11 @@ export class AgentRuntime {
         }
         if (!ready) {
           // Nothing left: give back the action slot and any payment held for this release.
+          const reached = this.state.conversations[conv.id];
           rollbackStagedRelease(entry);
+          // Only a withdrawal reopens its conversation. Any other message keeps the phase it
+          // reached, and recovery settles a receipt that can no longer be sent.
+          if (!withdrawal && reached) this.saveConversation(reached);
           try {
             abortPayment?.("record-unavailable");
             if (withdrawal)
