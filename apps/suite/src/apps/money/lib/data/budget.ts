@@ -156,18 +156,44 @@ export function budgetMove(assignments: readonly Allocation[], { from, to, amoun
   };
 }
 
-/** Income and descendants of Income are reserved for inflows, not spending envelopes. */
+/** Whether a category is income by its name alone, as all were before the fact was stored. */
+export const namedIncome = (label: string) => label.trim().toLowerCase() === "income";
+/**
+ * Income and what is under it is reserved for inflows, not spending envelopes. What a category
+ * itself says goes first, so its name can change and it can move.
+ */
 export function incomeCategoryIds(categories: readonly Category[]): Set<string> {
   const ids = new Set<string>();
   function walk(nodes: ReturnType<typeof categoryTree>, income: boolean) {
     for (const node of nodes) {
-      const isIncome = income || node.label.trim().toLowerCase() === "income";
+      const isIncome = node.income ?? (income || namedIncome(node.label));
       if (isIncome) ids.add(node.id);
       walk(node.children, isIncome);
     }
   }
   walk(categoryTree(categories), false);
   return ids;
+}
+
+/**
+ * The categories after a change, with income stated where only a name or a place said it: on one
+ * named Income, and on one that was income and has a new name or place that no longer says so.
+ * The ones under them keep following their parent.
+ */
+export function withIncomeStated(
+  before: readonly Category[],
+  after: readonly Category[],
+): Category[] {
+  const was = incomeCategoryIds(before);
+  const now = incomeCategoryIds(after);
+  return after.map((row) => {
+    if (row.income !== undefined) return row;
+    const old = before.find(({ id }) => id === row.id);
+    const changed = old && (old.label !== row.label || old.parent !== row.parent);
+    return namedIncome(row.label) || (changed && was.has(row.id) && !now.has(row.id))
+      ? { ...row, income: true }
+      : row;
+  });
 }
 
 /**

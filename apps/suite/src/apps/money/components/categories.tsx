@@ -7,7 +7,12 @@ import { type Category, type CategoryNode, categoryTree } from "@jeswr/solid-mon
 import { Button, EditableText, EmptyState, IconButton, Input, toast } from "@jeswr/suite-ui";
 import { ChevronDown, ChevronRight, FolderInput, Plus, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
-import { assertIncomeKept, incomeCategoryIds } from "../lib/data/budget";
+import {
+  assertIncomeKept,
+  incomeCategoryIds,
+  namedIncome,
+  withIncomeStated,
+} from "../lib/data/budget";
 import { reparent, saveCategories, usesCategory } from "../lib/data/categories";
 import { storeOf } from "../lib/data/container";
 import { deleteUnusedCategory, mergeCategory, withCategoryBack } from "../lib/data/merge-category";
@@ -35,19 +40,26 @@ export function CategoriesScreen() {
   const [name, setName] = useState("");
   const [parent, setParent] = useState("root");
   const [replacement, setReplacement] = useState("none");
+  /** What the person said about income in the dialog, once they have. */
+  const [counts, setCounts] = useState<boolean>();
   const [error, setError] = useState("");
   const roots = categoryTree(money.categories);
+  const income = incomeCategoryIds(money.categories);
   const open = (value: typeof dialog) => {
     setDialog(value);
     setName("");
     setError("");
     setParent(value?.parent ?? "root");
     setReplacement("none");
+    setCounts(undefined);
   };
   const save = (next: typeof money.categories) => {
     const changes = next.flatMap((category) => {
       const previous = money.categories.find((c) => c.id === category.id);
-      return !previous || previous.label !== category.label || previous.parent !== category.parent
+      return !previous ||
+        previous.label !== category.label ||
+        previous.parent !== category.parent ||
+        previous.income !== category.income
         ? [{ category, previous }]
         : [];
     });
@@ -64,13 +76,18 @@ export function CategoriesScreen() {
         let row = result[index] as Category;
         if (previous.label !== category.label) row = { ...row, label: category.label };
         if (previous.parent !== category.parent) row = reparent(row, category.parent);
+        if (previous.income !== category.income && category.income !== undefined)
+          row = { ...row, income: category.income };
         result[index] = row;
       }
       return result;
     };
     return money.mutate(
       () => saveCategories(money.session, apply),
-      (snapshot) => ({ ...snapshot, categories: apply(snapshot.categories) }),
+      (snapshot) => ({
+        ...snapshot,
+        categories: withIncomeStated(snapshot.categories, apply(snapshot.categories)),
+      }),
     );
   };
   const focus = (id: string) => {
@@ -143,7 +160,7 @@ export function CategoriesScreen() {
       <div
         key={node.id}
         role="treeitem"
-        aria-label={`${node.label}, ${uses(node.id)}`}
+        aria-label={`${node.label}, ${uses(node.id)}${income.has(node.id) ? ", income" : ""}`}
         aria-level={level}
         aria-posinset={index + 1}
         aria-setsize={nodes.length}
@@ -222,7 +239,10 @@ export function CategoriesScreen() {
                 void save(money.categories.map((c) => (c.id === node.id ? { ...c, label } : c)))
               }
             />
-            <span>{uses(node.id)}</span>
+            <span>
+              {income.has(node.id) ? "Income · " : ""}
+              {uses(node.id)}
+            </span>
           </div>
           <div className="mon-tree-actions">
             <IconButton
@@ -283,7 +303,10 @@ export function CategoriesScreen() {
       "This can't be undone.",
     ].join(" ");
   };
-  const income = incomeCategoryIds(money.categories);
+  /** One under income is income with it; anywhere else it is for the person to say. */
+  const inherits = income.has(parent);
+  const counted =
+    counts ?? (dialog?.kind === "move" ? income.has(dialog.id ?? "") : namedIncome(name));
   /** The category that income would be set aside for, if it went there. */
   const spending =
     deleting && income.has(deleting) && count(deleting) && !income.has(replacement)
@@ -381,6 +404,8 @@ export function CategoriesScreen() {
                 );
                 return;
               }
+              // Said only when it isn't so already, so that what is stored is what was chosen.
+              const said = inherits ? undefined : counts;
               const next =
                 dialog.kind === "add"
                   ? [
@@ -389,10 +414,21 @@ export function CategoriesScreen() {
                         id: `${storeOf(money.session).resolve("categories.ttl")}#${crypto.randomUUID()}`,
                         label: name.trim(),
                         ...(parent === "root" ? {} : { parent }),
+                        ...(said === undefined ? {} : { income: said }),
                       },
                     ]
                   : money.categories.map((c) =>
-                      c.id === dialog.id ? reparent(c, parent === "root" ? undefined : parent) : c,
+                      c.id === dialog.id
+                        ? {
+                            ...reparent(c, parent === "root" ? undefined : parent),
+                            // One that said it isn't income stops saying so under one that is.
+                            ...(inherits && c.income === false
+                              ? { income: true }
+                              : said === undefined
+                                ? {}
+                                : { income: said }),
+                          }
+                        : c,
                     );
               try {
                 categoryTree(next);
@@ -451,6 +487,21 @@ export function CategoriesScreen() {
                 ]}
               />
             )}
+            {dialog?.kind !== "delete" &&
+              (inherits ? (
+                <p className="mon-hint" role="status">
+                  Counts as income, like the category it is under.
+                </p>
+              ) : (
+                <label className="mon-checkbox-label">
+                  <input
+                    type="checkbox"
+                    checked={counted}
+                    onChange={(event) => setCounts(event.target.checked)}
+                  />
+                  Counts as income
+                </label>
+              ))}
             {spending && (
               <p className="mon-hint" role="status">
                 {spending} isn't income, so what came in is set aside for {spending} instead of

@@ -15,7 +15,7 @@ import {
 } from "@jeswr/solid-money";
 import { NS } from "@jeswr/suite-vocab";
 import { DataFactory } from "n3";
-import { assertIncomeKept } from "./budget";
+import { assertIncomeKept, withIncomeStated } from "./budget";
 import { type MoneyClient, storeOf } from "./container";
 import { allTransactions, bulkCategorise, documentOf } from "./ledger";
 import { reconcileMutation } from "./mutations";
@@ -46,7 +46,8 @@ export async function saveCategories(
   const store = storeOf(client);
   const loaded = await store.read("categories.ttl");
   if (createOnly && loaded.exists) return;
-  const categories = change(loaded.document.categories());
+  const before = loaded.document.categories();
+  const categories = withIncomeStated(before, change([...before]));
   categoryTree(categories);
   await writeCategories(client, loaded, categories);
 }
@@ -66,21 +67,29 @@ async function writeCategories(
             (saved) =>
               saved.id === category.id &&
               saved.label === category.label &&
-              saved.parent === category.parent,
+              saved.parent === category.parent &&
+              (category.income === undefined || saved.income === category.income),
           ),
         )
       );
     },
     async () => {
       for (const old of loaded.document.categories()) {
-        for (const predicate of [V.type, V.label, V.parent]) {
+        const gone = !categories.some((category) => category.id === old.id);
+        for (const predicate of [V.type, V.label, V.parent, ...(gone ? [V.concept] : [])]) {
           for (const quad of [
             ...loaded.document.dataset.match(
               DataFactory.namedNode(old.id),
               DataFactory.namedNode(predicate),
             ),
           ]) {
-            if (predicate !== V.type || quad.object.value === V.categoryClass)
+            // What another app says about it, by a type or concept of its own, stays.
+            if (
+              ![V.type, V.concept].includes(predicate as typeof V.type) ||
+              [V.categoryClass, V.income, V.expense].includes(
+                quad.object.value as typeof V.categoryClass,
+              )
+            )
               loaded.document.dataset.delete(quad);
           }
         }
@@ -171,7 +180,7 @@ export async function deleteCategory(client: MoneyClient, id: string, replacemen
           replacement,
           id,
         );
-      await writeCategories(client, loaded, next);
+      await writeCategories(client, loaded, withIncomeStated(categories, next));
     },
     async () => (await storeOf(client).read("categories.ttl")).document.categories(),
   );

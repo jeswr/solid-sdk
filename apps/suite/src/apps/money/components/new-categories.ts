@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { useMemo } from "react";
+import { withIncomeStated } from "../lib/data/budget";
 import { saveCategories } from "../lib/data/categories";
 import {
   newCategoryId,
@@ -18,7 +19,10 @@ export function useNewCategories() {
         const category = { id: newCategoryId(session), label: label.trim() };
         const saved = await mutate(
           () => saveCategories(session, (current) => [...current, category]),
-          (snapshot) => ({ ...snapshot, categories: [...snapshot.categories, category] }),
+          (snapshot) => ({
+            ...snapshot,
+            categories: withIncomeStated(snapshot.categories, [...snapshot.categories, category]),
+          }),
         );
         return saved ? category.id : undefined;
       },
