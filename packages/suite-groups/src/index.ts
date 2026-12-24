@@ -119,7 +119,7 @@ export interface DeletionReview {
   resources: string[];
 }
 export const GROUP_PRIVACY =
-  "Shareable group names and member WebIDs are publicly readable so your Solid server can check group access. Private contact labels stay private.";
+  "Anyone can read the names of your groups and the account IDs of their members: servers need that to check who is in a group. Labels in Contacts stay private.";
 export const GROUP_UNSUPPORTED =
   "Group sharing is available on WAC pods only. ACP and other access systems do not support groups here yet.";
 export const GROUP_TARGET =

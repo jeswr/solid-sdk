@@ -74,6 +74,69 @@ html[data-motion="reduce"] *::after {
   flex-wrap: wrap;
   gap: var(--space-3);
 }
+.settings-groups,
+.settings-group-members,
+.settings-group-shared {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.settings-groups > li {
+  border-top: 1px solid var(--border);
+}
+.settings-groups > li:last-child {
+  border-bottom: 1px solid var(--border);
+}
+.settings-group-row,
+.settings-group-line,
+.settings-group-members li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.settings-group-row h3 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+.settings-group-row h3 button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 56px;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.settings-group-row [aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.settings-group-about {
+  display: block;
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+  font-weight: 400;
+}
+.settings-content .settings-group-form:not([hidden]) {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+.settings-groups .settings-group-form {
+  padding-bottom: var(--space-4);
+}
+.settings-group-members span,
+.settings-group-shared li {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.settings-group-shared {
+  max-height: 40vh;
+  overflow-y: auto;
+}
 .settings-theme {
   flex: 1 1 140px;
   padding: var(--space-3);
