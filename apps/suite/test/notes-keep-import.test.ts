@@ -80,7 +80,7 @@ describe("Keep note bodies", () => {
 
 describe("Keep's formatted text", () => {
   const span = (text: string, style: string) =>
-    `<span style="font-size:7.2pt;color:#000000;font-weight:400;${style}">${text}</span>`;
+    `<span style="font-size:7.2pt;color:black;font-weight:400;${style}">${text}</span>`;
   const line = (inner: string) => `<p dir="ltr" style="line-height:1.38">${inner}</p>`;
   const body = (html: string, text: string) =>
     keepBodyHtml(draft({ body: { kind: "text", text, html } }));
