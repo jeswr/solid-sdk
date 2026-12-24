@@ -88,6 +88,20 @@ it("leaves a comment waiting while a conversation or the board is full", () => {
   const crowded = withThreads(empty, many as never);
   expect(hear(crowded, [question])).toBe(crowded);
 });
+it("leaves room for drawing however much viewers write", () => {
+  const long = { ...question.message, text: "x".repeat(5000) };
+  const many = Array.from({ length: 300 }, (_, i) => ({
+    ...question,
+    name: `${i}.json`,
+    place: { ...question.place, id: `t${i}` },
+    message: { ...long, id: `m${i}` },
+  }));
+  const board = hear(empty, many);
+  expect(threadsOf(board).length).toBeGreaterThan(150);
+  expect(JSON.stringify(threadsOf(board)).length).toBeLessThan(1.1 * 1024 * 1024);
+  // The others wait, and a short one still fits.
+  expect(heardOf(board)).toHaveLength(threadsOf(board).length);
+});
 it("keeps both people's record of what has been taken in", () => {
   const mine = hear(empty, [question]);
   const theirs = withHeard(empty, ["other.json"]);
@@ -171,6 +185,38 @@ it("ignores what is no comment, and waits for one that is out of reach", async (
   down = false;
   expect(await remarks.list()).toHaveLength(2);
 });
+it("is not stopped by hundreds of files that are no comment, and names them for clearing", async () => {
+  const { fetch } = pod();
+  await putFolder(fetch as Fetch);
+  for (let i = 0; i < 301; i++)
+    await fetch(`${FOLDER}0-${i}.txt`, {
+      method: "PUT",
+      headers: { "content-type": "text/plain" },
+      body: "junk",
+    });
+  const remarks = new BoardRemarks(FOLDER, fetch as Fetch);
+  await remarks.post(question);
+  expect(await remarks.list()).toEqual([]);
+  expect(await remarks.list()).toHaveLength(1);
+  expect(remarks.useless()).toHaveLength(301);
+});
+it("asks again when the first answer about access is lost", async () => {
+  let asked = 0;
+  const remarks = new BoardRemarks(FOLDER, async () => {
+    if (!asked++) throw new TypeError("offline");
+    return new Response(null, { headers: { "wac-allow": 'user="read append"' } });
+  });
+  expect(await remarks.open()).toBe(true);
+});
+it("closes the folder to everyone but the board's owner", async () => {
+  const calls: string[] = [];
+  const remarks = new BoardRemarks(FOLDER, async (input, init) => {
+    calls.push(`${init?.method} ${input}`);
+    return new Response(null, { status: 404 });
+  });
+  await remarks.close();
+  expect(calls).toEqual([`DELETE ${FOLDER}.acl`]);
+});
 it.each([
   ['user="read append"', true],
   ['user="read write"', true],
@@ -203,6 +249,12 @@ const box = {
   list: vi.fn(async (): Promise<Remark[] | null> => []),
   post: vi.fn(async (_remark: Remark) => {}),
   clear: vi.fn(async (_names: readonly string[]) => {}),
+  useless: vi.fn((): string[] => []),
+};
+const board = {
+  now: vi.fn((): Scene => empty),
+  current: vi.fn(async () => true),
+  stored: undefined as (() => Scene | null) | undefined,
 };
 beforeEach(() => {
   vi.clearAllMocks();
@@ -213,7 +265,7 @@ const fail = (code: ConstructorParameters<typeof StorageError>[0]) =>
   new StorageError(code, { url: FOLDER, method: "POST" });
 
 it("sends a comment again until the pod has it, and says so only once", async () => {
-  const post = new RemarkPost(box, told);
+  const post = new RemarkPost(box, told, board);
   box.post.mockRejectedValue(new TypeError("offline"));
   await post.send(question);
   await post.look();
@@ -225,7 +277,7 @@ it("sends a comment again until the pod has it, and says so only once", async ()
   expect(box.post).toHaveBeenCalledTimes(3);
 });
 it("doesn't send a comment twice when it arrived but the answer was lost, or is still on its way", async () => {
-  const post = new RemarkPost(box, told);
+  const post = new RemarkPost(box, told, board);
   let arrive = () => {};
   box.post.mockReturnValueOnce(new Promise((resolve) => (arrive = resolve)));
   const sending = post.send(question);
@@ -242,7 +294,7 @@ it("doesn't send a comment twice when it arrived but the answer was lost, or is 
   expect(told.found).toHaveBeenCalledWith([answer]);
 });
 it.each(["forbidden", "not-found"] as const)("gives a comment back when it is %s", async (code) => {
-  const post = new RemarkPost(box, told);
+  const post = new RemarkPost(box, told, board);
   box.post.mockRejectedValue(fail(code));
   await post.send(question);
   expect(told.refused).toHaveBeenCalledWith(question);
@@ -250,7 +302,7 @@ it.each(["forbidden", "not-found"] as const)("gives a comment back when it is %s
 });
 it("clears away only what the pod's copy of the board has", async () => {
   let stored: Scene | null = null;
-  const post = new RemarkPost(box, told, () => stored);
+  const post = new RemarkPost(box, told, { ...board, stored: () => stored });
   box.list.mockResolvedValue([question, answer]);
   await post.look();
   stored = empty;
@@ -259,9 +311,47 @@ it("clears away only what the pod's copy of the board has", async () => {
   stored = hear(empty, [question]);
   await post.look();
   expect(box.clear).toHaveBeenCalledWith([question.name]);
+  // What is no comment goes as well.
+  box.useless.mockReturnValueOnce(["junk.txt"]);
+  await post.look();
+  expect(box.clear).toHaveBeenLastCalledWith([question.name, "junk.txt"]);
+});
+it("takes nothing into a board that may be older than the pod's", async () => {
+  // The owner had the board from before the conversation began: an answer in it isn't to a
+  // deleted comment, and was once thrown away as if it were.
+  const post = new RemarkPost(box, told, board);
+  box.list.mockResolvedValue([answer]);
+  board.current.mockResolvedValueOnce(false);
+  await post.look();
+  expect(told.found).not.toHaveBeenCalled();
+  await post.look();
+  expect(told.found).toHaveBeenCalledWith([answer]);
+  // Nothing is asked about a board that has them all.
+  board.current.mockClear();
+  board.now.mockReturnValueOnce(hear(asked, [answer]));
+  await post.look();
+  expect(board.current).not.toHaveBeenCalled();
+});
+it("sends an answer only after what it answers", async () => {
+  const post = new RemarkPost(box, told, board);
+  box.post.mockRejectedValueOnce(new TypeError("offline"));
+  await post.send(question);
+  await post.send(answer);
+  expect(box.post.mock.calls).toEqual([[question]]);
+  box.post.mockRejectedValueOnce(new TypeError("offline"));
+  expect(await post.settle()).toBe(false);
+  expect(box.post.mock.calls).toEqual([[question], [question]]);
+  expect(await post.settle()).toBe(true);
+  expect(box.post.mock.calls.slice(2)).toEqual([[question], [answer]]);
+  // Another conversation doesn't wait for it.
+  box.post.mockRejectedValueOnce(new TypeError("offline"));
+  await post.send(question);
+  const other = { ...answer, place: { ...answer.place, id: "other" } };
+  await post.send(other);
+  expect(box.post).toHaveBeenLastCalledWith(other);
 });
 it("looks one at a time, and less often while there is no folder", async () => {
-  const post = new RemarkPost(box, told);
+  const post = new RemarkPost(box, told, board);
   box.list.mockResolvedValue(null);
   await Promise.all([post.look(), post.look()]);
   expect(box.list).toHaveBeenCalledTimes(1);
@@ -399,6 +489,18 @@ it("still shares a board on a pod that won't make the folder", async () => {
     code: "unsupported",
   });
   expect(await roleOf()).toBe("editor");
+});
+it("still shares a board when the boards folder is shared with someone", async () => {
+  const { adapter, signal, roleOf, when } = await shared();
+  const access = adapter();
+  // The new folder's own access can't be made private then.
+  when((url, method) => method === "PUT" && url === `${FOLDER}.acl`);
+  await access.load(BOARD, signal);
+  expect(access.supportsCommenter).toBe(false);
+  await access.setPerson(BOARD, BOB, "viewer");
+  expect(await roleOf()).toBe("viewer");
+  await access.setPerson(BOARD, BOB, null);
+  expect(await roleOf()).toBeUndefined();
 });
 it("shares with anyone who has the link, who can't comment", async () => {
   const { adapter, signal, policy } = await shared();

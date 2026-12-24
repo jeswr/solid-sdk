@@ -138,7 +138,14 @@ import {
   type Viewport,
   zoomAt,
 } from "../lib/viewport";
-import { arrangeByVotes, removeRound, roundsOf, startRound, withRounds } from "../lib/votes";
+import {
+  arrangeByVotes,
+  choicesOf,
+  removeRound,
+  roundsOf,
+  startRound,
+  withRounds,
+} from "../lib/votes";
 import { type Arrival, BoardAutosave, type SaveState } from "../state/autosave";
 import {
   applyText,
@@ -744,13 +751,17 @@ export function BoardEditor({
           ),
         refused: (remark) => refused.current(remark),
       },
-      owner ? () => writer.stored : undefined,
+      {
+        now: () => current.current.present,
+        current: () => writer.confirm(),
+        stored: owner ? () => writer.stored : undefined,
+      },
     );
     post.current = sender;
     const look = () => void sender.look().catch(() => {});
     look();
     const stop = lookOften(look);
-    const stopWarning = warnBeforeLeaving(() => sender.unsent);
+    const stopWarning = warnBeforeLeaving(() => sender.unsent, { save: () => sender.settle() });
     return () => {
       stop();
       stopWarning();
@@ -2404,6 +2415,21 @@ export function BoardEditor({
               if (!me || !discuss((now) => startRound(now, vote, me))) return;
               setStartingVote(false);
               setSelection([]);
+              // Everything there is to choose from comes into view.
+              const now = current.current.present;
+              const choices = new Set(choicesOf(now, vote.on));
+              const seen = (e: SceneElement) => {
+                const box = elementBounds(e);
+                const [left, top] = [box.x * view.zoom + view.x, box.y * view.zoom + view.y];
+                return (
+                  left >= 0 &&
+                  top >= 0 &&
+                  left + box.width * view.zoom <= size.width &&
+                  top + box.height * view.zoom <= size.height
+                );
+              };
+              const among = now.elements.filter((e) => choices.has(e.id));
+              if (!among.every(seen)) fitTo({ ...now, elements: among });
               setTool("select");
             }}
             onClose={() => setStartingVote(false)}

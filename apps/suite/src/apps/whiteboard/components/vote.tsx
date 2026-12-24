@@ -190,55 +190,65 @@ export function BoardVotes({
     <>
       {/* biome-ignore lint/a11y/noStaticElementInteractions: it only keeps the board's keys from the buttons in it. */}
       <div className="wb-pins" onKeyDown={keys}>
-        {result.map(({ shape, votes }) => {
-          const e = byId.get(shape);
-          const place = e && placeOf(elementBounds(e));
-          if (!place || !inView(place)) return null;
-          const name = shortNameOf(scene, shape);
-          const own = mine.filter((vote) => vote.shape === shape).length;
-          if (!open)
+        {/* In the order of the board while it goes on: most votes first would give the count away. */}
+        {(open ? choicesOf(scene, round.on).map((shape) => ({ shape, votes: 0 })) : result).map(
+          ({ shape, votes }) => {
+            const e = byId.get(shape);
+            const place = e && placeOf(elementBounds(e));
+            if (!place || !inView(place)) return null;
+            const name = shortNameOf(scene, shape);
+            const own = mine.filter((vote) => vote.shape === shape).length;
+            if (!open)
+              return (
+                votes > 0 && (
+                  <span
+                    key={shape}
+                    className="wb-votes"
+                    style={place}
+                    data-best={votes === best ? "" : undefined}
+                    aria-hidden="true"
+                  >
+                    {votes}
+                  </span>
+                )
+              );
             return (
-              votes > 0 && (
+              me && (
                 <span
                   key={shape}
                   className="wb-votes"
                   style={place}
-                  data-best={votes === best ? "" : undefined}
-                  aria-hidden="true"
+                  data-mine={own ? "" : undefined}
                 >
-                  {votes}
+                  {own > 0 && (
+                    <button
+                      type="button"
+                      aria-label={`Take back a vote for ${name}`}
+                      onClick={({ currentTarget }) => {
+                        // This button goes with the last vote for it.
+                        if (own === 1) (currentTarget.nextElementSibling as HTMLElement)?.focus();
+                        onChange((now) => takeVote(now, round.id, shape, me));
+                      }}
+                    >
+                      <Minus size={14} aria-hidden="true" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    aria-label={`Vote for ${name}${own ? `, ${countOf(own, "vote")} from you` : ""}`}
+                    // Not `disabled`, which would drop the focus after the last vote.
+                    aria-disabled={left < 1}
+                    onClick={() =>
+                      left > 0 && onChange((now) => giveVote(now, round.id, shape, me))
+                    }
+                  >
+                    {own || <Vote size={15} aria-hidden="true" />}
+                  </button>
                 </span>
               )
             );
-          return (
-            me && (
-              <span key={shape} className="wb-votes" style={place} data-mine={own ? "" : undefined}>
-                {own > 0 && (
-                  <button
-                    type="button"
-                    aria-label={`Take back a vote for ${name}`}
-                    onClick={({ currentTarget }) => {
-                      // This button goes with the last vote for it.
-                      if (own === 1) (currentTarget.nextElementSibling as HTMLElement)?.focus();
-                      onChange((now) => takeVote(now, round.id, shape, me));
-                    }}
-                  >
-                    <Minus size={14} aria-hidden="true" />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  aria-label={`Vote for ${name}${own ? `, ${countOf(own, "vote")} from you` : ""}`}
-                  // Not `disabled`, which would drop the focus after the last vote.
-                  aria-disabled={left < 1}
-                  onClick={() => left > 0 && onChange((now) => giveVote(now, round.id, shape, me))}
-                >
-                  {own || <Vote size={15} aria-hidden="true" />}
-                </button>
-              </span>
-            )
-          );
-        })}
+          },
+        )}
       </div>
       <section className="wb-vote" aria-label={open ? "Vote" : "Vote result"} onKeyDown={keys}>
         <header>

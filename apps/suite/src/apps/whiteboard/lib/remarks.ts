@@ -15,10 +15,12 @@ import { Container } from "@solid/object";
 import { DataFactory } from "n3";
 import { mapConcurrent } from "@/lib/parallel";
 import { type Remark, readRemark } from "./comments";
+import { boundedText } from "./drawing-io";
 
 /** Other people fill this folder, so what is read from it is bounded. */
 const MOST = 300;
 const LONGEST = 64 * 1024;
+const LONGEST_LIST = 4 * 1024 * 1024;
 
 /** Where the comments of people who only view a board go. */
 export const remarksOf = (descriptor: string) => descriptor.replace(/\.ttl$/, ".comments/");
@@ -47,8 +49,14 @@ export class BoardRemarks {
   }
   /** Whether this person may add a comment. */
   async open(): Promise<boolean> {
+    const ask = () => this.ask(this.folder, { method: "HEAD" });
     try {
-      const allow = wacAllowOf((await this.ask(this.folder, { method: "HEAD" })).headers);
+      // Asked again when there is no answer: this is only looked at when the board is opened.
+      const { headers } = await ask().catch((error) => {
+        if (error instanceof StorageError && error.code !== "invalid-response") throw error;
+        return ask();
+      });
+      const allow = wacAllowOf(headers);
       return !!allow && (allow.append || allow.write);
     } catch {
       return false;
@@ -59,27 +67,34 @@ export class BoardRemarks {
     let urls: string[];
     try {
       const listing = await this.ask(this.folder, { headers: { accept: "text/turtle" } });
-      const dataset = await parseRdf(await listing.text(), listing.headers.get("content-type"), {
-        baseIRI: this.folder,
-      });
+      const dataset = await parseRdf(
+        await boundedText(listing.body, this.folder, LONGEST_LIST),
+        listing.headers.get("content-type"),
+        {
+          baseIRI: this.folder,
+        },
+      );
       urls = [...new Container(this.folder, dataset, DataFactory).contains]
         .map(({ id }) => id)
         .filter((url) => isDirectChild(url, this.folder) && !/\.(?:acl|acr|meta)$/.test(url))
-        .sort()
-        .slice(0, MOST);
+        .sort();
     } catch (error) {
       if (error instanceof StorageError && error.code === "not-found") return null;
       throw error;
     }
     let missed = false;
     for (const url of this.read.keys()) if (!urls.includes(url)) this.read.delete(url);
+    // What is no comment takes no comment's place.
+    urls = urls.filter((url) => this.read.get(url) !== null).slice(0, MOST);
     await mapConcurrent(
       urls.filter((url) => !this.read.has(url)),
       async (url) => {
         try {
-          const text = await (await this.ask(url)).text();
-          this.read.set(url, text.length > LONGEST ? null : readRemark(nameOf(url), text));
-        } catch {
+          const { body } = await this.ask(url);
+          this.read.set(url, readRemark(nameOf(url), await boundedText(body, url, LONGEST)));
+        } catch (error) {
+          if (error instanceof StorageError && error.code === "payload-too-large")
+            return void this.read.set(url, null);
           // Read at the next look: one that is out of reach doesn't hide the others.
           missed = true;
         }
@@ -88,6 +103,10 @@ export class BoardRemarks {
     const found = urls.flatMap((url) => this.read.get(url) ?? []);
     // An answer must not pass for one to a deleted comment while its comment is still to be read.
     return missed ? found.filter(({ begins }) => begins) : found;
+  }
+  /** Files here that are no comment, for the owner to clear away. */
+  useless(): string[] {
+    return [...this.read].filter(([, remark]) => !remark).map(([url]) => nameOf(url));
   }
   async post(remark: Remark): Promise<void> {
     await this.ask(this.folder, {
@@ -100,6 +119,10 @@ export class BoardRemarks {
       }),
       keepalive: true,
     });
+  }
+  /** Takes everyone else's access away, by leaving the folder with only that of the boards folder. */
+  async close(): Promise<void> {
+    await this.ask(`${this.folder}.acl`, { method: "DELETE" }).catch(() => {});
   }
   /** Clears away comments that are in the board now. One that stays is tried again another time. */
   async clear(names: readonly string[]): Promise<void> {

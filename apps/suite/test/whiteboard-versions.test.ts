@@ -3,6 +3,7 @@ import { emptyScene, rectangle, type Scene } from "@jeswr/excalidraw-scene";
 import { StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { remarksOf } from "../src/apps/whiteboard/lib/remarks";
 import { type Board, WhiteboardRepository } from "../src/apps/whiteboard/lib/repository";
 import { BoardVersions, VERSION_EVERY } from "../src/apps/whiteboard/lib/versions";
 import { BoardAutosave } from "../src/apps/whiteboard/state/autosave";
@@ -125,6 +126,77 @@ describe("earlier versions of a board", () => {
     const kept = await files();
     await pod.remove(board);
     for (const url of kept) await expect(storage.head(url)).rejects.toThrow();
+  });
+  it("aren't used up by opening the board again and again", async () => {
+    const start = 1e12;
+    await pod.versions.saved(board, drawing("a"), ANA, start);
+    const again = () => new BoardVersions(storage);
+    await again().saved(board, drawing("b"), ANA, start + MINUTE);
+    expect(await list()).toHaveLength(1);
+    await again().saved(board, drawing("c"), ANA, start + VERSION_EVERY);
+    expect(await list()).toHaveLength(2);
+    // A file with a strange name says nothing about when.
+    await storage.create(pod.versions.folderOf(board) as string, "x", {
+      name: "zebra.txt",
+      contentType: "text/plain",
+    });
+    await again().saved(board, drawing("d"), ANA, start + VERSION_EVERY + MINUTE);
+    expect(await list()).toHaveLength(3);
+    // One that can't be looked at still keeps a version.
+    vi.spyOn(storage, "listAll").mockImplementationOnce(() => {
+      throw new StorageError("network", { url: "x", method: "GET" });
+    });
+    await again().saved(board, drawing("e"), ANA, start + 2 * VERSION_EVERY + MINUTE);
+    expect(await list()).toHaveLength(4);
+  });
+  it("leave no drawing behind without its description", async () => {
+    const lost = await pod.versions.keep(board, drawing("a"), { now: new Date(1e12) });
+    await storage.delete(lost.url, { ifMatch: (await storage.head(lost.url)).etag as string });
+    const fresh = await pod.versions.keep(board, drawing("a"));
+    await storage.delete(fresh.url, { ifMatch: (await storage.head(fresh.url)).etag as string });
+    await pod.versions.keep(board, drawing("b"));
+    const left = await files();
+    expect(left).not.toContain(lost.snapshot);
+    // One that another tab may be keeping just now stays.
+    expect(left).toContain(fresh.snapshot);
+  });
+  it("go with the comments beside the board, once nobody else is let in there", async () => {
+    await pod.versions.keep(board, drawing("a"));
+    const folder = remarksOf(board.descriptor);
+    await storage.create(pod.container, null, { exactUrl: folder, kind: "container" });
+    await storage.create(folder, "{}", { name: "one.json", contentType: "application/json" });
+    const order: string[] = [];
+    const closing = vi.fn(async (descriptor: string) => {
+      await expect(storage.head(descriptor)).rejects.toThrow();
+      await storage.head(folder);
+      // One more arrives just before the folder is closed.
+      order.push("closed");
+    });
+    pod.closeRemarks = closing;
+    const remove = storage.delete.bind(storage);
+    let late = true;
+    vi.spyOn(storage, "delete").mockImplementation(async (url, options) => {
+      if (url === folder && late) {
+        late = false;
+        await storage.create(folder, "{}", { name: "two.json", contentType: "application/json" });
+        throw new StorageError("conflict", { url, method: "DELETE" });
+      }
+      return remove(url, options);
+    });
+    await pod.remove(board);
+    expect(closing).toHaveBeenCalledWith(board.descriptor);
+    expect(order).toEqual(["closed"]);
+    await expect(storage.head(folder)).rejects.toThrow();
+  });
+  it("don't bring a deleted board back when its folders can't be cleared away", async () => {
+    await pod.versions.keep(board, drawing("a"));
+    const listing = vi.spyOn(storage, "listAll").mockImplementation(() => {
+      throw new StorageError("network", { url: "x", method: "GET" });
+    });
+    await pod.remove(board);
+    listing.mockRestore();
+    await expect(storage.head(board.descriptor)).rejects.toThrow();
+    expect((await files()).length).toBeGreaterThan(0);
   });
   it("aren't offered where the storage names files itself", async () => {
     const versions = new BoardVersions(createMemoryStorage({ protocol: "lws" }));

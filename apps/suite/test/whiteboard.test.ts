@@ -1321,6 +1321,14 @@ describe("whiteboard edge cases", () => {
     );
     expect(urls).not.toContain(`${DEMO_ROOT}.whiteboard-storage-description`);
     expect(fetch.mock.calls.every(([, init]) => init?.cache === "no-store")).toBe(true);
+    // Deleting a board takes away the access that people had to the comments beside it.
+    await repo.closeRemarks?.(`${DEMO_ROOT}whiteboards/b1.ttl`);
+    expect(
+      fetch.mock.calls.some(
+        ([input, init]) =>
+          String(input) === `${DEMO_ROOT}whiteboards/b1.comments/.acl` && init?.method === "DELETE",
+      ),
+    ).toBe(true);
   });
 
   it("saves exports through the native file dialog in the native shell", async () => {

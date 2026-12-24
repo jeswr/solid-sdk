@@ -120,24 +120,42 @@ export class BoardVersions {
   /** Lets the oldest go once there are many, or fewer for a board with large pictures. */
   private async clear(folder: string, size: number) {
     const most = Math.max(FEWEST, Math.min(MOST, Math.floor(ROOM / size)));
-    const old = (await this.files(folder))
+    const files = await this.files(folder);
+    const old = files
       .filter((url) => url.endsWith(".ttl") && !url.endsWith(`${NAMED}.ttl`))
       .slice(most);
     for (const url of old) {
       await this.drop(url);
       await this.drop(snapshotOf(url));
     }
+    // A drawing left without its description, and not one being kept just now.
+    for (const url of files)
+      if (
+        url.endsWith(".excalidraw") &&
+        !files.includes(url.replace(/\.excalidraw$/, ".ttl")) &&
+        Date.now() - timeOf(url) > VERSION_EVERY
+      )
+        await this.drop(url);
   }
   /**
    * Told of every save. Keeps the drawing as it was `before`, when somebody starts to change a
    * board and every so often while they go on.
    */
   async saved(board: Board, before: Scene, creator: string, now = Date.now()): Promise<void> {
-    const last = this.kept.get(board.id);
-    if (last !== undefined && now - last < VERSION_EVERY) return;
-    if (!shapeCount(before) || !this.folderOf(board)) return;
+    const recent = () => now - (this.kept.get(board.id) ?? 0) < VERSION_EVERY;
+    if (recent() || !shapeCount(before)) return;
+    const folder = this.folderOf(board);
+    if (!folder) return;
+    const known = this.kept.has(board.id);
     // Noted first, so a pod that refuses isn't asked again at each save.
     this.kept.set(board.id, now);
+    if (!known) {
+      // Opening the board again and again must not use up the versions that are kept.
+      const [newest] = await this.files(folder).catch(() => []);
+      this.kept.set(board.id, Math.min(now, newest ? timeOf(newest) : 0));
+      if (recent()) return;
+      this.kept.set(board.id, now);
+    }
     await this.keep(board, before, { creator, now: new Date(now) }).catch(() => {});
   }
   /** Clears away what was kept beside a board that has been deleted: versions and comments. */
@@ -150,11 +168,24 @@ export class BoardVersions {
   }
   private async removeFolder(folder: string): Promise<void> {
     try {
-      await mapConcurrent(await this.files(folder), (url) => this.drop(url));
-      await this.drop(folder);
+      // Someone may still be adding a comment, and one file that stays must not keep the others.
+      for (let tries = 0; tries < 2; tries++) {
+        await mapConcurrent(await this.files(folder), (url) => this.drop(url).catch(() => {}));
+        const gone = await this.drop(folder).then(
+          () => true,
+          (error) => error instanceof StorageError && error.code === "not-found",
+        );
+        if (gone) return;
+      }
     } catch {
       // The board itself is gone; a leftover here must not bring it back.
     }
   }
 }
+/** When a version was kept, which its name begins with. */
+const timeOf = (url: string) => {
+  const [, day, hour, minute, second] =
+    /\/(\d{4}-\d\d-\d\d)T(\d\d)-(\d\d)-(\d\d)[^/]*$/.exec(url) ?? [];
+  return Date.parse(`${day}T${hour}:${minute}:${second}Z`) || 0;
+};
 const snapshotOf = (url: string) => url.replace(/\.ttl$/, ".excalidraw");

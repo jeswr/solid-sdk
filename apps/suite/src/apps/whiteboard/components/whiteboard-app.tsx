@@ -37,7 +37,7 @@ import { warnRegistrationFailed } from "@/lib/registration-notice";
 import { registerOpenCopy } from "@/lib/session/open-copies";
 import { type PodSession, PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
-import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
+import { leaveBy, mayLeave, warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { useOptionalAccounts } from "@/shell/session/accounts-context";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { seedSamples } from "../demo/sample";
@@ -351,6 +351,10 @@ function Boards({ session }: { session: PodSession }) {
         if (before && !isSameScene(withoutComments(before), withoutComments(whole)))
           void repository?.versions.saved(saved, before, session.webId);
         return saved;
+      },
+      replaced: (board, before, now) => {
+        if (!isSameScene(withoutComments(before), withoutComments(now)))
+          void repository?.versions.saved(board, before, session.webId);
       },
     };
   }, [repository, noteInPod, recover, session.webId]);
@@ -869,6 +873,12 @@ function Boards({ session }: { session: PodSession }) {
     conflicted !== null &&
     missingPictures((dirty.current.get(conflicted.id) ?? conflicted).scene).length > 0;
   const recent = recentBoards(boards);
+  /** Someone else's board may hold a comment that its owner's pod has not taken. */
+  const leave = (id: string | null) => {
+    const go = () => show(id);
+    if (shared && !open) leaveBy(go, () => mayLeave() && go());
+    else go();
+  };
   const sidebar = (
     <div className="wb-sidebar">
       <Button onClick={() => setNaming(true)}>
@@ -876,13 +886,13 @@ function Boards({ session }: { session: PodSession }) {
         New board
       </Button>
       <nav aria-label="Boards">
-        <BoardLink id={null} current={!open && !query} onOpen={show}>
+        <BoardLink id={null} current={!open && !query} onOpen={leave}>
           <LayoutGrid size={16} aria-hidden="true" />
           <span>All boards</span>
         </BoardLink>
         {recent.length > 0 && <h2>Recent</h2>}
         {recent.slice(0, 30).map((item) => (
-          <BoardLink key={item.id} id={item.id} current={item.id === selected} onOpen={show}>
+          <BoardLink key={item.id} id={item.id} current={item.id === selected} onOpen={leave}>
             <Presentation size={16} aria-hidden="true" />
             <span>{item.title}</span>
           </BoardLink>
@@ -922,7 +932,7 @@ function Boards({ session }: { session: PodSession }) {
           files={shared}
           session={session}
           headerSlot={headerSlot}
-          onBack={() => show(null)}
+          onBack={() => leave(null)}
           onCopy={(title, scene) => create(title, scene)}
         />
       </Suspense>

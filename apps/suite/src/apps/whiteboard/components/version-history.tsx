@@ -9,7 +9,7 @@ import {
   DialogTitle,
   Input,
 } from "@jeswr/suite-ui";
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { DocumentVersionPanel } from "@/components/document-version-panel";
 import { dateLocale } from "@/lib/dates";
 import { useDisplayNames } from "@/lib/profile/use-display-names";
@@ -51,9 +51,10 @@ export function VersionHistory({
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const [now] = useState(current);
+  /** The board as it is at this moment: others may draw on it while this is open. */
+  const live = useRef(current);
+  live.current = current;
   const displayName = useDisplayNames((versions ?? []).map(({ creator }) => creator));
-  // The board as it was when this opened: drawing goes on behind it when others change it.
   const reload = useCallback(
     () =>
       history.list().then(setVersions, () => {
@@ -76,7 +77,7 @@ export function VersionHistory({
       live = false;
     };
   }, [version, history]);
-  const scene = version ? (loaded?.url === version.url ? loaded.scene : undefined) : now;
+  const scene = version ? (loaded?.url === version.url ? loaded.scene : undefined) : current;
   const act = (work: () => Promise<void>, failed: string) => {
     if (busy) return;
     setBusy(true);
@@ -109,7 +110,7 @@ export function VersionHistory({
             author: creator && displayName(creator),
             authorId: creator,
           }))}
-          emptyMessage="No earlier versions yet. One is kept when you start to change the board, and every ten minutes while you go on."
+          emptyMessage="No earlier versions yet. One is kept when the board starts to change while you have it open, and every ten minutes while that goes on."
           preview={
             <section className="wb-version-preview" aria-label="The board in this version">
               {scene ? (
@@ -131,7 +132,7 @@ export function VersionHistory({
                     event.preventDefault();
                     if (!name.trim()) return;
                     act(async () => {
-                      await history.keep(now, name);
+                      await history.keep(live.current, name);
                       setName("");
                       await reload();
                     }, "Couldn't keep this version. Try again when you're connected.");
@@ -158,7 +159,11 @@ export function VersionHistory({
                 onClick={() =>
                   scene &&
                   act(async () => {
-                    await history.keep(now);
+                    // What came in while a copy was being kept is kept as well.
+                    for (let kept: Scene | undefined; kept !== live.current; ) {
+                      kept = live.current;
+                      await history.keep(kept);
+                    }
                     onRestore(scene);
                   }, "Couldn't keep the board as it is now, so nothing was restored. Try again when you're connected.")
                 }

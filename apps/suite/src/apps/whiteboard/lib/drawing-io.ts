@@ -87,7 +87,11 @@ export interface DrawingAccess {
   remove(board: Board): Promise<void>;
 }
 /** The public storage API exposes a stream but no bounded text reader. */
-async function boundedText(body: ReadableStream<Uint8Array> | null, url: string): Promise<string> {
+export async function boundedText(
+  body: ReadableStream<Uint8Array> | null,
+  url: string,
+  most: number = LIMITS.bytes,
+): Promise<string> {
   if (!body) return "";
   const reader = body.getReader();
   const decoder = new TextDecoder("utf-8", { ignoreBOM: true, fatal: true });
@@ -98,7 +102,7 @@ async function boundedText(body: ReadableStream<Uint8Array> | null, url: string)
       const { done, value } = await reader.read();
       if (done) return text + decoder.decode();
       size += value.byteLength;
-      if (size > LIMITS.bytes) {
+      if (size > most) {
         throw new StorageError("payload-too-large", { url, method: "GET" });
       }
       text += decoder.decode(value, { stream: true });

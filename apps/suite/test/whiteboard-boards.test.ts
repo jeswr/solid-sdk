@@ -523,6 +523,28 @@ describe("saving a board someone else is saving too", () => {
     await quiet.writer.refresh();
     expect(quiet.arrivals).toHaveLength(0);
   });
+  it("says whether the board here is the one that the pod has now", async () => {
+    const parts = pod();
+    const replaced = vi.fn();
+    const { writer, arrivals } = open(parts, true, { ...parts.repo, replaced });
+    expect(await writer.confirm()).toBe(true);
+    parts.repo.theirs(plus(box("theirs")));
+    // One under way may have had its answer too soon, so it is asked again.
+    const [, current] = await Promise.all([writer.refresh(), writer.confirm()]);
+    expect(current).toBe(true);
+    expect(arrivals).toHaveLength(1);
+    expect(replaced.mock.calls.map(([, before, now]) => [ids(before), ids(now)])).toEqual([
+      [["a"], ["a", "theirs"]],
+    ]);
+    expect(writer.stored).toBe(parts.state.scene);
+    // A pod that can't be reached says nothing about it.
+    vi.spyOn(parts.repo, "version").mockRejectedValueOnce(new Error("offline"));
+    const failing = writer.refresh().catch(() => "failed");
+    expect(await writer.confirm()).toBe(true);
+    expect(await failing).toBe("failed");
+    writer.update(plus(box("theirs"), box("mine")));
+    expect(await writer.confirm()).toBe(false);
+  });
   it("takes in what others draw on a board just made, before anything more is drawn here", async () => {
     const parts = pod();
     const unmade = { ...parts.board, id: "local:1", descriptor: "", blob: "", etag: null };

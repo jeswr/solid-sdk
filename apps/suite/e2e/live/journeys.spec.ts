@@ -494,9 +494,12 @@ test.describe("two people", () => {
     await theirs.getByRole("button", { name: "Comment (C)", exact: true }).click();
     await canvas(theirs).click({ position: { x: 300, y: 300 } });
     await theirs.getByRole("textbox", { name: "Write a comment" }).fill("Is there a window?");
-    const sent = theirs.waitForResponse((answer) => answer.request().method() === "POST");
+    // The first request to a pod is refused until it carries his sign-in.
+    const sent = theirs.waitForResponse(
+      (answer) => answer.request().method() === "POST" && answer.status() === 201,
+    );
     await theirs.keyboard.press("Control+Enter");
-    expect((await sent).status()).toBe(201);
+    await sent;
     const said = /^Comment by .*Is there a window\?/;
     await expect(theirs.getByRole("button", { name: said })).toHaveCount(1);
     await theirs.reload();
@@ -523,8 +526,11 @@ test.describe("two people", () => {
     await theirs.keyboard.press("Control+Enter");
     await page.bringToFront();
     await expect(card(page).getByText("Good, thank you")).toBeVisible();
+    await canvas(page).focus();
+    await page.keyboard.press("o");
+    await page.keyboard.press("Enter");
     await expect(page.locator(".wb-save")).toHaveText("Saved");
-    // An earlier version was kept beside the board, and a deleted board takes both folders along.
+    // What Alice draws next replaces a version that is kept beside the board, and a deleted board takes both folders along.
     await page.getByRole("button", { name: "Board menu", exact: true }).click();
     await page.getByRole("menuitem", { name: "Version history…" }).click();
     const history = page.getByRole("dialog", { name: "Version history" });

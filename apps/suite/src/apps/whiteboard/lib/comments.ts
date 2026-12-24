@@ -83,6 +83,8 @@ export function withThreads(scene: Scene, threads: readonly BoardThread[]): Scen
 /** The names of the comments by viewers that have been taken into the board, the newest last. */
 export const HEARD_KEY = "whiteboardHeard";
 const MOST_HEARD = 500;
+/** Room for comments in a board's file, beyond which viewers' comments wait: drawing needs the rest. */
+const ROOM = 1024 * 1024;
 const TALK = [COMMENTS_KEY, ROUNDS_KEY, HEARD_KEY];
 /** A drawing without what was said about it or voted for, for a copy or a file handed on. */
 export function withoutComments(scene: Scene): Scene {
@@ -254,7 +256,8 @@ export function withHeard(scene: Scene, heard: readonly string[]): Scene {
 }
 /**
  * The board with these comments in it, or the same board when it has them all. Each is taken in
- * once, so one that is deleted from the board afterwards stays deleted.
+ * once, so one that is deleted from the board afterwards stays deleted. `scene` must be the board
+ * as it is in the pod: a conversation missing from an older copy need not have been deleted.
  */
 export function hear(scene: Scene, remarks: readonly Remark[]): Scene {
   const heard = new Set(heardOf(scene));
@@ -265,9 +268,12 @@ export function hear(scene: Scene, remarks: readonly Remark[]): Scene {
       (a, b) => Number(b.begins) - Number(a.begins) || a.message.at.localeCompare(b.message.at),
     );
   const taken: string[] = [];
+  let room = fresh.length ? ROOM - JSON.stringify(threadsOf(scene)).length : 0;
   for (const { name, place, begins, message } of fresh) {
     const thread = threads.get(place.id);
+    const size = JSON.stringify([place, message]).length;
     if (thread?.messages.some(({ id }) => id === message.id)) taken.push(name);
+    else if ((thread || begins) && size > room) continue;
     else if (
       thread ? thread.messages.length < MOST_MESSAGES : begins && threads.size < MOST_THREADS
     ) {
@@ -277,6 +283,7 @@ export function hear(scene: Scene, remarks: readonly Remark[]): Scene {
         resolved: false,
         messages: inOrder([...messages, message], messages[0]?.id),
       });
+      room -= size;
       taken.push(name);
     } else if (!thread && !begins) {
       // An answer in a conversation that has been deleted.
