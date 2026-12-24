@@ -188,6 +188,10 @@
   width: 100%;
   height: 100%;
 }
+/* A press belongs to the link around it: the picture may take the placeholder's place meanwhile. */
+.pho-image > * {
+  pointer-events: none;
+}
 .pho-image-placeholder {
   display: grid;
   place-items: center;

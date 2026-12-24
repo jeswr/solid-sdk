@@ -4,7 +4,7 @@ import { scenes } from "../../test/photos-scenes";
 import { seedDemoSession } from "../demo-session";
 
 /** Holds up or fails requests to the demo's pod, which answers in the page. */
-type Trouble = { slow?: number; fail?: string };
+type Trouble = { slow?: number; fail?: string; hold?: string };
 declare global {
   interface Window {
     photosTrouble?: Trouble;
@@ -29,6 +29,8 @@ test.beforeEach(async ({ page }) => {
           const { slow, fail } = window.photosTrouble ?? {};
           if (fail && new RegExp(fail).test(`${method} ${url}`))
             return new Response(null, { status: 500 });
+          while (method === "GET" && url.includes(window.photosTrouble?.hold ?? "nothing held"))
+            await new Promise((resolve) => setTimeout(resolve, 50));
           if (slow && method === "PUT" && url.includes("/photos/originals/"))
             await new Promise((resolve) => setTimeout(resolve, slow));
           return answer(input, init);
@@ -115,6 +117,21 @@ test("a photo opens, moves on and closes without a connection", async ({ page, c
   await context.setOffline(false);
 });
 
+// The click was lost when the picture took its placeholder's place between press and release.
+test("a photo opens although its picture arrives while it is being pressed", async ({ page }) => {
+  await open(page);
+  await trouble(page, { hold: "/photos/thumbs/" });
+  await page.reload();
+  const tile = page.locator("a[data-photo-ref]").first();
+  await expect(tile.locator(".pho-image-placeholder")).toBeVisible();
+  await tile.hover();
+  await page.mouse.down();
+  await trouble(page, {});
+  await expect(tile.locator("img")).toBeVisible();
+  await page.mouse.up();
+  await expect(page.getByRole("dialog")).toBeVisible();
+});
+
 test("chooses a month or everything, and downloads the choice as one file", async ({ page }) => {
   await open(page);
   await page.getByRole("button", { name: "Select photos", exact: true }).click();
@@ -157,14 +174,15 @@ test("signing out says what is not uploaded yet, and the next sign-in goes on wi
     .getByRole("button", { name: /^Sign out( of all accounts)?$/ })
     .last()
     .click();
-  await expect(page).toHaveURL(/\/welcome/u);
+  // Signing out waits a moment for the photo that is on its way.
+  await expect(page).toHaveURL(/\/welcome/u, { timeout: 15_000 });
   await expect(
     page.getByText(/^\d photos not uploaded yet are still waiting on this device\./),
   ).toBeVisible();
   await expect(page.getByText(/Open Photos to go on/)).toHaveCount(0);
-  await seedDemoSession(page);
   await page.evaluate(() => sessionStorage.setItem("trouble", "{}"));
   await page.goto("/photos");
+  await page.getByRole("button", { name: "Try it with a demo pod" }).click();
   await holds(page, 36);
 });
 
