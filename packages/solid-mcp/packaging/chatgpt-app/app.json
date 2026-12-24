@@ -2,7 +2,7 @@
   "$comment": "AUTHORED-BY Codex GPT-6.1-Sol",
   "descriptor_type": "solid-sdk-preparation-only",
   "display_name": "Solid Pod",
-  "description": "Read and add to the calendar, tasks, notes and links in a pod, look up contacts, search and fetch pod data, archive conversations, and read purpose-limited personal context.",
+  "description": "Read, add to and change the calendar, tasks, contacts, notes and links in a pod, search and fetch pod data, archive conversations, and read purpose-limited personal context.",
   "version": "0.2.0",
   "mcp_server": {
     "transport": "streamable-http",

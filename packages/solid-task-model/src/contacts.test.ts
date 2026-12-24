@@ -510,6 +510,55 @@ describe("n3.Writer IRI-injection hardening (mailto:/tel: are opaque schemes)", 
   });
 });
 
+describe("updateEmails / updatePhones change only what differs", () => {
+  const load = async (body: string) =>
+    new Contact(
+      personSubject(PERSON),
+      new Store([
+        ...(await parseRdf(
+          `@prefix v: <http://www.w3.org/2006/vcard/ns#>. <${personSubject(PERSON)}> a v:Individual; ${body}.`,
+          "text/turtle",
+          { baseIRI: PERSON },
+        )),
+      ]),
+      DataFactory,
+    );
+  const kinds = (contact: Contact, kind: string) =>
+    [...contact.dataset.match(null, null, DataFactory.namedNode(vcard(kind)))].length;
+
+  it("keeps the kind and any unknown data of the values that stay", async () => {
+    const contact = await load(
+      `v:hasTelephone [ a v:Work; v:value <tel:+442079460000>; v:note "Reception" ], [ a v:Fax; v:value <tel:+442079460001> ];
+       v:hasEmail [ a v:Work; v:value <mailto:Carol@Example.org> ], <mailto:old@example.org>`,
+    );
+    contact.updatePhones(["+44 20 7946 0000", "07700900123"]);
+    contact.updateEmails(["carol@example.org", "new@example.org"]);
+    expect(contact.phones.sort()).toEqual(["tel:+442079460000", "tel:07700900123"]);
+    expect(contact.emails.sort()).toEqual(["mailto:Carol@Example.org", "mailto:new@example.org"]);
+    expect([kinds(contact, "Work"), kinds(contact, "Fax")]).toEqual([2, 0]);
+    expect(contact.dataset.match(null, null, DataFactory.literal("Reception")).size).toBe(1);
+    // The number that went took its whole node with it.
+    expect([...contact.dataset].filter(({ object }) => object.value.endsWith("0001"))).toEqual([]);
+  });
+
+  it("clears with an empty list, and never writes a value of another scheme", async () => {
+    const contact = await load("v:hasTelephone <tel:1>; v:hasEmail <mailto:a@example.org>");
+    contact.updatePhones([]);
+    contact.updateEmails(["not an address", "x>y@example.org"]);
+    expect(contact.phones).toEqual([]);
+    expect(contact.emails.every((iri) => !/[<> ]/.test(iri))).toBe(true);
+    contact.updateEmails([]);
+    expect(contact.dataset.size).toBe(1);
+  });
+
+  it("keeps a node that something else also points at", async () => {
+    const contact = await load("v:hasTelephone _:n. _:n v:value <tel:1>. <#other> v:key _:n");
+    contact.updatePhones([]);
+    expect(contact.phones).toEqual([]);
+    expect(contact.dataset.match(null, DataFactory.namedNode(vcard("value"))).size).toBe(1);
+  });
+});
+
 describe("SolidOS-readable triples (the pane reads these)", () => {
   it("a built person carries the exact triples SolidOS reads", () => {
     const store = buildPerson(PERSON, {
