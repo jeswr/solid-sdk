@@ -93,6 +93,59 @@ describe("Tasks cache and pure optimistic helpers", () => {
     expect(listener).toHaveBeenCalled();
     unsubscribe();
   });
+  it("shows a new Inbox while it is being registered, and finishes before start() resolves", async () => {
+    const pod = new Pod();
+    const index = `${storage}settings/privateTypeIndex.ttl`;
+    const held = deferred<Response | undefined>();
+    pod.intercept = (request) =>
+      request.url === index && request.method === "PUT" ? held.promise : undefined;
+    const store = new TaskStore({
+      storage,
+      webId,
+      fetch: pod.fetch,
+      now: () => now,
+      ensurePrivateTasksAccess: pod.ensurePrivateIndexAccess,
+      ensurePrivateIndexAccess: pod.ensurePrivateIndexAccess,
+    });
+    const cache = new TasksCache(store, vi.fn(), webId);
+    let finished = false;
+    const starting = cache.start().then(() => {
+      finished = true;
+    });
+    await vi.waitFor(() => expect(cache.getSnapshot().status).toBe("ready"));
+    const inbox = cache.getSnapshot().projects[0];
+    if (!inbox) throw new Error("Expected Inbox");
+    const task = await cache.createTask(inbox, { title: "Straight away" });
+    expect(task?.etag).toBeTruthy();
+    expect(finished).toBe(false);
+    pod.intercept = undefined;
+    held.resolve(undefined);
+    await starting;
+    expect(pod.files.has(index)).toBe(true);
+    // The screen holds the revision the registration left behind.
+    expect(cache.getSnapshot().projects[0]?.etag).toBe((await store.listProjects())[0]?.etag);
+  });
+  it("refuses like every later open when a new Inbox cannot be registered", async () => {
+    const pod = new Pod();
+    pod.intercept = (request) =>
+      request.url.startsWith(`${storage}settings/`) && request.method === "PUT"
+        ? new Response(null, { status: 403 })
+        : undefined;
+    const store = new TaskStore({
+      storage,
+      webId,
+      fetch: pod.fetch,
+      now: () => now,
+      ensurePrivateTasksAccess: pod.ensurePrivateIndexAccess,
+      ensurePrivateIndexAccess: pod.ensurePrivateIndexAccess,
+    });
+    const cache = new TasksCache(store, vi.fn(), webId);
+    await cache.start();
+    expect(cache.getSnapshot()).toMatchObject({ status: "error", error: { status: 403 } });
+    const again = new TasksCache(store, vi.fn(), webId);
+    await again.start();
+    expect(again.getSnapshot()).toMatchObject({ status: "error", error: { status: 403 } });
+  });
   it("adds a task to a project the pod has not finished creating", async () => {
     // It used to be written under the project's temporary address, which failed with a 404.
     const { cache, failures, store } = await setup();

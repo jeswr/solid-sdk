@@ -78,7 +78,8 @@ async function verifyOwnerOnly(
     const inherited = ownerOnly(parent);
     const preset = file
       ? checkPresetAccess({ storage, url, ownerWebId: owner, acpDialect: "detect" })
-      : true;
+      : Promise.resolve(true);
+    for (const ahead of [inherited, preset]) ahead.catch(() => {});
     if (await exists(storage, parent)) return (await preset) && (await inherited);
     while (parent !== root && !(await exists(storage, parent)))
       parent = new URL("../", parent).href;
