@@ -98,9 +98,9 @@
     }
   ],
   "generated": {
-    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
+    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
     "core": "scripted",
-    "statement": "sha-256:f953f9e9db0f3a27a44d020fad3753e89f1fca36e971ce0e44e6e30d9fc25553"
+    "statement": "sha-256:c0cf24a3a0c71c870b9cb08fc526b56c77aa625b49a6c44789e62f47d9634e90"
   },
   "standIns": [
     {
@@ -278,7 +278,7 @@
       "caption": "The supplier’s bank's bank account owner statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a44d1daa669d8be9758c04aa211855e028a39fd432557e64d42b257d88195c54"
+        "sha-256:4ec16b1940bce1eaf3f305176c15141582175abebf6eb7e458b77a799c1160c0"
       ]
     },
     {
@@ -465,7 +465,7 @@
       "caption": "The staff directory's organization role statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:ebadd840eb5a28ff62a578b5e65bced48ef93befd09d9f8d64db4c21277ab9d3"
+        "sha-256:d34a658840a957e5df812ce2b708ed322cd94dcfb40a0eaef99b5babfeb0660b"
       ]
     },
     {
@@ -648,7 +648,7 @@
       "caption": "The staff directory's organization role statement is admitted.",
       "gateRun": 3,
       "linked": [
-        "sha-256:47d076f6650fe8cf1c0660d8996706bd36a6717470fcb47e872dee47f145d0f9"
+        "sha-256:7034b8febe2c88870d59b7d93cc110386906a49cc1ea725290ff9677179289e6"
       ]
     },
     {
@@ -831,7 +831,7 @@
       "caption": "The staff directory's organization role statement is admitted.",
       "gateRun": 4,
       "linked": [
-        "sha-256:e95dbee3360352dcd4f39989a466a04e7d1b2a99591c8298cc89ef3348500dea"
+        "sha-256:1dfad646100426916fc129809d349fd41f0c36fef72aad17eb3db310a23dbecb"
       ]
     },
     {
@@ -1069,7 +1069,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 1,
       "linked": [
-        "sha-256:1f846d5291bcbfee108233b266d67ca954b9faf268620c15c29de46e856598be"
+        "sha-256:c155da253a7cdb2b04a1c11495faa00f977a4f3e86bb107aec3ba41677e34c1e"
       ]
     },
     {
@@ -1291,7 +1291,7 @@
       "caption": "The separation of duties requirement is not met.",
       "gateRun": 2,
       "linked": [
-        "sha-256:fb5f3f47171b2b091da91b30c75d54485c298770d669f1cfa194a499e2efe543"
+        "sha-256:c8ae1d3b5f148f7d5a2a76fcc2999a3252010a7696624cff68c4af43492bf450"
       ]
     }
   ],

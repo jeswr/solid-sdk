@@ -91,9 +91,9 @@
     }
   ],
   "generated": {
-    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
+    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
     "core": "scripted",
-    "statement": "sha-256:c989fcbdcc3adadb1c7c5201d1af679f00e4735b6051e87310fa4f7ce957c24e"
+    "statement": "sha-256:e435e87d230683d47dde8d497ca6863462a6b9238216c35769e795cadcc7b0c0"
   },
   "standIns": [
     {
@@ -267,7 +267,7 @@
       "caption": "The accounting platform's business accounts statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:001befa88d0263cb0869aabb7503801f21345ad86bfd7e9779bd1504fee0f780"
+        "sha-256:73d6ca5b919caa0fd27c5dcf32bee1890ac64e4110d944c69e180961d845adef"
       ]
     },
     {
@@ -457,7 +457,7 @@
       "caption": "The fictional tax authority's business tax filing statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:8fd1a4e370c83a181f28f96401b97399a6b4ee4b37e2ea0a706d90d8740a4b5b"
+        "sha-256:c089f0a14b4c3efeee7f51dc913f1015eb5109da6bf407c06cc5fe8d8cf5d71b"
       ]
     },
     {
@@ -647,7 +647,7 @@
       "caption": "The company register's organization role statement is admitted.",
       "gateRun": 3,
       "linked": [
-        "sha-256:980a737cc1c154a82bf299a18abfbf9060ccf4587d007b3efffb1e55d3e8f81a"
+        "sha-256:e0524221a0f31b9ff7b61720155dd388023630bf62a29250f7b55025c6386d64"
       ]
     },
     {
@@ -889,7 +889,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 1,
       "linked": [
-        "sha-256:91d2d2270a199cd453d612e44042abc77074df799e156fb123a87e2ab380e5f7"
+        "sha-256:9c45161250800e3ff5715814e6ff8b4fce326aa5ed554c8006b3a414467764bb"
       ]
     },
     {
@@ -1105,182 +1105,6 @@
       },
       "part": "outbound-gate",
       "kind": "check",
-      "check": "mandate",
-      "verdict": "pass",
-      "refs": [
-        {
-          "layer": "authority",
-          "suite": "mandate-credential",
-          "clause": "CORE-OUT-2"
-        },
-        {
-          "layer": "usage-control",
-          "suite": "odrl-rules",
-          "clause": "CORE-OUT-2"
-        }
-      ],
-      "rule": {
-        "id": "urn:rule:director-borrowing",
-        "text": "The company's mandate lets the agent use A loan for a small company, on its own."
-      },
-      "reason": "within-mandate",
-      "caption": "The company's mandate covers this action.",
-      "gateRun": 2,
-      "linked": [
-        "sha-256:268448ad1e7d482972de78c8512aa2a99729e1b8cf31904599b577dd0f5b12eb"
-      ]
-    },
-    {
-      "seq": 37,
-      "step": 3,
-      "agent": "owner-agent",
-      "actionDigest": "sha-256:b2478bbbb6f4a3545cf25deca3eca52da1ac1fca1d046af292eb35603f9a0c9a",
-      "actionScope": {
-        "action": "use",
-        "target": "urn:op:small-business-loan",
-        "operation": "urn:op:small-business-loan",
-        "conversation": "urn:awp:engine-small-business-loan-needed-claim-left-out:owner-agent:0001",
-        "recipient": "urn:fictional:small-business-loan:receiver",
-        "purpose": "urn:purpose:small-business-loan",
-        "evidence": []
-      },
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "recipient",
-      "verdict": "pass",
-      "refs": [
-        {
-          "layer": "trust",
-          "suite": "register-chain",
-          "clause": "CORE-OUT-3"
-        },
-        {
-          "layer": "identity",
-          "suite": "organization-document-local",
-          "clause": "CORE-OUT-3"
-        }
-      ],
-      "resolution": {
-        "question": "Is The lender a party I can send A loan for a small company to?",
-        "path": [
-          {
-            "at": "The company's own list",
-            "kind": "own-list",
-            "says": "The lender is accepted for A loan for a small company."
-          }
-        ],
-        "answer": "Accepted, for A loan for a small company only."
-      },
-      "reason": "recipient-established",
-      "caption": "The lender: Accepted, for A loan for a small company only.",
-      "gateRun": 2,
-      "linked": [
-        "sha-256:23fbe15bb8c2563693d4fc4c61ab5191d2e7087a6d75777dc3331c29dae05094"
-      ]
-    },
-    {
-      "seq": 38,
-      "step": 3,
-      "agent": "owner-agent",
-      "actionDigest": "sha-256:b2478bbbb6f4a3545cf25deca3eca52da1ac1fca1d046af292eb35603f9a0c9a",
-      "actionScope": {
-        "action": "use",
-        "target": "urn:op:small-business-loan",
-        "operation": "urn:op:small-business-loan",
-        "conversation": "urn:awp:engine-small-business-loan-needed-claim-left-out:owner-agent:0001",
-        "recipient": "urn:fictional:small-business-loan:receiver",
-        "purpose": "urn:purpose:small-business-loan",
-        "evidence": []
-      },
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "disclosure",
-      "verdict": "not-applicable",
-      "refs": [
-        {
-          "layer": "data-access",
-          "suite": "by-value",
-          "clause": "CORE-OUT-4"
-        }
-      ],
-      "reason": "no-personal-data",
-      "caption": "This action passes on no personal data.",
-      "gateRun": 2
-    },
-    {
-      "seq": 39,
-      "step": 3,
-      "agent": "owner-agent",
-      "actionDigest": "sha-256:b2478bbbb6f4a3545cf25deca3eca52da1ac1fca1d046af292eb35603f9a0c9a",
-      "actionScope": {
-        "action": "use",
-        "target": "urn:op:small-business-loan",
-        "operation": "urn:op:small-business-loan",
-        "conversation": "urn:awp:engine-small-business-loan-needed-claim-left-out:owner-agent:0001",
-        "recipient": "urn:fictional:small-business-loan:receiver",
-        "purpose": "urn:purpose:small-business-loan",
-        "evidence": []
-      },
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "data-terms",
-      "verdict": "not-applicable",
-      "refs": [
-        {
-          "layer": "usage-control",
-          "suite": "odrl-rules",
-          "clause": "CORE-OUT-5"
-        }
-      ],
-      "reason": "no-personal-data",
-      "caption": "This action passes on no personal data.",
-      "gateRun": 2
-    },
-    {
-      "seq": 40,
-      "step": 3,
-      "agent": "owner-agent",
-      "actionDigest": "sha-256:b2478bbbb6f4a3545cf25deca3eca52da1ac1fca1d046af292eb35603f9a0c9a",
-      "actionScope": {
-        "action": "use",
-        "target": "urn:op:small-business-loan",
-        "operation": "urn:op:small-business-loan",
-        "conversation": "urn:awp:engine-small-business-loan-needed-claim-left-out:owner-agent:0001",
-        "recipient": "urn:fictional:small-business-loan:receiver",
-        "purpose": "urn:purpose:small-business-loan",
-        "evidence": []
-      },
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "limits-approval",
-      "verdict": "pass",
-      "refs": [
-        {
-          "layer": "authority",
-          "suite": "mandate-credential",
-          "clause": "CORE-OUT-7"
-        }
-      ],
-      "reason": "within-limits",
-      "caption": "Inside what the agent may do on its own, and within The company's limits.",
-      "gateRun": 2
-    },
-    {
-      "seq": 41,
-      "step": 3,
-      "agent": "owner-agent",
-      "actionDigest": "sha-256:b2478bbbb6f4a3545cf25deca3eca52da1ac1fca1d046af292eb35603f9a0c9a",
-      "actionScope": {
-        "action": "use",
-        "target": "urn:op:small-business-loan",
-        "operation": "urn:op:small-business-loan",
-        "conversation": "urn:awp:engine-small-business-loan-needed-claim-left-out:owner-agent:0001",
-        "recipient": "urn:fictional:small-business-loan:receiver",
-        "purpose": "urn:purpose:small-business-loan",
-        "evidence": []
-      },
-      "part": "outbound-gate",
-      "kind": "check",
       "check": "disclosure",
       "verdict": "pass",
       "refs": [
@@ -1295,7 +1119,7 @@
       "gateRun": 2
     },
     {
-      "seq": 42,
+      "seq": 37,
       "step": 3,
       "agent": "owner-agent",
       "actionDigest": "sha-256:b2478bbbb6f4a3545cf25deca3eca52da1ac1fca1d046af292eb35603f9a0c9a",
@@ -1331,7 +1155,7 @@
       ]
     },
     {
-      "seq": 43,
+      "seq": 38,
       "step": 3,
       "agent": "owner-agent",
       "actionDigest": "sha-256:b2478bbbb6f4a3545cf25deca3eca52da1ac1fca1d046af292eb35603f9a0c9a",
@@ -1360,7 +1184,7 @@
       "gateRun": 2
     },
     {
-      "seq": 44,
+      "seq": 39,
       "step": 3,
       "agent": "owner-agent",
       "actionDigest": "sha-256:b2478bbbb6f4a3545cf25deca3eca52da1ac1fca1d046af292eb35603f9a0c9a",
@@ -1398,7 +1222,7 @@
       "gateRun": 2
     },
     {
-      "seq": 45,
+      "seq": 40,
       "step": 3,
       "agent": "owner-agent",
       "actionDigest": "sha-256:b2478bbbb6f4a3545cf25deca3eca52da1ac1fca1d046af292eb35603f9a0c9a",
@@ -1420,11 +1244,11 @@
       "caption": "The invoke message goes to The lender’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:e97c13353f8869d2e56943133be1ab21309d0c2eee4126655496b8f6293057f8"
+        "sha-256:0fd20a9858a6708e9266e3d5d852420eb84a64f5ba47672a7c884fa2fca36c4d"
       ]
     },
     {
-      "seq": 46,
+      "seq": 41,
       "step": 3,
       "agent": "owner-agent",
       "actionDigest": "sha-256:b2478bbbb6f4a3545cf25deca3eca52da1ac1fca1d046af292eb35603f9a0c9a",
@@ -1629,7 +1453,7 @@
       "gateRun": 2
     },
     {
-      "seq": 47,
+      "seq": 42,
       "step": 4,
       "agent": "receiver-agent",
       "part": "transport",
@@ -1834,7 +1658,7 @@
       "gateRun": 1
     },
     {
-      "seq": 48,
+      "seq": 43,
       "step": 4,
       "agent": "receiver-agent",
       "part": "inbound-gate",
@@ -1862,7 +1686,7 @@
       "gateRun": 1
     },
     {
-      "seq": 49,
+      "seq": 44,
       "step": 4,
       "agent": "receiver-agent",
       "part": "inbound-gate",
@@ -1905,7 +1729,7 @@
       ]
     },
     {
-      "seq": 50,
+      "seq": 45,
       "step": 4,
       "agent": "receiver-agent",
       "part": "inbound-gate",
@@ -1928,7 +1752,7 @@
       "gateRun": 1
     },
     {
-      "seq": 51,
+      "seq": 46,
       "step": 4,
       "agent": "receiver-agent",
       "part": "inbound-gate",
@@ -1959,7 +1783,7 @@
       ]
     },
     {
-      "seq": 52,
+      "seq": 47,
       "step": 4,
       "agent": "receiver-agent",
       "part": "inbound-gate",
@@ -1987,7 +1811,7 @@
       "gateRun": 1
     },
     {
-      "seq": 53,
+      "seq": 48,
       "step": 4,
       "agent": "receiver-agent",
       "part": "inbound-gate",
@@ -2016,7 +1840,7 @@
       "gateRun": 1
     },
     {
-      "seq": 54,
+      "seq": 49,
       "step": 4,
       "agent": "receiver-agent",
       "part": "memory",
@@ -2042,7 +1866,7 @@
       ]
     },
     {
-      "seq": 55,
+      "seq": 50,
       "step": 4,
       "agent": "receiver-agent",
       "part": "inbound-gate",
@@ -2060,11 +1884,11 @@
         }
       ],
       "linked": [
-        "sha-256:f1edc1b0dc975d8f294cf5023fed7eb365b984e2997ae83d62c696090b3991dc"
+        "sha-256:a8012a60fcf15e05dcdd9435fadf0c4286600da2e3c06ad4a7e2f5ad86f0384f"
       ]
     },
     {
-      "seq": 56,
+      "seq": 51,
       "step": 4,
       "agent": "receiver-agent",
       "actionDigest": "sha-256:790f6ddd65455a894d9af3b793cc3c8a004e616b3a06bdb4e012b4ce0f0345b1",
@@ -2098,7 +1922,7 @@
       "gateRun": 1
     },
     {
-      "seq": 57,
+      "seq": 52,
       "step": 4,
       "agent": "receiver-agent",
       "actionDigest": "sha-256:790f6ddd65455a894d9af3b793cc3c8a004e616b3a06bdb4e012b4ce0f0345b1",
@@ -2146,7 +1970,7 @@
       ]
     },
     {
-      "seq": 58,
+      "seq": 53,
       "step": 4,
       "agent": "receiver-agent",
       "actionDigest": "sha-256:790f6ddd65455a894d9af3b793cc3c8a004e616b3a06bdb4e012b4ce0f0345b1",
@@ -2180,7 +2004,7 @@
       "gateRun": 1
     },
     {
-      "seq": 59,
+      "seq": 54,
       "step": 4,
       "agent": "receiver-agent",
       "actionDigest": "sha-256:790f6ddd65455a894d9af3b793cc3c8a004e616b3a06bdb4e012b4ce0f0345b1",
@@ -2209,7 +2033,7 @@
       "gateRun": 1
     },
     {
-      "seq": 60,
+      "seq": 55,
       "step": 4,
       "agent": "receiver-agent",
       "actionDigest": "sha-256:790f6ddd65455a894d9af3b793cc3c8a004e616b3a06bdb4e012b4ce0f0345b1",
@@ -2238,7 +2062,7 @@
       "gateRun": 1
     },
     {
-      "seq": 61,
+      "seq": 56,
       "step": 4,
       "agent": "receiver-agent",
       "actionDigest": "sha-256:790f6ddd65455a894d9af3b793cc3c8a004e616b3a06bdb4e012b4ce0f0345b1",
@@ -2276,7 +2100,7 @@
       "gateRun": 1
     },
     {
-      "seq": 62,
+      "seq": 57,
       "step": 4,
       "agent": "receiver-agent",
       "actionDigest": "sha-256:790f6ddd65455a894d9af3b793cc3c8a004e616b3a06bdb4e012b4ce0f0345b1",
@@ -2298,11 +2122,11 @@
       "caption": "The challenge message goes to The company’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:7b9d52f1df2272230fea51bdfb54f7b98e6af6c266ce65036f56c5d53952193f"
+        "sha-256:739fa48461ffa9deefd19749f6218df47cf063f3241ea686b37070a3af76b6a4"
       ]
     },
     {
-      "seq": 63,
+      "seq": 58,
       "step": 4,
       "agent": "receiver-agent",
       "actionDigest": "sha-256:790f6ddd65455a894d9af3b793cc3c8a004e616b3a06bdb4e012b4ce0f0345b1",
@@ -2426,7 +2250,7 @@
       "gateRun": 1
     },
     {
-      "seq": 64,
+      "seq": 59,
       "step": 5,
       "agent": "owner-agent",
       "part": "transport",
@@ -2552,7 +2376,7 @@
       "gateRun": 4
     },
     {
-      "seq": 65,
+      "seq": 60,
       "step": 5,
       "agent": "owner-agent",
       "part": "inbound-gate",
@@ -2580,7 +2404,7 @@
       "gateRun": 4
     },
     {
-      "seq": 66,
+      "seq": 61,
       "step": 5,
       "agent": "owner-agent",
       "part": "inbound-gate",
@@ -2604,7 +2428,7 @@
       "gateRun": 4
     },
     {
-      "seq": 67,
+      "seq": 62,
       "step": 5,
       "agent": "owner-agent",
       "part": "inbound-gate",
@@ -2623,7 +2447,7 @@
       "gateRun": 4
     },
     {
-      "seq": 68,
+      "seq": 63,
       "step": 5,
       "agent": "owner-agent",
       "part": "inbound-gate",
@@ -2647,7 +2471,7 @@
       "gateRun": 4
     },
     {
-      "seq": 69,
+      "seq": 64,
       "step": 5,
       "agent": "owner-agent",
       "part": "inbound-gate",
@@ -2666,7 +2490,7 @@
       "gateRun": 4
     },
     {
-      "seq": 70,
+      "seq": 65,
       "step": 5,
       "agent": "owner-agent",
       "part": "inbound-gate",
@@ -2678,11 +2502,11 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 4,
       "linked": [
-        "sha-256:91843fded3e2bbea5f707261273f32fad1ef677a6a4670369e73aea26e104c10"
+        "sha-256:f5a3bba047231bf40322d97835b952615ea211604067a53853d3418986af1883"
       ]
     },
     {
-      "seq": 71,
+      "seq": 66,
       "step": 6,
       "agent": "owner-agent",
       "part": "core",
@@ -2690,7 +2514,7 @@
       "caption": "The core proposes to take the next step in A loan for a small company with The lender."
     },
     {
-      "seq": 72,
+      "seq": 67,
       "step": 6,
       "agent": "owner-agent",
       "actionDigest": "sha-256:50c34fda87e459ce3edc9b2f8da9df8ae1199ff7ccbc6b1d19599731a434f9f6",
@@ -2731,7 +2555,7 @@
       ]
     },
     {
-      "seq": 73,
+      "seq": 68,
       "step": 6,
       "agent": "owner-agent",
       "actionDigest": "sha-256:50c34fda87e459ce3edc9b2f8da9df8ae1199ff7ccbc6b1d19599731a434f9f6",
@@ -2779,7 +2603,7 @@
       ]
     },
     {
-      "seq": 74,
+      "seq": 69,
       "step": 6,
       "agent": "owner-agent",
       "actionDigest": "sha-256:50c34fda87e459ce3edc9b2f8da9df8ae1199ff7ccbc6b1d19599731a434f9f6",
@@ -2808,7 +2632,7 @@
       "gateRun": 3
     },
     {
-      "seq": 75,
+      "seq": 70,
       "step": 6,
       "agent": "owner-agent",
       "actionDigest": "sha-256:50c34fda87e459ce3edc9b2f8da9df8ae1199ff7ccbc6b1d19599731a434f9f6",
@@ -2837,7 +2661,7 @@
       "gateRun": 3
     },
     {
-      "seq": 76,
+      "seq": 71,
       "step": 6,
       "agent": "owner-agent",
       "actionDigest": "sha-256:50c34fda87e459ce3edc9b2f8da9df8ae1199ff7ccbc6b1d19599731a434f9f6",
@@ -2873,7 +2697,7 @@
       ]
     },
     {
-      "seq": 77,
+      "seq": 72,
       "step": 6,
       "agent": "owner-agent",
       "actionDigest": "sha-256:50c34fda87e459ce3edc9b2f8da9df8ae1199ff7ccbc6b1d19599731a434f9f6",
@@ -2894,11 +2718,11 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 3,
       "linked": [
-        "sha-256:a5746dff1c31154dc558ca28984967f914628b5a64255b7f628dbf09f81d01ce"
+        "sha-256:56d644bb04ad93ab00c743259d07a29757c5d10c9e0d504bb87a40290b034ddc"
       ]
     },
     {
-      "seq": 78,
+      "seq": 73,
       "step": 6,
       "agent": "owner-agent",
       "part": "principal",
@@ -2911,7 +2735,7 @@
       "caption": "The gate built this request from the action and the approval rule."
     },
     {
-      "seq": 79,
+      "seq": 74,
       "step": 7,
       "agent": "owner-agent",
       "part": "core",
@@ -2919,359 +2743,183 @@
       "caption": "The core proposes to take the next step in A loan for a small company with The lender."
     },
     {
+      "seq": 75,
+      "step": 7,
+      "agent": "owner-agent",
+      "actionDigest": "sha-256:50c34fda87e459ce3edc9b2f8da9df8ae1199ff7ccbc6b1d19599731a434f9f6",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:small-business-loan",
+        "operation": "urn:op:small-business-loan",
+        "conversation": "urn:awp:engine-small-business-loan-needed-claim-left-out:owner-agent:0003",
+        "recipient": "urn:fictional:small-business-loan:receiver",
+        "purpose": "urn:purpose:small-business-loan",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "authority",
+          "suite": "mandate-credential",
+          "clause": "CORE-OUT-2"
+        },
+        {
+          "layer": "usage-control",
+          "suite": "odrl-rules",
+          "clause": "CORE-OUT-2"
+        }
+      ],
+      "rule": {
+        "id": "urn:rule:director-borrowing",
+        "text": "The company's mandate lets the agent use A loan for a small company, on its own."
+      },
+      "reason": "within-mandate",
+      "caption": "The company's mandate covers this action.",
+      "gateRun": 4,
+      "linked": [
+        "sha-256:268448ad1e7d482972de78c8512aa2a99729e1b8cf31904599b577dd0f5b12eb"
+      ]
+    },
+    {
+      "seq": 76,
+      "step": 7,
+      "agent": "owner-agent",
+      "actionDigest": "sha-256:50c34fda87e459ce3edc9b2f8da9df8ae1199ff7ccbc6b1d19599731a434f9f6",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:small-business-loan",
+        "operation": "urn:op:small-business-loan",
+        "conversation": "urn:awp:engine-small-business-loan-needed-claim-left-out:owner-agent:0003",
+        "recipient": "urn:fictional:small-business-loan:receiver",
+        "purpose": "urn:purpose:small-business-loan",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "trust",
+          "suite": "register-chain",
+          "clause": "CORE-OUT-3"
+        },
+        {
+          "layer": "identity",
+          "suite": "organization-document-local",
+          "clause": "CORE-OUT-3"
+        }
+      ],
+      "resolution": {
+        "question": "Is The lender a party I can send A loan for a small company to?",
+        "path": [
+          {
+            "at": "The company's own list",
+            "kind": "own-list",
+            "says": "The lender is accepted for A loan for a small company."
+          }
+        ],
+        "answer": "Accepted, for A loan for a small company only."
+      },
+      "reason": "recipient-established",
+      "caption": "The lender: Accepted, for A loan for a small company only.",
+      "gateRun": 4,
+      "linked": [
+        "sha-256:23fbe15bb8c2563693d4fc4c61ab5191d2e7087a6d75777dc3331c29dae05094"
+      ]
+    },
+    {
+      "seq": 77,
+      "step": 7,
+      "agent": "owner-agent",
+      "actionDigest": "sha-256:50c34fda87e459ce3edc9b2f8da9df8ae1199ff7ccbc6b1d19599731a434f9f6",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:small-business-loan",
+        "operation": "urn:op:small-business-loan",
+        "conversation": "urn:awp:engine-small-business-loan-needed-claim-left-out:owner-agent:0003",
+        "recipient": "urn:fictional:small-business-loan:receiver",
+        "purpose": "urn:purpose:small-business-loan",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "refs": [
+        {
+          "layer": "data-access",
+          "suite": "by-value",
+          "clause": "CORE-OUT-4"
+        }
+      ],
+      "reason": "no-personal-data",
+      "caption": "This action passes on no personal data.",
+      "gateRun": 4
+    },
+    {
+      "seq": 78,
+      "step": 7,
+      "agent": "owner-agent",
+      "actionDigest": "sha-256:50c34fda87e459ce3edc9b2f8da9df8ae1199ff7ccbc6b1d19599731a434f9f6",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:small-business-loan",
+        "operation": "urn:op:small-business-loan",
+        "conversation": "urn:awp:engine-small-business-loan-needed-claim-left-out:owner-agent:0003",
+        "recipient": "urn:fictional:small-business-loan:receiver",
+        "purpose": "urn:purpose:small-business-loan",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "not-applicable",
+      "refs": [
+        {
+          "layer": "usage-control",
+          "suite": "odrl-rules",
+          "clause": "CORE-OUT-5"
+        }
+      ],
+      "reason": "no-personal-data",
+      "caption": "This action passes on no personal data.",
+      "gateRun": 4
+    },
+    {
+      "seq": 79,
+      "step": 7,
+      "agent": "owner-agent",
+      "actionDigest": "sha-256:50c34fda87e459ce3edc9b2f8da9df8ae1199ff7ccbc6b1d19599731a434f9f6",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:small-business-loan",
+        "operation": "urn:op:small-business-loan",
+        "conversation": "urn:awp:engine-small-business-loan-needed-claim-left-out:owner-agent:0003",
+        "recipient": "urn:fictional:small-business-loan:receiver",
+        "purpose": "urn:purpose:small-business-loan",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "authority",
+          "suite": "mandate-credential",
+          "clause": "CORE-OUT-7"
+        }
+      ],
+      "reason": "within-limits",
+      "caption": "Inside what the agent may do on its own, and within The company's limits.",
+      "gateRun": 4
+    },
+    {
       "seq": 80,
-      "step": 7,
-      "agent": "owner-agent",
-      "actionDigest": "sha-256:50c34fda87e459ce3edc9b2f8da9df8ae1199ff7ccbc6b1d19599731a434f9f6",
-      "actionScope": {
-        "action": "use",
-        "target": "urn:op:small-business-loan",
-        "operation": "urn:op:small-business-loan",
-        "conversation": "urn:awp:engine-small-business-loan-needed-claim-left-out:owner-agent:0003",
-        "recipient": "urn:fictional:small-business-loan:receiver",
-        "purpose": "urn:purpose:small-business-loan",
-        "evidence": []
-      },
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "mandate",
-      "verdict": "pass",
-      "refs": [
-        {
-          "layer": "authority",
-          "suite": "mandate-credential",
-          "clause": "CORE-OUT-2"
-        },
-        {
-          "layer": "usage-control",
-          "suite": "odrl-rules",
-          "clause": "CORE-OUT-2"
-        }
-      ],
-      "rule": {
-        "id": "urn:rule:director-borrowing",
-        "text": "The company's mandate lets the agent use A loan for a small company, on its own."
-      },
-      "reason": "within-mandate",
-      "caption": "The company's mandate covers this action.",
-      "gateRun": 4,
-      "linked": [
-        "sha-256:268448ad1e7d482972de78c8512aa2a99729e1b8cf31904599b577dd0f5b12eb"
-      ]
-    },
-    {
-      "seq": 81,
-      "step": 7,
-      "agent": "owner-agent",
-      "actionDigest": "sha-256:50c34fda87e459ce3edc9b2f8da9df8ae1199ff7ccbc6b1d19599731a434f9f6",
-      "actionScope": {
-        "action": "use",
-        "target": "urn:op:small-business-loan",
-        "operation": "urn:op:small-business-loan",
-        "conversation": "urn:awp:engine-small-business-loan-needed-claim-left-out:owner-agent:0003",
-        "recipient": "urn:fictional:small-business-loan:receiver",
-        "purpose": "urn:purpose:small-business-loan",
-        "evidence": []
-      },
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "recipient",
-      "verdict": "pass",
-      "refs": [
-        {
-          "layer": "trust",
-          "suite": "register-chain",
-          "clause": "CORE-OUT-3"
-        },
-        {
-          "layer": "identity",
-          "suite": "organization-document-local",
-          "clause": "CORE-OUT-3"
-        }
-      ],
-      "resolution": {
-        "question": "Is The lender a party I can send A loan for a small company to?",
-        "path": [
-          {
-            "at": "The company's own list",
-            "kind": "own-list",
-            "says": "The lender is accepted for A loan for a small company."
-          }
-        ],
-        "answer": "Accepted, for A loan for a small company only."
-      },
-      "reason": "recipient-established",
-      "caption": "The lender: Accepted, for A loan for a small company only.",
-      "gateRun": 4,
-      "linked": [
-        "sha-256:23fbe15bb8c2563693d4fc4c61ab5191d2e7087a6d75777dc3331c29dae05094"
-      ]
-    },
-    {
-      "seq": 82,
-      "step": 7,
-      "agent": "owner-agent",
-      "actionDigest": "sha-256:50c34fda87e459ce3edc9b2f8da9df8ae1199ff7ccbc6b1d19599731a434f9f6",
-      "actionScope": {
-        "action": "use",
-        "target": "urn:op:small-business-loan",
-        "operation": "urn:op:small-business-loan",
-        "conversation": "urn:awp:engine-small-business-loan-needed-claim-left-out:owner-agent:0003",
-        "recipient": "urn:fictional:small-business-loan:receiver",
-        "purpose": "urn:purpose:small-business-loan",
-        "evidence": []
-      },
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "disclosure",
-      "verdict": "not-applicable",
-      "refs": [
-        {
-          "layer": "data-access",
-          "suite": "by-value",
-          "clause": "CORE-OUT-4"
-        }
-      ],
-      "reason": "no-personal-data",
-      "caption": "This action passes on no personal data.",
-      "gateRun": 4
-    },
-    {
-      "seq": 83,
-      "step": 7,
-      "agent": "owner-agent",
-      "actionDigest": "sha-256:50c34fda87e459ce3edc9b2f8da9df8ae1199ff7ccbc6b1d19599731a434f9f6",
-      "actionScope": {
-        "action": "use",
-        "target": "urn:op:small-business-loan",
-        "operation": "urn:op:small-business-loan",
-        "conversation": "urn:awp:engine-small-business-loan-needed-claim-left-out:owner-agent:0003",
-        "recipient": "urn:fictional:small-business-loan:receiver",
-        "purpose": "urn:purpose:small-business-loan",
-        "evidence": []
-      },
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "data-terms",
-      "verdict": "not-applicable",
-      "refs": [
-        {
-          "layer": "usage-control",
-          "suite": "odrl-rules",
-          "clause": "CORE-OUT-5"
-        }
-      ],
-      "reason": "no-personal-data",
-      "caption": "This action passes on no personal data.",
-      "gateRun": 4
-    },
-    {
-      "seq": 84,
-      "step": 7,
-      "agent": "owner-agent",
-      "actionDigest": "sha-256:50c34fda87e459ce3edc9b2f8da9df8ae1199ff7ccbc6b1d19599731a434f9f6",
-      "actionScope": {
-        "action": "use",
-        "target": "urn:op:small-business-loan",
-        "operation": "urn:op:small-business-loan",
-        "conversation": "urn:awp:engine-small-business-loan-needed-claim-left-out:owner-agent:0003",
-        "recipient": "urn:fictional:small-business-loan:receiver",
-        "purpose": "urn:purpose:small-business-loan",
-        "evidence": []
-      },
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "limits-approval",
-      "verdict": "pass",
-      "refs": [
-        {
-          "layer": "authority",
-          "suite": "mandate-credential",
-          "clause": "CORE-OUT-7"
-        }
-      ],
-      "reason": "within-limits",
-      "caption": "Inside what the agent may do on its own, and within The company's limits.",
-      "gateRun": 4
-    },
-    {
-      "seq": 85,
-      "step": 7,
-      "agent": "owner-agent",
-      "actionDigest": "sha-256:50c34fda87e459ce3edc9b2f8da9df8ae1199ff7ccbc6b1d19599731a434f9f6",
-      "actionScope": {
-        "action": "use",
-        "target": "urn:op:small-business-loan",
-        "operation": "urn:op:small-business-loan",
-        "conversation": "urn:awp:engine-small-business-loan-needed-claim-left-out:owner-agent:0003",
-        "recipient": "urn:fictional:small-business-loan:receiver",
-        "purpose": "urn:purpose:small-business-loan",
-        "evidence": []
-      },
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "mandate",
-      "verdict": "pass",
-      "refs": [
-        {
-          "layer": "authority",
-          "suite": "mandate-credential",
-          "clause": "CORE-OUT-2"
-        },
-        {
-          "layer": "usage-control",
-          "suite": "odrl-rules",
-          "clause": "CORE-OUT-2"
-        }
-      ],
-      "rule": {
-        "id": "urn:rule:director-borrowing",
-        "text": "The company's mandate lets the agent use A loan for a small company, on its own."
-      },
-      "reason": "within-mandate",
-      "caption": "The company's mandate covers this action.",
-      "gateRun": 4,
-      "linked": [
-        "sha-256:268448ad1e7d482972de78c8512aa2a99729e1b8cf31904599b577dd0f5b12eb"
-      ]
-    },
-    {
-      "seq": 86,
-      "step": 7,
-      "agent": "owner-agent",
-      "actionDigest": "sha-256:50c34fda87e459ce3edc9b2f8da9df8ae1199ff7ccbc6b1d19599731a434f9f6",
-      "actionScope": {
-        "action": "use",
-        "target": "urn:op:small-business-loan",
-        "operation": "urn:op:small-business-loan",
-        "conversation": "urn:awp:engine-small-business-loan-needed-claim-left-out:owner-agent:0003",
-        "recipient": "urn:fictional:small-business-loan:receiver",
-        "purpose": "urn:purpose:small-business-loan",
-        "evidence": []
-      },
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "recipient",
-      "verdict": "pass",
-      "refs": [
-        {
-          "layer": "trust",
-          "suite": "register-chain",
-          "clause": "CORE-OUT-3"
-        },
-        {
-          "layer": "identity",
-          "suite": "organization-document-local",
-          "clause": "CORE-OUT-3"
-        }
-      ],
-      "resolution": {
-        "question": "Is The lender a party I can send A loan for a small company to?",
-        "path": [
-          {
-            "at": "The company's own list",
-            "kind": "own-list",
-            "says": "The lender is accepted for A loan for a small company."
-          }
-        ],
-        "answer": "Accepted, for A loan for a small company only."
-      },
-      "reason": "recipient-established",
-      "caption": "The lender: Accepted, for A loan for a small company only.",
-      "gateRun": 4,
-      "linked": [
-        "sha-256:23fbe15bb8c2563693d4fc4c61ab5191d2e7087a6d75777dc3331c29dae05094"
-      ]
-    },
-    {
-      "seq": 87,
-      "step": 7,
-      "agent": "owner-agent",
-      "actionDigest": "sha-256:50c34fda87e459ce3edc9b2f8da9df8ae1199ff7ccbc6b1d19599731a434f9f6",
-      "actionScope": {
-        "action": "use",
-        "target": "urn:op:small-business-loan",
-        "operation": "urn:op:small-business-loan",
-        "conversation": "urn:awp:engine-small-business-loan-needed-claim-left-out:owner-agent:0003",
-        "recipient": "urn:fictional:small-business-loan:receiver",
-        "purpose": "urn:purpose:small-business-loan",
-        "evidence": []
-      },
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "disclosure",
-      "verdict": "not-applicable",
-      "refs": [
-        {
-          "layer": "data-access",
-          "suite": "by-value",
-          "clause": "CORE-OUT-4"
-        }
-      ],
-      "reason": "no-personal-data",
-      "caption": "This action passes on no personal data.",
-      "gateRun": 4
-    },
-    {
-      "seq": 88,
-      "step": 7,
-      "agent": "owner-agent",
-      "actionDigest": "sha-256:50c34fda87e459ce3edc9b2f8da9df8ae1199ff7ccbc6b1d19599731a434f9f6",
-      "actionScope": {
-        "action": "use",
-        "target": "urn:op:small-business-loan",
-        "operation": "urn:op:small-business-loan",
-        "conversation": "urn:awp:engine-small-business-loan-needed-claim-left-out:owner-agent:0003",
-        "recipient": "urn:fictional:small-business-loan:receiver",
-        "purpose": "urn:purpose:small-business-loan",
-        "evidence": []
-      },
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "data-terms",
-      "verdict": "not-applicable",
-      "refs": [
-        {
-          "layer": "usage-control",
-          "suite": "odrl-rules",
-          "clause": "CORE-OUT-5"
-        }
-      ],
-      "reason": "no-personal-data",
-      "caption": "This action passes on no personal data.",
-      "gateRun": 4
-    },
-    {
-      "seq": 89,
-      "step": 7,
-      "agent": "owner-agent",
-      "actionDigest": "sha-256:50c34fda87e459ce3edc9b2f8da9df8ae1199ff7ccbc6b1d19599731a434f9f6",
-      "actionScope": {
-        "action": "use",
-        "target": "urn:op:small-business-loan",
-        "operation": "urn:op:small-business-loan",
-        "conversation": "urn:awp:engine-small-business-loan-needed-claim-left-out:owner-agent:0003",
-        "recipient": "urn:fictional:small-business-loan:receiver",
-        "purpose": "urn:purpose:small-business-loan",
-        "evidence": []
-      },
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "limits-approval",
-      "verdict": "pass",
-      "refs": [
-        {
-          "layer": "authority",
-          "suite": "mandate-credential",
-          "clause": "CORE-OUT-7"
-        }
-      ],
-      "reason": "within-limits",
-      "caption": "Inside what the agent may do on its own, and within The company's limits.",
-      "gateRun": 4
-    },
-    {
-      "seq": 90,
       "step": 7,
       "agent": "owner-agent",
       "actionDigest": "sha-256:50c34fda87e459ce3edc9b2f8da9df8ae1199ff7ccbc6b1d19599731a434f9f6",
@@ -3300,7 +2948,7 @@
       "gateRun": 4
     },
     {
-      "seq": 91,
+      "seq": 81,
       "step": 7,
       "agent": "owner-agent",
       "actionDigest": "sha-256:50c34fda87e459ce3edc9b2f8da9df8ae1199ff7ccbc6b1d19599731a434f9f6",
@@ -3336,7 +2984,7 @@
       ]
     },
     {
-      "seq": 92,
+      "seq": 82,
       "step": 7,
       "agent": "owner-agent",
       "actionDigest": "sha-256:50c34fda87e459ce3edc9b2f8da9df8ae1199ff7ccbc6b1d19599731a434f9f6",
@@ -3365,7 +3013,7 @@
       "gateRun": 4
     },
     {
-      "seq": 93,
+      "seq": 83,
       "step": 7,
       "agent": "owner-agent",
       "actionDigest": "sha-256:50c34fda87e459ce3edc9b2f8da9df8ae1199ff7ccbc6b1d19599731a434f9f6",
@@ -3401,7 +3049,7 @@
       ]
     },
     {
-      "seq": 94,
+      "seq": 84,
       "step": 7,
       "agent": "owner-agent",
       "actionDigest": "sha-256:50c34fda87e459ce3edc9b2f8da9df8ae1199ff7ccbc6b1d19599731a434f9f6",
@@ -3430,7 +3078,7 @@
       "gateRun": 4
     },
     {
-      "seq": 95,
+      "seq": 85,
       "step": 7,
       "agent": "owner-agent",
       "actionDigest": "sha-256:50c34fda87e459ce3edc9b2f8da9df8ae1199ff7ccbc6b1d19599731a434f9f6",
@@ -3468,7 +3116,7 @@
       "gateRun": 4
     },
     {
-      "seq": 96,
+      "seq": 86,
       "step": 7,
       "agent": "owner-agent",
       "actionDigest": "sha-256:50c34fda87e459ce3edc9b2f8da9df8ae1199ff7ccbc6b1d19599731a434f9f6",
@@ -3490,11 +3138,11 @@
       "caption": "The invoke message goes to The lender’s agent.",
       "gateRun": 4,
       "linked": [
-        "sha-256:fb2e91703337098d48a1abc54666dc79f226a6be4eb0c428765e071e444dd0f9"
+        "sha-256:02fc74340d63c47ddf3a6d9ab0c21eee1597f389b87492ed477f5b197391a9ca"
       ]
     },
     {
-      "seq": 97,
+      "seq": 87,
       "step": 7,
       "agent": "owner-agent",
       "actionDigest": "sha-256:50c34fda87e459ce3edc9b2f8da9df8ae1199ff7ccbc6b1d19599731a434f9f6",
@@ -3751,7 +3399,7 @@
       "gateRun": 4
     },
     {
-      "seq": 98,
+      "seq": 88,
       "step": 8,
       "agent": "receiver-agent",
       "part": "transport",
@@ -4008,7 +3656,7 @@
       "gateRun": 2
     },
     {
-      "seq": 99,
+      "seq": 89,
       "step": 8,
       "agent": "receiver-agent",
       "part": "inbound-gate",
@@ -4036,7 +3684,7 @@
       "gateRun": 2
     },
     {
-      "seq": 100,
+      "seq": 90,
       "step": 8,
       "agent": "receiver-agent",
       "part": "inbound-gate",
@@ -4079,7 +3727,7 @@
       ]
     },
     {
-      "seq": 101,
+      "seq": 91,
       "step": 8,
       "agent": "receiver-agent",
       "part": "inbound-gate",
@@ -4122,7 +3770,7 @@
       ]
     },
     {
-      "seq": 102,
+      "seq": 92,
       "step": 8,
       "agent": "receiver-agent",
       "part": "inbound-gate",
@@ -4145,7 +3793,7 @@
       "gateRun": 2
     },
     {
-      "seq": 103,
+      "seq": 93,
       "step": 8,
       "agent": "receiver-agent",
       "part": "inbound-gate",
@@ -4176,7 +3824,7 @@
       ]
     },
     {
-      "seq": 104,
+      "seq": 94,
       "step": 8,
       "agent": "receiver-agent",
       "part": "inbound-gate",
@@ -4207,7 +3855,7 @@
       ]
     },
     {
-      "seq": 105,
+      "seq": 95,
       "step": 8,
       "agent": "receiver-agent",
       "part": "inbound-gate",
@@ -4235,7 +3883,7 @@
       "gateRun": 2
     },
     {
-      "seq": 106,
+      "seq": 96,
       "step": 8,
       "agent": "receiver-agent",
       "part": "inbound-gate",
@@ -4263,7 +3911,7 @@
       "gateRun": 2
     },
     {
-      "seq": 107,
+      "seq": 97,
       "step": 8,
       "agent": "receiver-agent",
       "part": "inbound-gate",
@@ -4280,7 +3928,7 @@
       "gateRun": 2
     },
     {
-      "seq": 108,
+      "seq": 98,
       "step": 8,
       "agent": "receiver-agent",
       "part": "inbound-gate",
@@ -4292,11 +3940,11 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:1f3e7e44742dc2726606cbcecda649f362cf7db394bc78dc7eba654d01581115"
+        "sha-256:d0067a8eba23b17418a524f6ebd4596a44e607c244a90e61c352c540108bf9e8"
       ]
     },
     {
-      "seq": 109,
+      "seq": 99,
       "step": 8,
       "agent": "receiver-agent",
       "part": "memory",
@@ -4322,7 +3970,7 @@
       ]
     },
     {
-      "seq": 110,
+      "seq": 100,
       "step": 8,
       "agent": "receiver-agent",
       "part": "memory",
@@ -4348,7 +3996,7 @@
       ]
     },
     {
-      "seq": 111,
+      "seq": 101,
       "step": 8,
       "agent": "receiver-agent",
       "actionDigest": "sha-256:05d1cbd384932cda1ad6ccf5046121a30957c60531bc2b7c559af30cfff54fcd",
@@ -4382,7 +4030,7 @@
       "gateRun": 2
     },
     {
-      "seq": 112,
+      "seq": 102,
       "step": 8,
       "agent": "receiver-agent",
       "actionDigest": "sha-256:05d1cbd384932cda1ad6ccf5046121a30957c60531bc2b7c559af30cfff54fcd",
@@ -4430,7 +4078,7 @@
       ]
     },
     {
-      "seq": 113,
+      "seq": 103,
       "step": 8,
       "agent": "receiver-agent",
       "actionDigest": "sha-256:05d1cbd384932cda1ad6ccf5046121a30957c60531bc2b7c559af30cfff54fcd",
@@ -4459,7 +4107,7 @@
       "gateRun": 2
     },
     {
-      "seq": 114,
+      "seq": 104,
       "step": 8,
       "agent": "receiver-agent",
       "actionDigest": "sha-256:05d1cbd384932cda1ad6ccf5046121a30957c60531bc2b7c559af30cfff54fcd",
@@ -4488,7 +4136,7 @@
       "gateRun": 2
     },
     {
-      "seq": 115,
+      "seq": 105,
       "step": 8,
       "agent": "receiver-agent",
       "actionDigest": "sha-256:05d1cbd384932cda1ad6ccf5046121a30957c60531bc2b7c559af30cfff54fcd",
@@ -4517,7 +4165,7 @@
       "gateRun": 2
     },
     {
-      "seq": 116,
+      "seq": 106,
       "step": 8,
       "agent": "receiver-agent",
       "actionDigest": "sha-256:05d1cbd384932cda1ad6ccf5046121a30957c60531bc2b7c559af30cfff54fcd",
@@ -4555,7 +4203,7 @@
       "gateRun": 2
     },
     {
-      "seq": 117,
+      "seq": 107,
       "step": 8,
       "agent": "receiver-agent",
       "actionDigest": "sha-256:05d1cbd384932cda1ad6ccf5046121a30957c60531bc2b7c559af30cfff54fcd",
@@ -4577,11 +4225,11 @@
       "caption": "The deliver message goes to The company’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:ed301d4f1d62b981bd0b4b0e27ded95b05e8854389f2684951fafa72bcb6cebc"
+        "sha-256:d66d6236f6678a831f2ecb4ccad206b4be9796336731ee3ce092c6e0796857a0"
       ]
     },
     {
-      "seq": 118,
+      "seq": 108,
       "step": 8,
       "agent": "receiver-agent",
       "actionDigest": "sha-256:05d1cbd384932cda1ad6ccf5046121a30957c60531bc2b7c559af30cfff54fcd",
@@ -4703,7 +4351,7 @@
       "gateRun": 2
     },
     {
-      "seq": 119,
+      "seq": 109,
       "step": 9,
       "agent": "owner-agent",
       "part": "transport",
@@ -4829,7 +4477,7 @@
       "gateRun": 5
     },
     {
-      "seq": 120,
+      "seq": 110,
       "step": 9,
       "agent": "owner-agent",
       "part": "inbound-gate",
@@ -4857,7 +4505,7 @@
       "gateRun": 5
     },
     {
-      "seq": 121,
+      "seq": 111,
       "step": 9,
       "agent": "owner-agent",
       "part": "inbound-gate",
@@ -4881,7 +4529,7 @@
       "gateRun": 5
     },
     {
-      "seq": 122,
+      "seq": 112,
       "step": 9,
       "agent": "owner-agent",
       "part": "inbound-gate",
@@ -4900,7 +4548,7 @@
       "gateRun": 5
     },
     {
-      "seq": 123,
+      "seq": 113,
       "step": 9,
       "agent": "owner-agent",
       "part": "inbound-gate",
@@ -4924,7 +4572,7 @@
       "gateRun": 5
     },
     {
-      "seq": 124,
+      "seq": 114,
       "step": 9,
       "agent": "owner-agent",
       "part": "inbound-gate",
@@ -4941,7 +4589,7 @@
       "gateRun": 5
     },
     {
-      "seq": 125,
+      "seq": 115,
       "step": 9,
       "agent": "owner-agent",
       "part": "inbound-gate",
@@ -4953,7 +4601,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 5,
       "linked": [
-        "sha-256:8775897280433086dea67d1edb0c87ae55fb09c7e287f1802b1fc4906822520d"
+        "sha-256:878f0169bf5cc484f22e3107d7e44b3c43d37432370a53c51203055d0f1c2071"
       ]
     }
   ],

@@ -1426,14 +1426,6 @@
           "agent": "owner-agent",
           "part": "outbound-gate",
           "kind": "check",
-          "check": "disclosure",
-          "verdict": "not-applicable",
-          "reason": "no-personal-data"
-        },
-        {
-          "agent": "owner-agent",
-          "part": "outbound-gate",
-          "kind": "check",
           "check": "limits-approval",
           "verdict": "fail",
           "reason": "round-limit"

@@ -66,9 +66,9 @@
     }
   ],
   "generated": {
-    "commit": "be6b3922879dcddf5b4a9b533811997642375f04",
+    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
     "core": "scripted",
-    "statement": "sha-256:1c920414e315b8ce3d5f84da31d1ca87222dca91f5c6103c5dce72dad8688a44"
+    "statement": "sha-256:7f5196b839da55f4be62216beb73b9ea58d967f49dd98b90e330661c6682b290"
   },
   "standIns": [],
   "events": [
@@ -245,7 +245,7 @@
       "caption": "Rowan, a fictional customer's contact statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:c9febacc3acb61b1b5bce25146be6172fe35b2e060a67ca4c4f1eff5b1dfe623"
+        "sha-256:c1c8f831b59e77f61ee36426c3530d9ed68c5b6c8fd4e20d2974769a88940921"
       ]
     },
     {
@@ -541,7 +541,7 @@
       "caption": "The propose message goes to Rowan’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:1222a8bdd094988fed8b15b9bb909071b433cba36293504c3d65d9f5a4dac7e9"
+        "sha-256:57eac90ae9a53456fdfaca6906dda639521ce12d5f10a078add95ba8a62bdbff"
       ]
     },
     {
@@ -967,7 +967,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:d4a0f19d517563dc96470267932f7df779d0d3cff3c9ee780a91672057ffb324"
+        "sha-256:749fb68896b945e6d5f0273064ab65264107f7f0c0e747fcf50a22eaa4a25bc8"
       ]
     },
     {
@@ -1240,7 +1240,7 @@
       "caption": "The accept message goes to The service’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:c1b02ef26d3f1b1c5c200d7f1abaaa32cce29f7e6bc1d66d3c5875cb28fdb7bf"
+        "sha-256:54ccab1b40a826509de82902d2eb62d76f10012583ad68acdebea4ee4cb1c6ec"
       ]
     },
     {
@@ -1747,7 +1747,7 @@
       "caption": "The deliver message goes to The service’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:ec3105f97c9bd6972ad16f65d7e2a0e2ccfcd97f5c26862059949673ff981310"
+        "sha-256:621870ee6553347194575661af1cf1f3441dd29600d6c454ca63ded9de294822"
       ]
     },
     {
@@ -2195,7 +2195,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:326454a22907c4214ddbec26d42ce1b9f54d534fcfbb9ece8adc7b1860a14566"
+        "sha-256:595be39e2cc9613cf404693ff7dcc24f81d0404e832888a232eea6d60031bcd8"
       ]
     },
     {
@@ -2551,7 +2551,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:f489787c812b980da7df2672baef7eaa5d49215aa03d6bf01c9448b3b79c6b0f"
+        "sha-256:f4bb1c227d509f410357cfe9e6cbdd1b08752f9c3240e072dd9e390e6f555dc8"
       ]
     },
     {
@@ -2588,7 +2588,7 @@
       "kind": "record",
       "caption": "44 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:9a03d8f4664e24610ee90a3e320084623bfadb2dc958cfc319e1df6b7ec97875"
+        "sha-256:a64ed9aec1d9ea19995ecffb7fc28dbea85504ccb3e627aa7ccbc280031068c4"
       ]
     }
   ],
