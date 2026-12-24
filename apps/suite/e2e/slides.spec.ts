@@ -254,15 +254,18 @@ test("a table is made, filled in, kept and presented", async ({ page }) => {
     await page.keyboard.type(words);
     await page.keyboard.press("Tab");
   }
+  // The editor hears of a new cursor place a frame later; no hand is quicker than that.
+  const settled = () =>
+    page.evaluate(
+      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+    );
   const act = async (name: string) => {
     await tool.click();
     await page.getByRole("menuitem", { name, exact: true }).click();
     // The closing menu gives the text its cursor back, which would undo a click made meanwhile.
     await expect(page.getByRole("menu")).toHaveCount(0);
     await expect(text(page)).toBeFocused();
-    await page.evaluate(
-      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
-    );
+    await settled();
   };
   await act("Delete row");
   await expect(table.getByRole("row")).toHaveCount(2);
@@ -271,6 +274,7 @@ test("a table is made, filled in, kept and presented", async ({ page }) => {
   await expect(table.getByRole("row")).toHaveText(["ItemCost", "Rope40"]);
   // Nothing follows the table, and there was once no way to write below it.
   await table.getByText("40").click();
+  await settled();
   await page.keyboard.press("ArrowDown");
   await page.keyboard.type("Still to pay");
   await expect(text(page).locator(":scope > p")).toHaveText(["So far:", "Still to pay"]);
@@ -458,9 +462,9 @@ test("a picture is cropped by dragging or from the keyboard, and undo brings all
   expect(kept).toEqual([0, 0, 255, 255]);
   await expect(page.getByRole("img", { name: "Four raised beds" })).toBeVisible();
   await saved(page);
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await page.getByRole("button", { name: /^Undo/ }).click();
   await expect.poll(size).toEqual([800, 400]);
-  await page.getByRole("button", { name: "Redo", exact: true }).click();
+  await page.getByRole("button", { name: /^Redo/ }).click();
   await saved(page);
   await page.reload();
   await strip(page).getByRole("button", { name: "Slide 2: Our plot" }).click();
@@ -768,6 +772,20 @@ async function theirs(page: Page, allow: string | undefined, patch: Partial<Deck
   });
   return pod;
 }
+test("a template starts a presentation that already has its look", async ({ page }) => {
+  await page.goto("/slides");
+  const start = page.getByRole("region", { name: "Start a new presentation" });
+  await expect(start.getByRole("button")).toHaveCount(10);
+  await start.getByRole("button", { name: "Research findings", exact: true }).click();
+  await expect(title(page)).toHaveText("What we found out");
+  await expect(strip(page).getByRole("button", { name: /^Slide \d/ })).toHaveCount(6);
+  await expect(page.locator(".sld-stage [data-heading]").first()).toHaveAttribute(
+    "data-heading",
+    /serif/,
+  );
+  await saved(page);
+  await accessible(page);
+});
 test("someone else's presentation opens to view and present, and is easy to find again", async ({
   page,
 }) => {
@@ -860,6 +878,8 @@ test("a deleted presentation waits in Trash, and opens again once restored", asy
   await choose(page, "Options for Spring fair", "Delete");
   const deleted = page.getByText("Deleted “Spring fair”");
   await expect(deleted).toBeVisible();
+  // The keyboard once lost its place here: it carries on from the presentation beside this one.
+  await expect(page.locator(".sld-cards h3 button:focus")).toHaveCount(1);
   // The message stays while the pointer rests on it, which on a phone is where Delete was.
   await page.mouse.move(0, 0);
   // It moves once it can no longer be undone.

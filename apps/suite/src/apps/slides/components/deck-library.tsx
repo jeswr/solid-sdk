@@ -195,7 +195,16 @@ function DeckCard({
               <DropdownMenuItem
                 variant="destructive"
                 onSelect={() => {
-                  deleteWithUndo(store, url, name);
+                  // This card goes away, so the keyboard carries on from the one beside it.
+                  later.current = () => {
+                    const card = trigger.current?.closest("article");
+                    const beside = card?.nextElementSibling ?? card?.previousElementSibling;
+                    const next =
+                      beside?.querySelector<HTMLElement>("h3 button") ??
+                      document.querySelector<HTMLElement>(".sld-templates button");
+                    next?.focus();
+                    deleteWithUndo(store, url, name);
+                  };
                 }}
               >
                 Delete
@@ -358,7 +367,7 @@ export function DeckLibrary({ onOpen }: { onOpen: (url: string) => void }) {
                 <span aria-hidden="true" inert>
                   <SlideCanvas
                     slide={templateCover(template)}
-                    deck={{ theme: template.theme, aspectRatio: "16:9" }}
+                    deck={{ ...template.look, theme: template.theme, aspectRatio: "16:9" }}
                     mode="thumbnail"
                   />
                 </span>
