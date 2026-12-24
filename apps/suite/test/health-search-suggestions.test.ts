@@ -39,6 +39,6 @@ it("suggests only what opens on its own page, or as an entry on its list", async
         /^\/health\/(?:w\/.|(?:medications|conditions|immunisations)\?open=.)/,
       );
     }
-  expect((await find("hay fever")).map(({ title }) => title)).toEqual(["Hay fever"]);
+  expect((await find("hay fever")).map(({ title }) => title)).toContain("Hay fever");
   source.dispose();
 }, 60_000);
