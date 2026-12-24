@@ -245,8 +245,10 @@ export async function downloadSong(
 /** One reading of the library: from the pod, and from the copy where the pod can't be reached. */
 export interface LibraryReading {
   fetch: typeof globalThis.fetch;
-  /** Whether any of it came from a copy. */
+  /** Whether there is no connection: the device says so, or the pod answered nothing at all. */
   offline(): boolean;
+  /** Whether any of it came from a copy, which can be older than the library is now. */
+  copied(): boolean;
   /** After a complete reading: what the next one can fall back on. */
   keep(): Promise<void>;
 }
@@ -261,15 +263,20 @@ export function readLibraryWith(
 ): LibraryReading {
   const read = new Map<string, Page>();
   let copies: Promise<Pages | undefined> | undefined;
-  let offline = false;
+  let copied = false;
+  let answered = false;
   return {
     async fetch(input, init) {
       const url = input instanceof Request ? input.url : String(input);
       try {
         const response = await fetch(input, init);
         // The phone app keeps every document that it reads, and says when it answers from those.
-        if (response.headers.get("x-offline")) offline = true;
-        else if (keeping && (response.ok || response.status === 404))
+        if (response.headers.get("x-offline")) {
+          copied = true;
+          return response;
+        }
+        answered = true;
+        if (keeping && (response.ok || response.status === 404))
           read.set(url, {
             status: response.status,
             headers: HEADERS.flatMap((name) => {
@@ -285,16 +292,17 @@ export function readLibraryWith(
         copies ??= store.pages().catch(() => undefined);
         const page = (await copies)?.get(url);
         if (!page) throw error;
-        offline = true;
+        copied = true;
         return new Response(page.body, {
           status: page.status,
           headers: page.headers.map(([name, value]): [string, string] => [name, value]),
         });
       }
     },
-    offline: () => offline,
+    offline: () => copied && (!answered || globalThis.navigator?.onLine === false),
+    copied: () => copied,
     async keep() {
-      if (!keeping || offline) return;
+      if (!keeping || copied) return;
       const signature = JSON.stringify(
         [...read].map(([url, page]) => [url, page.headers, page.body.length]).sort(),
       );

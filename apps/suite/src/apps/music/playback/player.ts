@@ -174,6 +174,8 @@ export function createPlayer({
   let toldAt = 0;
   /** Songs that had to be passed over since one last played, so that a queue of them ends. */
   const passed = new Set<string>();
+  /** The queue before it was cleared, for as long as that can be undone. */
+  let cleared: { queue: PlayQueue<QueueItem> } | undefined;
   /** Whether the queue reached this song by itself, rather than someone asking for it. */
   let moved = false;
 
@@ -586,7 +588,11 @@ export function createPlayer({
       const others = queue.entries.filter((entry) => entry.id !== queue.currentId);
       show(withoutEntries(queue, new Set(others.map((entry) => entry.id))));
       remember();
+      const before = { queue };
+      cleared = before;
       return () => {
+        if (cleared === before) cleared = undefined;
+        const { queue } = before;
         const { queue: now } = state;
         const known = new Set(queue.entries.map((entry) => entry.id));
         // Another list has been played since, which is not to be mixed with this one.
@@ -634,19 +640,27 @@ export function createPlayer({
           (album.tracks as MusicTrack[]).map((track) => [place(track), track] as const),
         ),
       );
-      const gone = new Set<string>();
-      let changed = false;
-      const next = entries.map((entry) => {
-        const fresh = known.has(entry.track.id)
-          ? (placed.get(place(entry.track)) ?? known.get(entry.track.id))
-          : undefined;
-        if (!fresh?.contentUrl) gone.add(entry.id);
-        else if (!same(fresh, entry.track)) {
-          changed = true;
-          return { ...entry, track: fresh };
-        }
-        return entry;
-      });
+      const compare = (entries: readonly QueueItem[]) => {
+        const gone = new Set<string>();
+        let changed = false;
+        const next = entries.map((entry) => {
+          const fresh = known.has(entry.track.id)
+            ? (placed.get(place(entry.track)) ?? known.get(entry.track.id))
+            : undefined;
+          if (!fresh?.contentUrl) gone.add(entry.id);
+          else if (!same(fresh, entry.track)) {
+            changed = true;
+            return { ...entry, track: fresh };
+          }
+          return entry;
+        });
+        return { gone, changed, next };
+      };
+      if (cleared) {
+        const { gone, next } = compare(cleared.queue.entries);
+        cleared.queue = withoutEntries({ ...cleared.queue, entries: next }, gone);
+      }
+      const { gone, changed, next } = compare(entries);
       if (changed) show({ ...state.queue, entries: next });
       if (gone.size) leaveOut(withoutEntries(state.queue, gone));
     },
