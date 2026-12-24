@@ -102,7 +102,7 @@ as Share in a menu, the journey takes that way under `PHONE` (`e2e/live/people.t
 storages on one WebID, a WebID away from its pod, a profile that does not name its storage, several
 identity providers, and type indexes made by another app.
 
-Three variables choose the server. Pull requests run every journey on the default (on both screen sizes) and the account
+Three variables choose the server. Pull requests run every journey on the default and the account
 set-ups with ACP; the nightly gate runs every journey on all five combinations below.
 
 | Variable | Values |
@@ -111,7 +111,7 @@ set-ups with ACP; the nightly gate runs every journey on all five combinations b
 | `SUITE_CSS_ACCESS` | WAC by default. `acp` with the server's root passing nothing on, as in its ready-made `file-acp.json`; `acp-open` as `default.json` comes when ACP is switched on in it, where everyone can read every pod and the suite refuses to save |
 | `SUITE_CSS_PODS` | `subdomain` gives each pod its own hostname |
 
-Nightly: 7, 7 with ACP, 7 with subdomains, 8, and 8 with ACP, and 7 in Firefox and in WebKit. `e2e/live/known-gaps.ts` lists what is
+Nightly: 7, 7 with ACP, 7 with subdomains, 8, and 8 with ACP, and 7 in Firefox, in WebKit and on a phone's screen. `e2e/live/known-gaps.ts` lists what is
 expected to fail where. Such a journey still runs, and fails the run once it passes, so remove its
 entry with the fix. Node Solid Server is not in the list: no suite app can sign in there
 (`scripts/sign-in-live/README.md` says why).
