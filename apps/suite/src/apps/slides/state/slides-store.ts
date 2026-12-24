@@ -56,6 +56,8 @@ const turnedAway = (error: unknown) =>
   error instanceof Error &&
   "code" in error &&
   (error.code === "unauthenticated" || error.code === "forbidden");
+const isGone = (error: unknown) =>
+  error instanceof Error && "code" in error && error.code === "not-found";
 /** Deck-specific serial autosave; failed snapshots remain editable and retryable. */
 export class SlidesStore {
   private state: SlidesSnapshot;
@@ -639,8 +641,15 @@ export class SlidesStore {
         if (this.dirty.has(removed.item.url)) {
           const { deck } = removed.item;
           this.remember(removed.item.url, deck);
-          removed.item = { ...(await this.repository.save(removed.item, deck)), deck };
+          try {
+            removed.item = { ...(await this.repository.save(removed.item, deck)), deck };
+          } catch (error) {
+            // It is in Trash already if the page closed during an earlier attempt.
+            if (!isGone(error)) throw error;
+          }
           this.dirty.delete(removed.item.url);
+          // If the page closes now, the next visit has nothing to save before it carries on.
+          this.publish({});
         }
         await this.repository.remove(removed.item);
       }

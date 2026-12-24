@@ -68,7 +68,7 @@ function mergeList<T extends { id: string }>(
   base: readonly T[],
   mine: readonly T[],
   theirs: readonly T[],
-  merge: (base: T, mine: T, theirs: T) => T,
+  merge: (base: T | undefined, mine: T, theirs: T) => T,
 ): T[] {
   const [was, own, other] = [base, mine, theirs].map(
     (list) => new Map(list.map((entry) => [entry.id, entry])),
@@ -76,8 +76,7 @@ function mergeList<T extends { id: string }>(
   const kept = new Map<string, T>();
   for (const id of new Set([...own.keys(), ...other.keys()])) {
     const [before, here, there] = [was.get(id), own.get(id), other.get(id)];
-    if (here && there)
-      kept.set(id, before ? merge(before, here, there) : merge(there, here, there));
+    if (here && there) kept.set(id, merge(before, here, there));
     else {
       const only = (here ?? there) as T;
       // What one deleted stays only if the other has worked on it since.
@@ -89,9 +88,15 @@ function mergeList<T extends { id: string }>(
 /** All that an entry holds but its place in the list. */
 const content = (entry: object) => ({ ...entry, position: undefined });
 
-const mergeObject = (base: SlideObject, mine: SlideObject, theirs: SlideObject) =>
-  mergeFields(base, mine, theirs, keysOf(base, mine, theirs));
-function mergeSlide(base: Slide, mine: Slide, theirs: Slide): Slide {
+/** What is new on both sides is one person's own, saved before and changed since. */
+function mergeObject(base: SlideObject | undefined, mine: SlideObject, theirs: SlideObject) {
+  if (base) return mergeFields(base, mine, theirs, keysOf(base, mine, theirs));
+  // Except a slide's own picture, which has the same name whoever puts it somewhere else.
+  if (/^picture-*$/.test(mine.id) && !same(mine, theirs)) throw new Clash();
+  return mine;
+}
+function mergeSlide(base: Slide | undefined, mine: Slide, theirs: Slide): Slide {
+  if (!base) return mine;
   if (same(content(theirs), content(base))) return mine;
   if (same(content(mine), content(base))) return theirs;
   const keys = keysOf(base, mine, theirs).filter((key) => key !== "position" && key !== "objects");

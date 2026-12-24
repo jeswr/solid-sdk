@@ -10,6 +10,8 @@ import { useSlides } from "../state/slides-context";
 
 /** How often an open presentation looks for comments that other people have added. */
 const REFRESH_MS = 30_000;
+/** When a request is taken as never to be answered. */
+const GIVE_UP_MS = 90_000;
 /** What this account may do with the comments; undefined where the pod doesn't say. */
 export interface CommentPermissions {
   add?: boolean;
@@ -74,14 +76,18 @@ export function useSlideComments(
   }, [store]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: agreeing to be known there asks again.
   useEffect(() => {
-    void refresh();
-    let looking = false;
-    const look = async () => {
-      // A long discussion on a slow line may take longer than the wait between two looks.
-      if (looking || document.visibilityState !== "visible") return;
-      looking = true;
+    let since = 0;
+    const load = async () => {
+      const mine = Date.now();
+      since = mine;
       await refresh();
-      looking = false;
+      if (since === mine) since = 0;
+    };
+    void load();
+    const look = () => {
+      // A long discussion on a slow line may take longer than the wait between two looks, but a
+      // request that is never answered must not end them.
+      if (document.visibilityState === "visible" && Date.now() - since >= GIVE_UP_MS) void load();
     };
     // With the panel closed only the counts on the slides show them; the pod's own notices and
     // coming back to the tab keep those right.

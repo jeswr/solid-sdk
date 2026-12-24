@@ -347,6 +347,14 @@ for (const width of [375, 1280])
     await page.keyboard.type("Here");
     await expect(text(page)).toHaveText("Here");
   });
+test("the notes can be reached in a window as low as a phone on its side", async ({ page }) => {
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.goto("/slides");
+  await page.getByRole("button", { name: "A greener neighbourhood", exact: true }).click();
+  const notes = page.getByLabel("Speaker notes");
+  await notes.scrollIntoViewIfNeeded();
+  await expect(notes).toBeInViewport({ ratio: 1 });
+});
 test("prints the slides with what to say about each", async ({ page }) => {
   await page.addInitScript(() => {
     window.print = () => document.body.setAttribute("data-printed", "");

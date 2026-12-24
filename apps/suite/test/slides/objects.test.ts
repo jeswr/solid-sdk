@@ -409,6 +409,15 @@ describe("cropping a picture on its slide", () => {
     const both = withCropped({ ...slide, objects: [picture] }, "p", "a", "b", crop);
     expect([both?.image, sole(both).image]).toEqual(["b", "b"]);
   });
+  it("changes a slide's own picture where someone has put it meanwhile", () => {
+    const slide = { ...newSlide("s"), image: "a", objects: [picture] };
+    // The slide used to end up with both the old picture and the new one.
+    for (const next of [
+      withCropped(slide, undefined, "a", "b", crop),
+      withReplaced(slide, "", { url: "b", width: 10, height: 10 }),
+    ])
+      expect([next?.image, sole(next).image]).toEqual(["b", "b"]);
+  });
   it("changes nothing when the picture was replaced or removed meanwhile", () => {
     const slide = { ...newSlide("s"), image: "c", objects: [{ ...picture, image: "c" }] };
     expect(withCropped(slide, undefined, "a", "b", crop)).toBeUndefined();

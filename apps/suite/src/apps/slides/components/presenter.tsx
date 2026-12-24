@@ -153,12 +153,15 @@ export function Presenter({
   const slides = visibleSlides(deck.slides);
   const [at, setAt] = useState(() => {
     const index = startingSlide(deck.slides, from);
-    return { id: slides[index]?.id, index };
+    return { id: slides[index]?.id, order: slides.map(({ id }) => id) };
   });
   // Someone else may change the slides meanwhile; the audience keeps seeing the same one.
   const index = placeOf(slides, at);
-  if (slides.length && (at.index !== index || at.id !== slides[index]?.id))
-    setAt({ id: slides[index]?.id, index });
+  if (
+    slides.length &&
+    (at.id !== slides[index]?.id || at.order.join() !== slides.map(({ id }) => id).join())
+  )
+    setAt({ id: slides[index]?.id, order: slides.map(({ id }) => id) });
   const [black, setBlack] = useState(false);
   const [idle, setIdle] = useState(false);
   const [full, setFull] = useState(false);
@@ -190,7 +193,7 @@ export function Presenter({
       else if (next === "black") setBlack((on) => !on);
       else {
         setBlack(false);
-        setAt({ id: slides[next]?.id, index: next });
+        setAt(({ order }) => ({ id: slides[next]?.id, order }));
       }
       return true;
     },

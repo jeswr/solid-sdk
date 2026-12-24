@@ -112,16 +112,29 @@ const LOOK_AGAIN = 10_000;
 /** Marks a field whose text is the deck itself; see `historyShortcut` for what that changes. */
 const deckField = { [DECK_FIELD]: "" };
 
+/** Where pictures go: on which slide, at which point, and instead of which other one. */
+interface PicturePlace {
+  slide?: string | undefined;
+  at?: Point | undefined;
+  replace?: string | undefined;
+}
+const TEXTS = ["body", "secondBody"] as const;
 function MarkdownDialog({
   slide,
+  latest,
   onSave,
   onClose,
 }: {
+  /** As it was when the dialog opened. Someone else may change or delete it meanwhile. */
   slide: Slide;
+  latest: () => Slide | undefined;
   onSave: (patch: Partial<Slide>) => void;
   onClose: () => void;
 }) {
   const id = useId();
+  /** What the text written here would replace. */
+  const [started, setStarted] = useState(slide);
+  const [problem, setProblem] = useState<"changed" | "gone">();
   const [body, setBody] = useState(slide.body ?? "");
   const [second, setSecond] = useState(slide.secondBody ?? "");
   const columns = slide.layout === "two-column";
@@ -156,17 +169,35 @@ function MarkdownDialog({
             />
           </div>
         )}
+        {problem && (
+          <p role="alert">
+            {problem === "gone"
+              ? "This slide has been deleted. Copy your text if you want to use it on another one."
+              : "Someone else changed this slide's text while you were writing. You can replace it with yours, or cancel to keep theirs."}
+          </p>
+        )}
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
             Cancel
           </Button>
           <Button
+            disabled={problem === "gone"}
             onClick={() => {
-              onSave({ body, ...(columns ? { secondBody: second } : {}) });
-              onClose();
+              const written = { body, ...(columns ? { secondBody: second } : {}) };
+              const now = latest();
+              if (TEXTS.every((key) => (written[key] ?? slide[key] ?? "") === (slide[key] ?? "")))
+                onClose();
+              else if (!now) setProblem("gone");
+              else if (TEXTS.some((key) => (now[key] ?? "") !== (started[key] ?? ""))) {
+                setStarted(now);
+                setProblem("changed");
+              } else {
+                onSave(written);
+                onClose();
+              }
             }}
           >
-            Update slide
+            {problem === "changed" ? "Replace their text" : "Update slide"}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -271,6 +302,23 @@ export function DeckEditor({
     current: deck.slides[0]?.id,
     ids: new Set(deck.slides.slice(0, 1).map(({ id }) => id)),
   });
+  const focusSlide = useCallback(
+    (id: string | undefined) =>
+      requestAnimationFrame(() =>
+        root.current?.querySelector<HTMLElement>(`[data-slide="${CSS.escape(id ?? "")}"]`)?.focus(),
+      ),
+    [],
+  );
+  const focusStage = useCallback(
+    (object?: string) =>
+      requestAnimationFrame(() => {
+        const stage = root.current?.querySelector<HTMLElement>(".sld-editing");
+        const target =
+          object && stage?.querySelector<HTMLElement>(`[data-object="${CSS.escape(object)}"]`);
+        (target || stage)?.focus({ preventScroll: true });
+      }),
+    [],
+  );
   /** Where a range of slides starts: the last one chosen by itself. */
   const anchor = useRef<string>(undefined);
   /** On a touch screen, where there is no Shift key to hold. */
@@ -281,7 +329,7 @@ export function DeckEditor({
     setPicks({ current: id, ids: new Set(id ? [id] : []) });
   }, []);
   const [presenting, setPresenting] = useState<string>();
-  const [dialog, setDialog] = useState<"share" | "markdown" | "picture-address" | "history">();
+  const [dialog, setDialog] = useState<"share" | "picture-address" | "history">();
   const [printing, setPrinting] = useState<"ask" | "notes" | "browser">();
   const [exporting, setExporting] = useState(false);
   const exportingNow = useRef(false);
@@ -334,25 +382,31 @@ export function DeckEditor({
     (text: string) => setAnnouncement((previous) => (previous === text ? `${text}\u00a0` : text)),
     [],
   );
-  /** Where the slide being edited was, to stay near there if someone else deletes it. */
-  const place = useRef(0);
-  const slide = deck.slides[placeOf(deck.slides, { id: picks.current, index: place.current })];
-  const wasOn = picks.current;
-  useEffect(() => {
-    if (!slide) return;
-    place.current = slide.position;
-    if (wasOn === undefined || wasOn === slide.id) return;
-    setSelected(slide.id);
-    announce("The slide you were on is gone");
-  }, [slide, wasOn, setSelected, announce]);
   const order = deck.slides.map(({ id }) => id);
+  /** The slides there were, to stay near the one being edited if someone else deletes it. */
+  const known = useRef<readonly string[]>([]);
+  const slide = deck.slides[placeOf(deck.slides, { id: picks.current, order: known.current })];
+  const wasOn = picks.current;
+  /** What last had the focus, which nothing says once it has been taken off the page. */
+  const focused = useRef<Element>(undefined);
+  useEffect(() => {
+    known.current = deck.slides.map(({ id }) => id);
+    if (!slide || wasOn === undefined || wasOn === slide.id) return;
+    setSelected(slide.id);
+    toast.info("The slide you were on has been deleted.");
+    if (!focused.current || focused.current.isConnected) return;
+    if (focused.current.matches("[data-slide]")) focusSlide(slide.id);
+    else focusStage();
+  }, [deck.slides, slide, wasOn, setSelected, focusSlide, focusStage]);
   /** Without slides that are gone, and always with the one being edited. */
   const picked = new Set(order.filter((id) => id === slide?.id || picks.ids.has(id)));
   // How large the slide's own picture is by itself, so that it can be moved from where it is.
   const [size, setSize] = useState<{ image: string; width: number; height: number }>();
   const [describing, setDescribing] = useState(false);
-  /** The picture the next file replaces; a slide's own is called "". */
-  const replacing = useRef<string | undefined>(undefined);
+  /** Where the next picture goes, and which one it replaces; a slide's own is called "". */
+  const adds = useRef<PicturePlace>({});
+  /** The slide whose text is open as Markdown, as it was then. */
+  const [asMarkdown, setAsMarkdown] = useState<Slide>();
   /** The picture being cropped; a slide's own has no `object`. */
   const [cropping, setCropping] = useState<{ slide: string; object?: string; image: string }>();
   const latest = () =>
@@ -393,17 +447,6 @@ export function DeckEditor({
       field && `${id}:${field}`,
     );
   };
-  const focusSlide = (id: string | undefined) =>
-    requestAnimationFrame(() =>
-      root.current?.querySelector<HTMLElement>(`[data-slide="${CSS.escape(id ?? "")}"]`)?.focus(),
-    );
-  const focusStage = (object?: string) =>
-    requestAnimationFrame(() => {
-      const stage = root.current?.querySelector<HTMLElement>(".sld-editing");
-      const target =
-        object && stage?.querySelector<HTMLElement>(`[data-object="${CSS.escape(object)}"]`);
-      (target || stage)?.focus({ preventScroll: true });
-    });
   const natural = size && size.image === slide?.image ? size : undefined;
   const editing = useObjects({
     slide: readOnly ? undefined : slide,
@@ -495,7 +538,7 @@ export function DeckEditor({
           : `Moved ${ids.size} slides to positions ${first} to ${first + ids.size - 1} of ${order.length}`,
       );
       focusSlide(id);
-      return true;
+      return moved.findIndex((entry) => entry.id === id) !== order.indexOf(id);
     },
     nudge: (id, by) => {
       const ids = together(picked, id);
@@ -517,8 +560,12 @@ export function DeckEditor({
       announce(direction === "undo" ? "Nothing to undo" : "Nothing to redo");
       return;
     }
+    const { slides } = change.after;
     const shown = changedSlide(change.before, change.after);
     if (shown) setSelected(shown);
+    else if (slide && !slides.some(({ id }) => id === slide.id))
+      // Undoing a new slide takes it away; its neighbour is next.
+      setSelected(slides[placeOf(slides, { id: slide.id, order })]?.id);
     const at = change.after.slides.findIndex((entry) => entry.id === shown);
     const done = direction === "undo" ? "Undid" : "Redid";
     announce(at < 0 ? `${done} change to the presentation` : `${done} change on slide ${at + 1}`);
@@ -533,13 +580,15 @@ export function DeckEditor({
     if (!first) return;
     const now = latest()?.deck.slides.find((entry) => entry.id === target);
     if (!now) {
+      // Its slide has been deleted meanwhile, but the picture is not lost.
       const added = newSlide();
-      add(target, "blank", { ...withPictures(added, pictures, deck.aspectRatio) });
+      add(slide?.id, "blank", { ...withPictures(added, pictures, deck.aspectRatio) });
       showSlide(false);
       return;
     }
+    const gone = !!replace && !now.objects?.some(({ id }) => id === replace);
     const next =
-      replace === undefined
+      replace === undefined || gone
         ? withPictures(now, pictures, deck.aspectRatio, at)
         : withReplaced(now, replace, first);
     editSlide(now.id, () => next);
@@ -564,10 +613,10 @@ export function DeckEditor({
         "If you've shared this presentation, others may not see the new picture yet. Open Share and choose Share pictures.",
       ),
     );
-  const addPictures = async (files: File[], at?: Point) => {
-    const target = slide?.id;
-    const replace = replacing.current;
-    replacing.current = undefined;
+  const addPictures = async (
+    files: File[],
+    { at, slide: target = slide?.id, replace }: PicturePlace = {},
+  ) => {
     if (!files.length) return;
     if (!own) {
       toast.error(
@@ -606,9 +655,7 @@ export function DeckEditor({
     placeAdded(target, pictures, { at, replace });
   };
   const linkPicture = async (image: string) => {
-    const target = slide?.id;
-    const replace = replacing.current;
-    replacing.current = undefined;
+    const { slide: target } = adds.current;
     // Whoever adds the address has agreed to load it.
     if (sessionForPictures) choosePicture(sessionForPictures, image);
     let measured: { width: number; height: number } = UNKNOWN_SIZE;
@@ -621,10 +668,10 @@ export function DeckEditor({
     } finally {
       setAdding((count) => count - 1);
     }
-    placeAdded(target, [{ url: image, ...measured }], { replace });
+    placeAdded(target, [{ url: image, ...measured }]);
   };
   const choosePictureFile = (replace?: string) => {
-    replacing.current = replace;
+    adds.current = { slide: slide?.id, replace };
     if (fileInput.current) fileInput.current.multiple = replace === undefined;
     fileInput.current?.click();
   };
@@ -690,7 +737,7 @@ export function DeckEditor({
   });
   shortcuts.current = {
     step,
-    idle: !presenting && !dialog && !cropping,
+    idle: !presenting && !dialog && !cropping && !asMarkdown,
     newSlide: () => {
       add(slide?.id);
       showSlide(true);
@@ -1024,6 +1071,9 @@ export function DeckEditor({
     >
       <div
         ref={root}
+        onFocusCapture={(event) => {
+          focused.current = event.target;
+        }}
         className="sld-editor"
         data-read-only={readOnly || undefined}
         data-comments={commentsOpen || undefined}
@@ -1048,10 +1098,10 @@ export function DeckEditor({
             onAspectRatio={(aspectRatio) => edit(() => ({ aspectRatio }))}
             onUploadPicture={() => choosePictureFile()}
             onLinkPicture={() => {
-              replacing.current = undefined;
+              adds.current = { slide: slide?.id };
               setDialog("picture-address");
             }}
-            onMarkdown={() => setDialog("markdown")}
+            onMarkdown={() => setAsMarkdown(slide)}
             actions={actions}
             picked={picked}
             onTextBox={addTextBox}
@@ -1090,10 +1140,7 @@ export function DeckEditor({
                   onEditor={onEditor}
                   onLink={() => setLinking(true)}
                   onAddPicture={() => choosePictureFile()}
-                  onPictures={(files, at) => {
-                    replacing.current = undefined;
-                    void addPictures(files, at);
-                  }}
+                  onPictures={(files, at) => void addPictures(files, { at })}
                   onDescribe={() => setDescribing(true)}
                   onSmallText={setSmallText}
                   busy={adding > 0}
@@ -1112,6 +1159,7 @@ export function DeckEditor({
                   <>
                     <Label htmlFor={altId}>Picture description</Label>
                     <Input
+                      key={slide.id}
                       id={altId}
                       {...deckField}
                       placeholder="Describe it for people who can't see it"
@@ -1167,7 +1215,9 @@ export function DeckEditor({
             )}
             <div className="sld-notes">
               <Label htmlFor={notesId}>Speaker notes</Label>
+              {/* A field of its own for each slide, so that what is typed never lands on another. */}
               <Textarea
+                key={slide.id}
                 id={notesId}
                 rows={3}
                 readOnly={readOnly}
@@ -1233,7 +1283,7 @@ export function DeckEditor({
           onChange={(event) => {
             const files = Array.from(event.target.files ?? []);
             event.target.value = "";
-            void addPictures(files);
+            void addPictures(files, adds.current);
           }}
         />
       </div>
@@ -1274,11 +1324,12 @@ export function DeckEditor({
           onClose={() => setCropping(undefined)}
         />
       )}
-      {dialog === "markdown" && slide && (
+      {asMarkdown && (
         <MarkdownDialog
-          slide={slide}
-          onSave={(patch) => update(patch)}
-          onClose={() => setDialog(undefined)}
+          slide={asMarkdown}
+          latest={() => latest()?.deck.slides.find(({ id }) => id === asMarkdown.id)}
+          onSave={(patch) => editSlide(asMarkdown.id, (now) => ({ ...now, ...patch }))}
+          onClose={() => setAsMarkdown(undefined)}
         />
       )}
       {dialog === "picture-address" && (

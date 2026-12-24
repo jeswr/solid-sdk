@@ -223,6 +223,33 @@ describe("delete with undo", () => {
     store.dispose();
     next.store.dispose();
   });
+  // The next visit used to stop at saving, so what belonged to the presentation stayed shared.
+  it("carries on with a deletion that a closing page interrupted after the last save", async () => {
+    const { store, repo, persist } = setup();
+    vi.mocked(repo.remove).mockReturnValueOnce(new Promise(() => {}));
+    store.edit(item().url, newDeck("Edited"));
+    const written = () => persist.mock.calls.at(-1)?.[0] as string;
+    store.remove(item().url);
+    const unsaved = written();
+    await vi.advanceTimersByTimeAsync(6000);
+    const once = setup([]);
+    once.store.restore(written());
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(once.repo.save).not.toHaveBeenCalled();
+    expect(once.repo.remove).toHaveBeenCalledOnce();
+    // Even if that wasn't written down: the file is in Trash, so there is nothing to save.
+    const late = setup([]);
+    vi.mocked(late.repo.save).mockRejectedValue(
+      Object.assign(new Error("gone"), { code: "not-found" }),
+    );
+    late.store.restore(unsaved);
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(late.repo.remove).toHaveBeenCalledOnce();
+    expect(late.report).not.toHaveBeenCalled();
+    expect(late.store.getSnapshot().decks).toEqual([]);
+    once.store.dispose();
+    late.store.dispose();
+  });
   it("moves a file once, and can't take it back while it moves", async () => {
     const { store, repo, report } = setup();
     const move = deferred<void>();

@@ -331,6 +331,7 @@ export function CommentsSidebar({
   search,
   actions,
   orphan,
+  onReplying,
   orphanNote = "The text these comments were about has changed or been removed.",
 }: {
   threads: CommentThread[];
@@ -351,11 +352,14 @@ export function CommentsSidebar({
   create: (text: string, mentions?: string[]) => Promise<boolean>;
   actions: CommentActions;
   orphan: (comment: DocumentComment) => boolean;
+  /** Told which conversation a reply is being written in. */
+  onReplying?: ((root: string | undefined) => void) | undefined;
   orphanNote?: string;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const panel = useRef<HTMLElement>(null);
   const [replying, setReplying] = useState<string>();
+  useEffect(() => onReplying?.(replying), [onReplying, replying]);
   useEffect(() => {
     if (!panel.current?.querySelector("textarea")) heading.current?.focus();
   }, []);

@@ -108,9 +108,14 @@ export function withPictures(
     ...pictures.map((picture, index) => placed(picture, places[index] as (typeof places)[number])),
   ]);
 }
+/** A placed picture by its id. The slide's own has none, but someone may have placed it meanwhile. */
+const pictureIn = (slide: Slide, id: string | undefined) =>
+  slide.objects?.find((object) =>
+    id ? object.id === id : !!slide.image && object.image === slide.image,
+  );
 /** A slide's picture, or one placed on it, shown as another picture in the same room. */
 export function withReplaced(slide: Slide, id: string | undefined, picture: AddedPicture): Slide {
-  const old = slide.objects?.find((object) => object.id === id);
+  const old = pictureIn(slide, id);
   if (!old) return { ...slide, layout: "image", image: picture.url, imageAlt: "" };
   const { width, height } = fitted(
     // Large enough to fill the old one's room, whichever way round it is.
@@ -144,8 +149,8 @@ export function withCropped(
   cropped: string,
   crop: Crop,
 ): Slide | undefined {
-  const old = slide.objects?.find((object) => object.id === id);
-  if (id === undefined) return slide.image === image ? { ...slide, image: cropped } : undefined;
+  const old = pictureIn(slide, id);
+  if (!id && !old) return slide.image === image ? { ...slide, image: cropped } : undefined;
   if (old?.image !== image) return undefined;
   const width = Math.max(1, Math.round(old.width * (1 - crop.left - crop.right)));
   const height = Math.max(1, Math.round(old.height * (1 - crop.top - crop.bottom)));

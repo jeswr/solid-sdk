@@ -68,6 +68,8 @@ export default function CommentsPanel({
   const searchPeople = useChipSearch(session, true);
   const authorName = useCommentAuthors(session, threads);
   const [filter, setFilter] = useState<CommentFilter>("open");
+  /** Someone else may resolve this conversation, and what is being written must not go with it. */
+  const [replying, setReplying] = useState<string>();
   const [active, setActive] = useState<string>();
   const [focusRequest, setFocusRequest] = useState<{ url: string }>();
   const [error, setError] = useState<string>();
@@ -158,7 +160,15 @@ export default function CommentsPanel({
   return (
     <div className="sld-comments">
       <CommentsSidebar
-        threads={denied ? [] : filterThreads(threads, filter)}
+        threads={
+          denied
+            ? []
+            : threads.filter(
+                (thread) =>
+                  thread.root.url === replying || filterThreads([thread], filter).length > 0,
+              )
+        }
+        onReplying={setReplying}
         authorName={authorName}
         active={active}
         focusRequest={focusRequest}

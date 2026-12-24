@@ -101,6 +101,15 @@ describe("two people changing one presentation", () => {
         ?.slides[0],
     ).toMatchObject({ body: "x", objects: [box("p")] });
   });
+  it("asks when both put a slide's own picture somewhere else", () => {
+    const placed = (x: number) => change(base, "a", { objects: [box("picture", { x })] });
+    // One of the two moves used to be dropped without a word.
+    expect(mergeDecks(base, placed(1), placed(99))).toBeUndefined();
+    expect(mergeDecks(base, placed(1), placed(1))?.slides[0]?.objects).toHaveLength(1);
+    // Anything else new on both sides was saved by this person earlier.
+    const own = (x: number) => change(base, "a", { objects: [box("n", { x })] });
+    expect(mergeDecks(base, own(1), own(99))?.slides[0]?.objects?.[0]?.x).toBe(1);
+  });
   it("takes one of two that are the same, and no list for an empty one", () => {
     const both = order("a", "b", "c", "x");
     expect(ids(mergeDecks(base, both, change(both, "x", { title: "Theirs" })))).toBe("abcx");

@@ -100,13 +100,14 @@ vi.mock("../../src/apps/slides/components/deck-library", () => ({
   },
 }));
 vi.mock("../../src/apps/slides/components/editor-toolbar", () => ({
-  EditorToolbar: ({ onStep, canUndo, canRedo, onLinkPicture }: EditorToolbarProps) =>
+  EditorToolbar: ({ onStep, canUndo, canRedo, onLinkPicture, onMarkdown }: EditorToolbarProps) =>
     h(
       "div",
       null,
       h("button", { "aria-label": "Undo", disabled: !canUndo, onClick: () => onStep("undo") }),
       h("button", { "aria-label": "Redo", disabled: !canRedo, onClick: () => onStep("redo") }),
       h("button", { "aria-label": "Picture address", onClick: onLinkPicture }),
+      h("button", { "aria-label": "Markdown", onClick: onMarkdown }),
     ),
 }));
 // Typing into the slide itself is covered in the browser (e2e/slides.spec.ts).
@@ -380,6 +381,96 @@ it("says so when a link names a presentation that is no longer there", async () 
   expect(view.host.textContent).toContain("This presentation isn't here any more");
   await click(button("All presentations"));
   expect(button("Blank")).toBeDefined();
+  store.dispose();
+  await view.unmount();
+});
+/** What another person saved arrives as the store's new deck. */
+const meanwhile = (store: SlidesStore, change: (slides: Slide[]) => Slide[]) =>
+  act(async () => {
+    const deck = store.getSnapshot().decks[0]?.deck as StoredDeck["deck"];
+    store.edit(url, {
+      ...deck,
+      slides: change(deck.slides).map((slide, position) => ({ ...slide, position })),
+    });
+  });
+const dialogText = () =>
+  document.querySelector<HTMLTextAreaElement>("[role='dialog'] textarea") as HTMLTextAreaElement;
+const dialogButton = (text: string) =>
+  [...document.querySelectorAll<HTMLButtonElement>("[role='dialog'] button")].find(
+    (entry) => entry.textContent === text,
+  ) as HTMLButtonElement;
+const write = (field: HTMLTextAreaElement, value: string) =>
+  act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value")?.set?.call(field, value);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+const bodies = (store: SlidesStore) =>
+  store.getSnapshot().decks[0]?.deck.slides.map(({ body }) => body ?? "");
+
+// What was meant for the deleted slide used to be written on the one beside it.
+it("never writes on another slide when someone deletes the one being worked on", async () => {
+  const { view, labelled, field, store } = await open();
+  await click(labelled("Markdown"));
+  await write(dialogText(), "Mine");
+  await meanwhile(store, (slides) => slides.slice(1));
+  await click(dialogButton("Update slide"));
+  expect(bodies(store)).toEqual([""]);
+  expect(document.querySelector("[role='dialog'] [role='alert']")?.textContent).toContain(
+    "deleted",
+  );
+  expect(dialogText().value).toBe("Mine");
+  await click(dialogButton("Cancel"));
+  expect(fixtures.toast.info).toHaveBeenCalledExactlyOnceWith(
+    "The slide you were on has been deleted.",
+  );
+  await meanwhile(store, (slides) => [...slides, { ...newSlide("c"), title: "Third" }]);
+  const notes = field("notes");
+  await act(async () => notes.focus());
+  await meanwhile(store, (slides) => slides.slice(1));
+  expect(field("notes")).not.toBe(notes);
+  expect(document.activeElement).not.toBe(field("notes"));
+  store.dispose();
+  await view.unmount();
+});
+it("asks before Markdown replaces what someone else wrote meanwhile", async () => {
+  const { view, labelled, store } = await open();
+  const theirs = () =>
+    meanwhile(store, ([first, ...rest]) => [{ ...(first as Slide), body: "Theirs" }, ...rest]);
+  await click(labelled("Markdown"));
+  await theirs();
+  // Nothing was written, so theirs stays without a question.
+  await click(dialogButton("Update slide"));
+  expect(bodies(store)).toEqual(["Theirs", ""]);
+  await click(labelled("Markdown"));
+  await write(dialogText(), "Mine");
+  await meanwhile(store, ([first, ...rest]) => [{ ...(first as Slide), body: "Newer" }, ...rest]);
+  await click(dialogButton("Update slide"));
+  expect(bodies(store)).toEqual(["Newer", ""]);
+  await click(dialogButton("Replace their text"));
+  expect(bodies(store)).toEqual(["Mine", ""]);
+  expect(dialogText()).toBeNull();
+  store.dispose();
+  await view.unmount();
+});
+it("keeps the focus among the slides when someone deletes the focused one", async () => {
+  const { view, labelled, store } = await open();
+  await act(async () => labelled("Slide 1: First").focus());
+  await meanwhile(store, (slides) => slides.slice(1));
+  await act(() => new Promise((done) => requestAnimationFrame(() => done(undefined))));
+  expect(document.activeElement).toBe(labelled("Slide 1: Second"));
+  store.dispose();
+  await view.unmount();
+});
+it("undoes a new slide without saying that someone deleted it", async () => {
+  const { view, labelled, press, titles, store } = await open();
+  await press(labelled("Slide 2: Second"), { key: "d", ctrlKey: true });
+  expect(titles()).toHaveLength(3);
+  await click(labelled("Undo"));
+  expect(titles()).toHaveLength(2);
+  expect(fixtures.toast.info).not.toHaveBeenCalled();
+  expect(
+    view.host.querySelector(".sld-editor > [role='status'][aria-live='polite']")?.textContent,
+  ).toBe("Undid change to the presentation");
   store.dispose();
   await view.unmount();
 });

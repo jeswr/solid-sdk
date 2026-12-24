@@ -26,15 +26,17 @@ export function startingSlide(slides: readonly Slide[], selected: string | undef
   return Math.min(before, Math.max(0, visibleSlides(slides).length - 1));
 }
 /**
- * Where a slide is now that others may have added, moved or deleted some: its new place, or if it is
- * gone the place it had, within what is left.
+ * Where a slide is now that others may have added, moved or deleted some. If it is gone, the next
+ * of the slides there were in `order` that is still there, or else the one before.
  */
 export function placeOf(
   slides: readonly Pick<Slide, "id">[],
-  { id, index }: { id: string | undefined; index: number },
+  { id, order }: { id: string | undefined; order: readonly string[] },
 ): number {
-  const at = slides.findIndex((slide) => slide.id === id);
-  return at >= 0 ? at : Math.min(index, Math.max(0, slides.length - 1));
+  const find = (wanted: string | undefined) => slides.findIndex((slide) => slide.id === wanted);
+  const old = order.indexOf(id ?? "");
+  const near = [id, ...order.slice(old + 1), ...order.slice(0, Math.max(0, old)).reverse()];
+  return Math.max(0, find(near.find((wanted) => find(wanted) >= 0)));
 }
 /** How far a finger must travel, mostly sideways, to turn the page. */
 const SWIPE = 48;

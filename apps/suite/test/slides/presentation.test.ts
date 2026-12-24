@@ -97,12 +97,17 @@ it("goes to a slide by its number, and stays within the presentation", () => {
 });
 it("stays on the same slide while someone else adds, moves or deletes others", () => {
   const slides = (ids: string) => [...ids].map((id) => ({ id }));
-  const at = { id: "c", index: 2 };
+  const at = { id: "c", order: [..."abcd"] };
   // Its place used to be remembered as a number only, so the audience saw another slide.
   expect(placeOf(slides("bcd"), at)).toBe(1);
   expect(placeOf(slides("xabcd"), at)).toBe(3);
   expect(placeOf(slides("abd"), at)).toBe(2);
   expect(placeOf(slides("ab"), at)).toBe(1);
+  // The next one is c or d, whatever went before it at the same time.
+  expect(placeOf(slides("d"), at)).toBe(0);
+  expect(placeOf(slides("cd"), { ...at, id: "b" })).toBe(0);
+  expect(placeOf(slides("xy"), at)).toBe(0);
+  expect(placeOf(slides("ab"), { id: undefined, order: [] })).toBe(0);
   expect(placeOf([], at)).toBe(0);
 });
 it("goes to a typed slide number even when a button has the focus", () => {

@@ -977,9 +977,10 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
-  min-height: 0;
   /* The handles of something half off its slide stay off the toolbar and the other slides. */
   overflow: clip;
+  /* In a low window the editor scrolls, so that the notes can be reached. */
+  min-height: min-content;
 }
 .sld-work[data-ratio="4:3"] {
   --sld-ratio: calc(4 / 3);
