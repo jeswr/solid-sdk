@@ -98,6 +98,8 @@ for (const { name, copy, mimeType } of [
 
     await menu(page, name, /^Make a copy/);
     await expect(row(page, copy)).toBeVisible({ timeout: 30_000 });
+    // The copy is listed while it is still being checked, and can't be moved until that is done.
+    await expect(said(page, `Created ${copy}`)).toBeVisible({ timeout: 30_000 });
     await expect(row(page, name)).toBeVisible();
 
     await menu(page, copy, /^Move/);
