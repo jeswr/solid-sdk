@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
+// AUTHORED-BY Claude Opus 5.6
 /**
  * Implementation descriptions and configuration selection (framework A3, A9, D).
  *
@@ -12,6 +13,7 @@
  */
 import { z } from "zod";
 import type { Iri, JsonObject } from "../core/types.js";
+import type { RecordPolicy } from "../mechanisms/record-policy.js";
 import { CONFIG_ED25519, configurationById, isExecutable } from "./configurations.js";
 import { AWP, PILOT_PROFILE, PILOT_PROFILE_VERSION, TERM_REGISTER } from "./vocabulary.js";
 
@@ -202,6 +204,12 @@ export interface ImplementationDescription {
    * whether it is currently available. Informative: peers do not select on it.
    */
   readonly policyModule?: DescribedPolicyModule;
+  /**
+   * Who may read this agent's record and how long each entry is kept (AC-4a). Present only
+   * when the host opts in to `local-ledger` 0.2. Without it the description, and so the
+   * digest sealed into every entry, is what it was under 0.1.
+   */
+  readonly recordPolicy?: RecordPolicy;
   readonly conformance: readonly DescriptionClaim[];
   readonly notice: string;
   readonly extensions?: JsonObject;
@@ -231,6 +239,7 @@ export function buildDescription(input: {
   operations: readonly OperationDescription[];
   bindings: readonly { id: string; endpoint?: string }[];
   policyModule?: DescribedPolicyModule;
+  recordPolicy?: RecordPolicy;
   conformance?: readonly DescriptionClaim[];
   extensions?: JsonObject;
 }): ImplementationDescription {
@@ -261,6 +270,7 @@ export function buildDescription(input: {
     operations: input.operations,
     bindings: input.bindings,
     ...(input.policyModule ? { policyModule: input.policyModule } : {}),
+    ...(input.recordPolicy ? { recordPolicy: input.recordPolicy } : {}),
     conformance: input.conformance ?? [],
     notice: DESCRIPTION_NOTICE,
     ...(input.extensions ? { extensions: input.extensions } : {}),
