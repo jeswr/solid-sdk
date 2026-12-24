@@ -112,10 +112,13 @@ test("a measure's page says how it went over a month and a year", async ({ page 
   await ready(page, "/health/m/weight", "Weight");
   const change = page.locator(".hlt-trend-copy");
   await expect(change).toHaveText(
-    /(average of [\d.]+ kg in the first week to [\d.]+ kg in the last|the same in the first and the last week: [\d.]+ kg)\.$/,
+    /(average of [\d.]+ kg \(.+ – .+\) to [\d.]+ kg \(.+ – .+\)|The same on average, [\d.]+ kg, for .+ – .+ and .+ – .+)\.$/,
   );
+  const month = await change.textContent();
   await page.getByRole("button", { name: "Year", exact: true }).click();
-  await expect(change).toHaveText(/4 weeks/);
+  // The sample starts 120 days before 1 November.
+  await expect(change).toHaveText(/Jul/);
+  expect(await change.textContent()).not.toBe(month);
   await accessible(page);
 });
 
@@ -173,18 +176,24 @@ test("a medicine's times are changed, and it is stopped after today and kept aft
   await sheet.getByRole("button", { name: "Edit medication", exact: true }).click();
   const edit = page.getByRole("dialog", { name: "Edit medication", exact: true });
   await edit.getByLabel("Reminder time", { exact: true }).fill("07:30");
+  await edit.getByLabel("End date (optional)", { exact: true }).fill("2026-11-20");
   await edit.getByRole("button", { name: "Save record", exact: true }).click();
   await expect(edit).toBeHidden();
   await expect(page.getByText("Every day at 7:30")).toBeVisible();
   // The sheet it was opened from has gone; the medicine in the list has focus instead.
   await expect(row).toBeFocused();
   await page.keyboard.press("Enter");
-  await sheet.getByRole("button", { name: "Stop after today", exact: true }).click();
+  await sheet.getByRole("button", { name: "Stop after today", exact: true }).press("Enter");
   await expect(toast(page, "Vitamin D saved").first()).toBeVisible();
-  await expect(sheet.getByText("Ends", { exact: true })).toBeVisible();
+  await expect(sheet.getByText("1 November 2026", { exact: true })).toBeVisible();
+  const keep = sheet.getByRole("button", { name: "Keep taking it", exact: true });
+  await expect(keep).toBeEnabled();
+  await expect(keep).toBeFocused();
   await accessible(page);
-  await sheet.getByRole("button", { name: "Keep taking it", exact: true }).click();
+  await keep.click();
+  // The end it had is back, not none at all.
   await expect(sheet.getByRole("button", { name: "Stop after today", exact: true })).toBeVisible();
+  await expect(sheet.getByText("20 November 2026", { exact: true })).toBeVisible();
   await sheet.getByRole("button", { name: "Stop after today", exact: true }).click();
   await expect(sheet.getByRole("button", { name: "Keep taking it", exact: true })).toBeEnabled();
   await saved(page);
@@ -241,6 +250,9 @@ test("a condition and a vaccination are added, and search opens them", async ({ 
   await page.keyboard.press("Escape");
   await expect(found).toBeHidden();
   await expect(page).toHaveURL(/\/health\/immunisations$/);
+  await ready(page, "/health/conditions?open=gone", "Conditions");
+  await expect(page.getByText("That condition is no longer in Health.")).toBeVisible();
+  await accessible(page);
 });
 
 test("last night's sleep and this week's steps are one step from the summary", async ({ page }) => {
@@ -277,6 +289,9 @@ test("a workout is imported, deleted with its route, and brought back", async ({
   await page.reload();
   await expect(row).toHaveCount(1, { timeout: 30000 });
   await accessible(page);
+  // The list took the place of the page of the workout that was deleted.
+  await page.goBack();
+  await expect(page.getByRole("heading", { level: 1, name: "Import" })).toBeVisible();
 });
 
 test("somebody with coeliac disease isn't told to keep eating gluten", async ({ page }) => {
@@ -323,6 +338,11 @@ test("on a phone the main action is a round button within reach of a thumb", asy
     const button = page.locator(".hlt-main-action");
     await expect(button).toHaveAccessibleName(action);
     await roundButton(page, button);
+    // "Saving to your pod…" comes and goes, so its place is measured while it is empty.
+    const line = await page
+      .locator(".hlt-save-status")
+      .evaluate((element) => element.getBoundingClientRect().bottom);
+    expect(line).toBeLessThanOrEqual((await button.boundingBox())?.y ?? 0);
     await noSidewaysScroll(page);
     // The end of the page can be scrolled clear of it.
     await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));

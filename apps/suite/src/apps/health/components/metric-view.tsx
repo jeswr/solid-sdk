@@ -25,6 +25,7 @@ import {
   isTotal,
   momentLabel,
   readingText,
+  spanLabel,
   unitText,
   valueText,
 } from "../lib/format";
@@ -104,28 +105,40 @@ function entriesOf(
 function ChangeText({
   changes,
   format,
-  weekly,
+  now,
 }: {
   /** One, or systolic before diastolic. */
   changes: readonly ReturnType<typeof periodChange>[];
   format(value: number): string;
-  weekly: boolean;
+  now: Date;
 }) {
   const known = changes.flatMap((change) => (change ? [change] : []));
   if (!known.length || known.length < changes.length) return null;
+  const days = (end: "firstDays" | "lastDays") => {
+    const spans = known.map((change) =>
+      spanLabel(
+        new Date(`${change[end][0]}T12:00:00`),
+        new Date(`${change[end][1]}T12:00:00`),
+        now,
+      ),
+    );
+    return new Set(spans).size === 1 ? spans[0] : null;
+  };
+  const [before, after] = [days("firstDays"), days("lastDays")];
+  // The halves of a blood pressure that were read on different days can't share one sentence.
+  if (!before || !after) return null;
   const text = (end: "first" | "last") =>
     known.length > 1
       ? `${known.map((change) => Math.round(change[end])).join(" / ")} mmHg`
       : format((known[0] as (typeof known)[number])[end]);
   const [first, last] = [text("first"), text("last")];
-  const stretch = weekly ? "4 weeks" : "week";
   const moved =
     (known[0] as (typeof known)[number]).last - (known[0] as (typeof known)[number]).first;
   return (
     <p className="hlt-trend-copy">
       {first === last
-        ? `On average the same in the first and the last ${stretch}: ${last}.`
-        : `${known.length > 1 ? "From" : moved > 0 ? "Up from" : "Down from"} an average of ${first} in the first ${stretch} to ${last} in the last.`}
+        ? `The same on average, ${last}, for ${before} and ${after}.`
+        : `${known.length > 1 ? "From" : moved > 0 ? "Up from" : "Down from"} an average of ${first} (${before}) to ${last} (${after}).`}
     </p>
   );
 }
@@ -193,6 +206,7 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
       card.id,
       buckets.filter((bucket) => !partial || bucket.key !== diaryDay(now)),
       weekly,
+      diaryDay(now),
     ),
   );
   const entries = entriesOf(kind, primaryData?.entries ?? [], secondaryData?.entries ?? []);
@@ -270,7 +284,7 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
                 label={`${card.label}, ${weekly ? "each week's average over the last year" : `each day over the last ${range === "7d" ? "7" : "30"} days`}.`}
               />
             )}
-            <ChangeText changes={changes} format={format} weekly={weekly} />
+            <ChangeText changes={changes} format={format} now={now} />
           </section>
           <dl className="hlt-stats">
             {(

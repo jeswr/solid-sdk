@@ -9,6 +9,7 @@ import {
   type DoseOutcome,
   doseHistory,
   isCurrent,
+  stopDay,
 } from "../lib/data/doses";
 import { type ClinicalRecord, followsSchedule } from "../lib/data/records";
 import { diaryDay, localZone, shift } from "../lib/diary-time";
@@ -66,7 +67,7 @@ export function MedicationDetail({
   onEdit(): void;
   onClose(): void;
 }) {
-  const { clock, save, saving } = useHealth();
+  const { clock, save, saving, recordEdits, stopped } = useHealth();
   const press = usePress();
   const logged = doses.doses ?? [];
   const history = doseHistory(
@@ -98,7 +99,13 @@ export function MedicationDetail({
   const untimed = !followsSchedule(record);
   // With no due time to answer, a dose can still be noted when it is taken.
   const unscheduled = untimed || record.frequency === "none" || record.frequency === "other";
-  const stops = record.endDate === today;
+  // Only an end this page set can be taken back here: any other was somebody's plan, for Edit.
+  const stop = stopped.get(record.iri);
+  const taken = stop !== undefined && stop.end === record.endDate;
+  const last = isCurrent(record, clock) ? stopDay(record, clock) : null;
+  const stoppable = last !== null && (!record.endDate || record.endDate > last);
+  // Until the saved version is read back, another change would be refused as out of date.
+  const busy = saving > 0 || !record.etag || recordEdits.some(({ iri }) => iri === record.iri);
   const setEnd = (endDate: string) =>
     // Health's own message says what went wrong, and the medication stays as it was.
     void save("medications", { ...record, endDate }, record).catch(() => {});
@@ -244,14 +251,21 @@ export function MedicationDetail({
         )}
       </section>
       <div className="hlt-form-actions">
-        {isCurrent(record, clock) && record.date <= today && (
+        {(taken || stoppable) && (
           <Button
             variant="ghost"
             className="hlt-start-aside"
-            disabled={!record.etag || saving > 0}
-            onClick={() => setEnd(stops ? "" : today)}
+            // Not `disabled`, which would drop the keyboard's place while the press is saved.
+            aria-disabled={busy || undefined}
+            onClick={() => {
+              if (busy) return;
+              if (taken) return setEnd(stop.before);
+              const end = last as string;
+              stopped.set(record.iri, { end, before: record.endDate ?? "" });
+              setEnd(end);
+            }}
           >
-            {stops ? "Keep taking it" : "Stop after today"}
+            {taken ? "Keep taking it" : "Stop after today"}
           </Button>
         )}
         <Button variant="outline" disabled={!record.etag} onClick={onEdit}>

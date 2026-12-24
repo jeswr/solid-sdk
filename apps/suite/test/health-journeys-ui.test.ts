@@ -8,7 +8,7 @@ import { writeSamples } from "../src/apps/health/lib/data/import";
 import { loadRecords, type RecordDraft, saveRecord } from "../src/apps/health/lib/data/records";
 import { importGpx } from "../src/apps/health/lib/data/workouts";
 import { diaryDay, localZone, shift } from "../src/apps/health/lib/diary-time";
-import { timeLabel } from "../src/apps/health/lib/format";
+import { spanLabel, timeLabel } from "../src/apps/health/lib/format";
 import type { MetricKind } from "../src/apps/health/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { encodeRef } from "../src/lib/refs";
@@ -23,9 +23,13 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: route.replace, push: route.push }),
 }));
 const toasts = vi.hoisted(() => vi.fn());
+const failures = vi.hoisted(() => vi.fn());
 vi.mock("@jeswr/suite-ui", async (original) => {
   const actual = await original<typeof import("@jeswr/suite-ui")>();
-  return { ...actual, toast: Object.assign(vi.fn(), actual.toast, { success: toasts }) };
+  return {
+    ...actual,
+    toast: Object.assign(vi.fn(), actual.toast, { success: toasts, error: failures }),
+  };
 });
 const { HealthProvider } = await import("../src/apps/health/state/health-context");
 const { RecordsView } = await import("../src/apps/health/components/records-view");
@@ -46,6 +50,7 @@ beforeEach(() => {
   route.push.mockClear();
   route.replace.mockClear();
   toasts.mockClear();
+  failures.mockClear();
 });
 async function setup() {
   const pod = createDemoPod({ root: ROOT });
@@ -115,6 +120,7 @@ function button(name: string, base: ParentNode = document) {
   return found;
 }
 const dialog = () => document.querySelector('[role="dialog"]') as HTMLElement;
+const ready = (name: string) => !button(name, dialog()).hasAttribute("aria-disabled");
 const submit = () =>
   act(async () =>
     dialog()
@@ -169,9 +175,69 @@ it("stops a medicine after today in one press, and takes that back", async () =>
   await eventually(async () => expect(await end()).toBe(diaryDay(new Date())));
   expect(toasts).toHaveBeenCalledWith("Example pill saved");
   expect(dialog().textContent).toContain("Ends");
-  await eventually(() => expect(button("Keep taking it", dialog()).disabled).toBe(false));
+  await eventually(() => expect(ready("Keep taking it")).toBe(true));
   await click(button("Keep taking it", dialog()));
   await eventually(async () => expect(await end()).toBe(""));
+});
+
+// "Keep taking it" cleared the end date, so a course of pills went on for ever.
+it("puts back the end a medicine had, also after its page was closed", async () => {
+  const { session, store, record } = await setup();
+  const planned = diaryDay(shift(new Date(), 10));
+  await record("medications", "pill", { endDate: planned });
+  const view = await mount(
+    h(HealthProvider, { session, children: h(RecordsView, { kind: "medications" }) }),
+  );
+  const end = async () => (await loadRecords(store, "medications"))[0]?.endDate;
+  await eventually(() => click(button("Example pill", view.host)));
+  button("Stop after today", dialog()).focus();
+  await click(button("Stop after today", dialog()));
+  // The press keeps its place while it is saved, and a second one does nothing.
+  expect(document.activeElement).toBe(button("Keep taking it", dialog()));
+  await eventually(async () => expect(await end()).toBe(diaryDay(new Date())));
+  await eventually(() => expect(ready("Keep taking it")).toBe(true));
+  expect(document.activeElement).toBe(button("Keep taking it", dialog()));
+  await click(button("Close", dialog()));
+  await click(button("Example pill", view.host));
+  await click(button("Keep taking it", dialog()));
+  await eventually(async () => expect(await end()).toBe(planned));
+  await eventually(() => expect(ready("Stop after today")).toBe(true));
+});
+
+it("leaves an end it didn't set to Edit, and a medicine it can't end", async () => {
+  const { session, store, record } = await setup();
+  await record("medications", "last", { name: "Last day", endDate: diaryDay(new Date()) });
+  await record("medications", "undated", { name: "Undated" });
+  // Another app stored this one without a start date.
+  const { document: stored, etag } = await store.read("medications/undated.ttl");
+  for (const quad of [...stored]) if (/startDate$/.test(quad.predicate.value)) stored.delete(quad);
+  await store.write("medications/undated.ttl", stored, { etag: etag as string });
+  const view = await mount(
+    h(HealthProvider, { session, children: h(RecordsView, { kind: "medications" }) }),
+  );
+  for (const name of ["Last day", "Undated"]) {
+    await eventually(() => click(button(name, view.host)));
+    expect(button("Edit medication", dialog())).toBeTruthy();
+    expect(dialog().textContent).not.toMatch(/Keep taking it|Stop after today/);
+    await click(button("Close", dialog()));
+  }
+});
+
+it("says that a linked record has gone", async () => {
+  const { session, record } = await setup();
+  await record("medications", "pill");
+  route.query = `open=${encodeRef(`${ROOT}health/medications/gone.ttl#it`)}`;
+  const view = await mount(
+    h(HealthProvider, { session, children: h(RecordsView, { kind: "medications" }) }),
+  );
+  const notice = () => view.host.querySelector("p[role=status]")?.textContent;
+  await eventually(() => expect(notice()).toBe("That medication is no longer in Health."));
+  expect(button("Example pill", view.host)).toBeTruthy();
+  const none = await mount(
+    h(HealthProvider, { session, children: h(RecordsView, { kind: "conditions" }) }),
+  );
+  await eventually(() => expect(none.host.textContent).toContain("No conditions yet"));
+  expect(none.host.textContent).toContain("That condition is no longer in Health.");
 });
 
 it("notes a dose that was taken on time but not logged then, or skips it, from its page", async () => {
@@ -236,6 +302,8 @@ it("finds a record by everyday words, and opens it from the result", async () =>
   await eventually(() => expect(document.activeElement).toBe(button("Example pill", page.host)));
 });
 
+const span = (from: number, to: number) =>
+  spanLabel(shift(new Date(), -from), shift(new Date(), -to), new Date());
 it("says in words how a measure went over a month and a year", async () => {
   const { session, readings } = await setup();
   await readings("weight", [
@@ -257,13 +325,13 @@ it("says in words how a measure went over a month and a year", async () => {
   );
   await eventually(() =>
     expect(text(view.host)).toBe(
-      "Down from an average of 74 kg in the first week to 72 kg in the last.",
+      `Down from an average of 74 kg (${span(28, 22)}) to 72 kg (${span(8, 2)}).`,
     ),
   );
   await click(button("Year", view.host));
   await eventually(() =>
     expect(text(view.host)).toMatch(
-      /^Down from an average of 80 kg in the first 4 weeks to 7\d kg in the last\.$/,
+      /^Down from an average of 80 kg \(.+ – .+\) to 7\d kg \(.+ – .+\)\.$/,
     ),
   );
   await click(button("Week", view.host));
@@ -274,7 +342,7 @@ it("says in words how a measure went over a month and a year", async () => {
   );
   await eventually(() =>
     expect(text(pressure.host)).toBe(
-      "From an average of 130 / 80 mmHg in the first week to 120 / 80 mmHg in the last.",
+      `From an average of 130 / 80 mmHg (${span(28, 22)}) to 120 / 80 mmHg (${span(8, 2)}).`,
     ),
   );
 });
@@ -298,7 +366,7 @@ it("says that a measure stayed the same, and which way it rose", async () => {
   );
   await eventually(() =>
     expect(weight.host.textContent).toContain(
-      "On average the same in the first and the last week: 72 kg.",
+      `The same on average, 72 kg, for ${span(28, 22)} and ${span(8, 2)}.`,
     ),
   );
   const heart = await mount(
@@ -357,6 +425,89 @@ it("leaves out advice for before a diagnosis once coeliac disease is a condition
   expect(await loadRecords(store, "conditions")).toMatchObject([{ name: "Coeliac disease" }]);
 });
 
+// The form used to go, with what was typed, when the read after a failed save failed as well.
+it("keeps the coeliac form and its message when nothing can be saved or read", async () => {
+  const { pod, session } = await setup();
+  let offline = false;
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    if (offline) throw new TypeError("Failed to fetch");
+    return pod.fetch(input, init);
+  };
+  const changed = new Set<(url: string) => void>();
+  const flaky: PodSession = {
+    ...session,
+    fetch,
+    subscribe: (listener) => {
+      changed.add(listener);
+      return () => changed.delete(listener);
+    },
+  };
+  await createDiaryStore(pod.fetch, ROOT, OWNER).save(
+    {
+      kind: "meal",
+      at: new Date(Date.now() - 4 * 86_400_000),
+      foods: ["Toast"],
+      ingredients: "",
+      tags: [],
+      note: "",
+      exposures: [{ trigger: "gluten", exposureLevel: "present", note: MANUAL_EXPOSURE_NOTE }],
+    },
+    "gluten-meal",
+  );
+  route.query = "mode=coeliac";
+  const view = await mount(h(HealthProvider, { session: flaky, children: h(DiaryPatterns) }));
+  await eventually(() => click(button("Add coeliac disease", view.host)));
+  offline = true;
+  await submit();
+  await eventually(() =>
+    expect(dialog().textContent).toContain("Couldn't save this record. Check your connection"),
+  );
+  // Coming back to the page reads everything again, the diary too.
+  await act(async () => {
+    for (const listener of changed) listener(ROOT);
+  });
+  await eventually(() => expect(view.host.textContent).toContain("Couldn't load diary patterns"));
+  expect(view.host.textContent).not.toContain("Already diagnosed");
+  expect(dialog().querySelector<HTMLInputElement>("#hlt-record-name")?.value).toBe(
+    "Coeliac disease",
+  );
+  expect(dialog().textContent).toContain("Couldn't save this record.");
+});
+
+it("offers to put a route back that was deleted without its workout", async () => {
+  const { pod, session, store } = await setup();
+  await importGpx(store, "run", sampleGpx(new Date("2026-11-01T09:00:00Z")));
+  const iri = (await store.loadWorkouts())[0]?.iri as string;
+  const path = `${ROOT}health/workouts/run/`;
+  let offline = false;
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    if (init?.method === "DELETE" && String(input) === `${path}index.ttl`) offline = true;
+    if (offline) throw new TypeError("Failed to fetch");
+    return pod.fetch(input, init);
+  };
+  const view = await mount(
+    h(HealthProvider, {
+      session: { ...session, fetch },
+      children: h(WorkoutView, { reference: encodeRef(iri) }),
+    }),
+  );
+  await eventually(() => click(button("Delete", view.host)));
+  await eventually(() => expect(failures).toHaveBeenCalled());
+  // One message, and not that everything was rolled back.
+  expect(failures).toHaveBeenCalledTimes(1);
+  const [message, options] = failures.mock.calls[0] as [
+    string,
+    { action: { label: string; onClick(): void } },
+  ];
+  expect(message).toContain("its route has been deleted");
+  expect(options.action.label).toBe("Put the route back");
+  expect(pod.has(`${path}route.gpx`)).toBe(false);
+  offline = false;
+  await act(async () => options.action.onClick());
+  await eventually(() => expect(pod.has(`${path}route.gpx`)).toBe(true));
+  await eventually(() => expect(toasts).toHaveBeenCalledWith("“Riverside run” is back"));
+});
+
 it("deletes a workout, says so on the list, and brings it back", async () => {
   const { session, store } = await setup();
   await importGpx(store, "run", sampleGpx(new Date("2026-11-01T09:00:00Z")));
@@ -365,13 +516,31 @@ it("deletes a workout, says so on the list, and brings it back", async () => {
     h(HealthProvider, { session, children: h(WorkoutView, { reference: encodeRef(iri) }) }),
   );
   await eventually(() => click(button("Delete", view.host)));
-  expect(route.push).toHaveBeenCalledWith("/health/workouts");
+  // In place of the workout's own page, so that Back doesn't open one that has gone.
+  expect(route.replace).toHaveBeenCalledWith("/health/workouts");
+  expect(route.push).not.toHaveBeenCalled();
   await eventually(async () => expect(await store.loadWorkouts()).toEqual([]));
   await eventually(() => expect(toasts).toHaveBeenCalled());
   const [message, options] = toasts.mock.calls[0] as [string, { action: { onClick(): void } }];
   expect(message).toBe("Deleted “Riverside run”");
   await act(async () => options.action.onClick());
   await eventually(async () => expect(await store.loadWorkouts()).toHaveLength(1));
+});
+
+it("keeps the saving line off the round button", () => {
+  const css = readFileSync(
+    new URL("../src/apps/health/components/health.css", import.meta.url),
+    "utf8",
+  );
+  const lifted = [
+    ...css.matchAll(
+      /body:has\(\.hlt-main-action\) \.hlt-save-status\.hlt-save-status \{\s*bottom: calc\(([^;]*)\);/g,
+    ),
+  ].map((match) => match[1]);
+  // Above the button's own 56 px, beside the tab bar's 64 px on a phone and without it on a tablet.
+  expect(lifted).toHaveLength(2);
+  for (const bottom of lifted) expect(bottom).toContain("56px");
+  expect(lifted[1]).toContain("64px");
 });
 
 it("keeps the date labels under narrow charts inside the page", () => {

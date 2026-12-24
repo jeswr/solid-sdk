@@ -14,7 +14,7 @@ import { capital } from "../lib/format";
 import { useDiary } from "../state/diary-context";
 import { useDiaryMode } from "../state/diary-mode-context";
 import { useHealth } from "../state/health-context";
-import { CoeliacDiagnosis, useCoeliacDiagnosis } from "./coeliac-diagnosis";
+import { CoeliacDiagnosis, CoeliacForm, useCoeliacDiagnosis } from "./coeliac-diagnosis";
 import { DiaryReadNote } from "./diary-read-note";
 
 const NO_ENTRIES: readonly never[] = [];
@@ -39,6 +39,7 @@ export function DiaryPatterns() {
     [maximum, setMaximum] = useState("24");
   const [window, setWindow] = useState({ min: 2, max: 24 });
   const [error, setError] = useState("");
+  const [adding, setAdding] = useState(false);
   const entries = state.status === "ready" || state.status === "empty" ? state.data : NO_ENTRIES;
   // The pairwise analysis reruns only when the entries, the window or the minute clock change,
   // not on every render (Diary F4). One time source serves the table and the likely triggers,
@@ -110,7 +111,7 @@ export function DiaryPatterns() {
         <section aria-label="Likely triggers">
           <h2>Likely triggers</h2>
           {rails}
-          {aboutGluten && <CoeliacDiagnosis />}
+          {aboutGluten && <CoeliacDiagnosis onAdd={() => setAdding(true)} />}
           <aside role="note" aria-label="Not medical advice">
             <p>
               This is information, not medical advice — decision support, not diagnosis. Always
@@ -277,6 +278,7 @@ export function DiaryPatterns() {
           </details>
         </>
       )}
+      {adding && <CoeliacForm onClose={() => setAdding(false)} />}
     </div>
   );
 }

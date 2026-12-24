@@ -2,7 +2,6 @@
 "use client";
 import { Button } from "@jeswr/suite-ui";
 import Link from "next/link";
-import { useState } from "react";
 import { hasCoeliacDisease } from "../lib/data/diary-insights";
 import { useRecords } from "../state/health-context";
 import { RecordSheet } from "./record-sheet";
@@ -18,9 +17,8 @@ export function useCoeliacDiagnosis(): "yes" | "no" | "loading" | "unknown" {
   if (conditions.status === "error") return "unknown";
   return hasCoeliacDisease(conditions.data) ? "yes" : "no";
 }
-export function CoeliacDiagnosis() {
+export function CoeliacDiagnosis({ onAdd }: { onAdd(): void }) {
   const diagnosis = useCoeliacDiagnosis();
-  const [adding, setAdding] = useState(false);
   if (diagnosis === "loading" || diagnosis === "unknown") return null;
   return (
     <div className="hlt-diagnosis">
@@ -38,19 +36,18 @@ export function CoeliacDiagnosis() {
             Already diagnosed with coeliac disease? Add it to your conditions, and advice for before
             a diagnosis is left out.
           </p>
-          <Button size="sm" variant="outline" onClick={() => setAdding(true)}>
+          <Button size="sm" variant="outline" onClick={onAdd}>
             Add coeliac disease
           </Button>
         </>
       )}
-      {adding && (
-        <RecordSheet
-          kind="conditions"
-          name="Coeliac disease"
-          returnTo={LIST}
-          onClose={() => setAdding(false)}
-        />
-      )}
     </div>
   );
+}
+/**
+ * The form that adds it. The page draws it apart from `CoeliacDiagnosis`, which has nothing to show
+ * when a read fails: what somebody typed stays, with the form's own message.
+ */
+export function CoeliacForm({ onClose }: { onClose(): void }) {
+  return <RecordSheet kind="conditions" name="Coeliac disease" returnTo={LIST} onClose={onClose} />;
 }

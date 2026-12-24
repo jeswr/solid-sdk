@@ -2,6 +2,9 @@
 // AUTHORED-BY Claude Opus 5.6
 // sst-sljm (Diary F16): the Health demo seed reserves its clock first and writes a completion
 // marker last, so an interrupted seed resumes on a later visit with the same data.
+
+import { checkOwnerOnly } from "@jeswr/pod-access";
+import { createPodClient } from "@jeswr/storage-client";
 import { expect, it } from "vitest";
 import { ensureSample } from "../src/apps/health/demo/sample";
 import { sampleRuns } from "../src/apps/health/demo/story";
@@ -128,6 +131,12 @@ it("sets up the diary's folders once each, and leaves every one of them private"
   expect(diary.length).toBeGreaterThan(0);
   expect(new Set(diary).size).toBe(diary.length);
   expect(requests).toBeLessThan(1600);
+  const { storage } = await createPodClient({ fetch: pod.fetch, storage: ROOT });
+  // health-diary-acl.test.ts shows that this check notices a folder others can read.
+  const access = (url: string) =>
+    checkOwnerOnly({ storage, url, ownerWebId: OWNER, accessModel: "wac" });
+  for (const folder of folders)
+    expect(await access(folder), folder).toMatchObject({ private: true });
   // A store for a real save finds nothing to repair.
   const store = createHealthDataStore(pod.fetch, ROOT, OWNER);
   expect(await store.inspectFolder()).toEqual({ state: "private" });

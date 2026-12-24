@@ -20,9 +20,10 @@ import {
 import {
   deleteWorkout,
   importedId,
-  importGpx,
   listWorkouts,
   loadWorkout,
+  RouteRemovedError,
+  restoreWorkout,
 } from "../lib/data/workouts";
 import { shift } from "../lib/diary-time";
 import { durationText, momentLabel, spanLabel } from "../lib/format";
@@ -218,10 +219,11 @@ function DeleteWorkout({ workout }: { workout: WorkoutSummary }) {
   const [deleting, setDeleting] = useState(false);
   const bringBack = async (id: string, xml: string) => {
     try {
-      await mutate(() => importGpx(store, id, xml));
+      await mutate(() => restoreWorkout(store, id, xml), `“${workoutName(workout)}” is back`);
     } catch {
-      toast.message("Undo didn't finish", {
-        duration: 60_000,
+      toast.message("The workout isn't back yet", {
+        // This holds the only copy of the route.
+        duration: Number.POSITIVE_INFINITY,
         action: { label: "Try again", onClick: () => void bringBack(id, xml) },
       });
     }
@@ -230,9 +232,26 @@ function DeleteWorkout({ workout }: { workout: WorkoutSummary }) {
     setDeleting(true);
     // The list first: this page has nothing to show once the workout is gone. If it can't be
     // deleted, Health's own message says so and the list still has it.
-    router.push("/health/workouts");
-    const gone = await mutate(() => deleteWorkout(store, workout, session.fetch)).catch(() => null);
+    // It takes this page's place, so that Back doesn't open a workout that isn't there.
+    router.replace("/health/workouts");
+    const gone = await mutate(() =>
+      deleteWorkout(store, workout, session.fetch).catch((error: unknown) => {
+        // Health's own message would say that everything is as it was.
+        if (error instanceof RouteRemovedError) return error;
+        throw error;
+      }),
+    ).catch(() => null);
     if (!gone) return;
+    if (gone instanceof RouteRemovedError) {
+      toast.error(gone.message, {
+        duration: Number.POSITIVE_INFINITY,
+        action: {
+          label: "Put the route back",
+          onClick: () => void bringBack(gone.id, gone.xml),
+        },
+      });
+      return;
+    }
     const { id, xml } = gone;
     toast.success(`Deleted “${workoutName(workout)}”`, {
       duration: 8000,

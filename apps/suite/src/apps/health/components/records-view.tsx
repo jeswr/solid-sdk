@@ -133,6 +133,8 @@ function Records({
     open?.mode === "detail"
       ? records.find((record) => encodeRef(record.iri) === open.ref)
       : undefined;
+  // A link can outlive its record, or the record be deleted elsewhere while it is open.
+  const gone = open?.mode === "detail" && !selected;
   const describe = (record: ClinicalRecord): CardText => {
     if (kind !== "medications")
       return {
@@ -194,7 +196,12 @@ function Records({
         <LoadingSkeleton preset="list" label={`Loading ${title.toLowerCase()}`} />
       ) : state.status === "error" ? (
         <ErrorState error="unreachable" actions={{ retry: invalidate }} />
-      ) : state.status === "empty" ? (
+      ) : gone ? (
+        <p role="status" className="hlt-info-note">
+          That {singular} is no longer in Health.
+        </p>
+      ) : null}
+      {state.status === "empty" ? (
         <EmptyState
           title={`No ${title.toLowerCase()} yet`}
           body={
@@ -206,7 +213,7 @@ function Records({
           }
           primaryAction={<Button onClick={() => setOpen({ mode: "new" })}>Add {singular}</Button>}
         />
-      ) : (
+      ) : state.status === "ready" ? (
         <>
           {ordered.length > 0 && list(ordered, title)}
           {past.length > 0 && (
@@ -221,7 +228,7 @@ function Records({
             </p>
           )}
         </>
-      )}
+      ) : null}
       {open?.mode === "new" && <RecordSheet kind={kind} onClose={close} />}
       {open?.mode === "edit" && (
         <RecordSheet

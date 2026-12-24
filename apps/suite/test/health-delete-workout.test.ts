@@ -7,8 +7,10 @@ import {
   hasWorkout,
   importedId,
   importGpx,
+  RouteRemovedError,
+  restoreWorkout,
 } from "../src/apps/health/lib/data/workouts";
-import type { WorkoutSummary } from "../src/apps/health/lib/model";
+import { HealthIoError, type WorkoutSummary } from "../src/apps/health/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 
 const ROOT = "https://workouts.test/";
@@ -48,6 +50,94 @@ it("deletes nothing it can't read, or can't tell the version of", async () => {
   await expect(answer(() => new Response("<gpx/>"))).rejects.toThrow("version");
   expect(pod.has(ROUTE)).toBe(true);
   expect(await hasWorkout(store, "run")).toBe(true);
+});
+
+const INDEX = `${ROOT}health/workouts/run/index.ttl`;
+/** The same pod, where some requests get another answer. */
+function failing(
+  pod: Awaited<ReturnType<typeof setup>>["pod"],
+  answer: (method: string, url: string) => Response | undefined | Promise<Response | undefined>,
+) {
+  const fetch: typeof globalThis.fetch = async (input, init) =>
+    (await answer(init?.method ?? "GET", String(input))) ?? pod.fetch(input, init);
+  return { fetch, store: createHealthDataStore(fetch, ROOT, `${ROOT}profile#me`) };
+}
+
+// The route went first, and was lost for good when deleting the rest then failed.
+it("puts the route back when the rest of the workout can't be deleted", async () => {
+  const { pod, xml, workout } = await setup();
+  const { store, fetch } = failing(pod, (method, url) =>
+    method === "DELETE" && url === INDEX ? new Response(null, { status: 503 }) : undefined,
+  );
+  await expect(deleteWorkout(store, workout, fetch)).rejects.toMatchObject({ status: 503 });
+  expect(await (await pod.fetch(ROUTE)).text()).toBe(xml);
+  expect(await store.loadWorkouts()).toEqual([workout]);
+});
+
+it("puts the route back beside a workout that was changed elsewhere", async () => {
+  const { pod, xml, workout } = await setup();
+  const { store, fetch } = failing(pod, async (method, url) => {
+    if (method === "DELETE" && url === INDEX)
+      await pod.fetch(INDEX, {
+        method: "PUT",
+        headers: { "content-type": "text/turtle" },
+        body: `<${INDEX}#it> <http://schema.org/name> "Changed" .`,
+      });
+    return undefined;
+  });
+  await expect(deleteWorkout(store, workout, fetch)).rejects.toMatchObject({ status: 412 });
+  expect(await (await pod.fetch(ROUTE)).text()).toBe(xml);
+  expect(await (await pod.fetch(INDEX)).text()).toContain("Changed");
+});
+
+it("puts the route back when the answer to deleting it was lost", async () => {
+  const { pod, xml, workout } = await setup();
+  const { store, fetch } = failing(pod, async (method, url) => {
+    if (method !== "DELETE" || url !== ROUTE) return undefined;
+    await pod.fetch(ROUTE, { method });
+    throw new TypeError("Failed to fetch");
+  });
+  await expect(deleteWorkout(store, workout, fetch)).rejects.toThrow("Failed to fetch");
+  expect(await (await pod.fetch(ROUTE)).text()).toBe(xml);
+});
+
+it("deletes nothing when deleting the route is refused", async () => {
+  const { pod, xml, workout } = await setup();
+  const writes: string[] = [];
+  const { store, fetch } = failing(pod, (method, url) => {
+    if (method === "PUT") writes.push(url);
+    return method === "DELETE" ? new Response(null, { status: 403 }) : undefined;
+  });
+  await expect(deleteWorkout(store, workout, fetch)).rejects.toBeInstanceOf(HealthIoError);
+  expect(writes).toEqual([]);
+  expect(await (await pod.fetch(ROUTE)).text()).toBe(xml);
+});
+
+it("hands over the route when it can't be put back, and restores it later", async () => {
+  const { pod, store: working, xml, workout } = await setup();
+  let offline = false;
+  const { store, fetch } = failing(pod, (method, url) => {
+    if (method === "DELETE" && url === INDEX) offline = true;
+    if (offline) throw new TypeError("Failed to fetch");
+    return undefined;
+  });
+  const error = await deleteWorkout(store, workout, fetch).catch((cause: unknown) => cause);
+  expect(error).toBeInstanceOf(RouteRemovedError);
+  expect(error).toMatchObject({ id: "run", xml });
+  expect(pod.has(ROUTE)).toBe(false);
+  await restoreWorkout(working, "run", xml);
+  expect(await (await pod.fetch(ROUTE)).text()).toBe(xml);
+  expect(await working.loadWorkouts()).toEqual([workout]);
+});
+
+it("says so when a workout without a route can't be deleted", async () => {
+  const { pod, workout } = await setup();
+  await pod.fetch(ROUTE, { method: "DELETE" });
+  const { store, fetch } = failing(pod, (method) =>
+    method === "DELETE" ? new Response(null, { status: 503 }) : undefined,
+  );
+  await expect(deleteWorkout(store, workout, fetch)).rejects.toMatchObject({ status: 503 });
+  expect(pod.has(ROUTE)).toBe(false);
 });
 
 it("leaves workouts that another app keeps alone", async () => {
