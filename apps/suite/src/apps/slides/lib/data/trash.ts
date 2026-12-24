@@ -2,6 +2,7 @@
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
 import type { DeckRepository, StoredDeck } from "@jeswr/solid-slides";
 import type { PodSession } from "@/lib/session/pod-session";
+import { UNTITLED } from "../templates";
 
 /** Told which of a deleted presentation's pictures others may still open, and how to try again. */
 export type StillOpen = (name: string, pictures: number, retry: () => Promise<number>) => void;
@@ -27,21 +28,6 @@ export async function trashDeck(
     webId: session.webId,
     fetch: createPodScopedFetch(session.storageUrl, { fetch: session.fetch }),
   });
-  let item: Awaited<ReturnType<typeof client.stat>>;
-  try {
-    item = await client.stat(url);
-  } catch (error) {
-    // Already gone, such as when the page closed just after an earlier attempt.
-    if (error instanceof DriveError && error.kind === "not-found") return;
-    throw error;
-  }
-  const { done, failed } = await trashItems(
-    client,
-    new URL("drive/", session.storageUrl).href,
-    [{ ...item, app: "slides", name: deck.name || item.name }],
-    { webId: session.webId, now: new Date() },
-  );
-  if (failed.length || !done.length) throw new Error("The presentation wasn't moved to Trash");
   const { closePictures } = await import("./close-pictures");
   /** How many are left open; one at least when they can't even be listed. */
   const closeAll = async () => {
@@ -51,8 +37,28 @@ export async function trashDeck(
       return 1;
     }
   };
-  const left = await closeAll();
-  if (left) stillOpen(deck.name || item.name, left, closeAll);
+  const close = async (name: string) => {
+    const left = await closeAll();
+    if (left) stillOpen(name, left, closeAll);
+  };
+  let item: Awaited<ReturnType<typeof client.stat>>;
+  try {
+    item = await client.stat(url);
+  } catch (error) {
+    // Already gone, such as when the page closed during an earlier attempt: its pictures may not
+    // have been reached then.
+    if (error instanceof DriveError && error.kind === "not-found")
+      return close(deck.name || UNTITLED);
+    throw error;
+  }
+  const { done, failed } = await trashItems(
+    client,
+    new URL("drive/", session.storageUrl).href,
+    [{ ...item, app: "slides", name: deck.name || item.name }],
+    { webId: session.webId, now: new Date() },
+  );
+  if (failed.length || !done.length) throw new Error("The presentation wasn't moved to Trash");
+  await close(deck.name || item.name);
 }
 
 /** The repository as the deck list uses it: what it deletes goes to Trash. */
