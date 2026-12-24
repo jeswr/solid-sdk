@@ -79,6 +79,7 @@ import { memoryLink, termsLinks } from "../trace/linked.js";
 import { checkCarriageSize } from "../wire/attachments.js";
 import {
   declaredJwsKid,
+  declaredRouting,
   declaredSender,
   documentConfiguration,
   isMessagePacket,
@@ -729,7 +730,11 @@ export class InboundGate {
         if (hint && directory?.resolveDeclared) {
           if (selectsDiscovery(declared.configuration) && rate?.allowDiscovery?.() === false)
             return INBOUND_RATE_REFUSAL;
-          webId = await directory.resolveDeclared(declared.configuration, hint);
+          webId = await directory.resolveDeclared(
+            declared.configuration,
+            hint,
+            declaredRouting(wire),
+          );
         }
         if (webId && !webId.ok)
           return {
@@ -1663,7 +1668,7 @@ export class InboundGate {
       subject: p.owner,
       at,
     };
-    const resolution = this.deps.gate.resolver?.resolveSource(lookup);
+    const resolution = this.deps.gate.resolver?.resolveSource({ ...lookup, purpose: p.purpose });
     if (resolution?.outcome === "blocked")
       return { reason: "source-not-authoritative", resolution };
     const accepted = resolution ?? this.deps.trust.assessSource(lookup);
@@ -1705,6 +1710,8 @@ export class InboundGate {
     subject: Iri | undefined,
     subjectOfOrRequiredRole?: ((claim: Claim) => Iri | undefined) | "party",
     taskId = this.deps.gate.taskId,
+    /** The purpose the caller would rely on the claim for. */
+    purpose?: Iri,
   ): Promise<{
     verdict: Verdict;
     reason?: string;
@@ -1744,7 +1751,7 @@ export class InboundGate {
         ...(about ? { subject: about } : {}),
         at,
       };
-      const resolution = this.deps.gate.resolver?.resolveSource(input),
+      const resolution = this.deps.gate.resolver?.resolveSource({ ...input, purpose }),
         outcome = resolution?.outcome ?? this.deps.trust.assessSource(input).outcome;
       const permitted = this.deps.gate.claimSources?.[kind];
       const ok = outcome === "accepted" && (!permitted || permitted.includes(issuer));
@@ -1871,7 +1878,7 @@ export class InboundGate {
       ...(about ? { subject: about } : {}),
       at,
     };
-    const resolution = this.deps.gate.resolver?.resolveSource(input);
+    const resolution = this.deps.gate.resolver?.resolveSource({ ...input, purpose });
     const outcome = resolution?.outcome ?? this.deps.trust.assessSource(input).outcome;
     const permittedSources = this.deps.gate.claimSources?.[metadata.claimType];
     if (outcome !== "no-route" && permittedSources && !permittedSources.includes(issuer))
@@ -2237,7 +2244,7 @@ export class InboundGate {
    * reads local rules only, so a caller can repeat it after every wait. Organisation status and
    * the inputs of a derived statement need lookups, so the full assessment checks those once.
    */
-  sourceStillAccepted(claim: Claim, about: Iri | undefined): boolean {
+  sourceStillAccepted(claim: Claim, about: Iri | undefined, purpose?: Iri): boolean {
     if (claim.method === "derived" && inheritsInputAuthority(claim)) return true;
     const lookup = {
       evaluator: this.deps.identity.actor,
@@ -2247,12 +2254,13 @@ export class InboundGate {
       at: this.deps.now(),
     };
     const { outcome } =
-      this.deps.gate.resolver?.resolveSource(lookup) ?? this.deps.trust.assessSource(lookup);
+      this.deps.gate.resolver?.resolveSource({ ...lookup, purpose }) ??
+      this.deps.trust.assessSource(lookup);
     const permitted = this.deps.gate.claimSources?.[claim.claimType];
     return outcome === "accepted" && (!permitted || permitted.includes(claim.issuer));
   }
 
-  private derivationSourceCheck(authorities = new Set<Iri>()) {
+  private derivationSourceCheck(purpose: Iri | undefined, authorities = new Set<Iri>()) {
     const recordedBlocks = new Set<string>();
     return (issuer: string, claimType: string, subject: string | undefined): boolean => {
       const lookup = {
@@ -2262,7 +2270,7 @@ export class InboundGate {
         subject,
         at: this.deps.now(),
       };
-      const resolution = this.deps.gate.resolver?.resolveSource(lookup);
+      const resolution = this.deps.gate.resolver?.resolveSource({ ...lookup, purpose });
       const key = JSON.stringify([issuer, claimType, subject]);
       if (resolution?.outcome === "blocked" && !recordedBlocks.has(key)) {
         recordedBlocks.add(key);
@@ -2365,7 +2373,7 @@ export class InboundGate {
   ): Promise<boolean> {
     let r = cache.get(item.value);
     if (!r) {
-      r = await this.assessClaim(item, subject, undefined, need.taskId);
+      r = await this.assessClaim(item, subject, undefined, need.taskId, need.purpose);
       cache.set(item.value, r);
     }
     if (
@@ -2500,7 +2508,7 @@ export class InboundGate {
                         tokens,
                         need.authenticatedSender,
                       ),
-                    this.derivationSourceCheck(),
+                    this.derivationSourceCheck(need.purpose),
                     need.purpose ?? "",
                     this.deps.now(),
                     (step) =>
@@ -2556,7 +2564,7 @@ export class InboundGate {
     }
     if (phase === "source" && r.verdict === "pass" && c?.derivation && opaque) {
       const authorities = new Set(r.authorities);
-      const acceptsSource = this.derivationSourceCheck(authorities);
+      const acceptsSource = this.derivationSourceCheck(need.purpose, authorities);
       const result = await verifyOpaqueDerivation({
         statement: c as JsonObject,
         signerParty: r.signerParty,
@@ -2664,7 +2672,10 @@ export class InboundGate {
           subject: c.subject ?? subject,
           at: this.deps.now(),
         };
-        const resolution = this.deps.gate.resolver?.resolveSource(lookup);
+        const resolution = this.deps.gate.resolver?.resolveSource({
+          ...lookup,
+          purpose: need.purpose,
+        });
         const assessed = resolution ?? this.deps.trust.assessSource(lookup);
         const permitted = this.deps.gate.claimSources?.[String(input.claimType)];
         this.verdictEvent(
@@ -3343,6 +3354,7 @@ export class InboundGate {
         opts.expectedSubject ?? opts.subject,
         undefined,
         opts.taskId ?? opts.task,
+        opts.purpose,
       );
       if (
         checked.verdict === "pass" &&

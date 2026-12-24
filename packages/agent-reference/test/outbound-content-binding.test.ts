@@ -15,6 +15,7 @@ import { declaredPurpose } from "../src/gates/outbound.js";
 import { signMandate } from "../src/mechanisms/mandate.js";
 import { LocalDocumentResolver } from "../src/mechanisms/organizations.js";
 import { signStatement } from "../src/mechanisms/statements.js";
+import { TrustStore } from "../src/mechanisms/trust.js";
 import type { MessageNode } from "../src/model/message-nodes.js";
 import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import { testKey } from "../src/reference/keys.js";
@@ -24,6 +25,7 @@ import { craftSigned, mandateOf, permit, signClaim } from "../src/scenarios/comm
 import { EvidencePod } from "../src/standins/pod-access.js";
 import { PodRecordMirror } from "../src/standins/pod-mirror.js";
 import { FictionalSolidStorage } from "../src/standins/storage.js";
+import { type Resolution, type SourceQuery, TrustResolver } from "../src/trust/resolver.js";
 import type { AgreementCredentialProtocol } from "../src/wire/agreement-credential.js";
 import { decodeCompactPayload } from "../src/wire/inspect.js";
 import {
@@ -79,7 +81,7 @@ async function fixture({
   payment = false,
   withPersonApproval = false,
   intentParameters = {} as JsonObject,
-  gates = (_f: Controls): Partial<Gates> => ({}),
+  gates = (_f: Controls): Partial<Gates> | Promise<Partial<Gates>> => ({}),
 } = {}) {
   const f = await controlsFixture();
   const at = f.now().toISOString();
@@ -203,7 +205,7 @@ async function fixture({
     }),
   };
   let paymentParameters: JsonObject | undefined;
-  const extraGates = gates(f);
+  const extraGates = await gates(f);
   const make = () =>
     f.make({
       mandateJws,
@@ -543,6 +545,34 @@ it("refuses a statement whose source loses its authority while the recipient is 
   advanceOnCheck = true;
   refused(await f.send(admitted), "source-not-authoritative", f.runtime);
   expect(ledgerTypes(f)).not.toContain("message-out");
+});
+
+/** Accepts the publisher only while it is relied on for `purpose`. */
+class PurposeScopedResolver extends TrustResolver {
+  override resolveSource(input: SourceQuery): Resolution {
+    const answer = super.resolveSource(input);
+    return input.purpose === purpose ? answer : { ...answer, outcome: "not-accepted" };
+  }
+}
+
+it("asks the resolver about a source for the purpose the statement is relied on for", async () => {
+  const f = await fixture({
+    gates: async (controls) => ({
+      resolver: new PurposeScopedResolver({
+        principal: principal.name,
+        trust: await TrustStore.load(required(controls.cast.trust.get(principal.name))),
+        name: (id) => id ?? "unknown",
+        ownList: [{ party: sender.party, tasks: [operation.id] }],
+      }),
+    }),
+  });
+  const refusedJws = await f.statement("urn:statement:archive");
+  expect(await f.admitJws(refusedJws, { purpose: otherPurpose })).toEqual({
+    admitted: 0,
+    refused: 1,
+  });
+  const admitted = await f.admit("urn:statement:catalogue");
+  released(await f.send(admitted), admitted);
 });
 
 /** The principal's own relay scope in `sharedTask`. */

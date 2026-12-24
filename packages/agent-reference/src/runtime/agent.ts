@@ -13833,6 +13833,8 @@ export class AgentRuntime {
               return fact ? releaseScopes(fact)[0]?.sourceSubject : this.identity.party;
             }
           : undefined,
+        undefined,
+        purposeOfRelease,
       );
       if (
         !checkedEvidence.claim ||
@@ -13860,6 +13862,8 @@ export class AgentRuntime {
             evidence,
             this.identity.party,
             () => other.sourceSubject,
+            undefined,
+            purposeOfRelease,
           );
           if (retried.verdict === "pass" && retried.claim) {
             checkedEvidence = retried;
@@ -13903,7 +13907,11 @@ export class AgentRuntime {
           contentDigest: String(claim.contentDigest),
           quality,
           sourceAccepted: () =>
-            this.inbound.sourceStillAccepted(claim, claim.subject ?? scope?.sourceSubject),
+            this.inbound.sourceStillAccepted(
+              claim,
+              claim.subject ?? scope?.sourceSubject,
+              purposeOfRelease,
+            ),
         });
       }
       if (

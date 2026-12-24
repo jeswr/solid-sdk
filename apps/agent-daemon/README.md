@@ -410,12 +410,12 @@ scope; no acceptance outlives it.
   receive, the gate checks the envelope's verified sender and declared party against the own
   list again. The envelope's verification is the one runtime `verification` record over
   exactly the compact message the key seam saw; a credential verified inside the message
-  never stands in for it. A signed document's key seam sees only a kid, so its envelope
+  never stands in for it. A signed document's key seam sees only hints, so its envelope
   cannot be tied to one record that way: **while any block is configured, every signed
   document is refused `source-not-authoritative`** (recorded as `blocked` by the own list),
   and so is any signed admission with no single envelope verification. With no block
-  configured, a signed document records its pin basis when its own verification is the
-  sole valid one attributed to the sender and used the sender's pinned key. Compact
+  configured, a signed document records its pin or register basis when its own verification
+  is the sole valid one attributed to the sender and used the key it declared. Compact
   credentials from other actors do not affect that basis. Ambiguous or unpinned sender
   attribution leaves no basis. Refusals here come
   before the daemon imports the delivery or counts its facts, though the reference runtime
@@ -471,9 +471,9 @@ scope; no acceptance outlives it.
   accepted lookup is recorded only when the runtime verified the message with that key;
   block records have their own window (default 120 a minute).
 - **Resolver:** the gate always passes a trust resolver backed by operator pins and blocks.
-  A register answer never makes a source an authority: the engine relies on claims for an
-  effective purpose (an agreement's purpose before the message's own) that its source
-  query does not carry, so the daemon cannot establish that it equals the register's. A
+  A register answer never makes a source an authority: the engine's source query carries the
+  purpose it relies on a claim for (an agreement's purpose before the message's own), but
+  the daemon does not yet match that to the register's (sst-ans.321). A
   register acceptance answers a recipient question only within its receive and for the
   operations the operator listed (`operations`), never for a registered role. Outbound, an
   intent with a task that is not a reply to the verified sender, to a party neither pinned
@@ -484,9 +484,9 @@ scope; no acceptance outlives it.
 A register-only sender's invocation is admitted, and the runtime can answer it: the reply is
 bound to the key the register lookup verified for that sender in that conversation. The
 binding ends when the register's answer or the key expires, or when the gate restarts, and it
-covers no other conversation. The document path (`resolveDeclared`) applies pins and
-blocks at the key seam and the declared-party block after the receive; it carries no
-declared party to look up a register for. `awp gate status` counts verdicts as the live gate
+covers no other conversation. The document path (`resolveDeclared`) reads the kid, sender,
+party and purpose the unverified document declares, so blocks and register lookups apply
+there as they do to compact JWS, before the runtime processes the message. `awp gate status` counts verdicts as the live gate
 would reuse them under the current configuration.
 
 Refused content stays outside the inbox, models and suite audit. The reference

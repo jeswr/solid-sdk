@@ -31,6 +31,7 @@ import {
   TrustResolver,
 } from "@jeswr/agent-reference/trust/resolver";
 import { decodeJws } from "@jeswr/agent-reference/wire/inspect";
+import type { DeclaredRouting } from "@jeswr/agent-reference/wire/message-packet";
 import { AsyncLocalStorage } from "async_hooks";
 import { join } from "path";
 import { z } from "zod";
@@ -279,7 +280,7 @@ export interface ReceiveScope {
   };
   /** Digests of compact proofs the key seam saw in this receive, including credentials. */
   readonly envelopes: Set<string>;
-  /** The pinned key thumbprint seen at the signed-document seam. */
+  /** The key thumbprint a signed document declared at the seam. */
   documentKid?: string;
   /** The party, register and requested thumbprint for each fetch. */
   readonly fetches: { readonly party: string; readonly register: string; readonly kid: string }[];
@@ -557,10 +558,10 @@ export class RegisterLookups {
    * The envelope is the compact message the key seam saw in this receive, so its verification
    * is the one record over exactly those bytes; a credential verified inside the message never
    * stands in for it. A signed admission whose envelope attribution cannot be established that
-   * way (a signed document, whose seam sees only a kid, or more than one candidate) is refused
+   * way (a signed document, whose seam sees only hints, or more than one candidate) is refused
    * while the operator has any block configured. Without blocks, a signed document whose one
-   * sender-attributed verification used that sender's pinned key records its pin basis even
-   * when the seam also saw a compact credential.
+   * sender-attributed verification used the key the seam saw declared records that key's basis
+   * even when the seam also saw a compact credential.
    */
   admission(
     records: readonly Record<string, unknown>[],
@@ -613,25 +614,26 @@ export class RegisterLookups {
         message.receipt === undefined
       )
         return {};
-      const key = this.pinnedKey(material);
-      if (!key || key.subject !== actor) return {};
-      return {
-        basis: {
-          admission: message.receipt,
-          basis: "pin",
-          kid: material,
-          actor: digestBytes(actor),
-          ...(declared !== undefined && { declaredParty: digestBytes(declared) }),
-          ...(key.party !== undefined && { pinnedParty: digestBytes(key.party) }),
-        },
-      };
+      return this.basisOf(message.receipt, material, actor, declared, scope);
     }
     const pinned = this.pinnedKey(kid);
     const block = this.blockFor(actor, declared, pinned?.subject, pinned?.party);
     if (block) return { block, kid };
     if (message.receipt === undefined) return {};
+    return this.basisOf(message.receipt, kid, actor, declared, scope);
+  }
+
+  /** The pin, or the register answer accepted in this receive, that the sender's key rests on. */
+  private basisOf(
+    receipt: string,
+    kid: string,
+    actor: string,
+    declared: string | undefined,
+    { accepted }: Pick<ReceiveScope, "accepted">,
+  ): { basis?: AdmissionBasis } {
+    const pinned = this.pinnedKey(kid);
     const common = {
-      admission: message.receipt,
+      admission: receipt,
       kid,
       actor: digestBytes(actor),
       ...(declared !== undefined && { declaredParty: digestBytes(declared) }),
@@ -644,7 +646,6 @@ export class RegisterLookups {
           ...(pinned.party !== undefined && { pinnedParty: digestBytes(pinned.party) }),
         },
       };
-    const { accepted } = scope;
     if (accepted && accepted.kid === kid && accepted.party === actor) {
       const root = this.options.config.roots.find(({ id }) => id === accepted.scope.root);
       return {
@@ -692,12 +693,15 @@ export class RegisterLookups {
   /** The reference runtime's key-discovery seam. It runs after carriage decoding. */
   readonly keySeam = {
     resolve: (jws: string) => this.resolveCompact(jws),
-    /** The document path: only the declared kid is known, so only pins and blocks apply. */
-    resolveDeclared: async (_configuration: string, kid: string) => {
-      const own = this.ownList(kid, {});
+    /** The document path: the declared kid, sender and purpose are the only hints. */
+    resolveDeclared: async (
+      _configuration: string,
+      kid: string,
+      declared: DeclaredRouting = {},
+    ) => {
       const scope = this.current();
-      if (scope && own === "pinned") scope.documentKid = kid;
-      return own === "pinned" ? undefined : own;
+      if (scope) scope.documentKid = kid;
+      return this.discover(kid, declared);
     },
     recipient: async () => undefined,
   };
@@ -754,12 +758,17 @@ export class RegisterLookups {
     const from = payload?.from as { actor?: unknown; onBehalfOf?: unknown } | undefined;
     const actor = typeof from?.actor === "string" ? from.actor : undefined;
     const onBehalfOf = typeof from?.onBehalfOf === "string" ? from.onBehalfOf : undefined;
+    return this.discover(kid, { actor, onBehalfOf, purpose: declaredPurpose(payload) });
+  }
+
+  /** Own list first, then the registers scoped to the declared purpose. */
+  private async discover(kid: string, { actor, onBehalfOf, purpose }: DeclaredRouting) {
+    if (!KID.test(kid)) return undefined;
     const own = this.ownList(kid, { actor, onBehalfOf });
     if (own === "pinned") return undefined;
     if (own) return own;
     const scope = this.current();
     const { identity, config } = this.options;
-    const purpose = declaredPurpose(payload);
     const registers = config.registers.filter((register) => register.purpose === purpose);
     if (
       !scope ||
@@ -1111,10 +1120,10 @@ class RegisterTrustResolver extends TrustResolver {
         outcome: "blocked",
         checkedAt: input.at,
       };
-    // Register answers never make a source an authority here. The engine relies on a claim for
-    // the effective purpose (an agreement's purpose before the message's own), and the source
-    // query carries no purpose, so the daemon cannot establish that it equals the register's.
-    // Register keys authenticate the sender only; source authority stays with the own list.
+    // Register answers do not make a source an authority here. The query carries the purpose the
+    // engine relies on the claim for (an agreement's purpose before the message's own), but the
+    // daemon does not yet match it to a register's (sst-ans.321). Register keys authenticate the
+    // sender only; source authority stays with the own list.
     return super.resolveSource(input);
   }
 

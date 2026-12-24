@@ -569,10 +569,14 @@ export interface GateContext {
         }
       | undefined
     >;
-    /** The same check on the document path: a declared configuration and kid hint. */
+    /**
+     * The same check on the document path: a declared configuration and kid, and what the
+     * unverified document says about its sender. All of them are hints.
+     */
     readonly resolveDeclared?: (
       configuration: string,
       kid: string,
+      declared?: import("../wire/message-packet.js").DeclaredRouting,
     ) => ReturnType<NonNullable<GateContext["webId"]>["resolve"]>;
     readonly recipient: (
       actor: string | undefined,

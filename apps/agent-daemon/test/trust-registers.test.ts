@@ -1503,6 +1503,64 @@ describe("review round 1: blocks, binding, purpose and budgets", () => {
     }
   });
 
+  it("looks up the declared sender of a signed document and records the register basis", async () => {
+    const o = options();
+    await configure(o);
+    const registerFetch = fetcher({ [REGISTER]: () => answer() });
+    const document = async (shape: Shape = {}) => {
+      const message = messageOf(o, shape);
+      const packet = await writeMessagePacket(MessageNode.toNode(message as never), {
+        suite: "jws",
+        key: peer.actorKey,
+        verificationMethod: `urn:awp:key:${peer.actorKey.kid}`,
+        created: message.createdAt,
+      });
+      return { binding: "direct-http" as const, delivery: carriageBytes(packet) };
+    };
+    let gate = await daemon.openGate({ ...o, registerFetch });
+    try {
+      const delivery = await document();
+      await expectAdmission(o, () => gate.receiveCarriage(delivery, signal()));
+      expect(registerFetch).toHaveBeenCalledTimes(1);
+      expect(engineRecords(o).filter((r) => r.type === "trust-admission")).toEqual([
+        expect.objectContaining({
+          basis: "register",
+          register: REGISTER,
+          kid: peer.actorKey.kid,
+          actor: digestBytes(peer.identity.actor),
+        }),
+      ]);
+      // A purpose no register covers finds no route, as on the compact path.
+      expect(
+        await gate.receiveCarriage(
+          await document({ purpose: "https://purposes.example/other" }),
+          signal(),
+        ),
+      ).toMatchObject({ outcome: "refused", reason: "unknown-key" });
+    } finally {
+      await gate.close();
+    }
+    const declared = "https://declared.example/owner#id";
+    await daemon.blockParty({ directory: o.directory, party: declared, confirm: approve });
+    registerFetch.mockClear();
+    gate = await daemon.openGate({ ...o, registerFetch });
+    try {
+      const mark = engineRecords(o).length;
+      expect(
+        await gate.receiveCarriage(await document({ onBehalfOf: declared }), signal()),
+      ).toMatchObject({ outcome: "refused", detail: `${declared} is blocked.` });
+      expect(registerFetch).not.toHaveBeenCalled();
+      // The seam refused it, so the runtime never verified or processed the message.
+      expect(
+        engineRecords(o)
+          .slice(mark)
+          .some((r) => r.type === "message-in"),
+      ).toBe(false);
+    } finally {
+      await gate.close();
+    }
+  });
+
   it("keeps the generic fail-closed verdict for an unrelated pinned signed document and its retry", async () => {
     const o = options();
     await configure(o);
