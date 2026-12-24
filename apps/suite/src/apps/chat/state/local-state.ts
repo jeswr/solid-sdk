@@ -58,6 +58,8 @@ const keyFor = (kind: Kind, webId: string, room: string) =>
 export class ChatLocalState {
   private drafts = new Map<string, string>();
   private unchecked = new Map<string, boolean>();
+  /** People blocked here whom storage would not keep: they stay blocked for this visit. */
+  private unkept = new Map<string, readonly string[]>();
   private listeners = new Set<() => void>();
   constructor(readonly webId: string) {}
   /** Remove legacy room queues after importing them into the SDK outbox. */
@@ -235,10 +237,11 @@ export class ChatLocalState {
   }
   /** People blocked on this device only, because the pod could not keep the list private. */
   blockedHere(storage: string): string[] {
-    return this.people("blocked-here", storage);
+    return [...(this.unkept.get(storage) ?? this.people("blocked-here", storage))];
   }
   setBlockedHere(storage: string, people: readonly string[]): void {
-    this.write("blocked-here", storage, people);
+    if (this.write("blocked-here", storage, people)) this.unkept.delete(storage);
+    else this.unkept.set(storage, people);
   }
   private people(kind: Kind, storage: string): string[] {
     const value = this.read(kind, storage);

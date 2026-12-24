@@ -278,7 +278,7 @@ describe("mail drafts", () => {
     });
     const creation = { id: ID };
     let saved = await client.saveDraft(account, input, undefined, creation);
-    expect([saved.etag, creation]).toEqual([null, { id: ID, etag: null, unsure: true }]);
+    expect([saved.etag, creation]).toEqual([null, { id: ID, etag: null, unsure: false }]);
     down = false;
     saved = await client.saveDraft(account, { ...input, subject: "Second" }, saved);
     down = false;
@@ -288,6 +288,46 @@ describe("mail drafts", () => {
     await expect(client.saveDraft(account, input, saved)).rejects.toMatchObject({
       code: "conflict",
     });
+  });
+  /** A server that never says a write's version, and can't be read just after one. */
+  function forgetful() {
+    const state = { down: false, folderFails: false };
+    const made = setup((fetch) => async (url, init) => {
+      if (init?.method === "PUT" && state.folderFails && String(url).includes("system%3Adrafts"))
+        return new Response(null, { status: 503 });
+      if (!String(url).includes("/messages/")) return fetch(url, init);
+      if (init?.method !== "PUT")
+        return state.down ? new Response(null, { status: 503 }) : fetch(url, init);
+      const response = await fetch(url, init);
+      state.down = true;
+      return new Response(null, { status: response.status });
+    });
+    return { ...made, state };
+  }
+  it("moves a draft to Sent though its last version couldn't be learnt", async () => {
+    const { client, state } = forgetful();
+    const saved = await client.saveDraft(account, input);
+    expect(saved.etag).toBeNull();
+    state.down = false;
+    await client.fileInSent(saved.iri, saved.etag);
+    state.down = false;
+    expect(await client.messagesIn(account, "sent")).toEqual([saved.iri]);
+  });
+  it("neither rewrites nor discards an unfinished draft edited elsewhere when its version is unknown", async () => {
+    const { client, state, pod, mailRoot } = forgetful();
+    state.folderFails = true;
+    const creation = { id: ID };
+    await expect(client.saveDraft(account, input, undefined, creation)).rejects.toThrow();
+    Object.assign(state, { down: false, folderFails: false });
+    const url = `${mailRoot}messages/draft-${ID}.ttl`;
+    const body = (await (await pod.fetch(url)).text()).replace("Plans", "Theirs");
+    await pod.fetch(url, { method: "PUT", headers: { "content-type": "text/turtle" }, body });
+    const conflict = { code: "conflict" };
+    await expect(client.saveDraft(account, input, undefined, creation)).rejects.toMatchObject(
+      conflict,
+    );
+    await expect(client.discardCreation(account, creation)).rejects.toMatchObject(conflict);
+    expect(await (await pod.fetch(url)).text()).toContain("Theirs");
   });
   it("doesn't discard an unfinished draft that was changed elsewhere", async () => {
     const { client, mailRoot, pod } = setup(

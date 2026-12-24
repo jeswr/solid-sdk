@@ -6,7 +6,7 @@ import { DataFactory } from "n3";
 import { Attachment } from "./attachment.js";
 import { attachmentViews } from "./client-support.js";
 import { hasStoredValue } from "./helpers.js";
-import { MailError, type MailStore } from "./io.js";
+import { type LoadedMail, MailError, type MailStore } from "./io.js";
 import type { Message } from "./message.js";
 import { documentOf } from "./operations.js";
 import { attachmentUrl, mailDocument, systemFolderDocument } from "./paths.js";
@@ -87,6 +87,12 @@ export function draftFields(input: DraftInput): DraftInput {
   if (input.inReplyTo !== undefined) fields.inReplyTo = String(input.inReplyTo);
   return fields;
 }
+/**
+ * Whether a document is still the version last seen. One saved on a server that didn't say its
+ * version, and couldn't be read back, is known by what it holds.
+ */
+const unchanged = (store: MailStore, loaded: LoadedMail, etag: string | null | undefined) =>
+  etag === null ? store.isLastWritten(loaded) : etag === loaded.etag;
 const DRAFT_ID = "draft-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 /** True only for drafts this app created: a UUID draft document under the account's messages. */
 export function isAppDraft(root: string, iri: string, kind: "messages" | "threads" = "messages") {
@@ -185,7 +191,7 @@ export async function createDraft(
       : await answeredThread(store, root, fields.inReplyTo);
   const thread = joined ?? `${threadUrl}#it`;
   const loaded = await store.load(url, true);
-  if (loaded.exists && !creation.unsure && creation.etag !== loaded.etag)
+  if (loaded.exists && !creation.unsure && !unchanged(store, loaded, creation.etag))
     throw new MailError("conflict", 412);
   const message = loaded.mailbox.createMessage(iri);
   message.identifier = `draft-${id}`;
@@ -204,8 +210,7 @@ export async function createDraft(
     throw error;
   }
   creation.etag = loaded.etag;
-  // A version that could not be read back is not known either.
-  creation.unsure = loaded.etag === null;
+  creation.unsure = false;
   if (joined) await joinThread(store, joined, iri, true);
   else {
     const threadDoc = await store.load(threadUrl, true);
@@ -241,8 +246,7 @@ async function loadDraft(store: MailStore, root: string, iri: string, etag?: str
   // Only messages still filed under Drafts are editable; a sent or imported mail never is.
   if (!message.folderIris.has(draftsFolder(root))) throw new MailError("not-found", 404);
   // The caller's validator covers the version the person was editing, not just this read.
-  const theirs = etag === null ? !store.isLastWritten(loaded) : etag !== loaded.etag;
-  if (etag !== undefined && theirs) throw new MailError("conflict", 412);
+  if (etag !== undefined && !unchanged(store, loaded, etag)) throw new MailError("conflict", 412);
   return { loaded, message };
 }
 export async function readDraft(store: MailStore, root: string, iri: string): Promise<Draft> {
@@ -308,7 +312,7 @@ export async function sendDemoDraft(
     const folderDoc = await store.load(documentOf(draftsFolder(root)), true);
     if (!folderDoc.mailbox.findFolder(draftsFolder(root))?.messageIris.has(draft.iri))
       throw new MailError("not-found", 404);
-  } else if (draft.etag !== loaded.etag) throw new MailError("conflict", 412);
+  } else if (!unchanged(store, loaded, draft.etag)) throw new MailError("conflict", 412);
   const fields = draftFields({
     to: [...message.to].map(address),
     cc: [...message.cc].map(address),
@@ -387,10 +391,11 @@ export async function discardCreation(
 ): Promise<void> {
   if (creation.etag === undefined && !creation.unsure) return;
   const url = mailDocument(root, "messages", `draft-${creation.id}`);
-  const { exists, etag } = await store.load(url, true);
-  if (!exists) return;
-  if (!creation.unsure && creation.etag !== etag) throw new MailError("conflict", 412);
-  await discardDraft(store, root, { iri: `${url}#it`, etag }, remove);
+  const loaded = await store.load(url, true);
+  if (!loaded.exists) return;
+  if (!creation.unsure && !unchanged(store, loaded, creation.etag))
+    throw new MailError("conflict", 412);
+  await discardDraft(store, root, { iri: `${url}#it`, etag: loaded.etag }, remove);
 }
 /** Names past the highest listed file that discarding a draft also clears. */
 const LEFTOVER_PROBE = 2;

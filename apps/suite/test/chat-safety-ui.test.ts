@@ -431,6 +431,34 @@ it("adds to what another tab keeps on this device, and drops what the pod has af
   expect([...(blocked?.ids ?? [])].sort()).toEqual([BOB, CAROL].sort());
 });
 
+it("keeps a block for this visit when neither the pod nor the browser can store it", async () => {
+  // Reading the list again used to forget it, though Chat had said the person was blocked.
+  let blocked: ReturnType<typeof useBlockedPeople> | undefined;
+  const local = new ChatLocalState(ME);
+  const Probe = () => {
+    blocked = useBlockedPeople(me, local);
+    return null;
+  };
+  await mount(h(Probe));
+  await act(async () => {});
+  const full = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+    throw new DOMException("full", "QuotaExceededError");
+  });
+  vi.spyOn(me, "saveBlocked").mockRejectedValueOnce(new PrivateContainerError("blocked people"));
+  await act(async () => void (await blocked?.set(BOB, true)));
+  const read = vi.spyOn(me, "blockedPeople");
+  await act(async () => {
+    blocked?.reread.current();
+    await read.mock.results[0]?.value;
+  });
+  expect([...(blocked?.ids ?? [])]).toEqual([BOB]);
+  expect([...(blocked?.here ?? [])]).toEqual([BOB]);
+  // Once there is room, the browser keeps it.
+  full.mockRestore();
+  local.setBlockedHere(ROOT, local.blockedHere(ROOT));
+  expect(new ChatLocalState(ME).blockedHere(ROOT)).toEqual([BOB]);
+});
+
 it("keeps somebody blocked who is unblocked and blocked again at once", async () => {
   let blocked: ReturnType<typeof useBlockedPeople> | undefined;
   const local = new ChatLocalState(ME);
