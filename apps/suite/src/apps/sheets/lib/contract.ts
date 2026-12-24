@@ -29,6 +29,7 @@ import type { DraftAnchor } from "./comments/anchors";
 import type { CellAnchor } from "./comments/selector";
 import type { NumberFormat, SheetAction } from "./engine/commands";
 import type { Snapshot } from "./model/snapshot";
+import type { ShownSheet } from "./print/source";
 import type { StructuralEdit } from "./refs/model";
 
 export type { Snapshot, WorkbookMetadata };
@@ -392,6 +393,8 @@ export interface SheetEngine {
   peek?(): Snapshot;
   /** For drawing over the cells. */
   view?(): GridView;
+  /** A sheet cell by cell as it shows now, for printing. It follows the live workbook. */
+  shown?(sheetId: string): ShownSheet | undefined;
   /** Current rectangular selection, local to the active sheet. */
   selection?(): { sheetId: string; range: string };
   /** Includes background formula results, without scheduling another save. */

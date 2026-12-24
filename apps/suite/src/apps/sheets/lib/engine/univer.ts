@@ -91,6 +91,7 @@ import { NUMBER_FORMATS, sheetCommand } from "./commands";
 import { followDateOrder } from "./date-order";
 import { SHEET_FUNCTIONS } from "./functions";
 import { viewOnlyMessages } from "./messages";
+import { shownSheet } from "./shown";
 import {
   type HeadingCell,
   looksLikeHeader,
@@ -1130,6 +1131,7 @@ export const mountUniver: MountEngine = async (container, options) => {
       view ??= gridView(container, univerAPI, injector, () => workbook);
       return view;
     },
+    shown: (sheetId) => shownSheet(workbook.getWorkbook(), injector, sheetId),
     selection() {
       const sheet = workbook.getActiveSheet();
       return {
