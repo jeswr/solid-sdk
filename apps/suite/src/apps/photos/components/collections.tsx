@@ -43,6 +43,7 @@ import { changeMembers, type StoredAlbum } from "../lib/data/albums";
 import { collectionPhotos, countItems, dateRange } from "../lib/data/collections";
 import type { LibraryPhoto } from "../lib/data/library";
 import { isSharedLink } from "../lib/data/shared-link";
+import { useOfferUndo } from "../state/offer-undo";
 import { usePhotos } from "../state/photos-context";
 import { openOver, usePageAddress } from "./address";
 import { AlbumDetailsDialog, AlbumDialog, ConfirmDialog, PickPhotosDialog } from "./album-dialogs";
@@ -386,6 +387,7 @@ function AlbumRoute({ pathname }: { pathname: string }) {
 function AlbumPage({ album, from }: { album: StoredAlbum; from: string }) {
   const state = usePhotos();
   const router = useRouter();
+  const offerUndo = useOfferUndo();
   const optionsButton = useRef<HTMLButtonElement>(null);
   const [dialog, setDialog] = useState<"details" | "delete" | "pick" | "share">();
   const close = () => setDialog(undefined);
@@ -403,12 +405,9 @@ function AlbumPage({ album, from }: { album: StoredAlbum; from: string }) {
   async function remove(undo: boolean) {
     const ok = await state.removeAlbum(album);
     if (ok) {
-      toast(`Deleted “${album.name}”`, {
-        duration: 10_000,
-        ...(undo
-          ? { action: { label: "Undo", onClick: () => void state.restoreAlbum(album) } }
-          : {}),
-      });
+      const label = `Deleted “${album.name}”`;
+      if (undo) offerUndo(label, () => state.restoreAlbum(album));
+      else toast(label, { duration: 10_000 });
       router.push("/photos/albums");
     }
     return ok;

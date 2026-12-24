@@ -27,6 +27,7 @@ import {
   Upload,
 } from "lucide-react";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import {
   createContext,
   type ReactNode,
@@ -36,8 +37,11 @@ import {
   useRef,
   useState,
 } from "react";
+import { decodeRef } from "@/lib/refs";
+import { normalizePathname } from "@/lib/route-params";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
+import { setDocumentTitle } from "@/shell/lib/document-title";
 import { useOptionalPreferences } from "@/shell/settings/preferences";
 import { REMOVE_LOCATION_HELP } from "../lib/model/location-copy";
 import { PhotosProvider, usePhotos } from "../state/photos-context";
@@ -62,9 +66,39 @@ export function useUploadChoice() {
 function active(pathname: string) {
   return pathname.startsWith("/photos/a/") ? "/photos/albums" : pathname;
 }
+const SECTIONS: Record<string, string> = {
+  "/photos/albums": "Albums",
+  "/photos/favourites": "Favourites",
+  "/photos/places": "Places",
+  "/photos/trash": "Trash",
+  "/photos/storage": "Storage",
+  "/photos/import": "Import",
+  "/photos/search": "Search",
+};
+/** The tab and the history say which photo, album or section is open. */
+function usePageName({ photos, albums }: Pick<ReturnType<typeof usePhotos>, "photos" | "albums">) {
+  const pathname = normalizePathname(usePathname() ?? "/");
+  const name = useMemo(() => {
+    const [, kind, ref] = /^\/photos\/([ap])\/([^/]+)$/.exec(pathname) ?? [];
+    if (!ref) return SECTIONS[pathname];
+    try {
+      const url = decodeRef(ref);
+      return kind === "p"
+        ? photos.find((photo) => photo.ref === url)?.name
+        : albums.find((album) => album.url === url)?.name;
+    } catch {
+      return undefined; // The page itself says that the address is no good.
+    }
+  }, [pathname, photos, albums]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each address has its own title
+  useEffect(() => {
+    setDocumentTitle([...(name ? [name] : []), "Photos", "Solid Suite"].join(" · "));
+  }, [name, pathname]);
+}
 function Chrome({ children }: { children: ReactNode }) {
   const photos = usePhotos();
   const { pathname } = usePageAddress();
+  usePageName(photos);
   const picker = useRef<HTMLInputElement>(null);
   const folderPicker = useRef<HTMLInputElement>(null);
   const [strip, setStrip] = useState(true);
@@ -84,7 +118,10 @@ function Chrome({ children }: { children: ReactNode }) {
         <DropdownMenuTrigger asChild>
           {floating ? (
             <Button aria-label="Upload" title="Upload">
-              <Plus size={24} aria-hidden="true" />
+              {/* In a span: the top bar makes its icon buttons smaller than this one. */}
+              <span className="flex">
+                <Plus size={24} aria-hidden="true" />
+              </span>
             </Button>
           ) : (
             <Button>

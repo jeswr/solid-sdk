@@ -22,7 +22,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { decodeRef } from "@/lib/refs";
 import { matchRouteParams } from "@/lib/route-params";
 import { openedFrom, photoShown } from "../lib/browser/last-viewed";
@@ -59,6 +59,28 @@ export function LightboxScreen() {
       return undefined; // An invalid address shows the same page as a missing photo.
     }
   }, [pathname]);
+  // A photo is deleted once the viewer has left it, so that it never shows as missing.
+  const leaving = useRef<LibraryPhoto>(undefined);
+  const trash = useRef(state.moveToTrash);
+  trash.current = state.moveToTrash;
+  const removeLeft = useCallback(() => {
+    const photo = leaving.current;
+    leaving.current = undefined;
+    if (photo) void trash.current([photo]);
+  }, []);
+  useEffect(() => {
+    if (leaving.current && leaving.current.ref !== ref) removeLeft();
+  }, [ref, removeLeft]);
+  useEffect(() => removeLeft, [removeLeft]);
+  const remove = useCallback(
+    (photo: LibraryPhoto) => {
+      removeLeft();
+      leaving.current = photo;
+      // Never kept waiting for long by a page that is slow to open.
+      setTimeout(removeLeft, 500);
+    },
+    [removeLeft],
+  );
   const { places } = usePlaceNames(state.session, photos, needsPlaces(from));
   const collection = useMemo(
     () => collectionPhotos(photos, albums, favourites, from, places),
@@ -67,7 +89,13 @@ export function LightboxScreen() {
   const photo = photos.find((item) => item.ref === ref);
   if (photo)
     return (
-      <OwnPhoto photo={photo} photos={collection} from={from} play={search.get("play") === "1"} />
+      <OwnPhoto
+        photo={photo}
+        photos={collection}
+        from={from}
+        play={search.get("play") === "1"}
+        onDelete={remove}
+      />
     );
   if (ref && isSharedLink(ref, "items", state.session.storageUrl))
     return <SharedPhotoScreen key={documentOf(ref)} url={documentOf(ref)} />;
@@ -93,11 +121,14 @@ function OwnPhoto({
   photos,
   from,
   play,
+  onDelete,
 }: {
   photo: LibraryPhoto;
   photos: readonly LibraryPhoto[];
   from: string;
   play: boolean;
+  /** Deletes the photo as soon as another one, or the page, is shown. */
+  onDelete: (photo: LibraryPhoto) => void;
 }) {
   const state = usePhotos();
   const router = useRouter();
@@ -139,7 +170,6 @@ function OwnPhoto({
           <IconButton
             label={favourite ? "Remove favourite" : "Favourite"}
             variant="ghost"
-            aria-pressed={favourite}
             onClick={() => {
               void state.favourite([photo.ref], !favourite);
             }}
@@ -158,7 +188,7 @@ function OwnPhoto({
               onClick={() => {
                 const at = photos.findIndex(({ ref }) => ref === photo.ref);
                 const beside = photos[at + 1] ?? photos[at - 1];
-                void state.moveToTrash([photo]);
+                onDelete(photo);
                 if (beside) navigate(beside);
                 else close();
               }}

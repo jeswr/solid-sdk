@@ -69,6 +69,7 @@ import { type UploadResult, uploadFiles } from "../lib/data/upload";
 import { quarterTurn } from "../lib/library/turn";
 import { PrivateDestinationError, thumbnailPlan } from "../lib/model";
 import { accessRunner } from "./access-runner";
+import { useOfferUndo } from "./offer-undo";
 import { UploadQueue, type UploadState } from "./upload-queue";
 import { uploadStore } from "./upload-store";
 import { uploadWork } from "./upload-work";
@@ -145,6 +146,7 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
       return next;
     });
   }, []);
+  const offerUndo = useOfferUndo();
   const [snapshot, setSnapshot] = useState<Snapshot>(empty);
   const [status, setStatus] = useState<"loading" | "ready" | "empty" | "error">("loading");
   const [saving, setSaving] = useState(false);
@@ -638,24 +640,18 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
             }`,
           );
         if (urls.length)
-          toast(
+          offerUndo(
             complete ? deletedMessage(photos) : `Deleted ${urls.length} of ${photos.length} photos`,
-            {
-              duration: 10000,
-              action: {
-                label: "Undo",
-                onClick: () =>
-                  restore(
-                    urls,
-                    photos.filter(({ ref }) => moved.has(ref)),
-                  ),
-              },
-            },
+            () =>
+              restore(
+                urls,
+                photos.filter(({ ref }) => moved.has(ref)),
+              ),
           );
         return (s) => ({ ...s, photos: s.photos.filter((photo) => !moved.has(photo.ref)) });
       }).then((ok) => ok && complete);
     },
-    [io, run, access, session.webId, restore, counting],
+    [io, run, access, session.webId, restore, counting, offerUndo],
   );
   const purge = useCallback(
     (urls: string[]) => {
@@ -697,14 +693,11 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
           }
           const message = deletedMessage(moved.map(({ photo }) => photo));
           announce(message);
-          toast(message, {
-            duration: 10000,
-            action: { label: "Undo", onClick: () => restore(urls) },
-          });
+          offerUndo(message, () => restore(urls));
           return (s) => s;
         },
       ),
-    [io, run, access, restore],
+    [io, run, access, restore, offerUndo],
   );
   /** Save a caption, keywords or details; the photo's own file never changes. */
   const editPhoto = useCallback(
