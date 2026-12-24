@@ -500,13 +500,19 @@ like any other. An agent that runs the checks of Answerable Decision
 Semantics writes one entry for each verdict a check gives, and that meets CORE-R-1. A
 check that gives several verdicts in one evaluation has several entries.
 
-- **CORE-R-1.** The agent MUST write one entry for every question it takes up about a
-  message or an action (section 5), whether the result is established, not established or
+- **CORE-R-1.** Except as CORE-R-2 allows under a flood, the agent MUST write one entry for
+  every question it takes up about a message or an action (section 5), whether the result is established, not established or
   not decided, and one for every outcome, every request to its principal and the reply,
   every action taken and every result observed.
 - **CORE-R-2.** Each entry MUST state the time, the message or action it concerns by
   identifier and digest, the question, its result, the reason code, the rule
   applied, and the configuration in force.
+  Messages refused for the rate limit alone (CORE-E-12) are the one exception to an entry of
+  their own. The agent MAY record a run of them in one entry, which MUST state how many there
+  were, the times of the first and the last, the reason, and the digests of at least the most
+  recent, up to a bound the agent sets, which is at least one. The entry says how many digests
+  were left out, if any were. No message
+  that passed the rate limit may be recorded this way.
 - **CORE-R-3.** The record MUST be append-only and MUST make later alteration detectable, for
   example by chaining each entry to the one before it.
 - **CORE-R-4.** The integrity of a record shows that its entries were not changed. It does
@@ -875,6 +881,8 @@ Proposed. Each needs the maintainer's decision before it is in force.
 
 - CORE-E-11 lets a stopped agent end access that it gave itself, and nothing else. CORE-E-4
   points to it.
+- CORE-R-2 lets messages refused under a flood share one entry in the record. CORE-R-1 asked
+  for one entry each, which gives a flood a way to fill the record.
 - CORE-M-12 says that an agent can decline to describe itself, and what follows.
 - CORE-E-6 says under which purpose an agent may pass on content that only another agent
   delivered.

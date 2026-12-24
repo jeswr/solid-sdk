@@ -449,7 +449,7 @@ c:CORE-R-1 a ans:Clause;
     dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
     ans:section "7. The record";
     ans:level level:MUST;
-    ans:text "The agent MUST write one entry for every question it takes up about a\n  message or an action (section 5), whether the result is established, not established or\n  not decided, and one for every outcome, every request to its principal and the reply,\n  every action taken and every result observed.";
+    ans:text "Except as CORE-R-2 allows under a flood, the agent MUST write one entry for\n  every question it takes up about a message or an action (section 5), whether the result is established, not established or\n  not decided, and one for every outcome, every request to its principal and the reply,\n  every action taken and every result observed.";
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:record;
     ans:proseOnlyBecause "Record entries are not in a trace; the graph keeps only where the decision is written.".
@@ -459,7 +459,7 @@ c:CORE-R-2 a ans:Clause;
     dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
     ans:section "7. The record";
     ans:level level:MUST;
-    ans:text "Each entry MUST state the time, the message or action it concerns by\n  identifier and digest, the question, its result, the reason code, the rule\n  applied, and the configuration in force.";
+    ans:text "Each entry MUST state the time, the message or action it concerns by\n  identifier and digest, the question, its result, the reason code, the rule\n  applied, and the configuration in force.\n  Messages refused for the rate limit alone (CORE-E-12) are the one exception to an entry of\n  their own. The agent MAY record a run of them in one entry, which MUST state how many there\n  were, the times of the first and the last, the reason, and the digests of at least the most\n  recent, up to a bound the agent sets, which is at least one. The entry says how many digests\n  were left out, if any were. No message\n  that passed the rate limit may be recorded this way.";
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:reasons;
     ans:proseOnlyBecause "The fields of a record entry are not in a trace.".
