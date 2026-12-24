@@ -51,6 +51,7 @@ import {
   formerChatOutboxNamespace,
   type Outgoing,
 } from "./outbox";
+import { unreachable, useRemembered } from "./remembered";
 import { RemoteRooms, roomGrantsFor } from "./remote-rooms";
 
 export type { Outgoing } from "./outbox";
@@ -428,7 +429,7 @@ export function useAsync<T>(
 export function useRooms() {
   const { client, trackRooms, remote, grantRevision } = useChat();
   const load = useCallback(() => client.joinedRooms(), [client]);
-  const result = useAsync(load);
+  const result = useRemembered(client, "rooms", useAsync(load), true);
   useEffect(() => {
     if (result.data) trackRooms(result.data);
   }, [result.data, trackRooms]);
@@ -516,14 +517,17 @@ export function useSolidOsChats() {
 }
 export function useRoom(url: string) {
   const { client } = useChat();
-  return useAsync(useCallback(() => client.room(url), [client, url]));
+  const room = useAsync(useCallback(() => client.room(url), [client, url]));
+  // The conversation list has usually read it already; a pod that says no is believed.
+  const known = room.status === "loading" || unreachable(room) ? client.knownRoom(url) : undefined;
+  return { ...room, data: room.data ?? known };
 }
 export function useMessages(url: string, since?: string) {
   const { client, acknowledge } = useChat();
   const resource = useMemo(() => ({ client, url }), [client, url]);
   const [paging, setPaging] = useState({ url, pages: 1 });
   const pages = paging.url === url ? paging.pages : 1;
-  const result = useAsync(
+  const read = useAsync(
     useCallback(
       async (signal: AbortSignal) => {
         let before = new Date();
@@ -578,6 +582,7 @@ export function useMessages(url: string, since?: string) {
     true,
     resource,
   );
+  const result = useRemembered(client, `messages ${url}`, read);
   useEffect(() => {
     if (result.data)
       acknowledge(new Set(result.data.messages.map((message) => message.id)), result.data.messages);
@@ -625,7 +630,7 @@ export function useRoomSummaries(
       "error" in room || room.remote ? [] : [[room.url, room.created ?? null]],
     ),
   );
-  const result = useAsync(
+  const answer = useAsync(
     useCallback(
       (signal: AbortSignal) =>
         client.roomSummaries(
@@ -640,6 +645,7 @@ export function useRoomSummaries(
     true,
     client,
   );
+  const result = useRemembered(client, "summaries", answer, true);
   const read = useSyncExternalStore(remote.subscribe, remote.snapshot, remote.snapshot);
   // biome-ignore lint/correctness/useExhaustiveDependencies: the store's own changes are the trigger
   const elsewhere = useMemo(() => remote.summaries(), [remote, read]);

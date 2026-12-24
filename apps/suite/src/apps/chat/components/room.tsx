@@ -30,15 +30,25 @@ import {
   LoadingSkeleton,
   toast,
 } from "@jeswr/suite-ui";
-import { ArrowLeft, Info, Link2, LogOut, MoreHorizontal, Unplug, UserPlus } from "lucide-react";
+import {
+  ArrowLeft,
+  CloudOff,
+  Info,
+  Link2,
+  LogOut,
+  MoreHorizontal,
+  Unplug,
+  UserPlus,
+} from "lucide-react";
 import Link from "next/link";
 import { notFound, usePathname, useRouter, useSearchParams } from "next/navigation";
-import { type ReactNode, Suspense, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, Suspense, useCallback, useEffect, useId, useRef, useState } from "react";
 import { decodeIdentifierRef, decodeRef, encodeIdentifierRef, encodeRef } from "@/lib/refs";
 import { useRouteParams } from "@/lib/route-params";
 import { AppHeading, useAppShell } from "@/shell/app-frame";
+import { useConnectionState } from "@/shell/sync/connection-state";
 import { RequiresOnline } from "@/shell/sync/requires-online";
-import { type Message, remoteRoom } from "../lib/client";
+import { classifyChatError, type Message, remoteRoom } from "../lib/client";
 import { messageResource, roomContainer } from "../lib/model";
 import { messagePreview, personLabel } from "../lib/text";
 import { threadRoots } from "../lib/timeline";
@@ -53,6 +63,7 @@ import {
   useRoomUpdates,
   useSend,
 } from "../state/chat-context";
+import { unreachable } from "../state/remembered";
 import { AddPeopleDialog } from "./add-people";
 import { ChatAvatar, directPartner, RoomAvatar } from "./avatar";
 import { ChatFailure, PersonName, RoomName, useProfile } from "./chat-app";
@@ -170,6 +181,31 @@ function DirectAvatar({ webId, children }: { webId: string; children: ReactNode 
     </PersonMenu>
   );
 }
+/** One line for a conversation shown as it was last read. What is written meanwhile is queued. */
+function AwayNote({
+  offline,
+  writes,
+  retry,
+}: {
+  offline: boolean;
+  writes: boolean;
+  retry: () => void;
+}) {
+  return (
+    <div className="chat-away" role="status">
+      <CloudOff size={14} aria-hidden="true" />
+      <span>
+        {offline ? "Offline" : "Can't reach your storage"}
+        {writes && ". Messages you write are kept and sent later."}
+      </span>
+      {!offline && (
+        <Button variant="link" size="sm" onClick={retry}>
+          Try again
+        </Button>
+      )}
+    </div>
+  );
+}
 /** Days of a room's history a thread loads from the day it started. */
 const THREAD_HISTORY_DAYS = 7;
 /** Weeks a thread opened from a reply may read while following it to its first message. */
@@ -182,6 +218,8 @@ export function roomHref(url: string, thread?: string): string {
   return thread === undefined ? room : `${room}/t/${encodeIdentifierRef(thread)}`;
 }
 const DAY_MS = 86400000;
+/** The least time between two writes of how far a room has been read. */
+export const READ_SAVE_MS = 3_000;
 /**
  * Whether days lie unread between the weeks read for a thread (`[from, to)` in UTC days) and the
  * room history loaded so far. `next` is the paging cursor: the newest day not loaded yet, or
@@ -238,6 +276,8 @@ export function RoomView({
   const [checking, setChecking] = useState(false);
   const [deleteError, setDeleteError] = useState("");
   const read = useRef(0);
+  const readSaved = useRef(0);
+  const saveRead = useRef<() => void>(undefined);
   const [renderedAt, setRenderedAt] = useState(0);
   const [messageNotice, setMessageNotice] = useState("");
   const historyRequest = useRef(false);
@@ -245,17 +285,36 @@ export function RoomView({
   const seek = messageId ?? thread ?? undefined;
   const jump = useRef({ seek, pages: 0, cursor: "" });
   const [exhausted, setExhausted] = useState<string>();
-  // The read position when the room opened, kept while it stays open so the "New messages"
-  // line does not vanish as soon as the room is marked read.
-  const preferences = useReadPreferences();
-  const [openedRead, setOpenedRead] = useState<number | null>();
-  useEffect(() => {
-    if (openedRead === undefined && preferences.data)
-      setOpenedRead(preferences.data.find((marker) => marker.roomId === url)?.lastRead ?? null);
-  }, [openedRead, preferences.data, url]);
-  const readKnown = openedRead !== undefined || preferences.status === "error";
-  const member = room.data?.members.includes(session.webId);
   const isJoined = joined.data?.some((room) => room.url === url);
+  // The read position when the room opened, kept while it stays open so the "New messages"
+  // line does not vanish as soon as the room is marked read. A room joined from here was already
+  // on screen, so it gets no such line.
+  const preferences = useReadPreferences();
+  const [opened, setOpened] = useState<{ lastRead: number | null | undefined }>();
+  useEffect(() => {
+    if (opened || joined.status === "loading" || preferences.status === "loading") return;
+    const marker = preferences.data?.find((marker) => marker.roomId === url);
+    setOpened({
+      lastRead: isJoined && preferences.data ? (marker?.lastRead ?? null) : undefined,
+    });
+  }, [opened, joined.status, isJoined, preferences.status, preferences.data, url]);
+  // Until it is known where to open the room, nothing on screen counts as read.
+  const onRendered = useCallback(
+    (at: number) => {
+      if (opened) setRenderedAt((known) => Math.max(known, at));
+    },
+    [opened],
+  );
+  const offline = useConnectionState() !== "online";
+  const [cutOff, setCutOff] = useState(false);
+  const failed = [room, messages, joined].some(unreachable);
+  // Stays while the next attempt is on its way, so the note does not come and go with each one.
+  useEffect(() => {
+    if (failed) setCutOff(true);
+    else if ([room, messages, joined].every(({ status }) => status !== "loading")) setCutOff(false);
+  }, [failed, room, messages, joined]);
+  const away = offline || failed || cutOff;
+  const member = room.data?.members.includes(session.webId);
   useEffect(() => {
     setCurrentRoom(url);
     // Leaving the room (to search or a new chat) drops its details toggle (#620 F5).
@@ -367,32 +426,46 @@ export function RoomView({
   // Only mark the visible snapshot read while this tab has the user's attention.
   // A monotonic local fence prevents preference notifications causing a write loop.
   useEffect(() => {
-    const mark = () => {
+    let timer: ReturnType<typeof setTimeout>;
+    const mark = (now = false) => {
+      clearTimeout(timer);
       if (
         document.visibilityState !== "visible" ||
         !document.hasFocus() ||
         !isJoined ||
         !messages.data ||
         !room.data ||
-        !readKnown
+        offline
       )
         return;
       const at = renderedAt;
       if (at <= read.current) return;
+      // Reading down a long list moves this with every scroll: one write covers a few seconds.
+      const wait = readSaved.current + READ_SAVE_MS - Date.now();
+      if (wait > 0 && !now) {
+        timer = setTimeout(mark, wait);
+        return;
+      }
       read.current = at;
-      void actions.markRead(url, new Date(at)).catch(() => {
+      readSaved.current = Date.now();
+      void actions.markRead(url, new Date(at)).catch((error: unknown) => {
         read.current = 0;
-        toast.error("Couldn't save your read position");
+        if (classifyChatError(error) !== "unreachable")
+          toast.error("Couldn't save your read position");
       });
     };
+    const again = () => mark();
+    saveRead.current = () => mark(true);
     mark();
-    addEventListener("focus", mark);
-    document.addEventListener("visibilitychange", mark);
+    addEventListener("focus", again);
+    document.addEventListener("visibilitychange", again);
     return () => {
-      removeEventListener("focus", mark);
-      document.removeEventListener("visibilitychange", mark);
+      clearTimeout(timer);
+      removeEventListener("focus", again);
+      document.removeEventListener("visibilitychange", again);
     };
-  }, [actions, url, isJoined, messages.data, room.data, renderedAt, readKnown]);
+  }, [actions, url, isJoined, messages.data, room.data, renderedAt, offline]);
+  useEffect(() => () => saveRead.current?.(), []);
   const leave = (direct: boolean) => {
     setBusy(true);
     void actions
@@ -463,6 +536,18 @@ export function RoomView({
   const canModerate = runs && data.memberContainers !== undefined;
   const partner = data.isDirect ? directPartner(data, session.webId) : undefined;
   const blockedPartner = partner && blocked.ids.has(partner) ? partner : undefined;
+  // The list of rooms can't be read just now: a room open here is taken to be in it.
+  const inList = isJoined || (away && !joined.data);
+  const canWrite = !data.solidOs && inList && !!member && !blockedPartner;
+  /** Messages are there and may not be read, as opposed to a pod that doesn't answer. */
+  const unread = messages.status === "error" && !offline && !unreachable(messages);
+  /** The note says it already; a pod elsewhere that doesn't answer has its own message. */
+  const noted = (result: Parameters<typeof unreachable>[0]) =>
+    offline || (!data.remote && unreachable(result));
+  const retryAll = () => {
+    for (const result of [room, messages, joined, preferences])
+      if (result.status === "error") result.retry();
+  };
   const canRewrite =
     !data.solidOs &&
     (data.creator === session.webId ||
@@ -605,15 +690,19 @@ export function RoomView({
           </Button>
         </div>
       )}
-      {room.status === "error" && failure(room.error, room.retry)}
+      {(offline || (away && !data.remote)) && (
+        <AwayNote writes={canWrite} offline={offline} retry={retryAll} />
+      )}
+      {room.status === "error" && !noted(room) && failure(room.error, room.retry)}
       {messages.status === "error" &&
+        !noted(messages) &&
         // One pod that doesn't answer is one problem, not two.
         (!data.remote || room.status !== "error") &&
         failure(messages.error, messages.retry)}
       {notice}
-      {!messages.data && messages.status === "error" ? (
+      {!messages.data && messages.status === "error" && !away ? (
         <div className="chat-timeline" />
-      ) : !messages.data ? (
+      ) : !messages.data && !away ? (
         <LoadingSkeleton preset="list" label="Loading messages" />
       ) : (
         <Timeline
@@ -623,13 +712,18 @@ export function RoomView({
           messageId={messageId}
           historyLoading={historyRequest}
           outgoing={send.data}
-          loading={messages.status === "loading"}
-          hasOlder={!!messages.data.next}
+          loading={messages.status === "loading" && !!messages.data}
+          hasOlder={!!messages.data?.next}
+          blank={
+            messages.data
+              ? undefined
+              : "Messages show here once Chat can reach this conversation again."
+          }
           canRewrite={canRewrite}
           canModerate={canModerate}
           readOnly={!!data.solidOs}
           direct={data.isDirect}
-          onRendered={setRenderedAt}
+          onRendered={onRendered}
           loadOlder={messages.loadOlder}
           onEdit={setEditing}
           onDelete={confirmDelete}
@@ -637,13 +731,13 @@ export function RoomView({
           retry={send.retry}
           discard={send.discard}
           onThread={data.solidOs ? undefined : (root) => router.push(roomHref(url, root))}
-          lastRead={isJoined ? openedRead : undefined}
+          lastRead={opened?.lastRead}
         />
       )}
-      {joined.status === "error" && joined.data && (
+      {joined.status === "error" && joined.data && !noted(joined) && (
         <ChatFailure error={joined.error} retry={joined.retry} />
       )}
-      {joined.status === "error" && !joined.data ? (
+      {joined.status === "error" && !joined.data && !away ? (
         <ChatFailure error={joined.error} retry={joined.retry} />
       ) : data.solidOs ? (
         <div className="chat-join">
@@ -665,7 +759,7 @@ export function RoomView({
             </Button>
           )}
         </div>
-      ) : !isJoined || !member ? (
+      ) : !inList || !member ? (
         <div className="chat-join">
           <p>
             {!member
@@ -708,7 +802,7 @@ export function RoomView({
           disabledReason={
             !member
               ? "You aren't a member of this room. Ask its creator for posting access."
-              : messages.status === "error"
+              : unread
                 ? "Messages couldn't be loaded. Retry to send a message."
                 : undefined
           }
@@ -786,11 +880,11 @@ export function RoomView({
         disabledReason={
           data.solidOs
             ? "Chat shows this SolidOS chat read-only."
-            : !isJoined || !member
+            : !inList || !member
               ? "Join this room to reply."
               : blockedPartner
                 ? "You blocked this person. Unblock them to reply."
-                : messages.status === "error"
+                : unread
                   ? "Messages couldn't be loaded. Retry to send a message."
                   : undefined
         }

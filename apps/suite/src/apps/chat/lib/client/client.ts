@@ -78,6 +78,7 @@ import {
 import { hasLink } from "../search/match";
 import { attachmentLinks, messagePlainText, personLabel } from "../text";
 import { aggregateReactions, type ReactionSummary } from "../timeline";
+import { classifyChatError } from "./errors";
 import {
   deliverInvitations,
   deliveryFetch,
@@ -366,6 +367,8 @@ export class ChatClient {
   private joinedCache: JoinedRoom[] | undefined;
   /** One queue per other host, so a slow one holds up nothing but its own rooms. */
   private readonly hosts = new Map<string, ConcurrentMapper>();
+  /** The account's own rooms as last read, for when the pod can't be reached. */
+  private readonly ownRooms = new Map<string, Room>();
   /** Rooms in other pods read in this session, for the list and search. */
   private readonly remoteRooms = new Map<string, Room>();
   /** People whose reactions, unread messages and previews are left out (see `setBlocked`). */
@@ -411,6 +414,13 @@ export class ChatClient {
   /** A name `profile` has already read, without a request. */
   knownName(webId: string): string | undefined {
     return this.resolvedNames.get(webId);
+  }
+  /** A room as this client last read it, without a request. */
+  knownRoom(room: string): Room | undefined {
+    const url = roomContainer(room);
+    return (
+      this.ownRooms.get(url) ?? (this.grants.isOpen(url) ? this.remoteRooms.get(url) : undefined)
+    );
   }
   /** Whether `url` is in the account's own pod. */
   canOpen(url: string): boolean {
@@ -503,7 +513,9 @@ export class ChatClient {
               (await this.room(url, { signal }));
           } catch (error) {
             signal?.throwIfAborted();
-            joined[index] = { url, error };
+            // A room stays as it was known while the pod can't be reached; any other answer counts.
+            const away = classifyChatError(error) === "unreachable";
+            joined[index] = (away && this.knownRoom(url)) || { url, error };
           }
         }
       }),
@@ -530,12 +542,20 @@ export class ChatClient {
   async room(url: string, { signal }: { signal?: AbortSignal | undefined } = {}): Promise<Room> {
     signal?.throwIfAborted();
     const at = this.at(url);
-    const { room } = await loadRoom(abortableFetch(at.fetch, signal), url);
+    const { room } = await loadRoom(abortableFetch(at.fetch, signal), url).catch(
+      (error: unknown) => {
+        // The pod said no: what was known of the room no longer stands.
+        if (!signal?.aborted && classifyChatError(error) !== "unreachable")
+          this.ownRooms.delete(at.url);
+        throw error;
+      },
+    );
     if (!room) throw new ChatModelError("invalid-input");
     if (!at.remote) {
       const own = roomResult(url, room);
       // Anyone may add themselves to a SolidOS chat's list.
       for (const member of own.members) (own.solidOs ? this.hearsay : this.chosen).add(member);
+      this.ownRooms.set(at.url, own);
       return own;
     }
     const claimed = remoteResult(roomResult(url, room), this.webId);

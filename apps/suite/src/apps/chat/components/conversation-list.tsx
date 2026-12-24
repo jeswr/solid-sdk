@@ -17,6 +17,7 @@ import {
 } from "../lib/client";
 import { messagePreview, shortWhen } from "../lib/text";
 import { useChat, useRoomSummaries, useRooms, useSolidOsChats } from "../state/chat-context";
+import { unreachable } from "../state/remembered";
 import { ChatAvatar, RoomAvatar } from "./avatar";
 import { ChatFailure, PersonName, RoomName } from "./chat-app";
 import { Invitations } from "./invitations";
@@ -235,7 +236,9 @@ function Conversations({ page }: { page: boolean }) {
         loading: !rooms.data && rooms.status === "loading" && (
           <LoadingSkeleton preset="list" count={3} />
         ),
-        error: rooms.status === "error" && <ChatFailure error={rooms.error} retry={rooms.retry} />,
+        error: rooms.status === "error" && !(rooms.data && unreachable(rooms)) && (
+          <ChatFailure error={rooms.error} retry={rooms.retry} />
+        ),
         children: (
           <section>
             <h2 className="sr-only">Conversations</h2>
@@ -283,13 +286,20 @@ function Conversations({ page }: { page: boolean }) {
         </section>
       )}
       <SolidOsChats joined={rooms.data} now={now} />
-      {summaries.status === "error" && joined.length > 0 && (
-        <p className="chat-hint">
-          Couldn't check for new messages.{" "}
-          <Button variant="ghost" size="sm" onClick={summaries.retry}>
-            Try again
-          </Button>
+      {rooms.data && unreachable(rooms) ? (
+        <p className="chat-hint" role="status">
+          Can't reach your storage. This is the list as it was last read.
         </p>
+      ) : (
+        summaries.status === "error" &&
+        joined.length > 0 && (
+          <p className="chat-hint">
+            Couldn't check for new messages.{" "}
+            <Button variant="ghost" size="sm" onClick={summaries.retry}>
+              Try again
+            </Button>
+          </p>
+        )
       )}
       <BlockedPeopleEntry />
     </>

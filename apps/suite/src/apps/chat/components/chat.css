@@ -379,6 +379,23 @@
 .chat-members li {
   display: flex;
 }
+/* What is known stays on screen; this says it may not be the latest. */
+.chat-away {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-1) var(--space-6);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--foreground-muted);
+  font-size: var(--text-xs);
+}
+.chat-away button {
+  height: auto;
+  padding: 0;
+}
 .chat-timeline-frame {
   position: relative;
   display: flex;
@@ -903,6 +920,9 @@
   }
   .chat-composer {
     padding: var(--space-3);
+  }
+  .chat-away {
+    padding-inline: var(--space-3);
   }
   .chat-message {
     padding-inline: var(--space-3);

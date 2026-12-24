@@ -32,8 +32,10 @@ import {
   useAsync,
   useChat,
   useReadPreferences,
+  useRoom,
   useRooms,
 } from "../state/chat-context";
+import { unreachable } from "../state/remembered";
 import { FileRow } from "./attachments";
 import { ChatAvatar } from "./avatar";
 import { ConversationsNav, ConversationsPage } from "./conversation-list";
@@ -141,7 +143,7 @@ export function ChatEmpty() {
 function Details({ url }: { url: string }) {
   const { client, setDetails, session } = useChat();
   const inShell = useAppShell();
-  const room = useAsync(useCallback(() => client.room(url), [client, url]));
+  const room = useRoom(url);
   const files = useAsync(useCallback(() => client.files(url), [client, url]));
   const failure = (error: unknown, retry: () => void) =>
     client.canOpen(url) ? (
@@ -165,7 +167,7 @@ function Details({ url }: { url: string }) {
         </p>
       )}
       <h3>Members</h3>
-      {room.status === "error" ? (
+      {room.status === "error" && !room.data ? (
         failure(room.error, room.retry)
       ) : (
         <ul>
@@ -175,9 +177,9 @@ function Details({ url }: { url: string }) {
         </ul>
       )}
       <h3>Files</h3>
-      {files.status === "error" ? (
+      {files.status === "error" && files.data === undefined ? (
         // The same pod not answering is said once, above.
-        room.status !== "error" && failure(files.error, files.retry)
+        !(room.status === "error" && !room.data) && failure(files.error, files.retry)
       ) : files.status === "loading" && !files.data ? (
         <LoadingSkeleton preset="list" count={2} />
       ) : files.data?.length ? (
@@ -280,7 +282,11 @@ function OpenLatestRoom() {
   const preferences = useReadPreferences();
   const router = useRouter();
   const hidden = useHiddenRoom();
-  const ready = rooms.status === "ready" && preferences.status === "ready";
+  // While the pod can't be reached, what is known of the conversations is enough to open one.
+  const known = unreachable(rooms) && !!rooms.data;
+  const ready =
+    (rooms.status === "ready" || known) &&
+    (preferences.status === "ready" || unreachable(preferences));
   const all = rooms.data ?? [];
   // Chat opens at a conversation it can show, not at a question about another pod.
   const readable = all.filter((room) => !("error" in room) && !hidden(room));
@@ -292,8 +298,9 @@ function OpenLatestRoom() {
   useEffect(() => {
     if (ready && target) router.replace(`/chat/r/${encodeRef(target)}`);
   }, [router, ready, target]);
-  if (rooms.status === "error") return <ChatFailure error={rooms.error} retry={rooms.retry} />;
-  if (preferences.status === "error")
+  if (rooms.status === "error" && !known)
+    return <ChatFailure error={rooms.error} retry={rooms.retry} />;
+  if (preferences.status === "error" && !ready)
     return <ChatFailure error={preferences.error} retry={preferences.retry} />;
   return ready && !target ? (
     <ChatEmpty />
