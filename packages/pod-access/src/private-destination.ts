@@ -1,8 +1,10 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { assertWithinPodScope, normalizePodBase } from "@jeswr/guarded-fetch";
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
+import type { SignedInAbove } from "./above.js";
 import { untilAborted } from "./access-detect.js";
 import { checkOwnerOnly, checkOwnerOnlyAuto, checkPresetAccess } from "./owner-only.js";
 
@@ -54,6 +56,8 @@ interface DestinationOptions {
   readonly confirmationTimeoutMs?: number;
   /** As for `checkOwnerOnly`: asks as the public, on CSS ACP pods only. */
   readonly publicFetch?: typeof globalThis.fetch;
+  /** As for `checkOwnerOnly`: finds rules above a CSS ACP pod for every signed-in account. */
+  readonly signedInAbove?: SignedInAbove;
 }
 
 const CONFIRMATION_TIMEOUT_MS = 30_000;
@@ -75,7 +79,7 @@ function destinationChecks(
   options: DestinationOptions,
   independent: boolean,
 ): PrivateDestinationChecks {
-  const { ownerWebId, openStorage, signal, acpDialect, publicFetch } = options;
+  const { ownerWebId, openStorage, signal, acpDialect, publicFetch, signedInAbove } = options;
   const preset = options.checkPresetAccess === true;
   const root = normalizePodBase(options.podRoot);
   const timeout = options.confirmationTimeoutMs ?? CONFIRMATION_TIMEOUT_MS;
@@ -143,7 +147,7 @@ function destinationChecks(
   ) {
     signal?.throwIfAborted();
     const check = {
-      ...{ storage, url, ownerWebId, forNewMember, publicFetch },
+      ...{ storage, url, ownerWebId, forNewMember, publicFetch, signedInAbove },
       ...(signal && { signal }),
     };
     if (acpDialect === "detect") return (await checkOwnerOnlyAuto(check)).private;
@@ -338,6 +342,8 @@ export function createOwnerOnlyDestinationVerifier(options: {
   readonly checkPresetAccess?: boolean;
   /** As for `checkOwnerOnly`: asks as the public, on CSS ACP pods only. */
   readonly publicFetch?: typeof globalThis.fetch;
+  /** As for `checkOwnerOnly`: finds rules above a CSS ACP pod for every signed-in account. */
+  readonly signedInAbove?: SignedInAbove;
 }): PrivateDestinationVerifier {
   return destinationChecks(
     {

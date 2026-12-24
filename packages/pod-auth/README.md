@@ -732,6 +732,39 @@ There is one grant mechanism with one set of rules, all enforced in the core:
 
 These members are optional on `PodAuth`; agents and test doubles may omit them.
 
+## What reaches into the pod from above (`accessAboveStorage`)
+
+On a server with ACP the rules of the folders above a pod apply inside it (Community Solid Server
+does this), and the owner cannot read them. `auth.fetch` cannot find out either: above the pod it
+sends no credentials, so the server's 401 says nothing about signed-in accounts.
+
+```ts
+const above = await auth.accessAboveStorage?.(storageRoot, { signal }); // one of identity.storages
+```
+
+| Answer | Meaning |
+| --- | --- |
+| `"closed"` | 403 to a request that carried this account's token: the folders above give it no Read. |
+| `"open"` | A success or 404, with or without the token: they let it, every account or everyone read. |
+| `"none"` | The storage is at its origin's root. No folder is above it, and nothing is sent. |
+| `"unknown"` | Anything else. Treat it like `"open"`. |
+
+It is the one exception to the credential boundary, and it is narrow. The account's Solid-OIDC token
+goes to a random name, chosen here, in the folder that holds a storage **learned from the WebID**
+(not a configured root, a storage endpoint or a grant), on the storage's own origin, by HEAD, and
+only after that address answered a first request without credentials with a 401 challenge.
+`boundary.eligible` can veto it. Redirects are refused, cookies omitted, and no sign-in, picker or
+`challenge` event follows. `auth.fetch`, `Identity.storages` and grants are unchanged. It ends after
+10 seconds and rejects only with your own `signal`'s reason.
+
+A 401 is never `"closed"`: a dropped, expired or refused token gets one too. CSS 7.2.0 answers 401
+without credentials, 403 to an authenticated agent without access and 400 to a token it does not
+accept (`PermissionBasedAuthorizer`, `DPoPWebIdExtractor`). A 403 to the first request is `"unknown"`
+as well, since no token was attached. UMA and LWS challenges are not answered, so those servers are
+`"unknown"`. It asks about Read by this account through this app: a rule for another person, app or
+issuer, or for Write or Control without Read, does not show. pod-access's `signedInAbove` takes this
+call. Optional on `PodAuth`; agents omit it.
+
 ## Session lifecycle
 
 Optional `storage.sessions` and `storage.caches` accept structural async key-value stores, namespaced

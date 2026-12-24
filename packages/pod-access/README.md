@@ -212,9 +212,36 @@ Write and Control over everything below it once ACP is switched on, pods include
 CSS-dialect ACP pod that is not at its server's root a private verdict also needs an anonymous HEAD
 of a random name in the pod to be refused (401 or 403): 404 or a success is reported as public Read,
 anything else as `unknown`. The request uses `publicFetch` (default `globalThis.fetch`), once per
-check or sweep. It cannot show a rule above the pod for signed-in people or one other person, or one
-that lets the public write but not read, which only the server's operator can write. In Node, pass
-the guarded fetch you use elsewhere; the destination checks take `publicFetch` too.
+check or sweep. In Node, pass the guarded fetch you use elsewhere.
+
+That request cannot see a rule above the pod for **every signed-in account** (`acp:AuthenticatedAgent`):
+CSS answers a stranger 401 with or without one. Pass `signedInAbove` as well, which asks as the
+owner for a random name in the folder that holds the pod:
+
+```ts
+const result = await checkOwnerOnlyAuto({
+  storage, url, ownerWebId, signal, publicFetch,
+  // `auth` is the pod-auth session; its `fetch` sends no credentials above the pod.
+  signedInAbove: (root, signal) => auth.accessAboveStorage?.(root, { signal }),
+});
+```
+
+| Passed | A rule above the pod for everyone | A rule above the pod for every signed-in account |
+| --- | --- | --- |
+| neither, or `publicFetch` alone | found | **not found: the pod can be reported `private: true` although any account on its server can read it** |
+| `signedInAbove` too | found | found: `private: false`, reason `unknown` |
+
+With `signedInAbove`, `private: true` needs the answer `"closed"`. `"open"`, `"unknown"`, `"none"`,
+`undefined` (a session without the call) and a rejection all refuse with `unknown`, never with a
+named reader: the owner cannot tell a rule for everyone signed in from one that names only them. It
+is asked after `publicFetch`'s request, once per check or sweep, and only where that one is asked.
+Neither request shows a rule for one other person, app or issuer, or one that lets others write or
+control but not read; only the server's operator can write those. `checkAudienceWithin` (for its
+destination) and the destination checks take both options too. No caller in this repository passes
+`signedInAbove` yet, so their answers are those of the first row.
+
+WAC needs neither. It applies one ACL, the nearest, so once a document inside the pod decides, no
+ACL above the pod can add to it, and a pod without any deciding document is refused.
 
 `checkOwnerOnly` uses the same public `storage` and optional trusted `acpDialect: 'css' | 'ess'`
 inputs as `createAccessClient`, plus `url` and `ownerWebId`. It follows advertised access
@@ -318,7 +345,7 @@ ACR (`Link: <x.acr>; rel="acl"`), the link becomes `x.acl` and that address answ
 - **Above the pod.** Where the folders above let everyone in, the view refuses with `open`: nothing in
   such a pod can be kept private. It asks with `publicFetch`, which must carry no credentials. What
   those folders give to signed-in or named people, or to everyone without Read, cannot be seen from
-  the pod and is not shown.
+  the pod and is not shown. (`signedInAbove` belongs to the owner-only checks; the view has no such option.)
 - **Co-owners.** Someone with Control from a folder keeps a rule of their own on each item whose rules
   are written, as when WAC code copies a folder's rules. Removing them from the folder does not remove those.
 

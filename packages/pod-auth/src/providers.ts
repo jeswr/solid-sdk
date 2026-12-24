@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
@@ -53,6 +54,7 @@ import {
   sessionStorage,
 } from "./sessions.js";
 import type {
+  AboveStorage,
   CidSubject,
   GrantOwner,
   Identity,
@@ -1064,74 +1066,9 @@ export function createProviders(
         return result;
       }),
     fetchFor: (origins: readonly string[], account: Identity, assertSession: () => void) => {
-      if (
-        account.protocol !== "solid-oidc" ||
-        account.webId === null ||
-        sessionRequest === undefined
-      )
-        throw new Error("Extra resource origins require a Solid-OIDC account");
-      const target = sessionRequest;
-      const selected = { ...hint };
-      const context = contextFor(target, selected);
+      const { target, selected, managerFor } = pinnedSession(account, assertSession);
       const resources = new CredentialBoundary(origins.map((origin) => `${origin}/`));
-      const provider = new DPoPTokenProvider(
-        redirectUri,
-        {
-          getCode: async () => {
-            throw new Error("Account session is unavailable");
-          },
-        },
-        {
-          getAuthorizationServer: async (request) =>
-            es256(
-              await asFor(selected).getAuthorizationServer(
-                new Request(target.url, { signal: request.signal }),
-              ),
-            ),
-        },
-        clientProvider,
-        // Share the normal provider's grant cache and its ownership checks.
-        persistence.credentials,
-        { ...sessionOptions, context: async () => await context, silentAfterRefreshFailure: false },
-      );
-      const assertIdentity = async (request: Request) => {
-        const identity = await provider.identity(request);
-        assertSession();
-        if (
-          identity?.webId !== account.webId ||
-          identity.issuer !== account.issuer ||
-          identity.subject !== account.subject ||
-          (identity.clientId ?? null) !== account.clientId
-        )
-          throw new Error("Account session is unavailable");
-      };
-      const scoped = new ReactiveFetchManager({
-        ...(options.maxReplayBodyBytes === undefined
-          ? {}
-          : { maxReplayBodyBytes: options.maxReplayBodyBytes }),
-        boundary: resources,
-        fetch: transport,
-        fence,
-        providers: [
-          {
-            fence,
-            // Reuse the normal Solid-only matcher (including exchange rejection), but without the
-            // application `challenge` event: extra origins are not pods, and listeners written
-            // for pod challenges (session UI, storage learning) must not see relay URLs.
-            matches: observe(provider, "solid-oidc", true, false).matches,
-            upgrade: async (request, challenge) => {
-              assertSession();
-              // Inspect claims without starting a flow, then recheck after any refresh.
-              await assertIdentity(request);
-              const upgraded = await provider.upgrade(request, challenge);
-              await assertIdentity(request);
-              return upgraded;
-            },
-            invalidate: async (request) => await provider.invalidate(request),
-            assertAllowed: assertSession,
-          },
-        ],
-      });
+      const scoped = managerFor(resources, transport, true);
       return async (input: RequestInfo | URL, init?: RequestInit) => {
         const body = init?.body;
         const request = new Request(input, init);
@@ -1166,6 +1103,52 @@ export function createProviders(
           replay,
         );
       };
+    },
+    /**
+     * What the pinned account gets for a name that does not exist in the folder above `root`, one
+     * of its verified storages. The boundary picks the address and this request alone may carry
+     * credentials there: HEAD, no redirects, no sign-in or picker, Solid-OIDC only.
+     *
+     * Only a 403 to a request that carried the account's token says "closed". The first attempt
+     * goes out without credentials and must have been challenged (401) for a token to be attached,
+     * so the server told the two apart. A 401 never counts: a dropped, expired or refused token
+     * gives one too. Community Solid Server answers 403 to an agent without access, 401 to a
+     * request without credentials and 400 to a token it does not accept.
+     */
+    accessAbove: async (
+      root: string,
+      account: Identity,
+      assertSession: () => void,
+      signal: AbortSignal,
+    ): Promise<AboveStorage> => {
+      const url = boundary.aboveStorage(root);
+      if (url === "none") return "none";
+      if (url === undefined) return "unknown";
+      const { target, selected, managerFor } = pinnedSession(account, assertSession);
+      await assertNoPicker(target, selected);
+      let credentialed = false;
+      const manager = managerFor(
+        new CredentialBoundary([url], { allowInsecureHttp: insecure }),
+        (input, init) => {
+          credentialed = new Request(input, init).headers.has("authorization");
+          return transport(input, init);
+        },
+        // A folder above the pod cannot make the account's session renew by refusing its token.
+        false,
+      );
+      const response = await manager.client.fetch(
+        new Request(url, {
+          method: "HEAD",
+          redirect: "error",
+          credentials: "omit",
+          cache: "no-store",
+          signal,
+        }),
+        undefined,
+        { interactive: false },
+      );
+      if (response.status === 403 && credentialed) return "closed";
+      return response.ok || response.status === 404 ? "open" : "unknown";
     },
     /**
      * Checks and records a consented resource grant for the signed-in account. The issuer's
@@ -1290,6 +1273,84 @@ export function createProviders(
       }
     },
   };
+  /**
+   * The established Solid-OIDC session, pinned to `account`: its managers use cached and refreshed
+   * credentials only, never a sign-in, and stop once `assertSession` throws.
+   */
+  function pinnedSession(account: Identity, assertSession: () => void) {
+    if (account.protocol !== "solid-oidc" || account.webId === null || sessionRequest === undefined)
+      throw new Error("Extra resource origins require a Solid-OIDC account");
+    const target = sessionRequest;
+    const selected = { ...hint };
+    const context = contextFor(target, selected);
+    const provider = new DPoPTokenProvider(
+      redirectUri,
+      {
+        getCode: async () => {
+          throw new Error("Account session is unavailable");
+        },
+      },
+      {
+        getAuthorizationServer: async (request) =>
+          es256(
+            await asFor(selected).getAuthorizationServer(
+              new Request(target.url, { signal: request.signal }),
+            ),
+          ),
+      },
+      clientProvider,
+      // Share the normal provider's grant cache and its ownership checks.
+      persistence.credentials,
+      { ...sessionOptions, context: async () => await context, silentAfterRefreshFailure: false },
+    );
+    const assertIdentity = async (request: Request) => {
+      const identity = await provider.identity(request);
+      assertSession();
+      if (
+        identity?.webId !== account.webId ||
+        identity.issuer !== account.issuer ||
+        identity.subject !== account.subject ||
+        (identity.clientId ?? null) !== account.clientId
+      )
+        throw new Error("Account session is unavailable");
+    };
+    /** `renew`: whether a 401 to its token makes the session renew it and try once more. */
+    const managerFor = (
+      resources: CredentialBoundary,
+      send: typeof globalThis.fetch,
+      renew: boolean,
+    ) =>
+      new ReactiveFetchManager({
+        ...(options.maxReplayBodyBytes === undefined
+          ? {}
+          : { maxReplayBodyBytes: options.maxReplayBodyBytes }),
+        boundary: resources,
+        fetch: send,
+        fence,
+        providers: [
+          {
+            fence,
+            // Reuse the normal Solid-only matcher (including exchange rejection), but without the
+            // application `challenge` event: these addresses are not pods, and listeners written
+            // for pod challenges (session UI, storage learning) must not see them.
+            matches: observe(provider, "solid-oidc", true, false).matches,
+            upgrade: async (request, challenge) => {
+              assertSession();
+              // Inspect claims without starting a flow, then recheck after any refresh.
+              await assertIdentity(request);
+              const upgraded = await provider.upgrade(request, challenge);
+              await assertIdentity(request);
+              return upgraded;
+            },
+            ...(renew
+              ? { invalidate: async (request: Request) => await provider.invalidate(request) }
+              : {}),
+            assertAllowed: assertSession,
+          },
+        ],
+      });
+    return { target, selected, managerFor };
+  }
   /** Revocation and cleanup read every stored credential, including one a reauthorization bypasses. */
   async function logout() {
     await persistence.raw(purge);

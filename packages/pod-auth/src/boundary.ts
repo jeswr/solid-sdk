@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import {
   type ChallengeBinding,
   CredentialBoundary,
@@ -662,6 +663,20 @@ export function createBoundary(
     withinGrants,
     /** Own storage (configured or verified roots), never a grant. Synchronous. */
     allowsOwn,
+    /**
+     * The one address above an own storage that may be asked about: a random name in the folder
+     * that holds the storage. It joins no boundary here, so nothing else gains credentials.
+     * `"none"`: the storage is at its origin's root, with no folder above. Undefined: `root` is
+     * not exactly a storage learned for the WebID (a configured root, a server endpoint or a grant
+     * is not one), or `boundary.eligible` refuses the address.
+     */
+    aboveStorage: (root: string): URL | "none" | undefined => {
+      if (containerOf(root) !== root || endpoints.has(root) || !automatic.entries.includes(root))
+        return undefined;
+      if (new URL(root).pathname === "/") return "none";
+      const name = new URL(`../${crypto.randomUUID()}`, root);
+      return eligible(name) ? name : undefined;
+    },
     /** Inside a grant and outside own storage: requests from here must not follow redirects. */
     confined: (url: string | URL) => withinGrants(url) && !owns(url),
     /** Whether a context key names a consented grant rather than a storage root. */
