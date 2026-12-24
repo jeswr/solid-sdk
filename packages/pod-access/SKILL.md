@@ -56,7 +56,7 @@ an integer from 1 to 2^31-1, default 30 s; other values throw a `RangeError` at 
 reports (`observeEtag`) a validator equal to the supplied write ETag. `checkOwnerOnly` takes an optional
 `signal` (so do `checkOwnerOnlyAuto`, `detectAccessControl`). Rejected `openStorage` promises are never cached.
 For existing resources use `checkOwnerOnly`; `forNewMember: true` judges what one made in `url` would inherit.
-Share one listing's reads with `sweep: createOwnerOnlySweep()` (also on `checkOwnerOnlyAuto`): new per listing, never kept, and never shared with a check that guards a write. The destination checks make their own sweep for each verification and each confirmation; never carry one from one document to the next.
+Share one listing's reads with `sweep: createOwnerOnlySweep()` (also on `checkOwnerOnlyAuto`): new per listing, never kept, and never shared with a check that guards a write. The destination checks make their own sweeps; with `shareReads` they share one only among checks asked for before its first read (`src/looks.ts`); never carry one to a check that starts later.
 
 Use [storage-capabilities](../storage-capabilities/SKILL.md) to inspect access-control models and request/grant
 service features. Availability describes server support, not caller permission.

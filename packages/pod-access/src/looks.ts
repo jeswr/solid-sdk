@@ -90,3 +90,8 @@ export function createLooks<Reads>(newReads: () => Reads, maxWaitMs: number): Lo
     },
   };
 }
+
+/** Every check looks for itself, whatever runs beside it. */
+export function separateLooks<Reads>(newReads: () => Reads): Looks<Reads> {
+  return { join: async () => ({ reads: newReads(), leave: () => {} }) };
+}

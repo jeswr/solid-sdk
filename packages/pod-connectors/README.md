@@ -2210,6 +2210,17 @@ identifies a file by itself. HSBC UK statements have no header line; their three
 as `csvFormat: "hsbc-uk"`, which the bank reader needs. A new file adapter needs a shape in `src/detect/`, a guide
 and a sample in `test/export-samples.ts`; tests fail without them.
 
+### What a file holds
+
+`previewFileImport({ adapter, files, signal? })` runs the same importer into memory and reports
+what it found, for a host to show before the person decides. Nothing reaches a pod. `files` is the
+chosen file, or every member the match names. The result has `kinds` (`forClass`, `items`, up to
+three `names`, and the `from` and `to` dates), most numerous first, and how many records were
+`skipped`. No `kinds` means that there is nothing to add. It resolves `undefined` for more than
+`MAX_PREVIEW_BYTES` (4 MiB), which is not worth reading twice, and rejects with the importer's own
+error when no file could be read. The numbers are those for a pod without earlier data from the
+service.
+
 `EXPORT_GUIDES` / `exportGuideFor(id)` hold how to get each file: `steps`, `requestUrl`, `wait`,
 `chooseFile`, `note` and a `source` graded `official`, `general` or `community`.
 `later` says how to bring the data up to date months afterwards.

@@ -5,7 +5,7 @@
 import { assertWithinPodScope, normalizePodBase } from "@jeswr/guarded-fetch";
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
 import { type OwnerOnlySweep, shared, untilAborted } from "./access-detect.js";
-import { createLooks, type Looks } from "./looks.js";
+import { createLooks, type Looks, separateLooks } from "./looks.js";
 import {
   checkOwnerOnly,
   checkOwnerOnlyAuto,
@@ -59,6 +59,12 @@ interface DestinationOptions {
    * (the largest timer delay); any other value throws a `RangeError` when the checks are created.
    */
   readonly confirmationTimeoutMs?: number;
+  /**
+   * Let checks that run side by side read what they have in common once (default `false`: every
+   * check reads for itself). A check still rests only on what was read after it was asked for. See
+   * "Many documents side by side" in the README before turning this on.
+   */
+  readonly shareReads?: boolean;
   /** As for `checkOwnerOnly`: asks as the public, on CSS ACP pods only. */
   readonly publicFetch?: typeof globalThis.fetch;
 }
@@ -69,8 +75,8 @@ const STRONG_ETAG = /^"[\x21\x23-\x7e\x80-\xff]*"$/;
 
 /**
  * What one look at the pod has read, so that its checks of the folder and of the document ask for
- * each policy once. Checks that run side by side share a look only when all of them began before
- * its first request (see `looks.ts`). It is never handed on: every write is preceded and followed
+ * each policy once. With `shareReads`, checks that run side by side share a look, only when all of
+ * them began before its first request (see `looks.ts`). It is never handed on: every write is preceded and followed
  * by looks that began for it. A verification starts a new look after each folder it makes, so what
  * it answers rests only on what was read after its last change.
  */
@@ -108,8 +114,11 @@ function destinationChecks(
     throw new RangeError(
       `confirmationTimeoutMs must be an integer from 1 to ${MAX_TIMEOUT_MS}, got ${timeout}`,
     );
-  const looksBefore = createLooks(createOwnerOnlySweep, Math.min(MAX_WAIT_MS, timeout / 4));
-  const looksAfter = createLooks(createOwnerOnlySweep, Math.min(MAX_WAIT_MS, timeout / 4));
+  const looks = (): Looks<OwnerOnlySweep> =>
+    options.shareReads === true
+      ? createLooks(createOwnerOnlySweep, Math.min(MAX_WAIT_MS, timeout / 4))
+      : separateLooks(createOwnerOnlySweep);
+  const [looksBefore, looksAfter] = [looks(), looks()];
   async function look(looks: Looks<OwnerOnlySweep>, url: string): Promise<Look> {
     let joined = await looks.join(url);
     const at: Look = {

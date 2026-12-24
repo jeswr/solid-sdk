@@ -1,12 +1,13 @@
 // AUTHORED-BY Claude Opus 5.6
 
 /**
- * How many people or messages are saved at the same time. Each takes a dozen requests that wait
- * for one another, so almost all of the time goes on waiting. Those saved together also share the
- * checks of the folders above them, so more at a time means fewer requests in all; a browser
- * still sends only as many at once as its connections allow.
+ * How many people or messages are saved at the same time. One, so that no more than one document
+ * can land after somebody opens a folder to others in the middle of an import (README, "Why each
+ * document is still checked twice"). Sixteen makes a large import several times faster on a
+ * connection with ordinary delays, because almost all of the time goes on waiting, and lets up to
+ * sixteen documents land in that moment, each found and removed by its own check.
  */
-export const SIDE_BY_SIDE = 16;
+export const SIDE_BY_SIDE: number = 1;
 
 /** Runs steps in the order they were asked for, each after the one before has settled. */
 export function createTurns(): <T>(step: () => Promise<T>) => Promise<T> {

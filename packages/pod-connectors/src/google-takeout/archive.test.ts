@@ -30,6 +30,7 @@ import { DriveMetadata } from "../google-drive/vocab.js";
 import { pathId } from "../mail/paths.js";
 import { MAIL_CLASSES, MailMessage } from "../mail/vocab.js";
 import { importFile as nodeImportFile } from "../node/cli.js";
+import { SIDE_BY_SIDE } from "../side-by-side.js";
 import {
   type ArchiveOptions,
   entryPath,
@@ -161,6 +162,17 @@ function limitedArchive(options: ArchiveOptions): FileImportAdapter {
     importFile: (file, ctx) => importArchive(file, ctx, undefined, undefined, options),
   };
 }
+
+/** How many this run saves at a time; undefined for what people get. */
+const sideBySide = vi.hoisted(() => ({ limit: undefined as number | undefined }));
+vi.mock("../side-by-side.js", async (original) => {
+  const actual = await original<typeof import("../side-by-side.js")>();
+  return {
+    ...actual,
+    createSideBySide: (limit = sideBySide.limit, bytes?: number) =>
+      actual.createSideBySide(limit, bytes),
+  };
+});
 
 describe("Takeout shared reconciliation budget", () => {
   it("bounds session sources and accounting after releasing product manifests", async () => {
@@ -1095,7 +1107,15 @@ describe("Takeout failure and cap reporting", () => {
     });
     await expect(googleTakeoutFileAdapter.importFile(file, ctx)).rejects.toThrow("Pod failure");
   });
-  it("saves people and messages side by side, and leaves none unfinished behind a failure", async () => {
+  it("saves one person or message at a time", async () => {
+    // Sharing that opens in the middle of an import must not find several on their way.
+    expect(SIDE_BY_SIDE).toBe(1);
+  });
+
+  it.each([
+    1, 16,
+  ])("saves people and messages %d at a time, and leaves none unfinished behind a failure", async (limit) => {
+    sideBySide.limit = limit;
     const people = Array.from({ length: 40 }, (_, at) =>
       VCARD.replace("contact-1", `contact-${at}`),
     ).join("");
@@ -1129,12 +1149,13 @@ describe("Takeout failure and cap reporting", () => {
     ] as const) {
       const whole = await run(zipFile({ [name]: content }));
       expect([...whole.docs.keys()].filter((slug) => slug.includes(folder))).toHaveLength(40);
-      expect(whole.most).toBeGreaterThan(4);
-      expect(whole.most).toBeLessThanOrEqual(16);
+      expect(whole.most).toBeGreaterThan(limit / 4);
+      expect(whole.most).toBeLessThanOrEqual(limit);
       const failed = await run(zipFile({ [name]: content }), "Pod failure");
       expect(failed.result).toBe("Pod failure");
       expect(failed.calls).toBeLessThan(40);
     }
+    sideBySide.limit = undefined;
   });
 
   it("aborts malformed DEFLATE before importing the next entry", async () => {
