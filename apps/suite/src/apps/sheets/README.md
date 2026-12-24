@@ -78,7 +78,10 @@ either, the owner pod must sit at the reader's pod depth, which on a server that
 and keeps every pod root private can still admit a non-workbook path or refuse a real workbook
 (sst-57a3).
 The answer is kept for the session's service and reused by the log, history and grants. The
-server's access control still decides what a grant can read. Public workbooks open anonymously. For a private workbook (401 or 403),
+server's access control still decides what a grant can read. Public workbooks open anonymously. Drive hands
+other people's spreadsheets to this page, announced in the inbox or not, and shows its own table only
+for an address that Sheets refuses (`opensInSheets`). The editor shows the owner's name as their pod
+gives it, always with the pod's host. For a private workbook (401 or 403),
 a Solid account can choose "Open with your account" (sst-imb.57.1). The prompt names
 the workbook's address. The click grants the session that one folder and reopens the workbook.
 Switching accounts, or reloading the page, requires fresh consent. If the

@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 /**
  * A read-only look at a Sheets workbook in somebody else's pod, whose folder lists nothing but
- * internal files. Sheets opens the workbook itself.
+ * internal files. Sheets opens the workbook itself; this is for an address that Sheets refuses.
  */
 import { deserializeSnapshot, parseWorkbook, workbookLayout } from "@/apps/sheets/lib/model";
 import type { DriveClient } from "../client/client";
@@ -55,15 +55,22 @@ function table(sheet: Record<string, unknown>): WorkbookTable {
   };
 }
 
+/** The workbook's title. Rejects when the folder doesn't hold a workbook, or it can't be read. */
+export async function readWorkbookTitle(
+  client: Pick<DriveClient, "read">,
+  container: string,
+): Promise<string> {
+  const index = await client.read(workbookLayout(container).index, { limit: INDEX_LIMIT });
+  return (await parseWorkbook(container, await index.text())).title;
+}
+
 /** The workbook's title and sheets. Rejects when the folder doesn't hold a readable workbook. */
 export async function readWorkbook(
   client: Pick<DriveClient, "read">,
   container: string,
 ): Promise<{ title: string; tables: WorkbookTable[] }> {
-  const layout = workbookLayout(container);
-  const index = await client.read(layout.index, { limit: INDEX_LIMIT });
-  const { title } = await parseWorkbook(container, await index.text());
-  const body = await client.read(layout.snapshot, { limit: SNAPSHOT_LIMIT });
+  const title = await readWorkbookTitle(client, container);
+  const body = await client.read(workbookLayout(container).snapshot, { limit: SNAPSHOT_LIMIT });
   const snapshot = deserializeSnapshot(await body.text());
   const sheets = record(snapshot.sheets);
   const order = Array.isArray(snapshot.sheetOrder) ? snapshot.sheetOrder : Object.keys(sheets);

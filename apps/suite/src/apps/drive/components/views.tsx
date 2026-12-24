@@ -12,7 +12,7 @@ import { Alert, AlertDescription, Button, FileTypeIcon, IconButton } from "@jesw
 import { OnlineGate } from "@jeswr/suite-ui/sync";
 import { Clock, FolderOpen, HardDrive, Search, Star, Trash2, Users } from "lucide-react";
 import Link from "next/link";
-import { notFound, useRouter, useSearchParams } from "next/navigation";
+import { notFound, useSearchParams } from "next/navigation";
 import { type ComponentProps, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { OpenSharedLink, sharedLinkGrant } from "@/components/open-shared-link";
 import { decodeRef, InvalidRefError } from "@/lib/refs";
@@ -20,7 +20,6 @@ import { useHiddenSharedItems } from "@/lib/shared/hidden";
 import { AppHeading } from "@/shell/app-frame";
 import { useOnline } from "@/shell/lib/use-online";
 import { usePageRouteParams } from "../../../lib/route-params";
-import { workbookHref } from "../../sheets/lib/routes";
 import { groupRecentByDay } from "../lib/activity";
 import {
   type DriveClient,
@@ -55,7 +54,7 @@ import { useDriveActions, useDriveUi } from "../state/ui";
 import { Breadcrumbs } from "./breadcrumbs";
 import { KeptBanner } from "./documents-view";
 import { type BrowserItem, FileBrowser } from "./file-browser";
-import { ForeignWorkbook } from "./foreign-workbook";
+import { ForeignWorkbook, WorkbookRedirect } from "./foreign-workbook";
 import { trashMenu } from "./item-menu";
 import { PreviewPage } from "./preview";
 import { RecentTiles } from "./recent-tiles";
@@ -513,7 +512,8 @@ export function SharedView() {
     };
   }, [client, urls, version, updatePrefs]);
   const current = snapshot?.client === client && snapshot.urls === urls ? snapshot : undefined;
-  // DRV-12: share notifications add rows (never requested until opened, then preview-only).
+  // DRV-12: share notifications add rows (never requested until opened, then preview-only,
+  // except a spreadsheet, which Drive's page hands to Sheets once it has read its title).
   const inbox = useSharedInbox(session);
   const items = useMemo<BrowserItem[]>(
     () =>
@@ -545,7 +545,8 @@ export function SharedView() {
           <Users aria-hidden="true" size={16} />
           <AlertDescription>
             Items appear here when someone notifies you that they shared them, or when you open
-            their link. Items from notifications open only as a preview.
+            their link. Items from notifications open only as a preview, except spreadsheets, which
+            open in Sheets.
             {inbox.failure
               ? " Your inbox couldn't be read, so only items you've opened are listed."
               : ""}
@@ -694,12 +695,6 @@ function ResolvedPreviewRouteView({ url }: { url: string }) {
   if (item.workbook) return <WorkbookRedirect url={item.url} />;
   if (item.kind === "folder") return <FolderView url={url} />;
   return <PreviewPage item={item} parent={parentOf(url)} />;
-}
-
-function WorkbookRedirect({ url }: { url: string }) {
-  const router = useRouter();
-  useEffect(() => router.replace(workbookHref(url)), [router, url]);
-  return <a href={workbookHref(url)}>Open spreadsheet in Sheets</a>;
 }
 
 export function TrashView() {
