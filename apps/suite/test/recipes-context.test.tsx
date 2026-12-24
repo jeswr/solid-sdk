@@ -10,6 +10,7 @@ import {
 import { CapabilitiesError } from "@jeswr/storage-capabilities";
 import { StorageError } from "@jeswr/storage-client";
 import { toast } from "@jeswr/suite-ui";
+import type { ReactNode } from "react";
 import { expect, it, vi } from "vitest";
 import { ensureSample } from "../src/apps/recipes/demo/sample";
 import { isoDay, weekDays } from "../src/apps/recipes/lib/recipes";
@@ -22,6 +23,8 @@ import {
   useShopping,
 } from "../src/apps/recipes/state/recipes-context";
 import type { PodSession } from "../src/lib/session/pod-session";
+import { AccountsContext } from "../src/shell/session/accounts-context";
+import type { AccountsContextValue } from "../src/shell/session/accounts-provider";
 import { beforeSignOut } from "../src/shell/session/sign-out-cleanup";
 import { act, h, mount } from "./drive-ui-dom";
 
@@ -464,6 +467,50 @@ it("opens what this device kept when even the pod's features can't be looked up"
   const view = await start();
   await until("copy");
   await view.unmount();
+});
+
+// Nothing is sent before the sign-in is checked, so trying again here did nothing for a minute.
+it("has the sign-in checked when the person tries again, with a copy on screen or without", async () => {
+  const { session, store } = await kept();
+  const retry = vi.fn(async () => {});
+  const unverified = { checking: false, retry };
+  function Page() {
+    return h("p", { children: useRecipes().status });
+  }
+  const start = (children: ReactNode) =>
+    mount(
+      h(AccountsContext.Provider, {
+        value: { unverified } as unknown as AccountsContextValue,
+        children: h(RecipesProvider, { session, children }),
+      }),
+    );
+  vi.mocked(openRecipeStore).mockReset().mockRejectedValue(new TypeError("not checked"));
+  let actions: ReturnType<typeof useRecipes>["actions"] | undefined;
+  function Actions() {
+    actions = useRecipes().actions;
+    return h(Page);
+  }
+  const copy = await start(h(Actions));
+  await act(async () => {
+    await vi.waitFor(() => expect(copy.host.textContent).toBe("copy"));
+  });
+  expect(retry).not.toHaveBeenCalled();
+  await act(async () => actions?.refresh());
+  expect(retry).toHaveBeenCalledOnce();
+  await copy.unmount();
+
+  localStorage.clear();
+  const none = await start(h(Page));
+  await act(async () => {
+    await vi.waitFor(() => expect(none.host.textContent).toBe("Retry"));
+  });
+  vi.mocked(openRecipeStore).mockResolvedValue(store);
+  await act(async () => none.host.querySelector("button")?.click());
+  expect(retry).toHaveBeenCalledTimes(2);
+  await act(async () => {
+    await vi.waitFor(() => expect(none.host.textContent).toBe("ready"));
+  });
+  await none.unmount();
 });
 
 it("shows the copy too when the pod answers but its recipes don't come", async () => {

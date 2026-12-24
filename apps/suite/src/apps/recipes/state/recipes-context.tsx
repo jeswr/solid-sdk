@@ -10,6 +10,7 @@ import {
   type ReactNode,
   useContext,
   useEffect,
+  useRef,
   useState,
   useSyncExternalStore,
 } from "react";
@@ -20,6 +21,7 @@ import { warnRegistrationFailed } from "@/lib/registration-notice";
 import type { PodSession } from "@/lib/session/pod-session";
 import { useDateRefresh } from "@/lib/use-date-format";
 import { reportUnsaved } from "@/shell/lib/unsaved";
+import { useOptionalAccounts } from "@/shell/session/accounts-context";
 import { onBeforeSignOut } from "@/shell/session/sign-out-cleanup";
 import { ensureSample } from "../demo/sample";
 import { createRecipeSharing, type RecipeSharing } from "../lib/sharing";
@@ -86,6 +88,13 @@ export function RecipesProvider({
   const [box, setBox] = useState<OpenBox>();
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  // Nothing reaches the pod before the sign-in is checked, so trying again checks that too. The
+  // suite says "online" once it is, and the box opens.
+  const signIn = useOptionalAccounts()?.unverified;
+  const unchecked = useRef(signIn);
+  useEffect(() => {
+    unchecked.current = signIn;
+  }, [signIn]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt explicitly retries opening a failed store.
   useEffect(() => {
     let live = true;
@@ -117,7 +126,10 @@ export function RecipesProvider({
         ...createRecipeState(store, sayFailure, askWhileSaving()),
         subscribe: () => () => {},
         getSnapshot: () => snapshot,
-        refresh: open,
+        refresh: () => {
+          void unchecked.current?.retry();
+          return open();
+        },
       };
       const pictures = createPictures(store);
       const back = () => {
@@ -232,7 +244,15 @@ export function RecipesProvider({
   );
   if (error)
     return (
-      <ErrorState error="unreachable" actions={{ retry: () => setAttempt((value) => value + 1) }} />
+      <ErrorState
+        error="unreachable"
+        actions={{
+          retry: () => {
+            void signIn?.retry();
+            setAttempt((value) => value + 1);
+          },
+        }}
+      />
     );
   if (!box) return <LoadingSkeleton preset="grid" label="Opening your recipes" />;
   return (

@@ -84,9 +84,8 @@ test("two devices of one person fill and tick one new list, and both see everyth
     await phone.setOffline(true);
     await item(two, "Tea").click();
     await expect(item(two, "Tea")).toBeChecked();
-    await add(one, "Jam");
-    await settled(one);
-    await phone.setOffline(false);
+    await saved(one, () => add(one, "Jam"));
+    await saved(two, () => phone.setOffline(false));
     await expect(item(two, "Jam")).toBeVisible({ timeout: 30_000 });
     await settled(two);
     await openList(one);
@@ -103,7 +102,8 @@ test("two devices of one person fill and tick one new list, and both see everyth
     await expect(item(two, "Tea")).toBeChecked();
     await item(two, "Jam").click();
     await phone.unroute(pod);
-    await two.getByRole("button", { name: "Try again" }).first().click();
+    const notice = two.getByRole("status").filter({ hasText: "You can go on ticking" });
+    await saved(two, () => notice.getByRole("button", { name: "Try again" }).click());
     await expect(two.getByText(/You can go on ticking and adding things/)).toHaveCount(0, {
       timeout: 60_000,
     });
