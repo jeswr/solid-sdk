@@ -65,10 +65,17 @@ export function useProfileEditor(account: SuiteAccount): ProfileEditor {
   return editor?.id === account.id ? editor.editor : READ_ONLY_PROFILE;
 }
 
+/** These steps come before the shell, so they don't open with its outline. */
+const OPENING = (
+  <main id="main-content" className="shell-loading">
+    <LoadingSkeleton label="Loading Solid Suite" />
+  </main>
+);
+
 export function OnboardingPage() {
   return (
-    <Suspense>
-      <SessionGuard>
+    <Suspense fallback={OPENING}>
+      <SessionGuard loading={OPENING}>
         <Onboarding />
       </SessionGuard>
     </Suspense>
@@ -94,12 +101,7 @@ function Onboarding() {
   useEffect(() => {
     if (moved.current) heading.current?.focus();
   }, [index]);
-  if (!active || !ready || (finished && !leaving.current))
-    return (
-      <main id="main-content" className="shell-loading">
-        <LoadingSkeleton label="Loading Solid Suite" />
-      </main>
-    );
+  if (!active || !ready || (finished && !leaving.current)) return OPENING;
   const finish = (state: Exclude<OnboardingState, "not-started">) => {
     leaving.current = true;
     onboarding.update(state);

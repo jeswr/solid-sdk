@@ -1,0 +1,71 @@
+# Written by Concord 0.72.0 (before its release) for test/rules.test.ts.
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix v: <https://example.org/visits#> .
+@prefix vsh: <https://example.org/visits/shapes#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+#################################################################
+### Ontology
+#################################################################
+
+<https://example.org/visits/shapes> a owl:Ontology ;
+    rdfs:label "SHACL shapes derived from Visits"@en ;
+    dcterms:source <https://example.org/visits/0.1.0> .
+
+#################################################################
+### Shapes
+#################################################################
+
+vsh:EventShape a sh:NodeShape ;
+    sh:codeIdentifier "Event" ;
+    sh:name "event"@en ;
+    sh:property [ sh:codeIdentifier "location" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:string ] [ sh:class v:Place ] ) ;
+            sh:path v:location ] ;
+    sh:targetClass v:Event .
+
+vsh:PlaceShape a sh:NodeShape ;
+    sh:codeIdentifier "Place" ;
+    sh:name "place"@en ;
+    sh:targetClass v:Place .
+
+vsh:PosterShape a sh:NodeShape ;
+    sh:codeIdentifier "Poster" ;
+    sh:name "poster"@en ;
+    sh:property [ sh:codeIdentifier "location" ;
+            sh:datatype xsd:string ;
+            sh:path v:location ] ;
+    sh:targetClass v:Poster .
+
+vsh:TripShape a sh:NodeShape ;
+    sh:codeIdentifier "Trip" ;
+    sh:name "trip"@en ;
+    sh:property [ sh:codeIdentifier "location" ;
+            sh:or ( [ sh:datatype xsd:string ] [ sh:class v:Place ] ) ;
+            sh:path v:location ] ;
+    sh:targetClass v:Trip .
+
+vsh:VisitShape a sh:NodeShape ;
+    sh:codeIdentifier "Visit" ;
+    sh:name "visit"@en ;
+    sh:property [ sh:class v:Place ;
+            sh:codeIdentifier "location" ;
+            sh:path v:location ] ;
+    sh:targetClass v:Visit .
+
+vsh:WalkShape a sh:NodeShape ;
+    sh:codeIdentifier "Walk" ;
+    sh:name "walk"@en ;
+    sh:property [ sh:codeIdentifier "location" ;
+            sh:minCount 1 ;
+            sh:nodeKind sh:IRIOrLiteral ;
+            sh:or ( [ sh:datatype xsd:string ] [ sh:nodeKind sh:BlankNodeOrIRI ] ) ;
+            sh:path v:location ] ,
+        [ sh:datatype xsd:string ;
+            sh:path v:location ;
+            sh:severity sh:Warning ] ;
+    sh:targetClass v:Walk .
