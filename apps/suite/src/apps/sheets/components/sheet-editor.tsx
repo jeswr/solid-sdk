@@ -1227,7 +1227,7 @@ export function SheetEditor({ container }: { container: string }) {
                 : "Choose which version to keep. Your local changes stay here until you choose."}
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter>
+          <AlertDialogFooter className="sm:flex-wrap">
             <AlertDialogCancel
               ref={loadTheirVersion}
               disabled={busy}
