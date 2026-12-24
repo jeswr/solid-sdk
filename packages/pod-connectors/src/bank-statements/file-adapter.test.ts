@@ -540,7 +540,7 @@ describe("fail-closed bank detection and bounds", () => {
     expect(report.skipped).toBe(2);
     await expect(
       fileImport(bankStatementsFileAdapter, streamed(`${REVOLUT_HEADER}\n"unfinished`, 1)),
-    ).rejects.toThrow("Unterminated");
+    ).rejects.toThrow("This file is damaged");
   });
 
   it.each([

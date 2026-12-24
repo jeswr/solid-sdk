@@ -107,9 +107,7 @@ test("a dropped bank statement goes into a Money account, once", async ({ page }
     "Monzo (GBP)",
   );
   await page.getByRole("button", { name: /^Add \d+ transactions?$/ }).click();
-  await expect(
-    page.getByRole("heading", { name: "You already have everything in this file" }),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "You already have all of this" })).toBeVisible();
 });
 
 test("statements from a bank we don't know are checked with the person, then added to one account", async ({
@@ -128,9 +126,10 @@ test("statements from a bank we don't know are checked with the person, then add
   await expect(answer(page)).toHaveText("This looks like a bank statement");
   await expect(page.getByText("february.csv and january.csv")).toBeVisible();
   await page.getByRole("button", { name: "Add to my pod" }).click();
-  await expect(page.getByRole("heading", { name: "Your bank statements" })).toBeFocused();
   const dates = page.getByRole("group", { name: "Which is right for the dates in february.csv?" });
   await expect(dates).toBeVisible();
+  // Once the files had been read, the focused heading used to be replaced by another.
+  await expect(page.getByRole("heading", { name: "Your bank statements" })).toBeFocused();
   await page.getByRole("button", { name: "Add transactions" }).click();
   await expect(dates.getByRole("alert")).toHaveText("Choose which dates are right.");
   await expect(dates.getByRole("radio").first()).toBeFocused();

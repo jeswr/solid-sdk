@@ -112,7 +112,17 @@ opened and closed between those checks escapes detection, and someone could read
 before cleanup.
 Confirmation cannot detect an intervening revision if the server reuses a strong ETag for different states between the two HEADs.
 
+**Why each document is still checked twice.** Sharing can change at any moment, so what was read for
+one document proves nothing about the next. Within one check the same policy is asked for once (see
+`@jeswr/pod-access`), and a document this run has already stored and confirmed with the same contents
+is not sent again. Those are the only savings. Skipping the check between two documents, or saving
+several at once, would let more than one document land after sharing opens, so neither is done. The
+price is about 25 requests a document, and about 45 for one that needs a folder of its own. That is
+why a Takeout with thousands of messages or hundreds of contacts takes long.
+
 Type Index registration retains the existing public-index fallback, which is tracked separately.
+Another app may set up the same profile while an import registers its documents: a 412 there is read
+again and retried, never overwritten.
 
 ### Which connectors require a private destination
 
@@ -737,6 +747,15 @@ the connector container exactly like RDF writes and refuses RDF media types (tho
 reads the current ETag and sends `If-Match`, refusing resources without a strong ETag. Hosts
 whose `PodWriter` has no `writeBinary` make the call fail with `IntegrationSyncError`.
 
+### Long lists
+
+Apps read a document whole, and `@jeswr/solid-media-log` refuses one over 2 MiB. Adapters that keep a
+history in one document (`paged: true`, and Takeout's activity, places and fitness) therefore write
+`<slug>.ttl`, `<slug>-page-2.ttl` and so on, each about 1.5 MiB at most and up to 512. The adapter
+still reads and writes one list; `core/paged.ts` divides it. A stored record never moves to another
+page, so its address is stable, and a history that was already stored as one
+longer document stays there, with new records on the next page. Each page is a document of its own, with its own checks and conditional write.
+
 ## Mail (Gmail and the shared MailWriter)
 
 `@jeswr/pod-connectors/mail` is the source of truth for the framework-free MAI-01
@@ -1013,7 +1032,8 @@ People mapping and SolidOS address-book index), owned files below `Drive/`, YouT
 history and `My Activity/**/MyActivity.json`, Semantic Location History place visits, and Fit
 daily CSV metrics. Fit retains the Apple Health/Fitbit `schema:ExerciseAction` daily-activity
 model with typed steps, distance, calories, heart-point and move-minute measurements. Raw
-`Records.json` points are imported as derived stays (below). Unknown entries are grouped by
+`Records.json` points are imported as derived stays (below). Mail is
+saved last, after everything else, because each message is two documents or more. Unknown entries are grouped by
 product in `report.unsupported`; `archive_browser.html` and directory entries are ignored.
 
 ### Raw location points (`Records.json`)
@@ -1889,6 +1909,8 @@ local subjects (excluding the document URL); merging counts each local source su
 in the current run, using stored provenance to detect repeats. Removal drops the document's
 count. Subjects added only by sector mappings, and subjects an adapter lists in
 `NormalisedDoc.carriedForward` (kept unchanged from the stored document), are excluded.
+`report.records` counts what a person would: records `added`, `updated` and `unchanged`, without the
+parts a record is made of.
 Session accounting therefore scales with documents, including when Takeout releases its reconciliation manifests.
 
 Run provenance retains at most `MAX_RUN_SOURCES = 1,000` distinct source IRIs, including
@@ -2023,6 +2045,9 @@ Domain/range consistency checks also follow named superclass and subproperty
 chains over the pinned ontology import closure, including gUFO disjointness.
 The Apple Health streaming test lazily generates over 50 MiB of
 `export.xml` and retains only workouts. Tests make no production requests.
+
+A file that stops part way (JSON, CSV or XML that never ends) fails with an `IntegrationSyncError`
+whose cause is a `DamagedExportError` and whose message asks for a new download, not another try.
 
 ## Letterboxd, Pocket, StoryGraph and Telegram exports
 
@@ -2180,6 +2205,7 @@ and a sample in `test/export-samples.ts`; tests fail without them.
 
 `EXPORT_GUIDES` / `exportGuideFor(id)` hold how to get each file: `steps`, `requestUrl`, `wait`,
 `chooseFile`, `note` and a `source` graded `official`, `general` or `community`.
+`later` says how to bring the data up to date months afterwards.
 Services move their menus: recheck a guide against its source before editing it.
 
 `removeSampleData(writer, documents, signal?)` deletes demo imports and returns

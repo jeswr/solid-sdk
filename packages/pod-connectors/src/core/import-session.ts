@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 
 import { serialize } from "@jeswr/rdf-serialize";
 import type { DatasetCore } from "@rdfjs/types";
@@ -53,6 +54,42 @@ const RUNS = "_provenance.ttl";
 const active = new Set<string>();
 /** Run provenance is a bounded summary; documents retain every item origin. */
 export const MAX_RUN_SOURCES = 1_000;
+
+/** What an import did with the records a person would count: films, trips, messages. */
+export interface RecordCounts {
+  readonly added: number;
+  readonly updated: number;
+  /** Already stored, with nothing new about them. */
+  readonly unchanged: number;
+}
+/** A document of one of these holds others together; nobody counts it as something they added. */
+const HOLDERS: ReadonlySet<string> = new Set(["http://www.w3.org/2006/vcard/ns#AddressBook"]);
+const { namedNode, quad } = DataFactory;
+const RDF_TYPE = namedNode("http://www.w3.org/1999/02/22-rdf-syntax-ns#type");
+const GENERATED_BY = namedNode(`${PROV}wasGeneratedBy`);
+/**
+ * What each of these subjects says, without where it came from. Read in one pass: asking a large
+ * store about one subject takes time in proportion to the whole store.
+ */
+function statements(dataset: DatasetCore, subjects: ReadonlySet<string>): Map<string, string> {
+  const said = new Map<string, string[]>();
+  for (const { subject, predicate, object } of dataset) {
+    if (subject.termType !== "NamedNode" || !subjects.has(subject.value)) continue;
+    const known = said.get(subject.value) ?? [];
+    said.set(subject.value, known);
+    if (!predicate.value.startsWith(PROV))
+      known.push(
+        JSON.stringify([
+          predicate.value,
+          object.termType,
+          // Blank nodes are renamed by every read.
+          object.termType === "BlankNode" ? "" : object.value,
+          ...(object.termType === "Literal" ? [object.datatype.value, object.language] : []),
+        ]),
+      );
+  }
+  return new Map([...said].map(([subject, lines]) => [subject, lines.sort().join()]));
+}
 
 /** How a host protects records that earlier runs or a person stored. */
 export interface StoredRecordOptions {
@@ -142,6 +179,32 @@ export function createImportSession(
   const registrations = new Map<string, TypeRegistrationRequest>();
   // Retain one counter per document, never identifiers for every imported subject.
   const itemCounts = new Map<string, number>();
+  /** One tally per document of the records it is for. */
+  const recordCounts = new Map<string, { added: number; updated: number; unchanged: number }>();
+  /** Tally each record on the first write of this run that holds it. */
+  function tally(
+    url: string,
+    classes: readonly string[],
+    records: Iterable<string>,
+    before: DatasetCore | undefined,
+    after: DatasetCore,
+  ) {
+    const total = recordCounts.get(url) ?? { added: 0, updated: 0, unchanged: 0 };
+    recordCounts.set(url, total);
+    const main = classes.filter((name) => !HOLDERS.has(name)).map((name) => namedNode(name));
+    const counted = new Set<string>();
+    for (const subject of records)
+      if (main.some((type) => after.has(quad(namedNode(subject), RDF_TYPE, type))))
+        counted.add(subject);
+    const stored = before && statements(before, counted);
+    const now = stored?.size ? statements(after, counted) : undefined;
+    const run = namedNode(activityUrl);
+    for (const subject of counted)
+      if (!stored?.has(subject)) total.added++;
+      else if (before?.has(quad(namedNode(subject), GENERATED_BY, run))) continue;
+      else if (stored.get(subject) === now?.get(subject)) total.unchanged++;
+      else total.updated++;
+  }
   const privateImport = requiresPrivateDestination(id);
   let privacyRefused: Promise<PrivateDestinationError> | undefined;
   let afterWriteRefused: Promise<PrivateDestinationError> | undefined;
@@ -286,6 +349,14 @@ export function createImportSession(
   function releaseRead(slug: string): void {
     reads.delete(writer.resolve(slug));
   }
+  /** Whether this run stored exactly this already, its own provenance included. */
+  function alreadyWritten(url: string, stored: DatasetCore, dataset: DatasetCore): boolean {
+    return (
+      stored.size === dataset.size &&
+      new Provenance(url, stored, DataFactory).generatedBy.has(activityUrl) &&
+      [...dataset].every((quad) => stored.has(quad))
+    );
+  }
   async function write(input: NormalisedDoc, conditions?: WriteConditions): Promise<WrittenDoc> {
     const url = writer.resolve(input.slug);
     if (url.split(/[?#]/, 1)[0] === writer.resolve(RUNS))
@@ -308,6 +379,7 @@ export function createImportSession(
     );
     let itemCount = doc.writeMode === "merge" ? (itemCounts.get(url) ?? 0) : 0;
     const carried = new Set(input.carriedForward);
+    const records: string[] = [];
     for (const subject of subjects) {
       // Counts describe adapter-supplied local source items; mapped resources and subjects
       // kept from the stored document stay uncounted.
@@ -318,6 +390,7 @@ export function createImportSession(
         carried.has(subject)
       )
         continue;
+      records.push(subject);
       // The stored dataset already records which subjects this run wrote. Inspect it
       // before incoming descriptions/provenance replace those subjects on a merge.
       if (
@@ -337,6 +410,13 @@ export function createImportSession(
       // person's to remove, and no reason to ask whether real records may go.
       if (sample.size) dataset = keepStored(sample, dataset, doc.superseded);
     }
+    tally(
+      url,
+      [doc.forClass, ...(doc.additionalClasses ?? [])],
+      records,
+      previous?.dataset,
+      dataset,
+    );
     const fallback = safeIri(input.sourceUrl) ?? source;
     const document = new Provenance(url, dataset, DataFactory);
     document.derivedFrom.add(fallback);
@@ -378,17 +458,25 @@ export function createImportSession(
       before && after && before.size === after.size && [...after].every((q) => before.has(q));
     const slug = doc.slug;
     const destination = privateImport ? writer.resolve(slug) : url;
-    await verifyDestination(destination);
     const output = { ...doc, slug, dataset };
-    const writeConditions = conditions ?? conditionFor(previous);
+    let writeEtag: string | undefined;
+    let result: WrittenDoc;
     if (privacyRefused) throw await privacyRefused;
-    const { writeEtag, writeCreated, ...result } = await writer.write(
-      output,
-      writeConditions,
-      ...guards,
-    );
-    if (privateImport)
-      await confirmWrittenDestination(slug, destination, writeCreated === true, writeEtag);
+    if (!conditions && previous && alreadyWritten(url, previous.dataset, dataset)) {
+      // A second pass over what this run has just stored and confirmed has nothing to send.
+      const { category, forClass, skipRegistration } = output;
+      result = { url, etag: previous.etag, category, forClass, skipRegistration };
+    } else {
+      await verifyDestination(destination);
+      const writeConditions = conditions ?? conditionFor(previous);
+      if (privacyRefused) throw await privacyRefused;
+      const sent = await writer.write(output, writeConditions, ...guards);
+      const { writeEtag: etag, writeCreated, ...rest } = sent;
+      if (privateImport)
+        await confirmWrittenDestination(slug, destination, writeCreated === true, etag);
+      writeEtag = etag;
+      result = rest;
+    }
     if (tracking) {
       const priorChange = changes.get(url);
       const change =
@@ -464,6 +552,7 @@ export function createImportSession(
     await writer.remove(slug, previous?.etag ? { ifMatch: previous.etag } : undefined, ...guards);
     if (privateImport) options.signal?.throwIfAborted();
     itemCounts.delete(url);
+    recordCounts.delete(url);
     const priorChange = changes.get(url);
     if (priorChange) changesCount[priorChange]--;
     changes.delete(url);
@@ -636,6 +725,16 @@ export function createImportSession(
     tracking,
     /** Document-level accounting, exposed read-only for diagnostics. */
     itemCounts: itemCounts as ReadonlyMap<string, number>,
+    /** What the run did with the records a person would count. */
+    records(): RecordCounts {
+      const total = { added: 0, updated: 0, unchanged: 0 };
+      for (const { added, updated, unchanged } of recordCounts.values()) {
+        total.added += added;
+        total.updated += updated;
+        total.unchanged += unchanged;
+      }
+      return total;
+    },
     /** Bounded run provenance summary, exposed read-only for diagnostics. */
     used: used as ReadonlySet<string>,
     async registerTypes() {

@@ -206,6 +206,12 @@ resolves `false` even if a request never settles. `confirmationTimeoutMs` must b
 from 1 to 2 147 483 647; any other value throws a `RangeError` when the checks are created.
 Treat false or rejection as a refusal.
 
+One verification, or one confirmation, reads each policy once, although the document and its folder
+usually share most of them. Nothing read is kept beyond that: every write has a verification of its
+own before it and a confirmation of its own after it, and a verification starts reading afresh after
+each folder it makes. An existing document's own policy is read first, so the shared ones are read
+last, closest to the write.
+
 **Rules above a CSS ACP pod.** CSS applies the member rules of every folder up to the server's
 root, above the pod as well. The public root that CSS's `default.json` creates gives everyone Read,
 Write and Control over everything below it once ACP is switched on, pods included. The owner cannot read those rules, so on a

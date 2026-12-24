@@ -26,9 +26,16 @@ export interface IncomingRow {
   /** The day an earlier version of Connect gave this row. */
   readonly earlierDay?: string | undefined;
 }
+/** What a stored statement says about one of its rows. */
+interface Reference {
+  readonly id: string;
+  /** The bank's number for the account; OFX only. */
+  readonly bankAccount?: string | undefined;
+}
 interface Known {
   readonly stored: Transaction;
   readonly reference: string | undefined;
+  readonly bankAccount: string | undefined;
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -65,13 +72,21 @@ export async function alreadyStored(
     reference && counts.get(reference) === 1 ? reference : undefined;
   const references = incoming.some(idOf) ? await storedReferences(client, stored) : undefined;
   const left = new Set<Known>(
-    stored.map((row) => ({ stored: row, reference: references?.get(row.id) })),
+    stored.map((row) => {
+      const reference = references?.get(row.id);
+      return { stored: row, reference: reference?.id, bankAccount: reference?.bankAccount };
+    }),
   );
   const found = incoming.map(() => false);
+  /** The bank gave one payment of this account two ids, so its ids say nothing about names. */
+  let renumbered = false;
   const take = (index: number, known: Known | undefined) => {
     if (!known) return;
     left.delete(known);
     found[index] = true;
+    const { row, reference } = incoming[index] as IncomingRow;
+    if (known.bankAccount && known.bankAccount === row.accountId && known.reference !== reference)
+      renumbered = true;
   };
 
   const byReference = new Map<string, Known[]>();
@@ -122,6 +137,29 @@ export async function alreadyStored(
   for (const [index, one] of incoming.entries()) if (!found[index]) match(index, one, one.row.date);
   for (const [index, one] of incoming.entries())
     if (!found[index] && one.earlierDay) match(index, one, one.earlierDay);
+
+  // What is left may be a payment that the bank has since given another name. Both files have to
+  // be for one bank account, with ids that the bank keeps. The new one also has to cover the day
+  // of the stored payment without listing it: were they two payments, it would list both.
+  const days = incoming.map(({ row }) => day(row.date));
+  const from = days.reduce((first, one) => Math.min(first, one), Number.POSITIVE_INFINITY);
+  const to = days.reduce((last, one) => Math.max(last, one), Number.NEGATIVE_INFINITY);
+  if (format === "ofx" && !renumbered)
+    for (const [index, one] of incoming.entries()) {
+      const id = idOf(one);
+      if (found[index] || !id || !one.row.accountId) continue;
+      const [known, another] = byReference.get(id) ?? [];
+      if (!known || another || !left.has(known)) continue;
+      const posted = day(known.stored.postingTime);
+      if (
+        known.bankAccount === one.row.accountId &&
+        parseAmount(known.stored.amount) === parseAmount(one.row.amount) &&
+        Math.abs(posted - day(one.row.date)) <= SAME_PAYMENT_DAYS &&
+        from <= posted &&
+        posted <= to
+      )
+        take(index, known);
+    }
   return found;
 }
 
@@ -132,7 +170,7 @@ async function storedReferences(client: MoneyClient, stored: readonly Transactio
   for (const row of stored)
     if (row.derivedFrom?.startsWith(root))
       sources.set(row.derivedFrom, [...(sources.get(row.derivedFrom) ?? []), row]);
-  const references = new Map<string, string>();
+  const references = new Map<string, Reference>();
   for (const [source, rows] of sources) {
     const ids = await sourceReferences(client, source);
     // Money ends an imported transaction's address with its place in the statement.
@@ -144,18 +182,24 @@ async function storedReferences(client: MoneyClient, stored: readonly Transactio
   return references;
 }
 
-async function sourceReferences(client: MoneyClient, source: string) {
+async function sourceReferences(
+  client: MoneyClient,
+  source: string,
+): Promise<readonly (Reference | undefined)[]> {
   const response = await client.fetch(source, { redirect: "error" });
   // Without the original there are no ids; the transactions are still compared by their looks.
   if (response.status === 404) return [];
   if (!response.ok) throw new Error(`The statement could not be read (${response.status}).`);
   const text = await response.text();
   try {
-    if (source.endsWith(".ofx")) return importOfx(text).map(({ externalId }) => externalId);
+    if (source.endsWith(".ofx"))
+      return importOfx(text).map(({ externalId, accountId }) =>
+        externalId ? { id: externalId, bankAccount: accountId } : undefined,
+      );
     return WITH_REFERENCES.test(text)
       ? parseCsv(text, ",")
           .slice(1)
-          .map((cells) => cells[3])
+          .map(([, , , id]) => (id ? { id } : undefined))
       : [];
   } catch {
     return [];

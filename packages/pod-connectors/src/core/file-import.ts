@@ -23,9 +23,10 @@
  * container under the user's pod root (the slug-escape guard below).
  */
 import { abortablePodWriter, unlessAborted } from "./abort.js";
-import { IntegrationSyncError, PrivateDestinationError } from "./errors.js";
+import { DamagedExportError, IntegrationSyncError, PrivateDestinationError } from "./errors.js";
 import type { ImportReport } from "./import-runner.js";
 import { createImportSession, type StoredRecordOptions } from "./import-session.js";
+import { pagedContext } from "./paged.js";
 import type {
   BinaryDoc,
   ConnectorStateOptions,
@@ -101,6 +102,11 @@ export interface FileImportAdapter {
    * about the files the adapter actually reads, including supported archives.
    */
   readonly accept: string;
+  /**
+   * The adapter's documents are lists that can outgrow one document (years of messages or
+   * viewings): `ctx` keeps each in as many pages as it needs. See `paged.ts`.
+   */
+  readonly paged?: boolean;
   /** Adapter enforces streaming byte caps itself; bypass the whole-upload cap. */
   readonly streaming?: boolean;
   /**
@@ -178,7 +184,7 @@ export async function runFileImport(opts: RunFileImportOptions): Promise<ImportR
   let skipped = 0;
   try {
     let removed = false;
-    const outcome = await adapter.importFile(file, {
+    const context: FileImportContext = {
       webId: opts.podWriter.webId,
       maxRows: MAX_ROWS,
       cursor: opts.cursor ?? opts.state?.cursor,
@@ -197,7 +203,8 @@ export async function runFileImport(opts: RunFileImportOptions): Promise<ImportR
         removed = true;
       }),
       signal,
-    });
+    };
+    const outcome = await adapter.importFile(file, adapter.paged ? pagedContext(context) : context);
     await session.waitForPrivateWrites();
     signal?.throwIfAborted();
     skipped += outcome?.skipped ?? 0;
@@ -225,6 +232,7 @@ export async function runFileImport(opts: RunFileImportOptions): Promise<ImportR
       adapterId: id,
       mode: "live",
       written: session.written,
+      records: session.records(),
       categories: [...new Set(session.written.map((w) => w.category))],
       indexUrl,
       skipped: skipped || undefined,
@@ -259,7 +267,14 @@ export async function runFileImport(opts: RunFileImportOptions): Promise<ImportR
     if (error instanceof PrivateDestinationError && error.phase === "after-write") throw error;
     opts.onState?.(session.state());
     // A cancel can surface as an adapter or write error; callers match the abort reason.
-    throw signal?.aborted ? signal.reason : error;
+    if (signal?.aborted) throw signal.reason;
+    if (error instanceof DamagedExportError)
+      throw new IntegrationSyncError(
+        id,
+        "This file is damaged, or it didn't finish downloading. Get it again, then add the new one.",
+        { cause: error },
+      );
+    throw error;
   }
 }
 
