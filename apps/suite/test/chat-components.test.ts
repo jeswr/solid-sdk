@@ -522,7 +522,11 @@ it("adds reactions from the compact picker and restores focus on Escape", async 
   const actions = view.host.querySelector('[aria-label="Message actions"]') as HTMLButtonElement;
   await act(() => actions.focus());
   await key(actions, "ArrowDown");
-  // The same reactions are the first thing in the message's menu, in one step.
+  const add = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) =>
+    item.textContent?.startsWith("Add reaction"),
+  ) as HTMLElement;
+  await act(() => add.focus());
+  await key(add, "ArrowRight");
   const heart = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
     (choice) => choice.getAttribute("aria-label") === "React with ❤️",
   ) as HTMLElement;

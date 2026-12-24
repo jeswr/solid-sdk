@@ -819,7 +819,9 @@ export function useChatActions() {
         const mark = local.accessMark(url);
         if (!mark) local.setAccessMark(url, "unchecked");
         try {
-          const room = await client.repairAccess(url, allowed);
+          const room = await (allowed
+            ? client.repairAccess(url, allowed)
+            : client.repairAccess(url));
           local.setAccessMark(url, undefined);
           return room;
         } catch (error) {

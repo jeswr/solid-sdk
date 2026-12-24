@@ -192,11 +192,11 @@ it("asks for earlier messages until the window is full, a few times at most", as
       onRendered: noop,
       lastRead: undefined,
     };
-    // Each page makes a new function, as the hook that reads them does.
+    // Each page makes a new list and function, as the hook that reads them does.
     const page = (loading: boolean) =>
       h(ChatProvider, {
         session,
-        children: h(Timeline, { ...props, loading, loadOlder: () => loadOlder() }),
+        children: h(Timeline, { ...props, messages: [], loading, loadOlder: () => loadOlder() }),
       });
     const view = await mount(page(false));
     for (let i = 0; i < 6; i++) {

@@ -60,7 +60,6 @@ beforeEach(async () => {
     reset: async () => {},
   };
   localStorage.clear();
-  routing.push.mockClear();
   client = new ChatClient(pod.fetch, ROOT, ME, pod.fetch, "Alice", false, undefined, "demo");
   const made = await client.createRoom({ name: "Garden", members: [BOB] });
   room = made.url;
@@ -219,11 +218,12 @@ it("asks for a date, and opens the conversation there", async () => {
   await type(field, "2025-04-10");
   await submit();
   expect(onClose).toHaveBeenCalledTimes(1);
-  expect(routing.push).toHaveBeenCalledWith(`/chat/r/${encodeRef(room)}?on=2025-04-10`);
+  const address = () => window.location.pathname + window.location.search;
+  expect(address()).toBe(`/chat/r/${encodeRef(room)}?on=2025-04-10`);
   await click(button("A month ago"));
-  expect(routing.push).toHaveBeenLastCalledWith(roomDateHref(room, "2026-11-24"));
+  expect(address()).toBe(roomDateHref(room, "2026-11-24"));
   await click(button("Start of the conversation"));
-  expect(routing.push).toHaveBeenLastCalledWith(roomDateHref(room, "start"));
+  expect(address()).toBe(roomDateHref(room, "start"));
 });
 
 it("offers no day from before the conversation", async () => {

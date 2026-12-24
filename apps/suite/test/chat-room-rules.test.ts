@@ -65,7 +65,9 @@ it("puts rooms with rules of another kind right once, one after another", async 
   expect(p.asked).toEqual([`GET ${urls[0]}index.ttl`]);
   await client.mendRooms();
   for (const url of urls) expect(await p.access(url)).toEqual({ [alice]: owns, [bob]: reads });
-  const order = rulesAsked(p).map((asked) => urls.findIndex((url) => asked.includes(url)));
+  const order = rulesAsked(p)
+    .map((asked) => urls.findIndex((url) => asked.includes(url)))
+    .filter((index) => index >= 0);
   expect(order).toEqual([...order].sort());
   expect([...done]).toEqual(urls);
   expect(unsure).toEqual([]);

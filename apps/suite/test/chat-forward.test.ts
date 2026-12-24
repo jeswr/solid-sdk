@@ -3,10 +3,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, click, h, key, mount } from "./drive-ui-dom";
 
 vi.mock("@/lib/refs", async () => import("../src/lib/refs"));
-const routing = vi.hoisted(() => ({ replace: vi.fn(), push: vi.fn() }));
 vi.mock("next/navigation", () => ({
   usePathname: () => "/chat",
-  useRouter: () => routing,
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
   useSearchParams: () => new URLSearchParams(),
 }));
 
@@ -42,7 +41,6 @@ beforeEach(async () => {
     reset: async () => {},
   };
   localStorage.clear();
-  routing.push.mockClear();
   client = new ChatClient(pod.fetch, ROOT, ME);
   garden = (await client.createRoom({ name: "Garden", members: [BOB] })).url;
   kitchen = (await client.createRoom({ name: "Kitchen", members: [] })).url;
@@ -147,7 +145,7 @@ it("sends the message on as one's own, marked, with a comment before it", async 
   expect(success).toHaveBeenCalledWith("Forwarded to Kitchen", expect.anything());
   const options = success.mock.calls[0]?.[1] as unknown as { action: { onClick: () => void } };
   options.action.onClick();
-  expect(routing.push).toHaveBeenCalledWith(expect.stringMatching(/^\/chat\/r\//));
+  expect(window.location.pathname).toMatch(/^\/chat\/r\//);
   // Nothing on the pod says who wrote it, or in which conversation.
   const folder = await client.messages(kitchen);
   const day = folder.messages[0]?.id.split("#")[0] as string;
