@@ -7,6 +7,7 @@ import {
   type RemoveCopiedGrantsCursor,
   removeCopiedGrants,
 } from "@jeswr/pod-access/roles";
+import { wacView } from "../../lib/wac-view";
 
 export type { AgentRef };
 export interface InsideSession {
@@ -28,6 +29,8 @@ export interface InsideOptions {
   signal?: AbortSignal;
   /** Items checked per call. */
   limit?: number;
+  /** Change these items only, opening just the folders on the way to them. */
+  places?: readonly string[];
   from?: InsideAccess["next"];
 }
 /** Items looked at before the walk stops and offers to go on (each costs a few requests). */
@@ -38,25 +41,30 @@ export async function clearInside(
   folders: readonly string[],
   agent: AgentRef,
   session: InsideSession,
-  { signal, limit = INSIDE_LIMIT, from }: InsideOptions = {},
+  { signal, limit = INSIDE_LIMIT, places, from }: InsideOptions = {},
 ): Promise<InsideAccess> {
   const changed = new Set<string>();
   const remaining = new Set<string>();
   const unchecked = new Set<string>();
+  // On a pod that uses ACP the walk reads the same view of its rules that the share dialogs change.
+  const http = wacView(session.fetch, session.storageUrl);
   const pending = folders.filter((url) => url.endsWith("/"));
   for (const folder of from ? pending.slice(pending.indexOf(from.folder)) : pending) {
     const result = await removeCopiedGrants(folder, agent, {
-      fetch: session.fetch,
+      fetch: http,
       webId: session.webId,
       root: session.storageUrl,
       maxResources: limit,
       ...(signal ? { signal } : {}),
+      ...(places ? { places } : {}),
       ...(from?.folder === folder ? { resumeFrom: from.cursor } : {}),
     });
     for (const url of result.removed) changed.add(url);
     for (const url of result.remaining) if (url !== folder) remaining.add(url);
     for (const { url } of result.failed) unchecked.add(url);
     for (const url of result.unchecked) unchecked.add(url);
+    // Rules that the view can't show are not walked, so nothing is known about what is inside.
+    if (result.model === "acp") unchecked.add(folder);
     if (result.next)
       return {
         changed: [...changed],
@@ -123,7 +131,8 @@ export function insideNotice(
   }
   if (unchecked.length)
     parts.push(
-      `${items(unchecked.length)} inside couldn't be checked, so ${name} may still have access there. Check Permissions.`,
+      // A folder that couldn't be read stands for everything in it, so there is no count to give.
+      `${unchecked.some((url) => url.endsWith("/")) ? "Some items" : items(unchecked.length)} inside couldn't be checked, so ${name} may still have access there. Check Permissions.`,
     );
   if (next) parts.push(`There are more items inside to check for ${name}.`);
   if (!parts.length) return undefined;
