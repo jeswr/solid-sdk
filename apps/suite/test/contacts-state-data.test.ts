@@ -138,6 +138,12 @@ describe("Contacts presentation and filters", () => {
     expect(unusual.data).toEqual(original);
     expect(displayPhone("tel:+12025550101;ext=42")).toBe("+1 202 555 0101 ext. 42");
     expect(displayPhone("tel:123")).toBe("123");
+    // British landlines as they are written there; other countries' numbers as they are kept.
+    expect(displayPhone("+441134960000")).toBe("+44 113 496 0000");
+    expect(displayPhone("+441614960000")).toBe("+44 161 496 0000");
+    expect(displayPhone("+441632960123")).toBe("+44 1632 960123");
+    expect(displayPhone("+443069990123")).toBe("+44 306 999 0123");
+    expect(displayPhone("+33612345678")).toBe("+33612345678");
     // A birthday is a calendar date: never shifted by the reader's time zone (sst-4b1z).
     expect(displayBirthday("1990-04-21", "en-GB")).toBe("21 April 1990");
     expect(displayBirthday("1990-01-01", "en-US")).toBe("January 1, 1990");

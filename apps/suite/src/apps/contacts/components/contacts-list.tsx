@@ -459,6 +459,7 @@ export function ContactsList({
           total={items.length}
           onSelectAll={() => selection.selectAll(items.map((contact) => contact.id))}
           onClear={leaveSelection}
+          onFocusList={() => heading.current?.focus()}
         />
       )}
       {path === "/contacts" && !query && !imported && !selecting && !chosen.length && (
@@ -534,6 +535,7 @@ export function ContactsList({
             className="con-table"
             ref={table}
             data-selecting={selecting || undefined}
+            data-sections={sections[0]?.label ? true : undefined}
             onScrollCapture={(event) => {
               const viewport = event.target as HTMLElement;
               const index = Math.floor(viewport.scrollTop / ROW_HEIGHT);

@@ -46,6 +46,7 @@ export function SelectionBar({
   total,
   onSelectAll,
   onClear,
+  onFocusList,
 }: {
   people: readonly Snapshot<ContactData>[];
   groups: readonly Snapshot<ContactGroupData>[];
@@ -54,8 +55,10 @@ export function SelectionBar({
   /** How many contacts the list shows. */
   total: number;
   onSelectAll(): void;
-  /** Leaves selection; the caller moves focus back to the list. */
+  /** Leaves selection, and moves focus back to the list. */
   onClear(): void;
+  /** Moves focus back to the list, for when a dialog held it until now. */
+  onFocusList(): void;
 }) {
   const mutations = useContactMutations();
   const [confirm, setConfirm] = useState(false);
@@ -63,6 +66,14 @@ export function SelectionBar({
   const [merging, setMerging] = useState(false);
   const merge = useMerge();
   const labels = useRef<HTMLButtonElement>(null);
+  // Once confirmed, the button that opened the dialog is gone with the whole bar.
+  const acted = useRef(false);
+  const toList = (event: Event) => {
+    if (!acted.current) return;
+    acted.current = false;
+    event.preventDefault();
+    onFocusList();
+  };
   const remove = useRef<HTMLButtonElement>(null);
   const ids = people.map((person) => `${person.url}#this`);
   const email = composeGroup(people);
@@ -98,6 +109,12 @@ export function SelectionBar({
       },
     );
   };
+  // Phones show the short form; its name stays the whole of it.
+  const groupChat = (
+    <span>
+      <span className="con-only-roomy">Start a </span>group chat
+    </span>
+  );
   return (
     // biome-ignore lint/a11y/useSemanticElements: A fieldset is for form fields; these are actions.
     <div className="con-selection" role="group" aria-label="Selected contacts">
@@ -134,12 +151,12 @@ export function SelectionBar({
             {chat.href ? (
               <Link href={chat.href} prefetch={false}>
                 <MessageCircle size={16} aria-hidden="true" />
-                {chat.people === 1 ? "Message" : "Start a group chat"}
+                {chat.people === 1 ? "Message" : groupChat}
               </Link>
             ) : (
               <>
                 <MessageCircle size={16} aria-hidden="true" />
-                {people.length === 1 ? "Message" : "Start a group chat"}
+                {people.length === 1 ? "Message" : groupChat}
               </>
             )}
           </Button>
@@ -220,13 +237,14 @@ export function SelectionBar({
         />
       )}
       <Dialog open={merging && people.length > 1} onOpenChange={setMerging}>
-        <DialogContent className="con-merge-dialog">
+        <DialogContent className="con-merge-dialog" onCloseAutoFocus={toList}>
           <DialogTitle>Merge {countText(people.length)}</DialogTitle>
           <DialogDescription>Check that they are all the same person or company.</DialogDescription>
           <MergeReview
             people={people}
             onCancel={() => setMerging(false)}
             onMerge={(primary, others, selection) => {
+              acted.current = true;
               setMerging(false);
               onClear();
               void merge(primary, others, selection).catch(ignoreFailure);
@@ -235,7 +253,7 @@ export function SelectionBar({
         </DialogContent>
       </Dialog>
       <AlertDialog open={confirm} onOpenChange={setConfirm}>
-        <AlertDialogContent>
+        <AlertDialogContent onCloseAutoFocus={toList}>
           <AlertDialogTitle>Delete {countText(people.length)}?</AlertDialogTitle>
           <AlertDialogDescription>
             {people.length === 1 ? "It moves" : "They move"} to Trash, where you can restore{" "}
@@ -246,6 +264,7 @@ export function SelectionBar({
             <AlertDialogAction
               variant="destructive"
               onClick={() => {
+                acted.current = true;
                 onClear();
                 void mutations
                   .deleteMany(ids)

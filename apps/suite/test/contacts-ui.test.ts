@@ -719,9 +719,7 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     ).toEqual(["To check (1)", "Copy", "Ready (1)", "Imported Person"]);
     await click(button(view.host, "Import 1 contact"));
     await settle(() =>
-      expect(view.host.querySelector(".con-wizard")?.textContent).toContain(
-        "1 contact imported. 0 failed.",
-      ),
+      expect(view.host.querySelector(".con-wizard")?.textContent).toContain("1 contact imported."),
     );
     expect(wizard()).toContain("1 person was left out.");
     expect(wizard()).toContain("Probably already in your contacts, or earlier in the file: Copy");
@@ -763,7 +761,7 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     expect(text).toContain("Also add the labels in the file: Family, Walkers");
     view.fetch.mockClear();
     await click(button(wizard(), "Import 2 contacts"));
-    await settle(() => expect(wizard().textContent).toContain("2 contacts imported. 0 failed."));
+    await settle(() => expect(wizard().textContent).toContain("2 contacts imported."));
     // The people index is not read again, with everyone in it, for each contact added.
     const people = view.fetch.mock.calls.filter(
       ([input, init]) =>
@@ -773,6 +771,15 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     const labels = () => view.host.querySelector('nav[aria-label="Labels"]')?.textContent;
     expect(labels()).toContain("Walkers2");
     expect(labels()).toContain("Family15");
+    // The wrong file can be taken back in one go.
+    await click(button(wizard(), "Undo import"));
+    await settle(() =>
+      expect(wizard().textContent).toContain(
+        "Import undone. 2 contacts moved to Trash, where you can restore them for 30 days.",
+      ),
+    );
+    expect(wizard().textContent).not.toContain("Undo import");
+    expect(labels()).toContain("Family14");
     language.mockRestore();
     await view.unmount();
   });
@@ -1302,6 +1309,10 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
       button(document.querySelector('[role="alertdialog"]') as Element, "Delete 2 contacts"),
     );
     expect(bar()).toBeNull();
+    // The button that asked has gone with the bar, so the keyboard goes on from the list.
+    await settle(() =>
+      expect(document.activeElement).toBe(view.host.querySelector("#con-list-title")),
+    );
     await settle(() => expect(shownToast("2 contacts moved to Trash").shown).toBe(true));
     expect(view.host.querySelector(".con-list-heading")?.textContent).toContain("38 contacts");
     // One toast for both, not one each.
@@ -1337,6 +1348,9 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     await click(button(review, "Merge contacts"));
     await click(button(document.querySelector('[role="alertdialog"]') as Element, "Merge"));
     const merged = "Merged 2 contacts into Ada Fern";
+    await settle(() =>
+      expect(document.activeElement).toBe(view.host.querySelector("#con-list-title")),
+    );
     await settle(() => expect(shownToast(merged).shown).toBe(true));
     expect(document.querySelector(".con-merge-dialog")).toBeNull();
     expect(bar()).toBeNull();

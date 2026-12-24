@@ -87,6 +87,8 @@ export function ContactImport() {
   const [completed, setCompleted] = useState(0);
   const [result, setResult] = useState<ImportResult>();
   const [unconfirmed, setUnconfirmed] = useState(false);
+  /** Taking the import back: under way, or how many went to Trash. */
+  const [undone, setUndone] = useState<"busy" | number>();
   const heading = useRef<HTMLHeadingElement>(null);
   const running = useRef(false);
   const open = useRef(true);
@@ -399,7 +401,7 @@ export function ContactImport() {
           <p role="status" aria-live="polite">
             {count(selected, "contact")} selected
           </p>
-          <div className="con-form-actions">
+          <div className="con-form-actions con-import-go">
             <Button
               disabled={!selected}
               onClick={() => {
@@ -454,10 +456,18 @@ export function ContactImport() {
       {step === 3 && (
         <>
           <p role="status" aria-live="polite" aria-atomic="true">
-            {completed.toLocaleString("en-GB")} of {count(selected, "contact")} processed
-            {busy ? "…" : "."}
+            {typeof undone === "number"
+              ? `Import undone. ${count(undone, "contact")} moved to Trash, where you can restore ${undone === 1 ? "it" : "them"} for 30 days.`
+              : result
+                ? [
+                    `${count(result.imported.length, "contact")} imported.`,
+                    result.failed.length > 0 && `${count(result.failed.length, "contact")} failed.`,
+                  ]
+                    .filter(Boolean)
+                    .join(" ")
+                : `${completed.toLocaleString("en-GB")} of ${count(selected, "contact")} processed${busy ? "…" : "."}`}
           </p>
-          <progress aria-label="Import progress" value={completed} max={selected} />
+          {!result && <progress aria-label="Import progress" value={completed} max={selected} />}
           {busy && (
             <p className="con-field-help">
               You can open other pages in Contacts while this goes on. Keep this tab open.
@@ -476,10 +486,6 @@ export function ContactImport() {
           )}
           {result && (
             <>
-              <p>
-                {count(result.imported.length, "contact")} imported.{" "}
-                {result.failed.length.toLocaleString("en-GB")} failed.
-              </p>
               <LeftOut rows={rows} done />
               {byReason(result.failed).map(([reason, names]) => (
                 <p role="alert" key={reason}>
@@ -498,19 +504,43 @@ export function ContactImport() {
                   and choose Label.
                 </p>
               )}
-              <Button asChild>
-                <Link
-                  href={
-                    label !== "none" && !result.labelFailed.length && result.imported.length
-                      ? `/contacts/label/${encodeContactRef(state.bookUrl, label)}`
-                      : result.imported.length && result.imported.length <= MAX_LISTED
-                        ? `/contacts?created=${result.imported.map((id) => encodeContactRef(state.bookUrl, id)).join(",")}`
-                        : "/contacts"
-                  }
-                >
-                  Done
-                </Link>
-              </Button>
+              <div className="con-form-actions">
+                <Button asChild>
+                  <Link
+                    href={
+                      typeof undone === "number"
+                        ? "/contacts"
+                        : label !== "none" && !result.labelFailed.length && result.imported.length
+                          ? `/contacts/label/${encodeContactRef(state.bookUrl, label)}`
+                          : result.imported.length && result.imported.length <= MAX_LISTED
+                            ? `/contacts?created=${result.imported.map((id) => encodeContactRef(state.bookUrl, id)).join(",")}`
+                            : "/contacts"
+                    }
+                  >
+                    Done
+                  </Link>
+                </Button>
+                {result.imported.length > 0 && typeof undone !== "number" && (
+                  <Button
+                    variant="outline"
+                    aria-disabled={undone === "busy"}
+                    onClick={() => {
+                      if (undone === "busy") return;
+                      setUndone("busy");
+                      void mutations.deleteMany(result.imported).then(
+                        (tokens) => {
+                          setUndone(tokens.length);
+                          heading.current?.focus();
+                        },
+                        // The controller says what went wrong.
+                        () => setUndone(undefined),
+                      );
+                    }}
+                  >
+                    {undone === "busy" ? "Undoing…" : "Undo import"}
+                  </Button>
+                )}
+              </div>
             </>
           )}
         </>

@@ -100,7 +100,7 @@ test("a first import or label needs nothing set up either", async ({ page }) => 
     buffer: Buffer.from("First Name,Last Name\nAda,First\nBram,Second\n"),
   });
   await page.getByRole("button", { name: "Import 2 contacts", exact: true }).click();
-  await expect(page.getByText("2 contacts imported. 0 failed.", { exact: true })).toBeVisible();
+  await expect(page.getByText("2 contacts imported.", { exact: true })).toBeVisible();
   await page.goto("/contacts");
   await expect(contactCount(page)).toHaveText("2 contacts");
   await expect(contactRow(page, "Ada First")).toBeVisible();
