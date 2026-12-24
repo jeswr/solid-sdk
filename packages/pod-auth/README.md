@@ -644,7 +644,8 @@ comes back; it does nothing while `navigator.onLine` is false. When the person d
 token, the error's `unlockRefused` is true and the same manager does not ask again: the manager of the next
 start does. A provider that refuses the revocation for good (`invalid_client`, `invalid_grant`,
 `unauthorized_client`, or `unsupported_token_type`, which it never revokes) ends the retries, and the
-stored sign-in is deleted. The manager's lock, shared by all tabs, covers only these writes to local storage:
+stored sign-in is deleted. The call then resolves, and `onError` receives a fixed error for each such
+sign-in: tell the user that it may stay active at the provider until it expires. The manager's lock, shared by all tabs, covers only these writes to local storage:
 token requests and revocations run outside it, so a provider that does not answer cannot delay another
 account's sign-out. An account signed out while it is being restored stays signed out.
 

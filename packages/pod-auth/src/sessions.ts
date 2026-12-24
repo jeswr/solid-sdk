@@ -545,6 +545,13 @@ export function sessionStorage(raw: KvStore, namespace: string, options: PodAuth
     if (cleanupFailure !== undefined) throw cleanupFailure;
   }
 
+  /** Tell the host. Never pass on the token, protocol response or a possibly sensitive cause. */
+  const report = (message: string) => {
+    void Promise.resolve()
+      .then(() => options.onError?.(new Error(message)))
+      .catch(() => {});
+  };
+
   /**
    * Under the mutation lock, after successful login, retire only the chain displaced at
    * this exact key. A different tab may have installed a newer grant since publication.
@@ -585,15 +592,8 @@ export function sessionStorage(raw: KvStore, namespace: string, options: PodAuth
           await tokens!.delete(grant);
           await store.removeItem(old.credential);
           remaining.delete(old);
-          if (!confirmed) {
-            // Never expose the token, protocol response or a possibly sensitive cause.
-            const warning = new Error(
-              "Previous grant removed locally without confirmed issuer revocation",
-            );
-            void Promise.resolve()
-              .then(() => options.onError?.(warning))
-              .catch(() => {});
-          }
+          if (!confirmed)
+            report("Previous grant removed locally without confirmed issuer revocation");
         } catch (error) {
           // Retry before spending another code. A repeated failure then leaves the current
           // grant in place and consumes no additional secure-store slot.
@@ -802,9 +802,9 @@ export function sessionStorage(raw: KvStore, namespace: string, options: PodAuth
     },
     /**
      * Revoke each parked credential, deleting it once its issuer confirmed that or refused it for
-     * good. One the issuer did not answer for, or whose unlock was refused, stays parked. A token
-     * that cannot be read otherwise is deleted unrevoked. Resolves whether any stayed, and
-     * `"locked"` when an unlock was refused for one of them.
+     * good, which `onError` is told. One the issuer did not answer for, or whose unlock was refused,
+     * stays parked. A token that cannot be read otherwise is deleted unrevoked. Resolves whether
+     * any stayed, and `"locked"` when an unlock was refused for one of them.
      */
     revokeParked: async (revoke: RevokeDisplaced): Promise<boolean | "locked"> =>
       await withLock(catalogLock, async () => {
@@ -812,11 +812,12 @@ export function sessionStorage(raw: KvStore, namespace: string, options: PodAuth
         let locked = false;
         for (const account of await catalog()) {
           const record = (await store.getItem(account.credential)) as RefreshSessionRecord | null;
+          let refused = false;
           if (record !== null && (await valid(record, account))) {
             try {
               const refreshToken =
                 record.refreshToken ?? (await tokens!.get(await tokenGrant(account)));
-              await (refreshToken === null || revoke({ ...record, refreshToken }));
+              refused = refreshToken !== null && !(await revoke({ ...record, refreshToken }));
             } catch (error) {
               if (!(error instanceof StorageFailure) || error instanceof UnlockRefusedError) {
                 kept.push(account);
@@ -826,6 +827,7 @@ export function sessionStorage(raw: KvStore, namespace: string, options: PodAuth
             }
           }
           await drop(account);
+          if (refused) report("Signed out locally, but the issuer refused to revoke the grant");
         }
         if (kept.length > 0) await store.setItem("accounts", kept);
         else await store.removeItem("accounts");

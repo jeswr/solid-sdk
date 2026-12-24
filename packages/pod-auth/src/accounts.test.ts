@@ -2497,14 +2497,30 @@ test("a provider that never revokes such a token ends the sign-out instead of re
     asked += 1;
     return Response.json({ error: "unsupported_token_type" }, { status: 400 });
   });
+  // A sign-out over that refusal used to look like a clean one.
+  const report = vi.fn((_error: Error) => {
+    throw new Error("observer");
+  });
+  f.options.onError = report;
   const manager = f.load();
   await manager.add({ webId: f.alice.webId });
   await manager.remove(f.alice.webId!);
   expect(asked).toBe(1);
+  expect(report).toHaveBeenCalledOnce();
+  const warning = report.mock.calls[0]![0];
+  expect(warning.message).toBe("Signed out locally, but the issuer refused to revoke the grant");
+  expect(warning.cause).toBeUndefined();
   expect(f.records()).toEqual([]);
   expect(pointersOf(f)?.[1]).not.toHaveProperty("ended");
   await manager.finishSignOuts!();
   expect(asked).toBe(1);
+  expect(report).toHaveBeenCalledOnce();
+  // One that the provider does revoke is not reported.
+  vi.stubGlobal("fetch", transport);
+  await manager.add({ webId: f.bob.webId });
+  await manager.remove(f.bob.webId!);
+  expect(f.bob.stats.revocations).toBe(1);
+  expect(report).toHaveBeenCalledOnce();
 });
 
 test("a token that can never be read is deleted: waiting would not end that sign-in", async () => {

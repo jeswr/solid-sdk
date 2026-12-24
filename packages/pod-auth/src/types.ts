@@ -106,8 +106,9 @@ export interface PodAuthOptions {
   refreshTokens?: RefreshTokenStore;
   /**
    * Reports local retirement of a displaced native grant without confirmed issuer
-   * revocation. Receives a fixed error without credential or response details.
-   * Observer failures do not affect the new login.
+   * revocation, and an account manager's sign-out (or `logout({ keepUnrevoked: true })`) that
+   * resolved although the issuer refused to revoke a grant. Receives a fixed error without
+   * credential or response details. Observer failures do not affect the login or sign-out.
    */
   onError?: (error: Error) => void;
   /** Independent session/key/fence namespace. Keep this public identifier stable across restores. */

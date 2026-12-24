@@ -37,6 +37,7 @@ import {
   SolidBackend,
   type SolidBackendOptions,
   signInDiagnostic,
+  unendedSignOut,
   unrevokedSignOut,
 } from "../src/shell/session/solid-backend";
 import { SignInError } from "../src/shell/session/types";
@@ -1972,6 +1973,19 @@ describe("Solid shell over the account manager", () => {
       restore.mockRejectedValueOnce(new Error("offline"));
       await expect(h.backend.signOut(bobAccount)).resolves.toBeUndefined();
       expect(h.remembered.has(bob.webId)).toBe(false);
+    });
+
+    // pod-auth deletes such a sign-in here and resolves, so this used to look like a clean sign-out.
+    it("a provider that refused to end a sign-in is reported, for that sign-out only", async () => {
+      const h = harness();
+      const account = await h.backend.signIn({ issuer: alice.issuer });
+      h.manager.remove.mockImplementationOnce(async () => {
+        h.config().onError?.(new Error("refused"));
+      });
+      expect(await h.backend.signOut(account)).toBe(unendedSignOut);
+      expect(unendedSignOut.persistent).toBeUndefined();
+      const again = await h.backend.signIn({ issuer: alice.issuer });
+      await expect(h.backend.signOut(again)).resolves.toBeUndefined();
     });
 
     // sst-6c4a: pod-auth reports what a sign-out could not finish; it used to reject as an error.

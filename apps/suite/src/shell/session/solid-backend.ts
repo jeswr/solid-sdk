@@ -337,6 +337,15 @@ export const unrevokedSignOut: SignOutNotice = {
 };
 
 /**
+ * Sign-out removed the account here, but its provider refused to end a sign-in and always will, so
+ * pod-auth deleted it here without trying again and said so through `onError`.
+ */
+export const unendedSignOut: SignOutNotice = {
+  notice:
+    "You're signed out on this device, but your provider wouldn't end one or more of your sign-ins. They may stay active there until they expire.",
+};
+
+/**
  * Any number of Solid accounts signed in at once, over pod-auth's account manager: each account
  * has its own pod-auth core, session scope, DPoP key and refresh lock. Every request names its
  * account explicitly (`manager.fetchFor(webId)`); nothing here follows a "current account", so a
@@ -352,6 +361,8 @@ export class SolidBackend implements SessionBackend {
   #refusalCount = 0;
   /** Per WebID, the number and kind of the latest refused unlock of one of its grants. */
   readonly #refusals = new Map<string, { at: number; refusal: UnlockRefusal }>();
+  /** How many stored sign-ins pod-auth has deleted here without their provider ending them. */
+  #unended = 0;
   /** The native secure store under the refresh-token adapter, to dismiss a pending unlock. */
   #secureStore: SecureStore | undefined;
   /** The adapter itself, to re-gate held tokens when the unlock preference changes. */
@@ -553,6 +564,9 @@ export class SolidBackend implements SessionBackend {
       // Pod roots are publicly readable on Community Solid Server, so waiting for a 401 would read
       // the owner's own pod as a visitor's and report it as read-only.
       preemptive: true,
+      onError: () => {
+        this.#unended += 1;
+      },
       // The scheme callback is accepted only with pod-auth's explicit native opt-in.
       ...(this.#native ? { nativeRedirect: true as const } : {}),
       // CSS's standard subscription service is outside the pod folder. Pin its path in
@@ -1190,9 +1204,11 @@ export class SolidBackend implements SessionBackend {
     let pending = false;
     let refused = false;
     let unreadable = false;
+    let unended = false;
     /** False when the manager does not know the account. */
     const end = async (work: () => Promise<void>) => {
       const before = this.#failures(webId);
+      const unendedBefore = this.#unended;
       try {
         await work();
         this.#locked.delete(webId);
@@ -1206,6 +1222,7 @@ export class SolidBackend implements SessionBackend {
         const after = this.#failures(webId);
         refused ||= after.refused > before.refused;
         unreadable ||= after.failed > before.failed;
+        unended ||= this.#unended > unendedBefore;
       }
     };
     const remove = () => end(() => manager.remove(webId));
@@ -1245,6 +1262,7 @@ export class SolidBackend implements SessionBackend {
     if (refused) return refusedSignOut;
     if (pending) return pendingSignOut;
     if (unreadable) return unrevokedSignOut;
+    if (unended) return unendedSignOut;
     return undefined;
   }
 
