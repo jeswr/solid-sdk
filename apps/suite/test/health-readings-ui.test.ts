@@ -252,7 +252,7 @@ it("deletes at once and brings back the same reading with Undo", async () => {
   await choose("80 kg", "Delete");
   await eventually(() => expect(notifications.success).toHaveBeenCalledTimes(2));
   expect(notifications.success.mock.calls.at(-1)?.[1].description).toBe(
-    "Importing the same file again would bring it back.",
+    "Importing the same file again won't bring it back.",
   );
 });
 

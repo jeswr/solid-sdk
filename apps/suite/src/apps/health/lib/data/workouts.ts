@@ -7,7 +7,7 @@ import {
   routeDistanceMetres,
   type WorkoutSummary,
 } from "../model";
-import type { HealthStore } from "./metrics";
+import { type HealthStore, readShard } from "./metrics";
 
 export class PartialGpxImportError extends Error {
   constructor(readonly cause: unknown) {
@@ -56,6 +56,10 @@ export function previewGpx(xml: string) {
     }
   }
   return { segments, points, distance: routeDistanceMetres(segments), elevationGain, profile };
+}
+/** Whether a workout with this ID was saved, by an earlier import of the same file for instance. */
+export async function hasWorkout(store: HealthStore, id: string): Promise<boolean> {
+  return (await readShard(store, `workouts/${id}/index.ttl`)) !== null;
 }
 export async function importGpx(store: HealthStore, id: string, xml: string) {
   previewGpx(xml);

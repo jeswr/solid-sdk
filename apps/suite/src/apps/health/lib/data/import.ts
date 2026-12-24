@@ -1,17 +1,29 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import {
   addMeasurement,
+  editReading,
   emptyHealthDocument,
   importAppleHealth,
+  isDeleted,
   type Measurement,
   monthKey,
   type Precondition,
+  storedReading,
 } from "../model";
-import { type HealthStore, readShard } from "./metrics";
+import { pause } from "../pause";
+import { changeShard, type HealthStore, readShard } from "./metrics";
+import { isEdited, type ReadingChange } from "./readings";
 
 export interface ImportProgress {
   samplesRead: number;
   samplesWritten: number;
+  /** Readings an earlier import had already saved. */
+  samplesKnown: number;
+  /** Readings the person deleted, corrected or moved since, which stay as they left them. */
+  samplesLeftOut: number;
+  /** Readings there was no room for in their month. */
+  samplesTooMany: number;
   shardsWritten: number;
   counts: Record<string, number>;
   start: string | null;
@@ -23,8 +35,79 @@ export class PartialImportError extends Error {
     readonly cause: unknown,
   ) {
     super(
-      `Import stopped. ${progress.samplesWritten} measurements saved in ${progress.shardsWritten} shard writes. Saved measurements are kept. You can safely retry a complete export; matching source records replace the same measurements.`,
+      `Import stopped. ${progress.samplesWritten} measurements saved. Saved measurements are kept. You can safely import the whole file again: nothing is saved twice.`,
     );
+  }
+}
+function byMonth(samples: readonly Measurement[]): Map<string, Measurement[]> {
+  const groups = new Map<string, Measurement[]>();
+  for (const sample of samples) {
+    const key = monthKey(sample.at);
+    const group = groups.get(key);
+    if (group) group.push(sample);
+    else groups.set(key, [sample]);
+  }
+  return groups;
+}
+/**
+ * How many readings a month can hold from files. Health reads a month's document whole and never
+ * one over 16 MiB, so a month with more could not be opened again.
+ */
+export const MOST_IN_A_MONTH = 10_000;
+/** What became of one month's readings from a file. */
+export interface SavedMonth {
+  added: Measurement[];
+  /** A day's total the file knows better by now, such as steps exported before the day was over. */
+  updated: ReadingChange[];
+  known: Measurement[];
+  leftOut: Measurement[];
+  /** Readings there was no room for. */
+  tooMany: Measurement[];
+}
+const nothing = (): SavedMonth => ({ added: [], updated: [], known: [], leftOut: [], tooMany: [] });
+/**
+ * Saves readings from a file, each at the address the file always gives it. One that is there
+ * already is not saved again, and one the person deleted, corrected or moved stays as they left
+ * it. A month with nothing new is not written.
+ */
+export async function saveImported(
+  store: HealthStore,
+  samples: readonly Measurement[],
+  owner: string,
+  onMonth: (saved: SavedMonth) => void,
+): Promise<void> {
+  await store.initialize();
+  // Once is enough for all the months.
+  const ready: HealthStore = { ...store, initialize: async () => {} };
+  for (const [key, group] of byMonth(samples)) {
+    const path = `observations/${key}.ttl`;
+    let saved = nothing();
+    await changeShard(ready, path, (document) => {
+      // Afresh for each attempt: another device may have written the month meanwhile.
+      saved = nothing();
+      let room = MOST_IN_A_MONTH - [...document.observations].length;
+      for (const sample of group) {
+        const iri = `${store.base}${path}#${sample.iri.split("#").at(-1)}`;
+        const reading = { ...sample, iri };
+        const there = storedReading(document, reading);
+        if (isDeleted(document, iri) || (there && isEdited(there))) saved.leftOut.push(reading);
+        else if (!there && room <= 0) saved.tooMany.push(reading);
+        else if (!there) {
+          room--;
+          addMeasurement(document, reading);
+          document.observation(iri).patient = owner;
+          saved.added.push(reading);
+        } else if (there.value === reading.value) saved.known.push(reading);
+        else {
+          const to = { ...there, value: reading.value, at: reading.at };
+          editReading(document, to);
+          saved.updated.push({ from: there, to });
+        }
+      }
+      return saved.added.length + saved.updated.length > 0;
+    });
+    onMonth(saved);
+    await pause();
   }
 }
 /** Bounded batches; unknown RDF and existing samples survive every conditional write. */
@@ -35,14 +118,7 @@ export async function writeSamples(
   onShard: (count: number) => void,
 ) {
   await store.initialize();
-  const groups = new Map<string, Measurement[]>();
-  for (const sample of samples) {
-    const key = monthKey(sample.at);
-    const group = groups.get(key);
-    if (group) group.push(sample);
-    else groups.set(key, [sample]);
-  }
-  for (const [key, group] of groups) {
+  for (const [key, group] of byMonth(samples)) {
     const path = `observations/${key}.ttl`;
     const existing = await readShard(store, path);
     const document = existing?.document ?? emptyHealthDocument();
@@ -73,6 +149,9 @@ export async function importHealth(
   const progress: ImportProgress = {
     samplesRead: 0,
     samplesWritten: 0,
+    samplesKnown: 0,
+    samplesLeftOut: 0,
+    samplesTooMany: 0,
     shardsWritten: 0,
     counts: {},
     start: null,
@@ -81,9 +160,13 @@ export async function importHealth(
   let batch: Measurement[] = [];
   const report = () => options.onProgress?.({ ...progress, counts: { ...progress.counts } });
   const flush = async () => {
-    await writeSamples(store, batch, owner, (count) => {
-      progress.samplesWritten += count;
-      progress.shardsWritten++;
+    await saveImported(store, batch, owner, ({ added, updated, known, leftOut, tooMany }) => {
+      const written = added.length + updated.length;
+      progress.samplesWritten += written;
+      progress.samplesKnown += known.length;
+      progress.samplesLeftOut += leftOut.length;
+      progress.samplesTooMany += tooMany.length;
+      if (written) progress.shardsWritten++;
       report();
     });
     batch = [];

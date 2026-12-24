@@ -6,12 +6,13 @@ import { FileCode2, Footprints, LockKeyhole } from "lucide-react";
 import Link from "next/link";
 import { useRef, useState } from "react";
 import { encodeRef } from "@/lib/refs";
-import { fileChunks, fingerprintAppleRecord } from "../lib/browser/chunks";
+import { fileChunks, fingerprint } from "../lib/browser/chunks";
 import { type ImportProgress, importHealth, PartialImportError } from "../lib/data/import";
-import { importGpx, PartialGpxImportError, previewGpx } from "../lib/data/workouts";
+import { hasWorkout, importGpx, PartialGpxImportError, previewGpx } from "../lib/data/workouts";
 import { diaryDay } from "../lib/diary-time";
 import { dateText } from "../lib/format";
 import { useHealth } from "../state/health-context";
+import { ImportOutcome } from "./import-outcome";
 
 const LABELS: Record<string, string> = {
   steps: "Steps",
@@ -36,8 +37,8 @@ export function ImportView() {
       </div>
       <p className="hlt-bottom-note">
         <LockKeyhole size={16} aria-hidden="true" />
-        Files are processed on this device. Only derived measurements are saved from Apple Health;
-        the raw XML stays on your device. GPX route files are saved privately with your workouts.
+        Files are processed on this device. Only the readings are saved from Apple Health and
+        spreadsheets; the files themselves stay on your device. GPX route files are saved privately with your workouts.
       </p>
     </div>
   );
@@ -76,7 +77,7 @@ function AppleImport() {
     try {
       const result = await importHealth(store, session.webId, fileChunks(next), {
         preview: true,
-        fingerprint: fingerprintAppleRecord,
+        fingerprint,
       });
       if (generation.current === request) {
         setPreview(result);
@@ -144,10 +145,18 @@ function AppleImport() {
         </div>
       )}
       {progress && (
-        <p role="status">
-          {progress.samplesRead} read · {progress.samplesWritten} saved · {progress.shardsWritten}{" "}
-          shard writes
-        </p>
+        <div role="status">
+          <p>
+            {progress.samplesRead} read · {progress.samplesWritten} saved
+          </p>
+          {phase !== "importing" && (
+            <ImportOutcome
+              known={progress.samplesKnown}
+              leftOut={progress.samplesLeftOut}
+              tooMany={progress.samplesTooMany}
+            />
+          )}
+        </div>
       )}
       {phase === "importing" && <p role="status">Importing measurements. Keep this page open…</p>}
       {error && (
@@ -172,7 +181,7 @@ function AppleImport() {
                 () =>
                   importHealth(store, session.webId, fileChunks(file), {
                     preview: false,
-                    fingerprint: fingerprintAppleRecord,
+                    fingerprint,
                     onProgress: setProgress,
                   }),
                 "Health import complete",
@@ -204,6 +213,15 @@ interface GpxPreview {
   route: ReturnType<typeof previewGpx>;
   id: string;
 }
+/** The same file is the same workout each time, so importing it again adds nothing. */
+async function workoutId({ id, xml }: GpxPreview, chosen: readonly GpxPreview[]) {
+  const twins = chosen.slice(
+    0,
+    chosen.findIndex((item) => item.id === id),
+  );
+  const before = twins.filter((item) => item.xml === xml).length;
+  return `gpx-${await fingerprint(xml)}${before ? `-${before + 1}` : ""}`;
+}
 function GpxImport() {
   const { store, mutate } = useHealth();
   const [previews, setPreviews] = useState<GpxPreview[]>([]);
@@ -211,10 +229,11 @@ function GpxImport() {
     "idle" | "previewing" | "preview" | "importing" | "done" | "error"
   >("idle");
   const [error, setError] = useState("");
-  const [done, setDone] = useState<{ id: string; iri: string; name: string }[]>([]);
+  const [done, setDone] = useState<{ id: string; iri: string; name: string; known: boolean }[]>([]);
   const [pendingRoute, setPendingRoute] = useState<string | null>(null);
   const busy = phase === "previewing" || phase === "importing";
   const retryable = phase === "error" && previews.length > 0;
+  const known = done.filter((item) => item.known).length;
   return (
     <section className="hlt-panel hlt-import-card">
       <div className="hlt-import-icon">
@@ -301,11 +320,17 @@ function GpxImport() {
               for (const item of previews) {
                 if (completed.some((saved) => saved.id === item.id)) continue;
                 current = item;
-                const workout = await mutate(
-                  () => importGpx(store, item.id, item.xml),
-                  `Imported ${item.file.name}`,
-                );
-                completed.push({ id: item.id, iri: workout.value, name: item.file.name });
+                const id = await workoutId(item, previews);
+                // One left unfinished a moment ago is finished, not known from before.
+                const known = pendingRoute !== item.id && (await hasWorkout(store, id));
+                if (!known)
+                  await mutate(() => importGpx(store, id, item.xml), `Imported ${item.file.name}`);
+                completed.push({
+                  id: item.id,
+                  iri: `${store.base}workouts/${id}/index.ttl#it`,
+                  name: item.file.name,
+                  known,
+                });
                 route = null;
                 setPendingRoute(null);
                 setDone([...completed]);
@@ -357,7 +382,12 @@ function GpxImport() {
           ))}
         </ul>
       )}
-      {phase === "done" && <p role="status">{done.length} workouts imported.</p>}
+      {phase === "done" && (
+        <p role="status">
+          {`${done.length - known} workouts imported.`}
+          {known > 0 && ` ${known} ${known === 1 ? "was" : "were"} already in Health.`}
+        </p>
+      )}
     </section>
   );
 }

@@ -5,9 +5,11 @@
 import type { DatasetCore, Quad, Term } from "@rdfjs/types";
 import { SetFrom, TermAs, TermFrom, TermWrapper } from "@rdfjs/wrapper";
 import { DataFactory } from "n3";
+import { isDeleted } from "./deletions.js";
 import {
   Details,
   type Measurement,
+  measurementOf,
   measurements,
   type Range,
   validateMeasurement,
@@ -15,17 +17,26 @@ import {
 import type { HealthDocument } from "./model.js";
 
 const EVER: Range = { start: new Date(-8.64e15), end: new Date(8.64e15) };
-const sameReading = (a: Measurement, b: Measurement) =>
+export const sameReading = (a: Measurement, b: Measurement) =>
   a.at.getTime() === b.at.getTime() &&
   a.value === b.value &&
   a.source === b.source &&
   (a.note ?? "") === (b.note ?? "");
+/** The reading at this address as Health shows it, looked up without reading the whole month. */
+export function storedReading(
+  document: HealthDocument,
+  { iri, kind }: Pick<Measurement, "iri" | "kind">,
+): Measurement | undefined {
+  const observation = document.observation(iri);
+  return observation.kind && measurementOf(document, observation, kind, EVER, () => {});
+}
 /** Whether the document still holds this reading as it was last seen. */
 export function compareReading(
   document: HealthDocument,
   expected: Measurement,
 ): "same" | "gone" | "changed" {
   if (!document.match(DataFactory.namedNode(expected.iri)).size) return "gone";
+  if (isDeleted(document, expected.iri)) return "gone";
   const stored = measurements(document, expected.kind, EVER).find(
     ({ iri }) => iri === expected.iri,
   );

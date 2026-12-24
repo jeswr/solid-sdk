@@ -69,9 +69,12 @@ export function metricRange(range: "7d" | "30d" | "1y", now: Date): Range {
   const days = range === "7d" ? 7 : range === "30d" ? 30 : 365;
   return { start: shift(now, 1 - days), end: shift(now, 1) };
 }
-/** Apple Health records when each stretch of sleep began; every other reading, when it was noted. */
-const IMPORTED = /#apple-[^#]*$/;
+/** Readings from a file have the same address each time that file is imported. */
+const IMPORTED = /#(?:apple|csv)-[^#]*$/;
 export const isImported = ({ iri }: Pick<Measurement, "iri">) => IMPORTED.test(iri);
+/** Apple Health records when each stretch of sleep began; every other reading, when it was noted. */
+const APPLE = /#apple-[^#]*$/;
+export const startsAsleep = ({ iri }: Pick<Measurement, "iri">) => APPLE.test(iri);
 const HOUR = 3_600_000;
 const EVENING = 18;
 const SAME_NIGHT = 4 * HOUR;
@@ -89,7 +92,7 @@ export function sleepDays(
   const days = new Map<Measurement, string>();
   let next: { start: number; day: string } | undefined;
   const latestFirst = entries
-    .filter(isImported)
+    .filter(startsAsleep)
     .sort((a, b) => b.at.getTime() - a.at.getTime() || b.value - a.value);
   for (const entry of latestFirst) {
     const start = entry.at.getTime();

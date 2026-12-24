@@ -1,16 +1,18 @@
 // AUTHORED-BY Claude Opus 5.6
 import {
+  clearDeleted,
   compareReading,
   editReading,
   emptyHealthDocument,
   type HealthDocument,
   type Measurement,
+  markDeleted,
   monthKey,
   placeReading,
   putBack,
   takeReading,
 } from "../model";
-import { changeShard, type HealthStore, MANUAL, readShard } from "./metrics";
+import { changeShard, type HealthStore, isImported, MANUAL, readShard } from "./metrics";
 
 /** The reading isn't what it was when it was opened. It counts as a conflict, like a failed If-Match. */
 export class ReadingChangedError extends Error {
@@ -32,6 +34,13 @@ export function canChange(store: Pick<HealthStore, "base">, { iri }: Measurement
   );
 }
 const EDITED = " (edited in Health)";
+/** Whether an imported reading was corrected since: its file no longer has the last word. */
+export const isEdited = ({ source }: Pick<Measurement, "source">) => source.endsWith(EDITED);
+/** Takes a reading out for good. One that came from a file leaves a mark, or that file would bring it back. */
+function dropReading(document: HealthDocument, iri: string, taken: HealthDocument): void {
+  takeReading(document, iri, taken);
+  if (isImported({ iri })) markDeleted(document, iri);
+}
 /**
  * The readings an edit makes, both halves of a blood pressure reading together, so that they go
  * on naming the same source and stay a pair. An address stays the same unless the new time falls in another
@@ -54,7 +63,7 @@ function changeTo(
   altered: boolean,
 ): ReadingChange {
   const month = monthKey(next.at);
-  const own = [MANUAL, "Unknown"].includes(from.source) || from.source.endsWith(EDITED);
+  const own = [MANUAL, "Unknown"].includes(from.source) || isEdited(from);
   const { note: _, ...rest } = from;
   return {
     from,
@@ -96,7 +105,7 @@ async function takeOut(
       if (!found.length) return false;
       present = found;
       taken = emptyHealthDocument();
-      for (const { iri } of present) takeReading(document, iri, taken);
+      for (const { iri } of present) dropReading(document, iri, taken);
       return true;
     });
     if (present.length) removed.push({ path, readings: present, taken });
@@ -107,9 +116,9 @@ async function takeOut(
 async function dropCopies(store: HealthStore, iris: Iterable<string>): Promise<void> {
   for (const [path, group] of byDocument(iris, (iri) => iri))
     await changeShard(store, path, (document) => {
-      const before = document.size;
-      for (const iri of group) takeReading(document, iri, emptyHealthDocument());
-      return document.size !== before;
+      const present = group.filter((iri) => document.observation(iri).types.size > 0);
+      for (const iri of present) dropReading(document, iri, emptyHealthDocument());
+      return present.length > 0;
     });
 }
 /**
@@ -204,6 +213,7 @@ export async function restoreReadings(
       const states = readings.map((reading) => compareReading(document, reading));
       if (states.includes("changed")) throw new ReadingChangedError();
       if (!states.includes("gone")) return false;
+      for (const { iri } of readings) clearDeleted(document, iri);
       putBack(document, taken, readings);
       return true;
     });
