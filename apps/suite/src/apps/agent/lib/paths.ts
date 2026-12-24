@@ -38,7 +38,7 @@ export class AgentNode extends TermWrapper {
   setIri(predicate: string, value: string) {
     OptionalAs.object(this, predicate, value, NamedNodeFrom.string);
   }
-  setText(predicate: string, value: string) {
+  setText(predicate: string, value: string | undefined) {
     OptionalAs.object(this, predicate, value, LiteralFrom.string);
   }
 }
@@ -75,6 +75,8 @@ export function agentPaths(workspace: string) {
     agentIntroduction: at("descriptors/agent.ttl"),
     inbox: at("inbox/"),
     conversations: at("conversations/"),
+    /** What the owner calls each conversation. */
+    conversationNames: at("conversations/names.ttl"),
     proposals: at("proposals/"),
     approvals: at("approvals/"),
     mandates: at("mandates/"),
