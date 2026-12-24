@@ -195,11 +195,14 @@ test("a task and an event asked for are added by the owner, with a button", asyn
   // The agent finds what the owner added.
   await say(page, "When is my lunch with Bob?");
   await expect(answer(page)).toContainText("“Lunch with Bob” is on Monday", { timeout: 15_000 });
-  // The task card is still there after a reload, and finds the task it added.
+  // After a reload the cards know what was added, and don't offer to add it again.
   await page.reload();
   const again = page.getByRole("article").filter({ hasText: "Buy milk" });
-  await again.getByRole("button", { name: "Add to Tasks", exact: true }).click();
   await expect(again).toContainText("Already in Tasks", { timeout: 15_000 });
+  await expect(again.getByRole("button", { name: "Add to Tasks", exact: true })).toHaveCount(0);
+  const lunch = page.getByRole("article").filter({ hasText: "Lunch with Bob" });
+  await expect(lunch).toContainText("Already in ", { timeout: 15_000 });
+  await expect(lunch.getByRole("button", { name: "Add to calendar", exact: true })).toHaveCount(0);
   await again.getByRole("link", { name: "Open Tasks", exact: true }).click();
   await expect(page.getByText("Buy milk", { exact: true })).toHaveCount(1, { timeout: 30_000 });
 });
