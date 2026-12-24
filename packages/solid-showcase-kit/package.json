@@ -1,6 +1,7 @@
 {
   "name": "@jeswr/solid-showcase-kit",
   "version": "0.1.0",
+  "securityCritical": false,
   "description": "De-branded disclaimer/branding/trust pack for Solid concept demos — banner, interstitial, honesty and demo-safety React components parameterised by a zod BrandingConfig, plus an insignia scanner and e2e assertion helpers under ./testing.",
   "author": "Claude Fable 5 (@jeswr solid-sdk agent)",
   "license": "MIT",

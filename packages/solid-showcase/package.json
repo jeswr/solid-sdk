@@ -1,6 +1,7 @@
 {
   "name": "@jeswr/solid-showcase",
   "version": "0.1.0",
+  "securityCritical": false,
   "description": "JSON-driven walkthrough site for Solid concept demos — a zod-validated walkthrough document schema, four page renderers and the walkthrough UI components, plus document-consuming deploy helpers under ./next.",
   "author": "Claude Fable 5 (@jeswr solid-sdk agent)",
   "license": "MIT",

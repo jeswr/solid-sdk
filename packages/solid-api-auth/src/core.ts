@@ -376,7 +376,10 @@ export interface DpopApiVerifierOptions {
    * `"off"` skips it entirely.
    */
   readonly bidirectionalMode?: BidirectionalMode;
-  /** Allow loopback-HTTP issuers + WebID hosts (dev/CI only). Default false. */
+  /**
+   * Allow loopback-HTTP issuers, WebID claims and WebID hosts (dev/CI only). Default false. Only
+   * `localhost`, `127.0.0.1` and `[::1]` are loopback; every other `http:` WebID claim is refused.
+   */
   readonly allowInsecureLoopback?: boolean;
   /**
    * Trust `X-Forwarded-Proto` / `X-Forwarded-Host` when reconstructing the request URL for the
@@ -721,7 +724,12 @@ export class DpopApiVerifier {
     this.assertProofFresh(proof.iat);
   }
 
-  /** The `webid` claim — must be present and an `https:` URL without userinfo. */
+  /**
+   * The `webid` claim — must be present and an `https:` URL without userinfo. Under
+   * `allowInsecureLoopback` an `http:` URL is accepted too, for a loopback host only (a local dev
+   * server's own accounts); any other `http:` WebID stays refused, because its issuer listing
+   * would be read over plaintext.
+   */
   private extractWebId(claims: oauth.JWTAccessTokenClaims): string {
     const raw = (claims as Record<string, unknown>)[this.webidClaim];
     if (typeof raw !== "string" || raw.length === 0) {
@@ -733,7 +741,7 @@ export class DpopApiVerifier {
     } catch {
       throw this.challenge("invalid_token", "WebID claim is not a valid URL.");
     }
-    if (url.protocol !== "https:") {
+    if (url.protocol !== "https:" && !(this.allowInsecureLoopback && isLoopbackHttp(raw))) {
       throw this.challenge("invalid_token", "WebID claim must be an https: URL.");
     }
     if (url.username || url.password) {

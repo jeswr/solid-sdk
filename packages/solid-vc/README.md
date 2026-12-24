@@ -110,12 +110,80 @@ containing them makes `verifyCredential` and `verifyRelatedResources` return
 `verified: false` with `RELATED_RESOURCE_MISMATCH`, without throwing. Ordinary language-tagged
 literals such as `"v"@en` remain supported.
 
+## Presentations
+
+A holder signs a presentation for one verifier and one request. The verifier sends a fresh,
+unguessable `challenge`; `domain` is the verifier's own name, usually its origin.
+
+```ts
+import { signPresentation, verifyPresentation } from "@jeswr/solid-vc";
+
+const presentation = await signPresentation({
+  presentation: { holder: bob, verifiableCredential: [credential] },
+  key: bobsKey, // its verificationMethod must belong to the holder
+  challenge,
+  domain: "https://shop.example",
+});
+
+const result = await verifyPresentation(presentation, {
+  challenge, // the value this verifier issued for this request
+  domain: "https://shop.example", // from configuration, never from the request
+  resolveKey,
+  trustedIssuers: [alice],
+});
+```
+
+The Data Integrity proof has purpose `authentication` and signs the holder, every credential with
+its own proofs, the challenge and the domain. `result.verified` needs all of these: a proof for
+exactly this challenge and domain, a verification method the holder controls, a valid signature,
+and every credential passing `verifyCredential` with the same options. A missing challenge or
+domain fails on both sides, and so does any member of the presentation or its proof that would not
+be signed (`@context` included: pass the data model, not the JSON-LD document). A presentation needs
+a holder and at least one credential.
+
+Two checks stay with the verifier:
+
+- **Replay.** The package keeps no store, so a presentation verifies for as long as its challenge is
+  accepted. Generate each challenge at random, bind it to the request or session, expire it, and
+  accept it once: spend it atomically before acting on the result.
+- **Who the credential is about.** A pass authenticates the presenter, not the credential's subject.
+  Compare `result.holder` with the subject, or the authorized agent, where that matters; otherwise
+  anyone with a copy of a credential can present it. `expectedHolder` checks for one known holder.
+
+`isHolderControlledBy` replaces the holder check, which defaults to `isControlledBy`. The WebID
+resolver's `isControlledBy` checks the `assertionMethod` relationship, not `authentication`.
+A pluggable suite must sign `challenge` and `domain`; `signPresentation` throws if they are not in
+the proof it returns.
+
+## Datatyped claims
+
+A plain string claim is signed as a plain literal, or as an IRI when it looks like one. Give any
+other value its datatype with a JSON-LD value object:
+
+```ts
+credentialSubject: {
+  id: "https://alice.example/profile/card#me",
+  "https://schema.org/birthDate": {
+    "@value": "1990-04-01",
+    "@type": "http://www.w3.org/2001/XMLSchema#date",
+  },
+}
+```
+
+The signed graph and `credentialToJsonLd` carry the same typed literal. Building, issuing and
+verifying fail closed when `@type` is not a full datatype IRI (`xsd:date` is refused), the XSD or
+`rdf:` datatype is not a supported one, the value is not valid for it (`2026-02-30`), or the object
+has any other key such as `@language`. `verifyCredential` reports `MALFORMED`. Supported XSD types:
+string, anyURI, boolean, integer, nonNegativeInteger, positiveInteger, decimal, double, float, date,
+dateTime, time, gYear, gYearMonth, duration. Other http(s) datatypes are signed without a value check.
+
 ## Key API
 
 - Credentials: builders, RDF/JSON-LD serializers, and parsers from the root; presentation types
   and wrappers are also exported.
 - Signing: `DataIntegritySuite`, `SuiteRegistry`, `defaultSuiteRegistry`,
   `generateKeyPairForSuite`.
+- Presentations: `signPresentation`, `verifyPresentation`, `presentationToRdf`.
 - Verification: `verifyCredential`, key resolvers, status resolvers, and structured error codes.
 - Agent authorization: `issueAgentAuthorization`, `buildBoundAgentAuthorizationCredential`.
 - Content binding: `digestRdfContent`, `digestQuads`, `verifyRelatedResources`.
