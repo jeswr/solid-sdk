@@ -121,6 +121,73 @@ test("a nonce challenge is answered once, inside the pre-emptive attempt", async
   assert.equal(calls[1][1].response.headers.get("DPoP-Nonce"), "n1");
 });
 
+const invalid = (scheme = "DPoP") =>
+  challenged({ "www-authenticate": `${scheme} error="invalid_token"` });
+const auths = (sent) => sent.map(({ auth }) => auth);
+
+test("a provider that can always get a new token replaces an invalid one before a public read", async () => {
+  let renewed = 0;
+  const provider = { renewsEarly: true, invalidate: async () => void renewed++ };
+  const { client, sent } = setup(
+    ({ auth }) => (auth && renewed === 0 ? invalid() : new Response(auth ? "mine" : "public")),
+    { provider },
+  );
+  assert.equal(await (await client.fetch(`${pod}public`)).text(), "mine");
+  assert.equal(await (await client.fetch(`${pod}public`)).text(), "mine");
+  assert.deepEqual(auths(sent), [true, true, true]);
+  assert.equal(renewed, 1);
+});
+
+test("an origin that refuses the new token too is not sent another for every request", async () => {
+  let renewed = 0;
+  let accepts = false;
+  const { client, sent } = setup(
+    ({ auth }) => (auth && !accepts ? invalid("Bearer") : new Response(auth ? "mine" : "public")),
+    { provider: { renewsEarly: true, invalidate: async () => void renewed++ } },
+  );
+  const read = async () => await (await client.fetch(`${pod}public`)).text();
+  assert.equal(await read(), "public");
+  assert.equal(await read(), "public");
+  assert.deepEqual(auths(sent), [true, true, false, true, false]);
+  assert.equal(renewed, 1);
+  accepts = true;
+  assert.equal(await read(), "mine");
+  accepts = false;
+  await read();
+  assert.equal(renewed, 2, "once it has accepted one, a new refusal is answered again");
+});
+
+test("an early refusal keeps the token when the challenge or the provider does not allow renewal", async () => {
+  let renewed = 0;
+  const invalidate = async () => void renewed++;
+  for (const [answer, provider] of [
+    [challenged, { renewsEarly: true, invalidate }],
+    [invalid, { invalidate }],
+  ]) {
+    const { client } = setup(({ auth }) => (auth ? answer() : new Response("public")), {
+      provider,
+    });
+    assert.equal(await (await client.fetch(`${pod}public`)).text(), "public");
+  }
+  assert.equal(renewed, 0);
+});
+
+test("a renewal that fails leaves public data readable", async () => {
+  for (const extra of [
+    {
+      invalidate: async () => {
+        throw new Error("storage");
+      },
+    },
+    {},
+  ]) {
+    const { client } = setup(({ auth }) => (auth ? invalid() : new Response("public")), {
+      provider: { renewsEarly: true, ...extra },
+    });
+    assert.equal(await (await client.fetch(`${pod}public`)).text(), "public");
+  }
+});
+
 test("a redirected read is repeated without credentials; a redirected write is not repeated", async () => {
   const answer = ({ auth, url }) =>
     url === `${pod}old` && auth
