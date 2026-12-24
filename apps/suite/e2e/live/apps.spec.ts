@@ -435,9 +435,11 @@ test("Trips' changes that fail after moving to another app can be saved from the
   await expect(page.getByText(/Type Index/)).toHaveCount(0);
   // The connection drops just as the change is sent, once the person is in another app.
   const left = Promise.withResolvers<void>();
+  let refused = 0;
   await page.route("**/trips/**", async (route) => {
     if (route.request().method() !== "PUT") return route.fallback();
     await left.promise;
+    refused++;
     return route.abort("internetdisconnected");
   });
   await button(page, "More actions for this trip").click();
@@ -449,8 +451,11 @@ test("Trips' changes that fail after moving to another app can be saved from the
   left.resolve();
   const notice = page.getByText("We couldn't save your trip Seed fair.");
   await expect(notice).toBeVisible();
-  // Still no connection: the message comes back.
+  // Still no connection: the message comes back, and stays.
+  const before = refused;
   await page.getByRole("button", { name: "Try again", exact: true }).click();
+  await expect.poll(() => refused).toBeGreaterThan(before);
+  await expect(page.getByText("Trying again to save your trip Seed fair")).toHaveCount(0);
   await expect(notice).toBeVisible();
   await page.unroute("**/trips/**");
   await page.getByRole("button", { name: "Try again", exact: true }).click();
