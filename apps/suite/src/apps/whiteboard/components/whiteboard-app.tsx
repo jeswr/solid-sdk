@@ -42,7 +42,6 @@ import { useOptionalAccounts } from "@/shell/session/accounts-context";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { seedSamples } from "../demo/sample";
 import {
-  boardHref,
   boardInAddress,
   boardUrlIn,
   searchBoardsInAddress,
@@ -62,6 +61,7 @@ import {
 } from "../lib/drafts";
 import { lookOften } from "../lib/look";
 import { mergeScenes } from "../lib/merge";
+import { OpenedBoards } from "../lib/opened-boards";
 import { BoardRemarks, remarksOf } from "../lib/remarks";
 import {
   type Board,
@@ -78,9 +78,11 @@ import { UNDO_MS } from "../lib/undo-time";
 import type { Arrival, BoardAutosave } from "../state/autosave";
 import { mergeBoardFields } from "../state/board-fields";
 import { isSameScene } from "../state/history";
+import { BoardLink } from "./board-link";
 import { BoardList } from "./board-list";
 import { BoardEditor } from "./editor";
 import { NewBoardDialog } from "./new-board-dialog";
+import { OpenedBoardList } from "./opened-boards";
 import type { BoardHistory } from "./version-history";
 
 // Fetched when first wanted: most visits open one's own boards and share none.
@@ -923,6 +925,14 @@ function Boards({ session }: { session: PodSession }) {
     },
     [session],
   );
+  const [opened] = useState(() => new OpenedBoards(session.webId, session.storageUrl));
+  const [others, setOthers] = useState(() => opened.list());
+  const rememberShared = useCallback(
+    (url: string, title: string) => setOthers(opened.remember(url, title)),
+    [opened],
+  );
+  const words = query.trim().toLowerCase();
+  const othersShown = others.filter(({ title }) => title.toLowerCase().includes(words));
   let content: ReactNode;
   if (shared && !open)
     content = (
@@ -933,6 +943,7 @@ function Boards({ session }: { session: PodSession }) {
           session={session}
           headerSlot={headerSlot}
           onBack={() => leave(null)}
+          onOpened={rememberShared}
           onCopy={(title, scene) => create(title, scene)}
         />
       </Suspense>
@@ -1006,6 +1017,14 @@ function Boards({ session }: { session: PodSession }) {
               </p>
             )}
           </>
+        )}
+        {othersShown.length > 0 && (
+          <OpenedBoardList
+            boards={othersShown}
+            store={opened}
+            onOpen={show}
+            onForget={(url) => setOthers(opened.forget(url))}
+          />
         )}
       </div>
     );
@@ -1088,33 +1107,6 @@ function Boards({ session }: { session: PodSession }) {
         </Dialog>
       </div>
     </AppFrame>
-  );
-}
-/** A real link, so it opens in a new tab and closes the drawer on a phone. */
-function BoardLink({
-  id,
-  current,
-  onOpen,
-  children,
-}: {
-  id: string | null;
-  current: boolean;
-  onOpen: (id: string | null) => void;
-  children: ReactNode;
-}) {
-  return (
-    <a
-      href={id === null ? "/whiteboard" : boardHref(id)}
-      aria-current={current ? "page" : undefined}
-      onClick={(event) => {
-        if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
-          return;
-        event.preventDefault();
-        if (!current) onOpen(id);
-      }}
-    >
-      {children}
-    </a>
   );
 }
 export function WhiteboardApp() {

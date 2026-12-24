@@ -206,6 +206,8 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
   },
   // Shopping ticks, cooking progress, timers and choices (`recipes/state/device.ts`).
   { prefix: "recipes:device:", owns: byWebId, shared: true, atSignOut: "delete" },
+  // Other people's boards opened here (`whiteboard/lib/opened-boards.ts`).
+  { prefix: "whiteboard.opened.v1:", owns: byEncodedWebId, shared: true, atSignOut: "delete" },
   // Other people's presentations opened here (`slides/state/shared-decks.ts`).
   { prefix: "solid-slides:shared:", owns: byKindAndWebId, shared: true, atSignOut: "delete" },
   // Text being typed in this tab, in its session storage.

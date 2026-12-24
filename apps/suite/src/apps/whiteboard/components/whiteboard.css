@@ -1175,6 +1175,52 @@
 .wb-print {
   display: none;
 }
+/* Other people's boards, under one's own */
+.wb-opened {
+  margin-top: var(--space-6);
+}
+.wb-opened h2 {
+  margin: 0 0 2px;
+  font-size: 16px;
+  font-weight: 600;
+}
+.wb-opened > p {
+  margin: 0;
+}
+.wb-opened ul {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.wb-opened li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+.wb-opened li > svg {
+  flex: none;
+  color: var(--foreground-muted);
+}
+.wb-opened li > div {
+  flex: 1;
+  min-width: 0;
+}
+.wb-opened a {
+  display: block;
+  padding-block: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.wb-opened a:hover {
+  text-decoration: underline;
+}
+.wb-opened a:focus-visible {
+  outline: 2px solid var(--ring);
+}
 @media print {
   body:has(> .wb-print) > *:not(.wb-print) {
     display: none;

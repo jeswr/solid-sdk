@@ -317,6 +317,7 @@ export function BoardEditor({
   retain,
   onCopy,
   onDeleted,
+  onFailed,
   hasDraft,
   onWriter,
   pictures,
@@ -342,6 +343,8 @@ export function BoardEditor({
   onCopy: (scene: Scene) => void;
   /** Saving found that the board is no longer in the pod. */
   onDeleted?: (() => void) | undefined;
+  /** Told why the pod could not be asked for changes, or would not take any. */
+  onFailed?: ((error: unknown) => void) | undefined;
   hasDraft: boolean;
   onWriter?: (id: string, writer: BoardAutosave) => () => void;
   /** The pod's copies of pictures this browser's draft leaves out, once they have been read. */
@@ -501,8 +504,8 @@ export function BoardEditor({
     return () => clearTimeout(timer);
   }, []);
 
-  const callbacks = useRef({ onChange, retain, onCopy, onDeleted });
-  callbacks.current = { onChange, retain, onCopy, onDeleted };
+  const callbacks = useRef({ onChange, retain, onCopy, onDeleted, onFailed });
+  callbacks.current = { onChange, retain, onCopy, onDeleted, onFailed };
   // The pod may open while the board is already being drawn on.
   const pod = useRef(repository);
   pod.current = repository;
@@ -523,6 +526,7 @@ export function BoardEditor({
         callbacks.current.retain({ ...saved, scene: kept }, pending);
         callbacks.current.onChange({ ...saved, scene: kept });
         setForeign(status === "error" && error instanceof BoardCanvasError);
+        if (error) callbacks.current.onFailed?.(error);
         if (status === "error")
           toast.error(
             error instanceof BoardCanvasError
@@ -598,7 +602,10 @@ export function BoardEditor({
     else pause.current = setTimeout(() => flushTyping.current(), 300);
   }, [lasting]);
   // Another person's or tab's version of the board, when nothing here is waiting to be saved.
-  useEffect(() => watch?.(() => void writer.refresh().catch(() => {})), [watch, writer]);
+  useEffect(
+    () => watch?.(() => void writer.refresh().catch((e) => callbacks.current.onFailed?.(e))),
+    [watch, writer],
+  );
   useLayoutEffect(() => {
     if (!joined) return;
     arrivals.current.push(joined);

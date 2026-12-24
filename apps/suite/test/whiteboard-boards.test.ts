@@ -34,6 +34,7 @@ import {
 } from "../src/apps/whiteboard/lib/repository";
 import { pageScene, pagesOf, pagesToShow } from "../src/apps/whiteboard/lib/sections";
 import {
+  isTakenAway,
   openSharedBoard,
   PrivateBoardError,
   sharedBoardFiles,
@@ -721,6 +722,34 @@ describe("a board in someone else's pod", () => {
     const shared = openSharedBoard(files, http);
     await shared.read(id);
     expect(shared.canEdit).toBe(false);
+  });
+  it.each([
+    // Community Solid Server with ACP says nothing, so the pod is asked with a change of nothing.
+    ["says nothing", undefined, 409, true],
+    ["says nothing", undefined, 403, false],
+    // Read as by anyone: that says nothing about someone who was invited to draw.
+    ["answers a stranger", 'user="read", public="read"', 409, true],
+  ])("asks whether its reader may change it when the pod %s", async (_, allow, status, may) => {
+    const ttl = await describing(canvas, "Bob’s plan");
+    const headers = { ...(allow ? { "wac-allow": allow } : {}) };
+    served[`GET ${id}`] = () =>
+      new Response(ttl, {
+        headers: { ...headers, "content-type": "text/turtle", "accept-patch": "text/n3" },
+      });
+    served[`GET ${canvas}`] = () =>
+      new Response(serializeScene(emptyScene()), { headers: { ...headers, etag: '"1"' } });
+    served[`PATCH ${id}`] = () => new Response(null, { status });
+    const shared = openSharedBoard(files, http);
+    const board = await shared.read(id);
+    expect(shared.canEdit).toBe(may);
+    served[`PUT ${canvas}`] = () => new Response(null, { status: 403 });
+    const refused = await shared.save(board, emptyScene()).catch((error) => error);
+    expect([refused.reason, isTakenAway(refused)]).toEqual(["readonly", true]);
+    // A sign-in that has run out takes nothing away.
+    served[`PUT ${canvas}`] = () => new Response(null, { status: 401 });
+    expect(isTakenAway(await shared.save(board, emptyScene()).catch((e) => e))).toBe(false);
+    served[`HEAD ${canvas}`] = () => new Response(null, { status: 404 });
+    expect(isTakenAway(await shared.version?.(board).catch((e) => e))).toBe(true);
   });
   it("says whether signing in to it would help", async () => {
     served[`GET ${id}`] = () => new Response("no", { status: 401 });

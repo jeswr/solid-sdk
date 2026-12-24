@@ -236,14 +236,41 @@ it("asks again when the first answer about access is lost", async () => {
   });
   expect(await remarks.open()).toBe(true);
 });
-it("closes the folder to everyone but the board's owner", async () => {
-  const calls: string[] = [];
+it.each([
+  ['"1"', '"1"'],
+  // A weak version can't be asked for.
+  ['W/"1"', null],
+  [null, null],
+])("closes the folder to everyone but the board's owner: %s", async (etag, asked) => {
+  const calls: [string, string, string | null][] = [];
   const remarks = new BoardRemarks(FOLDER, async (input, init) => {
-    calls.push(`${init?.method} ${input}`);
-    return new Response(null, { status: 404 });
+    const condition = new Headers(init?.headers).get("if-match");
+    calls.push([init?.method ?? "GET", String(input), condition]);
+    return new Response(null, { headers: etag ? { etag } : {} });
   });
   await remarks.close();
-  expect(calls).toEqual([`DELETE ${FOLDER}.acl`]);
+  expect(calls).toEqual([
+    ["GET", `${FOLDER}.acl`, null],
+    ["DELETE", `${FOLDER}.acl`, asked],
+  ]);
+});
+it("leaves a folder without rules of its own as it is", async () => {
+  const fetch = vi.fn(async () => new Response(null, { status: 404 }));
+  await new BoardRemarks(FOLDER, fetch).close();
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+it.each([
+  [412, true],
+  [403, false],
+])("tries without adding anything when the pod says nothing of access: %s", async (status, may) => {
+  const asked: RequestInit[] = [];
+  const remarks = new BoardRemarks(FOLDER, async (_, init = {}) => {
+    asked.push(init);
+    return new Response(null, { status: init.method === "POST" ? status : 200 });
+  });
+  expect(await remarks.open()).toBe(may);
+  // No file has this version, so nothing can be added.
+  expect(new Headers(asked[1]?.headers).get("if-match")).toMatch(/^"none-/);
 });
 it.each([
   ['user="read append"', true],

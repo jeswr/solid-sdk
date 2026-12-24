@@ -37,6 +37,7 @@ import {
   sceneToSvg,
   serializeScene,
   setLabel,
+  shapeArrow,
   snapBox,
   snapGuides,
   text,
@@ -612,4 +613,43 @@ it("arranges many shapes in one step, so an arrow between two of them is drawn a
   expect(get(aligned, "arrow").version).toBe(version + 1);
   expect(alignElements(aligned, ids, "top")).toBe(aligned);
   expect(distributeElements(aligned, ids, "x")).toBe(aligned);
+});
+
+it("writes the place an elbow arrow holds even when its path is already right", () => {
+  // Excalidraw lets go of an elbow arrow whose binding has no fixedPoint. One between two shapes in
+  // line needed no new path, so it was written without.
+  const path = arrow(0, 0, [[0, 0] as const, [1, 1] as const], { id: "arrow" });
+  let s = scene(
+    rectangle(0, 0, 100, 60, { id: "a" }),
+    rectangle(300, 0, 100, 60, { id: "b" }),
+    path,
+  );
+  s = attachArrow(attachArrow(s, "arrow", "startBinding", "a"), "arrow", "endBinding", "b");
+  s = shapeArrow(followArrows(s, ["arrow"]), ["arrow"], "elbow");
+  expect(get(s, "arrow")).toMatchObject({
+    elbowed: true,
+    startIsSpecial: null,
+    endIsSpecial: null,
+    startBinding: { elementId: "a", fixedPoint: [1, 0.5001] },
+    endBinding: { elementId: "b", fixedPoint: [0, 0.5001] },
+  });
+  expect(followArrows(s, ["arrow"])).toBe(s);
+  // Straight arrows say so too, as Excalidraw's own do.
+  expect(path.elbowed).toBe(false);
+});
+
+it("keeps an arrow that Excalidraw attached to a web page or a section on it", () => {
+  // The arrow used to stay behind, so the file showed it hanging in the air.
+  const page = createElement("embeddable", 200, 0, 100, 100, { id: "page" });
+  let s = scene(
+    rectangle(0, 0, 100, 100, { id: "a" }),
+    page,
+    arrow(105, 50, [[0, 0] as const, [90, 0] as const], {
+      id: "arrow",
+      startBinding: { elementId: "a", focus: 0, gap: 5 },
+      endBinding: { elementId: "page", focus: 0, gap: 5 },
+    }),
+  );
+  s = moveElements(s, ["page"], 200, 0);
+  expect(absolutePoints(get(s, "arrow")).at(-1)?.[0]).toBeCloseTo(395);
 });

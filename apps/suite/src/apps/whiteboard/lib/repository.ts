@@ -11,6 +11,7 @@ import { createPodClient, type StorageClient, StorageError } from "@jeswr/storag
 import { appFolderFetch } from "@/lib/app-folder";
 import { mapConcurrent } from "@/lib/parallel";
 import type { PodSession } from "@/lib/session/pod-session";
+import { wacView } from "@/lib/wac-view";
 import { drawingDemoTransport } from "../demo/transport";
 import type { Board } from "./drawing-io";
 import { DrawingIO, isBoardEntry } from "./drawing-io";
@@ -163,7 +164,7 @@ export async function openWhiteboards(session: PodSession) {
   }
   const repository = await prepareWhiteboards(client.storage, index, { deferRegistration: true });
   repository.closeRemarks = (descriptor) =>
-    new BoardRemarks(remarksOf(descriptor), freshFetch).close();
+    new BoardRemarks(remarksOf(descriptor), wacView(freshFetch, session.storageUrl)).close();
   return repository;
 }
 export function isConflict(error: unknown): boolean {

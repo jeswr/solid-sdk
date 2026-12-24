@@ -74,6 +74,7 @@ export function createElement(
           endBinding: null,
           startArrowhead: null,
           endArrowhead: type === "arrow" ? "arrow" : null,
+          ...(type === "arrow" ? { elbowed: false } : {}),
         }
       : {}),
     ...(type === "freedraw" ? { pressures: [], simulatePressure: true } : {}),

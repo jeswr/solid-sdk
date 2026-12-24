@@ -554,6 +554,57 @@ test.describe("two people", () => {
     await page.close();
   });
 
+  test("a shared board is found again without its link, and closes when sharing ends", async () => {
+    const page = await alice.context.newPage();
+    await page.goto("/whiteboard");
+    await page.getByRole("button", { name: "New board", exact: true }).click();
+    await page.getByLabel("Board name", { exact: true }).fill("Open day");
+    await page.getByRole("button", { name: "Create board", exact: true }).click();
+    const canvas = (on: Page) => on.getByRole("application", { name: "Whiteboard canvas" });
+    const draw = async (on: Page, key: string) => {
+      await canvas(on).focus();
+      await on.keyboard.press(key);
+      await on.keyboard.press("Enter");
+    };
+    await draw(page, "r");
+    await expect(page.locator(".wb-save")).toHaveText("Saved");
+    await expect(page).toHaveURL(/board=http/);
+    await page.getByRole("button", { name: "Share", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await shareWithBob(page, dialog, "Editor");
+    const link = await copiedLink(page, dialog);
+    let theirs = await openShared(link);
+    const shape = (on: Page) => on.getByRole("button", { name: /rectangle at/ });
+    await expect(shape(theirs)).toHaveCount(1);
+    await theirs.close();
+
+    theirs = await bob.context.newPage();
+    await theirs.goto("/whiteboard");
+    const others = theirs.getByRole("region", { name: "Shared with you" });
+    await others.getByRole("link", { name: "Open day", exact: true }).click();
+    await theirs.getByRole("button", { name: "Open with your account", exact: true }).click();
+    await expect(theirs.getByRole("button", { name: /^Rectangle/ })).toBeVisible();
+
+    // Alice stops sharing: Bob's open copy goes, and the link opens nothing.
+    await page.bringToFront();
+    await page.getByRole("button", { name: "Share", exact: true }).click();
+    const row = dialog
+      .getByRole("region", { name: "People with access" })
+      .getByRole("listitem")
+      .filter({ hasText: bob.person.name });
+    await row.getByRole("combobox").click();
+    await page.getByRole("option", { name: /Remove/ }).click();
+    await expect(row).toHaveCount(0);
+    await theirs.bringToFront();
+    await expect(theirs.getByText(/^This board isn’t shared with you any more/)).toBeVisible();
+    await expect(shape(theirs)).toHaveCount(0);
+    await theirs.goto(link);
+    await theirs.getByRole("button", { name: "Open with your account", exact: true }).click();
+    await expect(theirs.getByText(/^Your account doesn’t have access/)).toBeVisible();
+    await theirs.close();
+    await page.close();
+  });
+
   test("an invited guest answers an event, and is shut out once taken off the list", async () => {
     const page = await alice.context.newPage();
     await page.goto("/events");

@@ -65,10 +65,25 @@ export class BoardRemarks {
         return ask();
       });
       const allow = wacAllowOf(headers);
-      return !!allow && (allow.append || allow.write);
+      if (headers.has("wac-allow")) return !!allow && (allow.append || allow.write);
+      return await this.try();
     } catch {
       return false;
     }
+  }
+  /**
+   * For a server that says nothing of access, as Community Solid Server with ACP: adds nothing, on
+   * a condition that is never met. Someone who may add is told so by the 412, and anyone else by
+   * the refusal that comes before it.
+   */
+  private async try(): Promise<boolean> {
+    const { status } = await this.http(this.folder, {
+      method: "POST",
+      headers: { "content-type": "text/plain", "if-match": `"none-${crypto.randomUUID()}"` },
+      body: "",
+      cache: "no-store",
+    });
+    return status === 412;
   }
   /** The comments waiting here, or null when nobody has been let in to leave any. */
   async list(): Promise<Waiting | null> {
@@ -132,7 +147,18 @@ export class BoardRemarks {
   }
   /** Takes everyone else's access away, by leaving the folder with only that of the boards folder. */
   async close(): Promise<void> {
-    await this.ask(`${this.folder}.acl`, { method: "DELETE" }).catch(() => {});
+    const rules = `${this.folder}.acl`;
+    try {
+      const { headers } = await this.ask(rules, { headers: { accept: "text/turtle" } });
+      const etag = headers.get("etag");
+      // A pod with ACP takes only the version that was read.
+      await this.ask(rules, {
+        method: "DELETE",
+        ...(etag && !etag.startsWith("W/") && { headers: { "if-match": etag } }),
+      });
+    } catch {
+      // There are none, or they stay with a folder that is about to be emptied.
+    }
   }
   /** Clears away comments that are in the board now. One that stays is tried again another time. */
   async clear(names: readonly string[]): Promise<void> {

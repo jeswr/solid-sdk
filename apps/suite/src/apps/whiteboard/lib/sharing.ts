@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+import { wacView } from "../../../lib/wac-view";
 import { DependentSharingAdapter } from "../../../shell/share/dependent-adapter";
 import {
   ShareError,
@@ -39,7 +40,7 @@ class BoardWithRemarks implements SharingAdapter {
   private async prepare(signal: AbortSignal) {
     if (this.talk) return;
     const folder = remarksOf(this.board);
-    const { fetch } = this.session;
+    const fetch = wacView(this.session.fetch, this.session.storageUrl);
     const { status } = await fetch(folder, { method: "HEAD", cache: "no-store", signal });
     if (status === 404) {
       // A board that can't be shared needs no folder.
@@ -57,16 +58,15 @@ class BoardWithRemarks implements SharingAdapter {
     }
     // Gives a folder without an access document its own, for its owner alone. One that has it is
     // read together with the board: on its own it is not one that sharing understands.
-    const own = await fetch(`${folder}.acl`, { method: "HEAD", cache: "no-store", signal });
-    if (own.status === 404)
-      try {
-        await this.files.load(folder, signal);
-      } catch {
-        // Its access can't be told apart from that of the boards folder. Nobody has been let into it
-        // to comment, so the board is shared without that.
-        signal.throwIfAborted();
-        return;
-      }
+    try {
+      const own = await fetch(`${folder}.acl`, { method: "HEAD", cache: "no-store", signal });
+      if (own.status === 404) await this.files.load(folder, signal);
+    } catch {
+      // Its access can't be read, or told apart from that of the boards folder. Nobody has been let
+      // into it to comment, so the board is shared without that.
+      signal.throwIfAborted();
+      return;
+    }
     this.talk = new VerifiedWacSharingAdapter({ ...this.session, commentsUrl: folder });
   }
   private at(url: string) {

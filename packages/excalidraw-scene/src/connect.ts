@@ -19,7 +19,14 @@ import {
 } from "./operations.js";
 import { validateScene } from "./parse.js";
 import { POLYGONS, polygonOf } from "./shapes.js";
-import type { Bounds, Point, Revision, Scene, SceneElement } from "./types.js";
+import {
+  type Bounds,
+  FRAME_TYPES,
+  type Point,
+  type Revision,
+  type Scene,
+  type SceneElement,
+} from "./types.js";
 
 /** The width of one row of text. Browsers pass a real measurement; the default is an estimate. */
 export type Measure = (row: string, style: { fontSize?: number; fontFamily?: unknown }) => number;
@@ -52,6 +59,8 @@ export const canAttach = (e: SceneElement) =>
   !e.containerId &&
   (["rectangle", "ellipse", "diamond", "text", "image"].includes(e.type) ||
     polygonOf(e) !== undefined);
+
+const isFrameType = (type: string) => (FRAME_TYPES as readonly string[]).includes(type);
 
 /** What a shape says is attached to it, without entries that name nothing. */
 export const boundLinks = (e: SceneElement): Link[] =>
@@ -450,7 +459,9 @@ function routeElbow(
   const usual = elbowRoute(from.box, to.box, gaps);
   const others = cornerRoutes(from.box, to.box, gaps);
   const inTheWay = others.length
-    ? [...shapes.values()].filter((e) => e !== from.shape && e !== to.shape).map(elementBounds)
+    ? [...shapes.values()]
+        .filter((e) => canAttach(e) && e !== from.shape && e !== to.shape)
+        .map(elementBounds)
     : [];
   // Round by one corner when the usual path would go through another shape.
   const { points, sides } =
@@ -461,13 +472,17 @@ function routeElbow(
     if (shape && polygonOf(shape) && encloses(shape, middle(box), GAP))
       points[at] = clip(shape, middle(box), points[at] as Point, GAP);
   }
+  const patch: Partial<SceneElement> = {};
+  // Excalidraw holds an elbow arrow to a place on the shape's edge, and lets go of one without it.
+  for (const [i, { end, binding, shape }] of ends.entries()) {
+    const side = sides[i] as Point;
+    const held = binding?.fixedPoint as unknown[] | undefined;
+    if (shape && !side.every((n, axis) => held?.[axis] === n))
+      patch[end] = { ...binding, fixedPoint: [...side] };
+  }
   const same =
     points.length === old.length && points.every((p, i) => apart(p, old[i] as Point) < 0.01);
-  if (same) return null;
-  const patch: Partial<SceneElement> = {};
-  // Excalidraw holds an elbow arrow to a place on the shape's edge.
-  for (const [i, { end, binding, shape }] of ends.entries())
-    if (shape) patch[end] = { ...binding, fixedPoint: [...(sides[i] as Point)] };
+  if (same) return Object.keys(patch).length ? patch : null;
   return { ...patch, ...pathThrough(points) };
 }
 /** Gives an arrow corners, a bend, or neither. */
@@ -500,6 +515,7 @@ export function shapeArrow(
         ...(elbow ? {} : { ...loosen("startBinding"), ...loosen("endBinding") }),
         elbowed: elbow,
         fixedSegments: null,
+        ...(e.type === "arrow" ? { startIsSpecial: null, endIsSpecial: null } : {}),
         customData: elbow ? { ...data, route: ELBOW_DATA } : data,
         roundness: shape === "curved" ? { type: 2 } : null,
         ...pathThrough(
@@ -575,7 +591,12 @@ export function followArrows(scene: Scene, ids: readonly string[], revision: Rev
     return bound.length > 0 && (chosen.has(e.id) || bound.some((id) => chosen.has(id)));
   });
   if (!attached.length) return scene;
-  const shapes = new Map(scene.elements.filter(canAttach).map((e) => [e.id, e]));
+  // Excalidraw also attaches arrows to sections and web pages, which none is drawn to here.
+  const shapes = new Map(
+    scene.elements
+      .filter((e) => canAttach(e) || (isRenderable(e) && isFrameType(e.type)))
+      .map((e) => [e.id, e]),
+  );
   const patches = new Map<string, Partial<SceneElement>>();
   for (const e of attached) {
     const patch = (e.points as Point[]).length > 1 && route(e, shapes);

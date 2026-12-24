@@ -778,6 +778,7 @@ it("sends the last edit to someone else's board before letting go of their pod",
       session={other}
       headerSlot={null}
       onBack={() => {}}
+      onOpened={() => {}}
       onCopy={() => {}}
     />,
   );
@@ -790,6 +791,51 @@ it("sends the last edit to someone else's board before letting go of their pod",
   await vi.waitFor(() => expect(order).toContain("let go"));
   // The board, its canvas and the folder of comments.
   expect(order).toEqual(["saved", "let go", "let go", "let go"]);
+});
+
+it.each([
+  ["takes the board away", 403, "isn’t shared with you any more"],
+  ["only lets it be read", 200, "You can no longer change this board"],
+])("closes an open board when its owner %s, and offers the last edit", async (_, status, says) => {
+  // The board used to stay open, saying again and again that it could not be saved.
+  const id = "https://bob.example/whiteboards/b1.ttl";
+  const files = [id, id.replace(".ttl", ".excalidraw")] as const;
+  const description = describeScene(id, { sceneDocument: files[1], title: "Bob’s plan" } as never);
+  let over = false;
+  const signedIn = (async (url: RequestInfo | URL, init: RequestInit = {}) => {
+    if (over && (init.method === "PUT" || status === 403))
+      return new Response("no", { status: 403 });
+    if (String(url).endsWith("/")) return new Response("no", { status: 403 });
+    return String(url) === id
+      ? new Response(await description, { headers: { "content-type": "text/turtle" } })
+      : new Response(serializeScene(board.scene), {
+          headers: { etag: '"1"', "wac-allow": over ? 'user="read"' : 'user="read write"' },
+        });
+  }) as typeof fetch;
+  vi.stubGlobal("fetch", async () => new Response("no", { status: 401 }));
+  const [onOpened, onCopy] = [vi.fn(), vi.fn()];
+  render(
+    <SharedBoardView
+      files={files}
+      session={
+        { ...session, fetch: signedIn, grantResource: async () => ({ revoke() {} }) } as never
+      }
+      headerSlot={null}
+      onBack={() => {}}
+      onOpened={onOpened}
+      onCopy={onCopy}
+    />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: /with (my|your) account/i }));
+  await screen.findByRole("application", { name: "Whiteboard canvas" });
+  expect(onOpened).toHaveBeenLastCalledWith(id, "Bob’s plan");
+  over = true;
+  draw();
+  expect(await screen.findByText(new RegExp(says), {}, { timeout: 5000 })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^Rectangle/ })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Keep them as my own board" }));
+  const [title, scene] = onCopy.mock.calls[0] as [string, Board["scene"]];
+  expect([title, scene.elements.length]).toEqual(["Bob’s plan — copy", 2]);
 });
 
 it("can only be looked at when its owner lets anyone read it, and is never saved", async () => {
@@ -810,6 +856,7 @@ it("can only be looked at when its owner lets anyone read it, and is never saved
       session={{ ...session, fetch: vi.fn() } as never}
       headerSlot={null}
       onBack={() => {}}
+      onOpened={() => {}}
       onCopy={() => {}}
     />,
   );
