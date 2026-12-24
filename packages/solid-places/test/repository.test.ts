@@ -16,7 +16,7 @@ import {
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { describe, expect, it, vi } from "vitest";
-import { entities, type PlaceData, type PlacesSnapshot } from "../src/model.js";
+import { entities, missingLists, type PlaceData, type PlacesSnapshot } from "../src/model.js";
 import {
   createPlacesRepository,
   type DeletedRecord,
@@ -1312,16 +1312,53 @@ describe("documents name the server-assigned location (C18)", () => {
       await f.repo.importTimeline(waypoint);
       await f.repo.importTimeline(listed("Favourites"));
       const [before] = (await f.repo.load()).places;
-      await f.repo.savePlace(before!, { name: "Our hut" });
+      const ours = await f.repo.savePlace(before!, {
+        name: "Our hut",
+        notes: "Key under the mat",
+        category: "home",
+        saved: false,
+        latitude: 51,
+      });
       await f.repo.importTimeline(listed("Want to go", "favourites"));
       const [after, ...others] = (await f.repo.load()).places;
       expect(others).toEqual([]);
-      expect(after!.data.name).toBe("Our hut");
-      expect([...after!.data.lists!].sort()).toEqual(["Favourites", "Want to go"]);
-      // Nothing is written when there is nothing to add.
-      await f.repo.importTimeline(listed("want to go"));
+      const { lists, modified, ...rest } = after!.data;
+      const { lists: _lists, modified: _modified, ...wanted } = ours.data;
+      expect(rest).toEqual(wanted);
+      expect([...lists!].sort()).toEqual(["Favourites", "Want to go"]);
+      // With nothing to add, it asks no more of the server than a file without lists.
+      const requests = async (file: typeof waypoint) => {
+        vi.mocked(f.storage.read).mockClear();
+        await f.repo.importTimeline(file);
+        return vi.mocked(f.storage.read).mock.calls.length;
+      };
+      expect(await requests(listed("want to go"))).toBe(await requests(waypoint));
       expect((await f.repo.load()).places[0]!.etag).toBe(after!.etag);
     }
+  });
+  it("knows a list by its name, however its letters are written, and stops at twenty", () => {
+    expect(missingLists(["A", "a", "Cafe\u0301"], ["Caf\u00e9", "b", "B", "A"])).toEqual(["B"]);
+    const many = Array.from({ length: 19 }, (_, index) => `${index}`);
+    expect(missingLists(many, ["x", "y"])).toEqual(["x"]);
+    expect(missingLists([...many, "x", "z"], ["y"])).toEqual([]);
+  });
+  it("adds a list on top of a change made elsewhere in the same moment, and gives up after two", async () => {
+    const f = await fixture();
+    await f.repo.initialize();
+    await f.repo.importTimeline(waypoint);
+    const file = {
+      ...waypoint,
+      places: waypoint.places.map(({ id, data }) => ({ id, data: { ...data, lists: ["Tea"] } })),
+    };
+    const overtaken = async () => {
+      throw new StorageError("precondition-failed", { url: "", method: "PUT", status: 412 });
+    };
+    vi.mocked(f.storage.write).mockImplementationOnce(overtaken);
+    await f.repo.importTimeline(file);
+    expect((await f.repo.load()).places[0]!.data.lists).toEqual(["Tea"]);
+    file.places[0]!.data.lists = ["Coffee"];
+    vi.mocked(f.storage.write).mockImplementationOnce(overtaken).mockImplementationOnce(overtaken);
+    await expect(f.repo.importTimeline(file)).rejects.toThrow("precondition-failed");
   });
   it("still finds a place that was imported before keys were kept", async () => {
     const f = await renamed();

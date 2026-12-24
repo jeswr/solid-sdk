@@ -6,7 +6,7 @@ import { localDay, type PlacesSnapshot, type UnplacedPlace } from "@jeswr/solid-
 import { Button, EmptyState, Input, Label, toast } from "@jeswr/suite-ui";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { plural } from "../lib/format";
-import { inList } from "../lib/lists";
+import { inList, listNames, MAX_EACH } from "../lib/lists";
 import type { PlacesController } from "../state/controller";
 
 /** A list this long is found one by one, so more would only slow the page. */
@@ -36,6 +36,7 @@ export function ImportView({
     controller.getSnapshot,
   );
   const { preview, stage, progress, error, filename } = state.import;
+  const [joined, setJoined] = useState("");
   const left = useRef(false);
   useEffect(() => {
     left.current = false;
@@ -179,6 +180,9 @@ export function ImportView({
                 Google leaves most positions out of its lists. Find a place to look it up, or to
                 paste its link, and save it with its notes.
               </p>
+              <p role="status" className="sr-only">
+                {joined && `${joined} is in the list now.`}
+              </p>
               <ul className="pl-unplaced" aria-label="Places without a position">
                 {unplaced.slice(0, SHOWN).map((place) => {
                   const same = known.get(place.name.toLowerCase()) ?? [];
@@ -187,20 +191,26 @@ export function ImportView({
                   );
                   // With several of one name, only the person knows which one is meant.
                   const only = same.length === 1 ? same[0] : undefined;
+                  const full = !!only && listNames(only.data).length >= MAX_EACH;
                   return (
-                    <li key={place.name}>
+                    <li key={place.name} tabIndex={-1}>
                       <span>{place.name}</span>
                       {missing.some((lists) => !lists.length) ? (
                         <span className="pl-muted">Saved</span>
                       ) : (
                         <span className="pl-actions">
-                          {only && (
+                          {only && !full && (
                             <Button
                               variant="outline"
                               size="sm"
                               disabled={offline}
-                              aria-label={`Add your saved ${place.name} to ${missing[0]?.join(" and ")}`}
-                              onClick={() => addToLists(only.url, missing[0] as string[])}
+                              aria-label={`Add to list ${missing[0]?.join(" and ")}: ${place.name}`}
+                              onClick={(event) => {
+                                // The button goes once the place is in the list.
+                                setJoined(place.name);
+                                event.currentTarget.closest("li")?.focus();
+                                addToLists(only.url, missing[0] as string[]);
+                              }}
                             >
                               Add to list
                             </Button>

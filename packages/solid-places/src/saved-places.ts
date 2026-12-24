@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
-import { mergeLists } from "./model.js";
+import { missingLists } from "./model.js";
 import {
   haversine,
   IMPORT_LIMITS,
@@ -46,7 +46,10 @@ function collector() {
       ]);
       const twin = places.get(id);
       if (twin) {
-        if (lists.length) twin.data.lists = mergeLists(twin.data.lists ?? [], lists);
+        if (lists.length) {
+          const known = twin.data.lists ?? [];
+          twin.data.lists = [...known, ...missingLists(known, lists)];
+        }
         return;
       }
       places.set(id, {
@@ -150,10 +153,10 @@ const LINKED =
   /(?:!3d|\/@|\/search\/|[?&](?:q|query|ll)=)([+-]?\d{1,3}\.\d+)(?:!4d|,|%2C)([+-]?\d{1,3}\.\d+)/i;
 /** The names of lists, each once whatever its capitals. "Saved" is the star, which is no list. */
 const listsOf = (names: readonly string[]) =>
-  mergeLists(
-    [],
+  missingLists(
+    ["Saved"],
     names.flatMap((item) => text(item.replace(/\s+/g, " "), 60) ?? []),
-  ).filter((name) => name.toLowerCase() !== "saved");
+  );
 
 /**
  * One list of saved places as Google Takeout writes it: Title, Note, URL, Tags and Comment. The
@@ -167,7 +170,7 @@ export function parseCsvPlaces(source: string, filename: string): TimelineImport
   const list = filename
     .replace(/^.*[\\/]/, "")
     .replace(/\.csv$/i, "")
-    .replace(/ ?\(\d{1,3}\)$/, "");
+    .replace(/ ?\([1-9]\)$/, "");
   let columns: Map<string, number> | undefined;
   let before = 0;
   for (const cells of csvRows(source)) {
@@ -192,10 +195,11 @@ export function parseCsvPlaces(source: string, filename: string): TimelineImport
     if (at) found.place(at, name, text(read("address"), ADDRESS), notes, lists);
     else if (name) {
       const twin = unplaced.get(name.toLowerCase());
+      const known = twin?.lists ?? [];
       unplaced.set(name.toLowerCase(), {
         name,
         ...(notes || twin?.notes ? { notes: notes ?? twin?.notes } : {}),
-        lists: mergeLists(twin?.lists ?? [], lists),
+        lists: [...known, ...missingLists(known, lists)],
       });
     } else found.skip();
   }

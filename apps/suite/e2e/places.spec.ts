@@ -949,7 +949,7 @@ test("imports a list from Google Takeout, and helps to find what has no position
   await expect(page.getByText("and joins the lists in this file")).toBeVisible();
   await page.getByRole("button", { name: "Import", exact: true }).click();
   await expect(page.getByRole("button", { name: "Imported" })).toBeVisible();
-  await page.getByRole("button", { name: "Add your saved Heron bridge to Favourites" }).click();
+  await page.getByRole("button", { name: "Add to list Favourites: Heron bridge" }).click();
   await expect(page.getByRole("list", { name: "Places without a position" })).toContainText(
     "Heron bridgeSaved",
   );

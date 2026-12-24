@@ -26,7 +26,7 @@ import placesModel from "./generated/model.js";
 import {
   entities,
   type JourneyData,
-  mergeLists,
+  missingLists,
   PLACE_CLASS,
   type PlaceData,
   type PlacesSnapshot,
@@ -723,16 +723,16 @@ export function createPlacesRepository(
     /** Put a deleted document back under its own name, word for word where it can have it. */
     original?: { url: string; body?: string | undefined },
     /** Told the address of a record that was there already. It is left as it is. */
-    found: (url: string) => void = () => {},
+    found: (stored: AnyRecord) => void = () => {},
   ) {
     signal?.throwIfAborted();
     await verifyPrivacy(parent);
     const url = original?.url ?? new URL(`${await importId(id)}.ttl`, parent).href;
     if (await head(url)) {
       const value = await resource(url);
-      if (!entities[kind].parse(url, value.dataset))
-        throw new Error("Import identifier conflicts with existing data");
-      found(url);
+      const stored = entities[kind].parse(url, value.dataset);
+      if (!stored) throw new Error("Import identifier conflicts with existing data");
+      found(stored);
       return url;
     }
     // A server that chose its own name for an earlier import leaves nothing at the derived name.
@@ -740,7 +740,7 @@ export function createPlacesRepository(
     const earlier =
       !original && renamed.find((record) => sameImportedRecord(kind, record.data, data));
     if (earlier) {
-      found(earlier.url);
+      found(earlier.data);
       return earlier.url;
     }
     const serialize = (target: string) =>
@@ -812,20 +812,28 @@ export function createPlacesRepository(
     } catch (error) {
       if (!(error instanceof StorageError && error.code === "conflict")) throw error;
       const existing = await resource(url);
-      if (!entities[kind].parse(url, existing.dataset))
-        throw new Error("Import identifier conflicts with existing data");
-      found(url);
+      const stored = entities[kind].parse(url, existing.dataset);
+      if (!stored) throw new Error("Import identifier conflicts with existing data");
+      found(stored);
       return url;
     }
   }
   /** Put a place in the lists that a file names too. Everything else about it stays. */
-  async function addToLists(url: string, names: readonly string[]) {
+  async function addToLists(url: string, names: readonly string[], again = true): Promise<void> {
     const { dataset, etag } = await resource(url);
     // The import has just read it as a place.
     const data = entities.Place.parse(url, dataset) as PlaceData;
-    const before = data.lists ?? [];
-    const lists = mergeLists(before, names);
-    if (lists.length > before.length) await savePlace({ url, data, etag }, { lists });
+    const lists = data.lists ?? [];
+    try {
+      await savePlace({ url, data, etag }, { lists: [...lists, ...missingLists(lists, names)] });
+    } catch (error) {
+      // Changed elsewhere in that moment: this goes on top of the newer version.
+      const overtaken =
+        error instanceof PlacesChangedError ||
+        (error instanceof StorageError && error.code === "precondition-failed");
+      if (!again || !overtaken) throw error;
+      await addToLists(url, names, false);
+    }
   }
   async function importTimeline(
     input: TimelineImport,
@@ -846,7 +854,7 @@ export function createPlacesRepository(
       signal?.throwIfAborted();
     };
     for (const place of input.places) {
-      let known = false;
+      let missing: string[] = [];
       const url = await createRecord(
         collection,
         place.id,
@@ -854,12 +862,12 @@ export function createPlacesRepository(
         { ...place.data, importKey: place.id },
         signal,
         undefined,
-        () => {
-          known = true;
+        (stored) => {
+          missing = missingLists((stored as PlaceData).lists ?? [], place.data.lists ?? []);
         },
       );
       placeUrls.set(place.id, url);
-      if (known && place.data.lists?.length) await addToLists(url, place.data.lists);
+      if (missing.length) await addToLists(url, missing);
       await checkpoint();
     }
     for (const visit of input.visits) {

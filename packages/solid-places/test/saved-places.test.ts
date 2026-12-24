@@ -213,7 +213,7 @@ describe("a list from Google Takeout as CSV", () => {
   it("names no list after a second download of the file, or after the star", () => {
     const lists = (name: string) => list("Title,URL\nPier,\n", name).unplaced?.[0]?.lists;
     expect(lists("Want to go (1).csv")).toEqual(["Want to go"]);
-    expect(lists("Want to go(12).csv")).toEqual(["Want to go"]);
+    expect(lists("Route (66).csv")).toEqual(["Route (66)"]);
     expect(lists("Porto (2027).csv")).toEqual(["Porto (2027)"]);
     expect(lists("Saved.csv")).toEqual([]);
     const pier = "Pier,https://www.google.com/maps/search/52.1%2C1.5";

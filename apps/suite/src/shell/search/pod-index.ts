@@ -9,7 +9,7 @@ import { NS } from "@jeswr/suite-vocab";
 import type { DatasetCore } from "@rdfjs/types";
 import { inLeftOutApp } from "../../lib/left-out-apps";
 import { SearchIndex } from "../../lib/search";
-import { bookingTitle, isReference } from "./bookings";
+import type { BookingWords } from "./bookings";
 import type { PodResult } from "./pod-results";
 
 export const rdfContentType =
@@ -64,6 +64,8 @@ const WORKING_DATA = [
   // Signed JSON-LD whose vocabulary is on the web, which the suite does not load to read it.
   /^wallet\/credentials\//u,
 ];
+/** Bookings kept in Trips. Those in mail say what the sender chose, so they are left as they are. */
+const BOOKING = /^trips\/reservations\/[^/]+$/u;
 /** The two documents of a spreadsheet: its name and dates, and its cells. */
 const WORKBOOK = /^((?:pod-)?sheets\/[^/]+\/)(?:index\.ttl|workbook\.json)$/u;
 /** In these apps' folders people browse real files; in the others the names are the app's own. */
@@ -104,7 +106,7 @@ export function describeDocument(url: string, dataset: DatasetCore): Map<string,
     if (
       literal &&
       TEXT_TYPES.has(literal.datatype.value) &&
-      (isText(literal.value) || LABELS.includes(predicate.value) || isReference(predicate))
+      (isText(literal.value) || LABELS.includes(predicate.value))
     )
       texts.add(plainText(literal.value));
     if (subject.termType !== "NamedNode" || subject.value.split("#")[0] !== url) continue;
@@ -127,10 +129,6 @@ export function describeDocument(url: string, dataset: DatasetCore): Map<string,
       known.item.types = [...known.item.types, object.value];
   }
   const main = [`${url}#it`, `${url}#this`, url].filter((iri) => subjects.has(iri));
-  for (const iri of main) {
-    const item = subjects.get(iri)?.item;
-    if (item && !item.title) item.title = bookingTitle(iri, item.types, dataset) ?? "";
-  }
   const named = (iri: string) => !!subjects.get(iri)?.item.title;
   const chosen = main.find(named);
   const ids = chosen
@@ -154,6 +152,8 @@ export function describeDocument(url: string, dataset: DatasetCore): Map<string,
 }
 
 export class PodIndex {
+  /** Reads a booking, once the code for it has loaded. */
+  readBooking: ((url: string, dataset: DatasetCore) => BookingWords | undefined) | undefined;
   readonly #root: string;
   readonly #text = new SearchIndex();
   readonly #items = new Map<string, IndexedItem>();
@@ -235,6 +235,13 @@ export class PodIndex {
   /** `text` is what the item says in a file of its own, such as the cells of a spreadsheet. */
   describe(entry: Entry, dataset: DatasetCore, text = ""): void {
     const items = describeDocument(entry.url, dataset);
+    const booking =
+      BOOKING.test(entry.url.slice(this.#root.length)) && this.readBooking?.(entry.url, dataset);
+    if (booking) {
+      const [iri = `${entry.url}#it`, item] = [...items][0] ?? [];
+      const body = [item?.body, ...booking.words].filter(Boolean).join(" · ").slice(0, MAX_BODY);
+      items.set(iri, { types: [], ...item, title: booking.title, body });
+    }
     if (text)
       for (const item of items.values())
         item.body = [item.body, text].filter(Boolean).join(" · ").slice(0, MAX_BODY);

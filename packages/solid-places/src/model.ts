@@ -45,11 +45,10 @@ export async function serializeRecord(
 
 /** How many lists one place can be in. */
 export const MAX_LISTS_EACH = 20;
-/** The names in `lists` with those of `more` after them, each once whatever its capitals. */
-export function mergeLists(lists: readonly string[], more: readonly string[]): string[] {
-  const names = new Map(lists.map((name) => [name.toLowerCase(), name]));
-  for (const name of more)
-    if (names.size < MAX_LISTS_EACH && !names.has(name.toLowerCase()))
-      names.set(name.toLowerCase(), name);
-  return [...names.values()];
+const listKey = (name: string) => name.normalize().toLowerCase();
+/** Which of `names` a place in `lists` isn't in yet, as many as it has room for. */
+export function missingLists(lists: readonly string[], names: readonly string[]): string[] {
+  const missing = new Map(names.map((name) => [listKey(name), name.normalize()]));
+  for (const name of lists) missing.delete(listKey(name));
+  return [...missing.values()].slice(0, Math.max(0, MAX_LISTS_EACH - lists.length));
 }

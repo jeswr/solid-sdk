@@ -375,7 +375,7 @@ it("lists the places a file has no position for, and which of them are there by 
   expect(text()).not.toContain("Nothing to import");
   expect(document.querySelectorAll(".pl-unplaced button")).toHaveLength(3);
   // One that is saved already can join the list it is in here, or be another place of that name.
-  await click(named(`Add your saved ${place.data.name} to Want to go and Tea`));
+  await click(named(`Add to list Want to go and Tea: ${place.data.name}`));
   expect(addToLists).toHaveBeenCalledExactlyOnceWith(place.url, ["Want to go", "Tea"]);
   expect(named(`Find ${place.data.name}`)).toBeDefined();
   await click(named("Find Heron bridge"));
