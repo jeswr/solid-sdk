@@ -422,7 +422,7 @@ function DropdownItems({ entries }: { entries: readonly MenuEntry[] }) {
       <DropdownMenuSeparator key={`sep-${index}`} />
     ) : "submenu" in entry ? (
       <DropdownMenuSub key={entry.id}>
-        <DropdownMenuSubTrigger>
+        <DropdownMenuSubTrigger className="gap-2">
           <entry.icon aria-hidden="true" size={16} />
           {entry.label}
         </DropdownMenuSubTrigger>
@@ -491,7 +491,7 @@ function ContextItems({ entries }: { entries: readonly MenuEntry[] }) {
       <ContextMenuSeparator key={`sep-${index}`} />
     ) : "submenu" in entry ? (
       <ContextMenuSub key={entry.id}>
-        <ContextMenuSubTrigger>
+        <ContextMenuSubTrigger className="gap-2">
           <entry.icon aria-hidden="true" size={16} />
           {entry.label}
         </ContextMenuSubTrigger>

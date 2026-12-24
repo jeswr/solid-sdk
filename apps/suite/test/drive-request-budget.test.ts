@@ -108,3 +108,63 @@ it("a read that failed is not used again by the next check", async () => {
   await renameItem(client, item, "again.txt").catch(() => undefined);
   expect(pod.pod.has(`${HOME}again.txt`)).toBe(true);
 });
+
+/** The same pod on a server that names access documents after their items, as real servers do. */
+function named(suffix = ".acl", except?: string): typeof globalThis.fetch {
+  return async (input, init) => {
+    const url = String(input);
+    const response = await pod.fetch(
+      url.endsWith(suffix) ? `${url.slice(0, -suffix.length)}.policy` : input,
+      init,
+    );
+    const link = response.headers.get("link");
+    if (!link || url === except) return response;
+    const headers = new Headers(response.headers);
+    headers.set("link", link.replace(".policy>", `${suffix}>`));
+    return new Response(response.body, { status: response.status, headers });
+  };
+}
+
+it("where names tell access documents apart, a change costs the same in a large pod", async () => {
+  client = createSolidDriveClient({ storageUrl: ROOT, fetch: named(), webId: OWNER });
+  const trash = async (name: string) =>
+    spent(async () =>
+      trashItems(client, DRIVE, [await client.stat(`${HOME}${name}`)], { webId: OWNER }),
+    );
+  await fill(HOME, 3);
+  await trash("filler-0.txt");
+  const few = await trash("filler-1.txt");
+  await fill(PRIVATE, 200);
+  const many = await trash("filler-2.txt");
+  // The trash entry that the deletion in between left behind.
+  expect(many - few).toBeLessThanOrEqual(6);
+  const names = () => pod.calls.filter(({ url }) => url.startsWith(`${PRIVATE}filler-`));
+  expect(names()).toEqual([]);
+  // Nothing is ever written to such a name, whatever the server says about it.
+  await expect(uploadFile(client, HOME, new Blob(["x"]), "b.txt.acl", "fail")).rejects.toThrow();
+  expect(pod.pod.has(`${HOME}b.txt.acl`)).toBe(false);
+});
+
+it.each([
+  ["the storage", ROOT],
+  ["a folder on the way", HOME],
+])("one other name, for %s, and the whole pod is read as before", async (_what, except) => {
+  const other = createSolidDriveClient({
+    storageUrl: ROOT,
+    fetch: named(".acl", except),
+    webId: OWNER,
+  });
+  await fill(PRIVATE, 5);
+  pod.calls.length = 0;
+  await other
+    .write(
+      `${HOME}new.txt`,
+      "x",
+      { contentType: "text/plain", ifNoneMatch: "*" },
+      {
+        kind: "protect-ancestors",
+      },
+    )
+    .catch(() => undefined);
+  expect(pod.calls.filter(({ url }) => url.startsWith(`${PRIVATE}filler-`)).length).toBe(5);
+});

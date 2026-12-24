@@ -532,8 +532,14 @@ function itemFromResource(resource: Resource, knownType: string | undefined): Dr
   };
 }
 
+/** The ways that servers name an item's access document after the item itself. */
+const ACCESS_NAME = /^(?:\.ac[lr]|\?ext=ac[lr])$/i;
+
 /** A target's headers cannot say whether it is another resource's absent ACL.
- * Discover the storage namespace before ordinary mutations, rather than relying
+ * A server that names access documents after their items, with an ending that no
+ * content may have here (`assertContentDestination`), answers that by the name alone.
+ * The storage and every folder above the targets have to say so, each time. For any
+ * other server, discover the storage namespace before ordinary mutations, rather than relying
  * on which access panes this client happened to open. Custom endpoints may live
  * outside their protected resource's folder. Incomplete discovery fails closed.
  * This is preflight hydration; commitHttp still owns every final identity check.
@@ -588,8 +594,28 @@ export async function discoverContentTargets(
     access.captureEndpoint(url, headers.value)(listing.value.headers);
     return listing.value.members;
   };
+  const isNamed = (url: string, headers: Headers): boolean => {
+    const endpoint = access.discover(url, headers, true);
+    return endpoint?.startsWith(url) === true && ACCESS_NAME.test(endpoint.slice(url.length));
+  };
+  /** Whether a name is enough to tell an access document from content on this server. */
+  const namesAccessDocuments = async (root: Headers): Promise<boolean> => {
+    if (!isNamed(storageUrl, root)) return false;
+    const above = new Set<string>();
+    for (const target of targets)
+      for (let folder = parentOf(target); folder?.startsWith(storageUrl); folder = parentOf(folder))
+        if (folder !== storageUrl) above.add(folder);
+    const named = await mapConcurrent([...above], async (folder) => {
+      const response = await http(folder, { method: "HEAD", cache: "no-store" });
+      // A folder that is still to be made says nothing yet.
+      if (response.status === 404 || response.status === 410) return true;
+      return response.ok && isNamed(folder, response.headers);
+    });
+    return named.every(Boolean);
+  };
   try {
     const root = await head(storageUrl);
+    if (await namesAccessDocuments(root)) return;
     // Every item is still visited, but a level at a time: one request in a row per item made
     // each write wait longer the more the pod held. Eight at once, so at most sixteen requests.
     if (root.get("x-solid-demo-access-control") !== "none")
