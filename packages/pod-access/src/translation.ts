@@ -85,6 +85,7 @@ export function translatePolicy(
     explanation: string,
     options: OptionId[],
     suffix: string,
+    group?: ReportItem["group"],
   ): OptionId => {
     const item = reportItem(
       kind,
@@ -94,6 +95,7 @@ export function translatePolicy(
       (context.scopeId ?? "") + suffix,
       sourceRuleTurtle,
     );
+    if (group) item.group = group;
     report.push(item);
     return resolutions?.[item.id] ?? item.recommended;
   };
@@ -169,6 +171,7 @@ export function translatePolicy(
           `ACP has no WAC groups. Publicly readable current members: ${members ? members.join(", ") || "(empty)" : "unavailable within the source pod fence"}.`,
           members ? ["skip", "expand", "abort"] : ["skip", "abort"],
           `${ruleIndex}:${group}`,
+          { url: group, ...(members ? { members } : {}) },
         );
         clauses = clauses.flatMap((clause) => {
           if (!clause.some((s) => s.kind === "group" && s.group === group)) return [clause];

@@ -1983,6 +1983,9 @@ importers:
 
   apps/pod-migrator:
     dependencies:
+      '@jeswr/app-session':
+        specifier: workspace:*
+        version: link:../../packages/app-session
       '@jeswr/app-shell':
         specifier: workspace:*
         version: link:../../packages/app-shell
@@ -1995,15 +1998,18 @@ importers:
       '@jeswr/pod-access':
         specifier: workspace:*
         version: link:../../packages/pod-access
+      '@jeswr/pod-auth':
+        specifier: workspace:*
+        version: link:../../packages/pod-auth
       '@jeswr/pod-export':
         specifier: workspace:*
         version: link:../../packages/pod-export
-      '@jeswr/solid-auth-core':
-        specifier: workspace:*
-        version: link:../../packages/solid-auth-core
       '@jeswr/storage-capabilities':
         specifier: workspace:*
         version: link:../../packages/storage-capabilities
+      '@jeswr/suite-ui':
+        specifier: workspace:*
+        version: link:../../packages/suite-ui
       '@solid/object':
         specifier: 0.6.0
         version: 0.6.0

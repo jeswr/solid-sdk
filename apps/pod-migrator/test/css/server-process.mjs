@@ -20,7 +20,7 @@ Server.prototype.listen = function loopbackListen(...args) {
   return Reflect.apply(listen, this, [{ port: args[0], host: "127.0.0.1" }, ...args.slice(1)]);
 };
 
-const [config, port, directory] = process.argv.slice(2);
+const [config, port, directory, base = `http://localhost:${port}/`] = process.argv.slice(2);
 let app;
 let stopping = false;
 async function stop() {
@@ -46,7 +46,7 @@ try {
     config,
     shorthand: {
       port: Number(port),
-      baseUrl: `http://localhost:${port}/`,
+      baseUrl: base,
       rootFilePath: directory,
       loggingLevel: process.env.CSS_DEBUG ? "warn" : "error",
     },
