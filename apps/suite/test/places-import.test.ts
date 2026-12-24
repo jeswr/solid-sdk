@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.6
 import { IMPORT_LIMITS } from "@jeswr/solid-places";
 import { expect, it, vi } from "vitest";
 import { sampleWeek } from "../src/apps/places/demo/sample";
@@ -34,6 +35,7 @@ it("refuses a zip or oversized file before creating a worker", async () => {
   await expect(readTimeline(new File(["zip"], "Takeout.zip"), signal, make)).rejects.toThrow(
     /extract/i,
   );
+  await expect(readTimeline(new File(["x"], "notes.pdf"), signal, make)).rejects.toThrow(".gpx");
   expect(make).not.toHaveBeenCalled();
 });
 it("cancels before and during parsing", async () => {

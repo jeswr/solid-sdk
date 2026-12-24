@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import { prepareCalendar } from "./fixtures";
+import { prepareCalendar, saved } from "./fixtures";
 
 // The demo seed is relative to "today": Sunday 1 Nov 2026, in a Monday-start week.
 test.use({ locale: "en-GB", timezoneId: "Europe/London" });
@@ -58,7 +58,7 @@ test("moves a timed event to another day and time in week view", async ({ page }
   ).toHaveCount(0);
   // The drag did not open details, and the move is persisted to the pod.
   await expect(page.getByRole("button", { name: "Close event details" })).toHaveCount(0);
-  await expect(page.locator(".cal-sync-status")).toHaveText("Saved");
+  await saved(page);
   await page.reload();
   await expect(page.getByText(/events loaded/)).toBeAttached();
   await expect(moved).toBeVisible();
@@ -152,7 +152,7 @@ test('moves one occurrence of a recurring event with "This event"', async ({ pag
   await expect(standUp("2026-10-26")).toHaveAccessibleName("Team stand-up, 09:30–09:45, Work");
   await expect(standUp("2026-10-30")).toHaveAccessibleName("Team stand-up, 09:30–09:45, Work");
   await expect(announcement(page)).toHaveText("Moved Team stand-up to Wed 28 Oct, 10:30");
-  await expect(page.locator(".cal-sync-status")).toHaveText("Saved");
+  await saved(page);
   await page.reload();
   await expect(page.getByText(/events loaded/)).toBeAttached();
   await expect(standUp("2026-10-28")).toHaveCount(1);

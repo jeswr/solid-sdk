@@ -142,13 +142,13 @@ export function dropAnnouncement(
   kind: DragKind,
   timeZone: string,
 ): string {
-  const day = new Intl.DateTimeFormat("en-GB", {
+  const day = new Intl.DateTimeFormat(undefined, {
     weekday: "short",
     day: "numeric",
     month: "short",
     timeZone: typeof next.start === "string" ? "UTC" : timeZone,
   });
-  const time = new Intl.DateTimeFormat("en-GB", {
+  const time = new Intl.DateTimeFormat(undefined, {
     hour: "2-digit",
     minute: "2-digit",
     timeZone,

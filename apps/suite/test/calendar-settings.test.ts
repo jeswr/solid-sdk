@@ -43,6 +43,10 @@ const NOW = Date.UTC(2026, 10, 1, 12);
 beforeEach(async () => {
   localStorage.clear();
   Object.defineProperty(window.navigator, "language", { value: "en-GB", configurable: true });
+  Object.defineProperty(window.navigator, "languages", {
+    value: ["en-GB"],
+    configurable: true,
+  });
   const pod = createDemoPod({ root: DEMO_ROOT, seed: await buildDemoSeed(NOW), now: () => NOW });
   mocks.session = {
     mode: "demo",
