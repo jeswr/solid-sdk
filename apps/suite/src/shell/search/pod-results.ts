@@ -5,6 +5,7 @@ import { resolveSuiteResource } from "@jeswr/suite-sdk/shared";
 import type { AppSlug } from "@jeswr/suite-ui";
 import { encodeContactRef } from "../../apps/contacts/state/data";
 import { appItemPage } from "../../lib/app-item";
+import { inLeftOutApp } from "../../lib/left-out-apps";
 import { encodeRef } from "../../lib/refs";
 import type { SearchResponse, SearchResult } from "../lib/search-results";
 
@@ -95,8 +96,14 @@ export function podSearchResponse(
   scope?: AppSlug,
   account?: ResultAccount,
 ): SearchResponse {
+  // A pod's own search service also looks in the folders of apps this build leaves out.
+  const hasPage = ({ url }: PodResult) =>
+    !account ||
+    !url.startsWith(account.storageUrl) ||
+    !inLeftOutApp(url.slice(account.storageUrl.length));
   return {
     results: page.results
+      .filter(hasPage)
       .map((result) => podSearchResult(result, account))
       .filter((result) => !scope || result.app === scope),
     source: page.source,

@@ -5,6 +5,7 @@
  * a record, so the number of requests is fixed however much an app holds.
  */
 import { RdfFetchError } from "@jeswr/fetch-rdf";
+import { inLeftOutApp } from "@/lib/left-out-apps";
 import { isHidden, readResource, subjectOf } from "./rdf";
 
 export interface AppSummary {
@@ -148,5 +149,7 @@ export async function readAppSummaries(
       return app;
     }
   };
-  return (await Promise.all(SOURCES.map(read))).filter((summary) => summary !== undefined);
+  return (
+    await Promise.all(SOURCES.filter(({ href }) => !inLeftOutApp(href.slice(1))).map(read))
+  ).filter((summary) => summary !== undefined);
 }

@@ -65,3 +65,14 @@ it("refuses topics outside the selected storage and excessive subscriptions", as
   joinedRooms.mockResolvedValue([]);
   await expect(discoverPushTopics(account, fetch)).rejects.toThrow("No notification topics");
 });
+
+it("watches only the inbox when the build has no Chat", async () => {
+  vi.stubEnv("NEXT_PUBLIC_SUITE_WITHOUT", "chat");
+  try {
+    joinedRooms.mockClear();
+    expect((await discoverPushTopics(account, fetch)).map(({ kind }) => kind)).toEqual(["inbox"]);
+    expect(joinedRooms).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

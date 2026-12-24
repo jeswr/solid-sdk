@@ -18,6 +18,7 @@ manual runs; only `main` can publish. Each app has its own base path and client 
 | Pod Money | `apps/pod-money/web` | https://jeswr.github.io/solid-sdk/pod-money/ |
 | Pod Health | `apps/pod-health/web` | https://jeswr.github.io/solid-sdk/pod-health/ |
 | App Store | `apps/app-store/web` | https://jeswr.github.io/solid-sdk/app-store/ |
+| Pod Migrator | `apps/pod-migrator` | https://jeswr.github.io/solid-sdk/pod-migrator/ |
 | Access Manager | `apps/access-manager` | https://jeswr.github.io/solid-sdk/access-manager/ |
 | Solid Suite | `apps/suite` | Vercel project `solid-suite`, deployed from `main` by the vercel-production workflow |
 | Pod Manager | `apps/pod-manager` | Next.js; Vercel git deployments disabled |
@@ -25,8 +26,7 @@ manual runs; only `main` can publish. Each app has its own base path and client 
 | Coeliac | `apps/coeliac` | Next.js; Vercel git deployments disabled |
 
 Pod Manager, Issues and Coeliac retain any existing deployment until separately replaced;
-they are not included in the static Pages artifact. The future `solid-pod-migrator`
-project (`apps/pod-migrator`, not yet on `main`) must also disable git deployments.
+they are not included in the static Pages artifact.
 The Vercel guard discovers app directories with a build script or Next/Vite dependency
 and requires a disabling config independently of the deployment inventory.
 

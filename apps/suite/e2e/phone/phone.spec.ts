@@ -176,3 +176,16 @@ test("opened without a network, the app says so instead of asking for a new sign
   await page.waitForFunction(() => !("before" in window), undefined, { timeout: 30_000 });
   await expect(page.getByRole("heading", { name: /^Your session ended/ })).toBeVisible();
 });
+
+// The first store release has no Chat: apps/mobile/store/RELEASING.md says what it needs first.
+test("Chat isn't offered, and a link to a conversation opens the web suite's page for it", async ({
+  phone,
+}) => {
+  await openDemo(phone);
+  const { page } = phone;
+  await page.getByRole("button", { name: /apps/i }).first().click();
+  await expect(page.getByRole("link", { name: "Contacts", exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("link", { name: "Chat", exact: true })).toHaveCount(0);
+  await phone.open("/chat/r/a/");
+  await expect(page.getByRole("heading", { name: "Chat is on the web" })).toBeVisible();
+});

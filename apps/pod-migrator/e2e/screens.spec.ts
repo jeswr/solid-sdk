@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.1 Sol
 // AUTHORED-BY Codex GPT-6
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -21,21 +22,45 @@ test("connection, options, review, run, and result screens", async ({ page }, in
       animations: "disabled",
     });
   };
-  await page.goto("/?signed-out");
-  await expect(page.getByRole("button", { name: "Sign in to source" })).toBeVisible();
+  // A sign-in card squeezed into a sliver still causes no overflow, so measure the card itself.
+  const expectReadableCard = async (side: "source" | "target") => {
+    const card = page.getByRole("region", { name: `${side} connection` });
+    expect((await card.boundingBox())?.width).toBeGreaterThan(280);
+    expect(
+      (await card.getByRole("textbox", { name: "WebID" }).boundingBox())?.width,
+    ).toBeGreaterThan(200);
+  };
+  await page.goto("/?signed-out=both");
+  await expect(
+    page.getByRole("region", { name: "source connection" }).getByRole("textbox", { name: "WebID" }),
+  ).toBeVisible();
   await expect(page.getByRole("button", { name: "Continue to target" })).toBeDisabled();
+  await expect(page.getByText("Finish signing in in the other window.").first()).toBeHidden();
+  await expectReadableCard("source");
   await capture("connect");
+  await page.goto("/?signed-out=target");
+  await page.getByRole("button", { name: "Continue to target" }).click();
+  await expectReadableCard("target");
+  await capture("connect-target");
   await page.goto("/");
   await page.getByRole("button", { name: "Continue to target" }).click();
   await page.getByRole("button", { name: "Continue to options" }).click();
   await capture("options");
   await page.getByRole("button", { name: "Create migration plan" }).click();
   await expect(page.getByRole("button", { name: "Start migration" })).toBeDisabled();
-  await page.getByText("Choose what happens to your friends group", { exact: true }).click();
+  const suggestions = page.getByRole("radio", { name: /Suggested/ });
+  await expect(suggestions).toHaveCount(3);
+  await page.getByText("Choose one by one (3)", { exact: true }).click();
   await capture("review");
-  await page.getByRole("radio", { name: /Stop the migration/ }).check();
+  await page
+    .getByRole("radio", { name: /Stop the migration/ })
+    .first()
+    .check();
   await expect(page.getByText("Migration will not run.")).toBeVisible();
-  await page.getByRole("radio", { name: /Leave out the group grant/ }).check();
+  for (const suggestion of await suggestions.all()) await suggestion.check();
+  const accepted = page.getByRole("checkbox", { name: /I have reviewed the destination/ });
+  await accepted.check();
+  await capture("accepted");
   await page.getByRole("button", { name: "Start migration" }).click();
   await expect(page.getByRole("progressbar")).toHaveAttribute("value", "42");
   await capture("run");

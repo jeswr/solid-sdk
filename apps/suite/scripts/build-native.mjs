@@ -17,6 +17,7 @@ import {
   pruneFullPayloads,
   stageCalendarRoutes,
   stageLocaleBoot,
+  stageWithoutChat,
 } from "./stage-native.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -33,6 +34,7 @@ const adaptations = [
   "native / entry opens the account's start page, or sign-in (the web / chooses on the server)",
   "app sessions follow the native shell account, with signed-out fallback outside the shell",
   "the root layout's language script is one static file in _next/static, not inline in every page",
+  ...(info.without === "chat" ? ["/chat routes show a page that opens the web suite"] : []),
   "Drive preview interception uses the plain /drive/p/[ref] route on native",
   "Univer hyphenation patterns for languages other than en-us are excluded (auto-hyphenation is never enabled)",
   "__next._full.txt RSC payloads excluded; static-export navigation reads the identical index.txt",
@@ -47,6 +49,7 @@ await cp(join(root, "src"), join(stage, "src"), {
   filter: (path) => includeNativeSource(path, root),
 });
 await stageCalendarRoutes(join(stage, "src"));
+if (info.without === "chat") await stageWithoutChat(join(stage, "src"));
 const localeBoot = await nativeLocaleBootScript(join(stage, "src"));
 const localeBootFile = await stageLocaleBoot(join(stage, "src"), localeBoot);
 // The web deployment has no / route; the local WebView starts at /.
@@ -121,6 +124,7 @@ await new Promise((resolve, reject) => {
         // Checking the types takes more than Node's default heap, as in the web build.
         NODE_OPTIONS: `--max-old-space-size=6144 ${process.env.NODE_OPTIONS ?? ""}`.trim(),
         NEXT_PUBLIC_SUITE_TARGET: info.target,
+        NEXT_PUBLIC_SUITE_WITHOUT: info.without,
         NEXT_PUBLIC_APP_BASE_URL: info.appBaseUrl,
         NEXT_PUBLIC_PUBLIC_SUITE_URL: info.publicSuiteUrl,
         NEXT_PUBLIC_CLIENT_ID_URL: info.clientIdUrl,

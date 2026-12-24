@@ -33,8 +33,14 @@ export function nativeSettings(env) {
         : "PREDECESSOR_ORIGINS must contain canonical remote https origins",
     );
   const predecessorOrigins = [...new Set(plan.origins)];
+  // The first store release has no Chat (apps/mobile/store/RELEASING.md). Set this to "" to try
+  // the phone app with every app.
+  const without = env.NEXT_PUBLIC_SUITE_WITHOUT ?? "chat";
+  if (!["", "chat"].includes(without))
+    throw new Error("NEXT_PUBLIC_SUITE_WITHOUT can only leave out chat");
   return {
     target: "native",
+    without,
     appBaseUrl,
     publicSuiteUrl,
     clientIdUrl,
