@@ -31,7 +31,10 @@ export function TellGuests({
   const [busy, setBusy] = useState(false);
   const box = useRef<HTMLElement>(null);
   // On a phone the photo and the buttons can fill the window, and leave the question below it.
-  useEffect(() => box.current?.scrollIntoView?.({ block: "nearest" }), []);
+  useEffect(() => {
+    // Newer browsers answer with a promise, which an effect must not return.
+    box.current?.scrollIntoView?.({ block: "nearest" });
+  }, []);
   return (
     <section ref={box} className="ev-panel ev-tell" aria-labelledby={id}>
       <h2 id={id}>Tell your guests?</h2>

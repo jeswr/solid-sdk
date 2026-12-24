@@ -341,6 +341,7 @@ it("puts an answered invitation first when a later notice says that it changed",
     claimOf(
       {
         url: `${STORAGE}inbox/${id}`,
+        type: "Offer",
         types: [],
         object: event(id).url,
         actor: `${HOST}me`,
