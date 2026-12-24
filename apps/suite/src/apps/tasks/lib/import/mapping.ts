@@ -61,7 +61,7 @@ function taskMetadata(draft: TaskImportDraft) {
 }
 
 /** Sections have no description field in the model; the project retains even empty sections' text. */
-export function importProjectDescription(draft: ProjectImportDraft<ImportWarning>): string {
+export function importProjectDescription(draft: ProjectImportDraft<unknown>): string {
   return draft.sections
     .filter((section) => section.description !== "")
     .map((section) => `Section "${section.title}" description: ${section.description}`)

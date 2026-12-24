@@ -176,6 +176,7 @@ afterEach(() => {
 
 describe("detail edits", () => {
   it("edits monthly ordinal weekdays and skips from the detail menu without creating history", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-19T12:00:00Z") });
     const { parent, store } = await setup();
     await cache.updateTask(parent, (task) => {
       task.allDay = "2026-11-20";
