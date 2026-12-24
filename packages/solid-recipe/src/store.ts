@@ -668,7 +668,8 @@ export function recipeStore(
       const extension = PICTURE_TYPES.get(picture.type);
       if (!extension) throw new TypeError("Choose a JPEG, PNG, WebP, GIF or AVIF picture");
       if (picture.size > MAX_PICTURE_BYTES) throw new RangeError("Choose a picture under 10 MB");
-      await requirePrivate(storage, container, ownerWebId);
+      // A known folder's own check covers what it inherits, so many pictures don't ask twice.
+      if (!folders.has("pictures")) await requirePrivate(storage, container, ownerWebId);
       const folder = (await pictureContainer(true)) as string;
       await requirePrivate(storage, folder, ownerWebId);
       // The empty file is proved private before the picture itself is sent.

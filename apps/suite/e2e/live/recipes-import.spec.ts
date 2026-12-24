@@ -31,14 +31,16 @@ async function choose(page: Page, names: string[]) {
 }
 
 test("forty recipes with photos move in, and a second import can be undone", async () => {
-  test.setTimeout(180_000);
+  // A pod with ACP takes twice as many requests to prove that a recipe is private.
+  const slower = process.env.SUITE_CSS_ACCESS === "acp" ? 2 : 1;
+  test.setTimeout(slower * 180_000);
   const page = await alice.context.newPage();
   await page.goto("/recipes");
   const forty = Array.from({ length: 40 }, (_, index) => `Bake ${index + 1}`);
   await choose(page, forty);
   await button(page, "Add 40 recipes").click();
   await expect(page.getByText("Added 40 recipes", { exact: true })).toBeVisible({
-    timeout: 90_000,
+    timeout: slower * 90_000,
   });
   await settled(page);
   await page.reload();

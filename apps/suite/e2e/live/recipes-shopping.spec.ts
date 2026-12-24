@@ -29,6 +29,21 @@ async function add(page: Page, text: string) {
   await expect(item(page, text)).toBeVisible();
 }
 
+/** Do something, and wait until the pod has taken it: quick changes to the list go together. */
+const saved = (page: Page, work: () => Promise<unknown>) =>
+  Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response.request().method() === "PUT" &&
+        response.url().endsWith("/shopping/list.ttl") &&
+        // 201 is the empty file that comes before a first list.
+        response.ok() &&
+        response.status() !== 201,
+      { timeout: 45_000 },
+    ),
+    work(),
+  ]);
+
 test("two devices of one person fill and tick one new list, and both see everything", async ({
   browser,
 }) => {
@@ -44,15 +59,18 @@ test("two devices of one person fill and tick one new list, and both see everyth
     await openList(one);
     await openList(two);
     // Neither has a list yet: both make it at the same moment.
-    await Promise.all([add(one, "Milk"), add(two, "Bread")]);
-    await add(one, "Tea");
+    await Promise.all([saved(one, () => add(one, "Milk")), saved(two, () => add(two, "Bread"))]);
+    await saved(one, () => add(one, "Tea"));
     await settled(one);
     await settled(two);
     await openList(one);
     await openList(two);
     for (const page of [one, two])
       for (const text of ["Milk", "Bread", "Tea"]) await expect(item(page, text)).toBeVisible();
-    await Promise.all([item(one, "Bread").click(), item(two, "Milk").click()]);
+    await Promise.all([
+      saved(one, () => item(one, "Bread").click()),
+      saved(two, () => item(two, "Milk").click()),
+    ]);
     await settled(one);
     await settled(two);
     await openList(one);

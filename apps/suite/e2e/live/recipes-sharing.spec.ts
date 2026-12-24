@@ -59,6 +59,8 @@ async function general(page: Page, dialog: Locator, choice: RegExp) {
 }
 
 test("a recipe shared with someone opens for them, picture and all, and they keep a copy", async () => {
+  // A long journey of two people, and each save proves again who can read what.
+  test.slow();
   const page = await alice.context.newPage();
   await recipe(page, "Leek soup");
   const dialog = await openShare(page);
