@@ -21,11 +21,14 @@ export interface PodOwner {
   name: string;
 }
 
-/** A folder that the owner's Type Index names as the place for one class of thing. */
+/** A folder, or one file, that the owner's Type Index names as the place for one class of thing. */
 export interface Registered {
   forClass: string;
   container: string;
 }
+/** One spelling for an address: `café/`, `caf%c3%a9/` and `caf%C3%A9/` are the same folder. */
+const spelled = (url: string) =>
+  (URL.parse(url)?.href ?? url).replace(/%[0-9a-f]{2}/giu, (byte) => byte.toUpperCase());
 
 /** Long enough for a real document, short enough that one file cannot fill the memory. */
 export const MAX_TEXT = 60_000;
@@ -95,8 +98,12 @@ export function typedSubjects(dataset: DatasetCore): Map<string, Set<string>> {
   return found;
 }
 
+/** Folders where people besides the owner write. */
+const SHARED = ["chat", "drive"];
+
 export class PodSource {
   readonly #documents: ReadonlyMap<string, PodDocument>;
+  readonly #registered: readonly Registered[];
   readonly #names = new Map<string, string>();
   readonly #cache = new Map<string, unknown>();
 
@@ -105,8 +112,17 @@ export class PodSource {
     readonly owner: PodOwner,
     readonly now: Date,
     readonly timeZone: string,
-    readonly registered: readonly Registered[] = [],
+    registered: readonly Registered[] = [],
   ) {
+    const root = spelled(owner.storageUrl);
+    this.#registered = registered
+      .map(({ forClass, container }) => ({ forClass, container: spelled(container) }))
+      .filter(
+        ({ container }) =>
+          container.startsWith(root) &&
+          container !== root &&
+          !SHARED.includes(container.slice(root.length).split("/", 1).join()),
+      );
     this.#documents = new Map(documents.map((document) => [document.url, document]));
     this.name(owner.webId, owner.name);
   }
@@ -114,19 +130,18 @@ export class PodSource {
   /**
    * Whether an app keeps this document: it is in the app's own folder, or in one that the owner
    * registered for a class of the app. A thing found anywhere else is a file, not the app's own.
-   * The folders of chat rooms have writers besides the owner, so nothing there is any app's but Chat's.
+   * Chat rooms and the files that Drive shares have writers besides the owner, so nothing there is
+   * any app's but their own, whatever is registered.
    */
   isKept(url: string, folders: readonly string[], classes: readonly string[] = []): boolean {
     const folder = this.path(url).split("/", 1).join();
-    if (folder === "chat") return false;
-    return (
-      (folder !== "" && folders.includes(folder)) ||
-      this.registered.some(
-        ({ forClass, container }) =>
-          classes.includes(forClass) &&
-          container !== this.owner.storageUrl &&
-          url.startsWith(container),
-      )
+    if (folders.includes(folder)) return true;
+    if (SHARED.includes(folder) || !classes.length || !this.#registered.length) return false;
+    const address = spelled(url);
+    return this.#registered.some(
+      ({ forClass, container }) =>
+        classes.includes(forClass) &&
+        (container.endsWith("/") ? address.startsWith(container) : address === container),
     );
   }
   /** The documents that an app keeps. */

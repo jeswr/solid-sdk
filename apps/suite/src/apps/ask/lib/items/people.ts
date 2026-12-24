@@ -35,9 +35,12 @@ export const mailbox = (iri: string) => schemeless(iri).trim().toLowerCase();
 
 /** Where Contacts keeps the people that the owner knows. */
 export const CONTACTS = ["contacts", "pod-contacts"];
+/** What a folder of contacts is registered as. */
+export const CONTACT_CLASSES = [`${NS.VCARD}Individual`, `${NS.VCARD}AddressBook`];
+const ROOMS = [`${NS.POD_CHAT}ChatRoom`, `${NS.MEETING}LongChat`];
 /** Remember what the owner calls each person, before anything they wrote is read. */
 export function learnNames(source: PodSource): void {
-  for (const { url, dataset } of source.kept(CONTACTS, [`${NS.VCARD}Individual`])) {
+  for (const { url, dataset } of source.kept(CONTACTS, CONTACT_CLASSES)) {
     const person = dataset && parsePerson(url, dataset);
     if (!person) continue;
     if (person.webId) source.name(person.webId, person.name);
@@ -65,7 +68,7 @@ export const contact: ItemReader = ({ url, dataset, modified }, source) => {
   if (!person || url === documentOf(source.owner.webId)) return [];
   const emails = (person.emails ?? []).map(schemeless);
   const groups = source.once("contact groups", "", () =>
-    source.kept(CONTACTS).flatMap(({ url, dataset }) => {
+    source.kept(CONTACTS, [...CONTACT_CLASSES, `${NS.VCARD}Group`]).flatMap(({ url, dataset }) => {
       const group = dataset && new ContactGroup(`${url}#this`, dataset, DataFactory);
       return group?.isGroup
         ? [{ name: group.name, members: new Set([...group.members].map(documentOf)) }]
@@ -101,11 +104,20 @@ export async function chats(source: PodSource): Promise<PodItem[]> {
   const nameOf = (webId: string | undefined) =>
     webId === undefined ? "Someone" : (source.person(webId) ?? personLabel(webId));
   const found: PodItem[] = [];
-  for (const index of source.documents) {
-    if (!index.dataset || !index.url.endsWith("/index.ttl")) continue;
+  const rooms: string[] = [];
+  // Members write inside a room, so a room within a room is a file of theirs and not a room.
+  const indexes = source
+    .kept(["chat"], ROOMS)
+    .flatMap(({ url, dataset }) =>
+      dataset && url.endsWith("/index.ttl") ? [{ url, dataset }] : [],
+    )
+    .sort((a, b) => a.url.length - b.url.length);
+  for (const index of indexes) {
     const room = roomContainer(new URL("./", index.url).href);
+    if (rooms.some((other) => room.startsWith(other))) continue;
     const layout = await readRoomLayout(room, index.dataset).catch(() => undefined);
     if (!layout) continue;
+    rooms.push(room);
     const others = layout.members.filter((member) => member !== owner.webId).map(nameOf);
     const title = layout.name || others.join(", ") || "Chat";
     const containers = readableContainers(layout);
@@ -115,6 +127,8 @@ export async function chats(source: PodSource): Promise<PodItem[]> {
       const member = containers && documentMember(containers, url);
       // In a room with a folder for each member, nobody can write in another person's name.
       if (containers && !member) continue;
+      // A room that all write in keeps its messages by day: `2026/12/20.ttl`.
+      if (!containers && !/^\d{4}\//u.test(url.slice(room.length))) continue;
       const messages = member
         ? readMessages(memberDocument(dataset, url, member.owner).dataset)
         : readMessages(dataset, { solidOs: layout.solidOs === true });

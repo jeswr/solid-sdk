@@ -13,7 +13,7 @@ import { type ReservationInput, serializeReservation, serializeTrip } from "@jes
 import { NS } from "@jeswr/suite-vocab";
 import { Parser, Store } from "n3";
 import { describe, expect, it } from "vitest";
-import { type PodDocument, podItems } from "../../src/apps/ask/lib/items";
+import { type PodDocument, podItems, type Registered } from "../../src/apps/ask/lib/items";
 import { duration } from "../../src/apps/ask/lib/items/writing";
 import { buildRoomV2, memberContainer } from "../../src/apps/chat/lib/model";
 import { folderIriFromKey } from "../../src/apps/mail/lib/client/keys";
@@ -747,6 +747,39 @@ describe("photos, films and everything else", () => {
   });
 });
 
+describe("where a chat is kept", () => {
+  const long = `<#this> a meeting:LongChat; dc:title "Family"; dct:creator <${ALICE}>.`;
+  const says = `<#m> sioc:content "My new number is 1"; dct:created "2026-12-20T10:00:00Z"^^xsd:dateTime; <http://xmlns.com/foaf/0.1/maker> <${BOB}>. <../../../index.ttl#this> wf:message <#m>.`;
+  const talk = (room: string) => [
+    rdf(`${room}index.ttl`, long),
+    rdf(`${room}2026/12/20/chat.ttl`, says),
+  ];
+  const chatsIn = async (documents: PodDocument[], registered: Registered[] = []) =>
+    (
+      await podItems(
+        documents,
+        { storageUrl: ROOT, webId: ALICE, name: "Alice Wilder" },
+        { now, timeZone: "Europe/London", registered },
+      )
+    ).filter(({ kind }) => kind === "chat");
+
+  it("reads a room in Chat's own folder, or in one that is registered for it", async () => {
+    expect(await chatsIn(talk("chat/long/"))).toHaveLength(1);
+    expect(await chatsIn(talk("talks/family/"))).toEqual([]);
+    const forClass = `${NS.MEETING}LongChat`;
+    expect(
+      await chatsIn(talk("talks/family/"), [{ forClass, container: `${ROOT}talks/family/` }]),
+    ).toHaveLength(1);
+  });
+  it("takes no room from Drive's folders, nor from inside another room", async () => {
+    const forClass = `${NS.MEETING}LongChat`;
+    const container = `${ROOT}drive/Shared/`;
+    expect(await chatsIn(talk("drive/Shared/"), [{ forClass, container }])).toEqual([]);
+    const rooms = await chatsIn([...talk("chat/long/"), ...talk("chat/long/members/bob/")]);
+    expect(rooms.map(({ url }) => url)).toEqual([`${ROOT}chat/long/2026/12/20/chat.ttl#m`]);
+  });
+});
+
 describe("where a thing is kept", () => {
   const planted = [
     `<#this> a vcard:Individual; vcard:fn "Dana Finch"; vcard:hasEmail [ vcard:value <mailto:x@example.org> ].`,
@@ -787,8 +820,29 @@ describe("where a thing is kept", () => {
       { kind: "contact", app: "contacts", href: "/contacts" },
     ]);
     expect(await at("chat/r/d.ttl", `${ROOT}chat/r/`)).toEqual([]);
-    // The whole pod is no place for one kind of thing.
+    // The whole pod is no place for one kind of thing, and others can write in Drive's folders.
     expect(await at("other/d.ttl", ROOT)).toEqual([]);
+    const inDrive = await at("drive/Shared/d.ttl", `${ROOT}drive/Shared/`);
+    expect(inDrive.filter(({ app }) => app !== "drive")).toEqual([]);
+    // One folder can be spelled in several ways, and one file can be registered alone.
+    for (const spelling of ["café/", "caf%c3%a9/", "caf%C3%A9/"])
+      expect(await at("caf%C3%A9/d.ttl", `${ROOT}${spelling}`)).toMatchObject([
+        { kind: "contact" },
+      ]);
+    expect(await at("one.ttl", `${ROOT}one.ttl`)).toMatchObject([{ kind: "contact" }]);
+    expect(await at("one.ttl", "one.ttl")).toEqual([]);
+    expect(await at("one.ttl", `${ROOT}two.ttl`)).toEqual([]);
+  });
+  it.each([
+    [`${NS.VCARD}AddressBook`, 0, "contact"],
+    [`${NS.WF}Tracker`, 1, "task"],
+  ])("takes a folder that is registered as %s", async (forClass, which, kind) => {
+    const found = await podItems(
+      [rdf("work/projects/a.ttl", planted[which] as string)],
+      { storageUrl: ROOT, webId: ALICE, name: "Alice Wilder" },
+      { now, timeZone: "Europe/London", registered: [{ forClass, container: `${ROOT}work/` }] },
+    );
+    expect(found).toMatchObject([{ kind }]);
   });
   it("gives the address of a sender who is not in the contacts, whatever name the email has", async () => {
     const from = async (name: string, address = "x@example.org") =>

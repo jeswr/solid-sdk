@@ -3,7 +3,7 @@
 import type { PodItem } from "@jeswr/pod-ask";
 import { NS } from "@jeswr/suite-vocab";
 import { health } from "./health";
-import { CONTACTS, chats, contact, email, learnNames } from "./people";
+import { CONTACT_CLASSES, CONTACTS, chats, contact, email, learnNames } from "./people";
 import {
   bookings,
   calendarEvent,
@@ -34,12 +34,14 @@ const READERS: readonly (readonly [
   type: string,
   reader: ItemReader,
   folders: readonly string[],
+  /** Other classes that its folder can be registered as. */
+  also?: readonly string[],
 ])[] = [
   [`${NS.SCHEDULING}CalendarEvent`, calendarEvent, ["calendar", "events"]],
   [`${NS.CAL}Vevent`, calendarEvent, ["calendar", "events"]],
   [`${NS.SCHEMA}Event`, hostedEvent, ["events", "calendar"]],
-  [`${NS.WF}Task`, task, ["tasks", "pod-tasks"]],
-  [`${NS.VCARD}Individual`, contact, CONTACTS],
+  [`${NS.WF}Task`, task, ["tasks", "pod-tasks"], [`${NS.WF}Tracker`]],
+  [`${NS.VCARD}Individual`, contact, CONTACTS, CONTACT_CLASSES],
   [`${NS.SCHEMA}EmailMessage`, email, ["mail"]],
   [`${NS.SCHEMA}Trip`, trip, ["trips"]],
   ["https://jeswr.org/ns/journal#Entry", journal, ["journal"]],
@@ -83,7 +85,8 @@ async function itemsOf(document: PodDocument, source: PodSource): Promise<PodIte
   if (!dataset) return textFile(document, source);
   const types = new Set([...typedSubjects(dataset).values()].flatMap((found) => [...found]));
   const readers = READERS.filter(
-    ([type, , folders]) => types.has(type) && source.isKept(document.url, folders, [type]),
+    ([type, , folders, also = []]) =>
+      types.has(type) && source.isKept(document.url, folders, [type, ...also]),
   ).map(([, reader]) => reader);
   const rdf: RdfDocument = { ...document, dataset };
   for (const reader of new Set(readers))

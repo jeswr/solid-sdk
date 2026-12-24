@@ -351,6 +351,29 @@ describe("things to change, and things to send", () => {
     expect(reply.text).toContain("I can't change what is already in your apps in this demo");
     expect(reply.draft).toBeUndefined();
   });
+  it.each([
+    "Check whether the poster is done",
+    "Check my calendar and see if the design is finished",
+    "Update me on the launch",
+    "Update Dana on the launch",
+    "Move-in date?",
+    "Complete list of my tasks?",
+    "Mark said it's done",
+    "Send Happy birthday",
+    "Tell The Crew we start at nine",
+    "Send Christmas wishes",
+  ])("does not take “%s” for a change or for a stranger's name", async (wish) => {
+    const { text } = await say(wish);
+    expect(text).not.toContain("I can't change what is already");
+    expect(text).not.toContain("I can't write to");
+  });
+  it.each([
+    "Tell Bob thanks for the photos",
+    "Write to Bob about the poster",
+    "Tell Dana yes to the brief",
+  ])("writes “%s”, which only mentions a file", async (wish) => {
+    expect((await say(wish)).draft).toBeDefined();
+  });
   it("can't attach a file, and says how to write about it", async () => {
     const reply = await say("Email Bram the launch slides");
     expect(reply.draft).toBeUndefined();

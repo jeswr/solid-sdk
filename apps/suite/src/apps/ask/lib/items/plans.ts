@@ -143,7 +143,10 @@ class Comment extends TermWrapper {
 function commentsOn(task: string, source: PodSource): string[] {
   const all = source.once("comments", "", () => {
     const found = new Map<string, { created: string; line: string }[]>();
-    for (const { url, dataset } of source.kept(["tasks", "pod-tasks"], [`${NS.WF}Task`])) {
+    for (const { url, dataset } of source.kept(
+      ["tasks", "pod-tasks"],
+      [`${NS.WF}Task`, `${NS.WF}Tracker`],
+    )) {
       if (!dataset || !/\/comments\/[^/]+$/.test(url)) continue;
       const comment = new Comment(`${url}#it`, dataset, DataFactory);
       const { target, body, created = "", removed } = comment;

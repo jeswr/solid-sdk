@@ -1,10 +1,18 @@
 // AUTHORED-BY Claude Opus 5.6
 import { fetchRdf } from "@jeswr/fetch-rdf";
+import { NS } from "@jeswr/suite-vocab";
 import { DiscoveryBudget } from "@/apps/home/lib/model/discovery-budget";
 import { readTypeIndexes } from "@/apps/home/lib/model/type-index";
 import type { PodSession } from "@/lib/session/pod-session";
 import type { Registered } from "./items";
+import { documentOf } from "./items/source";
 
+const INDEXES = new Set([
+  `${NS.VCARD}AddressBook`,
+  `${NS.WF}Tracker`,
+  `${NS.MEETING}LongChat`,
+  `${NS.POD_CHAT}ChatRoom`,
+]);
 const PROFILE_TIMEOUT_MS = 10_000;
 const PROFILE_MAX_BYTES = 1_048_576;
 
@@ -29,9 +37,15 @@ export async function registeredFolders(
     const { locations } = await readTypeIndexes(session.fetch, session.webId, dataset, storage, {
       budget: new DiscoveryBudget({ signal: limited }),
     });
-    return locations.flatMap(({ forClass, container }) =>
-      container?.startsWith(storage) && container.endsWith("/") ? [{ forClass, container }] : [],
-    );
+    return locations.map(({ forClass, container, instance }) => ({
+      forClass,
+      // An address book, a tracker or a chat is the file that describes the folder it is in.
+      container:
+        container ??
+        (INDEXES.has(forClass)
+          ? new URL("./", instance as string).href
+          : documentOf(instance as string)),
+    }));
   } catch {
     // The suite's own folders are known without it.
     return [];

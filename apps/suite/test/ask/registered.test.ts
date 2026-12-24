@@ -26,13 +26,19 @@ it("reads the folders that the owner's index names, inside the pod", async () =>
       [`${ROOT}profile/card`]: `${solid} <#me> solid:privateTypeIndex <${ROOT}settings/index.ttl>.`,
       [`${ROOT}settings/index.ttl`]: `${solid}
         <#a> a solid:TypeRegistration; solid:forClass <${forClass}>; solid:instanceContainer <${ROOT}people/>.
-        <#b> a solid:TypeRegistration; solid:forClass <${forClass}>; solid:instance <${ROOT}one.ttl>.
+        <#b> a solid:TypeRegistration; solid:forClass <${forClass}>; solid:instance <${ROOT}one.ttl#it>.
+        <#d> a solid:TypeRegistration; solid:forClass <${NS.VCARD}AddressBook>; solid:instance <${ROOT}friends/index.ttl#this>.
         <#c> a solid:TypeRegistration; solid:forClass <${forClass}>; solid:instanceContainer <https://bob.pod.example/people/>.`,
     }),
     ROOT,
     signal,
   );
-  expect(found).toEqual([{ forClass, container: `${ROOT}people/` }]);
+  expect(found).toEqual([
+    { forClass, container: `${ROOT}people/` },
+    { forClass, container: `${ROOT}one.ttl` },
+    { forClass: `${NS.VCARD}AddressBook`, container: `${ROOT}friends/` },
+    { forClass, container: "https://bob.pod.example/people/" },
+  ]);
 });
 it("has none when the profile can't be read", async () => {
   expect(await registeredFolders(session({}), ROOT, signal)).toEqual([]);
