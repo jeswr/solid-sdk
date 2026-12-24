@@ -1,0 +1,448 @@
+// AUTHORED-BY Claude Opus 5.6
+// What becomes of who can open a trip and its bookings when the trip changes.
+import { type Reservation, TripsPrivacyError } from "@jeswr/solid-trips";
+import { describe, expect, it, vi } from "vitest";
+import { sharingOf } from "../src/apps/trips/lib/sharing";
+import { ANNA, BEN, dinner, documentOf, MAIL, stay, tripsPod } from "./trips-pod";
+
+type Kit = Awaited<ReturnType<typeof tripsPod>>;
+/** A trip that Anna can open, with its bookings, as the page shows it. */
+async function shared(bookings = [stay], webId = ANNA) {
+  const kit = await tripsPod();
+  const id = await kit.make("Lisbon", bookings);
+  for (const item of [...kit.trip(id).reservations, id]) await kit.allow(item, webId);
+  await kit.state.lookAgain(id);
+  const at = (title: string, on = id) => kit.booking(title, on) as Reservation;
+  const sharing = (on = id) =>
+    sharingOf(
+      kit.trip(on),
+      kit.state.getSnapshot().trips,
+      kit.state.getSnapshot().reservations,
+      kit.store,
+    );
+  return { ...kit, id, at, sharing };
+}
+const titles = (items: Reservation[]) => items.map(({ title }) => title);
+const failPut = (kit: Kit, id: string) => {
+  const rules = `${documentOf(id)}.acl`;
+  kit.wire.refuse = (method, url) =>
+    method === "PUT" && url === rules ? new Response(null, { status: 500 }) : undefined;
+};
+
+describe("a booking added to a shared trip", () => {
+  it("is private until the owner shares it, which one press does", async () => {
+    const kit = await shared();
+    kit.state.addBooking(kit.id, dinner);
+    await kit.settle();
+    expect(kit.failure).not.toHaveBeenCalled();
+    expect(await kit.who(kit.at("Marisol").id)).toEqual([]);
+    expect(titles(kit.sharing().missing)).toEqual(["Marisol"]);
+    kit.state.shareBookings(
+      kit.id,
+      kit.sharing().missing.map(({ id }) => id),
+    );
+    await kit.settle();
+    expect(await kit.who(kit.at("Marisol").id)).toEqual([ANNA]);
+    expect(kit.sharing().missing).toEqual([]);
+    expect(kit.failure).not.toHaveBeenCalled();
+  });
+  it("is not shared with someone the owner hasn't been shown", async () => {
+    const kit = await shared();
+    kit.state.addBooking(kit.id, dinner);
+    await kit.settle();
+    await kit.allow(kit.id, BEN);
+    const share = () => kit.state.shareBookings(kit.id, [kit.at("Marisol").id]);
+    share();
+    await kit.settle();
+    expect(kit.failure).toHaveBeenLastCalledWith(
+      expect.stringMatching(/^Nothing was shared, because someone can open this trip/),
+    );
+    expect(await kit.who(kit.at("Marisol").id)).toEqual([]);
+    // The page shows Ben now, so the same press means him too.
+    expect(kit.sharing().readers?.people).toEqual([ANNA, BEN]);
+    share();
+    await kit.settle();
+    expect(await kit.who(kit.at("Marisol").id)).toEqual([ANNA, BEN]);
+  });
+  it("says so when sharing it fails, or when the pod didn't do it", async () => {
+    const kit = await shared();
+    kit.state.addBooking(kit.id, dinner);
+    await kit.settle();
+    failPut(kit, kit.at("Marisol").id);
+    kit.state.shareBookings(kit.id, [kit.at("Marisol").id]);
+    await kit.settle();
+    expect(kit.failure).toHaveBeenLastCalledWith(expect.stringContaining("Couldn't share every"));
+    expect(titles(kit.sharing().missing)).toEqual(["Marisol"]);
+    kit.wire.refuse = undefined;
+    vi.spyOn(kit.store, "readers").mockImplementation((id) =>
+      id === kit.id ? { people: [ANNA], link: false } : undefined,
+    );
+    kit.state.shareBookings(kit.id, [kit.at("Marisol").id]);
+    await kit.settle();
+    expect(kit.failure).toHaveBeenCalledTimes(2);
+  });
+  it("shares nothing while it isn't known who can open the trip, or once the trip has gone", async () => {
+    const kit = await shared();
+    kit.state.addBooking(kit.id, dinner);
+    await kit.settle();
+    await kit.allow(kit.id, BEN, "editor");
+    await kit.state.lookAgain(kit.id);
+    expect(kit.sharing().readers).toBeUndefined();
+    kit.state.shareBookings(kit.id, [kit.at("Marisol").id]);
+    await kit.settle();
+    expect(kit.failure).toHaveBeenLastCalledWith(expect.stringContaining("Couldn't share every"));
+    expect(await kit.who(kit.at("Marisol").id)).toEqual([]);
+    kit.state.shareBookings("gone", []);
+    await kit.settle();
+    expect(kit.failure).toHaveBeenCalledTimes(2);
+    await kit.state.lookAgain("gone");
+  });
+  it("leaves alone what isn't on the trip or can be opened already", async () => {
+    const kit = await shared();
+    const york = await kit.make("York", [dinner]);
+    kit.calls.length = 0;
+    kit.state.shareBookings(kit.id, [kit.at("Casa Azul").id, kit.at("Marisol", york).id]);
+    await kit.settle();
+    expect(kit.calls.filter((call) => call.startsWith("PUT"))).toEqual([]);
+    expect(await kit.who(kit.at("Marisol", york).id)).toEqual([]);
+  });
+});
+
+describe("a booking that leaves a shared trip", () => {
+  it("is closed to those who could open it there when another trip still has it", async () => {
+    const kit = await shared();
+    const { id: item } = kit.at("Casa Azul");
+    const york = await kit.make("York", []);
+    kit.state.edit(york, { reservations: [item] });
+    await kit.settle();
+    await kit.allow(item, BEN);
+    const undo = kit.state.removeBooking(item, kit.id);
+    await kit.settle();
+    expect(await kit.who(item)).toEqual([BEN]);
+    undo();
+    await kit.settle();
+    expect(kit.failure).not.toHaveBeenCalled();
+    expect(await kit.who(item)).toEqual([ANNA, BEN]);
+  });
+  it("stays open to someone who can open the trip it is moved to", async () => {
+    const kit = await shared([stay, dinner]);
+    const york = await kit.make("York", []);
+    const plain = await kit.make("Bath", []);
+    await kit.allow(york, ANNA);
+    await kit.state.lookAgain(york);
+    const [one, two] = [kit.at("Casa Azul").id, kit.at("Marisol").id];
+    kit.state.move(one, kit.id, york);
+    kit.state.move(two, kit.id, plain);
+    await kit.settle();
+    expect(await kit.who(one)).toEqual([ANNA]);
+    expect(await kit.who(two)).toEqual([]);
+    expect(kit.failure).not.toHaveBeenCalled();
+  });
+  it("is left alone when others can't open it, and is said to be open when closing it fails", async () => {
+    const kit = await shared([stay, dinner]);
+    const plain = await kit.make("Bath", []);
+    const [one, two] = [kit.at("Casa Azul").id, kit.at("Marisol").id];
+    await kit.allow(one, ANNA, null);
+    await kit.state.lookAgain(kit.id);
+    kit.calls.length = 0;
+    kit.state.move(one, kit.id, plain);
+    await kit.settle();
+    expect(kit.calls).not.toContain(`PUT ${documentOf(one)}.acl`);
+    failPut(kit, two);
+    kit.state.move(two, kit.id, plain);
+    await kit.settle();
+    expect(kit.failure).toHaveBeenCalledExactlyOnceWith(
+      "A booking can still be opened by people this trip was shared with. Look at the sharing of trips/reservations in Drive.",
+    );
+    // The page of the trip it is on now offers to close it.
+    expect(titles(kit.sharing(plain).astray)).toEqual(["Marisol"]);
+    kit.wire.refuse = undefined;
+    kit.state.closeBookings(plain, [two]);
+    await kit.settle();
+    expect(await kit.who(two)).toEqual([]);
+    expect(kit.sharing(plain).astray).toEqual([]);
+    kit.state.closeBookings(plain, [two]);
+    await kit.settle();
+    expect(kit.failure).toHaveBeenCalledOnce();
+  });
+  it("tells someone who has left Trips that it is still open", async () => {
+    for (const bookings of [[stay], [stay, dinner]]) {
+      const kit = await shared(bookings);
+      vi.spyOn(kit.store, "bookingsInUse").mockResolvedValue({ ids: new Set(), complete: false });
+      kit.wire.refuse = (method, url) =>
+        method === "PUT" && url.includes("/reservations/") && url.endsWith(".acl")
+          ? new Response(null, { status: 500 })
+          : undefined;
+      kit.state.removeTrip(kit.id);
+      kit.state.dispose();
+      await vi.waitFor(() => expect(kit.lost).toHaveLength(1));
+      expect(kit.lost[0]).toMatchObject({
+        what: bookings.length === 1 ? "sharing of a booking" : "sharing of 2 bookings",
+        detail: expect.stringContaining("can still open"),
+      });
+    }
+  });
+  it("is closed to nobody when it can't be read who can open it", async () => {
+    const kit = await shared();
+    const { id: item } = kit.at("Casa Azul");
+    await kit.allow(item, BEN, "editor");
+    await kit.state.lookAgain(kit.id);
+    expect(titles(kit.sharing().unknown)).toEqual(["Casa Azul"]);
+    kit.state.closeBookings(kit.id, [item]);
+    await kit.settle();
+    expect(kit.failure).toHaveBeenLastCalledWith(expect.stringContaining("Couldn't close every"));
+    expect(await kit.who(item)).toEqual([ANNA, BEN]);
+  });
+});
+
+it("closes a booking to people who can't be shown to open the other trip that has it", async () => {
+  const kit = await shared([stay, dinner]);
+  const [one, two] = [kit.at("Casa Azul").id, kit.at("Marisol").id];
+  const york = await kit.make("York", []);
+  kit.state.edit(york, { reservations: [one, two, MAIL] });
+  kit.state.edit(kit.id, { reservations: [one, two, MAIL] });
+  await kit.settle();
+  await kit.allow(york, BEN, "editor");
+  await kit.state.lookAgain(york);
+  kit.state.removeBooking(one, kit.id);
+  kit.state.link(kit.id, [{ id: MAIL, kind: "FlightReservation" }]);
+  kit.state.removeBooking(MAIL, kit.id);
+  await kit.settle();
+  expect(await kit.who(one)).toEqual([]);
+  // Anna can open this one on the Lisbon trip, and there only.
+  await kit.allow(two, BEN);
+  await kit.state.lookAgain(kit.id);
+  kit.state.closeBookings(kit.id, [two]);
+  await kit.settle();
+  expect(await kit.who(two)).toEqual([ANNA]);
+  expect(kit.failure).not.toHaveBeenCalled();
+});
+
+describe("Undo of a deletion", () => {
+  it("puts a shared trip and its bookings back at their addresses, open to the same people", async () => {
+    const kit = await shared([stay, dinner]);
+    await kit.open(kit.id);
+    await kit.state.lookAgain(kit.id);
+    const ids = [kit.id, ...kit.trip(kit.id).reservations];
+    const undo = kit.state.removeTrip(kit.id);
+    await kit.settle();
+    expect(kit.state.getSnapshot().trips.some(({ id }) => id === kit.id)).toBe(false);
+    undo();
+    await kit.settle();
+    expect(kit.failure).not.toHaveBeenCalled();
+    expect([kit.trip(kit.id).id, ...kit.trip(kit.id).reservations]).toEqual(ids);
+    expect(await kit.who(kit.id)).toEqual([ANNA, "link"]);
+    for (const item of ids.slice(1)) expect(await kit.who(item)).toEqual([ANNA]);
+    // And it can still be edited.
+    kit.state.edit(kit.id, { name: "Lisboa" });
+    await kit.settle();
+    expect(kit.failure).not.toHaveBeenCalled();
+  });
+  it("gives a booking back to no one the trip has been closed to since", async () => {
+    const kit = await shared();
+    const { id: item } = kit.at("Casa Azul");
+    const undo = kit.state.removeBooking(item, kit.id);
+    await kit.settle();
+    await kit.allow(kit.id, ANNA, null);
+    undo();
+    await kit.settle();
+    expect(kit.at("Casa Azul").id).toBe(item);
+    expect(await kit.who(item)).toEqual([]);
+    expect(kit.failure).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining("Look at the trip to share it again."),
+    );
+  });
+  it("says so when the access couldn't be put back, here and after leaving Trips", async () => {
+    const kit = await shared();
+    const undo = kit.state.removeTrip(kit.id);
+    await kit.settle();
+    const rules = `${documentOf(kit.id)}.acl`;
+    const refuse = () => {
+      let made = 0;
+      kit.wire.refuse = (method, url) =>
+        // The first write makes the document private; the next would share it.
+        method === "PUT" && url === rules && ++made > 1
+          ? new Response(null, { status: 500 })
+          : undefined;
+    };
+    refuse();
+    undo();
+    await kit.settle();
+    expect(await kit.who(kit.id)).toEqual([]);
+    expect(kit.failure).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining("Choose Share to look at who has access."),
+    );
+    kit.wire.refuse = undefined;
+
+    const away = await shared();
+    const later = away.state.removeTrip(away.id);
+    await away.settle();
+    vi.spyOn(away.store, "look").mockImplementation(async () => {});
+    vi.spyOn(away.store, "readers").mockReturnValue(undefined);
+    later();
+    away.state.dispose();
+    await vi.waitFor(() => expect(away.lost).toHaveLength(1));
+    expect(away.lost[0]).toMatchObject({ act: "put back", detail: expect.any(String) });
+  });
+});
+
+describe("a booking from mail", () => {
+  it("is never shared, but a copy of it can take its place on the trip", async () => {
+    const kit = await tripsPod();
+    const york = await kit.make("York", [{ ...stay, reservationNumber: "ABC123" }]);
+    const mail: Reservation = {
+      id: MAIL,
+      kind: "FlightReservation",
+      trust: "verified",
+      source: "https://pod.example/mail/message.eml",
+      provider: "Example Air",
+      reservationNumber: "ABC123",
+    };
+    const id = await kit.make("Lisbon", []);
+    // The mailbox has a second message about the same flight.
+    kit.state.link(id, [mail, { ...mail, id: MAIL.replace("flight", "again") }]);
+    await kit.settle();
+    await kit.allow(id, ANNA);
+    await kit.state.lookAgain(id);
+    const now = () =>
+      kit.state
+        .getSnapshot()
+        .reservations.filter((item) => kit.trip(id).reservations.includes(item.id));
+    kit.calls.length = 0;
+    kit.state.shareBookings(id, [MAIL]);
+    kit.state.closeBookings(id, [MAIL]);
+    await kit.settle();
+    expect(kit.calls.join()).not.toContain("mail/trips");
+    kit.state.copyBooking(MAIL, id);
+    expect(now()).toHaveLength(1);
+    await kit.settle();
+    expect(kit.trip(york).reservations).toHaveLength(1);
+    const [copy] = now();
+    expect(copy).toMatchObject({ reservationNumber: "ABC123", trust: "verified" });
+    expect(copy?.source).toBeUndefined();
+    expect(kit.store.owns(copy as Reservation)).toBe(true);
+    expect(await kit.who(copy?.id as string)).toEqual([]);
+    // One of the person's own needs no copy.
+    kit.state.copyBooking(copy?.id as string, id);
+    kit.state.copyBooking("gone", id);
+    await kit.settle();
+    expect(now()).toHaveLength(1);
+  });
+  it("keeps the mark of one that isn't verified, and isn't copied twice", async () => {
+    const kit = await tripsPod();
+    const mail: Reservation = { id: MAIL, kind: "FlightReservation", trust: "unverified" };
+    const id = await kit.make("Lisbon", []);
+    kit.state.link(id, [mail]);
+    await kit.settle();
+    kit.state.copyBooking(MAIL, id);
+    kit.state.copyBooking(MAIL, id);
+    await kit.settle();
+    expect(kit.trip(id).reservations).toHaveLength(1);
+    const made = kit.state
+      .getSnapshot()
+      .reservations.find((item) => kit.trip(id).reservations.includes(item.id));
+    expect(made?.trust).toBe("unverified");
+    kit.state.removeTrip(id);
+    kit.state.copyBooking(MAIL, id);
+    await kit.settle();
+    expect(kit.failure).toHaveBeenCalledOnce();
+  });
+});
+
+it("leaves no copy behind when the trip was changed somewhere else first", async () => {
+  const kit = await tripsPod();
+  const id = await kit.make("Lisbon", []);
+  kit.state.link(id, [{ id: MAIL, kind: "FlightReservation" }]);
+  await kit.settle();
+  kit.wire.refuse = (method, url) =>
+    method === "PUT" && url === documentOf(id) ? new Response(null, { status: 412 }) : undefined;
+  kit.calls.length = 0;
+  kit.state.copyBooking(MAIL, id);
+  await kit.settle();
+  expect(kit.failure).toHaveBeenCalledExactlyOnceWith(
+    expect.stringContaining("edited somewhere else"),
+  );
+  expect(kit.trip(id).reservations).toEqual([MAIL]);
+  const made = kit.calls.find((call) => /^PUT .*reservations\/[^/]+(?<!\.acl)$/.test(call));
+  expect(made).toBeDefined();
+  expect(kit.calls).toContain(made?.replace("PUT", "DELETE"));
+});
+
+it("refuses to save while someone the owner hasn't been shown can open the trip, then shows them", async () => {
+  const kit = await shared();
+  await kit.allow(kit.id, BEN);
+  kit.state.edit(kit.id, { name: "Lisboa" });
+  await kit.settle();
+  expect(kit.failure).toHaveBeenCalledExactlyOnceWith(
+    expect.stringContaining("someone can open this who couldn't before"),
+  );
+  expect(kit.trip(kit.id).name).toBe("Lisbon");
+  expect(kit.sharing().readers?.people).toEqual([ANNA, BEN]);
+  kit.state.edit(kit.id, { name: "Lisboa" });
+  await kit.settle();
+  expect(kit.trip(kit.id).name).toBe("Lisboa");
+});
+
+it("tells someone who has left Trips that a new reader is why a change wasn't saved", async () => {
+  const kit = await shared();
+  await kit.allow(kit.id, BEN);
+  kit.state.edit(kit.id, { name: "Lisboa" });
+  kit.state.dispose();
+  await vi.waitFor(() => expect(kit.lost).toHaveLength(1));
+  expect(kit.lost[0]?.detail).toContain("Someone can open it who couldn't before.");
+});
+
+it("tells the form that a change was refused instead of the page", async () => {
+  const kit = await shared();
+  vi.spyOn(kit.store, "saveTrip").mockRejectedValue(new TripsPrivacyError("trips/", "shared"));
+  vi.spyOn(kit.store, "updateReservation").mockRejectedValue(new Error("offline"));
+  const refused = vi.fn();
+  kit.state.edit(kit.id, { name: "Lisboa" }, undefined, refused);
+  kit.state.add({ ...kit.trip(kit.id), id: "pending:new" }, refused);
+  kit.state.addBooking(kit.id, dinner, refused);
+  kit.state.editBooking(kit.at("Casa Azul").id, stay, undefined, refused);
+  await kit.settle();
+  expect(refused).toHaveBeenCalledTimes(4);
+  expect(kit.failure).not.toHaveBeenCalled();
+});
+
+it("says the latest version is shown when only some other record couldn't be read", async () => {
+  const kit = await shared();
+  const york = await kit.make("York", []);
+  const conflict = () => new Response(null, { status: 412 });
+  kit.wire.refuse = (method, url) =>
+    method === "PUT" && url === documentOf(kit.id)
+      ? conflict()
+      : method === "GET" && url === documentOf(york)
+        ? new Response(null, { status: 500 })
+        : undefined;
+  kit.state.edit(kit.id, { name: "Lisboa" });
+  await kit.settle();
+  expect(kit.failure).toHaveBeenLastCalledWith(
+    expect.stringContaining("The latest version is shown now."),
+  );
+  kit.wire.refuse = (method, url) =>
+    url !== documentOf(kit.id)
+      ? undefined
+      : method === "PUT"
+        ? conflict()
+        : method === "GET"
+          ? new Response(null, { status: 500 })
+          : undefined;
+  kit.state.edit(kit.id, { name: "Lisboa" });
+  await kit.settle();
+  expect(kit.failure).toHaveBeenLastCalledWith(
+    expect.stringContaining("The latest version couldn't be loaded."),
+  );
+});
+
+it("changes nobody's access without a way to", async () => {
+  const kit = await shared();
+  const { createTripsState } = await import("../src/apps/trips/state/trips-state");
+  const plain = createTripsState(kit.store, kit.state.getSnapshot(), kit.failure);
+  kit.calls.length = 0;
+  plain.shareBookings(kit.id, kit.trip(kit.id).reservations);
+  plain.closeBookings(kit.id, kit.trip(kit.id).reservations);
+  await plain.lookAgain(kit.id);
+  expect(kit.calls).toEqual([]);
+});
