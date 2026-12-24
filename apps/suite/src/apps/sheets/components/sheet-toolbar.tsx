@@ -600,6 +600,7 @@ export function SheetToolbar({
     press("paint", "Copy formatting to other cells", drawn(PaintRoller), run("paintFormat"), {
       group: "history",
       phone: 24,
+      off: off || !look?.canPaint,
       on: look !== undefined && look.painting !== "off",
       twice: run("keepPaintingFormat"),
     }),

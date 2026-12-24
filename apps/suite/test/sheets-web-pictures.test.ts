@@ -39,6 +39,7 @@ vi.mock("@univerjs/presets", () => ({
 vi.mock("@univerjs/preset-sheets-core", () => ({
   UniverSheetsCorePreset: (config: object) => config,
   ILayoutService: "layout",
+  IShortcutService: "shortcuts",
   BaseFunction: headless.formula.BaseFunction,
 }));
 vi.mock("@univerjs/preset-sheets-data-validation", () => ({

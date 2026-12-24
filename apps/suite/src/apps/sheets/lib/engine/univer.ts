@@ -9,6 +9,7 @@ import {
   ICommandService,
   InterceptorEffectEnum,
   IUndoRedoService,
+  Quantity,
   Rectangle,
 } from "@univerjs/core";
 import { UniverSheetsConditionalFormattingPreset } from "@univerjs/preset-sheets-conditional-formatting";
@@ -16,6 +17,7 @@ import UniverPresetSheetsConditionalFormattingEnUS from "@univerjs/preset-sheets
 import {
   IEditorBridgeService,
   ILayoutService,
+  IShortcutService,
   UniverSheetsCorePreset,
 } from "@univerjs/preset-sheets-core";
 import UniverPresetSheetsCoreEnUS from "@univerjs/preset-sheets-core/locales/en-US";
@@ -87,9 +89,10 @@ import { indexToColumn, parseA1 } from "../refs/notation";
 import { workbookToCsv } from "../univer-spike/workbook";
 import { LIMITS } from "../xlsx/common";
 import { renameSheetReferences } from "../xlsx/sheet-refs";
-import { engineBar } from "./bar";
+import { engineBar, hideFromAnyCell } from "./bar";
 import { READING, sheetCommand } from "./commands";
 import { followDateOrder } from "./date-order";
+import { freeKeys } from "./free-keys";
 import { SHEET_FUNCTIONS } from "./functions";
 import { HIDDEN_MENUS, plainMessages, viewOnlyMessages, withoutProtection } from "./messages";
 import {
@@ -101,7 +104,7 @@ import {
   totalRows,
   unsettledFormulas,
 } from "./sort-plan";
-import { markNumbersAsText } from "./text-numbers";
+import { keepNumbersAsText, markNumbersAsText } from "./text-numbers";
 import { sheetsTheme } from "./theme";
 import { gridView } from "./view";
 
@@ -643,6 +646,9 @@ export const mountUniver: MountEngine = async (container, options) => {
           : cell,
       ),
   });
+  const kept = keepNumbersAsText(injector, commands);
+  const hiding = hideFromAnyCell(injector, commands, () => workbook);
+  const keys = freeKeys(commands, injector.get(IShortcutService, Quantity.OPTIONAL));
   const textNumbers = markNumbersAsText(injector, interceptors, () => {
     const sheet = workbook.getActiveSheet();
     const cell = workbook.getActiveCell();
@@ -1432,6 +1438,9 @@ export const mountUniver: MountEngine = async (container, options) => {
       structuralCommand.dispose();
       commentMarks.dispose();
       textNumbers.dispose();
+      keys.dispose();
+      hiding.dispose();
+      kept.dispose();
       selections.clear();
       structures.clear();
       listeners.clear();

@@ -168,8 +168,9 @@ export async function chooseFrom(page: Page, menu: string, name: string, inside?
     Object.entries(INSIDE[menu] ?? {}).find(([, names]) =>
       names.some((each) => (typeof each === "string" ? each === name : each.test(name))),
     )?.[0];
-  if (holder) await page.getByRole("menuitem", { name: holder, exact: true }).click();
-  await menuEntry(page, name).click();
+  // By key: a mouse that jumps from one menu to the next in no time closes the second.
+  if (holder) await page.getByRole("menuitem", { name: holder, exact: true }).press("Enter");
+  await menuEntry(page, name).press("Enter");
 }
 
 export const fileMenu = (page: Page, name: string) => chooseFrom(page, "File", name);

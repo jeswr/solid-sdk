@@ -40,6 +40,7 @@ const PLAIN: CellLook = {
   rowHeight: 24,
   columnWidth: 88,
   painting: "off",
+  canPaint: true,
   canUndo: true,
   canRedo: false,
   zoom: 100,

@@ -13,21 +13,26 @@ const real = await vi.hoisted(async () => {
   require("@univerjs/sheets/facade");
   const formula = fromCore("@univerjs/engine-formula");
   const ui = fromCore("@univerjs/sheets-ui");
-  return { core, sheets, FUniver, formula, ui };
+  const window = fromCore("@univerjs/ui");
+  const { BehaviorSubject } = fromCore("rxjs") as {
+    BehaviorSubject: new (value: string) => { value: string; next(value: string): void };
+  };
+  return { core, sheets, FUniver, formula, ui, window, BehaviorSubject };
 });
 vi.mock("@univerjs/core", () => real.core);
 vi.mock("@univerjs/sheets", () => real.sheets);
 vi.mock("@univerjs/preset-sheets-core", () => ({
-  IFormatPainterService: real.ui.IFormatPainterService,
+  FormatPainterSessionService: real.window.FormatPainterSessionService,
 }));
 
 import type { FWorkbook } from "@univerjs/sheets/facade";
-import { type CellLook, engineBar } from "../src/apps/sheets/lib/engine/bar";
+import { type CellLook, engineBar, hideFromAnyCell } from "../src/apps/sheets/lib/engine/bar";
 import { BORDERS, changeCommand, READING } from "../src/apps/sheets/lib/engine/commands";
+import { freeKeys } from "../src/apps/sheets/lib/engine/free-keys";
 import { withoutProtection } from "../src/apps/sheets/lib/engine/messages";
-import { markNumbersAsText } from "../src/apps/sheets/lib/engine/text-numbers";
+import { keepNumbersAsText, markNumbersAsText } from "../src/apps/sheets/lib/engine/text-numbers";
 
-const { core, sheets, ui } = real;
+const { core, sheets, ui, BehaviorSubject } = real;
 const ends: (() => void)[] = [];
 afterEach(() => {
   for (const end of ends.splice(0)) end();
@@ -54,7 +59,8 @@ function book(cells: Record<number, Record<number, ICellData>> = {}): Partial<IW
 }
 
 function start(data = book()) {
-  let painting = 0;
+  const painting = new BehaviorSubject("off");
+  let settled = true;
   const univer = new core.Univer({
     locale: core.LocaleType.EN_US,
     locales: { [core.LocaleType.EN_US]: {} },
@@ -62,10 +68,24 @@ function start(data = book()) {
   univer.registerPlugin(sheets.UniverSheetsPlugin);
   univer.registerPlugin(real.formula.UniverFormulaEnginePlugin);
   const injector = univer.__getInjector();
-  injector.add([ui.IFormatPainterService, { useValue: { getStatus: () => painting } }]);
+  injector.add([
+    real.window.FormatPainterSessionService,
+    {
+      useValue: {
+        get mode() {
+          return painting.value;
+        },
+        canStart: () => settled,
+        // biome-ignore lint/style/useNamingConvention: Univer observable
+        state$: painting,
+      },
+    },
+  ]);
   const commands = injector.get(core.ICommandService);
   for (const command of [
     ui.SetRangeBoldCommand,
+    ui.HideRowConfirmCommand,
+    ui.HideColConfirmCommand,
     ui.SetRangeFontSizeCommand,
     ui.SetRangeFontFamilyCommand,
     ui.SetRangeTextColorCommand,
@@ -89,8 +109,9 @@ function start(data = book()) {
     injector,
     workbook,
     select,
-    paint: (next: number) => {
-      painting = next;
+    paint: (next: "off" | "once" | "continuous") => painting.next(next),
+    settle: (next: boolean) => {
+      settled = next;
     },
     lock: () => {
       open = false;
@@ -121,6 +142,7 @@ const PLAIN: CellLook = {
   rowHeight: 24,
   columnWidth: 88,
   painting: "off",
+  canPaint: true,
   canUndo: false,
   canRedo: false,
   zoom: 100,
@@ -206,11 +228,15 @@ describe("how the selected cells look", () => {
     });
     sheet.setFreeze({ xSplit: 0, ySplit: 1, startRow: 1, startColumn: -1 });
     sheet.setHiddenGridlines(true);
-    f.paint(2);
+    f.paint("continuous");
     expect(f.bar.look()).toMatchObject({ frozen: true, gridlines: false, painting: "on" });
     sheet.setFreeze({ xSplit: 1, ySplit: 0, startRow: -1, startColumn: 1 });
-    f.paint(1);
-    expect(f.bar.look()).toMatchObject({ frozen: true, painting: "once" });
+    f.settle(false);
+    f.paint("once");
+    expect(f.bar.look()).toMatchObject({ frozen: true, painting: "once", canPaint: true });
+    // The engine takes no look from a cell until it has settled.
+    f.paint("off");
+    expect(f.bar.look()).toMatchObject({ painting: "off", canPaint: false });
   });
 
   it("tells the toolbar once for many changes, and stops when it goes", async () => {
@@ -231,12 +257,16 @@ describe("how the selected cells look", () => {
     });
     await f.commands.executeCommand("sheet.operation.look-around");
     expect(told).toHaveBeenCalledTimes(2);
+    f.settle(false);
+    f.paint("once");
+    await Promise.resolve();
+    expect(told).toHaveBeenCalledTimes(3);
     f.select("A1");
     stop();
     await Promise.resolve();
     f.select("B1");
     await Promise.resolve();
-    expect(told).toHaveBeenCalledTimes(2);
+    expect(told).toHaveBeenCalledTimes(3);
   });
 });
 
@@ -343,6 +373,29 @@ describe("today, the time, whole rows and the next sheet", () => {
     expect(f.bar.look()).toMatchObject({ whole: "columns", rows: 20, columns: 1 });
   });
 
+  // The engine hid nothing unless a whole row or column was selected.
+  it("hides and shows the rows and columns of any selected cell", async () => {
+    const f = start();
+    const run = (id: string) => f.commands.executeCommand(`sheet.command.${id}`);
+    const raw = f.workbook.getActiveSheet().getSheet();
+    const stop = hideFromAnyCell(f.injector, f.commands, () => f.workbook);
+    await run("hide-row-confirm");
+    expect(raw.getHiddenRows()).toEqual([]);
+    f.select("B2:B3");
+    await run("hide-row-confirm");
+    expect(raw.getHiddenRows()).toMatchObject([{ startRow: 1, endRow: 2 }]);
+    f.select("B1:B4");
+    await run("set-selected-rows-visible");
+    expect(raw.getHiddenRows()).toEqual([]);
+    f.select("C2");
+    await run("hide-col-confirm");
+    expect(raw.getHiddenCols()).toMatchObject([{ startColumn: 2, endColumn: 2 }]);
+    stop.dispose();
+    f.select("E2");
+    await run("hide-col-confirm");
+    expect(raw.getHiddenCols()).toHaveLength(1);
+  });
+
   it("steps over hidden sheets and stops at the ends", () => {
     const f = start();
     const name = () => f.workbook.getActiveSheet().getSheetName();
@@ -394,6 +447,42 @@ it("marks a number kept as text, and leaves times, dates and cells made to hold 
   expect(marked()).toEqual([]);
 });
 
+// Making a phone number bold turned it into a number and dropped its first 0.
+it("keeps a number that is text as text when only its look changes", async () => {
+  const f = start(
+    book({ 0: { 0: { v: "07700", t: 1 }, 1: { v: 5, t: 2 }, 2: { v: "Name", t: 1 } } }),
+  );
+  const cell = (column: number) => f.workbook.getActiveSheet().getSheet().getCellRaw(0, column);
+  const set = (value: object, options?: { fromCollab: boolean }) =>
+    f.commands.executeCommand(
+      "sheet.mutation.set-range-values",
+      { unitId: "book", subUnitId: "one", cellValue: { 0: { 0: value, 1: value, 2: value } } },
+      options,
+    );
+  const kept = keepNumbersAsText(f.injector, f.commands);
+  await set({ s: { bl: 1 } });
+  expect(cell(0)).toMatchObject({ v: "07700", t: 1 });
+  expect(cell(1)).toMatchObject({ v: 5, t: 2 });
+  expect(cell(2)).toMatchObject({ v: "Name", t: 1 });
+  // Someone else's edit arrives as they made it, and a new format may make it a number.
+  await set({ s: { it: 1 } }, { fromCollab: true });
+  expect(cell(0)).toMatchObject({ t: 2 });
+  await set({ v: "07700", t: 1 });
+  await set({ s: { n: { pattern: "0.00" } } });
+  expect(cell(0)).toMatchObject({ v: 7700, t: 2 });
+  await f.commands.executeCommand("sheet.mutation.set-range-values", {
+    unitId: "book",
+    subUnitId: "gone",
+    cellValue: { 0: { 0: { s: { bl: 1 } }, 1: null } },
+  });
+  await f.commands.executeCommand("sheet.mutation.set-range-values", {
+    unitId: "book",
+    subUnitId: "one",
+  });
+  expect(cell(0)).toMatchObject({ v: 7700 });
+  kept.dispose();
+});
+
 it("drops protections from an earlier version, which held nobody back and can't be undone now", () => {
   const plain = { id: "book", resources: [{ name: "SHEET_FILTER_PLUGIN", data: "{}" }, null] };
   expect(withoutProtection(plain)).toBe(plain);
@@ -405,4 +494,27 @@ it("drops protections from an earlier version, which held nobody back and can't 
       resources: [...plain.resources, { name: "SHEET_RANGE_PROTECTION_PLUGIN", data: "{}" }],
     }),
   ).toEqual(plain);
+});
+
+// Ctrl+\\ opened the engine's own list of keys as it cleared the formatting.
+it("gives the engine's keys for its own windows nothing to do", async () => {
+  const f = start();
+  const taken: { id: string; binding: number; priority: number }[] = [];
+  const dispose = vi.fn();
+  const keys = freeKeys(f.commands, {
+    registerShortcut: (shortcut) => {
+      taken.push(shortcut);
+      return { dispose };
+    },
+  });
+  expect(taken.map(({ binding }) => binding)).toEqual([4096 + 220, 4096 + 1024 + 80]);
+  // More than the engine's own, which have none.
+  for (const { id, priority } of taken) {
+    expect(priority).toBeGreaterThan(0);
+    expect(await f.commands.executeCommand(id)).toBe(true);
+  }
+  keys.dispose();
+  expect(dispose).toHaveBeenCalledTimes(2);
+  expect(f.commands.hasCommand(taken[0]?.id as string)).toBe(false);
+  expect(() => freeKeys(f.commands, null).dispose()).not.toThrow();
 });

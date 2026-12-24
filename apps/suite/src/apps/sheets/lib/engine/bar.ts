@@ -3,8 +3,14 @@
  * What the toolbar and menus around the grid need from the engine: how the selected cells look
  * now, a call whenever that may have changed, and the changes that take a value.
  */
-import { CommandType, type ICommandService, type Injector, IUndoRedoService } from "@univerjs/core";
-import { IFormatPainterService } from "@univerjs/preset-sheets-core";
+import {
+  CommandType,
+  type ICommandService,
+  type IDisposable,
+  type Injector,
+  IUndoRedoService,
+} from "@univerjs/core";
+import { FormatPainterSessionService } from "@univerjs/preset-sheets-core";
 import { SheetsSelectionsService } from "@univerjs/sheets";
 import type { FWorkbook } from "@univerjs/sheets/facade";
 import { changeCommand, type SheetChange } from "./commands";
@@ -37,6 +43,8 @@ export interface CellLook {
   readonly columnWidth: number;
   /** Whether the next cells pressed take this look, and whether the ones after them do too. */
   readonly painting: "off" | "once" | "on";
+  /** The engine only takes the look of a cell once it has settled, a few seconds after opening. */
+  readonly canPaint: boolean;
   readonly canUndo: boolean;
   readonly canRedo: boolean;
   /** In percent. */
@@ -50,17 +58,12 @@ const ALIGN: readonly CellLook["align"][] = [undefined, "left", "centre", "right
 const VERTICAL = ["bottom", "top", "middle", "bottom"] as const;
 const WRAP = ["overflow", "overflow", "clip", "wrap"] as const;
 const WHOLE = [undefined, "rows", "columns", "sheet"] as const;
-const PAINTING = ["off", "once", "on"] as const;
 /** The engine's own default look. */
 const FONT = "Arial";
 const SIZE = 11;
 
 /** Changes of view that alter what the bar shows; every edit does too. */
-const VIEW = new Set([
-  "sheet.operation.set-zoom-ratio",
-  "sheet.operation.set-format-painter",
-  "sheet.operation.set-worksheet-active",
-]);
+const VIEW = new Set(["sheet.operation.set-zoom-ratio", "sheet.operation.set-worksheet-active"]);
 
 export interface BarDeps {
   injector: Pick<Injector, "get">;
@@ -84,6 +87,7 @@ export function engineBar({ injector, commands, workbook, open }: BarDeps) {
     const row = selection?.primary?.actualRow ?? range.startRow;
     const column = selection?.primary?.actualColumn ?? range.startColumn;
     const style = raw.getComposedCellStyle(row, column);
+    const painter = injector.get(FormatPainterSessionService);
     const history = injector.get(IUndoRedoService);
     const turned = style.tr;
     return {
@@ -116,7 +120,8 @@ export function engineBar({ injector, commands, workbook, open }: BarDeps) {
       hiddenColumns: raw.getHiddenCols(range.startColumn, range.endColumn).length > 0,
       rowHeight: raw.getRowHeight(row),
       columnWidth: raw.getColumnWidth(column),
-      painting: PAINTING[injector.get(IFormatPainterService).getStatus()],
+      painting: painter.mode === "continuous" ? "on" : painter.mode,
+      canPaint: painter.mode !== "off" || painter.canStart(),
       canUndo: history.pitchTopUndoElement() !== null,
       canRedo: history.pitchTopRedoElement() !== null,
       zoom: Math.round(raw.getZoomRatio() * 100),
@@ -144,6 +149,7 @@ export function engineBar({ injector, commands, workbook, open }: BarDeps) {
       };
       const selected = injector.get(SheetsSelectionsService).selectionChanged$.subscribe(tell);
       const history = injector.get(IUndoRedoService).undoRedoStatus$.subscribe(tell);
+      const painting = injector.get(FormatPainterSessionService).state$.subscribe(tell);
       const executed = commands.onCommandExecuted((command) => {
         if (command.type === CommandType.MUTATION || VIEW.has(command.id)) tell();
       });
@@ -151,6 +157,7 @@ export function engineBar({ injector, commands, workbook, open }: BarDeps) {
         live = false;
         selected.unsubscribe();
         history.unsubscribe();
+        painting.unsubscribe();
         executed.dispose();
       };
     },
@@ -185,27 +192,54 @@ export function engineBar({ injector, commands, workbook, open }: BarDeps) {
     },
     /** Select the whole of the rows or columns that hold the selection. */
     async selectWhole(part: "rows" | "columns"): Promise<boolean> {
-      const selection = injector.get(SheetsSelectionsService).getCurrentLastSelection();
-      if (!selection) return false;
-      const raw = workbook().getActiveSheet().getSheet();
-      const range =
-        part === "rows"
-          ? {
-              ...selection.range,
-              startColumn: 0,
-              endColumn: raw.getColumnCount() - 1,
-              rangeType: WHOLE.indexOf("rows"),
-            }
-          : {
-              ...selection.range,
-              startRow: 0,
-              endRow: raw.getRowCount() - 1,
-              rangeType: WHOLE.indexOf("columns"),
-            };
-      return commands.executeCommand("sheet.operation.set-selections", {
-        ...here(),
-        selections: [{ range, primary: selection.primary, style: null }],
-      });
+      return selectWhole(injector, commands, workbook(), part);
     },
   };
+}
+
+type Commands = Pick<ICommandService, "beforeCommandExecuted" | "syncExecuteCommand">;
+
+function selectWhole(
+  injector: BarDeps["injector"],
+  commands: Commands,
+  book: FWorkbook,
+  part: "rows" | "columns",
+): boolean {
+  const selections = injector.get(SheetsSelectionsService).getCurrentSelections();
+  if (selections.length === 0) return false;
+  const active = book.getActiveSheet();
+  const raw = active.getSheet();
+  const rangeType = WHOLE.indexOf(part);
+  return commands.syncExecuteCommand("sheet.operation.set-selections", {
+    unitId: book.getId(),
+    subUnitId: active.getSheetId(),
+    selections: selections.map(({ range, primary }) => ({
+      range:
+        part === "rows"
+          ? { ...range, startColumn: 0, endColumn: raw.getColumnCount() - 1, rangeType }
+          : { ...range, startRow: 0, endRow: raw.getRowCount() - 1, rangeType },
+      primary,
+      style: null,
+    })),
+  });
+}
+
+/** The engine hides and shows nothing unless whole rows or columns are selected. */
+const NEEDS_WHOLE = new Map<string, "rows" | "columns">([
+  ["sheet.command.hide-row-confirm", "rows"],
+  ["sheet.command.set-selected-rows-visible", "rows"],
+  ["sheet.command.hide-col-confirm", "columns"],
+  ["sheet.command.set-selected-cols-visible", "columns"],
+]);
+
+/** Lets rows and columns be hidden and shown from any cell in them, by menu or by key. */
+export function hideFromAnyCell(
+  injector: BarDeps["injector"],
+  commands: Commands,
+  workbook: () => FWorkbook,
+): IDisposable {
+  return commands.beforeCommandExecuted(({ id }) => {
+    const part = NEEDS_WHOLE.get(id);
+    if (part) selectWhole(injector, commands, workbook(), part);
+  });
 }

@@ -425,6 +425,11 @@
     min-width: 0;
     flex: 1;
   }
+  /* The engine draws the text at the top of a bar made for a mouse. */
+  .sht-univer [data-u-comp="formula-bar"] :has(> * > * > [data-u-comp="formula-editor"]) {
+    box-sizing: border-box;
+    padding-block-start: 9px;
+  }
   .sht-univer [data-u-comp="formula-bar-actions"] {
     width: 116px;
   }

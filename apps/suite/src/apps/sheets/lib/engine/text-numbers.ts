@@ -7,12 +7,16 @@
 import {
   CellValueType,
   type ICellData,
+  type ICommandService,
   IConfigService,
+  type IDisposable,
   type Injector,
   InterceptorEffectEnum,
+  IUniverInstanceService,
   isRealNum,
   isTextFormat,
   type Nullable,
+  UniverInstanceType,
   type Workbook,
 } from "@univerjs/core";
 import { INTERCEPTOR_POINT, type SheetInterceptorService } from "@univerjs/sheets";
@@ -51,4 +55,35 @@ export function markNumbersAsText(
           : cell,
       ),
   }) as { dispose(): void };
+}
+
+/**
+ * Bold or a border on a number kept as text made the engine read it again as a number, so a phone
+ * number lost its first 0. Only a new value or number format may change what kind of value it is.
+ */
+export function keepNumbersAsText(
+  injector: Pick<Injector, "get">,
+  commands: Pick<ICommandService, "beforeCommandExecuted">,
+): IDisposable {
+  return commands.beforeCommandExecuted(({ id, params }, options) => {
+    if (id !== "sheet.mutation.set-range-values" || options?.fromCollab) return;
+    const change = params as {
+      unitId: string;
+      subUnitId: string;
+      cellValue?: Record<number, Record<number, Nullable<ICellData>>>;
+    };
+    const sheet = injector
+      .get(IUniverInstanceService)
+      .getUnit<Workbook>(change.unitId, UniverInstanceType.UNIVER_SHEET)
+      ?.getSheetBySheetId(change.subUnitId);
+    for (const [row, cells] of Object.entries(change.cellValue ?? {}))
+      for (const [column, cell] of Object.entries(cells)) {
+        if (!cell || cell.v !== undefined || cell.t) continue;
+        if (typeof cell.s === "object" && cell.s?.n) continue;
+        const before = sheet?.getCellRaw(Number(row), Number(column));
+        if (before?.t === CellValueType.STRING && isRealNum(before.v))
+          // One object may stand for every cell of a selection.
+          cells[Number(column)] = { ...cell, t: before.t };
+      }
+  });
 }

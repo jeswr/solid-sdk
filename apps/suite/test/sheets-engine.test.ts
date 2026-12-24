@@ -32,6 +32,7 @@ const mock = vi.hoisted(() => {
     save: () => data,
     getWorkbook: () => ({ getSnapshot: () => data }),
     getActiveSheet: () => ({
+      getSheet: () => ({ getColumnCount: () => 8 }),
       getSheetId: () => active,
       getSheetName: () => (data.sheets as Record<string, { name: string }>)[active]?.name,
       getActiveRange: () => (selection === null ? null : { getA1Notation: () => selection }),
@@ -75,6 +76,7 @@ const mock = vi.hoisted(() => {
     intercept: vi.fn(() => ({ dispose: vi.fn() })),
     getConfig: vi.fn(() => ({})),
     setConfig: vi.fn(),
+    registerShortcut: vi.fn(() => ({ dispose: vi.fn() })),
     writeCellInterceptor: { intercept: vi.fn(() => vi.fn()) },
   };
   const commandService = {
@@ -100,6 +102,12 @@ const mock = vi.hoisted(() => {
             ? bridge
             : token === "selections"
               ? {
+                  getCurrentSelections: () => [
+                    {
+                      range: { startRow: 1, endRow: 1, startColumn: 2, endColumn: 2 },
+                      primary: null,
+                    },
+                  ],
                   // biome-ignore lint/style/useNamingConvention: Univer observable
                   selectionChanged$: {
                     subscribe: (callback: () => void) => {
@@ -141,6 +149,7 @@ const mock = vi.hoisted(() => {
 vi.mock("@univerjs/preset-sheets-core", () => ({
   UniverSheetsCorePreset: mock.preset,
   ILayoutService: "layout",
+  IShortcutService: "shortcuts",
   IEditorBridgeService: "editor-bridge",
   BaseFunction: class {},
 }));
@@ -1122,13 +1131,38 @@ it.each([
     commentsLoading: true,
     readOnly,
   });
-  const [guard] = mock.commandService.beforeCommandExecuted.mock.lastCall as unknown as [
+  const guards = mock.commandService.beforeCommandExecuted.mock.calls as unknown as [
     (command: { id: string }) => void,
-  ];
-  const type = () => guard({ id: "sheet.command.set-range-values" });
+  ][];
+  const type = () => {
+    for (const [guard] of guards) guard({ id: "sheet.command.set-range-values" });
+  };
   if (dropped) expect(type).toThrow();
   else expect(type).not.toThrow();
   expect(mock.workbook.setEditable).toHaveBeenLastCalledWith(false);
+  engine.dispose();
+});
+
+it("hides the whole row of the selected cell", async () => {
+  const engine = await (await loadEngine())({} as HTMLElement, {
+    snapshot: initial(),
+    dark: false,
+    compact: true,
+  });
+  const before = mock.commandService.beforeCommandExecuted.mock.calls as unknown as [
+    (command: { id: string }) => void,
+  ][];
+  for (const [listener] of before) listener({ id: "sheet.command.hide-row-confirm" });
+  expect(mock.commandService.syncExecuteCommand).toHaveBeenLastCalledWith(
+    "sheet.operation.set-selections",
+    expect.objectContaining({
+      selections: [
+        expect.objectContaining({
+          range: { startRow: 1, endRow: 1, startColumn: 0, endColumn: 7, rangeType: 1 },
+        }),
+      ],
+    }),
+  );
   engine.dispose();
 });
 

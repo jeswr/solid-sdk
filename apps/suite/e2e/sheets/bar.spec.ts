@@ -4,6 +4,8 @@ import { expect, type Page } from "@playwright/test";
 import { decodeRef } from "../../src/lib/refs";
 import { accessible, chooseFrom, menuEntry, openMenu, test, waitForEngine } from "./fixtures";
 
+test.use({ locale: "en-GB" });
+
 type Cell = { v?: unknown; s?: Record<string, unknown> | string } | undefined;
 /** What the saved file says about a cell, with its look written out. */
 const cell = (page: Page, row: number, column: number) =>
@@ -72,7 +74,7 @@ test("formats a selection from the toolbar, shows how each cell looks, and keeps
   );
   await (await tool(page, "Fill colour")).click();
   await page.getByRole("button", { name: "Very light green", exact: true }).click();
-  await expect.poll(() => cell(page, 0, 1)).toMatchObject({ bl: 1, bg: { rgb: "#dbf0e4" } });
+  await expect.poll(() => cell(page, 0, 1)).toMatchObject({ bl: 1, bg: { rgb: "#dbefe4" } });
   await select(page, "B2");
   await expect(toolbar(page).getByRole("button", { name: "Bold" })).toHaveAttribute(
     "aria-pressed",
@@ -110,7 +112,7 @@ test("formats a selection from the toolbar, shows how each cell looks, and keeps
   await page.reload();
   await waitForEngine(page);
   expect(await cell(page, 1, 1)).toMatchObject(looks);
-  expect(await cell(page, 0, 0)).toMatchObject({ bl: 1, bg: { rgb: "#dbf0e4" } });
+  expect(await cell(page, 0, 0)).toMatchObject({ bl: 1, bg: { rgb: "#dbefe4" } });
 });
 
 test("changes the font, its size, how text wraps and turns, and paints a look onto other cells", async ({
@@ -132,12 +134,21 @@ test("changes the font, its size, how text wraps and turns, and paints a look on
   const look = { ff: "Georgia", fs: 20, tb: 3, tr: { a: -45 } };
   await expect.poll(() => cell(page, 0, 0)).toMatchObject(look);
   await (await tool(page, "Copy formatting to other cells")).click();
-  await grid(page).click({ position: { x: 240, y: 150 } });
-  await expect
-    .poll(() =>
-      page.evaluate(() => JSON.stringify(window.__sheetsEngine?.snapshot()).match(/"Georgia"/g)),
-    )
-    .not.toBeNull();
+  // The first row is tall now, so press well below it, in column C.
+  await grid(page).click({ position: { x: 240, y: 340 } });
+  const painted = () =>
+    page.evaluate(() => {
+      const book = window.__sheetsEngine?.snapshot() as unknown as {
+        styles: Record<string, object>;
+        sheets: Record<string, { cellData: Record<number, Record<number, Cell>> }>;
+      };
+      const rows = book.sheets[window.__sheetsEngine?.activeSheet().id as string]?.cellData ?? {};
+      return Object.values(rows)
+        .map((row) => row[2]?.s)
+        .map((style) => (typeof style === "string" ? book.styles[style] : style))
+        .find(Boolean);
+    });
+  await expect.poll(painted).toMatchObject(look);
   await expect(toolbar(page).getByRole("button", { name: /^Font: / })).toHaveCount(1);
 });
 
@@ -208,6 +219,11 @@ test("inserts, deletes, hides and sizes as many rows and columns as are selected
   await select(page, "A1:A3");
   await chooseFrom(page, "Format", "Show hidden rows");
   await expect.poll(async () => (await row()).hd ?? 0).toBe(0);
+  const width = () => page.evaluate(() => window.__sheetsEngine?.look?.()?.columnWidth ?? 0);
+  await select(page, "A1");
+  const before = await width();
+  await chooseFrom(page, "Format", "Fit to data", "Columns");
+  await expect.poll(width).toBeLessThan(before);
   await expect.poll(() => csv(page)).toBe("1\r\n2\r\n3\r\n");
   await saved(page);
   await page.reload();
@@ -276,6 +292,18 @@ test("each shortcut does what the list says", async ({ page }) => {
   await expect.poll(range).toMatch(/^(B1:B\d+|B:B)$/);
   await page.keyboard.press(`${mod}+Alt+Minus`);
   await expect.poll(() => csv(page)).toBe("1234.5\r\n2\r\n");
+
+  // One cell is enough to hide its row.
+  await select(page, "A2");
+  await page.keyboard.press(`${mod}+Digit9`);
+  await select(page, "A1:A3");
+  await expect
+    .poll(() => page.evaluate(() => window.__sheetsEngine?.look?.()?.hiddenRows))
+    .toBe(true);
+  await page.keyboard.press(`${mod}+z`);
+  await expect
+    .poll(() => page.evaluate(() => window.__sheetsEngine?.look?.()?.hiddenRows))
+    .toBe(false);
 
   await select(page, "C1");
   await page.keyboard.press(`${mod}+Semicolon`);
@@ -360,39 +388,45 @@ test("the cells' own menu reads like ours and promises no protection it can't ke
   await expect(page.getByText(/[Pp]rotect/)).toHaveCount(0);
 });
 
-// The name read "Open ..." and its state "Saved to y...", between seven buttons.
-test("shows the name and saved state in full on a phone, with tools in reach while typing", async ({
-  page,
-}) => {
-  test.skip(!phone(page), "The phone's own layout");
-  await start(page);
-  const title = page.getByRole("button", { name: /Untitled spreadsheet/ }).first();
-  const fits = (element: Element) => element.scrollWidth <= element.clientWidth;
-  expect(await title.evaluate(fits)).toBe(true);
-  await saved(page);
-  expect(await page.getByText("Saved to your pod", { exact: true }).evaluate(fits)).toBe(true);
-  const sizes = await toolbar(page)
-    .getByRole("button")
-    .evaluateAll((all) =>
-      all.map((each) => each.getBoundingClientRect()).map((r) => [r.width, r.height]),
+test.describe("by touch", () => {
+  test.use({ hasTouch: true });
+
+  // The name read "Open ..." and its state "Saved to y...", between seven buttons.
+  test("shows the name and saved state in full on a phone, with tools in reach while typing", async ({
+    page,
+  }) => {
+    test.skip(!phone(page), "The phone's own layout");
+    await start(page);
+    const title = page.getByRole("button", { name: /Untitled spreadsheet/ }).first();
+    const fits = (element: Element) => element.scrollWidth <= element.clientWidth;
+    expect(await title.evaluate(fits)).toBe(true);
+    await saved(page);
+    expect(await page.getByText("Saved to your pod", { exact: true }).evaluate(fits)).toBe(true);
+    const sizes = await toolbar(page)
+      .getByRole("button")
+      .evaluateAll((all) =>
+        all.map((each) => each.getBoundingClientRect()).map((r) => [r.width, r.height]),
+      );
+    for (const [width, height] of sizes) {
+      expect(width).toBeGreaterThanOrEqual(44);
+      expect(height).toBeGreaterThanOrEqual(44);
+    }
+    await grid(page).dblclick({ position: { x: 80, y: 32 } });
+    await page.keyboard.type("typed");
+    const bold = toolbar(page).getByRole("button", { name: "Bold" });
+    await expect(bold).toBeInViewport();
+    const last = toolbar(page).getByRole("button", { name: "Rotate text" });
+    await last.scrollIntoViewIfNeeded();
+    await expect(last).toBeInViewport();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
     );
-  for (const [width, height] of sizes) {
-    expect(width).toBeGreaterThanOrEqual(44);
-    expect(height).toBeGreaterThanOrEqual(44);
-  }
-  await grid(page).dblclick({ position: { x: 80, y: 32 } });
-  await page.keyboard.type("typed");
-  const bold = toolbar(page).getByRole("button", { name: "Bold" });
-  await expect(bold).toBeInViewport();
-  const last = toolbar(page).getByRole("button", { name: "Rotate text" });
-  await last.scrollIntoViewIfNeeded();
-  await expect(last).toBeInViewport();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  // The tick in the formula bar puts the value in the cell.
-  await page.locator('[data-u-comp="formula-bar-actions"] > span').nth(1).tap();
-  await expect.poll(() => csv(page)).toBe("typed\r\n");
-  await page.locator('[data-u-comp="formula-bar"] canvas').first().tap();
-  await page.keyboard.type(" more");
-  await page.locator('[data-u-comp="formula-bar-actions"] > span').nth(1).tap();
-  await expect.poll(() => csv(page)).toBe("typed more\r\n");
+    // The tick in the formula bar puts the value in the cell.
+    await page.locator('[data-u-comp="formula-bar-actions"] > span').nth(1).tap();
+    await expect.poll(() => csv(page)).toBe("typed\r\n");
+    await page.locator('[data-u-comp="formula-bar"] canvas').first().tap();
+    await page.keyboard.type(" more");
+    await page.locator('[data-u-comp="formula-bar-actions"] > span').nth(1).tap();
+    await expect.poll(() => csv(page)).toBe("typed more\r\n");
+  });
 });
