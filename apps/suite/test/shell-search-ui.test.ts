@@ -578,6 +578,9 @@ it("offers the whole suite under an app's own search box", async () => {
   const link = screen.getByRole("link", { name: "Search all of Solid Suite for “tea & cake”" });
   expect(link.getAttribute("href")).toBe("/search?q=tea+%26+cake");
   await accessible();
+  // Opened in a new tab, the search here stays as it was.
+  fireEvent.click(link, { ctrlKey: true });
+  expect(link.isConnected).toBe(true);
   key("ArrowDown");
   expect(document.activeElement).toBe(link);
   key("ArrowUp");

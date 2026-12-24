@@ -626,6 +626,7 @@ export function Timeline({
     );
     if (sent.current && [...ids].some((id) => !sent.current?.has(id))) {
       nearBottom.current = true;
+      lastTop.current = 0;
       anchor.current = null;
     }
     sent.current = ids;

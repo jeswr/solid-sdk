@@ -10,7 +10,7 @@ import {
   SheetTrigger,
 } from "@jeswr/suite-ui";
 import { Search } from "lucide-react";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type MouseEvent, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { SearchBox, type SuiteFrameProps } from "@/components/interim-shell/suite-frame";
 import { searchPageHref } from "../lib/search-results";
 import { runSearch, type SearchOutcome } from "../lib/search-run";
@@ -69,7 +69,9 @@ function SearchBoxWithSuite({ app, search, onLeave }: AppSearchProps & { onLeave
   const suggestions = useSuggestions(app, search.suggest && !everywhere ? query : "");
   const label = search.scopeLabel.replace(/^in /, "");
   const input = () => root.current?.querySelector("input");
-  const leave = () => {
+  const leave = (event: MouseEvent) => {
+    // Opening a result in a new tab leaves this page, its search and its focus as they are.
+    if (event.metaKey || event.ctrlKey || event.shiftKey) return;
     setTyped("");
     onLeave?.();
   };

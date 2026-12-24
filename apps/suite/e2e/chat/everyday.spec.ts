@@ -78,6 +78,26 @@ test("scrolling up offers the way back to the latest message", async ({ page }) 
   await expect(page.getByRole("button", { name: "Jump to latest", exact: true })).toHaveCount(0);
 });
 
+test("a growing draft keeps the latest message in view", async ({ page }) => {
+  await createRoom(page, "Growing draft");
+  for (let index = 1; index <= 4; index += 1)
+    await send(
+      page,
+      Array.from({ length: 9 }, (_, line) => `Part ${index} line ${line}`).join("\n"),
+    );
+  // Some browsers size the field only by measuring it.
+  await page.addStyleTag({ content: "textarea { field-sizing: fixed !important; }" });
+  const box = page.getByRole("textbox", { name: /^Message/ });
+  await box.click();
+  for (let line = 1; line <= 7; line += 1) {
+    await page.keyboard.type(`Draft ${line}`);
+    await page.keyboard.press("Shift+Enter");
+    await expect(page.getByRole("button", { name: "Jump to latest", exact: true })).toHaveCount(0);
+  }
+  await expect(page.getByRole("article").last()).toBeInViewport();
+  expect((await box.boundingBox())?.height).toBeGreaterThan(120);
+});
+
 test("a link names the person to write to, and later opens the same conversation", async ({
   page,
 }) => {
