@@ -15,6 +15,9 @@ unlinkability say that a party is named by a web address and its key by a thumbp
 two known gaps. None of this changes what `baseline/0.1` or `public-read/0.1` selects. The
 draft number is unchanged, as for the other documents revised on those dates.
 
+Revised 24 December 2026: BL-1 says which configuration its scenarios are run under, and what a
+configuration made from the baseline for one domain is.
+
 ## Why there is a baseline
 
 The layers let communities choose. Choice alone does not let two agents talk: if every
@@ -86,7 +89,18 @@ service answers it only from what its description offers to everyone (DA-18).
 
 - **BL-1.** An implementation that claims to support the baseline MUST implement every profile
   in the table and the public read configuration, and MUST pass the conformance scenarios
-  listed for `baseline/0.1` in the conformance document.
+  listed for the baseline in the conformance document. Those scenarios are about a mortgage, so
+  they run under the mortgage domain's configurations (MG-5): `baseline-mortgage/0.1`, and
+  `public-read-mortgage/0.1` for the product index.
+  A **domain configuration** is one made from `baseline/0.1` or `public-read/0.1` by adding the
+  versions of one domain's vocabularies, and by taking a later version of a profile the
+  configuration already selects where the domain needs one. It adds no other profile and
+  removes none. It is a configuration in its own right, with its own identifier and its own
+  description in RDF (CORE-L-16), and its description MUST name the configuration it is made
+  from and every profile whose version differs. A trace under a domain configuration is
+  evidence for that configuration. It is evidence about the configuration it is made from only
+  in the layers where both select the same profile version, and a claim that cites it for the
+  baseline MUST list the layers where they differ.
 - **BL-2.** An implementation that supports other configurations SHOULD also accept the
   baseline, unless its principal's policy forbids it for the task in hand. When it refuses,
   it says so with `unsupported-configuration` and lists what it does accept.

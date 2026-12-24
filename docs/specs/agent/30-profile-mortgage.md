@@ -15,6 +15,10 @@ new: the default terms (MG-3), the vocabularies a mortgage configuration fixes (
 MG-6) and the required scenarios (MG-7 to MG-10). The draft number is unchanged because
 the published profile versions are pinned to it.
 
+Revised 24 December 2026: the nine required scenarios run under the mortgage configurations, as
+MG-5 and MG-10 said and BL-1 now says too. MG-4 takes version 0.2 of three more profiles, whose
+rules the mortgage flow relies on.
+
 ## What a domain profile is
 
 Answerable Core and the layers are general. A domain profile makes them concrete for one kind of
@@ -128,15 +132,18 @@ outside them (SM-8, CORE-L-16).
 
   Each fixes the same vocabulary versions and the same parameter values as the
   configuration it is made from, and adds the one vocabulary version shown. Each selects
-  the same profile versions, with two replacements: `odrl-rules/0.2` in place of
-  `odrl-rules/0.1`, and `register-chain/0.2` in place of `register-chain/0.1`. Version
-  0.1 of each of those two profiles is unchanged and stays as published (CORE-L-15); the
-  usage control and trust framework documents say what version 0.2 changes. Nothing else
+  the same profile versions, except that it takes version 0.2 of five profiles wherever the
+  configuration it is made from selects version 0.1 of them: `odrl-rules`, `register-chain`,
+  `mandate-signed`, `signed-offer-acceptance` and `local-ledger`. The mortgage flow relies on
+  the rules version 0.2 of each adds: how terms are evaluated, the cap on a register lookup,
+  the status of a mandate, the state of an agreement and the record policy. Version
+  0.1 of each is unchanged and stays as published (CORE-L-15), and the
+  document of each layer says what version 0.2 changes. Nothing else
   differs. Each is a configuration in its own right, with its own description in RDF and
   its own identifier in the message header (CORE-L-7, CORE-L-16, CORE-L-17). A
   configuration without a published description cannot be named in a message or in a
   claim. On 15 December 2026 neither description is published, and neither are the
-  descriptions of the two profile versions 0.2.
+  descriptions of the profile versions 0.2.
 - **MG-5. Which exchanges use them.** A message that carries a mortgage purpose, in a
   mandate, in terms or in a request, MUST name a configuration that lists a version of
   the mortgage scheme. The exchanges with the lender, the banks and the payroll provider
@@ -160,17 +167,12 @@ outside them (SM-8, CORE-L-16).
   mortgage purpose, and when any purpose IRI in an exchange is not one a listed version
   gives.
 
-**How this meets the baseline and the conformance document on 15 December 2026.** Not
-normative. BL-1 and the conformance document list the nine mortgage scenarios as run under
-`baseline/0.1`. MG-5 puts every exchange that carries a mortgage purpose outside
-`baseline/0.1`. The two cannot both hold, and this document cannot settle it alone: the
-first open question below states the choice. Until
-the baseline and the conformance document state a rule for a configuration that adds a
-domain's vocabulary to `baseline/0.1`, including which variants that rule covers, no
-claim that names `baseline/0.1` can rest on a mortgage scenario, and no claim can name
-`baseline-mortgage/0.1`, whose description is not published. A trace under
-`baseline-mortgage/0.1` is not evidence about `odrl-rules/0.1` or `register-chain/0.1`,
-because MG-4 selects version 0.2 of each. The committed fixtures also fail MG-6 as they
+**How this meets the baseline and the conformance document on 24 December 2026.** Not
+normative. BL-1 requires the nine mortgage scenarios under the mortgage configurations, which
+are domain configurations in its sense. No claim can name `baseline-mortgage/0.1` until its
+description is published and the nine have traces under it. A trace under it is not evidence
+about version 0.1 of the five profiles for which MG-4 selects version 0.2, and a claim to the
+baseline that cites it says so. The committed fixtures also fail MG-6 as they
 stand: they write the marketing purpose as `dpv:Marketing` and as
 `https://w3id.org/jeswr/awp#purpose/marketing`, where the common scheme lists
 `https://answerableagents.org/ns/purpose/marketing`, and one acceptance carries
@@ -384,20 +386,6 @@ against its clause, MG-6 and MG-10.
 
 ## Open questions
 
-- **Which configuration the nine mortgage scenarios are required under** (a decision for the
-  maintainer). BL-1 and section 3 of the conformance document require them under
-  `baseline/0.1`. MG-5 and MG-10 put every exchange that carries a mortgage purpose under
-  `baseline-mortgage/0.1`, or `public-read-mortgage/0.1` for the product index. One of the
-  two must change. Either the mortgage configurations are separate configurations, and BL-1
-  and section 3 of the conformance document require the nine under them and state a rule for
-  a configuration made from `baseline/0.1` by adding a domain's vocabulary; or the nine stay
-  under `baseline/0.1`, and MG-5 and MG-10 change. The choice is not about vocabulary alone:
-  MG-4 also replaces `odrl-rules/0.1` and `register-chain/0.1` with version 0.2, a change in
-  two layers, so CF-18 cannot compare a mortgage run with a baseline run, and no committed
-  trace is evidence for the mortgage configurations. If the mortgage configurations are
-  kept, the same answer says whether they also take version 0.2 of `mandate-signed`,
-  `signed-offer-acceptance` and `local-ledger`, whose status, agreement-state and
-  record-policy rules the mortgage flow relies on.
 - Whether a sector body would publish claims at this grain or coarser ("affordability
   passed").
 - Joint applicants, where two principals each have an agent and a mandate.
