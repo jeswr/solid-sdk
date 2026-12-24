@@ -276,7 +276,7 @@ for (const keyboardOnly of [false, true]) {
 
       const dialog = await openShare(page, file, fileName, keyboardOnly);
       await addPerson(page, dialog, cssAccount("bob").webId, "Editor", keyboardOnly);
-      const bobRow = dialog.getByRole("listitem", { name: cssAccount("bob").webId, exact: true });
+      const bobRow = dialog.locator(`[data-share-row="${cssAccount("bob").webId}"]`);
       const bobRole = bobRow.getByRole("combobox");
       await expect(bobRole).toContainText("Editor");
       await expect(bobRole).toBeEnabled();
@@ -362,7 +362,7 @@ for (const keyboardOnly of [false, true]) {
         await expectOutsideStaysPrivate([fileUrl]);
         const dialog = await openShare(page, folder, folderName, keyboardOnly);
         await addPerson(page, dialog, cssAccount("bob").webId, "Editor", keyboardOnly);
-        const bobRow = dialog.getByRole("listitem", { name: cssAccount("bob").webId, exact: true });
+        const bobRow = dialog.locator(`[data-share-row="${cssAccount("bob").webId}"]`);
         const bobRole = bobRow.getByRole("combobox");
         await expect(bobRole).toContainText("Editor");
         await expect(bobRole).toBeEnabled();

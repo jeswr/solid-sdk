@@ -13,6 +13,10 @@ on:
   schedule:
     - cron: "23 3 * * *"
   workflow_dispatch:
+    inputs:
+      only:
+        description: Run only the jobs whose name matches this pattern, such as ^suite-(375|768)-
+        default: ""
 
 permissions:
   contents: read
@@ -35,6 +39,7 @@ jobs:
       native: ${{ steps.plan.outputs.native }}
       suite: ${{ steps.plan.outputs.suite }}
       delivery: ${{ steps.plan.outputs.delivery }}
+      shards: ${{ steps.plan.outputs.shards }}
     steps:
       # AUTHORED-BY Claude Opus 5.5
       # The plan reads only the root files, the workspace manifests and their turbo.json
@@ -71,6 +76,7 @@ jobs:
         id: plan
         env:
           EVENT_BEFORE: ${{ github.event.before }}
+          ONLY_JOBS: ${{ inputs.only }}
         run: node scripts/gate-plan.mjs ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '--full' || '' }}
 
   # AUTHORED-BY Claude Fable 5.2 (shards, Turbo cache, time limits)
@@ -83,6 +89,7 @@ jobs:
   # also be excluded from `rest` (both in scripts/gate-plan.mjs).
   shard:
     needs: [plan]
+    if: needs.plan.outputs.shards == 'true'
     name: gate (${{ matrix.name }})
     runs-on: ubuntu-latest
     # The nightly and manual full runs start cold and run every task, so every shard gets
@@ -393,6 +400,7 @@ jobs:
           SHARD: ${{ needs.shard.result }}
           COVERAGE: ${{ needs.suite-coverage.result }}
           NATIVE: ${{ needs.suite-native.result }}
+          PLANNED_SHARDS: ${{ needs.plan.outputs.shards }}
           PLANNED_SUITE: ${{ needs.plan.outputs.suite }}
           PLANNED_NATIVE: ${{ needs.plan.outputs.native }}
           DELIVERY: ${{ needs.delivery.result }}
@@ -405,7 +413,7 @@ jobs:
             require "$1" "$2"
           }
           require plan "$PLAN"
-          require shard "$SHARD"
+          optional shard "$SHARD" "$PLANNED_SHARDS"
           optional suite-coverage "$COVERAGE" "$PLANNED_SUITE"
           optional suite-native "$NATIVE" "$PLANNED_NATIVE"
           optional delivery "$DELIVERY" "$PLANNED_DELIVERY"

@@ -10,8 +10,9 @@
 // and filters the shard runs, so a shard is skipped exactly when it would run no task.
 // The dry run needs no install: it reads package manifests and the lockfile.
 //
-// Usage: node scripts/gate-plan.mjs [--full]  (writes `matrix`, `native`, `suite` and `delivery` to
-// $GITHUB_OUTPUT when set, and prints them).
+// Usage: node scripts/gate-plan.mjs [--full]  (writes `matrix`, `shards`, `native`, `suite` and
+// `delivery` to $GITHUB_OUTPUT when set, and prints them). ONLY_JOBS, a regular expression, keeps
+// the jobs whose name it matches: a manual run of one part of the nightly set.
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -63,6 +64,8 @@ export const SHARDS = [
     ],
   },
 ];
+
+const SUITE_SHARDS = SHARDS.filter(({ suiteShard }) => suiteShard).map(({ name }) => name);
 
 /** Root files Turbo maps to the root package only, but that the native export uses. */
 export const NATIVE_ROOT_FILES = [
@@ -280,7 +283,9 @@ function main() {
     counts.set(shard.name, byFilter.get(key));
   }
   const suiteBuilds = counts.get("suite-1") ?? 1;
-  const native = full || suiteBuilds > 0 || changed(NATIVE_ROOT_FILES);
+  const only = new RegExp(process.env.ONLY_JOBS || "");
+  const native =
+    only.test("suite-native") && (full || suiteBuilds > 0 || changed(NATIVE_ROOT_FILES));
   const delivery = deliveryJobs({
     full,
     suite: suiteBuilds > 0,
@@ -291,13 +296,16 @@ function main() {
     ...(process.env.TURBO_SCM_BASE && !full
       ? { browser: browserSpecs(changedFiles(process.env.TURBO_SCM_BASE)) }
       : {}),
-  });
-  const matrix = JSON.stringify({ include: plannedShards(SHARDS, counts) });
+  }).filter(({ name }) => only.test(name));
+  const shards = plannedShards(SHARDS, counts).filter(({ name }) => only.test(name));
+  const matrix = JSON.stringify({ include: shards });
   // The merged Suite coverage check runs when the Suite shards do.
   const lines = [
     `matrix=${matrix}`,
+    `shards=${shards.length > 0}`,
     `native=${native}`,
-    `suite=${suiteBuilds > 0}`,
+    // Coverage needs the reports of every Suite shard.
+    `suite=${SUITE_SHARDS.every((name) => shards.some((row) => row.name === name))}`,
     `delivery=${JSON.stringify(delivery)}`,
   ];
   for (const [name, count] of counts) console.log(`${name}: ${count} tasks`);

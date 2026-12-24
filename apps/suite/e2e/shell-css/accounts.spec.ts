@@ -277,7 +277,7 @@ test.fixme("scenario 5: switching to Bob preserves Alice's shared-folder deep li
       dialog.getByRole("combobox", { name: "New person's role", exact: true }),
     ).toContainText("Viewer");
     await dialog.getByRole("button", { name: "Add", exact: true }).click();
-    const bobRow = dialog.getByRole("listitem", { name: cssAccount("bob").webId, exact: true });
+    const bobRow = dialog.locator(`[data-share-row="${cssAccount("bob").webId}"]`);
     await expect(bobRow.getByRole("combobox")).toContainText("Viewer");
     await expect(bobRow.getByRole("combobox")).toBeEnabled();
     await dialog.getByRole("button", { name: "Done", exact: true }).click();

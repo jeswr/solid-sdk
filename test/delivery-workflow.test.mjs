@@ -243,7 +243,7 @@ describe("delivery gating", () => {
     const step = aggregate.steps.at(-1);
     expect(step.env.DELIVERY).toContain("needs.delivery.result");
     expect(step.env.PLANNED_DELIVERY).toContain("needs.plan.outputs.delivery");
-    const status = (result, planned) =>
+    const status = (result, planned, shards = {}) =>
       runCommand("bash", ["-ec", step.run], {
         env: {
           ...process.env,
@@ -253,12 +253,18 @@ describe("delivery gating", () => {
           COVERAGE: "success",
           PLANNED_NATIVE: "true",
           PLANNED_SUITE: "true",
+          PLANNED_SHARDS: "true",
           DELIVERY: result,
           PLANNED_DELIVERY: planned,
+          ...shards,
         },
       }).status;
     expect(status("success", "true")).toBe(0);
     expect(status("skipped", "false")).toBe(0);
+    // Only a manual run of some of the jobs plans no shard.
+    const noShards = { SHARD: "skipped", PLANNED_SHARDS: "false" };
+    expect(status("success", "true", noShards)).toBe(0);
+    expect(status("success", "true", { SHARD: "skipped" })).toBe(1);
     for (const result of ["skipped", "failure", "cancelled"])
       expect(status(result, "true")).toBe(1);
   });
