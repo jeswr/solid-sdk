@@ -6,6 +6,7 @@ import { createHealthDataStore } from "../src/apps/health/lib/data/store";
 import { type Measurement, type MetricKind, monthKey } from "../src/apps/health/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import type { PodSession } from "../src/lib/session/pod-session";
+import { leavingNeedsWarning } from "../src/shell/lib/leave-warning";
 import { act, click, deferred, h, mount } from "./drive-ui-dom";
 import { withoutHealthSample } from "./health-no-sample";
 
@@ -352,4 +353,140 @@ it("finishes a move to another month on the second try, with one reading in the 
   expect(monthKey((entries[0] as Measurement).at)).not.toBe(month);
   // More than 30 days ago, so this month's list no longer has it.
   await eventually(() => expect(listed()).toEqual([]));
+});
+
+const asked = () => document.querySelector('[role="alertdialog"]');
+const press = (text: string, within: ParentNode | null = dialog()) =>
+  click(
+    [...(within?.querySelectorAll("button") ?? [])].find(
+      ({ textContent }) => textContent === text,
+    ) as HTMLElement,
+  );
+const pressEscape = () =>
+  act(async () => {
+    (document.activeElement ?? document.body).dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    );
+  });
+async function addWeight() {
+  await act(async () => opener.open("weight"));
+  await eventually(() => expect(dialog()?.textContent).toContain("Add measurement"));
+}
+
+it("asks before Escape or Cancel throws away a half-filled measurement", async () => {
+  await setup("weight", [{}]);
+  await addWeight();
+  // Nothing typed, nothing to ask.
+  await press("Cancel");
+  await eventually(() => expect(dialog()).toBeNull());
+  await addWeight();
+  expect(leavingNeedsWarning()).toBe(false);
+  await fill("#hlt-note", "Before breakfast");
+  expect(leavingNeedsWarning()).toBe(true);
+  await pressEscape();
+  await eventually(() => expect(asked()?.textContent).toContain("Discard this measurement?"));
+  await press("Keep editing", asked());
+  await eventually(() => expect(asked()).toBeNull());
+  expect(value("#hlt-note")).toBe("Before breakfast");
+  await press("Cancel");
+  await eventually(() => expect(asked()).not.toBeNull());
+  await press("Discard", asked());
+  await eventually(() => expect(dialog()).toBeNull());
+  expect(leavingNeedsWarning()).toBe(false);
+  // A saved one closes by itself, and leaves no warning behind.
+  await choose("73.2 kg", "Edit");
+  await eventually(() => expect(dialog()).not.toBeNull());
+  await fill("#hlt-note", "Tired");
+  await submit();
+  await eventually(() => expect(dialog()).toBeNull());
+  expect(asked()).toBeNull();
+  expect(leavingNeedsWarning()).toBe(false);
+});
+
+it("reads a comma as the decimal point, and grouped digits in steps", async () => {
+  const { stored } = await setup("weight", [{}]);
+  await addWeight();
+  await fill("#hlt-value", "75,5");
+  await submit();
+  await eventually(async () =>
+    expect((await stored("weight")).map((entry) => entry.value).sort()).toEqual([73.2, 75.5]),
+  );
+  await eventually(() => expect(dialog()).toBeNull());
+  await act(async () => opener.open("steps"));
+  await eventually(() => expect(dialog()).not.toBeNull());
+  await fill("#hlt-value", "10.5");
+  await submit();
+  expect(document.querySelector("#hlt-value-error")?.textContent).toBe(
+    "Enter a whole number of steps",
+  );
+  await fill("#hlt-value", "lots");
+  await submit();
+  expect(document.querySelector("#hlt-value-error")?.textContent).toBe("Enter a positive number");
+  await fill("#hlt-value", "10,000");
+  await submit();
+  await eventually(async () => expect(await stored("steps")).toMatchObject([{ value: 10000 }]));
+});
+
+it("asks before saving a value far outside the usual, and again when it changes", async () => {
+  const { stored } = await setup("weight", [{}]);
+  await addWeight();
+  await fill("#hlt-value", "800");
+  await submit();
+  expect(dialog()?.textContent).toContain("800 kg is unusual. Save anyway?");
+  expect(await stored("weight")).toHaveLength(1);
+  await fill("#hlt-value", "900");
+  expect(dialog()?.textContent).not.toContain("unusual");
+  await submit();
+  expect(dialog()?.textContent).toContain("900 kg is unusual. Save anyway?");
+  expect(await stored("weight")).toHaveLength(1);
+  await press("Save anyway");
+  await submit();
+  await eventually(async () =>
+    expect((await stored("weight")).map((entry) => entry.value).sort()).toEqual([73.2, 900]),
+  );
+  // It was agreed to: changing its note doesn't ask about it again.
+  await eventually(() => expect(dialog()).toBeNull());
+  await choose("900 kg", "Edit");
+  await eventually(() => expect(value("#hlt-value")).toBe("900"));
+  await fill("#hlt-note", "The whole family");
+  await submit();
+  await eventually(async () =>
+    expect((await stored("weight")).map((entry) => entry.note)).toContain("The whole family"),
+  );
+});
+
+it("asks about either half of a blood pressure reading", async () => {
+  await setup("blood-pressure", [
+    { kind: "systolic", value: 120 },
+    { kind: "diastolic", value: 80 },
+  ]);
+  await choose("120 / 80 mmHg", "Edit");
+  await eventually(() => expect(value("#hlt-second")).toBe("80"));
+  await fill("#hlt-second", "8");
+  await submit();
+  expect(dialog()?.textContent).toContain("120 / 8 mmHg is unusual. Save anyway?");
+});
+
+it("refuses a reading dated in the future, but not the time one already has", async () => {
+  const soon = new Date(Date.now() + 3_600_000);
+  const { stored } = await setup("weight", [{}]);
+  await addWeight();
+  await fill("#hlt-value", "75.5");
+  const when = document.querySelector<HTMLInputElement>(
+    '[role="dialog"] input[role="combobox"], [role="dialog"] input:not([id^="hlt-"])',
+  );
+  await fill(`#${CSS.escape(when?.id ?? "")}`, "next Mon");
+  await act(async () => when?.dispatchEvent(new window.FocusEvent("focusout", { bubbles: true })));
+  await submit();
+  await eventually(() => expect(dialog()?.textContent).toContain("Choose a time that has passed"));
+  expect(await stored("weight")).toHaveLength(1);
+  await press("Cancel");
+  await press("Discard", asked());
+  await act(async () =>
+    opener.open("weight", [{ ...((await stored("weight"))[0] as Measurement), at: soon }]),
+  );
+  await eventually(() => expect(dialog()).not.toBeNull());
+  await fill("#hlt-note", "Clock was wrong");
+  await submit();
+  expect(dialog()?.textContent).not.toContain("Choose a time that has passed");
 });

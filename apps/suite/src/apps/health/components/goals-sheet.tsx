@@ -3,7 +3,7 @@
 import { Button, Input } from "@jeswr/suite-ui";
 import { useState } from "react";
 import { GOAL_LIMITS, type Goals, type StoredGoals, validGoal } from "../lib/data/goals";
-import { durationText, valueText, wholeNumber } from "../lib/format";
+import { durationText, measuredNumber, valueText, wholeNumber } from "../lib/format";
 import { HealthSheet, useFinish } from "./health-sheet";
 
 const HOUR = 3600;
@@ -31,7 +31,7 @@ export function GoalsSheet({
   save(goals: Goals, version: StoredGoals["version"]): Promise<void>;
   onClose(): void;
 }) {
-  const [opened] = useState(() => fieldsOf(stored.goals));
+  const [opened, setOpened] = useState(() => fieldsOf(stored.goals));
   const [version, setVersion] = useState(stored.version);
   const [steps, setSteps] = useState(opened.steps);
   const [hours, setHours] = useState(opened.hours);
@@ -52,8 +52,8 @@ export function GoalsSheet({
         problems.steps = `Enter a whole number from ${GOAL_LIMITS.steps.min.toLocaleString()} to ${GOAL_LIMITS.steps.max.toLocaleString()}.`;
     }
     if (hours.trim() || minutes.trim()) {
-      const rest = Number(minutes);
-      const value = Number(hours) * HOUR + rest * 60;
+      const rest = minutes.trim() ? measuredNumber(minutes) : 0;
+      const value = (hours.trim() ? measuredNumber(hours) : 0) * HOUR + rest * 60;
       if (rest < 60 && rest >= 0 && validGoal("sleep", value)) next.sleep = value;
       else problems.sleep = "Enter between 1 and 16 hours, with minutes under 60.";
     }
@@ -82,6 +82,7 @@ export function GoalsSheet({
   }
   function takeNewer(goals: Goals) {
     const fields = fieldsOf(goals);
+    setOpened(fields);
     setSteps(fields.steps);
     setHours(fields.hours);
     setMinutes(fields.minutes);
@@ -93,78 +94,84 @@ export function GoalsSheet({
       title="Daily goals"
       description="Leave a goal empty to go without it."
       onClose={onClose}
+      unsaved={
+        JSON.stringify([steps, hours, minutes]) !==
+        JSON.stringify([opened.steps, opened.hours, opened.minutes])
+      }
     >
-      <form
-        className="hlt-form"
-        noValidate
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (!saving) void submit();
-        }}
-      >
-        <label htmlFor="hlt-goal-steps">Steps a day</label>
-        <Input
-          id="hlt-goal-steps"
-          inputMode="numeric"
-          value={steps}
-          onChange={(event) => setSteps(event.target.value)}
-          aria-invalid={!!errors.steps}
-          aria-describedby="hlt-goal-steps-error"
-        />
-        <p id="hlt-goal-steps-error" role="alert">
-          {errors.steps}
-        </p>
-        <fieldset className="hlt-goal-sleep">
-          <legend>Sleep a night</legend>
-          <label htmlFor="hlt-goal-hours">
-            <Input
-              id="hlt-goal-hours"
-              inputMode="numeric"
-              value={hours}
-              onChange={(event) => setHours(event.target.value)}
-              aria-label="Hours of sleep"
-              aria-invalid={!!errors.sleep}
-              aria-describedby="hlt-goal-sleep-error"
-            />
-            <span>hours</span>
-          </label>
-          <label htmlFor="hlt-goal-minutes">
-            <Input
-              id="hlt-goal-minutes"
-              inputMode="numeric"
-              value={minutes}
-              onChange={(event) => setMinutes(event.target.value)}
-              aria-label="Minutes of sleep"
-              aria-invalid={!!errors.sleep}
-              aria-describedby="hlt-goal-sleep-error"
-            />
-            <span>minutes</span>
-          </label>
-        </fieldset>
-        <p id="hlt-goal-sleep-error" role="alert">
-          {errors.sleep}
-        </p>
-        {failure && <p role="alert">{failure}</p>}
-        {newer && (
-          <div role="alert" className="hlt-info-note">
-            <p>
-              Your goals were changed somewhere else to {goalsText(newer)}. What you typed is still
-              here: save again to replace them.
-            </p>
-            <button type="button" className="hlt-text-button" onClick={() => takeNewer(newer)}>
-              Use the newer goals
-            </button>
+      {(close) => (
+        <form
+          className="hlt-form"
+          noValidate
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!saving) void submit();
+          }}
+        >
+          <label htmlFor="hlt-goal-steps">Steps a day</label>
+          <Input
+            id="hlt-goal-steps"
+            inputMode="numeric"
+            value={steps}
+            onChange={(event) => setSteps(event.target.value)}
+            aria-invalid={!!errors.steps}
+            aria-describedby="hlt-goal-steps-error"
+          />
+          <p id="hlt-goal-steps-error" role="alert">
+            {errors.steps}
+          </p>
+          <fieldset className="hlt-goal-sleep">
+            <legend>Sleep a night</legend>
+            <label htmlFor="hlt-goal-hours">
+              <Input
+                id="hlt-goal-hours"
+                inputMode="numeric"
+                value={hours}
+                onChange={(event) => setHours(event.target.value)}
+                aria-label="Hours of sleep"
+                aria-invalid={!!errors.sleep}
+                aria-describedby="hlt-goal-sleep-error"
+              />
+              <span>hours</span>
+            </label>
+            <label htmlFor="hlt-goal-minutes">
+              <Input
+                id="hlt-goal-minutes"
+                inputMode="numeric"
+                value={minutes}
+                onChange={(event) => setMinutes(event.target.value)}
+                aria-label="Minutes of sleep"
+                aria-invalid={!!errors.sleep}
+                aria-describedby="hlt-goal-sleep-error"
+              />
+              <span>minutes</span>
+            </label>
+          </fieldset>
+          <p id="hlt-goal-sleep-error" role="alert">
+            {errors.sleep}
+          </p>
+          {failure && <p role="alert">{failure}</p>}
+          {newer && (
+            <div role="alert" className="hlt-info-note">
+              <p>
+                Your goals were changed somewhere else to {goalsText(newer)}. What you typed is
+                still here: save again to replace them.
+              </p>
+              <button type="button" className="hlt-text-button" onClick={() => takeNewer(newer)}>
+                Use the newer goals
+              </button>
+            </div>
+          )}
+          <div className="hlt-form-actions">
+            <Button type="button" variant="outline" onClick={close}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={saving}>
+              {saving ? "Saving…" : "Save goals"}
+            </Button>
           </div>
-        )}
-        <div className="hlt-form-actions">
-          <Button type="button" variant="outline" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button type="submit" disabled={saving}>
-            {saving ? "Saving…" : "Save goals"}
-          </Button>
-        </div>
-      </form>
+        </form>
+      )}
     </HealthSheet>
   );
 }
