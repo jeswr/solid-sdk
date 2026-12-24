@@ -355,9 +355,8 @@ test("a flowchart grows from its shapes' edges, one press for each step", async 
     await page.keyboard.type(words);
     await page.keyboard.press("Escape");
   }
-  await expect(shape(page, /^rectangle.*(Order comes in|Pack it|Send it)/i)).toHaveCount(3);
-  await expect(shape(page, /arrow/i)).toHaveCount(2);
-  // Tidy, find and copying a look need no pointer either.
+  await expect(shape(page, /rectangle “(Order comes in|Pack it|Send it)”/)).toHaveCount(3);
+  await expect(shape(page, /^\d+\. arrow/)).toHaveCount(2);
   await canvas.focus();
   await page.keyboard.press("Control+f");
   await page.keyboard.type("pack");
@@ -373,7 +372,13 @@ test("a retro starts from a template and is shown section by section", async ({ 
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Retro");
   await expect(shape(page, /sticky note/)).toHaveCount(6);
   await expect(page.locator(".wb-save")).toHaveText("Saved");
-  await page.getByRole("button", { name: "Show the board, section by section" }).click();
+  // In the bar where there is room, and first in the board menu on a phone.
+  const showing = page.getByRole("button", { name: "Show the board, section by section" });
+  if (await showing.isVisible()) await showing.click();
+  else {
+    await page.getByRole("button", { name: "Board menu" }).click();
+    await page.getByRole("menuitem", { name: "Show the board", exact: true }).click();
+  }
   const show = page.getByRole("dialog");
   await expect(show.getByRole("img", { name: "Went well" })).toBeVisible();
   await page.keyboard.press("ArrowRight");
