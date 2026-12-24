@@ -141,6 +141,7 @@ export function AddPeopleDialog({ room, onClose }: { room: Room; onClose: () => 
             onPointerDownCapture={keepPickerFocus}
           >
             <PeoplePicker
+              openOnFocus={false}
               contacts={contacts}
               help={WHO_HELP}
               instead={emailInstead}

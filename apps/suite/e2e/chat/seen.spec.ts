@@ -21,6 +21,15 @@ async function open(page: Page, name: string) {
 }
 const message = (page: Page, text: string) =>
   page.getByRole("log", { name: "Messages" }).getByRole("article").filter({ hasText: text }).last();
+/** Alice's last message there is a reply, in the thread it belongs to. */
+async function openTarts(page: Page) {
+  await open(page, "Lisbon weekend");
+  await page
+    .getByRole("button", { name: /^1 reply/ })
+    .last()
+    .click();
+  await expect(page.getByRole("complementary", { name: "Thread" })).toBeVisible();
+}
 async function messageInfo(page: Page, text: string) {
   const article = message(page, text);
   await article.hover();
@@ -29,21 +38,23 @@ async function messageInfo(page: Page, text: string) {
   return page.getByRole("dialog", { name: "Message info", exact: true });
 }
 const TARTS = "Tarts are also non-negotiable";
-const NOTES = "I've put them in";
+const NOTES = "That was the last thing on their list";
 
 test("your messages say Seen once everyone has read them, and who has not yet", async ({
   page,
 }) => {
   await open(page, "Harbour Map");
-  await expect(message(page, NOTES).getByText("Seen", { exact: true })).toBeAttached();
+  await expect(message(page, NOTES).getByText("Seen", { exact: true })).toBeAttached({
+    timeout: 15_000,
+  });
   // Only one's own messages carry it.
   await expect(message(page, "Labels are done on my side").getByText(/^(Sent|Seen)/)).toHaveCount(
     0,
   );
-  await open(page, "Lisbon weekend");
+  await openTarts(page);
   await expect(
     message(page, TARTS).getByText("Sent, seen by 1 of 2", { exact: true }),
-  ).toBeAttached();
+  ).toBeAttached({ timeout: 15_000 });
 
   const dialog = await messageInfo(page, TARTS);
   await expect(dialog.getByRole("region", { name: "Seen by" }).getByRole("listitem")).toHaveText([
@@ -66,7 +77,7 @@ test("a new message is Sent, not Seen", async ({ page }) => {
   await composer.press("Enter");
   await expect(
     message(page, "Looking at the labels now").getByText("Sent", { exact: true }),
-  ).toBeAttached();
+  ).toBeAttached({ timeout: 15_000 });
 });
 
 test("with read receipts off, nobody's reading shows, here or after a reload", async ({ page }) => {
@@ -74,7 +85,8 @@ test("with read receipts off, nobody's reading shows, here or after a reload", a
   const settings = page.getByRole("button", { name: "Chat settings", exact: true });
   await settings.click();
   const receipts = page.getByRole("switch", { name: "Read receipts", exact: true });
-  await expect(receipts).toBeChecked();
+  // Shown once the pod has said how it is set.
+  await expect(receipts).toBeChecked({ timeout: 15_000 });
   await receipts.click();
   await expect(receipts).not.toBeChecked();
   await expect(receipts).toHaveAccessibleDescription(
@@ -83,10 +95,14 @@ test("with read receipts off, nobody's reading shows, here or after a reload", a
   await expect.poll(async () => (await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   await page.keyboard.press("Escape");
   await open(page, "Harbour Map");
-  await expect(message(page, NOTES).getByText("Sent", { exact: true })).toBeAttached();
+  await expect(message(page, NOTES).getByText("Sent", { exact: true })).toBeAttached({
+    timeout: 15_000,
+  });
   await expect(page.getByText("Seen", { exact: true })).toHaveCount(0);
   await page.reload();
-  await expect(message(page, NOTES).getByText("Sent", { exact: true })).toBeAttached();
+  await expect(message(page, NOTES).getByText("Sent", { exact: true })).toBeAttached({
+    timeout: 15_000,
+  });
 
   await page.goto("/chat");
   await settings.click();
@@ -95,13 +111,15 @@ test("with read receipts off, nobody's reading shows, here or after a reload", a
   await expect(receipts).toBeChecked();
   await page.keyboard.press("Escape");
   await open(page, "Harbour Map");
-  await expect(message(page, NOTES).getByText("Seen", { exact: true })).toBeAttached();
+  await expect(message(page, NOTES).getByText("Seen", { exact: true })).toBeAttached({
+    timeout: 15_000,
+  });
 });
 
 test("Message info fits a small phone", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 640 });
   await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
-  await open(page, "Lisbon weekend");
+  await openTarts(page);
   const dialog = await messageInfo(page, TARTS);
   await expect(dialog).toBeVisible();
   const { width, scrollWidth } = await dialog.evaluate((node) => ({

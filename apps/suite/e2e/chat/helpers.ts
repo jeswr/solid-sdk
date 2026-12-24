@@ -4,7 +4,7 @@ import { expect, type Page } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
 
 /** A fresh demo pod, the demo account remembered, Chat open and clipboard writes observable. */
-export async function resetChatDemo(page: Page) {
+export async function resetChatDemo(page: Page, { story = false } = {}) {
   await page.route("**/__chat-test-reset", (route) =>
     route.fulfill({
       contentType: "text/html",
@@ -23,7 +23,7 @@ export async function resetChatDemo(page: Page) {
     });
   });
   await page.unroute("**/__chat-test-reset");
-  await seedDemoSession(page);
+  await seedDemoSession(page, { story });
   await page.goto("/chat");
   await expect(page.getByRole("heading", { name: "Chat", level: 1, exact: true })).toBeVisible();
   // Observe clipboard writes without requiring a platform clipboard in CI.
@@ -50,8 +50,11 @@ export async function createRoom(page: Page, name = "Book club") {
 export async function send(page: Page, text: string) {
   const composer = page.getByRole("textbox", { name: "Message", exact: true });
   await composer.fill(text);
-  await composer.press("Enter");
-  const article = page.getByRole("article").filter({ hasText: text });
+  // On a phone Enter starts a new line, as in any messenger.
+  await page.locator(".chat-room").getByRole("button", { name: "Send message" }).click();
+  const article = page
+    .getByRole("article")
+    .filter({ has: page.locator(".chat-message-text", { hasText: text }) });
   await expect(article).toBeVisible();
   await expect(article.getByText("Sending…", { exact: true })).toBeHidden();
   return article;

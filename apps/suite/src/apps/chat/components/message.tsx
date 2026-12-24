@@ -196,6 +196,7 @@ export function MessageArticle({
             ) : (
               <MessageText text={message.content} room={url} about={`${name}, ${time}`} />
             )}
+            {/* Keeps the words and the time apart when the message is read or copied as text. */}{" "}
             <div className="chat-message-meta">
               {settled && <StarMark id={message.id} />}
               {message.edited && <span className="chat-edited">edited</span>}

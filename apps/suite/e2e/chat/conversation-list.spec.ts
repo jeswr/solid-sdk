@@ -24,7 +24,7 @@ test("a right click pins, mutes and archives a conversation, each with Undo", as
   await row(page, "Allotment rota").getByRole("link").click({ button: "right" });
   await page.getByRole("menuitem", { name: "Archive", exact: true }).click();
   await expect(list(page).getByText(/^Archived \(/)).toBeVisible();
-  await page.getByRole("button", { name: "Undo", exact: true }).last().click();
+  await page.getByRole("button", { name: "Undo", exact: true }).first().click();
   // Undo brings back the pin that archiving took off.
   await expect(row(page, "Allotment rota").getByLabel("Pinned", { exact: true })).toBeVisible();
 });
@@ -71,6 +71,7 @@ test("Chat's settings are behind one entry, and give focus back to it", async ({
 });
 
 test("on a phone each row is a full-width target of its own beside its menu", async ({ page }) => {
+  await createRoom(page, "Allotment rota");
   await page.setViewportSize({ width: 320, height: 700 });
   await page.goto("/chat");
   const first = list(page).locator(".chat-list-row").first();

@@ -18,9 +18,10 @@ test("editing a message from its menu goes to the message box and stays there on
   await page.keyboard.press("Enter");
   await page.getByRole("menuitem", { name: "Edit", exact: true }).press("Enter");
   // The menu used to take the focus back to its button, far from the box.
-  await expect(composer(page)).toBeFocused();
-  await expect(composer(page)).toHaveValue("Meet at nine");
-  await composer(page).fill("Meet at ten");
+  const editor = page.getByRole("textbox", { name: "Edit message", exact: true });
+  await expect(editor).toBeFocused();
+  await expect(editor).toHaveValue("Meet at nine");
+  await editor.fill("Meet at ten");
   await page.keyboard.press("Enter");
   await expect(page.getByRole("article").filter({ hasText: "Meet at ten" })).toContainText(
     "edited",
@@ -37,7 +38,7 @@ test("deleting a message leaves the focus on what is left of it, and says so", a
   await message.getByRole("button", { name: "Message actions" }).focus();
   await page.keyboard.press("Enter");
   await page.getByRole("menuitem", { name: "Delete", exact: true }).press("Enter");
-  await page.getByRole("alertdialog").getByRole("button", { name: "Delete", exact: true }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Delete message", exact: true }).click();
   const left = page.locator(`[data-message-id="${id}"]`);
   await expect(left).toContainText("Message deleted");
   await expect(left).toBeFocused();

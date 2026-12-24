@@ -110,15 +110,24 @@ function BlockedPeople() {
 export function ChatSettingsDialog({
   open,
   onOpenChange,
+  returnTo,
   children,
 }: {
+  /** Where the focus goes once it closes. */
+  returnTo?: () => HTMLElement | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   children?: ReactNode;
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="chat-dialog">
+      <DialogContent
+        className="chat-dialog"
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          returnTo?.()?.focus();
+        }}
+      >
         <DialogHeader>
           <DialogTitle>Chat settings</DialogTitle>
           <DialogDescription>
@@ -151,7 +160,7 @@ export function ChatSettingsEntry({ children }: { children?: ReactNode }) {
         <Settings2 size={16} aria-hidden="true" />
         Chat settings
       </Button>
-      <ChatSettingsDialog open={open} onOpenChange={setOpen}>
+      <ChatSettingsDialog open={open} onOpenChange={setOpen} returnTo={() => button.current}>
         {children}
       </ChatSettingsDialog>
     </>

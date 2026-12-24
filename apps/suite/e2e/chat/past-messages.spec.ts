@@ -10,6 +10,7 @@ test.beforeEach(async ({ page }) => {
   await resetChatDemo(page);
 });
 async function searchCarol(page: Page) {
+  await resetChatDemo(page, { story: true });
   await page
     .getByRole("navigation", { name: "Conversations", exact: true })
     .locator(".chat-room-link")

@@ -247,7 +247,7 @@ export function PictureViewer({
           returnTo()?.focus();
         }}
       >
-        <header className="chat-viewer-bar">
+        <div className="chat-viewer-bar">
           <IconButton label="Close" variant="ghost" onClick={onClose}>
             <X size={20} aria-hidden="true" />
           </IconButton>
@@ -270,7 +270,7 @@ export function PictureViewer({
             </Button>
           )}
           {actions?.(item)}
-        </header>
+        </div>
         <DialogDescription className="sr-only">
           {item.video ? "Video" : "Image"} shared in this chat
           {items.length > 1 && ". Left and right arrows go to the others"}

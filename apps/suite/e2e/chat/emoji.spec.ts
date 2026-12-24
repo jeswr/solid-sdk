@@ -9,6 +9,7 @@ test.beforeEach(async ({ page }) => {
   await resetChatDemo(page);
 });
 async function openStory(page: Page, name: string) {
+  await resetChatDemo(page, { story: true });
   await page
     .getByRole("navigation", { name: "Conversations", exact: true })
     .locator(".chat-room-link")

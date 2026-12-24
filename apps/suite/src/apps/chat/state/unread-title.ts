@@ -3,7 +3,8 @@
 import { useEffect } from "react";
 import { setDocumentTitle } from "@/shell/lib/document-title";
 
-const counted = /^\(\d+\+?\) /;
+/** A browser leaves out the space at the end, when there is no title after the count yet. */
+const counted = /^\(\d+\+?\)(?: |$)/;
 /** Puts the number of unread messages before the page's title: "(3) Garden club · Chat". */
 export function useUnreadTitle(unread: number) {
   useEffect(() => {
