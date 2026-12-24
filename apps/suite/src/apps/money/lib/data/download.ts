@@ -14,13 +14,16 @@ import { type MoneyReport, storedMoney } from "./reports";
 
 const file = (rows: readonly (readonly string[])[]) => `\uFEFF${serializeCsv(rows)}`;
 
-/** What each account is called in a file: two of the same name are told apart by a number. */
+/**
+ * What each account is called in a file: two of the same name are told apart by a number, which
+ * doesn't depend on the order they were read in.
+ */
 export function accountNames(
   accounts: readonly { readonly id: string; readonly label: string }[],
 ): Map<string, string> {
   const names = new Map<string, string>();
   const taken = new Set<string>();
-  for (const { id, label } of accounts) {
+  for (const { id, label } of [...accounts].sort((a, b) => (a.id < b.id ? -1 : 1))) {
     let name = label.trim();
     for (let count = 2; taken.has(name); count++) name = `${label.trim()} (${count})`;
     taken.add(name);

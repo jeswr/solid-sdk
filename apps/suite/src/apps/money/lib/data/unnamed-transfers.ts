@@ -17,7 +17,8 @@ import { MoneyIoError } from "../model";
 import { type MoneyClient, storeOf } from "./container";
 import { daysBetween, isTransfer } from "./figures";
 import { documentOf, isStoredTransfer, sameTransaction, saveDocument } from "./ledger";
-import { findTransfer, holds, relink, setSides } from "./transfers";
+import { outcomeOf } from "./mutations";
+import { findTransfer, holds, openDocuments, relink, setSides } from "./transfers";
 
 const HALF_NAMED =
   "Only one side of this transfer was saved. Save again to finish; until then the two aren't linked.";
@@ -70,6 +71,15 @@ export function possibleSides(
   });
 }
 
+/** Saves, and asks the pod when the answer was lost: once saved, the row no longer needs naming. */
+async function settled<T>(
+  write: () => Promise<void>,
+  read: () => Promise<T>,
+  isDone: (value: T) => boolean,
+) {
+  const outcome = await outcomeOf(write, read, isDone);
+  if (outcome.state !== "done") throw outcome.cause;
+}
 /**
  * Names the accounts of an old transfer. `other` is the payment at the other side, or the key for
  * one to add there. What other apps said about either stays. The same call again finishes a save
@@ -81,13 +91,17 @@ export async function nameTransfer(
   account: string,
   other: Transaction | string,
 ): Promise<void> {
+  const store = storeOf(client);
   const side = named(row, account);
   if (typeof other !== "string") {
     // The row itself last: until it is saved, it still asks for its accounts.
     const match = { ...other, debitAccount: side.debitAccount, creditAccount: side.creditAccount };
-    return relink(client, [other, row], [match, side], HALF_NAMED);
+    return settled(
+      () => relink(client, [other, row], [match, side], HALF_NAMED),
+      () => openDocuments(store, [match.id, side.id]),
+      ({ at }) => [match, side].every((now) => holds(at(now.id).document, now)),
+    );
   }
-  const store = storeOf(client);
   const loaded = await store.read(documentOf(row.id));
   const added: Transaction = {
     id: `${loaded.url}#${other}`,
@@ -105,7 +119,11 @@ export async function nameTransfer(
   setSides(loaded.document, side);
   putTransaction(loaded.document, added);
   setSides(loaded.document, added);
-  await saveDocument(store, loaded, isDone);
+  await settled(
+    () => saveDocument(store, loaded, isDone),
+    () => store.read(loaded.url),
+    ({ document }) => isDone(document),
+  );
 }
 const isStored = (document: MoneyDocument, row: Transaction) =>
   unnamedTransfers(document).includes(row.id) &&
@@ -120,5 +138,9 @@ export async function makePayment(client: MoneyClient, row: Transaction): Promis
   if (isDone(loaded.document)) return;
   if (!isStored(loaded.document, row)) throw new MoneyIoError(412);
   setSides(loaded.document, row);
-  await saveDocument(store, loaded, isDone);
+  await settled(
+    () => saveDocument(store, loaded, isDone),
+    () => store.read(loaded.url),
+    ({ document }) => isDone(document),
+  );
 }

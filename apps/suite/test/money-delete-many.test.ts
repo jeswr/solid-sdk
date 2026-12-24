@@ -19,7 +19,9 @@ import {
   deleteTransaction,
   MAYBE_DELETED,
   type PartlyDeletedError,
+  ReplacedError,
   restoreRecords,
+  restoreTransaction,
   updateTransaction,
 } from "../src/apps/money/lib/data/ledger";
 import { deleteTransfer } from "../src/apps/money/lib/data/transfers";
@@ -332,6 +334,107 @@ describe("deleting many transactions", () => {
   });
 });
 
+describe("Undo when something is in the way", () => {
+  /** Tea is left in two months by a move that stopped, and three others are beside it. */
+  async function halfMoved() {
+    const f = await setup();
+    const tea = await f.add("tea", "2026-10-04");
+    for (const [key, date] of [
+      ["one", "2026-10-02"],
+      ["two", "2026-11-03"],
+      ["three", "2026-11-04"],
+    ] as const)
+      await f.add(key, date);
+    const failing = intercept(f.client, async (url, init) =>
+      init?.method === "PUT" && url.endsWith("2026-10.ttl")
+        ? new Response(null, { status: 500 })
+        : undefined,
+    );
+    await updateTransaction(failing, tea, { ...tea, postingTime: "2026-11-02" }).catch(() => {});
+    expect(await f.rows()).toHaveLength(5);
+    return { ...f, tea };
+  }
+  const names = (rows: Transaction[]) => rows.map((row) => row.description.split("\n")[0]).sort();
+
+  it("brings everything back though the other copy of one was there all along", async () => {
+    const f = await halfMoved();
+    const before = await f.everything();
+    const all = await f.rows();
+    const items = all
+      .filter((row) => row.id === f.tea.id || !row.id.endsWith("#tea"))
+      .map((row) => [row]);
+    const deleted = must(await deleteTransactions(f.client, items));
+    expect(names(await f.rows())).toEqual(["tea"]);
+    // This used to bring back none of the four.
+    await restoreRecords(f.client, deleted, SOME_RESTORED);
+    expect(await f.everything()).toEqual(before);
+    // The same for that copy by itself.
+    await restoreTransaction(f.client, must(await deleteTransaction(f.client, f.tea)));
+    expect(await f.everything()).toEqual(before);
+  });
+
+  it("finishes in two tries when both copies had gone", async () => {
+    const f = await halfMoved();
+    const before = await f.everything();
+    const items = (await f.rows()).map((row) => [row]);
+    const deleted = must(await deleteTransactions(f.client, items));
+    const stopping = intercept(f.client, async (url, init) =>
+      init?.method === "PUT" && url.endsWith("2026-11.ttl")
+        ? new Response(null, { status: 500 })
+        : undefined,
+    );
+    await expect(restoreRecords(stopping, deleted, SOME_RESTORED)).rejects.toThrow(SOME_RESTORED);
+    expect(await f.rows()).toHaveLength(2);
+    // The copy it had just put back used to stop the second try for good.
+    await restoreRecords(f.client, deleted, SOME_RESTORED);
+    expect(await f.everything()).toEqual(before);
+  });
+
+  it("leaves out what was replaced, with a transfer's other side, and names it", async () => {
+    const { client, items, inject, rows, everything } = await year();
+    const deleted = must(await deleteTransactions(client, items));
+    const id = (key: string) =>
+      must(deleted.flatMap((part) => part.rows).find((row) => row.id.endsWith(`#${key}`))).id;
+    await inject("2026-10.ttl", `<${id("move-credit")}> a <${SCHEMA}Event> .`);
+    const refused = await failure(restoreRecords(client, deleted, SOME_RESTORED));
+    expect(refused).toBeInstanceOf(ReplacedError);
+    expect(refused.message).toBe(
+      "“Transfer” and 1 more can't be brought back, because something else has been saved in their place. The rest are back.",
+    );
+    expect(names(await rows())).toEqual(["kept", "one", "three", "two"]);
+    // What the payment beside it had is whole.
+    expect(must((await everything())[1]).join()).toContain("ORD-7");
+    expect(must((await everything())[1]).join()).toContain("Green Lane");
+    // Again: the rest is there once, and the answer is the same.
+    const now = await everything();
+    await expect(restoreRecords(client, deleted, SOME_RESTORED)).rejects.toThrow(
+      "“Transfer” and 1 more can't",
+    );
+    expect(await everything()).toEqual(now);
+    // One alone.
+    const [two] = (await rows()).filter((row) => row.id.endsWith("#two"));
+    const [one] = (await rows()).filter((row) => row.id.endsWith("#one"));
+    const pair = must(await deleteTransactions(client, [[must(two)], [must(one)]]));
+    await inject("2026-10.ttl", `<${must(two).id}> <${SCHEMA}description> "Another thing" .`);
+    await expect(restoreRecords(client, pair)).rejects.toThrow(
+      "“two” can't be brought back, because something else has been saved in its place.",
+    );
+    expect(names(await rows())).toEqual(["kept", "one", "three"]);
+  });
+
+  it("can still delete when another month can't be read", async () => {
+    const f = await halfMoved();
+    const [three] = (await f.rows()).filter((row) => row.id.endsWith("#three"));
+    const partial = intercept(f.client, async (url) =>
+      url.endsWith("2026-10.ttl") ? new Response(null, { status: 500 }) : undefined,
+    );
+    const deleted = must(await deleteTransactions(partial, [[must(three)]]));
+    expect(await f.rows()).toHaveLength(4);
+    await restoreRecords(f.client, deleted);
+    expect(await f.rows()).toHaveLength(5);
+  });
+});
+
 describe("one deletion whose connection drops", () => {
   it("offers Undo when it landed, says so when it can't tell, and fails when it didn't", async () => {
     const f = await setup();
@@ -387,6 +490,57 @@ describe("moving one transaction to another month", () => {
     amount: "-12.5",
     description: "Tea\nMoved",
   });
+  it("a second try takes along what another app said since the first", async () => {
+    const f = await setup();
+    const row = await f.add("tea", "2026-10-04");
+    // Two places that name each other.
+    const place = `<${row.id}> <${SCHEMA}location> _:lane .
+      _:lane <${SCHEMA}name> "Green Lane" ; <${SCHEMA}containedInPlace> _:town .
+      _:town <${SCHEMA}name> "Town" ; <${SCHEMA}containsPlace> _:lane .`;
+    await f.inject("2026-10.ttl", place);
+    const says = (words: string) =>
+      `<${row.id}> <${SCHEMA}orderNumber> "${words}" ; <${SCHEMA}hasPart> [
+         <${SCHEMA}name> "Part ${words}" ; <${SCHEMA}geo> [ <${SCHEMA}name> "Deep" ] ] .`;
+    let once = true;
+    const racing = intercept(f.client, async (url, init) => {
+      if (once && init?.method === "PUT" && url.endsWith("2026-10.ttl")) {
+        once = false;
+        await f.inject("2026-10.ttl", says("ORD-9"));
+      }
+      return undefined;
+    });
+    await expect(updateTransaction(racing, row, moved(row))).rejects.toThrow("Retry the same edit");
+    expect(await f.rows()).toHaveLength(2);
+    // The order number used to go with the old copy.
+    const result = await updateTransaction(f.client, row, moved(row));
+    expect(await f.rows()).toEqual([result]);
+    const [, , november] = await f.everything();
+    const text = must(november).join("\n");
+    for (const term of ["ORD-9", "Part ORD-9", "Deep", "Green Lane", "Town", "Moved"])
+      expect(text.split(term)).toHaveLength(term === "ORD-9" ? 3 : 2);
+    expect(text).not.toContain("A note");
+  });
+
+  it("a second try stops when the old copy's amount says more than the new one's", async () => {
+    const f = await setup();
+    const row = await f.add("tea", "2026-10-04");
+    const failing = intercept(f.client, async (url, init) =>
+      init?.method === "PUT" && url.endsWith("2026-10.ttl")
+        ? new Response(null, { status: 500 })
+        : undefined,
+    );
+    await updateTransaction(failing, row, moved(row)).catch(() => {});
+    const shard = await f.store.read("transactions/2026-10.ttl");
+    const { amountNode } = shard.document.node(row.id);
+    shard.document.node(must(amountNode)).description = "Rounded";
+    await f.store.write(shard.url, shard.document, shard.condition);
+    const before = await f.everything();
+    await expect(updateTransaction(f.client, row, moved(row))).rejects.toMatchObject({
+      status: 412,
+    });
+    expect(await f.everything()).toEqual(before);
+  });
+
   it("takes along what other apps said, and a second try leaves nothing twice", async () => {
     for (const stops of ["2026-10.ttl", "2026-11.ttl", undefined]) {
       const f = await setup();

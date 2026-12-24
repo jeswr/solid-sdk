@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it } from "vitest";
 import {
   AmountFormatError,
@@ -657,17 +658,26 @@ describe("duplicate candidates", () => {
     ])
       expect(transactionHash({ ...transaction, ...change })).not.toBe(transactionHash(transaction));
   });
-  it("detects duplicates within and across statements without changing the inputs", () => {
+  it("counts equal payments across statements without changing the inputs", () => {
     const another = { ...transaction, description: "Another market" };
-    const incoming = Object.freeze([transaction, another, { ...another, amount: "-12.50" }]);
-    expect(detectDuplicates(incoming, [transaction])).toEqual({
-      unique: [another],
-      duplicates: [transaction, { ...another, amount: "-12.50" }],
+    const equal = { ...another, amount: "-12.50" };
+    const incoming = Object.freeze([transaction, another, equal]);
+    expect(detectDuplicates(incoming, [transaction, another])).toEqual({
+      unique: [equal],
+      duplicates: [transaction, another],
     });
+    expect(detectDuplicates(incoming, [transaction, another, equal]).unique).toEqual([]);
+    // Two coffees on one day are two payments. The second used to be left out.
     expect(detectDuplicates([transaction, transaction])).toEqual({
-      unique: [transaction],
-      duplicates: [transaction],
+      unique: [transaction, transaction],
+      duplicates: [],
     });
+    // A noted payment is found by its title, but not twice, and not before its whole text.
+    const noted = { ...transaction, description: "Tea\nWith Ann", title: "Tea" };
+    const tea = { ...transaction, description: "Tea" };
+    const full = { ...transaction, description: noted.description };
+    expect(detectDuplicates([tea, full], [noted])).toEqual({ unique: [tea], duplicates: [full] });
+    expect(detectDuplicates([tea, tea], [noted, { ...tea, title: "Tea" }]).unique).toEqual([]);
     expect(detectDuplicates([])).toEqual({ unique: [], duplicates: [] });
     expect(incoming).toHaveLength(3);
   });

@@ -147,6 +147,38 @@ describe("an old transfer that names no accounts", () => {
     }
   });
 
+  it("is done when only the answer was lost, and says so when it can't tell", async () => {
+    const dropping = (client: MoneyClient, blind = false): MoneyClient => {
+      let dropped = false;
+      return {
+        ...client,
+        fetch: async (input, init) => {
+          if (dropped && blind) throw new TypeError("Failed to fetch");
+          if (init?.method !== "PUT") return client.fetch(input, init);
+          await client.fetch(input, init);
+          dropped = true;
+          throw new TypeError("Failed to fetch");
+        },
+      };
+    };
+    for (const way of ["join", "add", "payment"] as const)
+      for (const blind of [false, true]) {
+        const f = await setup();
+        const old = await f.add("old", "current", "-50", "2026-11-10", true);
+        const other = await f.add("other", "savings", "50", "2026-11-10");
+        const client = dropping(f.client, blind);
+        const work =
+          way === "payment"
+            ? makePayment(client, old)
+            : nameTransfer(client, old, f.account("savings"), way === "join" ? other : "side");
+        // It used to be reported as failed, though it was saved.
+        if (blind) await expect(work).rejects.toThrow("Failed to fetch");
+        else await work;
+        expect(await f.unnamed("2026-11.ttl")).toEqual([]);
+        expect(await f.rows()).toHaveLength(way === "add" ? 3 : 2);
+      }
+  });
+
   it("can become an ordinary payment, and nothing is saved over someone else's change", async () => {
     const f = await setup();
     const old = await f.add("old", "current", "-50", "2026-11-10", true);

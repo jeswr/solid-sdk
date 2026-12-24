@@ -7,6 +7,7 @@ import { isTransfer, titleOf } from "./figures";
 import { assertImportDeletionAllowed, UnfinishedImportError } from "./import";
 import {
   allTransactions,
+  copiesOf,
   type DeletedRecords,
   documentOf,
   isStoredTransfer,
@@ -136,11 +137,13 @@ export async function deleteTransactions(
       throw cause;
     }
   }
+  const copies = await copiesOf(client, items.flat());
+  const pairs = items.filter((item) => item.length > 1).map((item) => item.map(({ id }) => id));
   const deleted: DeletedRecords[] = [];
   for (const { loaded, current } of steps) {
     const removed = new MoneyDocument();
     for (const { id } of current) takeTransaction(loaded.document, id, removed);
-    const part = { rows: current, turtle: await serialiseMoney(removed) };
+    const part = { rows: current, turtle: await serialiseMoney(removed), copies, pairs };
     const ids = new Set(current.map(({ id }) => id));
     const isGone = (document: MoneyDocument) =>
       !document.transactions().some(({ id }) => ids.has(id));

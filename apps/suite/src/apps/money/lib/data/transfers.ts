@@ -15,7 +15,6 @@ import {
   MoneyDocument,
   createTransfer as modelTransfer,
   monthKey,
-  parseMoney as parseMoneyDocument,
   putTransaction,
   serialiseMoney,
   type Transaction,
@@ -28,12 +27,15 @@ import { daysBetween, isTransfer, noteOf, titleOf } from "./figures";
 import {
   allTransactions,
   assertStatementsImported,
+  carryLater,
+  copiesOf,
   type DeletedRecords,
   documentOf,
   MAYBE_DELETED,
   MAYBE_OFFER,
   PartlyDeletedError,
   READ_ONLY_TRANSACTION,
+  relabelled,
   sameTransaction,
   saveDocument,
   transactionKey,
@@ -251,8 +253,12 @@ export async function updateTransfer(
   /** Saved already by an earlier try: every side that belongs in the document is there. */
   const isSaved = (url: string) => (document: MoneyDocument) =>
     steps.every(({ next }) => documentOf(next.id) !== url || holds(document, next));
+  /** What other apps said about an old copy, for each document that a new one goes to. */
+  const later: { url: string; isIn: (document: MoneyDocument) => boolean }[] = [];
   const isDone = (url: string) => (document: MoneyDocument) =>
-    isSaved(url)(document) && leavingFrom(url).every(({ id }) => !find(document, id));
+    isSaved(url)(document) &&
+    leavingFrom(url).every(({ id }) => !find(document, id)) &&
+    later.every((carried) => carried.url !== url || carried.isIn(document));
   const pending = new Set(
     steps
       .map(({ next }) => documentOf(next.id))
@@ -275,31 +281,41 @@ export async function updateTransfer(
   // Both sides' new addresses, because what an app said about one can name the other.
   const renamed = new Map(steps.map(({ old, next, source }) => [source?.id ?? old.id, next.id]));
   const emptied = new Set(steps.flatMap(({ leaving }) => leaving.map(({ id }) => documentOf(id))));
+  const left: { removed: MoneyDocument; url: string; id: string; next: Transaction }[] = [];
   for (const url of emptied) {
     const { document } = at(`${url}#`);
     for (const { next, source, leaving } of steps)
       for (const { id } of leaving.filter((row) => documentOf(row.id) === url)) {
         const removed = new MoneyDocument();
         takeTransaction(document, id, removed);
-        if (id !== source?.id || !pending.has(documentOf(next.id))) continue;
+        if (id !== source?.id || !pending.has(documentOf(next.id))) {
+          left.push({ removed, url, id, next });
+          continue;
+        }
         const destination = at(next.id).document;
         // A copy that an earlier try left there makes way for this one.
-        takeTransaction(destination, next.id, new MoneyDocument());
-        carryTransactions(
-          // Read back, so that its blank nodes can't share a label with one already there.
-          await parseMoneyDocument(await serialiseMoney(removed), url),
-          renamed,
-          destination,
-        );
+        const replaced = new MoneyDocument();
+        takeTransaction(destination, next.id, replaced);
+        if (replaced.dataset.size)
+          left.push({ removed: replaced, url: documentOf(next.id), id: next.id, next });
+        carryTransactions(await relabelled(removed, url), renamed, destination);
       }
   }
   for (const { next } of steps.filter(({ next }) => pending.has(documentOf(next.id)))) {
-    const { document } = at(next.id);
-    // The model refuses to write a single side; here both are written.
-    document.node(next.id).types.delete(V.transferClass);
-    putTransaction(document, next);
-    document.node(next.id).types.add(V.transferClass);
+    putSide(at(next.id).document, next);
     tried.set(next.id, [...(tried.get(next.id) ?? []), next]);
+  }
+  for (const { removed, url, id, next } of left) {
+    const to = documentOf(next.id);
+    const { added, isIn } = await carryLater(
+      removed,
+      url,
+      new Map([...renamed, [id, next.id]]),
+      at(next.id).document,
+      (document) => putSide(document, next),
+    );
+    later.push({ url: to, isIn });
+    if (added) pending.add(to);
   }
   // A document that also gives up a copy is written last, once what it held is stored elsewhere.
   const order = [...pending].sort((a, b) => Number(emptied.has(a)) - Number(emptied.has(b)));
@@ -318,6 +334,14 @@ export async function updateTransfer(
     }
   }
   return steps.map(({ next }) => next);
+}
+
+function putSide(document: MoneyDocument, side: Transaction) {
+  const { types } = document.node(side.id);
+  // The model refuses to write a single side; here both are written.
+  types.delete(V.transferClass);
+  putTransaction(document, side);
+  types.add(V.transferClass);
 }
 
 /* ------------------------------------------------------------- deleting and taking apart */
@@ -352,12 +376,14 @@ export async function deleteTransfer(
       await assertStatementsImported(client, document, row.id);
     }
   await assertAlone(client, rows);
+  const copies = await copiesOf(client, rows);
+  const pairs = [rows.map((row) => row.id)];
   const deleted: DeletedRecords[] = [];
   for (const [url, { document }] of documents) {
     const current = own(url).map((row) => stored(row.id) as Transaction);
     const removed = new MoneyDocument();
     for (const row of current) takeTransaction(document, row.id, removed);
-    deleted.push({ rows: current, turtle: await serialiseMoney(removed) });
+    deleted.push({ rows: current, turtle: await serialiseMoney(removed), copies, pairs });
   }
   for (const [index, [url, loaded]] of [...documents].entries()) {
     const isGone = (document: MoneyDocument) => own(url).every((row) => !find(document, row.id));

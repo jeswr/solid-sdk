@@ -42,6 +42,7 @@ export function suggestMapping(text: string) {
   const currency = find(/^currency$/i);
   const balanceColumn = find(/^(balance|running balance)$/i);
   const accountColumn = hasHeader ? find(/^(account|account name)$/i) : -1;
+  const transferColumn = hasHeader ? find(/^transfer partner$/i) : -1;
   const columns = !hasHeader
     ? { date: 0, description: 1, amount: 2 }
     : {
@@ -57,6 +58,8 @@ export function suggestMapping(text: string) {
     rows,
     balanceColumn,
     accountColumn,
+    /** Where a file downloaded from Money names the other account of a transfer. */
+    transferColumn,
     /** The accounts a file of several names, such as one downloaded from Money. */
     fileAccounts:
       accountColumn < 0
@@ -117,13 +120,12 @@ export async function previewImport(
         months.has(row.postingTime.slice(0, 7)),
     )
     // A note is kept under the statement's text, so the first line alone is the same payment.
-    .flatMap((row) =>
-      [row.description, titleOf(row)].map((description) => ({
-        date: row.postingTime.slice(0, 10),
-        amount: row.amount,
-        description,
-      })),
-    );
+    .map((row) => ({
+      date: row.postingTime.slice(0, 10),
+      amount: row.amount,
+      description: row.description,
+      title: titleOf(row),
+    }));
   const duplicates = new Set(detectDuplicates(incoming, existing).duplicates);
   return categoriseTransactions(incoming, rules).map((row, index) => ({
     row,

@@ -98,10 +98,13 @@ describe("transactions as a file", () => {
     expect([
       ...accountNames([
         ...accounts,
-        { id: "c", label: "Current (2)" },
-        { id: "d", label: "Current" },
+        { id: "z", label: "Current (2)" },
+        { id: "zz", label: "Current" },
       ]).values(),
     ]).toEqual(["Current", "Current (2)", "Current (2) (2)", "Current (3)"]);
+    // Whichever was read first. A file's names could otherwise point at the wrong account.
+    expect(accountNames([...accounts].reverse())).toEqual(accountNames(accounts));
+    expect(accountNames([...accounts].reverse()).get(B)).toBe("Current (2)");
     expect(csvFileName("Épargne / Été", "2026-12-24")).toBe("money-epargne-ete-2026-12-24.csv");
     expect(csvFileName("🏦")).toBe("money.csv");
   });
@@ -175,6 +178,11 @@ it("a downloaded file goes back into each of its accounts, and is then all dupli
   const rows = [
     row({ description: "=1+1\nA note", amount: "-1.5" }),
     row({ description: "Market" }),
+    // Two of the same on one day are two payments. The second used to be left out.
+    row({ description: "Coffee", amount: "-3" }),
+    row({ description: "Coffee", amount: "-3" }),
+    // One side of a transfer, as a payment of its own account.
+    row({ debitAccount: A, creditAccount: GONE, amount: "-40", description: "Transfer\nRoof" }),
     row({ account: B, currency: "EUR", description: "Kiosk", amount: "3" }),
   ];
   await storeOf(from.client).saveTransactions(rows);
@@ -192,7 +200,7 @@ it("a downloaded file goes back into each of its accounts, and is then all dupli
     });
   // Where it came from, every row is known, also the one a formula guard was put on.
   for (const [id, currency, name, size] of [
-    [A, "GBP", "Current", 2],
+    [A, "GBP", "Current", 5],
     [B, "EUR", "Euros", 1],
   ] as const) {
     const found = await preview(from.client, id, currency, name);
@@ -226,6 +234,20 @@ it("a downloaded file goes back into each of its accounts, and is then all dupli
       .map((item) => [item.account, item.postingTime, item.amount, item.description.split("\n")[0]])
       .sort();
   expect(essence(await allTransactions(to.client))).toEqual(essence(rows));
+  // The notes and categories in the file are not read back.
+  for (const item of await allTransactions(to.client))
+    expect([item.description.includes("\n"), item.category, item.debitAccount]).toEqual([
+      false,
+      undefined,
+      undefined,
+    ]);
+  // A longer file of the same days brings in only what is new.
+  const longer = `${csv.trimEnd()}\r\n2026-12-03,Current,Coffee,,-3.00,GBP,,\r\n`;
+  const more = await previewImport(to.client, A, "GBP", longer, "csv", {
+    ...options,
+    only: { column: accountColumn, value: "Current" },
+  });
+  expect(more.map(({ include }) => include)).toEqual([false, false, false, false, false, true]);
   // Without an account column, or without names, there is nothing to choose from.
   expect(suggestMapping("Date,Payee,Amount\n2026-12-01,Tea,-1").fileAccounts).toEqual([]);
   expect(suggestMapping("2026-12-01,Tea,-1").fileAccounts).toEqual([]);
