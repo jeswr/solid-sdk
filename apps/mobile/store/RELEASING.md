@@ -138,8 +138,9 @@ on an Android phone and an iPhone:
 3. Take screenshots on the release build with a test account that holds only made-up data. Apple
    needs a 6.9-inch iPhone set and, because the app runs on iPad, a 13-inch iPad set. Google needs at
    least two phone screenshots and a 1024 × 500 feature graphic.
-4. Fill in the age rating forms. Say that people can message each other and that the app opens web
-   content the person chooses.
+4. Fill in the age rating forms. Say that people can share things with each other and that the app opens
+   web content the person chooses. A release with Chat must also say that people can message each
+   other.
 5. Give both stores a test account with a provider, and paste the review notes. A reviewer who
    can't sign in will reject the app.
 

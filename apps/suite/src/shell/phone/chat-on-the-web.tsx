@@ -1,7 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, EmptyState } from "@jeswr/suite-ui";
-import { useEffect, useState } from "react";
+import { usePathname, useSearchParams } from "next/navigation";
+import { Suspense } from "react";
 import { PUBLIC_SUITE_URL } from "@/lib/urls";
 import { useAccounts } from "../session/accounts-provider";
 import { SuiteShell } from "../suite-shell";
@@ -11,9 +12,18 @@ import { SuiteShell } from "../suite-shell";
  * links in documents and shared links can still name a conversation, and the web suite opens it.
  */
 export function ChatOnTheWeb() {
+  return (
+    <Suspense>
+      <Explanation />
+    </Suspense>
+  );
+}
+
+function Explanation() {
   const { active } = useAccounts();
-  const [page, setPage] = useState("/chat");
-  useEffect(() => setPage(`${window.location.pathname}${window.location.search}`), []);
+  // Reading the query keeps this out of the exported page, whose address is only a placeholder.
+  const query = useSearchParams().toString();
+  const page = `${usePathname()}${query && `?${query}`}`;
   // The demo pod is only on this phone, so its conversations aren't on the web.
   const demo = active?.kind === "demo";
   return (

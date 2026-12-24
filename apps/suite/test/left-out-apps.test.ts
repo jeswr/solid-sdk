@@ -18,6 +18,8 @@ it("offers every app but the one left out", async () => {
   const { appRegistry, visibleApps } = await import("../src/shell/lib/registry");
   const others = suiteApps.map(({ slug }) => slug).filter((slug) => slug !== "chat");
   expect(appRegistry.map(({ slug }) => slug)).toEqual(others);
+  const { companionApps } = await import("../src/welcome/apps");
+  expect(companionApps.map(({ id }) => id)).not.toContain("pod-chat");
   expect(visibleApps(true).map(({ slug }) => slug)).toEqual(others);
 });
 
