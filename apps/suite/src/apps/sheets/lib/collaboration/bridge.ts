@@ -35,13 +35,10 @@ import {
 } from "./model";
 
 /** Most cells hold a few plain fields: settle those without writing either cell out as text. */
-function plainlySame(
-  grid: Record<string, unknown>,
-  log: Record<string, unknown>,
-  formula: boolean,
-) {
+function plainlySame(grid: ICellData, log: ICellData, formula: boolean) {
   const differs = (key: string) =>
-    !(formula && (key === "v" || key === "t")) && (grid[key] ?? null) !== (log[key] ?? null);
+    !(formula && (key === "v" || key === "t")) &&
+    (grid[key as keyof ICellData] ?? null) !== (log[key as keyof ICellData] ?? null);
   for (const key in log) if (differs(key)) return false;
   for (const key in grid) if (differs(key)) return false;
   return true;
