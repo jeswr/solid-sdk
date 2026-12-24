@@ -162,7 +162,10 @@ function together(asked: string, corpus: Corpus): PodAnswer | undefined {
   );
   return there
     ? answer
-    : { ...answer, text: `${answer.text} It doesn't say whether ${clean(corpus.person(name)?.name.split(" ")[0] ?? name, 40)} was there.` };
+    : {
+        ...answer,
+        text: `${answer.text} It doesn't say whether ${clean(corpus.person(name)?.name.split(" ")[0] ?? name, 40)} was there.`,
+      };
 }
 
 /** "Which tasks are due this week except the ones for the launch?" */
@@ -191,13 +194,26 @@ const ASKS =
 const HALVES = [
   // "Did Maya email me or did I email Maya?"
   /^((?:did|do|does|have|has|is|are|was|were) .+?),? or ((?:did|do|does|have|has|is|are|was|were) .+)$/iu,
-  new RegExp(`^(${ASKS}(?:['’]s)? .+?),? (?:and|&) (?:also )?(${ASKS}(?:['’]s)?\\b.*)$`, "iu"),
+  new RegExp(
+    `^(${ASKS}(?:['’]s)? .+?),? (?:and|&) (?:also )?((?:by when|at what time|${ASKS}(?:['’]s)?)\\b.*)$`,
+    "iu",
+  ),
 ] as const;
 
 const isClear = ({ kind, unchecked, understood }: PodAnswer) =>
   kind !== "excerpt" && !unchecked && !!understood;
 /** "When do I fly to Lisbon and where am I staying?" is two questions, when each has an answer. */
 function both(asked: string, corpus: Corpus): PodAnswer | undefined {
+  const shared = sharing(asked);
+  if (shared) {
+    const answers = shared.map((half) => solveOne(half, corpus));
+    const [first, second] = answers as [PodAnswer, PodAnswer];
+    if (
+      answers.every((answer) => isClear(answer) && answer.kind !== "not-found") &&
+      first.text !== second.text
+    )
+      return joined(first, second);
+  }
   for (const halves of HALVES) {
     const [, one, two] = halves.exec(asked) ?? [];
     if (!one || !two) continue;
@@ -209,7 +225,7 @@ function both(asked: string, corpus: Corpus): PodAnswer | undefined {
       if (
         first.kind === "not-found" ||
         halves === HALVES[0] ||
-        !solveOne(asked, corpus).text.startsWith(first.text)
+        !isPartOf(solveOne(asked, corpus), first)
       )
         continue;
       // The half that has no answer is named, or the other would seem to be all there is.
@@ -229,15 +245,34 @@ function both(asked: string, corpus: Corpus): PodAnswer | undefined {
         first.text.includes(clean(second.sources[0]?.location ?? "\n", 80)))
     )
       return first;
-    const answers = [first, second];
-    return {
-      kind: answers.every(({ kind }) => kind === "not-found") ? "not-found" : "list",
-      text: answers.map(({ text }) => text).join(" "),
-      sources: [...new Set(answers.flatMap(({ sources }) => sources))],
-      understood: answers.map(({ understood }) => understood).join("; "),
-    };
+    return joined(first, second);
   }
   return undefined;
+}
+/** Whether the whole question got no more than the answer to its first half. */
+const isPartOf = (whole: PodAnswer, first: PodAnswer) =>
+  !isClear(whole) || whole.kind === "not-found" || whole.text.startsWith(first.text);
+function joined(...answers: readonly PodAnswer[]): PodAnswer {
+  return {
+    kind: answers.every(({ kind }) => kind === "not-found") ? "not-found" : "list",
+    text: answers.map(({ text }) => text).join(" "),
+    sources: [...new Set(answers.flatMap(({ sources }) => sources))],
+    understood: answers.map(({ understood }) => understood).join("; "),
+  };
+}
+const DETAIL =
+  "(?:phone number|email address|email|address|birthday|(?:booking )?reference(?: number)?|flight number|train number|seat(?: number)?|check-?in time)";
+/** Two things asked of one: "Dana's phone number and email", "on broadband and on my mobile". */
+function sharing(asked: string): [string, string] | undefined {
+  const [, before, one, middle, two, after] =
+    new RegExp(
+      `^(.*?\\b)(${DETAIL})\\b(.*?) (?:and|&) (?:(?:my|the|her|his|their|our) )?(${DETAIL})\\b(.*)$`,
+      "iu",
+    ).exec(asked) ?? [];
+  if (one && two) return [`${before}${one}${middle}${after}`, `${before}${two}${middle}${after}`];
+  const [, start, first, second] =
+    /^(how much (?!more|less).+? (?:on|for|at) )(.+?) and (?:on|for|at) (.+)$/iu.exec(asked) ?? [];
+  return start && first && second ? [`${start}${first}`, `${start}${second}`] : undefined;
 }
 /** The second half as it stands, or with what it takes from the first: "it", the place or the day. */
 function secondHalf(
@@ -298,13 +333,16 @@ function secondHalf(
     ...(/^(?:when|where)$/iu.test(two) && title ? [`${two} is ${title}`] : []),
     ...(alone && title && /^who(?:'s|\b)/iu.test(two) ? [`${two} to ${title}`] : []),
     ...(alone && things ? [`${two} in ${things}`, `${two} for ${things}`] : []),
+    ...(/^by when$/iu.test(two) && title ? [`when is ${title} due`] : []),
     ...(day ? [`${two} ${day}`] : []),
-    two,
+    // "What did Bram say about it?" is not answered by all that Bram ever said.
+    ...(asksIt.test(two) ? [] : [two]),
   ];
   for (const question of tries) {
     const answer = solveOne(`${question}?`, corpus);
     if (isClear(answer) && answer.kind !== "not-found") return answer;
   }
+  if (asksIt.test(two)) return undefined;
   const answer = solveOne(`${two}?`, corpus);
   return isClear(answer) ? answer : undefined;
 }

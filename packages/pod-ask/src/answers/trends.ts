@@ -23,7 +23,7 @@ import { type Answerer, type Context, inPeriod } from "./common.js";
 import { isTransfer, MONEY_WORDS, pick, totals, value } from "./money.js";
 
 export const MOVING =
-  /\b(?:(?:go|going|gone|went|goes|creeping|crept|been going) (?:up|down)|increas\w*|decreas\w*|ris(?:e|en|es|ing)|rose|fall(?:en|ing|s)?|fell|dropp(?:ed|ing)|drop|chang(?:e|ed|es|ing)|trends?|getting (?:more expensive|cheaper|higher|lower))\b/gu;
+  /\b(?:(?:go|going|gone|went|goes|creeping|crept|been going) (?:up|down)|increas\w*|decreas\w*|ris(?:e|en|es|ing)|rose|fall(?:en|ing|s)?|fell|dropp(?:ed|ing)|drop|chang(?:e|ed|es|ing)|trends?|(?:always )?(?:the )?same (?:amount )?(?:every|each) month|stay(?:ed|ing)? the same|var(?:y|ies|ied)|getting (?:more expensive|cheaper|higher|lower))\b/gu;
 const THAN =
   /\b(more|less|higher|lower|fewer|cheaper|longer)\b.*?\b(?:than|compared (?:to|with))\b/u;
 const USUAL =
@@ -32,7 +32,7 @@ const PAYING =
   /\b(?:spen[dt]|spending|pay|pays|paid|paying|costs?|costing|bills?|payments?|expenses?|outgoings|shopping|budget)\b/gu;
 const EARNING = /\b(?:earn\w*|income|salary|wages|pay)\b/u;
 const LITTLE = stemmed(
-  "up down going gone went go increase increased increasing decrease decreased decreasing rise rising risen rose fall falling fallen fell drop dropped dropping change changed changing trend usual usually normal normally average used more less higher lower fewer cheaper longer than compared creeping crept shop shopping bill month week year getting expensive per each every since",
+  "up down going gone went go increase increased increasing decrease decreased decreasing rise rising risen rose fall falling fallen fell drop dropped dropping change changed changing trend usual usually normal normally average used more less higher lower fewer cheaper longer than compared creeping crept shop shopping bill month week year getting expensive per each every since same stay stayed staying vary always amount",
 );
 const total = (entries: readonly Entry[]) => [...totals(entries).values()][0] ?? 0;
 const dayOf = (entry: Entry) => entry.date?.day as string;

@@ -79,7 +79,7 @@ export interface Reading {
 }
 
 const PAST =
-  /\b(?:did|was|were|had|went|ago|yesterday|spent|bought|paid|said|wrote|finished|completed|flew|happened|stayed|visited|last time)\b|\bhow (?:long|many \w+)\b.*\bsince\b|\b(?:when|where) (?:have|has) (?:i|we)\b|\b(?:have|has) (?:i|we) (?:ever |already |just |not )*(?:been|gone|seen|met|stayed|visited|flown|taken|travelled|eaten)\b/u;
+  /\b(?:did|was|were|had|went|ago|yesterday|spent|bought|paid|said|wrote|finished|completed|flew|happened|stayed|visited|took|last time)\b|\bhow (?:long|many \w+)\b.*\bsince\b|\b(?:when|where) (?:have|has) (?:i|we)\b|\b(?:have|has) (?:i|we) (?:ever |already |just |not )*(?:been|gone|seen|met|stayed|visited|flown|taken|travelled|eaten)\b/u;
 const SPENDING =
   /\b(?:spend|spending|spent|payments?|purchases?|expenses|outgoings|income|earn|earned|received|mood|feeling|salary|wages|average|weight|weigh|steps|sleep|slept|blood pressure|heart rate|pulse|workouts?)\b|\bhow much do i\b.*\b(?:each|every|a|per) (?:week|month)\b|\bhow much (?:\w+ )?have i (?:saved|put|moved|transferred)\b/u;
 const COMING = /\b(?:next|will|going to|plan(?:ned|ning)?|coming|due|can|should|budget)\b/u;
@@ -192,7 +192,7 @@ export function read(question: string, corpus: Corpus): Reading {
     if (kindStems.has(term)) continue;
     const capital = new RegExp(`\\S\\s+${word}\\b`, "iu").exec(question)?.[0];
     const name = capital !== undefined && /\s\p{Lu}\S*$/u.test(capital);
-    if (!corpus.knows(term) && word.length > 4) {
+    if (!corpus.knows(term) && word.length > 4 && term.length > 4) {
       const near = nearest(term, corpus);
       // Someone else with a similar name is not a slip of the keyboard.
       if (

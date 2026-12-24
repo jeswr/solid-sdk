@@ -54,6 +54,13 @@ const PHRASES: readonly (readonly [RegExp, string])[] = [
   [/\b(?:go|goes|going|went|gone) live\b/gu, "launch"],
   [/^((?:is|are|was|were) .+?) live(?=(?: yet| already| now)?\W*$)/gu, "$1 launch"],
   [/\bto-?dos?\b/gu, "todo"],
+  [/\b(\d{1,2}(?::\d{2})?) (?:o'?clock )?in the morning\b/gu, "$1am"],
+  [/\b(\d{1,2}(?::\d{2})?) (?:o'?clock )?(?:in the (?:afternoon|evening)|at night)\b/gu, "$1pm"],
+  [/\bhow much (?:money )?went (?:to|on)\b/gu, "how much did i spend at"],
+  [/\bdid (i|we) get up to\b/gu, "did $1 do"],
+  [/\badds? up(?: to)?\b/gu, "total"],
+  [/\b(since|from) the (?:very )?(?:start|beginning) of\b/gu, "$1"],
+  [/\bwhose (?:house|place|home) (?:is|was) (it|that|the .+?)(?: at)?(?=\W*$)/gu, "where is $1"],
   [/\bget togethers?\b/gu, "meeting"],
   [/\bdate of birth\b/gu, "birthday"],
   [/\bpost ?code\b/gu, "postcode"],
@@ -157,6 +164,11 @@ const IRREGULAR: Record<string, string> = {
   gift: "present",
   electricity: "energy",
   electric: "energy",
+  license: "licence",
+  foggy: "fog",
+  snowy: "snow",
+  rainy: "rain",
+  sunny: "sun",
   rehearse: "rehearsal",
   rehearsing: "rehearsal",
   rehearsed: "rehearsal",
@@ -178,7 +190,7 @@ export function stem(word: string): string {
       if (/i$/u.test(result)) result = `${result.slice(0, -1)}y`;
     }
     result = IRREGULAR[result] ?? result;
-    if (/[^aeiou]e$/u.test(result) && result.length > 3) result = result.slice(0, -1);
+    if (/(?:[^aeiou]|gu)e$/u.test(result) && result.length > 3) result = result.slice(0, -1);
   }
   if (cache.size > 20_000) cache.clear();
   cache.set(word, result);
@@ -206,7 +218,7 @@ const STOP = new Set(
   hi hello hey come coming comes came happen happens happening happened plan plans planned planning
   write wrote written wrote mention mentioned ask asked talk talked talking bring currently ago
   pod exactly actually again before after since until till during today tomorrow yesterday tonight
-  previous never nor neither none nothing except besides excluding without unless than`
+  often previous never nor neither none nothing except besides excluding without unless than`
     .split(/\s+/u)
     .filter(Boolean),
 );
@@ -217,7 +229,7 @@ export const isStop = (word: string): boolean => STOP.has(word) || /^[a-z]$/u.te
  * did not take one into account has to say so.
  */
 const TURNS = new Set(
-  `after before during else every except excluding besides but if last latest least less more most
+  `often after before during else every except excluding besides but if last latest least less more most
   neither never new next no none nor not nothing now off only other over previous recent recently same since
   soon still than till too unless until without currently today tomorrow yesterday tonight yes or
   anybody anyone somebody someone everybody everyone know write wrote written ask asked bring

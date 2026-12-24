@@ -192,15 +192,14 @@ export const excerpt: Answerer = ({ corpus, reading }) => {
   }
   const names = new Set(mentions.flatMap(({ stems }) => stems));
   const lacks =
-    !text.endsWith("is the closest match.") &&
-    (!answersKind(reading.full, text) ||
-      // Everything that Bram wrote has his name, and is not "what Bram needs".
-      (/^(?:what|which|why|how)\b/u.test(reading.full) && terms.every((term) => names.has(term))));
+    !answersKind(reading.full, text) ||
+    // Everything that Bram wrote has his name, and is not "what Bram needs".
+    (/^(?:what|which|why|how)\b/u.test(reading.full) && terms.every((term) => names.has(term)));
   // Nor is a text without a name in it the answer to "who".
   const nobody = /^who\b/u.test(reading.full) && !corpus.mentions(text).length;
   return result(
     "excerpt",
-    indirect || nobody || lacks
+    (indirect || nobody || lacks) && !text.endsWith("is the closest match.")
       ? `Nothing in your pod says so directly. The closest I found: ${text}`
       : text,
     sources.slice(0, 6),

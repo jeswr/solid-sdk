@@ -321,6 +321,9 @@ export const howOften: Answerer = (context) => {
   if (!first || new Set(found.map(({ item }) => titleOf(item).toLowerCase())).size > 1)
     return undefined;
   if (!period && found.some(({ item }) => item.repeats)) return undefined;
+  // "How many books can I have?" does not count the evenings of the book club.
+  if (!/\bhow (?:often|many times)\b/u.test(full) && !terms.includes([...first.title].at(-1) ?? ""))
+    return undefined;
   const times = found
     .flatMap(({ spans }) => spans)
     .filter(

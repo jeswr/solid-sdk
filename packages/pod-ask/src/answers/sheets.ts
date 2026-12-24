@@ -9,6 +9,7 @@ import { addDays, clockText, startOfWeek } from "../calendar.js";
 import type { Entry } from "../corpus.js";
 import type { PodAnswer } from "../items.js";
 import { measured } from "../measures.js";
+import { readPeriod } from "../period.js";
 import { amountOf, clean, join, listed, quote, result, titleOf } from "../phrases.js";
 import { type Column, dayIn, numberIn, type Row, type Sheet, sheetsOf, timeIn } from "../tables.js";
 import { fold, isFiller, isStop, stem, stemmed, stems, type Token, words } from "../words.js";
@@ -36,6 +37,7 @@ const MEANS: readonly (readonly [said: RegExp, heading: RegExp])[] = [
     /\b(?:ow(?:e|es|ed|ing)|(?:still )?(?:(?:has|have|had|needs?|left) )?to pay)\b/gu,
     /\b(?:owes?|owed|to pay|outstanding)\b/iu,
   ],
+  [/\b(?:got|get|caught|catch|used|rode) (?:on )?(?=the\b)/gu, /^took\b/iu],
   [/\b(?:paid|pay|pays|bought|buy)\b/gu, /\b(?:paid|payer|bought)\b/iu],
   [
     /\b(?:people|visitors?|visited|(?:came|come|walked|went) (?:past|by)|passed|came|attended)\b/gu,
@@ -44,20 +46,22 @@ const MEANS: readonly (readonly [said: RegExp, heading: RegExp])[] = [
 ];
 /** Words about the table itself, or about work that its headings leave unsaid. */
 const SAYS_LITTLE = stemmed(
-  "spreadsheet sheet table row column figure number entry according work worked working job jobs task down listed value time times hour hours each per bit part",
+  "spreadsheet sheet table row column figure number entry according work worked working job jobs task down listed value time times hour hours each per bit part against",
 );
 const HIGHEST =
   /\b(?:most|highest|biggest|largest|greatest|dearest|busiest|top|maximum|max|longest)\b/gu;
 const LOWEST = /\b(?:least|lowest|smallest|cheapest|fewest|quietest|minimum|min|shortest)\b/gu;
 const EARLIEST = /\b(?:earliest|first)\b/gu;
 const LATEST = /\b(?:latest|last)\b/gu;
-const SUM = /\b(?:totals?|altogether|in all|overall|combined|sum|all together)\b/gu;
+const SUM =
+  /\b(?:totals?|altogether|in all|overall|combined|sum|all (?:the )?(?:\p{L}+ )?together)\b/gu;
 const AVERAGE = /\b(?:averages?|on average|mean|typical(?:ly)?)\b/gu;
 const OVER = /\b(?:over ?budget|overspent|overspend|went over|gone over|go over|over)\b/gu;
 const UNDER = /\b(?:under ?budget|underspent|under)\b/gu;
 /** "Which slots still need someone?": the rows with nobody in them. */
 const GAPS =
   /\b(?:still )?(?:needs?|missing|without|lacks?|has no|have no|got no) (?:someone|somebody|anyone|anybody|one|people|a person|volunteers?|helpers?)\b|\b(?:still )?(?:empty|unfilled|uncovered|free|gaps?|spare)\b/gu;
+const NOBODY = /^(?:|gap|empty|vacant|free|open|nobody|no ?one|none|needed|tb[acd]|\?+|-+|x)$/iu;
 const EVERYONE = /^(?:everyone|everybody|all|all of us)$/iu;
 const NEGATED = /\b(?:not|no|without)\b/gu;
 const YES = /^(?:yes|y|true|x|✓|✔)$/iu;
@@ -148,7 +152,14 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
   let rows: readonly Row[] = sheet.rows;
   let unread = false;
   let dated = false;
-  const when = period && !spelledOut ? period : undefined;
+  let weekly = false;
+  // The days in a table are of things that were counted or paid, so "1 December" is the last one.
+  const when =
+    period && !spelledOut
+      ? (period.from ?? "") > calendar.today && !/\b\d{4}\b/u.test(full)
+        ? (readPeriod(full, calendar, true).period ?? period)
+        : period
+      : undefined;
   const opens = sheet.columns.find(({ name }) => /^(?:opens?|opening|open from)\b/iu.test(name));
   const closes = sheet.columns.find(({ name }) =>
     /^(?:closes?|closing|shuts?|open until)\b/iu.test(name),
@@ -159,7 +170,8 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
     const day = sheet.columns.find(({ holds }) => holds === "day");
     const time = sheet.columns.find(({ holds }) => holds === "time");
     const weeks = new Map(rows.map((row) => [row, weekIn(row.label, calendar.today)]));
-    if (!clockOnly && !day && rows.length > 0 && [...weeks.values()].every(Boolean))
+    weekly = !clockOnly && !day && rows.length > 0 && [...weeks.values()].every(Boolean);
+    if (weekly)
       rows = rows.filter((row) => {
         const from = weeks.get(row) as string;
         return (!when.to || from <= when.to) && (!when.from || addDays(from, 6) >= when.from);
@@ -243,7 +255,7 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
   const need = [...new Set(needed.map(stemOf))];
   const said = new Set(reading.tokens.map(stemOf));
   const called = rows.filter(({ labelStems, total }) => {
-    if (sums && total) return false;
+    if ((sums && total) || weekly) return false;
     const own = labelStems.filter((term) => !isStop(term));
     return own.length > 0 && own.every((term) => said.has(term));
   });
@@ -269,6 +281,9 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
   }
   // What the owner is down for: "What am I doing on the open day rota?"
   const me = stem(fold(owner ?? "").split(" ")[0] ?? "");
+  const own = sheet.columns.find(({ stems }) => me && stems.includes(me));
+  if (own?.holds === "number" && !columns.length && !need.length && /\b(?:my|i)\b/u.test(full))
+    columns = [own];
   if (
     !need.length &&
     me &&
@@ -361,6 +376,39 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
         (picked && rows.every((row) => called.includes(row)) ? 1 : 0),
     };
   };
+
+  // "How much more on build than on design?", "Which stays open later, the club or the kiosk?"
+  const compares =
+    picked && rows.length === 2 && rows.every((row) => called.includes(row))
+      ? /\b(?:(?:how much|how many) (?:more|less|fewer)|difference|against|compared|versus|vs)\b/u.test(
+          full,
+        )
+        ? "gap"
+        : /\bor\b/u.test(full)
+          ? "choice"
+          : undefined
+      : undefined;
+  if (compares === "gap") {
+    const column = measure();
+    const [one, two] = rows as [Row, Row];
+    const [a, b] = column
+      ? [numberIn(one.cells[column.at]), numberIn(two.cells[column.at])]
+      : [undefined, undefined];
+    if (!column || a === undefined || b === undefined) return undefined;
+    says(
+      /\b(?:how (?:much|many)|more|less|fewer|difference|between|against|compared (?:to|with)|than|versus|vs)\b/gu,
+    );
+    columns = [column];
+    const gap = Math.abs(Math.round((a - b) * 100) / 100);
+    const [high, low] = a >= b ? [one, two] : [two, one];
+    return finish(
+      "fact",
+      gap
+        ? `${name(high)} is ${new Intl.NumberFormat("en-GB").format(gap)} more than ${name(low)}: ${labelled(high, [column])} against ${cell(low, column)}, in ${table}.`
+        : `${name(one)} and ${name(two)} are the same: ${labelled(one, [column])}, in ${table}.`,
+      gap,
+    );
+  }
 
   // "Which went over budget?" compares two columns of a row.
   const planned = sheet.columns.find(
@@ -485,16 +533,17 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
   );
   if (manned.length && full.search(GAPS) >= 0) {
     says(GAPS);
+    sure = 1;
     says(/\b(?:slots?|shifts?|turns?|jobs?|anything|any)\b/gu);
     const found = plain.filter(
       (row) =>
-        manned.some((column) => !row.cells[column.at]) &&
+        manned.some((column) => NOBODY.test(row.cells[column.at] ?? "")) &&
         !manned.some((column) => EVERYONE.test(row.cells[column.at] ?? "")),
     );
     return finish(
       found.length ? "list" : "fact",
       found.length
-        ? `${table} has nothing under ${join([...new Set(found.flatMap((row) => manned.filter((column) => !row.cells[column.at]).map((column) => quote(column.name, 40))))])} for ${listed(found.map(name), 12)}.`
+        ? `${table} has nobody under ${join([...new Set(found.flatMap((row) => manned.filter((column) => NOBODY.test(row.cells[column.at] ?? "")).map((column) => quote(column.name, 40))))])} for ${listed(found.map(name), 12)}.`
         : `Every row of ${table} has somebody in it.`,
     );
   }
@@ -542,6 +591,62 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
   const low = full.search(LOWEST) >= 0;
   const early = !!timely && full.search(EARLIEST) >= 0;
   const late = !!timely && full.search(LATEST) >= 0;
+  // "List the plants by price, dearest first": the word "first" is about the order of the list.
+  const order =
+    /\b(dearest|highest|biggest|largest|most(?: expensive)?|cheapest|lowest|smallest|least|fewest) first\b/u.exec(
+      full,
+    )?.[1];
+  if (order && plain.length > 1) {
+    const column = measure();
+    if (!column) return undefined;
+    says(/\b(?:list|by|in order(?: of)?|sorted?(?: by)?|\p{L}+(?: expensive)? first)\b/gu);
+    const down = !/^(?:cheapest|lowest|smallest|least|fewest)$/u.test(order);
+    const worth = (row: Row) => numberIn(row.cells[column.at]);
+    const sorted = plain
+      .filter((row) => worth(row) !== undefined)
+      .sort((a, b) => ((worth(b) as number) - (worth(a) as number)) * (down ? 1 : -1));
+    if (!sorted.length) return undefined;
+    columns = [column];
+    return finish(
+      "list",
+      `By ${quote(clean(column.name, 60) || "number")} in ${table}, ${down ? "highest" : "lowest"} first: ${listed(
+        sorted.map((row) => `${name(row)} ${cell(row, column)}`),
+        12,
+      )}.`,
+    );
+  }
+  if (compares === "choice") {
+    const later = /\blater\b/u.test(full);
+    const column =
+      later || /\bearlier\b/u.test(full)
+        ? later && /\bopen\b/u.test(full) && closes
+          ? closes
+          : timely
+        : measure();
+    const said =
+      /\b(later|earlier|more expensive|more|higher|bigger|busier|dearer|longer|less|fewer|lower|cheaper|quieter|smaller)\b/u.exec(
+        full,
+      )?.[1];
+    if (!column || !said) return undefined;
+    says(
+      /\b(?:later|earlier|more expensive|more|higher|bigger|busier|dearer|longer|less|fewer|lower|cheaper|quieter|smaller|or|stays?|open)\b/gu,
+    );
+    const worth = (row: Row) =>
+      column.holds === "time"
+        ? Number(timeIn(row.cells[column.at])?.replace(":", "") ?? Number.NaN)
+        : (numberIn(row.cells[column.at]) ?? Number.NaN);
+    const [one, two] = rows as [Row, Row];
+    if (Number.isNaN(worth(one)) || Number.isNaN(worth(two))) return undefined;
+    const least = /^(?:earlier|less|fewer|lower|cheaper|quieter|smaller)$/u.test(said);
+    const [best, other] = worth(one) > worth(two) !== least ? [one, two] : [two, one];
+    columns = [column];
+    return finish(
+      "fact",
+      worth(one) === worth(two)
+        ? `They are the same: ${labelled(one, [column])} for ${name(one)} and ${name(two)}, in ${table}.`
+        : `${name(best)}: ${labelled(best, [column])}, against ${cell(other, column)} for ${name(other)}, in ${table}.`,
+    );
+  }
   if ((high || low || early || late) && plain.length > 1) {
     const column = early || late ? timely : measure();
     if (!column) return undefined;
@@ -673,7 +778,11 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
       const amount = numberIn(sum.cells[(asks[0] ?? others[0])?.at ?? 0]);
       return finish("total", `${stated} for ${name(sum)}: ${labelled(sum, shown)}.`, amount);
     }
-    const wanted = asks.length ? asks.slice(0, 1) : sums || mean ? numeric(others).slice(0, 5) : [];
+    const wanted = asks.length
+      ? asks.slice(0, /\b(?:against|and|versus|vs|compared)\b/u.test(full) ? 3 : 1)
+      : sums || mean
+        ? numeric(others).slice(0, 5)
+        : [];
     const added = wanted.map((column) => {
       const values = plain.flatMap((row) => numberIn(row.cells[column.at]) ?? []);
       const total = Math.round(values.reduce((all, value) => all + value, 0) * 100) / 100;
@@ -725,6 +834,31 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
   if (rows.length > 12) return undefined;
   const shown = columns.length ? columns : others;
   const [one] = rows as [Row];
+  // "How much water since the fifth reading?" is what came after it.
+  if (/\bsince\b/u.test(full)) {
+    const [column, more] = numeric(columns);
+    const last = sheet.rows.filter(({ total }) => !total).at(-1);
+    const [from, to] = column
+      ? [numberIn(one.cells[column.at]), numberIn(last?.cells[column.at])]
+      : [undefined, undefined];
+    if (
+      !column ||
+      more ||
+      rows.length > 1 ||
+      !last ||
+      last === one ||
+      from === undefined ||
+      to === undefined
+    )
+      return undefined;
+    says(/\b(?:since|used?|how much)\b/gu);
+    const gap = Math.round((to - from) * 100) / 100;
+    return finish(
+      "fact",
+      `${new Intl.NumberFormat("en-GB").format(gap)}: ${clean(column.name, 60)} went from ${cell(one, column)} (${name(one)}) to ${cell(last, column)} (${name(last)}) in ${table}.`,
+      gap,
+    );
+  }
   if (rows.length === 1) {
     // "What time is the garden walk?": its time is a part of what the row is called.
     const [only] = shown;
