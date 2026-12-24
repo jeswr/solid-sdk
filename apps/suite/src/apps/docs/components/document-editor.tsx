@@ -309,6 +309,7 @@ function HydratedEditor({
           role: "textbox",
           "aria-label": "Document body",
           "aria-multiline": "true",
+          ...(runtime.readOnly && { "aria-readonly": "true" }),
           spellcheck: "true",
         },
         // ProseMirror skips handleKeyDown when editable is false.
