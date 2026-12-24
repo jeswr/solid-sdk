@@ -218,11 +218,13 @@ treats them.
   request MUST belong to the same conversation as the delivery. An answered request can receive
   a replacement only after a peer challenge reopens it, in which case `inReplyTo` MUST name that
   challenge. Binding structured deliveries is tracked in sst-ans.119.
-- **CORE-M-12.** A `refuse`, `unsupported` or `indeterminate` MUST name in `ref` a message
-  the recipient sent in the same conversation. An offeror's signed `refuse` carrying the
-  matching terms digest may instead name its own offer as permitted by CM-7. If the
-  reference fails this check, the recipient MUST reject the notice as `protocol-violation`
-  and leave the conversation unchanged.
+- **CORE-M-12.** A `refuse`, `unsupported` or `indeterminate` MUST name in `ref` a message the
+  recipient sent in the same conversation. That message can be the recipient's own `describe`:
+  a `refuse` that names it is valid. If it passes the inbound checks, the recipient MUST accept
+  it, and it closes the conversation. An offeror's signed `refuse` carrying the matching terms
+  digest may instead name its own offer as permitted by CM-7. If the reference fails this
+  check, the recipient MUST reject the notice as `protocol-violation` and leave the
+  conversation unchanged.
 - **CORE-M-13. A public request.** A configuration MAY name kinds of request that may be
   sent without a proof. A message of such a kind, sent without a proof under such a
   configuration, is a **public request**. It MUST carry the header fields of CORE-M-2 and
@@ -871,5 +873,6 @@ The draft number stays at 0.7 until the configurations that name this document
 
 - CORE-E-11 lets a stopped agent end access that it gave itself, and nothing else. CORE-E-4
   points to it.
+- CORE-M-12 says that an agent can decline to describe itself, and what follows.
 - CORE-E-6 says under which purpose an agent may pass on content that only another agent
   delivered.
