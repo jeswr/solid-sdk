@@ -372,12 +372,16 @@ test.describe("two people", () => {
       await expect(theirs.getByText(/^View only\./)).toBeVisible();
       await expect(grid(theirs)).toHaveAttribute("data-editable", "false");
       const before = await sheetCsv(theirs);
-      await type(theirs, 1, "Mine now");
-      // The grid says why, unless the last Enter has already closed the message.
+      await theirs
+        .locator('canvas[id^="univer-sheet-main-canvas"]')
+        .click({ position: { x: 80, y: 32 } });
+      await theirs.keyboard.press("M");
+      // The grid says why nothing was written.
       const refused = theirs
         .getByRole("dialog")
         .filter({ hasText: "This spreadsheet is view only" });
-      if (await refused.isVisible()) await theirs.keyboard.press("Enter");
+      await expect(refused).toBeVisible();
+      await theirs.keyboard.press("Enter");
       await expect(refused).toHaveCount(0);
       expect(await sheetCsv(theirs)).toBe(before);
       await again(page);

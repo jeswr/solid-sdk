@@ -382,7 +382,11 @@ test("Money keeps an account and what was spent, and undoes a delete", async ({ 
 
 test("Publish makes a site that anyone can read", async ({ page, browser }) => {
   await page.goto("/publish");
-  await button(page, "Create site").click();
+  // "New site" once another journey has made this person one.
+  await page
+    .getByRole("button", { name: /^(Create|New) site$/ })
+    .first()
+    .click();
   const create = page.getByRole("dialog");
   await create.getByLabel("Site name", { exact: true }).fill("Plot notes");
   await create.getByLabel("Tagline", { exact: true }).fill("From the allotment.");

@@ -6,6 +6,12 @@ import { POD_ORIGIN } from "./origins";
 import { expect, newContext, settled, test } from "./people";
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+/** The first site is offered as "Create site"; another journey may have made this person one. */
+const startSite = (page: Page) =>
+  page
+    .getByRole("button", { name: /^(Create|New) site$/ })
+    .first()
+    .click();
 const saved = (page: Page) => expect(page.locator(".pub-save-state")).toHaveText("Saved");
 /** The storage addresses this page has used that match. */
 function seen(page: Page, pattern: RegExp) {
@@ -57,7 +63,7 @@ test("a visitor can read a post and its picture only while it is published", asy
   const pictures = seen(page, /\/publish\/pond-notes\/images\/[0-9a-f-]{36}\.png$/);
   const sources = seen(page, /\/publish\/pond-notes\/pages\/[0-9a-f-]{36}\.ttl$/);
   await page.goto("/publish");
-  await button(page, "Create site").first().click();
+  await startSite(page);
   const create = page.getByRole("dialog", { name: "Create a site" });
   await create.getByLabel("Site name", { exact: true }).fill("Pond notes");
   await create.getByRole("button", { name: "Create site", exact: true }).click();
@@ -133,7 +139,7 @@ test("a new look reaches readers without publishing again", async ({ page, me, b
   test.slow();
   const visitor = await newVisitor(browser);
   await page.goto("/publish");
-  await button(page, "Create site").first().click();
+  await startSite(page);
   const create = page.getByRole("dialog", { name: "Create a site" });
   await create.getByLabel("Site name", { exact: true }).fill("Shed news");
   await create.getByRole("button", { name: "Create site", exact: true }).click();

@@ -86,7 +86,7 @@ const config: NextConfig = {
       config.optimization.splitChunks.cacheGroups.phoneShared = {
         name: "phone-shared",
         chunks: "all",
-        minChunks: 40,
+        minChunks: 12,
         enforce: true,
         priority: 5,
       };
