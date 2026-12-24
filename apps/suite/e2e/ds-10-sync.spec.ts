@@ -284,9 +284,7 @@ test("browser offline transition shows the pill and reconnecting hides it", asyn
   await expect(region.getByRole("status")).toHaveText("Browser is online");
   await expect(region.getByRole("button")).toHaveCount(0);
   await context.setOffline(true);
-  await expect(
-    region.getByRole("button", { name: "Offline — showing saved copies" }),
-  ).toBeVisible();
+  await expect(region.getByRole("button", { name: "Offline", exact: true })).toBeVisible();
   await accessible(page);
   await capture(page, "browser-offline", info.project.name);
   await context.setOffline(false);

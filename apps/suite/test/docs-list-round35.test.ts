@@ -14,6 +14,7 @@ import {
   serializeTurtle,
 } from "../src/apps/docs/lib/model";
 import type { PodSession } from "../src/lib/session/pod-session";
+import { OFFLINE_PAGE } from "../src/shell/sync/offline-words";
 
 const state = vi.hoisted(() => ({
   store: { list: vi.fn(), read: vi.fn(), save: vi.fn() },
@@ -250,6 +251,11 @@ it.each([
       "We couldn't load your documents",
     );
     expect(host.textContent).not.toContain("No documents yet");
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    await act(async () => window.dispatchEvent(new Event("offline")));
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain(OFFLINE_PAGE);
+    online.mockRestore();
+    await act(async () => window.dispatchEvent(new Event("online")));
     denied = false;
     await act(async () => button("Retry").click());
     expect(host.querySelector("tbody")?.textContent).toContain("Plan");

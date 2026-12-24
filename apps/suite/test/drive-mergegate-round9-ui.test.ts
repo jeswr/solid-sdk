@@ -37,6 +37,7 @@ import { DriveApp } from "../src/apps/drive/components/drive-app";
 import { FolderView, RecentView, SearchView } from "../src/apps/drive/components/views";
 import { DriveProvider, useDrive } from "../src/apps/drive/state/drive-context";
 import { DriveUiProvider } from "../src/apps/drive/state/ui";
+import { OFFLINE_PAGE } from "../src/shell/sync/offline-words";
 
 const SOLID = "http://www.w3.org/ns/solid/terms#";
 const PRIVATE_INDEX = `${ROOT}settings/privateTypeIndex.ttl`;
@@ -178,7 +179,7 @@ it.each([
   );
   const view = await mount(h(DriveApp, null, h(FolderView)));
   expect(view.host.querySelector('[role="alert"]')?.textContent).toContain(
-    "Can't read your Drive type index",
+    "Can't look up your Drive folder",
   );
   expect(pod.calls.filter((call) => call.method === "PUT")).toEqual([]);
 });
@@ -353,7 +354,22 @@ it.each([
   );
   const view = await mount(h(DriveApp, null, h(FolderView)));
   expect(view.host.querySelector('[role="alert"]')?.textContent).toContain(
-    "Can't read your Drive type index",
+    "Can't look up your Drive folder",
   );
   expect(pod.calls.filter((call) => call.method === "PUT")).toEqual([]);
+});
+
+it("says that the page isn't on this device when Drive opens offline, not that access is at fault", async () => {
+  const pod = await fixture("private");
+  pod.intercept(async () => {
+    throw new TypeError("Failed to fetch");
+  });
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  const view = await mount(h(DriveApp, null, h(FolderView)));
+  const alert = () => view.host.querySelector('[role="alert"]')?.textContent;
+  await vi.waitFor(() => expect(alert()).toContain(OFFLINE_PAGE));
+  expect(alert()).not.toContain("access");
+  online.mockReturnValue(true);
+  await act(async () => window.dispatchEvent(new Event("online")));
+  await vi.waitFor(() => expect(alert()).toContain("Can't look up your Drive folder. Try again."));
 });

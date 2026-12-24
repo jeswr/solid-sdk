@@ -214,7 +214,9 @@ test("an offline cold open explains that storage needs a connection", async ({ p
     Object.defineProperty(navigator, "onLine", { configurable: true, get: () => false });
   });
   await ready(page, "/home/media", "Media");
-  await expect(page.getByText("Reconnect to load your data.", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("You're offline. This page isn't saved on this device.", { exact: true }),
+  ).toBeVisible();
   await expect(page.getByText("Can't reach your storage", { exact: true })).toHaveCount(0);
   await expect(page.getByRole("list", { name: "Music items", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Add manually", exact: true })).toBeDisabled();

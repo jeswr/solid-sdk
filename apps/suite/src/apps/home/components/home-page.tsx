@@ -23,6 +23,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { StartSomethingNew } from "@/components/templates/start-something-new";
 import { SharedCard } from "@/lib/shared/shared-card";
 import { AppHeading } from "@/shell/app-frame";
+import { OFFLINE_PAGE } from "@/shell/sync/offline-words";
 import { domainItemKey, nameFromUrl } from "../lib/model/discovery";
 import "@/lib/shared/shared.css";
 import { encodeRef } from "../../../lib/refs";
@@ -271,15 +272,15 @@ export function HomePage({
           </div>
         ) : null}
         {data.status === "offline" ? (
-          <EmptyState
-            variant="not-available-offline"
-            body="Reconnect to load your data."
-            onRetry={retry}
-          />
+          <EmptyState variant="not-available-offline" body={OFFLINE_PAGE} onRetry={retry} />
         ) : data.status === "loading" ? (
           <LoadingSkeleton preset="grid" count={6} label="Loading your data" />
         ) : data.status === "error" ? (
-          <ErrorState error="unreachable" actions={{ retry }} />
+          online ? (
+            <ErrorState error="unreachable" actions={{ retry }} />
+          ) : (
+            <EmptyState variant="not-available-offline" body={OFFLINE_PAGE} onRetry={retry} />
+          )
         ) : (
           <>
             {data.failures.length ? (
