@@ -2,6 +2,7 @@
 /** The items of a pod, indexed once for the questions asked about them. */
 import { addDays, type Calendar, type Moment } from "./calendar.js";
 import type { PodFact, PodItem } from "./items.js";
+import { MAX_COLUMNS } from "./tables.js";
 import { fold, isStop, stem, stems, words } from "./words.js";
 
 /** Long documents are read this far, so that one huge file cannot stall an answer. */
@@ -144,7 +145,14 @@ export class Corpus {
           .join(" . "),
       ),
     );
-    const fields = new Set(stems((item.facts ?? []).map(({ label }) => label).join(" . ")));
+    const fields = new Set(
+      stems(
+        [
+          ...(item.facts ?? []).map(({ label }) => label),
+          ...(item.tables ?? []).flatMap(({ columns }) => columns.slice(0, MAX_COLUMNS)),
+        ].join(" . "),
+      ),
+    );
     // The way home: the same kind of journey, the other way round, after the way out.
     const from = fact(item, "from")?.value;
     const to = fact(item, "to")?.value;

@@ -25,7 +25,7 @@ const MEANS: readonly (readonly [said: RegExp, heading: RegExp])[] = [
   [/\b(?:spen[dt]|spending|cost|costs|actually|actual|used)\b/gu, /\b(?:actual|spent|spend)\b/iu],
   [/\b(?:left|remaining|remains?|unspent)\b/gu, /\b(?:left|remaining|remains|balance)\b/iu],
   [
-    /\bhow much (?:is|are|was|were)\b|\b(?:prices?|priced|costs?|expensive|cheap|cheaper|cheapest|dearest|pay|sell(?:s|ing)?|sold|charg(?:e|ing))\b/gu,
+    /\bhow much (?:is|are|was|were)\b|\b(?:prices?|priced|costs?|expensive|cheap|cheaper|cheapest|dearer|dearest|pay|sell(?:s|ing)?|sold|charg(?:e|ing))\b/gu,
     /\b(?:price|cost|amount)\b/iu,
   ],
   [/\bopen(?:s|ing|ed)?(?: (?:hours|times))?\b/gu, /^(?:opens?|opening|open from)\b/iu],
@@ -199,6 +199,7 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
   }
 
   // Which columns the question names, by their headings or by other words for them.
+  const everyWord = new Set(reading.tokens.map(stemOf));
   const scores = sheet.columns.map((column) => {
     if (sheet.label.includes(column.at) && column.holds === "text") return 0;
     const content = column.stems.filter((term) => !isStop(term));
@@ -208,7 +209,9 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
     // Every word of "Took the ferry" counts, and "the" does not.
     const share = new Set(own.map(stemOf)).size / (heading.length || 1);
     if (share >= 0.5) for (const token of own) used.add(token);
-    if (share >= 0.5) return new Set(own.map(stemOf)).size * share;
+    // "Still to pay" is meant before "Paid" when all of it was said.
+    const spoken = column.stems.filter((term) => everyWord.has(term)).length;
+    if (share >= 0.5) return new Set(own.map(stemOf)).size * share + spoken / 100;
     return MEANS.some(([said, name]) => name.test(column.name) && full.search(said) >= 0) ? 0.5 : 0;
   });
   const best = Math.max(...scores);
@@ -329,15 +332,21 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
   const numeric = (candidates: readonly Column[]) =>
     candidates.filter(({ holds }) => holds === "number");
   const measure = () => numeric(columns)[0] ?? numeric(others)[0];
+  /** The one column of numbers that two rows can be compared by, when none is named. */
+  const only = () =>
+    numeric(columns).length || numeric(others).length === 1 ? measure() : undefined;
   const on = filters.length ? ` with ${join(filters)}` : when && !openAt ? ` ${when.label}` : "";
   const who = /^(?:and )?(?:who|whose)\b/u.test(full);
   let sure = 0;
+  // "Which plant": what the rows are.
+  const rowWords = new Set(sheet.label.flatMap((at) => sheet.columns[at]?.stems ?? []));
   const finish = (kind: PodAnswer["kind"], text: string, amount?: number): Match | undefined => {
     for (const token of open())
       if (
         inTitle.has(stemOf(token)) ||
         inTitle.has(token.word) ||
         around.has(stemOf(token)) ||
+        rowWords.has(stemOf(token)) ||
         SAYS_LITTLE.has(stemOf(token))
       )
         used.add(token);
@@ -368,9 +377,7 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
         // "Claim it back" was said in full.
         (best >= 2 && columns.length ? 0.5 : 0) +
         // "Which job" says what kind of thing the rows are.
-        (sheet.label.some((at) => sheet.columns[at]?.stems.some((term) => said.has(term)))
-          ? 0.5
-          : 0) +
+        ([...rowWords].some((term) => said.has(term)) ? 0.5 : 0) +
         (columns.length ? 1 : 0) +
         (picked ? 1 : 0) +
         (picked && rows.every((row) => called.includes(row)) ? 1 : 0),
@@ -380,23 +387,23 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
   // "How much more on build than on design?", "Which stays open later, the club or the kiosk?"
   const compares =
     picked && rows.length === 2 && rows.every((row) => called.includes(row))
-      ? /\b(?:(?:how much|how many) (?:more|less|fewer)|difference|against|compared|versus|vs)\b/u.test(
+      ? /\b(?:(?:how much|how many) (?:more|less|fewer)|difference|gap|against|compared|versus|vs)\b/u.test(
           full,
         )
         ? "gap"
-        : /\bor\b/u.test(full)
+        : /\bor\b|^(?:is|are|was|were|does|do|did) .* than\b/u.test(full)
           ? "choice"
           : undefined
       : undefined;
   if (compares === "gap") {
-    const column = measure();
+    const column = only();
     const [one, two] = rows as [Row, Row];
     const [a, b] = column
       ? [numberIn(one.cells[column.at]), numberIn(two.cells[column.at])]
       : [undefined, undefined];
     if (!column || a === undefined || b === undefined) return undefined;
     says(
-      /\b(?:how (?:much|many)|more|less|fewer|difference|between|against|compared (?:to|with)|than|versus|vs)\b/gu,
+      /\b(?:how (?:much|many)|more|less|fewer|difference|gap|between|against|compared (?:to|with)|than|versus|vs)\b/gu,
     );
     columns = [column];
     const gap = Math.abs(Math.round((a - b) * 100) / 100);
@@ -486,7 +493,11 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
 
   const peopleColumns = numeric(others).filter(({ name }) => isPerson(name, context));
   // "Are my hours going up?": the figures in the order that they are written.
-  if (!picked && plain.length > 2 && says(MOVING)) {
+  const moving = full.search(MOVING) >= 0;
+  if (moving && (picked || plain.length < 3)) return undefined;
+  if (moving) {
+    says(MOVING);
+    says(/\b(?:use|used|using|usage)\b/gu);
     const mine =
       me && /\b(?:my|i|am)\b/u.test(full)
         ? peopleColumns.filter(({ stems }) => stems.includes(me))
@@ -501,8 +512,11 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
     const label = sheet.columns[sheet.label[0] as number] as Column;
     const days = plain.map((row) => dayIn(row.cells[label.at], calendar));
     const newest = days[0] && days.at(-1) && (days[0] as string) > (days.at(-1) as string);
+    // A week that is not over never looks like a fall.
     const inOrder = (newest ? [...plain].reverse() : plain).filter(
-      (row) => numberIn(row.cells[column.at]) !== undefined,
+      (row) =>
+        numberIn(row.cells[column.at]) !== undefined &&
+        weekIn(row.label, calendar.today) !== startOfWeek(calendar.today),
     );
     const values = inOrder.map((row) => numberIn(row.cells[column.at]) as number);
     const [from, to] = [values[0] as number, values.at(-1) as number];
@@ -622,14 +636,14 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
         ? later && /\bopen\b/u.test(full) && closes
           ? closes
           : timely
-        : measure();
+        : only();
     const said =
       /\b(later|earlier|more expensive|more|higher|bigger|busier|dearer|longer|less|fewer|lower|cheaper|quieter|smaller)\b/u.exec(
         full,
       )?.[1];
     if (!column || !said) return undefined;
     says(
-      /\b(?:later|earlier|more expensive|more|higher|bigger|busier|dearer|longer|less|fewer|lower|cheaper|quieter|smaller|or|stays?|open)\b/gu,
+      /\b(?:later|earlier|more expensive|more|higher|bigger|busier|dearer|longer|less|fewer|lower|cheaper|quieter|smaller|or|than|stays?|open)\b/gu,
     );
     const worth = (row: Row) =>
       column.holds === "time"
@@ -640,11 +654,22 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
     const least = /^(?:earlier|less|fewer|lower|cheaper|quieter|smaller)$/u.test(said);
     const [best, other] = worth(one) > worth(two) !== least ? [one, two] : [two, one];
     columns = [column];
+    // "Is the tomato dearer than the basil?" is about the one that it names first.
+    const than = full.search(/\bthan\b/u);
+    const before = new Set(reading.tokens.filter(({ end }) => end <= than).map(stemOf));
+    const isFirst = ({ labelStems }: Row) =>
+      labelStems.some((term) => !isStop(term) && before.has(term));
+    const verdict = /\bor\b/u.test(full)
+      ? ""
+      : worth(one) !== worth(two) && isFirst(best) && !isFirst(other)
+        ? "Yes. "
+        : "No. ";
+    if (verdict && isFirst(one) === isFirst(two)) return undefined;
     return finish(
       "fact",
       worth(one) === worth(two)
-        ? `They are the same: ${labelled(one, [column])} for ${name(one)} and ${name(two)}, in ${table}.`
-        : `${name(best)}: ${labelled(best, [column])}, against ${cell(other, column)} for ${name(other)}, in ${table}.`,
+        ? `${verdict}They are the same: ${labelled(one, [column])} for ${name(one)} and ${name(two)}, in ${table}.`
+        : `${verdict}${name(best)}: ${labelled(best, [column])}, against ${cell(other, column)} for ${name(other)}, in ${table}.`,
     );
   }
   if ((high || low || early || late) && plain.length > 1) {
@@ -707,6 +732,13 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
   }
 
   const many = /\bhow many\b/u.test(full);
+  // "How many plants are in the stall prices?" counts the rows, whatever the title says of prices.
+  const [, counted = ""] = /\bhow many (\p{L}+)/u.exec(full) ?? [];
+  if (!picked && (rowWords.has(stem(counted)) || /^(?:rows?|lines?|entries)$/u.test(counted))) {
+    says(/\bhow many \p{L}+/gu);
+    columns = [];
+    sure = 0.5;
+  }
   const yesNo = columns.find(
     (column) => column.holds === "text" && plain.some((row) => NO.test(row.cells[column.at] ?? "")),
   );
@@ -768,6 +800,7 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
   // Sums, over all of the rows or over those that were named.
   const whole = many || sums || mean || (/\bhow much\b/u.test(full) && !picked);
   if (whole && (rows.length > 1 || (sums && !picked))) {
+    if (sums || mean) sure = 0.5;
     says(/\b(?:money|amount)\b/gu);
     const [sum] =
       picked || mean || filters.length || dated ? [] : rows.filter(({ total }) => total);
@@ -822,7 +855,9 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
 
   if (!picked && !filters.length && !when) {
     // "What did we plan?" about a whole column, when it is short enough to say.
-    if (!columns.length || rows.length > 12) return undefined;
+    // "And what time?" is not a question about every row of some table.
+    const isMeant = [...inTitle, ...around].some((term) => everyWord.has(term));
+    if (!columns.length || rows.length > 12 || !isMeant) return undefined;
   }
   // "What is Dana doing?": the rows she is in, by name.
   if (picked && need.length > 0 && !columns.length && rows.length > 1) {

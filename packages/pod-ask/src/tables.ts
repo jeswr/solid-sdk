@@ -7,7 +7,7 @@ import { fold, stems } from "./words.js";
 
 /** A long table is read this far, so that one huge file cannot stall an answer. */
 const MAX_ROWS = 2000;
-const MAX_COLUMNS = 40;
+export const MAX_COLUMNS = 40;
 
 export interface Column {
   readonly at: number;

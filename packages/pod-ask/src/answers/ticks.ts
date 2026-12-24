@@ -3,7 +3,7 @@
 import type { Entry } from "../corpus.js";
 import type { PodCheck } from "../items.js";
 import { amountOf, capital, clean, listed, quote, result, titleOf } from "../phrases.js";
-import { stemmed, stems } from "../words.js";
+import { stem, stemmed, stems } from "../words.js";
 import { type Answerer, during } from "./common.js";
 
 /** What people do with the things on a list. "To pack" is about a list called "Packing". */
@@ -79,7 +79,10 @@ export const ticks: Answerer = ({ corpus, reading, claims }) => {
           return things.length > 0 &&
             terms.length > 0 &&
             has(check.text, terms) &&
-            (acts.length > 0 || full.search(DONE) >= 0)
+            (acts.length > 0 ||
+              full.search(DONE) >= 0 ||
+              // "Have I found my passport?" is about the line "Find passport".
+              full.split(" ").some((word) => stem(word) === stems(check.text)[0]))
             ? [{ entry, check }]
             : [];
         }),

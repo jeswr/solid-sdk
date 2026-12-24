@@ -433,7 +433,13 @@ export const spending: Answerer = (context) => {
     !reading.kind?.kinds.includes("trip") &&
     !/\bhow many\b/u.test(full);
   const regular = income && /\bmy (?:\w+ )?(?:salary|wages?|pay|income)\b/u.test(full) && !period;
-  if (!outside && (latest || regular || bill || (price && !cost && !spend && !income))) {
+  // "Groceries and power" have no one last payment.
+  const several = terms.length > 1 && /\band\b/u.test(full) && !latest;
+  if (
+    !outside &&
+    !several &&
+    (latest || regular || bill || (price && !cost && !spend && !income))
+  ) {
     claims.terms(terms);
     claims.says(/\b(?:last|latest|most recent|time)\b/gu);
     // Among all that came in, the salary is what "my pay" means.

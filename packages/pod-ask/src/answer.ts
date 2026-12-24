@@ -206,7 +206,14 @@ const isClear = ({ kind, unchecked, understood }: PodAnswer) =>
 function both(asked: string, corpus: Corpus): PodAnswer | undefined {
   const shared = sharing(asked);
   if (shared) {
-    const answers = shared.map((half) => solveOne(half, corpus));
+    // "On broadband and on my mobile last month" is about that month for both.
+    const readings = shared.map((half) => read(half, corpus));
+    const when = readings
+      .flatMap(({ full, taken }) => taken.map(([start, end]) => full.slice(start, end)))
+      .join(" ");
+    const answers = shared.map((half, at) =>
+      solveOne(readings[at]?.period ? half : `${half} ${when}`, corpus),
+    );
     const [first, second] = answers as [PodAnswer, PodAnswer];
     if (
       answers.every((answer) => isClear(answer) && answer.kind !== "not-found") &&
@@ -219,7 +226,8 @@ function both(asked: string, corpus: Corpus): PodAnswer | undefined {
     if (!one || !two) continue;
     const first = solveOne(one, corpus);
     if (!isClear(first)) continue;
-    const second = secondHalf(one, two.replace(/[?.! ]+$/u, ""), first, corpus);
+    const found = secondHalf(one, two.replace(/[?.! ]+$/u, ""), first, corpus);
+    const second = found && LOST.test(found.text) ? undefined : found;
     if (first.text === second?.text) continue;
     if (!second) {
       if (
@@ -249,13 +257,19 @@ function both(asked: string, corpus: Corpus): PodAnswer | undefined {
   }
   return undefined;
 }
+/** What is said of a question that was not understood, and not of one that has no results. */
+const LOST = /^(?:I didn't understand|I couldn't find an answer|Nothing in your pod mentions)/u;
 /** Whether the whole question got no more than the answer to its first half. */
 const isPartOf = (whole: PodAnswer, first: PodAnswer) =>
   !isClear(whole) || whole.kind === "not-found" || whole.text.startsWith(first.text);
 function joined(...answers: readonly PodAnswer[]): PodAnswer {
+  const [first] = answers;
   return {
     kind: answers.every(({ kind }) => kind === "not-found") ? "not-found" : "list",
-    text: answers.map(({ text }) => text).join(" "),
+    // The second answer can end with the event or booking that the first one gave.
+    text: answers
+      .map(({ text }, at) => (at ? text.replace(first?.text ?? "", "").trim() : text))
+      .join(" "),
     sources: [...new Set(answers.flatMap(({ sources }) => sources))],
     understood: answers.map(({ understood }) => understood).join("; "),
   };
@@ -311,6 +325,7 @@ function secondHalf(
     const answer = solveOne(`${two} at ${things} ${on ? `on ${on}` : day}?`, corpus);
     return isClear(answer) && answer.kind !== "not-found" ? answer : undefined;
   }
+  const than = /^(?:is|was) (?:that|it|this) (more|less|higher|lower) than (.+)$/iu.exec(two);
   const alone = !own.mentions.length && !own.terms.length && !own.period && !it.test(two);
   const tries = [
     // "How much on groceries last month and how much on eating out?"
@@ -328,6 +343,10 @@ function secondHalf(
         ]
       : []),
     ...(again ? [again] : []),
+    // "And is that more than usual?"
+    ...(than && spent && things && (before.period?.to ?? "") >= corpus.calendar.today
+      ? [`did I spend ${than[1]} on ${things} than ${than[2]}`]
+      : []),
     ...(it.test(two) && title ? [two.replace(it, title)] : []),
     ...(asksIt.test(two) && things ? [two.replace(asksIt, `the ${things}`)] : []),
     ...(/^(?:when|where)$/iu.test(two) && title ? [`${two} is ${title}`] : []),
