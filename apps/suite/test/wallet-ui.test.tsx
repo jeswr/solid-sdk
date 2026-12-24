@@ -1090,6 +1090,29 @@ it("says what a delete takes with it", async () => {
   await press(passport.name);
   expect(dialog()).not.toContain("Deleting removes");
 });
+// It promised to delete a file that another card uses, or that isn't Wallet's to delete.
+it("says beforehand when a card's file stays, and why", async () => {
+  state.repository.preview = vi.fn(async () => new Blob(["%PDF"], { type: "application/pdf" }));
+  const file = "https://pod.example/wallet/files/scan";
+  await holding(
+    cardOf("a", { name: "Scanned", file }),
+    cardOf("b", { name: "Copy", file: "https://pod.example/wallet/files/sc%61n" }),
+    cardOf("c", { name: "Holiday", file: "https://pod.example/photos/beach.png" }),
+  );
+  const dialog = () => document.querySelector('[role="dialog"]')?.textContent;
+  await press("Scanned");
+  expect(dialog()).toContain(
+    "Deleting removes the card. Its attached file stays, because another card uses it.",
+  );
+  await press("Edit");
+  await press("Remove");
+  expect(dialog()).toContain("The old one stays, because another card uses it.");
+  await act(async () => root.render(null));
+  window.history.replaceState(null, "", "/wallet");
+  await act(async () => root.render(<Page />));
+  await press("Holiday");
+  expect(dialog()).toContain("stays, because it is kept outside Wallet's folder.");
+});
 it("has the code on the open card, so one press anywhere on a card is enough at a till", async () => {
   await holding(cardOf("gym", { name: "Gym", kind: "membership", identifier: "GYM108" }), passport);
   await press("Gym");

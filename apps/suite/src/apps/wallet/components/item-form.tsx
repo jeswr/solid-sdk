@@ -38,6 +38,7 @@ import {
 import { claimLabel } from "../lib/claims";
 import { drawCode } from "../lib/code-engine";
 import { addYears, localDay, renewsFrom, storedDay } from "../lib/dates";
+import { whyFileStays } from "../lib/files";
 import { useWallet } from "../state/wallet-context";
 import { useBlobUrl } from "./attached-file";
 import { CardIcon, cardColour } from "./card-face";
@@ -278,6 +279,9 @@ function CardForm({
   close: () => void;
 }) {
   const online = useOnline();
+  const { session, snapshot } = useWallet();
+  const stays =
+    item?.file && whyFileStays({ ...item, file: item.file }, snapshot, session.storageUrl);
   const prefix = useId();
   const signed = !!item?.credential;
   const [name, setName] = useState(item?.name ?? "");
@@ -489,7 +493,11 @@ function CardForm({
             </div>
           )}
           {item?.file && (file || !attached) && (
-            <p className="wallet-muted">The old one is deleted when you save.</p>
+            <p className="wallet-muted">
+              {stays
+                ? `The old one stays, because ${stays}.`
+                : "The old one is deleted when you save."}
+            </p>
           )}
           {file ? (
             <div className="wallet-attached">

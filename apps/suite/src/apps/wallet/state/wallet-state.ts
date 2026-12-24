@@ -3,7 +3,9 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
 import type { WalletItemData, WalletRecord, WalletRepository } from "@jeswr/solid-wallet";
+import { StorageError } from "@jeswr/storage-client";
 import { OFFLINE_REASON } from "@jeswr/suite-ui/sync";
+import { sameFile } from "../lib/files";
 import type { SavedCards, WalletCopy } from "./offline-cache";
 export interface WalletSnapshot {
   phase: "loading" | "ready" | "error";
@@ -36,11 +38,12 @@ const savedSnapshot = (cards: SavedCards) => ({
 /** What the page uses of the repository; while only the copy is open, none of it can be reached. */
 export type WalletStore = Pick<
   WalletRepository,
-  "list" | "save" | "remove" | "upload" | "storeCredential" | "credential" | "preview"
+  "list" | "read" | "save" | "remove" | "upload" | "storeCredential" | "credential" | "preview"
 >;
 const unreachable = () => Promise.reject(new TypeError(OFFLINE_REASON));
 const NO_STORE: WalletStore = {
   list: unreachable,
+  read: unreachable,
   save: unreachable,
   remove: unreachable,
   upload: unreachable,
@@ -81,6 +84,9 @@ function sendDelete(url: string, deleted: Promise<void>): Promise<void> {
   void settled.then(() => leaving.delete(url));
   return deleted;
 }
+/** Whether a change may have reached the pod although it failed here. */
+const answerLost = (error: unknown) =>
+  error instanceof StorageError && ["network", "server", "invalid-response"].includes(error.code);
 
 /** One state object per mounted account. An item has at most one outstanding mutation. */
 export function createWalletState(
@@ -109,6 +115,8 @@ export function createWalletState(
   let active = true;
   let readVersion = 0;
   let undoToken = 0;
+  /** Files of cards, by address, whose change may have reached the pod: the next load tells. */
+  const inDoubt = new Map<string, string>();
   const listeners = new Set<() => void>();
   const deletionTimers = new Map<ReturnType<typeof setTimeout>, () => void>();
   const publish = (next: WalletSnapshot) => {
@@ -149,6 +157,12 @@ export function createWalletState(
           unsaved: copy?.unsaved ?? false,
           error: undefined,
         });
+        for (const [url, file] of inDoubt)
+          settle(
+            file,
+            listed.find((card) => card.url === url),
+          );
+        inDoubt.clear();
         // A card whose delete fails belongs in the list again.
         if (going.length)
           void Promise.all(going).then((deleted) => {
@@ -170,6 +184,19 @@ export function createWalletState(
   function discard(file: string | undefined) {
     if (file) void removeFile?.(file).catch(() => onFileKept?.(file, !active));
   }
+  /** Discards the file of a card that turned out to be gone, or to have lost it. */
+  function settle(file: string, card: WalletRecord | undefined) {
+    if (!sameFile(card?.file, file)) discard(file);
+  }
+  /** The card as the pod has it now, or `undefined` when it has gone. */
+  async function reread(url: string) {
+    try {
+      return await repository.read(url);
+    } catch (error) {
+      if (error instanceof StorageError && error.code === "not-found") return undefined;
+      throw error;
+    }
+  }
   /** A change made before the first list arrived cancelled that read, so read again after it. */
   function settled() {
     if (snapshot.phase === "loading") void refresh();
@@ -189,11 +216,14 @@ export function createWalletState(
       items: [...snapshot.items.filter((item) => item.url !== url), optimistic],
       busy: [...snapshot.busy, url],
     });
+    /** The file this save takes off the card, once it is on its way. */
+    let dropped: string | undefined;
     try {
       const fileUrl = file ? await repository.upload(file) : data.file;
       const credential = credentialSource
         ? await repository.storeCredential(credentialSource)
         : data.credential;
+      if (!sameFile(existing?.file, fileUrl)) dropped = existing?.file;
       const saved = await repository.save({ ...data, file: fileUrl, credential }, existing);
       copy?.change(saved.url, saved);
       publish({
@@ -203,7 +233,7 @@ export function createWalletState(
         busy: snapshot.busy.filter((id) => id !== url),
       });
       settled();
-      if (existing?.file !== saved.file) discard(existing?.file);
+      discard(dropped);
       return saved;
     } catch (error) {
       publish({
@@ -215,6 +245,13 @@ export function createWalletState(
         busy: snapshot.busy.filter((id) => id !== url),
       });
       settled();
+      if (dropped && answerLost(error)) {
+        const old = dropped;
+        void reread(url).then(
+          (card) => settle(old, card),
+          () => inDoubt.set(url, old),
+        );
+      }
       onFailure(error);
       throw error;
     }
@@ -233,21 +270,33 @@ export function createWalletState(
       if (!deletionTimers.delete(timer)) return;
       clearTimeout(timer);
       if (snapshot.undo?.token === token) publish({ ...snapshot, undo: undefined });
-      void sendDelete(item.url, repository.remove(item)).then(
-        () => {
-          copy?.change(item.url);
-          publish({ ...snapshot, busy: snapshot.busy.filter((id) => id !== item.url) });
-          discard(item.file);
-        },
-        (error) => {
-          publish({
-            ...snapshot,
-            items: [...snapshot.items, item],
-            busy: snapshot.busy.filter((id) => id !== item.url),
-          });
-          onFailure(error, { action: "delete", item, sessionEnded: !active });
-        },
-      );
+      const gone = () => {
+        copy?.change(item.url);
+        publish({ ...snapshot, busy: snapshot.busy.filter((id) => id !== item.url) });
+        discard(item.file);
+      };
+      const failed = (error: unknown) => {
+        publish({
+          ...snapshot,
+          items: [...snapshot.items, item],
+          busy: snapshot.busy.filter((id) => id !== item.url),
+        });
+        onFailure(error, { action: "delete", item, sessionEnded: !active });
+      };
+      void sendDelete(item.url, repository.remove(item)).then(gone, (error) => {
+        if (!answerLost(error)) return failed(error);
+        void reread(item.url).then(
+          (card) => {
+            if (card) return failed(error);
+            landed.set(item.url, ++arrivals);
+            gone();
+          },
+          () => {
+            if (item.file) inDoubt.set(item.url, item.file);
+            failed(error);
+          },
+        );
+      });
     };
     const timer = setTimeout(commitDelete, 8000);
     deletionTimers.set(timer, commitDelete);

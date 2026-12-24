@@ -443,10 +443,12 @@ test("adds a passport with a PDF by keyboard, reads and copies its number and op
   await expect(page.getByText("Passport number copied")).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("DEMO-P777123");
   await expect(open.getByRole("region", { name: "Attached file" })).toBeVisible();
+  await expect(open.getByText("Deleting removes the card and its attached file.")).toBeVisible();
   // Leaving the form carries on from Edit, and leaving the card from the card.
   await open.getByRole("button", { name: "Edit" }).press("Enter");
   const edit = page.getByRole("dialog", { name: "Edit Robin's passport", exact: true });
   await expect(edit.getByText("One is attached to this card")).toBeVisible();
+  await expect(edit.getByText("The old one is deleted when you save.")).toBeHidden();
   await page.keyboard.press("Escape");
   await expect(open.getByRole("button", { name: "Edit" })).toBeFocused();
   await page.keyboard.press("Escape");

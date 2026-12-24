@@ -26,6 +26,7 @@ import { reopenDelay } from "@/shell/sync/opening";
 import { WalletUnsupported } from "../components/wallet-unsupported";
 import { ensureWalletSample } from "../demo/sample";
 import { openWallet } from "../lib/data/client";
+import { walletFile } from "../lib/files";
 import { type LoadFailure, WalletCopy, walletCopyStorage } from "./offline-cache";
 import { createWalletState, loadBegins, savedWalletState, type WalletState } from "./wallet-state";
 
@@ -156,7 +157,7 @@ export function WalletProvider({
         (error, failure) =>
           toast.error(
             failure && (failure.sessionEnded || staleSession(error))
-              ? "Delete not completed. Open Wallet with the account where you started the delete to check whether you need to try again."
+              ? `Delete not completed. Open Wallet with the account where you started the delete to check whether you need to try again.${failure.item.file ? " If the card has gone, its photo or PDF may still be in your pod: open Drive and look in wallet, files." : ""}`
               : "Couldn't save to your pod. Your change was rolled back. Check your connection and permissions, then try again.",
           ),
         {
@@ -166,7 +167,7 @@ export function WalletProvider({
           removeFile,
           onFileKept: (url, sessionEnded) =>
             toast.error(
-              !url.startsWith(new URL("wallet/files/", session.storageUrl).href)
+              !walletFile(new URL("wallet/files/", session.storageUrl).href, url)
                 ? "The photo or PDF you removed is kept outside Wallet's folder, so Wallet didn't delete it."
                 : sessionEnded
                   ? "A photo or PDF you removed from Wallet couldn't be deleted. Open Drive with the account you removed it from, and look in wallet, files."

@@ -402,6 +402,42 @@ it("shows documents before registration settles and ignores one that settles aft
   expect(seams.warning).not.toHaveBeenCalled();
   root = createRoot(container);
 });
+it("says where a photo may be left when nobody can check whether its card went", async () => {
+  const card = {
+    name: "Passport",
+    kind: "passport" as const,
+    created: new Date(),
+    modified: new Date(),
+    url: "https://pod.example/wallet/one.ttl",
+    etag: '"v1"',
+    file: "https://pod.example/wallet/files/scan",
+  };
+  const away = new StorageError("network", { method: "DELETE", url: card.url });
+  const repository = {
+    initialise: vi.fn(async () => {}),
+    retryRegistration: vi.fn(async () => ({ state: "registered" })),
+    list: vi.fn(async () => [card]),
+    remove: vi.fn().mockRejectedValue(away),
+    read: vi.fn().mockRejectedValue(away),
+  };
+  seams.open.mockResolvedValue({ repository });
+  await act(async () => {
+    root.render(
+      <WalletProvider session={session}>
+        <Content />
+      </WalletProvider>,
+    );
+  });
+  seams.failure.mockClear();
+  observed?.state.remove(card);
+  await act(async () => root.unmount());
+  root = createRoot(container);
+  await vi.waitFor(() =>
+    expect(seams.failure).toHaveBeenLastCalledWith(
+      "Delete not completed. Open Wallet with the account where you started the delete to check whether you need to try again. If the card has gone, its photo or PDF may still be in your pod: open Drive and look in wallet, files.",
+    ),
+  );
+});
 it("says plainly that a removed photo is still there, and where", async () => {
   const file = "https://pod.example/wallet/files/scan";
   const card = {
