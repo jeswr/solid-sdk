@@ -280,3 +280,32 @@
     );
   }
 }
+/* A phone on its side, or 400% zoom: the frame scrolls (suite-ui's shell.css), and so does the
+   create button, instead of covering a quarter of what is left. */
+@media (max-width: 767px) and (max-height: 480px) {
+  .suite-shell.suite-shell
+    :is(
+      [class*="-fab"]:not([class*="mus-"], [class*="-fab-slot"] > *),
+      .con-new-contact,
+      .create-button-phone,
+      .mail-compose-button,
+      .media-add
+    ) {
+    position: absolute;
+    bottom: var(--space-2);
+  }
+  .suite-shell.suite-shell
+    :is(
+      [class*="-fab"]:not([class*="-fab-slot"]),
+      .con-new-contact,
+      .create-button-phone,
+      .mail-compose-button,
+      .media-add
+    ) {
+    width: 40px;
+    height: 40px;
+  }
+  html:has(.suite-shell) [data-sonner-toaster][data-y-position="bottom"] {
+    bottom: var(--space-2);
+  }
+}

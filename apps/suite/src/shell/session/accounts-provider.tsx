@@ -90,11 +90,20 @@ function CatalogNotice({ message }: { message: NonNullable<SignOutNotice["messag
   return useT()(message);
 }
 
+/** Sign-out notices that stay until the person closes them, whoever is signed in by then. */
+const lasting = new Set<string | number>();
+/** Take away what the apps raised for an account that has left: it can name what it keeps. */
+function dismissWorkToasts(): void {
+  for (const { id } of toast.getToasts()) if (!lasting.has(id)) toast.dismiss(id);
+}
+
 function showNotice({ notice, message, persistent }: SignOutNotice): void {
   const text = message ? <CatalogNotice message={message} /> : notice;
   // An instruction is never timed out (WCAG 2.2.1): it stays until the person closes it.
   if (persistent)
-    toast(text, { duration: Number.POSITIVE_INFINITY, closeButton: true, dismissible: true });
+    lasting.add(
+      toast(text, { duration: Number.POSITIVE_INFINITY, closeButton: true, dismissible: true }),
+    );
   else toast(text);
 }
 
@@ -188,6 +197,7 @@ function noticeQueuedNotes(
       onDismiss: () => onDismiss(id),
     },
   );
+  lasting.add(id);
   return id;
 }
 
@@ -751,6 +761,9 @@ export function AccountsProvider({
           value.accounts.find((account) => account.id === value.activeId)
       )
         ++sessionVersion.current;
+      // An in-place switch clears them itself, before its own notices.
+      if (previous.activeId && !value.accounts.some((account) => account.id === previous.activeId))
+        dismissWorkToasts();
       store(value, removed, elsewhere);
       for (const account of value.accounts)
         if (!retiring.current.has(account.id)) allowDeviceWrites(account);

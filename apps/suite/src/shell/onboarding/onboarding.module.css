@@ -183,6 +183,11 @@
   padding: 0;
   border: 0;
 }
+.fieldset :global(.settings-choice-row) {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+}
 .fieldset legend {
   padding: 0;
   margin-bottom: var(--space-3);

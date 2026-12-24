@@ -1101,6 +1101,10 @@ reported as remaining too. A folder
 on ACP returns `model: "acp"` without walking: ACP never copies rules. It refuses the caller's
 own WebID (`owner-lockout`), agents other than a WebID and a non-folder URL (`unsupported`) and URLs outside `root` (`scope`).
 
+With `places` (URLs below the folder) only those places are changed and reported, and only the
+folders on the way to them are opened: use it to take off copies already found, by their
+`MATERIALIZED_FROM` marker, without walking the whole folder. Pass the same `places` when resuming.
+
 Every replacement uses the fetched ETag verbatim in If-Match (weak tags are passed through);
 creation uses If-None-Match: *. Wildcard or malformed response validators are refused.
 Governing validators and discovery are re-read before writes.

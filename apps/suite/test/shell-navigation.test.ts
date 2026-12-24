@@ -217,8 +217,8 @@ it("keeps the narrow drawer open for clicks that open another tab, window or dow
 it.each([
   ["/settings", "Settings", "Settings · Solid Suite", "Settings"],
   ["/settings/appearance", "Appearance", "Appearance · Settings · Solid Suite", "Settings"],
-  ["/notifications", "Notifications", "Notifications · Solid Suite", "Home"],
-  ["/search", "Search", "Search · Solid Suite", "Home"],
+  ["/notifications", "Notifications", "Notifications · Solid Suite", "Notifications"],
+  ["/search", "Search", "Search · Solid Suite", "Search"],
   ["/home", "Home", "Home · Solid Suite", "Home"],
   ["/home/pod", "Your pod", "Your pod · Home · Solid Suite", "Home"],
 ])("names the tab at %s without calling the shell's own pages Home", async (pathname, pageTitle, title, header) => {

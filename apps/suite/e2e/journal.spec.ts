@@ -249,7 +249,7 @@ test("turns pages, goes back, and looks through days, moods and tags", async ({ 
   // Phones have no such key, and keep the box behind a button.
   if ((page.viewportSize()?.width ?? 1280) >= 768) {
     await page.keyboard.press("/");
-    const search = page.getByRole("searchbox", { name: "Search your journal", exact: true });
+    const search = page.getByRole("combobox", { name: "Search your journal", exact: true });
     await expect(search).toBeFocused();
     await search.blur();
   }

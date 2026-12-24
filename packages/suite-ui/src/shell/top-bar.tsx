@@ -13,6 +13,7 @@ import {
   TooltipTrigger,
 } from "../components/ui/tooltip.js";
 import { NavigationLink } from "../navigation/navigation-link.js";
+import { useShellNames } from "./names.js";
 
 export interface PaneToggle {
   open: boolean;
@@ -53,6 +54,7 @@ export function TopBar({
   refreshing = false,
 }: TopBarProps) {
   const t = useT();
+  const names = useShellNames();
   return (
     <header className="suite-topbar">
       {back && (
@@ -82,7 +84,7 @@ export function TopBar({
           type="button"
           data-slot="top-bar-sidebar-toggle"
           className="suite-shell-icon-button"
-          label="Toggle sidebar"
+          label={names.toggleSidebar}
           aria-keyshortcuts={sidebarToggle.keyShortcut === false ? undefined : "["}
           aria-expanded={sidebarToggle.open}
           aria-controls={sidebarToggle.controls}
@@ -104,7 +106,7 @@ export function TopBar({
           type="button"
           data-slot="top-bar-details-toggle"
           className="suite-shell-icon-button"
-          label="Toggle details pane"
+          label={names.toggleDetails}
           aria-keyshortcuts={detailsToggle.keyShortcut === false ? undefined : "]"}
           aria-expanded={detailsToggle.open}
           aria-controls={detailsToggle.controls}

@@ -6,7 +6,10 @@ import type { Subject } from "@jeswr/pod-access";
 import { DataFactory } from "n3";
 import type { Classification } from "../model/domains";
 import { httpUrl } from "../model/rdf";
+import { documentFolders, joinItems } from "./joined";
+import { leftOverCopies } from "./left-over";
 import { mergeRecord, recordForGrant } from "./records";
+import { roleForModes, unionModes } from "./roles";
 import type {
   AgentRow,
   GrantRecordIndex,
@@ -43,19 +46,6 @@ export function classifyAgent(subject: Subject): Pick<AgentRow, "kind" | "key" |
       return undefined;
   }
 }
-const ORDER: ModeId[] = ["read", "append", "write", "control"];
-export function unionModes(modes: Iterable<ModeId>): ModeId[] {
-  const set = new Set(modes);
-  if (set.has("write")) set.add("append");
-  return ORDER.filter((mode) => set.has(mode));
-}
-export function roleForModes(modes: Iterable<ModeId>): RoleId {
-  const set = new Set(modes);
-  if (set.has("control")) return "manager";
-  if (set.has("write")) return "editor";
-  if (set.has("append")) return "commenter";
-  return "viewer";
-}
 export function modeLabel(mode: ModeId): string {
   return { read: "Read", write: "Change", append: "Add", control: "Manage access" }[mode];
 }
@@ -90,6 +80,7 @@ export function aggregateHoldings(
       ),
     },
   }));
+  const leftOver = leftOverCopies(nodes);
   const rows = new Map<string, AgentRow>();
   const ownScopes = new Map<
     string,
@@ -220,6 +211,7 @@ export function aggregateHoldings(
             existing.signature = grantSignature({ ...grant, modes: new Set(existing.modes) });
           } else {
             const name = ctx.nameOf?.(node.url);
+            const from = leftOver(node, grant, subject);
             line.resources.push({
               url: node.url,
               ...(name ? { name } : {}),
@@ -245,6 +237,7 @@ export function aggregateHoldings(
               system: node.system,
               ...(node.implementation ? { implementation: node.implementation } : {}),
               scope,
+              ...(from ? { leftOver: from } : {}),
             });
           }
           line.modes = unionModes([...line.modes, ...grant.modes]);
@@ -273,6 +266,8 @@ export function aggregateHoldings(
       resource.folderScope = "resource";
     }
   }
+  const folders = documentFolders(nodes, ctx.classify);
+  for (const row of rows.values()) joinItems(row, nodes, folders, ctx);
   const rank = (row: AgentRow) =>
     row.kind === "public" ? 0 : row.kind === "authenticated" ? 1 : 2;
   const sorted = [...rows.values()].sort(
@@ -286,18 +281,24 @@ export function aggregateHoldings(
     summary: {
       apps: sorted.filter((r) => r.kind === "app").length,
       people: sorted.filter((r) => r.kind === "person").length,
-      publicItems: publicPlaces(publicItems),
+      publicItems: publicPlaces(publicItems, folders),
     },
   };
 }
 
 /**
  * Public places, not scopes (sst-5zxj): a public folder counts once, with everything inside it
- * that is public through it or on its own; only places outside any public folder add to the count.
+ * that is public through it or on its own, and so does a public document with its own folder;
+ * only places outside those add to the count.
  */
-function publicPlaces(urls: ReadonlySet<string>): number {
+function publicPlaces(urls: ReadonlySet<string>, documents: ReadonlyMap<string, string>): number {
   const folders = [...urls].filter((url) => url.endsWith("/"));
+  const parts = [...documents].flatMap(([folder, document]) =>
+    urls.has(document) ? [folder] : [],
+  );
   return [...urls].filter(
-    (url) => !folders.some((folder) => folder !== url && url.startsWith(folder)),
+    (url) =>
+      !folders.some((folder) => folder !== url && url.startsWith(folder)) &&
+      !parts.some((folder) => url.startsWith(folder)),
   ).length;
 }

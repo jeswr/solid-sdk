@@ -5,21 +5,27 @@
  * navigation + recent items): the account's recently opened pages and the create entry points.
  */
 import { useEffect, useState } from "react";
-import { parseRecentItems, recentItemsKey } from "../lib/recent-items";
+import { isAppName, parseRecentItems, recentItemsKey } from "../lib/recent-items";
 import { appForPath, type CreateLink, createLinks } from "../lib/registry";
 import type { PaletteCreateAction, PaletteRecent } from "./command-palette";
 
 export const PALETTE_RECENT_LIMIT = 5;
 
-/** Recent pages that belong to an app, newest first; pages outside any app are skipped. */
+/**
+ * Recent pages that belong to an app, newest first. Pages outside any app are skipped, and so are
+ * the page that is open and pages with only their app's name, which "Go to" has already.
+ */
 export function paletteRecentItems(
   raw: string | null,
+  current?: string,
   limit = PALETTE_RECENT_LIMIT,
 ): PaletteRecent[] {
   return parseRecentItems(raw)
     .flatMap((item) => {
       const app = appForPath(item.href);
-      return app ? [{ id: item.href, title: item.title, href: item.href, app: app.slug }] : [];
+      return app && item.href !== current && !isAppName(item)
+        ? [{ id: item.href, title: item.title, href: item.href, app: app.slug }]
+        : [];
     })
     .slice(0, limit);
 }
@@ -33,7 +39,13 @@ export function usePaletteRecent(open: boolean, accountId: string | undefined): 
       return;
     }
     try {
-      setRecent(paletteRecentItems(localStorage.getItem(recentItemsKey(accountId))));
+      setRecent(
+        paletteRecentItems(
+          localStorage.getItem(recentItemsKey(accountId)),
+          // The phone app's pages end in a slash.
+          location.pathname.replace(/(.)\/$/, "$1"),
+        ),
+      );
     } catch {
       setRecent([]);
     }

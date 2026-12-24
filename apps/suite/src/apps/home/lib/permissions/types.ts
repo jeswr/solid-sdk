@@ -36,6 +36,8 @@ export interface PermissionResource {
   /** Trusted discovery dialect retained for WAC revoke revalidation. */
   implementation?: PodImplementation;
   scope?: "resource" | "members";
+  /** The folder this access was copied from, when that folder no longer gives it. */
+  leftOver?: string;
 }
 export interface PermissionLine {
   key: string;
@@ -52,6 +54,20 @@ export interface PermissionLine {
   /** Labels separate grants on a folder's own resource and member scopes. */
   folderScope?: "resource" | "members";
   inherited: boolean;
+  /** The one thing all of `resources` belong to, when several places hold it (`joined.ts`). */
+  item?: PermissionItem;
+}
+/**
+ * A document with its folder of edits, pictures and comments; `parts`, that folder without the
+ * document; or a chat room.
+ */
+export interface PermissionItem {
+  kind: "document" | "parts" | "room";
+  /** The document's or the room's address. */
+  url: string;
+  name?: string;
+  /** Follows the room's member list, so it is taken away in Chat. */
+  inChat?: true;
 }
 export interface AgentRow {
   members?: string[];
@@ -95,6 +111,8 @@ export interface WalkedAccess {
   system: AccessSystem | "lws";
   /** Trusted caller assertion, never inferred from editable access-control RDF. */
   implementation?: PodImplementation;
+  /** Where this resource's own access document is, or would be. */
+  document?: string;
   inherited: boolean;
   inheritedFrom?: string;
   classification?: Classification;

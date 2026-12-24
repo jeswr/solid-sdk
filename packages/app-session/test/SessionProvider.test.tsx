@@ -113,7 +113,7 @@ async function chooseProvider() {
 function submitAddress(value: string, custom = false) {
   if (custom) fireEvent.click(screen.getByRole("button", { name: "Other provider" }));
   const form = screen.getByRole("form", {
-    name: custom ? "Sign in with another provider" : "Sign in with your WebID",
+    name: custom ? "Sign in with another provider" : "Sign in with your account ID",
   });
   fireEvent.change(within(form).getByRole(custom ? "combobox" : "textbox"), { target: { value } });
   fireEvent.submit(form);

@@ -118,7 +118,7 @@ it("honours opt-out before recording, clears history when disabled and leaves ot
   view.rerender(h(OfflineProvider, { children: h(Snapshot) }));
   await tick();
   expect(JSON.parse(localStorage.getItem("suite.recent.v1.one") ?? "[]")).toMatchObject([
-    { href: "/drive/my", title: document.title },
+    { href: "/drive/my", title: "Drive" },
   ]);
   fixture.remember.mockClear();
   fixture.settings.preferences.offline = false;
@@ -144,8 +144,8 @@ it("records a route's title after navigation and disconnects the previous title 
   await tick();
   const recent = JSON.parse(localStorage.getItem("suite.recent.v1.one") ?? "[]");
   expect(recent).toMatchObject([
-    { href: "/docs", title: "Documents · Solid Suite" },
-    { href: "/drive/my", title: "Drive · Solid Suite" },
+    { href: "/docs", title: "Documents" },
+    { href: "/drive/my", title: "Drive" },
   ]);
 });
 
@@ -174,7 +174,7 @@ it("never copies the open page into the next account's history after a switch or
   });
   await tick();
   expect(JSON.parse(localStorage.getItem("suite.recent.v1.two") ?? "[]")).toMatchObject([
-    { href: "/drive/my", title: "Drive · Solid Suite" },
+    { href: "/drive/my", title: "Drive" },
   ]);
   expect(fixture.remember).toHaveBeenCalledWith("/drive/my");
 });
@@ -224,15 +224,14 @@ it("records the title a shell page names over a document title Next resets", asy
   const view = render(tree("Notifications · Home · Solid Suite"));
   await tick();
   expect(JSON.parse(localStorage.getItem("suite.recent.v1.one") ?? "[]")).toMatchObject([
-    { href: "/notifications", title: "Notifications · Home · Solid Suite" },
+    { href: "/notifications", title: "Notifications" },
   ]);
-  // A name given for one path never labels the next: it falls back to the document title.
+  // A name given for one path never labels the next, and the suite's own name labels nothing.
   fixture.pathname = "/search";
   view.rerender(h(OfflineProvider, { children: null }));
   await tick();
   expect(JSON.parse(localStorage.getItem("suite.recent.v1.one") ?? "[]")).toMatchObject([
-    { href: "/search", title: "Solid Suite" },
-    { href: "/notifications", title: "Notifications · Home · Solid Suite" },
+    { href: "/notifications", title: "Notifications" },
   ]);
 });
 

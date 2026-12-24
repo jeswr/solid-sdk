@@ -3,7 +3,7 @@
 /**
  * /signup (02-suite-shell §8.2): one progressive form, then the three-step
  * progress panel, then /onboarding. Rendered only when registration is
- * available; otherwise the visitor is sent to /signin with a note.
+ * available; otherwise the page says where else to get an account.
  */
 import {
   Button,
@@ -47,6 +47,7 @@ import {
   progressReducer,
   stepFailureMessage,
 } from "../lib/registration-steps";
+import { SignUpHelp } from "../public/sign-up-help";
 import { useSyncSnapshot } from "../sync/online";
 import { ChooseProvider } from "./choose-provider";
 import { type PanelRecovery, ProgressPanel } from "./progress-panel";
@@ -57,7 +58,6 @@ import {
   clearRegistrationFinished,
   type Registration,
   registrationJustFinished,
-  SIGNUP_UNAVAILABLE_PARAM,
   useRegistration,
 } from "./use-registration";
 
@@ -77,9 +77,8 @@ export function SignupFlow() {
     if (finished) {
       clearRegistrationFinished();
       router.replace(ONBOARDING_PATH);
-    } else if (registration.ready && !registration.available)
-      router.replace(`/signin?${SIGNUP_UNAVAILABLE_PARAM}=unavailable`);
-  }, [resumed, finished, registration.ready, registration.available, router]);
+    }
+  }, [resumed, finished, router]);
   if (resumed)
     return (
       <>
@@ -94,7 +93,8 @@ export function SignupFlow() {
         <ProgressPanel progress={completedProgress} onRetry={() => {}} onChangeDetails={() => {}} />
       </>
     );
-  if (!registration.ready || !registration.available)
+  if (registration.ready && !registration.available) return <SignUpHelp />;
+  if (!registration.ready)
     return <LoadingSkeleton preset="detail" count={3} label="Loading account creation" />;
   if (registration.mode === "hand-off" || registration.mode === "choose")
     return (

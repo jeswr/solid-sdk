@@ -28,10 +28,14 @@ import type { SessionBackend, SignOutNotice, SuiteAccount } from "../src/shell/s
 import { OfflineProvider } from "../src/shell/sync/offline-provider";
 import { act, h, mount } from "./drive-ui-dom";
 
-const notices = vi.hoisted(() => ({ toast: vi.fn(), dismiss: vi.fn() }));
+const notices = vi.hoisted(() => ({
+  toast: vi.fn(),
+  dismiss: vi.fn(),
+  shown: vi.fn((): { id: string | number }[] => []),
+}));
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<typeof import("@jeswr/suite-ui")>()),
-  toast: Object.assign(notices.toast, { dismiss: notices.dismiss }),
+  toast: Object.assign(notices.toast, { dismiss: notices.dismiss, getToasts: notices.shown }),
 }));
 
 const nativeCache = vi.hoisted(() => ({ purge: vi.fn() }));
@@ -432,7 +436,7 @@ it.each(
   if (callback === "observer") {
     await act(() => vi.advanceTimersByTime(0));
     expect(JSON.parse(localStorage.getItem("suite.recent.v1.one") ?? "[]")).toMatchObject([
-      { title: document.title, href: "/search" },
+      { title: "Search", href: "/search" },
     ]);
   }
   localStorage.setItem(pinScope(one), "one");
@@ -1415,6 +1419,32 @@ it("dismisses the previous account's toasts on an in-place switch only (sst-78ot
   expect(notices.dismiss).toHaveBeenCalledExactlyOnceWith();
   expect(activeAtDismiss).toEqual(one);
   expect(accounts.active).toEqual(two);
+});
+
+it("takes away the messages of an account that signs out, and keeps sign-out notices", async () => {
+  const leaving = {
+    ...backend(one),
+    signOut: vi.fn(async () => ({ notice: "Close the other window", persistent: true })),
+  };
+  await mount(h(AccountsProvider, { backends: [leaving, backend(two)], children: h(Probe) }));
+  await act(() => accounts.switchTo(one.id));
+  notices.toast.mockReturnValue("sign-out-notice");
+  notices.shown.mockReturnValue([{ id: "undo" }]);
+  try {
+    await act(() => accounts.signOut(one.id));
+    expect(notices.dismiss.mock.calls).toEqual([["undo"]]);
+    await vi.waitFor(() =>
+      expect(notices.toast).toHaveBeenCalledWith("Close the other window", expect.anything()),
+    );
+    // The next account's own messages go when it leaves; the notice still stands.
+    notices.shown.mockReturnValue([{ id: "sign-out-notice" }, { id: "saved" }]);
+    notices.dismiss.mockClear();
+    await act(() => accounts.signOutAll());
+    expect(notices.dismiss.mock.calls).toEqual([["saved"]]);
+  } finally {
+    notices.toast.mockReset();
+    notices.shown.mockReturnValue([]);
+  }
 });
 
 it("waits, bounded, for before-switch work of the account being left", async () => {

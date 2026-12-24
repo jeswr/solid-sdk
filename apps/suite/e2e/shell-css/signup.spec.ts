@@ -62,5 +62,8 @@ test("scenario 3: a production-only provider address is not taken from the link"
 }) => {
   await page.goto("/signup?provider=https%3A%2F%2Fattacker.example%2F");
   // No configured HTTPS provider in this harness, so signup is unavailable.
-  await page.waitForURL(/\/signin\?signup=unavailable$/, { timeout: 30_000 });
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Get an account", {
+    timeout: 30_000,
+  });
+  await expect(page.locator('a[href*="attacker.example"]')).toHaveCount(0);
 });

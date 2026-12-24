@@ -4,6 +4,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readTodayCopy, saveTodayCopy } from "../src/apps/home/state/today-copy";
 import {
   DEVICE_DATABASES,
   discardCopies,
@@ -148,6 +149,28 @@ describe("purging and counting", () => {
     );
     expect(localStorage.getItem("whiteboard.drafts.owner")).toBe("");
     expect(sessionStorage.getItem(upload)).toBeNull();
+  });
+
+  it("lists everything Chat keeps, and removes the people and rooms it names", () => {
+    const kinds = /type Kind = ([^;]+);/.exec(
+      readFileSync(join("src/apps/chat/state/local-state.ts"), "utf8"),
+    )?.[1];
+    const names = [...(kinds ?? "").matchAll(/"([^"]+)"/g)].map(([, name]) => name as string);
+    expect(names).toContain("blocked-here");
+    const key = (kind: string) =>
+      `solid-suite:chat:v1:${kind}:${JSON.stringify([alice.webId, "https://carol.example/"])}`;
+    for (const name of names) {
+      expect(entryFor(key(name)), name).toBeDefined();
+      localStorage.setItem(key(name), "{}");
+    }
+    purgeDeviceKeys(alice, [bob]);
+    // A block that only this device knows of still holds at the next sign-in.
+    expect(names.filter((name) => localStorage.getItem(key(name)) !== null).sort()).toEqual([
+      "access",
+      "blocked-here",
+      "draft",
+      "outbox",
+    ]);
   });
 
   it("removes Journal's drafts and what was being typed in Tasks", () => {
@@ -295,6 +318,17 @@ describe("purging and counting", () => {
     localStorage.setItem(key, JSON.stringify({ sealed: { a: [{ who, direct: false }] } }));
     purgeDeviceKeys(alice, [], [localStorage]);
     expect(localStorage.getItem(key)).toBeNull();
+  });
+
+  it("deletes Home's saved day at sign-out and with Clear saved copies", () => {
+    const lists = { events: [], tasks: [], partial: false, savedAt: 1 };
+    saveTodayCopy(alice, lists);
+    saveTodayCopy(bob, lists);
+    purgeDeviceKeys(alice, [bob], [localStorage]);
+    expect(readTodayCopy(alice)).toBeUndefined();
+    expect(readTodayCopy(bob)).toEqual(lists);
+    clearCopiedKeys([bob.webId], localStorage);
+    expect(readTodayCopy(bob)).toBeUndefined();
   });
 
   it("clears saved copies only of the given WebIDs, and no drafts", () => {

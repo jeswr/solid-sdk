@@ -188,6 +188,8 @@
   min-width: 0;
 }
 .hm-domain-row {
+  /* Holds the hidden words of the items scrolled out of view, or the page grows to reach them. */
+  position: relative;
   display: flex;
   overflow-x: auto;
   gap: var(--space-2);
@@ -475,6 +477,11 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: var(--surface);
+}
+.hm-today-partial {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
 }
 .hm-today-card h2 {
   margin: 0;

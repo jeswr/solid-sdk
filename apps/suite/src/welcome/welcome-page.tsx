@@ -4,15 +4,15 @@
 import { AppIcon, type AppSlug, Button } from "@jeswr/suite-ui";
 import { HardDrive, LayoutGrid, Lock } from "lucide-react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
-import { type MouseEvent, Suspense } from "react";
+import { useSearchParams } from "next/navigation";
+import { Suspense } from "react";
 import { useSuiteEnvironment } from "@/shell/environment";
 import { safeNext } from "@/shell/lib/next";
 import { DemoButton } from "@/shell/public/demo-button";
-import { useDemoStart } from "@/shell/public/use-demo-start";
 import { useRegistration } from "@/shell/registration/use-registration";
 import { useAccounts } from "@/shell/session/accounts-context";
 import { companionApps, welcomeApps } from "./apps";
+import { useDemoLinks } from "./demo-link";
 import { WelcomeVideos } from "./videos";
 
 /** What most people look for first; every other app is one press away. */
@@ -162,28 +162,16 @@ function Welcome() {
 
 /** Signed out, a card opens its app in the demo pod rather than leading to a sign-in page. */
 function AppCards({ apps }: { apps: typeof welcomeApps }) {
-  const { active, status } = useAccounts();
-  const env = useSuiteEnvironment();
-  const demo = useDemoStart();
-  const router = useRouter();
-  const open = async (event: MouseEvent, href: string) => {
-    // A new tab or window opens the address itself.
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    if (active || !env.NEXT_PUBLIC_SUITE_DEMO) return;
-    event.preventDefault();
-    if (demo.busy || status === "loading") return;
-    if (await demo.start()) router.push(href);
-  };
+  const { link, error } = useDemoLinks();
   return (
     <>
       <div className="welcome-app-grid">
         {apps.map((app) => (
           <Link
             key={app.slug}
-            href={app.basePath}
+            {...link(app.basePath)}
             className="welcome-card welcome-app-card"
             data-app={app.slug}
-            onClick={(event) => void open(event, app.basePath)}
           >
             <div className="welcome-app-heading">
               <AppIcon app={app.slug} decorative />
@@ -196,7 +184,7 @@ function AppCards({ apps }: { apps: typeof welcomeApps }) {
           </Link>
         ))}
       </div>
-      {demo.error && <p role="alert">{demo.error}</p>}
+      {error && <p role="alert">{error}</p>}
     </>
   );
 }
