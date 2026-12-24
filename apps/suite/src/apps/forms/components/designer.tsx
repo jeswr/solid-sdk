@@ -641,8 +641,8 @@ function Question({
           {field.description && <span className="fm-muted">{field.description}</span>}
           <Sketch field={field} quiz={!!form.quiz} />
           {form.quiz && markable(field) && (
-            <span className={worth ? "fm-muted" : "fm-problem"}>
-              {worth ? marksText(worth) : "No right answer chosen, so it isn't marked"}
+            <span className="fm-muted">
+              {worth ? marksText(worth) : "Not marked: no right answer chosen"}
             </span>
           )}
         </div>

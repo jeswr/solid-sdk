@@ -177,16 +177,24 @@ const Columns = Block.create({
   renderHTML: () => ["div", { "data-columns": "" }, 0],
   addKeyboardShortcuts() {
     return {
-      // Columns with nothing in them go the way they came.
+      // Columns with nothing in them go the way they came. Otherwise the start and the end of a
+      // column are as far as deleting goes: left to itself, a browser joins it to the next one.
       Backspace: ({ editor }) => {
         const { $from, empty } = editor.state.selection;
         const layout = $from.node(1);
-        if (!empty || layout?.type.name !== "columns" || layout.textContent) return false;
-        let bare = true;
+        if (!empty || layout?.type.name !== "columns") return false;
+        let bare = !layout.textContent;
         layout.descendants((node) => {
           if (!["column", "paragraph"].includes(node.type.name)) bare = false;
         });
-        return bare && editor.commands.deleteNode("columns");
+        if (bare) return editor.commands.deleteNode("columns");
+        const plain = $from.parent.type.name === "paragraph" || $from.parent.content.size > 0;
+        return plain && $from.pos === $from.start(2) + 1;
+      },
+      Delete: ({ editor }) => {
+        const { $from, empty } = editor.state.selection;
+        if (!empty || $from.node(1)?.type.name !== "columns") return false;
+        return $from.pos + $from.depth - 2 === $from.end(2);
       },
     };
   },

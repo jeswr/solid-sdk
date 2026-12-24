@@ -602,6 +602,13 @@
   border: 1px dashed var(--border);
   border-radius: 0.6rem;
 }
+.pub-body [data-column] > p:only-child:has(> br:only-child)::before {
+  content: "Write something…";
+  float: left;
+  height: 0;
+  color: var(--foreground-muted);
+  pointer-events: none;
+}
 .pub-body [data-column] > :first-child {
   margin-top: 0;
 }

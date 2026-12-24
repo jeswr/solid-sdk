@@ -105,6 +105,34 @@ describe("the editor", () => {
     editor.commands.insertContent("b");
     expect(markdown()).toMatch(/^!\[A gate\][^\n]*\n\n<div class="columns">[\s\S]*b[\s\S]*After$/);
   });
+  it("never joins one column to the next with Backspace or Delete", () => {
+    const press = (key: string) =>
+      editor.view.someProp("handleKeyDown", (handle) =>
+        handle(editor.view, new KeyboardEvent("keydown", { key })),
+      );
+    edit("<p>Before</p>");
+    editor.commands.focus("end");
+    expect(press("Delete")).toBeFalsy();
+    insertColumns(editor);
+    editor.commands.insertContent("Left");
+    expect(press("Delete")).toBe(true);
+    changeColumns(editor, "add");
+    // This one is empty, and stays until it is deleted from the menu.
+    expect(press("Backspace")).toBe(true);
+    expect(columnsHere(editor.state)).toBe(3);
+    editor.commands.insertContent("Middle");
+    editor.commands.setTextSelection(editor.state.selection.from - 3);
+    expect(press("Backspace")).toBeFalsy();
+    expect(press("Delete")).toBeFalsy();
+    editor.commands.setTextSelection(editor.state.selection.from - 3);
+    expect(press("Backspace")).toBe(true);
+    // An empty heading becomes ordinary text first.
+    editor.commands.selectParentNode();
+    editor.commands.deleteSelection();
+    editor.commands.setHeading({ level: 2 });
+    press("Backspace");
+    expect(editor.isActive("heading")).toBe(false);
+  });
   it("takes empty columns away with Backspace, but never what somebody wrote", () => {
     const back = () => {
       const press = new KeyboardEvent("keydown", { key: "Backspace" });
