@@ -571,6 +571,13 @@ describe("coming back to a day chosen on a chart", () => {
     show(<Explore />);
     expect(document.querySelector(".ins-day")?.textContent).toContain("Choose a day on the chart");
   });
+  it("writes the day before a link pressed straight after it is followed", () => {
+    show(<Trends />);
+    fireEvent.focus(dots("Steps, 7-day average").at(-1) as SVGGElement);
+    expect(location.search).toBe("");
+    fireEvent.click(document.body);
+    expect(location.search).toContain("health.steps=2026-11-10");
+  });
   // A held arrow key passes dozens of days a second. Safari throws after 100 changes in 30 s.
   it("writes the address once for a run of days, and never after leaving the page", () => {
     show(<Trends />);
@@ -658,6 +665,7 @@ describe("earlier weeks", () => {
     fireEvent.click(earlier());
     expect(location.search).toBe("?week=4");
     fireEvent.click(screen.getByRole("button", { name: "Last 7 days" }));
+    expect(document.activeElement).toBe(earlier());
     expect(location.search).toBe("");
   });
   it("takes an address that asks for no real week as this one", () => {
@@ -745,4 +753,21 @@ it("lights the dot of the day in the address", () => {
   const lit = document.querySelectorAll(".sc-chosen");
   expect(lit).toHaveLength(1);
   expect(lit[0]?.getAttribute("aria-label")).toMatch(/Oct 20|20 Oct/);
+});
+
+it("shows the bars for a weekday that Overview says stands out, however close the others are", () => {
+  // Sundays are a little longer every week, by less than one would see at a glance.
+  const points = Array.from({ length: 140 }, (_, i) => {
+    const at = shiftDay("2026-11-11", i - 140);
+    return { at, value: 420 + (i % 3) + (new Date(`${at}T00:00Z`).getUTCDay() === 0 ? 15 : 0) };
+  });
+  current = {
+    ...current,
+    sources: [{ ...(fixture[0] as Source), series: [{ ...(series[1] as Series), points }] }],
+  };
+  const { unmount } = render(<Overview />);
+  expect(screen.getByText(/You sleep longest on Sundays/)).toBeTruthy();
+  unmount();
+  render(<Trends />);
+  expect(screen.getByRole("figure", { name: "Sleep by weekday" })).toBeTruthy();
 });

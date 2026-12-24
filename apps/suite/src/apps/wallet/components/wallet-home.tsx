@@ -176,9 +176,9 @@ export function WalletHome({ tellSidebar }: { tellSidebar?: (cards: SidebarCards
     undo();
     requestAnimationFrame(focusCard(item));
   };
-  function added(all: WalletRecord[]) {
+  function added(all: WalletRecord[], open = true) {
     const item = all[0] as WalletRecord;
-    arrived.current = item;
+    if (open) arrived.current = item;
     if (all.length > 1) return void toast.success(`Added ${all.length} cards`);
     toast.success(`Added “${item.name}”`, {
       duration: 8000,

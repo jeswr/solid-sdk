@@ -269,14 +269,14 @@ test("goes back week by week, keeps the week after a reload, and returns to this
   const before = page.getByRole("region", { name: "Seven earlier days" });
   const thisWeek = await now.getByRole("listitem").filter({ hasText: "Steps" }).innerText();
   await now.getByRole("button", { name: "Earlier" }).click();
-  await expect(before.getByText(/28 Oct.*3 Nov 2026/)).toBeVisible();
+  await expect(before.getByText(/^28 Oct.*3 Nov 2026$/)).toBeVisible();
   await before.getByRole("button", { name: "Earlier" }).click();
   await expect(before.getByRole("heading", { name: "2 weeks before" })).toBeVisible();
   await expect(page).toHaveURL(/\?week=2$/);
   await accessible(page);
   await noOverflow(page);
   await page.reload();
-  await expect(before.getByText(/21 Oct.*27 Oct 2026/)).toBeVisible({ timeout: 30_000 });
+  await expect(before.getByText(/^21.*27 Oct 2026$/)).toBeVisible({ timeout: 30_000 });
   const steps = before.getByRole("listitem").filter({ hasText: "Steps" });
   expect(await steps.innerText()).not.toBe(thisWeek);
   await before.getByRole("button", { name: "Last 7 days" }).click();

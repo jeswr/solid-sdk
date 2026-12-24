@@ -1339,6 +1339,7 @@ it("adds the passes chosen from a file of several, and carries on where a save f
   expect(document.querySelector('[role="dialog"]')).toBeNull();
 });
 it("takes a pass dropped on the page, and says so when it is something else", async () => {
+  serveZxing();
   await act(async () => root.render(<Page />));
   await drop("dragover", undefined);
   expect(document.querySelector(".wallet-drop")).not.toBeNull();
@@ -1359,6 +1360,7 @@ it("takes a pass dropped on the page, and says so when it is something else", as
   expect(document.body.textContent).not.toContain("Filled in from the pass.");
 });
 it("offers a pass file first in an empty wallet", async () => {
+  serveZxing();
   state.repository.list = vi.fn(async () => []);
   await state.refresh();
   await act(async () => root.render(<Page />));
@@ -1402,4 +1404,76 @@ it("takes back each of several deletes, the latest first by keyboard", async () 
   await undo();
   expect(state.getSnapshot().items).toEqual([passport, item]);
   await vi.waitFor(() => expect(document.body.textContent).not.toContain("Deleted “"));
+});
+
+it("keeps what is typed while a photo is still being looked through", async () => {
+  serveZxing();
+  await act(async () => root.render(<ItemForm type={ofType("ticket")} close={vi.fn()} />));
+  let answer = (_found: Found) => {};
+  vi.mocked(readCode).mockReturnValueOnce(
+    new Promise((resolve) => {
+      answer = resolve;
+    }),
+  );
+  await choosePhoto("From a photo", { state: "none" });
+  await fill("Booking reference", "MINE");
+  const code = `pdf417:M1${"WILDER/ALICE".padEnd(20)}EQX7RTP LHRLISEX 0204 018Y012A0042 100`;
+  await act(async () => answer({ state: "found", code }));
+  expect(field("Booking reference").value).toBe("MINE");
+  expect(field("Name on the card").value).toBe("Alice Wilder");
+});
+it("lists a pass whose day doesn't exist without one, and offers no kind while it reads", async () => {
+  await act(async () => root.render(<Page />));
+  await press("New card");
+  const odd = { relevantDate: "2026-02-30T10:00Z" };
+  const reading = choosePass(
+    passFile(
+      zipSync({
+        "a.pkpass": passBytes(concert("One", odd)),
+        "b.pkpass": passBytes(concert("Two")),
+      }),
+      "all.pkpasses",
+    ),
+  );
+  expect(button("PassportNumber, country and expiry").disabled).toBe(true);
+  await reading;
+  await says("Add these passes");
+  expect(document.querySelectorAll(".wallet-passes li")[0]?.textContent).toBe("One");
+});
+it("still says what was added when Back closes the list during the save", async () => {
+  const save = keepsWhatIsSaved();
+  await act(async () => root.render(<Page />));
+  await press("New card");
+  await choosePass(
+    passFile(
+      zipSync({ "a.pkpass": passBytes(concert("One")), "b.pkpass": passBytes(concert("Two")) }),
+      "all.pkpasses",
+    ),
+  );
+  await says("Add these passes");
+  let land = () => {};
+  save.mockImplementationOnce(
+    (data) =>
+      new Promise((resolve) => {
+        land = () => resolve({ ...data, url: "https://pod.example/1.ttl", etag: "1" });
+      }),
+  );
+  await press("Add 2 cards");
+  await act(async () => window.history.back());
+  await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+  await act(async () => land());
+  await says("Added 2 cards");
+});
+it("never lets the browser leave for a file dropped while a form is open", async () => {
+  await act(async () => root.render(<Page />));
+  await press("New card");
+  const dropped = new Event("drop", { bubbles: true, cancelable: true });
+  Object.assign(dropped, { dataTransfer: { types: ["Files"], files: [] } });
+  document.body.dispatchEvent(dropped);
+  expect(dropped.defaultPrevented).toBe(true);
+  // The box for a pass file takes one by itself.
+  const onBox = new Event("drop", { bubbles: true, cancelable: true });
+  Object.assign(onBox, { dataTransfer: { types: ["Files"], files: [] } });
+  passInput().dispatchEvent(onBox);
+  expect(onBox.defaultPrevented).toBe(false);
 });

@@ -159,7 +159,15 @@ export function Overview() {
                     <ChevronRight size={16} aria-hidden="true" />
                   </Button>
                   {back > 1 && (
-                    <Button size="sm" variant="ghost" onClick={() => goTo(0)}>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={(event) => {
+                        // This button goes, so the keyboard stays on the one beside it.
+                        event.currentTarget.parentElement?.querySelector("button")?.focus();
+                        goTo(0);
+                      }}
+                    >
                       Last 7 days
                     </Button>
                   )}
@@ -317,16 +325,28 @@ function Choice({
  */
 function useAddress() {
   const waiting = useRef<ReturnType<typeof setTimeout>>(undefined);
-  // Left waiting, it would change the address of the next page.
-  useEffect(() => () => clearTimeout(waiting.current), []);
+  const write = useRef<() => void>(undefined);
+  useEffect(() => {
+    // A link pressed straight after an arrow key leaves before the day is written, and Back would
+    // return to the day before it.
+    const now = () => write.current?.();
+    document.addEventListener("click", now, true);
+    return () => {
+      document.removeEventListener("click", now, true);
+      // Left waiting, it would change the address of the next page.
+      clearTimeout(waiting.current);
+    };
+  }, []);
   return (asked: Record<string, string>, soon = false) => {
     clearTimeout(waiting.current);
-    const write = () => {
+    write.current = () => {
+      clearTimeout(waiting.current);
+      write.current = undefined;
       const search = new URLSearchParams(asked).toString();
       window.history.replaceState(null, "", search ? `?${search}` : window.location.pathname);
     };
-    if (soon) waiting.current = setTimeout(write, 150);
-    else write();
+    if (soon) waiting.current = setTimeout(write.current, 150);
+    else write.current();
   };
 }
 const LAGS = Array.from({ length: 2 * FURTHEST + 1 }, (_, i) => {
@@ -569,6 +589,8 @@ export function Trends() {
         // Averaged over all the days first, so the period's first week isn't thin.
         rolling: rollingAverage(all, 7, 2).filter((p) => p.day >= start && p.value !== null),
         weekdays: weekdayAggregation(daily).filter((b) => b.value !== null),
+        // Overview may name a weekday that stands out, and leads here to see it.
+        standsOut: notices(s, now, timeZone, series.length).some((n) => n.kind === "weekday"),
       };
     });
   }, [series, timeZone, now, period]);
@@ -610,7 +632,7 @@ export function Trends() {
       {!series.length ? (
         <NothingYet sources={sources} />
       ) : (
-        trends.map(({ s, byDay, usual, recorded, over, rolling, weekdays }) => {
+        trends.map(({ s, byDay, usual, recorded, over, rolling, weekdays, standsOut }) => {
           const told = metric(s);
           const { format, daily, total } = told;
           const draw = drawn(s);
@@ -621,7 +643,7 @@ export function Trends() {
             return value === undefined ? undefined : format(value);
           };
           const Icon = iconOf(s.id);
-          const same = sameEveryWeekday(s, weekdays);
+          const same = standsOut ? null : sameEveryWeekday(s, weekdays);
           return (
             <section
               className="ins-card ins-trend"

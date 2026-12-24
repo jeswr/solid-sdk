@@ -78,7 +78,7 @@ export function ItemForm({
   /** Hands over, once, a pass file that was dropped on the page or chosen there. */
   takePass?: (() => File | undefined) | undefined;
   /** Told of the new cards once they are saved. */
-  added?: ((items: WalletRecord[]) => void) | undefined;
+  added?: ((items: WalletRecord[], open?: boolean) => void) | undefined;
   close: () => void;
   /** The form has gone: puts the keyboard where the person was. */
   closed?: (() => void) | undefined;
@@ -190,8 +190,14 @@ export function ItemForm({
         ref={dialog}
         className="wallet-dialog"
         onOpenAutoFocus={(event) => {
-          if (step === "pick") return;
           event.preventDefault();
+          if (step === "pick") {
+            // On the first kind, as most cards have no file. With one being read, on the dialog.
+            const kind = dialog.current?.querySelector<HTMLElement>(
+              ".wallet-picker button:enabled",
+            );
+            return (kind ?? dialog.current)?.focus();
+          }
           startForm(dialog.current);
         }}
         onCloseAutoFocus={(event) => {
@@ -226,8 +232,9 @@ export function ItemForm({
             busy={busy}
             setBusy={setBusy}
             finish={(items) => {
-              close();
-              added?.(items);
+              // Back may have closed the form while they were still being added.
+              if (shown.current) close();
+              added?.(items, shown.current);
             }}
             cancel={close}
           />
@@ -240,6 +247,7 @@ export function ItemForm({
                   data-slot="wallet"
                   style={cardColour(option)}
                   aria-current={option === type || undefined}
+                  disabled={readingPass}
                   onClick={() => {
                     setType(option);
                     setPicking(false);

@@ -691,11 +691,15 @@ test("finds a card while its name is typed, and opens it", async ({ page }) => {
   await expect(match).toBeVisible({ timeout: 30_000 });
   await match.click();
   await expect(page.getByRole("dialog", { name: "Willow gym", exact: true })).toBeVisible();
-  // A private number stays private while someone looks over a shoulder.
+  // Numbers, notes and codes stay private while someone looks over a shoulder.
   await page.goBack();
   await (await searchBox(page, "Search your cards")).fill("passport");
   await expect(matches.getByRole("link", { name: /Alice's passport/ })).toBeVisible();
   await expect(matches).not.toContainText("DEMO-P000042");
+  await (await searchBox(page, "Search your cards")).fill("lisbon");
+  const flight = matches.getByRole("link", { name: /Flight to Lisbon/ });
+  await expect(flight).toBeVisible();
+  expect((await flight.innerText()).replace(/\s+/g, " ")).not.toMatch(/M1WILDER|Seat|LHRLIS/);
 });
 test("two cards deleted one after the other can both be brought back", async ({ page }) => {
   for (const name of ["Alice's passport", "Willow gym"]) {
@@ -709,6 +713,8 @@ test("two cards deleted one after the other can both be brought back", async ({ 
   await page.keyboard.press("Control+z");
   await expect(page.getByRole("button", { name: "Willow gym", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Alice's passport", exact: true })).toHaveCount(0);
+  // The message about the one that is back fades away.
+  await expect(page.getByRole("button", { name: "Undo", exact: true })).toHaveCount(1);
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(page.getByRole("button", { name: "Alice's passport", exact: true })).toBeVisible();
   await page.reload();

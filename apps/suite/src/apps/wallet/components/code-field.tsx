@@ -59,6 +59,9 @@ export function CodeField({
   const [problem, setProblem] = useState("");
   const [said, setSaid] = useState("");
   const result = useRef<HTMLFieldSetElement>(null);
+  // A photo takes a while to look through, and the card can be typed in meanwhile.
+  const latest = useRef({ number, onFound });
+  latest.current = { number, onFound };
   const live = useRef(true);
   useEffect(() => {
     live.current = true;
@@ -84,9 +87,9 @@ export function CodeField({
     setProblem("");
     setCode(found.code);
     const plain = plainNumber(next);
-    const fills = !number.trim() && !!plain;
+    const fills = !latest.current.number.trim() && !!plain;
     if (fills) setNumber(plain);
-    const more = onFound(found.code);
+    const more = latest.current.onFound(found.code);
     setSaid(
       `${CODE_RULES[next.kind].label} added${more ? ", and what it says filled in below" : fills ? ", and the number filled in" : ""}.`,
     );

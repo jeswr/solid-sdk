@@ -7,6 +7,7 @@
 import type { UnzipFileInfo } from "fflate";
 import type { CardDetails } from "./boarding-pass";
 import { type CodeKind, codeProblem, formatCode } from "./card-code";
+import { localDay, storedDay } from "./dates";
 
 export const PASS_FILES =
   ".pkpass,.pkpasses,application/vnd.apple.pkpass,application/vnd.apple.pkpasses";
@@ -28,6 +29,10 @@ export interface PassCard extends CardDetails {
 const MAX_FILE = 10_485_760;
 /** The text files in a pass are small; anything larger isn't one. */
 const MAX_TEXT = 1_048_576;
+/** What the form for a card has room for. */
+const MAX_LINE = 1000;
+const MAX_NOTES = 10_000;
+const MAX_PASSES = 50;
 const UNREADABLE = "This isn't a pass file Wallet can read. It should end in .pkpass.";
 
 const CODES: Record<string, CodeKind> = {
@@ -50,15 +55,43 @@ const objects = (value: unknown): Json[] => (Array.isArray(value) ? value.filter
 const text = (value: unknown): string =>
   typeof value === "string" ? value.trim() : typeof value === "number" ? String(value) : "";
 
-/** `"key" = "value";` lines, as the strings files of a translated pass hold them. */
+/**
+ * `"key" = "value";` lines, as the strings files of a translated pass hold them. Read once from
+ * start to end: anyone can write one, and a pattern that starts over at each quote could take hours.
+ */
 function translations(source: string): Map<string, string> {
-  const plain = (quoted: string) =>
-    quoted.replace(/\\([\s\S])/g, (_, sign: string) => (sign === "n" ? "\n" : sign));
-  return new Map(
-    [...source.matchAll(/"((?:[^"\\]|\\[\s\S])*)"\s*=\s*"((?:[^"\\]|\\[\s\S])*)"\s*;/g)].map(
-      ([, key = "", value = ""]) => [plain(key), plain(value)],
-    ),
-  );
+  const words = new Map<string, string>();
+  let at = 0;
+  /** The next quoted text, with what stands before it. */
+  const quoted = () => {
+    const start = at;
+    for (;;) {
+      if (at >= source.length) return undefined;
+      if (source[at] === '"') break;
+      if (source.startsWith("/*", at)) {
+        const end = source.indexOf("*/", at + 2);
+        at = end < 0 ? source.length : end + 2;
+      } else at++;
+    }
+    const before = source.slice(start, at).trim();
+    let text = "";
+    for (at++; source[at] !== '"'; at++) {
+      if (at >= source.length) return undefined;
+      if (source[at] !== "\\") text += source[at];
+      else text += source[++at] === "n" ? "\n" : (source[at] ?? "");
+    }
+    at++;
+    return { before, text };
+  };
+  let key = quoted();
+  while (key) {
+    const value = quoted();
+    if (value?.before === "=") {
+      words.set(key.text, value.text);
+      key = quoted();
+    } else key = value;
+  }
+  return words;
 }
 function decode(bytes: Uint8Array): string {
   const [first, second] = bytes;
@@ -70,21 +103,33 @@ function decode(bytes: Uint8Array): string {
         : "utf-8";
   return new TextDecoder(encoding).decode(bytes);
 }
-/** The strings in the first language the person reads, else in English, else none. */
-function wording(files: Record<string, Uint8Array>, languages: readonly string[]) {
+/** The file with the words in the first language the person reads, else in English, else none. */
+function wordsFile(names: readonly string[], languages: readonly string[]): string | undefined {
   const wanted = [...languages, ...languages.map((name) => name.split("-")[0] as string), "en"];
   for (const language of wanted) {
     const path = `${language.replace("-", "_")}.lproj/pass.strings`.toLowerCase();
-    const name = Object.keys(files).find((entry) => entry.toLowerCase().replace("-", "_") === path);
-    if (name) return translations(decode(files[name] as Uint8Array));
+    const name = names.find((entry) => entry.toLowerCase().replace("-", "_") === path);
+    if (name) return name;
   }
-  return new Map<string, string>();
+  return undefined;
 }
 
-/** A date in a pass keeps its own offset, so its first ten characters are the day where it is used. */
-const DATED = /^(\d{4}-\d{2}-\d{2})(?:T(\d{2}:\d{2}))?/;
-const dayOf = (value: unknown): string | undefined => DATED.exec(text(value))?.[1];
-const clockOf = (value: unknown): string | undefined => DATED.exec(text(value))?.[2];
+const DATED = /^(\d{4}-\d{2}-\d{2})(?:T(\d{2}:\d{2})(?::[\d.]+)?(Z)?)?/;
+/**
+ * A date in a pass is written with the time difference of where it is used, so the day and the hour
+ * stand in it as they are there. One in UTC says nothing of the place, and is told in the person's
+ * own time, as a phone would. Undefined for a day that doesn't exist.
+ */
+function whenOf(value: unknown): { day: string; clock?: string | undefined } | undefined {
+  const [written = "", day = "", clock, utc] = DATED.exec(text(value)) ?? [];
+  const midnight = new Date(`${day}T00:00:00Z`);
+  if (!Number.isFinite(midnight.getTime()) || storedDay(midnight) !== day) return undefined;
+  const moment = new Date(written);
+  if (!utc || !Number.isFinite(moment.getTime())) return { day, clock };
+  return { day: localDay(moment), clock: moment.toTimeString().slice(0, 5) };
+}
+const dayOf = (value: unknown) => whenOf(value)?.day;
+const clockOf = (value: unknown) => whenOf(value)?.clock;
 /** A value that is a date is told as a person would: "2027-01-18 14:35". */
 function fieldValue(field: Json, say: (value: string) => string): string {
   const raw = say(text(field.value));
@@ -108,16 +153,15 @@ const DIRECTION = /^(?:from|to|depart\w*|arriv\w*|origin|destination)$/i;
 const placeName = ({ label, value }: Field) =>
   /^[A-Z]{3}$/.test(value) && label.length > 3 && !DIRECTION.test(label) ? label : value;
 
-function readPass(files: Record<string, Uint8Array>, languages: readonly string[]): PassCard {
-  const source = files["pass.json"];
+function readPass(source: Uint8Array, strings: Uint8Array | undefined): PassCard {
   let pass: unknown;
   try {
-    pass = JSON.parse(decode(source as Uint8Array));
+    pass = JSON.parse(decode(source));
   } catch {
     throw new Error(UNREADABLE);
   }
   if (!isObject(pass)) throw new Error(UNREADABLE);
-  const words = wording(files, languages);
+  const words = strings ? translations(decode(strings)) : new Map<string, string>();
   const say = (value: string) => words.get(value) ?? value;
   const style = ["boardingPass", "eventTicket", "storeCard", "coupon", "generic"].find((name) =>
     isObject((pass as Json)[name]),
@@ -159,11 +203,12 @@ function readPass(files: Record<string, Uint8Array>, languages: readonly string[
   const [first, second] = primary;
   const event = isObject(pass.semantics) ? pass.semantics : {};
   const starts = [
+    event.eventStartDate,
+    event.currentDepartureDate,
+    event.originalDepartureDate,
+    // These only say when a phone should bring the pass up, which is usually the same.
     pass.relevantDate,
     ...objects(pass.relevantDates).flatMap(({ date, startDate }) => [date, startDate]),
-    event.eventStartDate,
-    event.originalDepartureDate,
-    event.currentDepartureDate,
   ].find(dayOf);
   // The largest field is what the pass is for, and a person's name has no digits in it.
   const holder = called(
@@ -196,13 +241,13 @@ function readPass(files: Record<string, Uint8Array>, languages: readonly string[
   return {
     type,
     name: name.slice(0, 200),
-    identifier,
-    issuer: organisation || undefined,
-    holder: holder?.value,
+    identifier: identifier?.slice(0, MAX_LINE),
+    issuer: organisation.slice(0, MAX_LINE) || undefined,
+    holder: holder?.value.slice(0, MAX_LINE),
     date: ticket
       ? (dayOf(starts) ?? front.find(({ day }) => day)?.day)
       : dayOf(pass.expirationDate),
-    notes: notes.join("\n") || undefined,
+    notes: notes.join("\n").slice(0, MAX_NOTES) || undefined,
     code: drawable ? formatCode({ kind, content }) : undefined,
     codeLeftOut: coded && !drawable,
     voided: pass.voided === true,
@@ -223,26 +268,41 @@ export async function readPassFile(
       throw new Error(UNREADABLE);
     }
   };
-  const small = ({ originalSize }: UnzipFileInfo) => originalSize <= MAX_TEXT;
-  const one = (bytes: Uint8Array) =>
-    open(
-      bytes,
-      (entry) =>
-        small(entry) && (entry.name === "pass.json" || /\.lproj\/pass\.strings$/i.test(entry.name)),
-    );
+  const one = (bytes: Uint8Array): PassCard | undefined => {
+    const names: string[] = [];
+    // Only the names first: a small file can hold hundreds of large ones.
+    open(bytes, ({ name, originalSize }) => {
+      if (originalSize <= MAX_TEXT) names.push(name);
+      return false;
+    });
+    if (!names.includes("pass.json")) return undefined;
+    const strings = wordsFile(names, languages);
+    const taken = new Set<string>();
+    const files = open(bytes, ({ name, originalSize }) => {
+      const wanted = name === "pass.json" || name === strings;
+      if (!wanted || originalSize > MAX_TEXT || taken.has(name)) return false;
+      taken.add(name);
+      return true;
+    });
+    return readPass(files["pass.json"] as Uint8Array, strings ? files[strings] : undefined);
+  };
   const bytes = new Uint8Array(await file.arrayBuffer());
   const pass = one(bytes);
-  if (pass["pass.json"]) return [readPass(pass, languages)];
+  if (pass) return [pass];
   let room = 4 * MAX_FILE;
+  let count = 0;
   const bundle = open(bytes, ({ name, originalSize }) => {
-    if (!/\.pkpass$/i.test(name) || originalSize > room) return false;
+    if (!/\.pkpass$/i.test(name)) return false;
     room -= originalSize;
-    return true;
+    count++;
+    return room >= 0 && count <= MAX_PASSES;
   });
+  if (room < 0 || count > MAX_PASSES)
+    throw new Error(`This file holds too much. Wallet adds up to ${MAX_PASSES} passes at a time.`);
   const passes = Object.values(bundle).map((inner) => {
-    const files = one(inner);
-    if (!files["pass.json"]) throw new Error(UNREADABLE);
-    return readPass(files, languages);
+    const read = one(inner);
+    if (!read) throw new Error(UNREADABLE);
+    return read;
   });
   if (!passes.length) throw new Error(UNREADABLE);
   return passes;

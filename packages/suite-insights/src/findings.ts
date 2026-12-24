@@ -8,7 +8,6 @@ import {
   type DailyPoint,
   dailySeries,
   type Series,
-  shiftDay,
 } from "./series.js";
 import { type Correlation, mean, pearson, robustSummary, spearman } from "./statistics.js";
 export type Confidence = "low" | "moderate" | "high";
@@ -95,17 +94,15 @@ export function separateDays(
     for (let j = 0; j < i; j++) shared += both ** (a - (at[j] as number));
   return days.length ** 2 / (days.length + 2 * shared);
 }
-/** How far each day is from the days around it, five either way. */
-function besideNeighbours(values: readonly number[]): number[] {
-  return values.map(
-    (value, i) => value - (mean(values.slice(Math.max(0, i - 5), i + 6)) as number),
-  );
-}
+/** How much each value differs from the one before it. */
+const steps = (values: readonly number[]): number[] =>
+  values.slice(1).map((value, i) => value - (values[i] as number));
 /**
  * Whether a link holds without the two series' drift over time, and is stronger than chance would
  * plausibly produce among `comparisons` looks like this one. `coefficient` is the link as measured.
  * Two things that each changed once at about the same time, such as a new job and a new gym, are not
- * linked by that: from one day to the next, at least half of the link has to be there too.
+ * linked by that: at least half of the link has to be there from one day to the next too. That is
+ * told by rank, so one large step, or the two of a week away, count for no more than any other.
  */
 export function beyondChance(
   pairs: readonly AlignedPoint[],
@@ -116,7 +113,7 @@ export function beyondChance(
   const [restX, restY] = [withoutDrift(pairs, "x"), withoutDrift(pairs, "y")];
   const steady = pearson(restX, restY).coefficient;
   if (steady === null || Math.sign(steady) !== Math.sign(coefficient)) return false;
-  const daily = pearson(besideNeighbours(restX), besideNeighbours(restY)).coefficient as number;
+  const daily = spearman(steps(restX), steps(restY)).coefficient as number;
   if (daily * Math.sign(steady) < Math.abs(steady) / 2) return false;
   const days = separateDays(
     pairs.map((p) => p.day),

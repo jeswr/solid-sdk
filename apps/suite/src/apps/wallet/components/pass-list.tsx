@@ -96,7 +96,7 @@ export function PassList({
   save: (data: WalletItemData) => Promise<WalletRecord>;
   busy: boolean;
   setBusy: (busy: boolean) => void;
-  /** Told what was added once everything chosen is. */
+  /** Told what was added once everything chosen is, or once a failure ends it out of sight. */
   finish: (added: WalletRecord[]) => void;
   cancel: () => void;
 }) {
@@ -127,13 +127,13 @@ export function PassList({
         if (live.current) setAdded(new Map(done));
       }
     } catch {
-      if (!live.current) return;
+      if (!live.current) return done.size ? finish([...done.values()]) : undefined;
       setBusy(false);
       return setError(
         `${done.size ? `Added ${done.size} so far. ` : ""}Couldn't save the rest. Check your connection and try again.`,
       );
     }
-    if (live.current) finish([...done.values()]);
+    finish([...done.values()]);
   }
   return (
     <form

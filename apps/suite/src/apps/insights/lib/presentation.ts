@@ -6,7 +6,7 @@ import {
   calendarDay,
   dailySeries,
   type Finding,
-  type laggedCorrelation,
+  laggedCorrelation,
   mean,
   robustSummary,
   type Series,
@@ -275,7 +275,21 @@ export function goesWith(
       },
     ];
   });
-  const rest = series.filter((s) => s !== subject && !links.some((link) => link.partner === s));
+  const left = series.filter((s) => s !== subject && !links.some((link) => link.partner === s));
+  // The list above leaves out a pair whose days can't be split evenly. Compare still shows such a
+  // link, so it must not be said here that there is none.
+  const rest = left.filter((partner) => {
+    for (const lagDays of [0, 1, -1]) {
+      const result = laggedCorrelation(subject, partner, timeZone, lagDays);
+      const { linked, verdict } = pickedPair(result, lagDays, series.length);
+      if (!linked) continue;
+      const title = compareDays(subject, partner, result.pairs, lagDays)?.title;
+      if (title)
+        links.push({ partner, lagDays, title, verdict: `${verdict} ${result.pearson.n} days` });
+      return false;
+    }
+    return true;
+  });
   const days = (s: Series) =>
     new Set(dailySeries(s.points, timeZone, s.aggregation).map((p) => p.day));
   const own = days(subject);

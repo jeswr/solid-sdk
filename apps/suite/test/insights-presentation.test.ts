@@ -499,7 +499,9 @@ describe("what goes with one thing", () => {
     const pair = [same, steps];
     const [finding] = insights(pair, { timeZone: "UTC" }) as [Finding];
     expect(goesWith(steps, pair, [finding], "UTC").links[0]?.lagDays).toBe(0);
-    expect(goesWith(steps, pair, [{ ...finding, pairs: [] }], "UTC").links).toEqual([]);
+    // Worked out again from the days themselves.
+    const again = goesWith(steps, pair, [{ ...finding, pairs: [] }], "UTC");
+    expect(again.links.map((l) => l.partner.id)).toEqual(["health.sleep"]);
   });
 });
 describe("weekdays that are all alike", () => {
@@ -519,4 +521,27 @@ describe("weekdays that are all alike", () => {
     expect(sameEveryWeekday(rate, week(60, 60))).toBeNull();
     expect(sameEveryWeekday(daily("music.listens", []), week(6, 6, 6, 6, 6, 6, 6))).toBeNull();
   });
+});
+
+it("never says there is no link where Compare shows one", () => {
+  // Nearly every day the same, so the days can't be split evenly by it.
+  const low = (i: number) => (i * 7) % 60 < 6;
+  const mood = daily(
+    "journal.mood",
+    repeat(60, (i) => (low(i) ? 1 : 5)),
+  );
+  const steps = daily(
+    "health.steps",
+    repeat(60, (i) => (low(i) ? 2000 : 8000) + ((i * 13) % 11)),
+  );
+  const all = [mood, steps];
+  for (const [subject, partner] of [all, [steps, mood]] as [Series, Series][]) {
+    const { linked } = pickedPair(laggedCorrelation(subject, partner, "UTC"), 0, 2);
+    expect(linked).toBe(true);
+    const around = goesWith(subject, all, [], "UTC");
+    expect(around.none).toEqual([]);
+    expect(around.links.map((l) => l.partner.id)).toEqual(
+      subject === steps ? ["journal.mood"] : [],
+    );
+  }
 });

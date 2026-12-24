@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { strToU8, zipSync } from "fflate";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { isPassFile, readPassFile } from "@/apps/wallet/lib/pass-file";
 
 const zip = (files: Record<string, Uint8Array>) => new Blob([zipSync(files) as BlobPart]);
@@ -217,5 +217,75 @@ describe("pass files", () => {
     expect(
       await read({ ...rest, semantics: { originalDepartureDate: "2027-02-03T09:10+01:00" } }),
     ).toMatchObject({ date: "2027-02-03" });
+  });
+  it("leaves out a day that doesn't exist", async () => {
+    for (const relevantDate of ["2026-02-30T10:00Z", "2026-13-01", "soon"])
+      expect(
+        await read({ relevantDate, eventTicket: { primaryFields: [{ key: "e", value: "Fair" }] } }),
+      ).toMatchObject({ name: "Fair", date: undefined, notes: undefined });
+    expect(await read({ expirationDate: "2026-02-30", storeCard: {} })).toMatchObject({
+      date: undefined,
+    });
+  });
+  it("tells a time in UTC as the person's own, and any other as it is written", async () => {
+    vi.stubEnv("TZ", "Europe/London");
+    const at = (start: string) =>
+      read({
+        relevantDate: "2026-01-01T09:00+00:00",
+        semantics: { eventStartDate: start },
+        eventTicket: { primaryFields: [{ key: "e", value: "Fair" }] },
+      });
+    expect(await at("2026-07-01T23:30:00Z")).toMatchObject({
+      date: "2026-07-02",
+      notes: "Time: 00:30",
+    });
+    expect(await at("2026-07-01T23:30:00+09:00")).toMatchObject({
+      date: "2026-07-01",
+      notes: "Time: 23:30",
+    });
+    expect(await at("2026-07-01T29:30:00Z")).toMatchObject({ date: "2026-07-01" });
+    vi.unstubAllEnvs();
+  });
+  it("opens only the one language it needs, however many there are", async () => {
+    const words = (text: string) => strToU8(`/* a "note" */ "KEY" = "${text}"; "odd" "K" = "T";`);
+    const file = packed(
+      { description: "KEY", generic: {} },
+      { "en.lproj/pass.strings": words("Locker"), "de.lproj/pass.strings": words("Fach") },
+    );
+    // Spoils the German words, so opening them would fail.
+    const name = strToU8("de.lproj/pass.strings");
+    const at = file.findIndex((_, i) => name.every((byte, j) => file[i + j] === byte));
+    file.fill(255, at + name.length, at + name.length + 8);
+    const open = (languages: string[]) => readPassFile(new Blob([file as BlobPart]), languages);
+    expect((await open(["fr", "en"]))[0]).toMatchObject({ name: "Locker" });
+    await expect(open(["de"])).rejects.toThrow("isn't a pass file");
+  });
+  it("reads words that never end without hanging", async () => {
+    for (const words of ['"\\"'.repeat(200_000), "/*".repeat(200_000), '"a" = "b', '"a\\'])
+      expect(
+        await read({ description: "KEY" }, { "en.lproj/pass.strings": strToU8(words) }),
+      ).toMatchObject({ name: "KEY" });
+  });
+  it("cuts what is longer than a card has room for", async () => {
+    const pass = await read({
+      organizationName: "o".repeat(5000),
+      storeCard: {
+        headerFields: [{ key: "x", label: "Offer", value: "y".repeat(20_000) }],
+        secondaryFields: [
+          { key: "n", label: "Card number", value: "1".repeat(5000) },
+          { key: "m", label: "Member", value: "a".repeat(5000) },
+        ],
+      },
+    });
+    expect([pass?.identifier, pass?.issuer, pass?.holder].map((v) => v?.length)).toEqual([
+      1000, 1000, 1000,
+    ]);
+    expect(pass?.notes).toHaveLength(10_000);
+  });
+  it("refuses more passes than anyone would add at once", async () => {
+    const files = Object.fromEntries(
+      Array.from({ length: 51 }, (_, i) => [`${i}.pkpass`, packed(flight)]),
+    );
+    await expect(readPassFile(zip(files))).rejects.toThrow("up to 50 passes at a time");
   });
 });
