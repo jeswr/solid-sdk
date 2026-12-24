@@ -194,10 +194,17 @@ A save, move or new note updates the lists from its own answer (`commit` in
 `state/notes-context.tsx`). Change notices from storage still cause a full read, at most once a
 second.
 
+A search marks the words it found on each card and shows the text around the first one when that is
+further down than a card reaches; a matching list item moves up (`lib/organise/matches.ts`).
+
 Ctrl or Cmd+F, or Find in note in the More menu, searches the open note with the find bar of
 Docs. A ticked item that holds a match is shown while the match is selected.
 
 ## Two devices, long lists and long notes
+
+Some servers (the Community Solid Server is one) answer a write without an ETag. The note is then
+read once more for its version (`versioned` in `lib/model/store.ts`); if that read fails, the next
+save compares with what is stored before it writes.
 
 A save that meets a newer version (412) merges by blocks and by checklist items against the
 version the edit began from (`lib/merge.ts`): ticks, new items, removals and moves made on both
