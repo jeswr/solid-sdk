@@ -39,7 +39,7 @@ test("adds five tasks without leaving the field, then swipes to complete and to 
   await input.evaluate((field) => {
     field.addEventListener("blur", () => field.setAttribute("data-lost-focus", ""));
   });
-  const add = page.getByRole("button", { name: "Add task", exact: true });
+  const add = page.getByRole("dialog").getByRole("button", { name: "Add task", exact: true });
   const titles = ["Phone milk", "Phone eggs", "Phone bread", "Phone cheese", "Phone jam"];
   for (const [index, title] of titles.entries()) {
     await input.pressSequentially(title);
@@ -61,6 +61,8 @@ test("adds five tasks without leaving the field, then swipes to complete and to 
   await expect(page.getByText("Completed 'Phone milk'")).toBeVisible();
   // One swipe and one tap give an undated task a date, with no menu.
   await swipe(page, "Phone eggs", -120);
+  // Browsers ignore a tap in the instant after a swipe; nobody reads the dates that fast.
+  await page.waitForTimeout(500);
   await page.getByRole("button", { name: /^Tomorrow/ }).tap();
   await expect(
     page.locator("[data-task-url]").filter({ hasText: "Phone eggs" }).locator(".tsk-due"),
@@ -71,8 +73,16 @@ test("adds five tasks without leaving the field, then swipes to complete and to 
 
 // The circle took a tap only on its own 24 pixels; beside it, the tap opened the task.
 test("a tap beside the circle completes the task", async ({ page }) => {
-  await page.goto("/tasks/today");
-  const row = page.locator("[data-task-url]").filter({ hasText: "Water the seedlings" });
+  await page.goto("/tasks/inbox");
+  await expect(page.getByRole("heading", { level: 1, name: "Inbox" })).toBeVisible();
+  await page.keyboard.press("q");
+  const input = page.getByRole("textbox", { name: "Task title", exact: true });
+  await input.fill("Phone tea");
+  await input.press("Enter");
+  await expect(input).toHaveValue("");
+  await input.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  const row = page.locator("[data-task-url]").filter({ hasText: "Phone tea" });
   const box = await row.locator(".tsk-check").boundingBox();
   if (!box) throw new Error("Missing circle");
   const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
@@ -89,6 +99,6 @@ test("a tap beside the circle completes the task", async ({ page }) => {
   ] as const)
     expect(await target(dx, dy)).toBe(true);
   await page.touchscreen.tap(x + 24, y + 15);
-  await expect(page).toHaveURL(/\/tasks\/today$/);
+  await expect(page).toHaveURL(/\/tasks\/inbox$/);
   await expect(page.locator("[data-sonner-toast]").filter({ hasText: "Completed" })).toBeVisible();
 });
