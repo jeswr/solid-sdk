@@ -412,13 +412,14 @@ function Boards({ session }: { session: PodSession }) {
         // The board in the address opens at once, without waiting for every other one.
         const asked = boardInAddress();
         const address = asked && boardUrlIn(repo.container, asked);
-        if (address && !latest.current.some((b) => b.id === address)) {
+        if (address && !latest.current.some((b) => b.id === address || b.id === asked)) {
           const wanted = await repo.read(address).catch(() => null);
           if (!active) return;
           if (wanted) {
             noteInPod(wanted);
             setRepository(opened);
             setBoards((current) => [...current.filter((b) => b.id !== wanted.id), wanted]);
+            if (address !== asked && boardInAddress() === asked) show(address, "replace");
           }
         }
         const loaded = await take();

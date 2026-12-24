@@ -345,6 +345,8 @@ test("a flowchart grows from its shapes' edges, one press for each step", async 
   const canvas = canvasOf(page);
   await canvas.focus();
   await page.keyboard.press("r");
+  // Once for the shape, and again to write in it.
+  await page.keyboard.press("Enter");
   await page.keyboard.press("Enter");
   await page.keyboard.type("Order comes in");
   await page.keyboard.press("Escape");
@@ -382,8 +384,11 @@ test("a retro starts from a template and is shown section by section", async ({ 
   await expect(show).toBeHidden();
 });
 
-test("a board made offline and open in two tabs is made once", async ({ page, context }) => {
-  // Each tab used to make its own copy of a board that had not reached the pod yet.
+test("a new board's first address opens it in a second tab, as one board", async ({
+  page,
+  context,
+}) => {
+  // The second tab used to say the board was not in the pod any more.
   await page.goto("/whiteboard");
   await expect(page.getByRole("button", { name: "Import .excalidraw", exact: true })).toBeEnabled();
   await createBoard(page, "Once only");

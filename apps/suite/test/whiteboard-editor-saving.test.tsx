@@ -209,6 +209,52 @@ it("keeps an open board open while other boards kept in this browser are still b
   expect(shapes()).toBe(0);
 });
 
+it("joins what another tab saved for the same new board, instead of making a second one", async () => {
+  // Each tab used to make its own copy of a board that had not reached the pod yet.
+  const id = "ef7bfa01-b3e3-41a7-88b0-3d444432258d";
+  const at = (scene: Board["scene"]) => ({ ...stored(id, scene), title: "Offline" });
+  const here = addElement(emptyScene(), rectangle(0, 0, 10, 10, { id: "here" }));
+  const there = addElement(emptyScene(), rectangle(50, 0, 10, 10, { id: "there" }));
+  activateDraftOwner(localStorage, session.webId);
+  new BoardDrafts(localStorage, session.webId, session.storageUrl).write({
+    ...at(here),
+    id: `local:${id}`,
+    descriptor: "",
+  });
+  pod.create.mockReset().mockResolvedValue(at(there));
+  pod.save.mockClear();
+  history.replaceState(null, "", `/?board=local%3A${id}`);
+  render(<WhiteboardApp />);
+  await act(async () => {});
+  await vi.waitFor(() => expect(shapes()).toBe(2));
+  expect(pod.create).toHaveBeenCalledTimes(1);
+  expect(pod.create.mock.calls[0]?.[2]).toBe(id);
+  await vi.waitFor(
+    () =>
+      expect(
+        (pod.save.mock.lastCall?.[1] as Board["scene"] | undefined)?.elements
+          .map((e) => e.id)
+          .sort(),
+      ).toEqual(["here", "there"]),
+    { timeout: 3000 },
+  );
+});
+
+it("opens a new board from the address it had before it was saved", async () => {
+  const id = "ef7bfa01-b3e3-41a7-88b0-3d444432258d";
+  onTestFinished(() => void pod.read.mockReset());
+  pod.list.mockResolvedValueOnce([stored(id, emptyScene())]);
+  pod.read.mockResolvedValueOnce(stored(id, emptyScene()));
+  history.replaceState(null, "", `/?board=local%3A${id}`);
+  render(<WhiteboardApp />);
+  await act(async () => {});
+  await act(async () => {});
+  expect(canvas()).toBeTruthy();
+  expect(new URLSearchParams(location.search).get("board")).toBe(
+    `https://pod.example/whiteboards/${id}.ttl`,
+  );
+});
+
 it("offers a new board when the canvas a board names can't be saved to", async () => {
   const onCopy = vi.fn();
   const onChange = vi.fn();
