@@ -691,7 +691,14 @@ describe("what the review of these answers found", () => {
       // Only the first two months of the year used to be looked at.
       ["What was my busiest day this year?", "Saturday 4 July", "three things"],
       // The salary used to be the answer.
-      ["Have I been paid by Dana?", "!The Studio", "!Yes"],
+      [
+        "Have I been paid by Dana?",
+        "Yes. You last got £180.00 on Friday 23 October: “Dana Finch”.",
+        "!The Studio",
+      ],
+      ["What is my salary each month until October?", "£2,000.00 in October", "!2027", "!December"],
+      ["What is my average pay since October?", "£2,000.00 a month", "!2027"],
+      ["How much did I spend on coffee up to autumn?", "!£1"],
       // The whole of November used to be counted.
       [
         "What did I spend on coffee each month since 15 November?",
@@ -726,6 +733,8 @@ describe("what the review of these answers found", () => {
     ["How much do I spend on average on Fridays?", "On average you"],
     ["How much do I spend on drinks a month?", "£0.00"],
     ["Which emails do I need to reply to?", "every email"],
+    ["How much do I get paid on average by Dana?", "2,000"],
+    ["What did I spend on clothes each month last year?", "in 2025: ."],
   ])("%s", (question, wrong) => {
     const answer = answerQuestion(question, items, options);
     expect(answer.text).not.toContain(wrong);

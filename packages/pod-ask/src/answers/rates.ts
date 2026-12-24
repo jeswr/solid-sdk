@@ -50,6 +50,7 @@ const outgoing = ({ corpus }: Context, income = false) =>
       value(entry) > 0 === income,
   );
 const dayOf = (entry: Entry) => entry.date?.day as string;
+const PAID_BY = /\bpaid\b.*\b(?:back|by|from)\b/u;
 const wagesOf = (entries: readonly Entry[]) =>
   entries.filter(({ item }) => /\b(?:salary|wages?|pay)\b/iu.test(item.group ?? ""));
 /** What came back from those who were paid, said beside a total that doesn't take it off. */
@@ -94,6 +95,9 @@ export const averages: Answerer = (context) => {
   const income = wages || EARNING.test(full);
   if (
     REPEATED.test(full) ||
+    // What somebody in particular paid is not the salary.
+    PAID_BY.test(full) ||
+    (wages && reading.mentions.length > 0) ||
     !(average || named) ||
     !(PAYING.test(full) || income) ||
     /\b(?:most|least|biggest|largest|budgets?|how (?:many|often)|when|who|where)\b/u.test(full) ||
@@ -138,6 +142,7 @@ export const averages: Answerer = (context) => {
         ),
       );
     const shown = months.slice(-12);
+    if (!shown.flat().length) return undefined;
     const first = startOfMonth(last, 1 - shown.length);
     const parts = shown.map((entries, at) => {
       const month = startOfMonth(first, at);
@@ -302,8 +307,25 @@ export const billDay: Answerer = (context) => {
     );
   if ((period && !whether) || !(paidMe || due || whether)) return undefined;
   // "Did I get paid by Dana?" is not about the salary.
-  if ((paidMe || whether) && (reading.mentions.length || /\bpaid (?:back|by|from)\b/u.test(full)))
-    return undefined;
+  if ((paidMe || whether) && (reading.mentions.length || PAID_BY.test(full))) {
+    const { mentions } = reading;
+    if (mentions.length !== 1 || !/\bpaid (?:back )?(?:by|from) (?:\S+ ?){1,3}$/u.test(full))
+      return undefined;
+    const names = mentions[0]?.stems ?? [];
+    const [last] = outgoing(context, true)
+      .filter((entry) => names.every((name) => stems(entry.item.title).includes(name)))
+      .sort((a, b) => dayOf(b).localeCompare(dayOf(a)));
+    if (!last) return undefined;
+    claims.period();
+    claims.terms(names);
+    claims.says(/\b(?:get|got|been|when|paid|back|last|by|from)\b/gu);
+    return result(
+      "fact",
+      `${whether ? "Yes. " : ""}You last got ${written(totals([last]))} ${onDay(dayOf(last), corpus.calendar.today)}: ${quote(titleOf(last.item), 80)}.`,
+      [last],
+      `Payments from ${quote(titleOf(last.item), 80)}`,
+    );
+  }
   const drop = stemmed("due pay paid bill payment go come out leave taken next last");
   const terms = reading.subject.filter((term) => !drop.has(term));
   const mine = paidMe || whether;

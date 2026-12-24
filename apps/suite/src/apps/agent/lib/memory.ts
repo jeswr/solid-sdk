@@ -159,15 +159,24 @@ export async function readMemoryRequests(
   );
   const records = requests.flatMap((row) => ("record" in row ? [row.record] : []));
   if (!verifier || !records.length) return requests;
+  const shared = await contract();
   const targets = new Set(records.map(({ terms }) => terms.target));
   // What can't be read must not hide the request, and must not pass for nothing either.
-  const kept = await readMemories(client, owner, verifier, targets).catch(() => undefined);
+  const [kept, names] = await Promise.all([
+    readMemories(client, owner, verifier, targets),
+    client.list(client.paths.memory).then((members) => new Set(members.map(({ url }) => url))),
+  ]).catch(() => []);
   for (const record of records) {
-    if (!kept) record.replaces = "unknown";
+    const { target } = record.terms;
+    // A signature without its memory: another app may have put the memory aside.
+    if (!names || (!names.has(target) && names.has(shared.approvalEvidenceUrl(target))))
+      record.replaces = "unknown";
     for (const row of kept ?? []) {
-      if (row.url !== record.terms.target) continue;
+      if (row.url !== target) continue;
       if (!("record" in row)) record.replaces = "unknown";
-      else if (!row.record.refused) record.replaces = row.record.approved ? row.record : "unknown";
+      // Anyone can write a refusal with a key nobody knows, so only the owner's own settles it.
+      else if (!row.record.refusedByOwner)
+        record.replaces = row.record.approved ? row.record : "unknown";
     }
   }
   return requests;

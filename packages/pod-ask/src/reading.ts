@@ -81,7 +81,7 @@ export interface Reading {
 const PAST =
   /\b(?:did|was|were|had|went|ago|yesterday|spent|bought|paid|said|wrote|finished|completed|flew|happened|stayed|visited|last time)\b|\bhow (?:long|many \w+)\b.*\bsince\b|\b(?:when|where) (?:have|has) (?:i|we)\b|\b(?:have|has) (?:i|we) (?:ever |already |just |not )*(?:been|gone|seen|met|stayed|visited|flown|taken|travelled|eaten)\b/u;
 const SPENDING =
-  /\b(?:spend|spending|spent|payments?|purchases?|expenses|outgoings|income|earn|earned|received|mood|feeling)\b|\bhow much (?:\w+ )?have i (?:saved|put|moved|transferred)\b/u;
+  /\b(?:spend|spending|spent|payments?|purchases?|expenses|outgoings|income|earn|earned|received|mood|feeling|salary|wages|average)\b|\bhow much do i\b.*\b(?:each|every|a|per) (?:week|month)\b|\bhow much (?:\w+ )?have i (?:saved|put|moved|transferred)\b/u;
 const COMING = /\b(?:next|will|going to|plan(?:ned|ning)?|coming|due|can|should|budget)\b/u;
 /** "My last flight" is one that is over, but "the last train leaves at ten" is not. */
 const LAST = /\b(?:last|previous|most recent)\b/u;

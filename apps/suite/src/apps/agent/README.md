@@ -118,7 +118,8 @@ is never changed from this dialog.
   when it comes back.
 - **A request at the address of something that is kept** can only come from another app. Declining it
   would end what is kept too, so the request names that memory, or says that something is there which
-  couldn't be checked.
+  couldn't be checked. When another app has removed the memory and its signature, nothing in the pod
+  shows that there was one, so there is no warning.
 - **Permissions** decide whether a memory may be used. When none cover it, Approvals and Memory
   say so and offer one step: choose permissions, or add that kind of memory to the current ones.
   Only approved memories count for this, the button names the kinds it adds, and nothing is added

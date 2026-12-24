@@ -211,12 +211,35 @@ describe("what waits for an answer", () => {
     });
     expect((await planted())?.replaces).toBe("unknown");
     list.mockRestore();
-    // So does hiding the signature for a while.
+    // So does a refusal that some other key signed.
+    const answer = vi
+      .spyOn(f.verifier, "verifyApproval")
+      .mockImplementation(async () => ({ invalid: "key" }));
+    const forged = `${f.client.paths.approvals}forged.trig`;
+    await f.client.create(
+      forged,
+      await f.sign({
+        id: forged,
+        approves: kept.terms.pending,
+        termsDigest: kept.termsDigest,
+        decision: "deny",
+        expires: new Date(Date.now() + 60_000).toISOString(),
+      }),
+      TRIG,
+    );
+    expect((await planted())?.replaces).toBe("unknown");
+    answer.mockRestore();
+    await f.pod.fetch(forged, { method: "DELETE" });
+    // So does putting the memory aside, while its signature is still there.
+    await f.pod.fetch(kept.id, { method: "DELETE" });
+    expect((await planted())?.replaces).toBe("unknown");
+    await f.client.create(kept.id, kept.terms.trig, TRIG);
+    // And so does hiding the signature for a while.
     const evidence = approvalEvidenceUrl(kept.id);
     await f.client.remove(evidence, await etagOf(f, evidence, "application/json"));
     expect((await planted())?.replaces).toBe("unknown");
     // What the owner already made the agent forget is not lost again.
-    await forgetMemory(f.client, kept, f.verifier, f.sign);
+    await forgetMemory(f.client, await only(f.kept()), f.verifier, f.sign);
     await f.client.create(kept.id, kept.terms.trig, TRIG);
     await f.client.create(kept.terms.pending, trig, TRIG);
     expect(await planted()).toBeDefined();

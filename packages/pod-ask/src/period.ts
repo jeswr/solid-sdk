@@ -65,7 +65,7 @@ const monthIndex = (word: string) => MONTHS.findIndex((name) => name.startsWith(
 const dayIndex = (word: string) => WEEKDAYS.findIndex((name) => name.startsWith(word.slice(0, 3)));
 /** Where summer is in December. */
 const SOUTH =
-  /^(?:Australia|Antarctica)\/|Auckland|Johannesburg|Sao_Paulo|Buenos_Aires|Argentina|Santiago|Punta_Arenas|Coyhaique|Montevideo|Asuncion|La_Paz|Lima|Harare|Maputo|Lusaka|Blantyre|Windhoek|Gaborone|Maseru|Mbabane|Antananarivo|Mauritius|Reunion|Chatham|Noumea|Fiji|Tongatapu|Rarotonga|Tahiti|Easter|Stanley|South_Georgia|Bahia|Campo_Grande|Cuiaba|Porto_Velho|Rio_Branco|Araguaina|Recife|Maceio/u;
+  /^(?:Australia|Antarctica)\/|Auckland|Johannesburg|Sao_Paulo|Buenos_Aires|Argentina|Santiago|Punta_Arenas|Coyhaique|Montevideo|Asuncion|La_Paz|Lima|Harare|Maputo|Lusaka|Blantyre|Windhoek|Gaborone|Maseru|Mbabane|Antananarivo|Mauritius|Reunion|Chatham|Noumea|Fiji|Tongatapu|Rarotonga|Tahiti|Pacific\/Easter|Stanley|South_Georgia|Bahia|Campo_Grande|Cuiaba|Porto_Velho|Rio_Branco|Araguaina|Recife|Maceio/u;
 const PART: Record<string, [from: string, to: string]> = {
   morning: ["00:00", "11:59"],
   afternoon: ["12:00", "17:59"],
@@ -352,7 +352,9 @@ function rules(calendar: Calendar, past: boolean): Rule[] {
                   prefix ||
                   which ||
                   year ||
-                  /\b(?:since|until|till|before|after|by|from|and|or|than|to|with) $/u.test(before)
+                  /\b(?:since|until|till|before|after|by|from|and|or|than|to|with) (?:the )?$/u.test(
+                    before,
+                  )
                 ) ||
                 !/^(?:\W*$|[,;]| (?:on|at|for|from|to|with|and|or|than|compared|versus|did|do|have|was|were|is|are|i|we|by)\b)/u.test(
                   after,
@@ -374,6 +376,9 @@ function rules(calendar: Calendar, past: boolean): Rule[] {
                   : past || which === "last"
                     ? years.findLast((from) => last(from) < today)
                     : years.find((from) => from > today));
+              // "Until summer" ends where summer begins.
+              if (from && /\b(?:until|till|by|up to) (?:the )?$/u.test(before))
+                return { from, to: from };
               return from
                 ? { from, to: last(from), label: `from ${daySpan(from, last(from), today)}` }
                 : {};
