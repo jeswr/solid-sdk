@@ -9,6 +9,7 @@ import type { ActionProposal } from "@jeswr/agent-model";
 import { plainText } from "./chips";
 import { type Addition, additionIn, asksReminder, type Unclear } from "./demo-additions";
 import {
+  DEMO_CONTACTS,
   type DemoPerson,
   emailPreview,
   firstName,
@@ -63,6 +64,17 @@ export const DEMO_HELP =
   "I can plan your day or week, answer questions about what is in your pod, sum up your inbox, write messages for you to approve, put together a task or an event for you to add, and remember things you tell me.\n\nTry one of these:\n• What's on this week?\n• What needs my attention?\n• Reply to Dana\n• Add a task to buy milk tomorrow\n• Remember that I prefer afternoon meetings\n\nI am a demo agent. My answers come from fixed rules, not an AI model, and nothing leaves your browser.";
 const CANNOT =
   "I can't do that in this demo. I can plan your days, answer questions about your pod, write messages for you to approve, put together a task or an event for you to add, and remember things.";
+const NO_CHANGES =
+  "I can't change what is already in your apps in this demo. Open it and change it there. I can put together a new task or event for you to add, or write a message about it for you to approve.";
+/** "Mark the poster as done" and "add sun cream to the packing list": changes, not questions. */
+const CHANGES =
+  /^(?:please |can you |could you )*(?:mark (?!(?:said|says|is|was|has|had|will)\b).+\b(?:done|finished|complete|completed)[.!?]*$|(?:tick|untick|cross) .+|check (?!whether\b|if\b|with\b).+ off[.!?]*$|check off .+|(?:complete|cancel|delete|remove|move|postpone|reschedule|rename|edit|update|change) (?!list\b|me\b|us\b|him\b|her\b|them\b|in\b)|(?:add|put) .+ (?:to|on|onto|in|into) (?:my |the |our )?.*\b(?:lists?|notes?|sheets?|spreadsheets?|rota|documents?|docs?|plans?|budget|album)\b)/i;
+/** A thing to send, with nothing said about it: "the launch slides". */
+const ATTACHMENT =
+  /^(?:the|my|our|a|an|some|this|that|those|these) (?:(?!about\b)[\p{L}\p{N}'’-]+ ){0,4}(?:slides|deck|presentation|files?|documents?|docs?|photos?|pictures?|spreadsheets?|sheets?|brief|notes|posters?|invoice|receipts?|pdf|tickets?|itinerary|recipe)(?: (?:from|of|for) [^,.!?]{1,60})?[.!?]*$/iu;
+/** Words with a capital that begin a message and are nobody's name: "Send Happy birthday". */
+const NO_NAME =
+  /^(?:the|an?|who|what|when|where|why|how|my|our|your|his|her|their|this|that|these|those|some|any|all|it|i|we|you|yes|no|happy|merry|good|new|thanks?|hello|hi|dear|sorry|congratulations|christmas|easter|\p{L}+day)$/iu;
 /** What to say when the owner asks for a task or an event. The card below it does the adding. */
 const ADDITIONS: Record<Addition["kind"] | Unclear, string> = {
   task: "Here is the task. Check it, then press Add to Tasks. I can't add it myself.",
@@ -290,6 +302,11 @@ async function draftMessage(
   const detail = verb === "reply" && /^(?:about|on|regarding)\b/i.test(raw) ? "" : raw;
   const replying = verb === "reply" && received;
   const words = detail ? wordsFor(verb, detail) : replying ? received.reply : undefined;
+  const thing = detail || rest.replace(/\s+(?:to|with)\s+\S+$/i, "");
+  if (verb === "tell" && ATTACHMENT.test(thing))
+    return {
+      text: `I can't attach files in this demo. I can write to ${name} about it. For example: Tell ${name} the slides are ready.`,
+    };
   if (!words)
     return {
       text: received
@@ -542,6 +559,16 @@ export async function replyTo(message: string, k: DemoKnowledge): Promise<DemoRe
   }
   // "Tell me about Bob", "Email address for Dana?" and "Thank you" are for the agent itself.
   const forAgent = /^(?:me|us|you)\b/i.test(rest) || peopleNamed(rest).length > 0;
+  const stranger =
+    request &&
+    !forAgent &&
+    /^(?:to |a [\p{L} ]{1,30} to )?(\p{Lu}[\p{L}'’-]+)(?=[.!?]?$| (?:that|about|to|if|whether|when|for|the|an?|my|our|we|i|i['’]m|it|he|she|they|there)\b)/iu.exec(
+      rest,
+    )?.[1];
+  if (stranger && /^\p{Lu}/u.test(stranger) && !NO_NAME.test(stranger))
+    return {
+      text: `I can't write to ${stranger}: they are not one of the people you let me write to. Those are ${DEMO_CONTACTS.map((person) => firstName(person.name)).join(", ")}.`,
+    };
   if (proposing || (request && !forAgent))
     return {
       text: "Who is it for? I can write to people I know, for example: Tell Bob the labels look right.",
@@ -599,10 +626,18 @@ export async function replyTo(message: string, k: DemoKnowledge): Promise<DemoRe
   )
     return summary(k);
   if (
-    /^(?:please |can you |could you )*(?:pay|buy|book|order|delete|remove|call|phone|cancel|transfer|move)\b/i.test(
+    /^(?:please |can you |could you )*(?:pay|buy|book|order|call|phone|transfer)\b(?! ?(?:numbers?|day|days|date|club|group|list|bill|slip|slips|rise|status|details?|confirmation|history|log|token|reference|fair|launch)\b|:)/i.test(
       text,
     )
   )
     return { text: CANNOT };
+  // "Update Dana on the launch" is about telling, not about changing.
+  if (
+    CHANGES.test(text) &&
+    // "Change the locks, when is that due?" asks about a task.
+    !/\b(?:when|what|who|where|why|how)\b.*\?$/i.test(text) &&
+    !/^(?:[Pp]lease )?[Uu]pdate \p{Lu}[\p{L}'’-]+ (?:on|about|that)\b/u.test(text)
+  )
+    return { text: NO_CHANGES };
   return fromPod(text, k);
 }

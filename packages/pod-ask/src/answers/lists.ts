@@ -36,7 +36,7 @@ import { detailOf } from "./facts.js";
 import { excerptOf } from "./passage.js";
 
 const TASK_TALK =
-  /\btasks?\b|\btodos?\b|\bnot (?:i |we |yet )*done\b|\boverdue\b|\bchores?\b|\bneeds? doing\b|\b(?:need|have|want|got|supposed|left|still) to (?:do|finish)\b|\bwhat should i do\b|\b(?:is|are|what is) (?:left|due|outstanding)\b|\bdue\b|\bdeadlines?\b|\bworking on\b|\b(?:finish|finished|completed?|get done|got done)\b/u;
+  /\btasks?\b|\btodos?\b|\bnot (?:i |we |yet )*done\b|\boverdue\b|\bchores?\b|\bneeds? doing\b|\b(?:need|have|want|got|supposed|left|still) to (?:do|finish)\b|\bwhat should i do\b|\bwhat (?:else )?do (?:i|we) (?:still )?(?:need|have) to (?:buy|pay|get|order|book|send|sort|call)\b|\b(?:is|are|what is) (?:left|due|outstanding)\b|\bdue\b|\bdeadlines?\b|\bworking on\b|\b(?:finish|finished|completed?|get done|got done)\b/u;
 
 /** What is asked for is not done yet, whatever else the question says about finishing. */
 const OPEN =
