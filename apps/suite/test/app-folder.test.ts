@@ -58,9 +58,6 @@ function asServer(pod: Pod, evidence = true): typeof globalThis.fetch {
 }
 /** A pod whose new folders are readable by everyone, unless something says otherwise. */
 async function publicPod(evidence = true) {
-  // The last test's app may still be checking its own pod, which had this same address.
-  await vi.waitUntil(() => performance.now() - lastAsked > 100, { timeout: 10_000 });
-  forgetCapabilities({ webId: OWNER, storageUrl: ROOT });
   const pod = await wacPod();
   const card = `<${OWNER}> a <http://xmlns.com/foaf/0.1/Person>.`;
   await pod.pod.fetch(`${ROOT}profile`, {
@@ -165,7 +162,10 @@ const FOLDERS = [
   ...["mail/", "contacts/", "notes/", "docs/", "sheets/", "slides/", "whiteboards/", "chat/"],
   "settings/",
 ];
-beforeEach(() => {
+beforeEach(async () => {
+  // The last test's app may still be checking its own pod, which had this same address.
+  await vi.waitUntil(() => performance.now() - lastAsked > 100, { timeout: 10_000 });
+  forgetCapabilities({ webId: OWNER, storageUrl: ROOT });
   // Every test's pod has the same address, so what one left unsealed must not carry over.
   for (const folder of FOLDERS) sealPending(OWNER).clear(ROOT + folder);
   localStorage.clear();

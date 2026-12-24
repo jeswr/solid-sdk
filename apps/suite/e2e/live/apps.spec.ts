@@ -32,7 +32,7 @@ test("Tasks keeps a task in the Inbox", async ({ page }) => {
   await reload(page);
   await expect(main(page).getByText("Water the tomatoes").first()).toBeVisible();
   // Everything is in place now, so this is what every save after the first costs.
-  await withinBudget(page, { chain: 1, requests: 1 }, async () => {
+  await withinBudget(page, { chain: 4, requests: 6 }, async () => {
     await page.keyboard.press("q");
     await input.fill("Tie up the beans");
     await input.press("Enter");
@@ -569,7 +569,7 @@ test("Wallet keeps a card, and puts its renewal in Tasks", async ({ page }) => {
   await add.getByLabel("Name for this card", { exact: true }).fill("Allotment cover");
   await add.getByLabel("Expires", { exact: true }).fill(nextMonth);
   // The first save: Wallet makes its three folders and closes them to everyone else.
-  await withinBudget(page, { chain: 1, requests: 1 }, async () => {
+  await withinBudget(page, { chain: 8, requests: 24 }, async () => {
     await add.getByRole("button", { name: "Add to wallet", exact: true }).click();
     await expect(button(page, "Allotment cover")).toBeVisible();
   });

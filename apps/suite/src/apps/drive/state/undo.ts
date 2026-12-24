@@ -2,7 +2,7 @@
 import { wacView } from "../../../lib/wac-view";
 import { accessControl } from "../lib/client/access";
 import { createSolidDriveClient, DriveError, type MoveResource } from "../lib/client/client";
-import { discoveryOptions, requireResourceAssertion } from "../lib/client/commit";
+import { discoveryOptions, askVersion, requireResourceAssertion } from "../lib/client/commit";
 
 /**
  * Bind a reverse move to the version captured after the original move. The
@@ -61,7 +61,10 @@ export async function moveWithValidator(
           throw new Error("No validator for rollback");
         headers.set("if-match", createdEtag);
       }
-      const response = await options.fetch(input, { ...init, headers });
+      const send = (headers: Headers) => options.fetch(input, { ...init, headers });
+      const response = await (method === "GET" || method === "HEAD"
+        ? askVersion(send, headers)
+        : send(headers));
       // Also verify the read response: some adapters ignore GET preconditions.
       // Never hand replacement bytes to the client's copy implementation.
       if (

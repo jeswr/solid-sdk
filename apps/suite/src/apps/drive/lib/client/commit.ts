@@ -216,6 +216,25 @@ export function commitHttp<T>(
   });
 }
 
+/**
+ * A read that names a version with `If-Match`. A Community Solid Server puts the media type in its
+ * ETags and reads it back only up to the first hyphen, so it answers 304 to a read naming the very
+ * version it holds of every Office file and every `application/octet-stream`. That answer says
+ * nothing about the version (a failed If-Match is a 412), so ask again without the condition: the
+ * caller compares the ETag that comes back.
+ */
+export async function askVersion(
+  read: (headers: Headers) => Promise<Response>,
+  headers: Headers,
+): Promise<Response> {
+  const response = await read(headers);
+  if (response.status !== 304 || !headers.has("if-match") || headers.has("if-none-match"))
+    return response;
+  const unconditional = new Headers(headers);
+  unconditional.delete("if-match");
+  return read(unconditional);
+}
+
 /** Check both the precondition and the response, including servers ignoring If-Match. */
 export async function checkIdentity(
   http: typeof fetch,
@@ -225,11 +244,10 @@ export async function checkIdentity(
   allowMissing = false,
   verifyHeaders?: HttpIdentity["verifyHeaders"],
 ): Promise<void> {
-  const response = await http(url, {
-    method: "HEAD",
-    cache: "no-store",
-    headers: etag === null ? { "if-none-match": "*" } : { "if-match": etag },
-  });
+  const response = await askVersion(
+    (headers) => http(url, { method: "HEAD", cache: "no-store", headers }),
+    new Headers(etag === null ? { "if-none-match": "*" } : { "if-match": etag }),
+  );
   if (etag === null) {
     if (response.status === 404 || response.status === 410) return;
     throw error(response.ok || response.status === 304 ? 412 : response.status, url);
