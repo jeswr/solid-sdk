@@ -30,6 +30,36 @@ export async function pixelCover(drawing: string, size = 512): Promise<string> {
   return rasterBlobUrl(blob);
 }
 
+const COVER_SIZE = 1000;
+/** A chosen picture as a cover: square, no larger than one needs to be, and without its metadata. */
+export async function coverPicture(file: Blob): Promise<Blob> {
+  const url = rasterBlobUrl(file);
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    const side = Math.min(image.naturalWidth, image.naturalHeight);
+    const size = Math.min(side, COVER_SIZE);
+    const canvas = document.createElement("canvas");
+    canvas.width = size;
+    canvas.height = size;
+    const context = canvas.getContext("2d");
+    if (!context || !size) throw new Error("The picture could not be drawn");
+    // A JPEG has no transparency, which would come out black.
+    context.fillStyle = "white";
+    context.fillRect(0, 0, size, size);
+    const [x, y] = [(image.naturalWidth - side) / 2, (image.naturalHeight - side) / 2];
+    context.drawImage(image, x, y, side, side, 0, 0, size, size);
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, "image/jpeg", 0.88),
+    );
+    if (!blob) throw new Error("The picture could not be drawn");
+    return blob;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 interface SharedObjectUrl {
   users: number;
   controller: AbortController;

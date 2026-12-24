@@ -11,12 +11,16 @@ import {
   Input,
   Label,
 } from "@jeswr/suite-ui";
+import { rasterBlobUrl } from "@jeswr/suite-ui/blob-url";
+import { ImagePlus } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { type ReactNode, useId, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { coverPicture } from "../lib/browser/object-url";
 import type { Library, MusicTrack } from "../lib/data/library";
 import type { LibraryAlbum } from "../lib/library";
 import { albumHref } from "../lib/navigation";
 import { useMusic } from "../state/music-context";
+import { Artwork } from "./artwork";
 import { useUnsaved } from "./unsaved";
 
 export interface ControlledDialog {
@@ -167,9 +171,71 @@ export function EditTrack({ track, ...dialog }: ControlledDialog & { track: Musi
     </EditForm>
   );
 }
+function CoverField({
+  album,
+  cover,
+  onChange,
+}: {
+  album: LibraryAlbum;
+  cover: Blob | undefined;
+  onChange: (cover: Blob) => void;
+}) {
+  const id = useId();
+  const [url, setUrl] = useState<string>();
+  const [error, setError] = useState("");
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!cover) return;
+    const shown = rasterBlobUrl(cover);
+    setUrl(shown);
+    return () => URL.revokeObjectURL(shown);
+  }, [cover]);
+  return (
+    <div className="mus-cover-field">
+      {url ? (
+        <span className="mus-artwork">
+          {/* biome-ignore lint/performance/noImgElement: A picture that is only in this browser. */}
+          <img src={url} alt="The new cover" />
+        </span>
+      ) : (
+        <Artwork name={album.title} identity={album.id} image={album.imageUrl} />
+      )}
+      <div>
+        <Button type="button" variant="outline" onClick={() => input.current?.click()}>
+          <ImagePlus size={16} aria-hidden="true" />
+          Change cover
+        </Button>
+        {error && (
+          <p role="alert" id={id}>
+            {error}
+          </p>
+        )}
+      </div>
+      <input
+        ref={input}
+        type="file"
+        accept="image/*"
+        hidden
+        aria-label="Cover picture"
+        aria-describedby={error ? id : undefined}
+        onChange={(event) => {
+          const [file] = event.target.files ?? [];
+          // The same picture can be chosen again after it failed.
+          event.target.value = "";
+          if (!file) return;
+          setError("");
+          coverPicture(file).then(onChange, () =>
+            setError("This picture can’t be read. Choose a JPEG, PNG or WebP picture."),
+          );
+        }}
+      />
+    </div>
+  );
+}
 export function EditAlbum({ album, ...dialog }: ControlledDialog & { album: LibraryAlbum }) {
   const music = useMusic();
   const router = useRouter();
+  const [cover, setCover] = useState<Blob>();
   return (
     <EditForm
       {...dialog}
@@ -181,7 +247,7 @@ export function EditAlbum({ album, ...dialog }: ControlledDialog & { album: Libr
         const artist = text(form, "artist");
         if (!title || !artist) return "Enter a title and an artist.";
         if (year && !/^[1-9]\d{3}$/u.test(year)) return "Enter the year as four digits.";
-        const details = { title, artist, year: year ? Number(year) : undefined };
+        const details = { title, artist, year: year ? Number(year) : undefined, cover };
         const now = await music.editAlbum(album.id, details);
         if (!now) return SAVE_FAILED;
         if (now !== album.id) router.replace(albumHref(now));
@@ -190,6 +256,7 @@ export function EditAlbum({ album, ...dialog }: ControlledDialog & { album: Libr
     >
       {(error, errorId) => (
         <>
+          <CoverField album={album} cover={cover} onChange={setCover} />
           <Field
             name="title"
             label="Title"

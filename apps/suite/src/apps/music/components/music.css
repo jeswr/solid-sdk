@@ -604,6 +604,15 @@
   gap: var(--space-1);
   font-size: var(--text-sm);
 }
+.mus-cover-field {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+.mus-cover-field > .mus-artwork {
+  width: 96px;
+  flex: none;
+}
 .mus-offline {
   display: flex;
   align-items: center;

@@ -276,6 +276,35 @@ describe("correcting the library", () => {
     });
   });
 
+  it("gives an album a new cover, and keeps no file that nothing uses", async () => {
+    const { pod, load, library } = await open();
+    const { id, title, artist, year } = titled(library.albums, "Soft Horizons");
+    const picture = (text: string) => new Blob([text], { type: "image/jpeg" });
+    const change = (cover: Blob, fetch = pod.fetch) =>
+      load().then((now) => editAlbum(fetch, root, now, id, { title, artist, year, cover }));
+    const image = async () => titled((await load()).albums, title).imageUrl as string;
+    const covers = async () =>
+      ((await (await pod.fetch(`${musicRoot(root)}files/`)).text()).match(/-cover\.jpg/gu) ?? [])
+        .length;
+    const none = await covers();
+    await change(picture("one"));
+    const first = await image();
+    expect(await (await pod.fetch(first)).text()).toBe("one");
+    await change(picture("two"));
+    expect(await (await pod.fetch(await image())).text()).toBe("two");
+    expect((await pod.fetch(first)).status).toBe(404);
+    const used = await covers();
+    // The album can't be saved: it keeps its cover, and the new picture does not stay behind.
+    const refusing: typeof fetch = async (input, init) =>
+      init?.method === "PUT" && String(input).endsWith(".ttl")
+        ? new Response(null, { status: 412 })
+        : pod.fetch(input, init);
+    await expect(change(picture("three"), refusing)).rejects.toThrow();
+    expect(await (await pod.fetch(await image())).text()).toBe("two");
+    expect(await covers()).toBe(used);
+    expect(used).toBeGreaterThan(none);
+  });
+
   it("renames an album and an artist, and sets or clears the year", async () => {
     const { pod, load, library } = await open();
     const album = titled(library.albums, "Soft Horizons");

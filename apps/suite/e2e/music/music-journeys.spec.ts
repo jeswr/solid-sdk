@@ -306,3 +306,51 @@ test("a downloaded album plays from this device, and can be removed from it", as
   await page.getByRole("button", { name: "Remove the download of Downloaded" }).click();
   await expect(rows(page)).toHaveCount(0);
 });
+
+test("an album gets a new cover from a picture on this device", async ({ page }) => {
+  await page.goto("/music/albums");
+  await page
+    .getByRole("link", { name: /Night Garden/ })
+    .first()
+    .click();
+  const hero = page.locator(".mus-hero-picture img");
+  await expect(hero).toBeVisible();
+  const before = await hero.getAttribute("src");
+  await page.getByRole("button", { name: "More actions for Night Garden", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Edit album…", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Edit album", exact: true });
+  const picture = dialog.getByLabel("Cover picture");
+  await picture.setInputFiles({
+    name: "notes.png",
+    mimeType: "image/png",
+    buffer: Buffer.from("not a picture"),
+  });
+  await expect(dialog.getByRole("alert")).toContainText("This picture can’t be read");
+  // A wide picture is cropped to a square.
+  const wide = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 1600;
+    canvas.height = 1200;
+    const context = canvas.getContext("2d");
+    if (context) {
+      context.fillStyle = "rebeccapurple";
+      context.fillRect(0, 0, 1600, 1200);
+    }
+    return canvas.toDataURL("image/png").split(",")[1] ?? "";
+  });
+  await picture.setInputFiles({
+    name: "cover.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(wide, "base64"),
+  });
+  await expect(dialog.getByRole("img", { name: "The new cover" })).toBeVisible();
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(hero).not.toHaveAttribute("src", before ?? "");
+  const size = () =>
+    hero.evaluate((image: HTMLImageElement) => [image.naturalWidth, image.naturalHeight]);
+  await expect.poll(size).toEqual([1000, 1000]);
+  await page.reload();
+  await expect.poll(size).toEqual([1000, 1000]);
+});

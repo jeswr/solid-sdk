@@ -18,6 +18,7 @@ import {
 } from "../model";
 import { MO, S } from "../model/vocab";
 import { documentUrl, type Library, loadLibrary, musicRoot, requireEtag } from "./library";
+import { createMusicBinary } from "./owned";
 import { listPlaylists } from "./playlists";
 import { fingerprint } from "./scrobbles";
 
@@ -33,6 +34,8 @@ export interface AlbumDetails {
   title: string;
   artist: string;
   year: number | undefined;
+  /** A new picture, when one was chosen. */
+  cover?: Blob | undefined;
 }
 
 /** Documents changed together, each read once and saved once. */
@@ -145,15 +148,44 @@ export async function editAlbum(
   id: string,
   details: AlbumDetails,
 ): Promise<string> {
+  const { cover } = details;
+  if (!cover) return changeAlbum(fetch, storage, library, id, details);
+  // The picture goes first, so that the album never names one that is not there.
+  const url = `${musicRoot(storage)}files/${crypto.randomUUID()}-cover.jpg`;
+  await createMusicBinary(fetch, storage, url, await cover.arrayBuffer(), cover.type);
+  try {
+    const now = await changeAlbum(fetch, storage, library, id, details, url);
+    // The picture that this one replaces, on this album or the one that it joined.
+    const former = library.models.albums.filter(({ value }) => value === id || value === now);
+    await discard(
+      fetch,
+      storage,
+      former.map((album) => album.imageUrl),
+    );
+    return now;
+  } catch (error) {
+    await discard(fetch, storage, [url]);
+    throw error;
+  }
+}
+async function changeAlbum(
+  fetch: typeof globalThis.fetch,
+  storage: string,
+  library: Library,
+  id: string,
+  details: AlbumDetails,
+  coverUrl?: string,
+): Promise<string> {
   const files = workspace(fetch, storage);
   const doc = await files.document(id);
   const album = new Album(id, doc.dataset);
+  if (coverUrl) album.imageUrl = coverUrl;
   const [title, artist] = [details.title.trim(), details.artist.trim()];
   const known = library.albums.find((album) => album.id === id);
   const other = albumBy(library, title, artist);
   if (known && other && other.value !== id) {
     const target = new Album(other.value, (await files.document(other.value)).dataset);
-    if (!target.imageUrl && album.imageUrl) target.imageUrl = album.imageUrl;
+    if ((coverUrl || !target.imageUrl) && album.imageUrl) target.imageUrl = album.imageUrl;
     if (!target.year && details.year) target.year = details.year;
     for (const { id: song } of known.tracks)
       new Track(song, (await files.document(song)).dataset).setAlbum(other.value);
@@ -265,13 +297,23 @@ export async function removeTracks(
     playlist.setTracks(playlist.tracks.filter((track) => !ids.has(track)));
   }
   await files.save();
+  await discard(fetch, storage, [
+    ...removed.flatMap((track) => [track.contentUrl, track.lyricsUrl, track.imageUrl]),
+    ...albums.map((album) => album.imageUrl),
+  ]);
+}
 
+/** Deletes those of Music's own files that nothing in the library uses any more. */
+async function discard(
+  fetch: typeof globalThis.fetch,
+  storage: string,
+  urls: readonly (string | undefined)[],
+): Promise<void> {
   const own = new URL("files/", musicRoot(normalizePodBase(storage))).href;
   const unused = new Set(
-    [
-      ...removed.flatMap((track) => [track.contentUrl, track.lyricsUrl, track.imageUrl]),
-      ...albums.map((album) => album.imageUrl),
-    ].filter((url): url is string => Boolean(url && podScopedUrl(own, url, { allowRoot: false }))),
+    urls.filter((url): url is string =>
+      Boolean(url && podScopedUrl(own, url, { allowRoot: false })),
+    ),
   );
   if (!unused.size) return;
   // Asked again after the save. A file left behind is only wasted space, so any doubt keeps it.
@@ -280,5 +322,6 @@ export async function removeTracks(
   for (const track of now.models.tracks)
     for (const url of [track.contentUrl, track.lyricsUrl, track.imageUrl]) unused.delete(url ?? "");
   for (const album of now.models.albums) unused.delete(album.imageUrl ?? "");
-  await Promise.allSettled([...unused].map((url) => files.scoped(url, { method: "DELETE" })));
+  const { scoped } = workspace(fetch, storage);
+  await Promise.allSettled([...unused].map((url) => scoped(url, { method: "DELETE" })));
 }
