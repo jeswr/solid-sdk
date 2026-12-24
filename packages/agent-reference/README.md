@@ -296,6 +296,12 @@ Brief 12 adds the following bounded capabilities without new dependencies:
   documents restrict introduced organization/agent keys. Organization-signed mandate
   credentials and issuer-signed status lists establish current scoped authority. Supplier
   onboarding uses a local resolver, with no live DID-method claim.
+- `mandateStatusAnswers` on an agent's options turns on the signed status answer of
+  `mandate-signed` 0.2. Each mandate names a `statusPlace`; the host's document resolver
+  fetches from it a short-lived answer signed with the key that signed the mandate. Both
+  gates fetch a new one before every action with lasting effect and when a held action
+  resumes. `submitMandateWithdrawal()` takes a signed withdrawal directly. Without the
+  option the runtime keeps version 0.1. The `mortgage-status-answer` scenario shows it.
 - `issueSelectiveCredential()` signs salted claim digests using existing JWS/SHA-256.
   `presentSelective()` reveals selected disclosures; integrity, source, fitness and outbound
   disclosure checks inspect those actual claims. API salts use cryptographic randomness;
