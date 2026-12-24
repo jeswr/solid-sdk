@@ -440,3 +440,62 @@ it("keeps one width along a stroke that was drawn without pressure", () => {
   const edges = new Set(radii);
   expect(edges.size).toBe(1);
 });
+it("goes round a shape that is in an elbow arrow's way, by one corner", () => {
+  // From low on the right up to the first step, past the second one.
+  const start = rectangle(0, 0, 100, 60, { id: "a" });
+  const end = rectangle(200, 300, 100, 60, { id: "b" });
+  const between = (id: string, x: number, y: number) => rectangle(x, y, 100, 60, { id });
+  const path = (...others: SceneElement[]) => {
+    const scene = joined(start, end);
+    const again = { ...scene, elements: [...others, ...scene.elements] };
+    return absolutePoints(one(shapeArrow(again, ["l"], "elbow"), "l"));
+  };
+  const usual = path();
+  expect(usual).toHaveLength(4);
+  expect(path(between("c", 0, 150))).toEqual([
+    [105, 30],
+    [250, 30],
+    [250, 295],
+  ]);
+  expect(path(between("c", 150, 150))).toEqual([
+    [50, 65],
+    [50, 330],
+    [195, 330],
+  ]);
+  // With every way blocked, it goes the usual one.
+  expect(path(between("c", 0, 150), between("d", 200, 150))).toEqual(usual);
+  // The other way about, and to the left.
+  const back = shapeArrow(
+    attachArrow(
+      attachArrow(
+        sceneOf(
+          start,
+          end,
+          between("c", 200, 150),
+          arrow(
+            0,
+            0,
+            [
+              [0, 0],
+              [1, 1],
+            ],
+            { id: "l" },
+          ),
+        ),
+        "l",
+        "startBinding",
+        "b",
+      ),
+      "l",
+      "endBinding",
+      "a",
+    ),
+    ["l"],
+    "elbow",
+  );
+  expect(absolutePoints(one(back, "l"))).toEqual([
+    [195, 330],
+    [50, 330],
+    [50, 65],
+  ]);
+});
