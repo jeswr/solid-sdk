@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import fc from "fast-check";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -10,6 +11,7 @@ import {
   type SearchIndexErrorCode,
   type SearchToken,
   tokenize,
+  tokenizePieces,
 } from "../src/lib/search";
 
 const doc = (id: string, title = "", body = ""): SearchDocument => ({ id, title, body });
@@ -120,6 +122,99 @@ describe("Unicode tokenizer", () => {
       vi.unstubAllGlobals();
     }
     expect(Intl.Segmenter).toBe(saved);
+  });
+});
+
+describe("long texts", () => {
+  // Characters that join their neighbours, or whose neighbours join them, among plain ASCII.
+  const awkward = fc.array(
+    fc.constantFrom(
+      ..."aZ9 .'-_:\r\n\t",
+      ..."\u0301\u200d\ufe0f\u20e3\u0600\u0345",
+      "é",
+      "ß",
+      "İ",
+      "😀",
+      "👩‍👩‍👧",
+      "ﷺ",
+      "你好",
+      "word ",
+      "don't",
+      "3.14",
+    ),
+    { maxLength: 40 },
+  );
+  /** Every grapheme found by the segmenter, as `tokenize` did before it took ASCII at once. */
+  const byGrapheme = (text: string) =>
+    [...new Intl.Segmenter("en", { granularity: "grapheme" }).segment(text)].flatMap((part) =>
+      Array.from({ length: part.segment.length }, () => part.index),
+    );
+
+  it("starts and ends every word on a whole grapheme, with ASCII or without", () => {
+    fc.assert(
+      fc.property(awkward, (parts) => {
+        const text = parts.join("");
+        const starts = new Set([...byGrapheme(text), text.length]);
+        for (const { term, start, end } of tokenize(text)) {
+          expect(starts.has(start) && starts.has(end)).toBe(true);
+          // The word alone gives the same word: nothing was cut off or joined on.
+          expect(
+            tokenize(text.slice(start, end))
+              .map((token) => token.term)
+              .join(""),
+          ).toContain(term);
+        }
+      }),
+      { seed: 871, numRuns: 500 },
+    );
+  });
+
+  it("finds the same words a piece at a time", () => {
+    const text = "Café tides, a ferry at 09:30 — don't wait. 你好世界 ".repeat(2500);
+    const pieces = [...tokenizePieces(text)];
+    expect(pieces.length).toBeGreaterThan(1);
+    expect(pieces.flat()).toEqual(tokenize(text));
+    expect([...tokenizePieces("")]).toEqual([[]]);
+  });
+
+  it("can be prepared with pauses, and gives the same index", async () => {
+    const long = doc("a", "Report", "ferry times ".repeat(12_000));
+    let pauses = 0;
+    const prepared = await SearchIndex.prepare(long, async () => {
+      pauses++;
+    });
+    expect(pauses).toBeGreaterThan(1);
+    const [index, plain] = [new SearchIndex(), new SearchIndex()];
+    index.addPrepared(prepared);
+    plain.add(long);
+    expect(index.search("times")).toEqual(plain.search("times"));
+    rejects(() => index.addPrepared(prepared), "duplicate-id");
+    await expect(SearchIndex.prepare(doc(""), async () => {})).rejects.toThrow(SearchIndexError);
+  });
+
+  it("shows the passage with the most of the words, soon after its start", () => {
+    const index = new SearchIndex();
+    const filler = "Nothing of note happened that day. ".repeat(400);
+    const body = `The harbour. ${filler}The old harbour master counted seals. ${filler}A harbour.`;
+    index.add(doc("a", "Diary", body));
+    const [hit] = index.search("harbour seal");
+    expect(hit?.snippet.text).toMatch(/^that day\. The old harbour master counted seals\./u);
+    expect(hit?.snippet.text.length).toBeGreaterThan(150);
+    expect(hit?.snippet.highlights.map(({ start }) => start)).toEqual([18, 41]);
+    expect(body.slice(hit?.snippet.start, hit?.snippet.end)).toBe(hit?.snippet.text);
+    // Far apart, the first passage with either word is as good as any.
+    index.add(doc("b", "Log", `harbour ${filler} seals`));
+    expect(index.search("harbour seal").find((row) => row.document.id === "b")?.snippet.start).toBe(
+      0,
+    );
+    // Only the title matches: the text is shown from its beginning.
+    expect(index.search("diary")[0]?.snippet).toMatchObject({ start: 0, highlights: [] });
+  });
+
+  it("shows a passage of a text without spaces", () => {
+    const index = new SearchIndex();
+    index.add(doc("a", "", `${"世界".repeat(400)}你好${"世界".repeat(400)}`));
+    expect(index.search("你好")[0]?.snippet.text).toMatch(/^你好/u);
   });
 });
 
