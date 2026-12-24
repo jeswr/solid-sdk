@@ -970,9 +970,16 @@
       // its closing decision. An approval hold (a pass whose last decision asks the principal)
       // stays open until the gate's next decision in either kind of trace, even when the
       // recording gives the resolution a new run: the hold then shows its outcome while the
-      // principal is asked, and its checks stay beside the decision that resolves it.
+      // principal is asked, and its checks stay beside the decision that resolves it. A new run
+      // whose action is recorded as a different one is not about the hold, and starts a pass.
       var hasRun = cur?.gateRun != null && e.gateRun != null;
-      var hold = !!cur && !cur.closed && cur.decisions.length > 0;
+      var otherAction =
+        hasRun &&
+        cur.gateRun !== e.gateRun &&
+        cur.held != null &&
+        e.actionDigest != null &&
+        cur.held !== e.actionDigest;
+      var hold = !!cur && !cur.closed && cur.decisions.length > 0 && !otherAction;
       if (
         e.kind === "message-in" ||
         !cur ||
@@ -988,6 +995,7 @@
       } else if (e.kind === "decision") {
         cur.decisions.push({ i: i, outcome: e.outcomeKey });
         cur.closed = e.outcomeKey !== "ASK_PRINCIPAL";
+        cur.held = cur.closed ? null : e.actionDigest;
       }
     });
     t._passes = passes;

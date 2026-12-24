@@ -281,6 +281,36 @@ test("mortgage replay holds the gate, with its checks, until the later stop deci
   }
 });
 
+test("an approval hold does not take in a later run about another action", () => {
+  const { AX } = browser();
+  const event = (kind, gateRun, actionDigest, more) => ({
+    agent: "a",
+    part: "outbound-gate",
+    kind,
+    gateRun,
+    actionDigest,
+    ...more,
+  });
+  const check = (run, digest, name, verdict) =>
+    event("check", run, digest, { check: name, verdict });
+  const decision = (run, digest, outcomeKey) => event("decision", run, digest, { outcomeKey });
+  const hold = [
+    check(1, "sha-256:one", "limits-approval", "ask-principal"),
+    decision(1, "sha-256:one", "ASK_PRINCIPAL"),
+  ];
+  const passes = (events) => AX.passesOf({ events })["a|outbound-gate"].length;
+  const next = (digest) => [check(2, digest, "mandate", "pass"), decision(2, digest, "SEND")];
+  // The held action's own later run, or one that names no action, resolves the hold.
+  assert.equal(passes([...hold, ...next("sha-256:one")]), 1);
+  assert.equal(passes([...hold, ...next(undefined)]), 1);
+  // A run about another action is a new pass, without the held action's checks.
+  const other = { events: [...hold, ...next("sha-256:two")] };
+  assert.equal(passes(other.events), 2);
+  const state = AX.gateAt(other, "a", "outbound-gate", 3);
+  assert.equal(state.outcome, "SEND");
+  assert.equal(state.checks["limits-approval"], undefined);
+});
+
 test("importer omits only attachment bytes over 2 KB, preserving boundary and metadata", () => {
   for (const e of copy.omitted.events) {
     const [small, large] = e.packet.attachments;
