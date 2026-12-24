@@ -219,6 +219,8 @@ export const spending: Answerer = (context) => {
   const on = !topic ? "" : outside ? `, leaving out ${filedAs},` : ` on ${filedAs}`;
   const understood = `${income ? "Money received" : "Spending"}${topic ? (outside ? ` that is not ${filedAs}` : categoryName ? ` in ${clean(categoryName, 60)}` : ` that mentions “${topic}”`) : ""}${during(period)}`;
   if (!chosen.length) {
+    // A word that is nowhere has its own answer.
+    if (terms.length > 1 && !terms.every((term) => corpus.knows(term))) return undefined;
     if (price && !cost && !spend) return undefined;
     if (!category.size && terms.length) {
       const price = priceInText(context);

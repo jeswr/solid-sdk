@@ -613,7 +613,7 @@ export const where: Answerer = (context) => {
   )
     return result(
       "fact",
-      `${quote(titleOf(unplaced.entry.item))} is ${whenOf(unplaced.span, corpus)}, but no place is saved with it.`,
+      `${quote(titleOf(unplaced.entry.item))} ${isOver(unplaced.span, corpus) ? "was" : "is"} ${whenOf(unplaced.span, corpus)}, but no place is saved with it.`,
       [unplaced.entry],
       understood,
     );

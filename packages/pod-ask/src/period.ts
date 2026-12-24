@@ -264,7 +264,7 @@ function rules(calendar: Calendar, past: boolean): Rule[] {
       ([, date]) => {
         const at = (offset: number) =>
           `${startOfMonth(today, offset).slice(0, 8)}${(date as string).padStart(2, "0")}`;
-        const options = [-1, 0, 1].map(at).filter(isDay);
+        const options = [-2, -1, 0, 1, 2].map(at).filter(isDay);
         const pick = past
           ? options.findLast((option) => option <= today)
           : options.find((option) => option >= today);
@@ -424,6 +424,8 @@ export function readPeriod(text: string, calendar: Calendar, past: boolean): Per
         ),
       };
   }
+  const written = /\b\d{4}-\d{2}-\d{2}\b/u.exec(text)?.[0];
+  if (written && !isDay(written)) return { rest: text, taken: [], impossible: written };
   const found = readDays(text, calendar, past);
   // A second date is not a part of the subject, and no answer takes it into account.
   const another = found.period && find(found.rest, calendar, past);

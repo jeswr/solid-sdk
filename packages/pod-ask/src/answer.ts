@@ -175,17 +175,28 @@ function anchor(context: Question):
   const { entry, word, ...span } = period;
   const dropped = (term: string) =>
     entry.title.has(term) || entry.side.has(term) || entry.body.has(term);
+  // "What is on during the trip?" asks for anything, not for trips.
+  const place = (wanted: (term: string, word: string) => boolean) =>
+    reading.tokens.findIndex((token) => wanted(reading.termOf(token), token.word));
+  const inside = place((term) => reading.kindStems.has(term)) > place((_, said) => said === word);
   const terms = reading.terms.filter((term) => !dropped(term));
   const applied = reading.tokens
-    .filter((token) => token.word === word || dropped(reading.termOf(token)))
+    .filter(
+      (token) =>
+        token.word === word ||
+        dropped(reading.termOf(token)) ||
+        (inside && reading.kindStems.has(reading.termOf(token))),
+    )
     .map(({ start, end }) => [start, end] as const);
+  const { kind, ...others } = reading;
   return {
     item: entry.item,
     applied,
     context: {
       ...context,
       reading: {
-        ...reading,
+        ...others,
+        ...(kind && !inside ? { kind } : {}),
         period: span,
         terms,
         subject: reading.subject.filter((term) => !dropped(term)),

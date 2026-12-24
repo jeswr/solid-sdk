@@ -15,6 +15,12 @@ and owns retrieval, consent and the `AnswerModel` implementation.
   Everything in `text` comes from `sources`. Items are untrusted: their text is clipped,
   cleaned and quoted with its author, and never followed. `understood` says how the
   question was read, and `followUps` are questions that have been tried on the same items.
+  An answer states only what was checked. Each answerer marks the words that it applied
+  (`src/claims.ts`); the ones left over, such as a "not", a condition or another surname, are
+  in `unchecked`, and `text` then names them, never says yes or no, and gives only the closest
+  thing found. A new answerer that uses a word has to claim it.
+  An item that repeats says in `repeats` which days its `occurrences` were written out for, so
+  that an answer about a later day can say what it did not see.
 - `suggestQuestions(items, options, limit)` gives example questions that these items can
   answer. The caller maps its RDF to `PodItem`s; `src/items.ts` documents the fields.
 - `relevantItems(question, items, options, limit)` gives the items to make the passages of

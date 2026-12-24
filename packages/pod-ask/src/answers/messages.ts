@@ -73,6 +73,14 @@ export const messages: Answerer = (context) => {
   const unread = claims.says(
     /\bunread\b|\bnot (?:i |we )?(?:yet )?(?:read|opened)\b|\bnew (?=emails?\b|messages?\b|mails?\b|texts\b|chats?\b)/gu,
   );
+  // Only for email is it known what has been read.
+  if (unread && !kinds.includes("email"))
+    return result(
+      "not-found",
+      "Your pod doesn't say which chats you have read.",
+      [],
+      "Unread chats",
+    );
   const outgoing =
     !unread && (claims.says(OUTGOING) || /\b(?:did|have|had) (?:i|we) repl|\bmy repl/u.test(full));
   const incoming = claims.says(INCOMING) && !outgoing;
@@ -99,7 +107,12 @@ export const messages: Answerer = (context) => {
   };
   const from = () =>
     corpus.entries.filter(({ item, date }) => {
-      if (!kinds.includes(item.kind) || (period && !inPeriod(date, period))) return false;
+      if (
+        !kinds.includes(item.kind) ||
+        (unread && item.kind !== "email") ||
+        (period && !inPeriod(date, period))
+      )
+        return false;
       const status = fact(item, "status")?.value.toLowerCase();
       if (unread && status !== "unread") return false;
       const own = corpus.isOwner(item.from);
@@ -139,7 +152,7 @@ export const messages: Answerer = (context) => {
   const party = mutual
     ? person && ` between you and ${person}`
     : `${mine ? " from you" : by ? ` from ${by}` : incoming ? " to you" : ""}${to ? ` to ${to}` : ""}`;
-  const noun = kinds.length === 1 && kinds[0] === "email" ? "email" : "message";
+  const noun = unread || (kinds.length === 1 && kinds[0] === "email") ? "email" : "message";
   const subject = about(reading, terms);
   const when = during(period).replace(/^, /u, " ");
   const understood = `${capital(unread ? `unread ${noun}s` : `${noun}s`)}${party}${subject}${during(period)}`;

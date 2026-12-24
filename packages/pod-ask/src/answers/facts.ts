@@ -341,6 +341,7 @@ function dateList({ corpus, reading }: Context, { labels, noun }: Attribute, und
   const { today } = corpus.calendar;
   const birthday = labels[0] === "birthday";
   const soon = /\bsoon\b/u.test(reading.full);
+  const gone = !birthday && /\b(?:expired|ran out|run out|lapsed)\b/u.test(reading.full);
   const found = corpus.entries
     .flatMap((entry) => {
       const day = corpus.calendar.read(fact(entry.item, ...labels)?.value)?.day;
@@ -359,14 +360,16 @@ function dateList({ corpus, reading }: Context, { labels, noun }: Attribute, und
       reading.period
         ? (!reading.period.from || day >= reading.period.from) &&
           (!reading.period.to || day <= reading.period.to)
-        : day >= today && (!soon || daysBetween(today, day) <= 90),
+        : gone
+          ? day < today
+          : day >= today && (!soon || daysBetween(today, day) <= 90),
     )
     .sort((a, b) => a.day.localeCompare(b.day));
   if (!found.length)
     return corpus.entries.some(({ item }) => fact(item, ...labels))
       ? result(
           "not-found",
-          `No ${noun} saved in your pod falls ${reading.period?.label ?? (soon ? "in the next three months" : "after today")}.`,
+          `No ${noun} saved in your pod falls ${reading.period?.label ?? (gone ? "before today" : soon ? "in the next three months" : "after today")}.`,
           [],
           understood,
         )
@@ -398,10 +401,10 @@ export const missingAttribute: Answerer = ({ corpus, reading, claims }) => {
   return result(
     "not-found",
     first
-      ? `${clean(first.item.title, 100)} is in your contacts, but no ${wanted.noun} is saved there.`
+      ? `${join(saved.map(({ item }) => clean(item.title, 100)))} ${saved.length > 1 ? "are" : "is"} in your contacts, but no ${wanted.noun} is saved there.`
       : `${clean(mention.people[0]?.name ?? mention.said, 100)} appears in your pod but is not in your contacts, so no ${wanted.noun} is saved.`,
     saved,
-    `${capital(wanted.noun)} of ${clean(mention.people[0]?.name ?? mention.said, 60)}`,
+    `${capital(wanted.noun)} of ${join(mention.people.map(({ name }) => clean(name, 60)))}`,
   );
 };
 
