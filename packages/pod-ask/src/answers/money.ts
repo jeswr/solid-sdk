@@ -93,7 +93,7 @@ export const spending: Answerer = (context) => {
     full,
   );
   const spend =
-    /\b(?:spen[dt]|spending|pay|paid|buy|bought|purchases?|payments?|transactions?|expenses?|outgoings)\b/u.test(
+    /\b(?:spen[dt]|spending|pay|paid|buy|bought|purchases?|payments?|transactions?|expenses?|outgoings|(?:biggest|largest|highest) bills?)\b/u.test(
       full,
     );
   const price = /\bhow much (?:is|are|was|were) (?:my|our|the)\b/u.test(full);
@@ -130,7 +130,12 @@ export const spending: Answerer = (context) => {
       (!MONEY_WORDS.has(term) || (bills && term === "bill")) &&
       !(income && ["salary", "wage"].includes(term)),
   );
-  if (without && !terms.length) return undefined;
+  // Only all spending can leave something out: "trains, but not to Ghent" is not worked out.
+  if (
+    without !== undefined &&
+    !(terms.length && terms.every((term) => stems(without).includes(term)))
+  )
+    return undefined;
   const pool = corpus.entries.filter(
     (entry) =>
       entry.item.kind === "transaction" &&
@@ -192,10 +197,7 @@ export const spending: Answerer = (context) => {
     );
   }
   // "Anything but groceries": all of it without what these words found.
-  const outside =
-    without !== undefined &&
-    matches.length > 0 &&
-    terms.every((term) => stems(without).includes(term));
+  const outside = without !== undefined && matches.length > 0;
   if (outside) {
     claims.says(WITHOUT);
     claims.terms(terms);

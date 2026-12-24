@@ -143,7 +143,7 @@ export function read(question: string, corpus: Corpus): Reading {
   if (found) said.push({ word: found.text, term: kindName ?? stem(found.text) });
   // "How many days" says what to count in, not what about.
   const subject = rest.replace(
-    /\bhow many (?:days|weeks|months|nights|hours|sleeps)\b|\b(?:per|each|every) (?:day|week|month|year)\b/gu,
+    /\bhow many (?:days|weeks|months|nights|hours|sleeps)\b|\b(?:per|each|every|a) (?:day|week|month|year)\b/gu,
     " ",
   );
   // "Where did I plant the sunflowers?": a note may use another verb, so an unknown one is left out.

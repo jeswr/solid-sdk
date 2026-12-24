@@ -312,6 +312,16 @@ const held: readonly Trap[] = [
   ["When did I last see Dana?", "closest", "!blue house"],
   ["Which tasks are assigned to me?", "answers", "Fix the map labels", "!Tickets"],
   ["How much did I spend on rent a year?", "closest", "!no spending"],
+  ["Which places have I visited in Merewick?", "answers", "place", "!visited"],
+  ["What is my largest bill?", "answers", "Your biggest payment"],
+  ["How much have I spent on trains excluding Ghent?", "closest", "!You spent"],
+  ["Which emails did Dana send about Paris?", "answers", "no email from Dana Finch"],
+  ["Has Bram been paid?", "closest", "!Yes", "!No."],
+  ["Is Dana coming to the open day?", "closest", "!Yes."],
+  ["Is my passport valid in March 2027?", "closest", "!Yes."],
+  ["Is it Bob's birthday today?", "closest", "!Yes."],
+  ["What was I doing on 29 February 2024?", "answers", "29 February 2024"],
+  ["Did I get my flight changed?", "closest", "!Yes."],
   ["Anything on between 1 and 3 January?", "answers", "from Friday 1 to Sunday 3 January"],
 ];
 

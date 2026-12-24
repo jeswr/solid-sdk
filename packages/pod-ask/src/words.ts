@@ -32,6 +32,7 @@ const PHRASES: readonly (readonly [RegExp, string])[] = [
     /\b(is|are|was|were|do|does|did|have|has|had|would|could|should|must|need)n(?:'t|t)\b/gu,
     "$1 not",
   ],
+  [/\b([a-z]+-)ups\b/gu, "$1up"],
   [/\bwen\b/gu, "when"],
   [/\bfood shop(?:s|ping)?\b/gu, "groceries"],
   [/\be-mail(s?)\b/gu, "email$1"],

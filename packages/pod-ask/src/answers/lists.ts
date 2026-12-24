@@ -289,7 +289,12 @@ export const list: Answerer = ({ corpus, reading, claims }) => {
   claims.period();
   if (kind.kinds.some((name) => name === "journal" || name === "note"))
     claims.says(/\b(?:write|wrote|written|say|said)\b/gu);
-  const terms = reading.subject.filter((term) => !filler.has(term) || !!(kind.term === term));
+  // Every place in the pod is one that the owner has been to.
+  const visited =
+    kind.kinds.includes("place") && claims.says(/\bvisit(?:ed)?\b/gu) ? stem("visit") : undefined;
+  const terms = reading.subject.filter(
+    (term) => term !== visited && (!filler.has(term) || kind.term === term),
+  );
   const time = kind.kinds.some((name) => ["event", "booking", "trip"].includes(name));
   const upcoming = time && !past && !period && !many;
   const before = time && past && !period;
