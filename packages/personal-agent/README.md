@@ -64,7 +64,9 @@ constraints; everything else is prohibited or carries a duty of owner-confirmati
     duty) → send **only** on an explicit human confirm;
   - `prohibited` (an explicit ODRL prohibition) → **never** sent, even if confirmed.
 - **Fail-closed:** if the mandate is absent, unsigned, tampered, bound to a substituted policy, or
-  not issued by the owner, the executor **refuses ALL actions**.
+  not issued by the owner, the executor **refuses ALL actions**. So it does when the mandate names a
+  status list and no `resolveStatus` was given, or names more than one policy. A constraint, duty or
+  prohibition the evaluator cannot read, or whose value the proposal leaves out, never permits.
 - **The agent cannot rewrite its own mandate.** It holds no send tokens, and its only writable pod
   surface is the `proposals/` container — never the mandate (the OpenClaw failure mode the design
   rejects, §3.1).
