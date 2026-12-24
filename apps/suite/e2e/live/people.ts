@@ -202,10 +202,19 @@ export async function logIn(page: Page, start: () => Promise<void>, person: Pers
     if (await different.isVisible()) await different.click();
     await name.fill(person.email, { timeout: 2000 });
     await password.fill(person.password, { timeout: 2000 });
+    // Community Solid Server ignores Enter until its script has enabled this button.
+    if (!HOST)
+      await expect(popup.getByRole("button", { name: "Log in", exact: true })).toBeEnabled({
+        timeout: 2000,
+      });
   }).toPass({ timeout: 30_000 });
   await password.press("Enter");
   const agree = popup.getByRole("button", { name: /^(Authorize|Allow|Approve|Continue)$/ });
-  await Promise.race([agree.click().catch(() => {}), popup.waitForEvent("close")]);
+  const agreed = agree.click().catch((error) => {
+    // A remembered agreement closes the window without asking. Any other failure is a real one.
+    if (!popup.isClosed()) throw error;
+  });
+  await Promise.race([agreed, popup.waitForEvent("close")]);
 }
 
 export async function signIn(page: Page, person: Person) {
