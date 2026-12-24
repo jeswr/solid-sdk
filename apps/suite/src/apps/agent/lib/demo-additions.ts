@@ -10,7 +10,14 @@
 import { parseQuickAdd } from "../../tasks/lib/quickadd";
 import { localCalendar, toInstant } from "../../tasks/lib/quickadd/time";
 import { priorityValue } from "../../tasks/lib/views/types";
-import { type Clock, dayPart, durationIn, takeTimes } from "./demo-times";
+import {
+  type Clock,
+  dayPart,
+  durationIn,
+  LENGTH_LEFT,
+  plainLengths,
+  takeTimes,
+} from "./demo-times";
 
 export interface Addition {
   readonly kind: "task" | "event";
@@ -78,15 +85,43 @@ const DAYS = new RegExp(
   `\\b(?:(?:${WEEKDAY}|today|tomorrow)\\s*(?:to|until|till|through|-|–)\\s*${DAY}|\\d{1,2}(?:st|nd|rd|th)?(?: ${MONTH})?\\s*(?:to|until|till|through|-|–)\\s*\\d{1,2}(?:st|nd|rd|th)? ${MONTH}|(?:this|next|the|at the) weekend|for\\s+(?:\\d+|an?|two|three|four|five|six|seven|the)\\s+(?:days?|weeks?|nights?|weekend)|${WEEKDAY} (?:and|or) ${WEEKDAY})\\b`,
   "i",
 );
+/** Days that a parser would take for the nearest one it knows, or for a single day. */
+const REPEATED = new RegExp(
+  `\\b(?:${WEEKDAY}s|weekdays|weekends|(?:every|each) (?:day|week|month|year|morning|evening|other|\\w+day|\\d+)|(?:once|twice|\\d+ times|three times) (?:a|per|each|every) (?:day|week|month|year))\\b`,
+  "i",
+);
+const TWO_DAYS = new RegExp(
+  `\\b\\d{1,2}(?:st|nd|rd|th)?(?: ${MONTH})?\\s*(?:,|and|or|&)\\s*\\d{1,2}(?:st|nd|rd|th)? ${MONTH}\\b|\\b(?:until|till|through|to)\\s+(?:the\\s+)?${DAY}\\b`,
+  "i",
+);
+const RELATIVE = new RegExp(
+  `\\bday (?:after|before)\\b|\\bfortnight\\b|\\b(?:days?|weeks?|months?) (?:from|after|before|on)\\b|\\b(?:${WEEKDAY}|today|tomorrow) week\\b|\\b(?:last|first|second|third|fourth|final|other) (?:${WEEKDAY}|day|week|weekend|month)\\b|\\b(?:next|this) (?:week|month|year)\\b`,
+  "i",
+);
+/** "Tommorow", "on Valentine's Day", "28.12": something names the day, and it isn't one of the above. */
+const NAMELESS =
+  /\bon\s+\S|\bto?m+o+r+o+w+\b|\b(?:tmr|tmrw|2moro)\b|\b(?!(?:birth|holi|pay|every|mid|work|some)day)\w{2,7}day\b|\b\d{1,2}[./-]\d{1,2}\b/i;
+/**
+ * The part of a request for a task that can say when: the end of it. "Buy 3pm tickets" and "check
+ * the 5 March invoice" name something, and so does "after 5pm".
+ */
+const WHEN = `(?:on|at|by|for|from|in|due|this|next|the|of|and|or|to|until|till|between|around|about|starting|${WEEKDAY}|week|weekend|month|year|today|tonight|tomorrow|morning|afternoon|evening|night|noon|midday|midnight|christmas|boxing|new year'?s|day|eve|every|each|other|daily|weekly|monthly|half|quarter|past|(?:once|twice|\\d+ times|three times) (?:a|per)|in (?:a|an|one|two|three|four|five|six|\\d+) (?:minutes?|mins?|hours?|hrs?|days?|weeks?|months?)|${MONTH}|\\d{4}-\\d{2}-\\d{2}|\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?|\\d{1,2}(?:[:.]\\d{2})?\\s*(?:am|pm|a\\.m\\.|p\\.m\\.)|\\d{1,2}[:.]\\d{2}|\\d{1,2} o['’]?clock|\\d{1,2}(?:st|nd|rd|th)?|20\\d{2}|p[1-4]|!+\\w*|[a-z]{3,4} time|utc|gmt|[ecmp]st)`;
+const TAIL = new RegExp(`(?:(?:^|[\\s,;(]+)${WHEN}(?=[\\s,;.!?)–-]|$)[\\s,;.!?)–-]*)+$`, "i");
+/** "Remind me tomorrow to call Mum", "a task for Monday: ring Bob". */
+const FIRST = new RegExp(
+  `^((?:${WHEN}[\\s,]+)*${WHEN})(?:\\s*[:,]\\s*(?:to\\s+)?|\\s+-\\s+|\\s+(?:to|called|named)\\s+)(?=\\S)`,
+  "i",
+);
 /** Words of a day that nothing above could read. */
 const UNREAD = new RegExp(
-  `\\b(?:${WEEKDAY}|weekend|christmas|easter|new year|\\d{1,2}(?:st|nd|rd|th)|(?:next|this|the|every) (?:week|month|year)|(?:in|by|at|before|after) (?:${MONTH})|\\d{1,2} ${MONTH}|${MONTH} \\d{1,2})\\b`,
+  `\\b(?:${WEEKDAY}|today|tonight|tomorrow|yesterday|weekend|christmas|easter|new year|\\d{1,2}(?:st|nd|rd|th)|(?:next|this|the|every) (?:week|month|year)|(?:in|by|at|before|after) (?:${MONTH})|\\d{1,2} ${MONTH}|${MONTH} \\d{1,2})\\b`,
   "i",
 );
 const HOUR = 3_600_000;
 
 const tidy = (text: string) => {
   const title = text
+    .replace(/\(\s*\)/g, "")
     .replace(/\s+/g, " ")
     .replace(/(?:(?:^|\s+)(?:on|at|by|for|from|in|due|to)|[\s,;:.!?-])+$/i, "")
     .replace(/^(?:[\s:,-]|(?:for|to|about|called)\s)+/i, "")
@@ -136,6 +171,7 @@ export function additionIn(
     });
   }
   // "Create a 30 minute meeting with Dana": the length stands before the noun.
+  rest = remind ? rest : plainLengths(rest);
   const early = remind ? undefined : durationIn(rest, true);
   const bare = early ? early.rest : rest;
   const noun = remind ? null : NOUN.exec(bare);
@@ -194,23 +230,42 @@ function words(text: string, { event, now, tz, length }: Asked): Read | Unclear 
   const kept: string[] = [];
   /** Text that is a part of the title, whatever it looks like to a parser of dates. */
   const keep = (part: string) => `\uE000${String.fromCharCode(0xe100 + kept.push(part) - 1)}`;
-  const restore = (part: string) =>
-    part.replace(
-      /\uE000([\uE100-\uF8FF])/g,
-      (_, at: string) => kept[at.charCodeAt(0) - 0xe100] as string,
+  const restore = (part: string): string =>
+    part.replace(/\uE000([\uE100-\uF8FF])/g, (_, at: string) =>
+      // A kept part can hold others.
+      restore(kept[at.charCodeAt(0) - 0xe100] as string),
     );
   let rest = text
     .replace(/[\uE000-\uF8FF]/g, "")
     .replace(/[#@]/g, keep)
-    .replace(/\b24\/7\b/g, keep)
+    .replace(/\b24\/7\b|\ba day (?:trip|out|off)\b/gi, keep)
     // "Friday's meeting" and "by the end of the month" name no day to put it on.
     .replace(new RegExp(`\\b(?:${WEEKDAY}|today|tomorrow)['’]s\\b`, "gi"), keep)
     .replace(
       /\b(?:by |at |before )?the (?:end|start|beginning) of (?:the|this|next) (?:week|month|year)\b/gi,
       keep,
     );
-  for (const [name, date] of FEASTS) rest = rest.replace(name, date);
-  if (event && DAYS.test(rest)) return "days";
+  // "The New Year's Eve party on 31 December" has its day already.
+  const dated = new RegExp(`\\b${DAY}\\b`, "i").test(rest);
+  for (const [name, date] of FEASTS) rest = rest.replace(name, (all) => (dated ? keep(all) : date));
+  if (event) {
+    // "Bob's 40th".
+    rest = rest.replace(/(?<=['’]s )\d{1,3}(?:st|nd|rd|th)\b/gi, keep);
+    if (REPEATED.test(rest)) return "repeats";
+    if (DAYS.test(rest) || TWO_DAYS.test(rest)) return "days";
+    if (RELATIVE.test(rest)) return "date";
+  } else {
+    const [first, lead] = FIRST.exec(rest) ?? [];
+    if (first) rest = `${rest.slice(first.length)} ${lead}`;
+    const tail = TAIL.exec(rest);
+    const head = tail ? rest.slice(0, tail.index) : rest;
+    // What "before Friday" or "after 5pm" says is more than a day or a time.
+    // Nor is "Matthew 5:12" a time.
+    if (!tail || /^\s*\d+[:.]\d+\W*$/.test(tail[0]) || /\b(?:before|after|since|than)$/i.test(head))
+      rest = keep(rest);
+    else rest = `${head && keep(head)}${tail[0]}`;
+    if (tail && REPEATED.test(rest)) return "repeats";
+  }
   if (!event)
     rest = rest
       .replace(new RegExp(DAYS.source.replace("|(?:this|next|the|at the) weekend", ""), "gi"), keep)
@@ -226,10 +281,7 @@ function words(text: string, { event, now, tz, length }: Asked): Read | Unclear 
       rest = found.rest;
     }
     if (minutes !== undefined && (minutes <= 0 || durationIn(rest))) return "time";
-  } else {
-    // "Exercise for 30 minutes" says how long, not when.
-    for (let found = durationIn(rest); found; found = durationIn(rest))
-      rest = `${rest.slice(0, found.start)}${keep(rest.slice(found.start, found.end))}${rest.slice(found.end)}`;
+    if (LENGTH_LEFT.test(rest)) return "time";
   }
   const part = dayPart(rest);
   if (part) rest = part.rest;
@@ -268,6 +320,10 @@ function words(text: string, { event, now, tz, length }: Asked): Read | Unclear 
   const unread = UNREAD.test(found.title);
   // A second day in the title of a task is about something else. An event is on one of them.
   if (event && unread) return due ? "days" : "date";
+  // "Tuesday 28 December", when that is a Monday.
+  const weekdays = rest.match(new RegExp(`\\b${WEEKDAY}\\b`, "gi")) ?? [];
+  const on = found.due && weekdayOf(found.due, tz);
+  if (on && weekdays.length && !weekdays.some((name) => name.toLowerCase() === on)) return "date";
   const untilThen = (start: Date) => {
     if (!event) return {};
     return {
@@ -281,9 +337,11 @@ function words(text: string, { event, now, tz, length }: Asked): Read | Unclear 
   }
   if (!from) {
     if (minutes !== undefined && due) return "time";
+    // "Concert Friday 7".
+    if (event && /\s\d{1,2}$/.test(found.title.trim())) return "time";
     return { title, priority, ...(due ? { start: due.date } : {}) };
   }
-  if (!due && unread) return "date";
+  if (!due && (unread || (event && NAMELESS.test(found.title)))) return "date";
   const wall = (clock: Clock, later: number) => {
     const day = due ? new Date(`${due.date}T00:00:00Z`) : localCalendar(now, tz);
     day.setUTCDate(day.getUTCDate() + later);
@@ -307,6 +365,10 @@ function words(text: string, { event, now, tz, length }: Asked): Read | Unclear 
     ? { title, priority, start: start.toISOString(), end: end.toISOString() }
     : "time";
 }
+const weekdayOf = (due: { kind: string; date?: string; dateTime?: string }, timeZone: string) =>
+  new Intl.DateTimeFormat("en-GB", { weekday: "long", timeZone: due.date ? "UTC" : timeZone })
+    .format(new Date((due.date ?? due.dateTime) as string))
+    .toLowerCase();
 /** The next day with this number: "the 28th". */
 function dayAhead(day: number, today: Date): string | undefined {
   for (let month = 0; month < 3; month++) {

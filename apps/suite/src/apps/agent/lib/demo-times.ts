@@ -5,18 +5,21 @@ export interface Clock {
   readonly hour: number;
   readonly minute: number;
 }
+const UNITS = "one two three four five six seven eight nine ten eleven twelve".split(" ");
+const TENS = "twenty thirty forty fifty sixty ninety".split(" ");
 const NUMBERS: Record<string, number> = {
   a: 1,
   an: 1,
-  one: 1,
-  two: 2,
-  three: 3,
-  four: 4,
-  five: 5,
-  six: 6,
-  half: 0.5,
+  fifteen: 15,
+  ...Object.fromEntries(UNITS.map((word, at) => [word, at + 1])),
+  twenty: 20,
+  thirty: 30,
+  forty: 40,
+  fifty: 50,
+  sixty: 60,
+  ninety: 90,
 };
-const COUNT = "\\d+(?:\\.\\d+)?|half an|half|an?|one|two|three|four|five|six";
+const COUNT = `\\d+(?:\\.\\d+)?|half an|half|a couple of|an?|(?:${TENS.join("|")})(?:[\\s-]+(?:${UNITS.slice(0, 9).join("|")}))?|fifteen|${UNITS.join("|")}`;
 const HOURS = "(?:hours?|hrs?|h)";
 const MINUTES = "(?:minutes?|mins?|min)";
 /** "for an hour and a half", "2 hour", "1 hour 30 minutes", "for half an hour". */
@@ -24,7 +27,28 @@ const DURATION = new RegExp(
   `(?:\\b(?:for|lasting)\\s+)?\\b(?:(${COUNT})[\\s-]*${HOURS}\\b(?:\\s*(?:and\\s+)?(?:(a half)|(\\d+)\\s*${MINUTES})\\b)?|(${COUNT})[\\s-]*(and a half )?(?:(${HOURS})|${MINUTES})\\b)(?:\\s+long\\b)?`,
   "gi",
 );
-const count = (word = "0") => NUMBERS[word.toLowerCase().split(" ")[0] as string] ?? Number(word);
+/** "45", "forty five", "a couple of". */
+const count = (said = "0") => {
+  const word = said.toLowerCase();
+  if (/couple/.test(word)) return 2;
+  if (/^half/.test(word)) return 0.5;
+  return word.split(/[\s-]+/).reduce((sum, part) => sum + (NUMBERS[part] ?? Number(part)), 0);
+};
+/** Lengths that are written in another way: "1h30", "three quarters of an hour". */
+export const plainLengths = (text: string) =>
+  text
+    .replace(
+      /\b(\d{1,2})h(\d{2})(?:m(?:in(?:ute)?s?)?)?\b/gi,
+      (all, hours: string, minutes: string, at: number) =>
+        /\b(?:at|by|from|to|until|till)\s+$/i.test(text.slice(0, at))
+          ? all
+          : `${hours} hours ${minutes} minutes`,
+    )
+    .replace(/\bthree[\s-]quarters of an hour\b/gi, "45 minutes")
+    .replace(/\b(?:a )?quarter of an hour\b/gi, "15 minutes");
+/** A length that `durationIn` leaves behind: "a few hours", "half-day", "30 to 45 minutes". */
+export const LENGTH_LEFT =
+  /\b(?:few|some|several|many|couple|\p{L}+teen|of an?|(?<!\b(?:in|within|after)\s+)\b\d+)[\s-]+(?:of\s+)?(?:hours?|hrs?|minutes?|mins?)\b|\bhalf[\s-](?:a[\s-])?day\b|\bfor (?:\p{L}+ )?(?:hours|minutes)\b|\b\d+h(?:\d+)?\b/iu;
 
 export interface Duration {
   readonly minutes: number;
@@ -38,6 +62,8 @@ export function durationIn(text: string, first = false): Duration | undefined {
     const start = match.index;
     const end = start + match[0].length;
     if (/\b(?:in|within|after|every)\s+$/i.test(text.slice(0, start))) continue;
+    // "A 30-45 minute meeting" has two lengths. It is left for `LENGTH_LEFT` to find.
+    if (/\d\s*(?:-|–|to|or)\s*$/i.test(text.slice(0, start))) continue;
     if (/^\s+(?:before|after|from|ago|later|earlier)\b/i.test(text.slice(end))) continue;
     // Before the noun: "a 30 minute meeting".
     if (first && !/^(?:(?:an?|the|new|another)\s+)*$/i.test(text.slice(0, start))) return undefined;
@@ -58,6 +84,7 @@ export function durationIn(text: string, first = false): Duration | undefined {
 type Part = "morning" | "afternoon" | "evening" | "night";
 /** What people do in the evening: "dinner at 7". */
 const LATE = /\b(?:dinner|supper|drinks|party|gig|concert|evening|night)\b/i;
+const EARLY = /\b(?:breakfast|morning|sunrise|dawn)\b/i;
 /** "Tomorrow evening", "in the morning", "tonight": which half of the day a bare hour is in. */
 export function dayPart(text: string): { name: Part; rest: string } | undefined {
   const tonight = /\btonight\b/i.exec(text);
@@ -78,7 +105,7 @@ export function dayPart(text: string): { name: Part; rest: string } | undefined 
 const TIME = "(\\d{1,2})(?:[:.](\\d{2}))?\\s*(am|pm|a\\.m\\.|p\\.m\\.)?(?![\\d%£$€]|[:./]\\d)";
 /** A clock with its own half of the day, minutes, or a word before it that a time follows. */
 const RANGE = new RegExp(
-  `\\b(from\\s+|between\\s+|at\\s+)?${TIME}\\s*(?:to|until|till|and|-|–)\\s*${TIME}`,
+  `(?<![\\d-])\\b(from\\s+|between\\s+|at\\s+)?${TIME}\\s*(?:to|until|till|and|-|–)\\s*${TIME}`,
   "i",
 );
 const UNTIL = new RegExp(
@@ -100,7 +127,7 @@ const PLAIN = new RegExp(
 );
 /** Another place's clock, straight after a time. */
 const ZONE =
-  /^\s*(?:\(?(?:utc|gmt|bst|[ecmp][sd]?t|cest|[a-z]{2,4}st)\b|(?:in )?[a-z]+(?: [a-z]+)? time\b)/i;
+  /^\s*(?:\(?(?:utc|gmt|bst|[ecmp][sd]?t|ces?t|eet|msk|hkt|sgt|pkt|nzdt|aedt|[a-z]{2,4}st)\b|(?:in )?[a-z]+(?: [a-z]+)? time\b)/i;
 
 /** An hour as people say it: "at 2" is in the afternoon and "at 9" in the morning. */
 function clock(
@@ -119,9 +146,11 @@ function clock(
     if (hour === 0) return undefined;
     hour = (hour % 12) + (said === "p" ? 12 : 0);
   } else if (hour >= 1 && hour < 12 && !/^0/.test(hours)) {
+    // "Friday night at 1" could be the start of that day or its end.
+    if (part === "night" && hour < 6) return undefined;
     const late = part ? part !== "morning" : hour < 7;
     if (late) hour += 12;
-    // "Tomorrow night at 12" could be the start of that day or its end.
+    // So could "tomorrow night at 12".
   } else if (hour === 12 && (part === "night" || part === "evening")) return undefined;
   return { hour, minute };
 }
@@ -137,6 +166,13 @@ const named = (text: string) =>
     .replace(/\b(at|from|until|till|to|by)\s+(?:noon|midday)\b/gi, "$1 12pm")
     .replace(/\b(until|till|to)\s+midnight\b/gi, "$1 12am");
 
+const HOUR_WORD = UNITS.join("|");
+/** Words of a time that nothing here can read. */
+const TIME_LEFT = new RegExp(
+  `\\b(?:(?:at|by|around|about|from|until|till)\\s+(?:half\\b|(?:${HOUR_WORD})(?=\\s*(?:$|[,.;!?]|o['’]?clock|on|for|with|in|today|tomorrow|next|thirty|fifteen|forty|\\p{L}+day\\b))|\\d{3,4}(?=\\s*(?:$|[,.;!?]|hours|hrs|on|for|with|today|tomorrow|next|\\p{L}+day\\b))|\\d{1,2}h|(?:breakfast|lunch|tea|dinner|bed)[ -]?time|dawn|dusk|sunset|sunrise|noon|midday)|(?:${HOUR_WORD}|thirty|fifteen)\\s*(?:[ap]m\\b|[ap]\\.m\\.|o['’]?clock))`,
+  "iu",
+);
+
 export interface Times {
   readonly from?: Clock;
   readonly to?: Clock;
@@ -151,7 +187,9 @@ export function takeTimes(
   { event, part }: { event: boolean; part?: Part | undefined },
 ): Times | "unread" | undefined {
   const said = named(text);
-  const half = part ?? (event && LATE.test(text) ? "evening" : undefined);
+  const half =
+    part ??
+    (event && EARLY.test(text) ? "morning" : event && LATE.test(text) ? "evening" : undefined);
   if (/\bmidnight\b|\b(?:half|quarter) (?:past|to)\b/i.test(said)) return "unread";
   let rest = said;
   let from: Clock | undefined;
@@ -211,5 +249,7 @@ export function takeTimes(
   }
   // "Until 5pm" has no start, and a second time has no meaning here.
   if ((to && !from) || (event && PLAIN.test(rest))) return "unread";
+  // "At three", "at 1500", "at 15h30", "around lunchtime".
+  if (TIME_LEFT.test(rest)) return "unread";
   return from ? { from, ...(to ? { to } : {}), rest: rest.replace(/\s{2,}/g, " ") } : undefined;
 }

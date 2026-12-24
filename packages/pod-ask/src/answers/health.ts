@@ -76,13 +76,16 @@ function found({ claims }: Context, terms: readonly string[], entries: readonly 
 }
 const startOf = ({ corpus }: Context, entry: Entry) =>
   corpus.calendar.read(fact(entry.item, "started")?.value)?.day;
+const endOf = ({ corpus }: Context, entry: Entry) =>
+  corpus.calendar.read(fact(entry.item, "ends")?.value)?.day;
 /** Those that have every word somewhere: "for hay fever" is in the note of a medication. */
 const mentioning = ({ corpus }: Context, entries: readonly Entry[], terms: readonly string[]) =>
   terms.length ? entries.filter((entry) => corpus.relevance(entry, terms).all) : [];
 
 const MEDICINE =
   /\b(?:medications?|medicines?|meds|medicated|tablets?|pills?|supplements?|prescriptions?|prescribed|doses?|dosage)\b/gu;
-const TAKING = /\b(?:tak(?:e|es|en|ing)|took|due|having|on|miss|missed|skip|skipped)\b/u;
+const TAKING =
+  /\b(?:tak(?:e|es|en|ing)|took|due|had my|having|on|when did i (?:start|stop|begin|finish)|miss|missed|skip|skipped)\b/u;
 const MEDICINE_WORDS = stemmed(
   "medication medications medicine medicines meds medicated tablet tablets pill pills supplement supplements prescription prescriptions prescribed dose doses dosage take taking taken took due daily regular regularly day skip skipped miss missed start started stop stopped time times current morning breakfast lunch lunchtime afternoon evening dinner tonight night bedtime bed before",
 );
@@ -154,7 +157,7 @@ function unknown(
     terms.length > 1 ||
     corpus.knows(term) ||
     // "Do I take the train?" is not about medicine.
-    !/\b(?:do|am) i (?:still )?(?:take|taking|on)(?: any)? (?!(?:the|a|an|my|part|care)\b)[\p{L}-]+(?: \p{L}+)?\W*$/u.test(
+    !/\b(?:do|am) i (?:still )?(?:take|taking|on)(?: any)? (?!(?:the|a|an|my|part|care|with|without|at|before|after|in|on|for|every|each|when|if)\b)[\p{L}-]+(?: \p{L}+)?\W*$/u.test(
       reading.full,
     )
   )
@@ -218,6 +221,8 @@ function marked(
       !due.some((slot) => slot.entry === entry) &&
       !marks.some((mark) => mark.entry === entry) &&
       (startOf(context, entry) ?? "") <= (span.to ?? today) &&
+      // One that ended before then has no dose to mark.
+      (chosen.length === 1 || (endOf(context, entry) ?? "9999") >= (span.from ?? "")) &&
       (chosen.length === 1 || frequency(entry) === 0),
   );
   const counted = single
@@ -284,6 +289,12 @@ function marked(
     understood,
   );
 }
+const ownSchedule = ({ item }: Entry) =>
+  fact(item, "repeats")?.value === "on a schedule of its own";
+const unscheduled = (chosen: readonly Entry[]) => {
+  const own = chosen.filter(ownSchedule);
+  return own.length ? ` Health can't say when ${either(own.map(nameOf))} is due.` : "";
+};
 /** What is due on one day, with what became of it so far. */
 function dueOn(
   { corpus }: Context,
@@ -306,23 +317,33 @@ function dueOn(
     const notes = [dose, period.from === today ? states[state] : ""].filter(Boolean).join(", ");
     return `${nameOf(entry)} at ${clockText(moment.time as string)}${notes ? ` (${notes})` : ""}`;
   });
-  const own = chosen.filter(
-    ({ item }) => fact(item, "repeats")?.value === "on a schedule of its own",
-  );
+  const own = chosen.filter(ownSchedule);
   return result(
     "list",
     `${
       lines.length
         ? `Due ${period.label}: ${listed(lines, 12)}.`
         : `Health has no dose${chosen.length === 1 ? ` of ${nameOf(chosen[0] as Entry)}` : ""} due ${period.label}.`
-    }${own.length ? ` Health can't say when ${either(own.map(nameOf))} is due.` : ""}`,
+    }${unscheduled(chosen)}`,
     due.length ? [...new Set([...due.map(({ entry }) => entry), ...own])] : chosen,
     understood,
   );
 }
-export const medicines: Answerer = (context) => {
+/** "Last night" is the evening before for a dose, though not for sleep, so it is read here. */
+function lastNight(context: Context): Context {
+  const { reading, corpus } = context;
+  if (reading.period || !/\blast night\b/u.test(reading.full)) return context;
+  const day = addDays(corpus.calendar.today, -1);
+  const period = { from: day, to: day, fromTime: "17:00", toTime: "23:59", label: "last night" };
+  return {
+    ...context,
+    reading: { ...reading, period, text: reading.text.replace(/\blast night\b/gu, "") },
+  };
+}
+export const medicines: Answerer = (asked) => {
+  const context = lastNight(asked);
   const { corpus, reading, claims } = context;
-  const { full, period } = reading;
+  const { full } = reading;
   const all = ofType(context, "medication");
   if (!all.length || ELSEWHERE.test(full)) return undefined;
   // "How is the new tablet?" is about a screen.
@@ -337,7 +358,7 @@ export const medicines: Answerer = (context) => {
     !generic &&
     !(
       !terms.length &&
-      /\bwhat (?:do|should) i (?:need to |have to )?take (?:at|before|in|with(?! (?:me|us)\b)|on (?!holiday)|every|each|today|tonight|tomorrow)\b/u.test(
+      /\bwhat (?:do|should) i (?:still )?(?:need to |have to )?(?:still )?take (?:at|before|in|with(?! (?:me|us)\b)|on \p{L}+days\b|every|each|today|tonight|tomorrow)\b/u.test(
         full,
       )
     ) &&
@@ -345,8 +366,10 @@ export const medicines: Answerer = (context) => {
     !(noted.length && /\b(?:do|am) i (?:take|taking|on)\b.*\bfor\b/u.test(full))
   )
     return unknown(context, all, terms);
+  const { period } = reading;
   const { calendar } = corpus;
   const { today } = calendar;
+  if (period?.label === "last night") claims.says(/\blast night\b/gu);
   const day = (entry: Entry, label: string) => calendar.read(fact(entry.item, label)?.value)?.day;
   const ended = (entry: Entry) => (day(entry, "ends") ?? "9999") < today;
   const future = (entry: Entry) => (startOf(context, entry) ?? "") > today;
@@ -398,7 +421,8 @@ export const medicines: Answerer = (context) => {
   }
   if (/\b(?:have|did) i\b.*\b(?:tak(?:e|en)|took|had|miss|missed|skip|skipped)\b/u.test(full)) {
     if (claims.says(/\bhow (?:many(?: times)?|often)\b/gu)) {
-      if (/\bmiss|\bskip/u.test(full)) return marked(context, chosen, slots, doses, understood);
+      if (claims.says(/\b(?:miss|missed|skip|skipped)\b/gu))
+        return marked(context, chosen, slots, doses, understood);
       claims.period();
       const counts = chosen.map((entry) => ({
         entry,
@@ -506,7 +530,7 @@ export const medicines: Answerer = (context) => {
                 6,
               )}.`
             : ""
-        }`,
+        }${unscheduled(chosen)}`,
         [...new Set([...same, ...open].map(({ entry }) => entry))],
         understood,
       );
@@ -561,7 +585,17 @@ export const medicines: Answerer = (context) => {
     `${advice}Health has ${amountOf(due.length, about.length ? "medication" : "current medication")}${then}: ${due
       .toSorted((a, b) => frequency(a) - frequency(b))
       .slice(0, 12)
-      .map((entry) => [nameOf(entry), howTaken(entry)].filter(Boolean).join(", "))
+      .map((entry) => {
+        const over = ended(entry) ? endOf(context, entry) : undefined;
+        const from = future(entry) ? startOf(context, entry) : undefined;
+        const when = over
+          ? `ended ${longDay(over, today)}`
+          : from
+            ? `not started yet, from ${longDay(from, today)}`
+            : "";
+        const line = [nameOf(entry), howTaken(entry)].filter(Boolean).join(", ");
+        return when ? `${line} (${when})` : line;
+      })
       .join("; ")}.${soonText}`,
     due,
     understood,

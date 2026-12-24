@@ -599,6 +599,9 @@ describe("a change that fails after its screen has closed", () => {
     expect(shown("agent's memory")?.description).toContain("Your agent may still use it.");
   });
   it("is reported for permissions, with what still applies", () => {
+    expect(lostPermissions(new mandates.PendingRevocation("x", async () => {})).what).toBe(
+      "latest permissions change in full",
+    );
     expect(lostPermissions(new Error("offline")).detail).toContain(
       "The previous ones still apply.",
     );

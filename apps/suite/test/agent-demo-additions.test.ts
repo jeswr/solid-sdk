@@ -81,10 +81,7 @@ describe("a task", () => {
     ["Add a task to order 2 cakes by Friday", { title: "Order 2 cakes", start: "2026-12-25" }],
     ["Add a task to buy milk tomorrow please", { title: "Buy milk", start: "2026-12-25" }],
     ["Add a task to be on call 24/7", { title: "Be on call 24/7" }],
-    [
-      "Add a task to phone the 9 o'clock club",
-      { title: "Phone the club", start: "2026-12-25T09:00:00.000Z" },
-    ],
+    ["Add a task to phone the 9 o'clock club", { title: "Phone the 9 o'clock club" }],
     [
       "Add a task to clean the garage this weekend",
       { title: "Clean the garage", start: "2026-12-26" },
@@ -92,6 +89,30 @@ describe("a task", () => {
     ["Create a 30 minute task to stretch", { title: "Stretch for 30 minutes" }],
     ["Add a task to call Bob 2 hours after lunch", { title: "Call Bob 2 hours after lunch" }],
     ["Add a task to order 3 to 4 cakes", { title: "Order 3 to 4 cakes" }],
+    [
+      "Add a task to buy 2 tickets for the 7:30 show on Friday",
+      { title: "Buy 2 tickets for the 7:30 show", start: "2026-12-25" },
+    ],
+    ["Add a task to practise from 5 to 6", { title: "Practise from 5 to 6" }],
+    ["Add a task to buy 3pm tickets", { title: "Buy 3pm tickets" }],
+    ["Add a task to read Matthew 5:12", { title: "Read Matthew 5:12" }],
+    ["Add a task to check the 5 March invoice", { title: "Check the 5 March invoice" }],
+    [
+      "Add a task to prepare for the Monday meeting by Friday",
+      { title: "Prepare for the Monday meeting", start: "2026-12-25" },
+    ],
+    [
+      "Add a task to buy Sunday papers tomorrow",
+      { title: "Buy Sunday papers", start: "2026-12-25" },
+    ],
+    ["Add a task to book 2 weeks off", { title: "Book 2 weeks off" }],
+    ["Add a task to call Bob after 5pm tomorrow", { title: "Call Bob after 5pm tomorrow" }],
+    ["Remind me tomorrow to call mum", { title: "Call mum", start: "2026-12-25" }],
+    ["Add a task for Monday: ring Bob", { title: "Ring Bob", start: "2026-12-28" }],
+    [
+      "Add a task to go to the dentist (tomorrow)",
+      { title: "Go to the dentist", start: "2026-12-25" },
+    ],
     // Said as it is, rather than guessed at.
     [
       "Add a task to book flights 3 days before 12 January",
@@ -416,6 +437,14 @@ describe("an event", () => {
       "Create an event called Hike on the 23rd at 1pm",
       { title: "Hike", start: "2027-01-23T13:00:00.000Z", end: "2027-01-23T14:00:00.000Z" },
     ],
+    [
+      "Create an event for a day trip to Bath on Saturday",
+      { title: "A day trip to Bath", start: "2026-12-26" },
+    ],
+    [
+      "Create an event for concert Friday 19:30",
+      { title: "Concert", start: "2026-12-25T19:30:00.000Z", end: "2026-12-25T20:30:00.000Z" },
+    ],
     ["Add an event to my calendar for lunch on Monday", { title: "Lunch", start: "2026-12-28" }],
     [
       "Create an event called Hike tomorrow 9:15 - 10:30",
@@ -424,6 +453,70 @@ describe("an event", () => {
     [
       "Create an event called Hike at 9 tomorrow until 11",
       { title: "Hike", start: "2026-12-25T09:00:00.000Z", end: "2026-12-25T11:00:00.000Z" },
+    ],
+    [
+      "Create a forty-five minute meeting with Bob tomorrow at 9",
+      {
+        title: "Meeting with Bob",
+        start: "2026-12-25T09:00:00.000Z",
+        end: "2026-12-25T09:45:00.000Z",
+      },
+    ],
+    [
+      "Create an event called Call tomorrow at 9 for 1h30",
+      { title: "Call", start: "2026-12-25T09:00:00.000Z", end: "2026-12-25T10:30:00.000Z" },
+    ],
+    [
+      "Create an event called Call tomorrow at 9 for a couple of hours",
+      { title: "Call", start: "2026-12-25T09:00:00.000Z", end: "2026-12-25T11:00:00.000Z" },
+    ],
+    [
+      "Create an event called Call tomorrow at 9 for three quarters of an hour",
+      { title: "Call", start: "2026-12-25T09:00:00.000Z", end: "2026-12-25T09:45:00.000Z" },
+    ],
+    [
+      "Create an event called Call tomorrow at 9 for a quarter of an hour",
+      { title: "Call", start: "2026-12-25T09:00:00.000Z", end: "2026-12-25T09:15:00.000Z" },
+    ],
+    [
+      "Create an event called Happy hour on Friday at 5pm",
+      { title: "Happy hour", start: "2026-12-25T17:00:00.000Z", end: "2026-12-25T18:00:00.000Z" },
+    ],
+    [
+      "Create an event for early morning run on Friday at 6",
+      {
+        title: "Early morning run",
+        start: "2026-12-25T06:00:00.000Z",
+        end: "2026-12-25T07:00:00.000Z",
+      },
+    ],
+    [
+      "Create an event for lunch on 2027-01-05 at 1pm",
+      { title: "Lunch", start: "2027-01-05T13:00:00.000Z", end: "2027-01-05T14:00:00.000Z" },
+    ],
+    [
+      "Create an event for Bob's 40th on Friday at 7pm",
+      { title: "Bob's 40th", start: "2026-12-25T19:00:00.000Z", end: "2026-12-25T20:00:00.000Z" },
+    ],
+    [
+      "Create an event for New Year's Eve party on 31 December at 9pm",
+      {
+        title: "New Year's Eve party",
+        start: "2026-12-31T21:00:00.000Z",
+        end: "2026-12-31T22:00:00.000Z",
+      },
+    ],
+    [
+      "Create an event for a birthday party at 3pm",
+      {
+        title: "A birthday party",
+        start: "2026-12-24T15:00:00.000Z",
+        end: "2026-12-24T16:00:00.000Z",
+      },
+    ],
+    [
+      "Create an event for dentist on Monday 28 December at 3pm",
+      { title: "Dentist", start: "2026-12-28T15:00:00.000Z", end: "2026-12-28T16:00:00.000Z" },
     ],
   ])("is read from “%s”", (text, expected) => {
     expect(read(text)).toEqual({ kind: "event", ...expected });
@@ -468,6 +561,38 @@ it.each([
   ["Create an event called Hike at 9 tomorrow until 11am New York time", "time"],
   ["Add a task to call Bob 3 to 4pm", "time"],
   ["Add a task to call Bob 15:00 to 16:00", "time"],
+  ["Create an event for dentist the day after tomorrow at 2pm", "date"],
+  ["Create an event for dentist two weeks from today at 2pm", "date"],
+  ["Create an event for dentist in a fortnight at 2pm", "date"],
+  ["Create an event for dentist at 3pm on tommorow", "date"],
+  ["Create an event for dentist wednseday at 3pm", "date"],
+  ["Create an event for dentist on 28.12 at 3pm", "date"],
+  ["Create an event for dentist on Valentine's Day at 3pm", "date"],
+  ["Create an event for dentist last Friday at 9am", "date"],
+  ["Create an event for dentist Friday week at 3pm", "date"],
+  ["Create an event for dentist on Tuesday 28 December at 3pm", "date"],
+  ["Create an event for the last Friday of January at 10am", "date"],
+  ["Create an event for lunch next week at 2pm", "date"],
+  ["Add a task to submit form by Tuesday 28 December", "date"],
+  ["Create an event for dentist on Fridays at 10", "repeats"],
+  ["Create an event for dentist on weekdays at 10", "repeats"],
+  ["Add a task to call Bob twice a day", "repeats"],
+  ["Add a task to stretch daily", "repeats"],
+  ["Create an event for coffee with Sunday Adeyemi tomorrow at 3pm", "days"],
+  ["Schedule leave on 29 and 30 December", "days"],
+  ["Create an event for a trip from 8 January at 10am until 11 January", "days"],
+  ["Create an event called Call tomorrow at 9 for a few hours", "time"],
+  ["Create a half-day meeting tomorrow at 9", "time"],
+  ["Create a 30-45 minute meeting with Bob tomorrow at 9", "time"],
+  ["Create an event called Call tomorrow at 3pm CET", "time"],
+  ["Create an event called Call on Friday at three", "time"],
+  ["Create an event called Call on Friday at three pm", "time"],
+  ["Create an event called Call on Friday at half 3", "time"],
+  ["Create an event called Call on Friday at 1500", "time"],
+  ["Create an event called Call on Friday at 15h30", "time"],
+  ["Create an event called Call on Friday around lunchtime", "time"],
+  ["Create an event called Call Friday 7", "time"],
+  ["Create an event called Call on Friday night at 1", "time"],
   // Two half hours and two times: which is it?
   ["Create an event called Run tomorrow for an hour at 9am for 30 minutes", "time"],
   ["Create a 30 minute event called Run tomorrow at 9am for an hour", "time"],
@@ -635,7 +760,7 @@ it("knows a task that was added before by its address, or by its title once it h
   };
   await addTask(store, milk, turn.id, "me");
   const id = (vi.mocked(store.createTask).mock.calls as unknown as string[][])[0]?.[2];
-  const added = (url: string, task: { title?: string; created?: Date }) =>
+  const added = (url: string, task: { title?: string; created?: Date; dueDate?: Date }) =>
     taskAdded(
       {
         listProjects: async () => [{ tracker: {} }, { tracker: { stateStore: "x" } }],
@@ -654,6 +779,10 @@ it("knows a task that was added before by its address, or by its title once it h
   ).resolves.toBe(true);
   await expect(
     added("https://pod.example/a.ttl", { title: "Buy milk", created: earlier }),
+  ).resolves.toBe(false);
+  // "Buy milk on Friday", asked for in another message, is another task.
+  await expect(
+    added("https://pod.example/a.ttl", { title: "Buy milk", created: later, dueDate: later }),
   ).resolves.toBe(false);
   await expect(added("https://pod.example/a.ttl", { title: "Buy milk" })).resolves.toBe(false);
   await expect(added("https://pod.example/a.ttl", { title: "Rest", created: later })).resolves.toBe(

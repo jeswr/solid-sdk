@@ -29,7 +29,11 @@ import { useAgentClock } from "./use-agent-clock";
 /** For the shell's message, when the screen that made the change is gone. A signature is made again there, never from a message. */
 export const lostPermissions = (failure: unknown): Unsaved => ({
   app: "Agent",
-  what: "agent's permissions",
+  // An unfinished change is not a lost one: the new permissions may already apply.
+  what:
+    failure instanceof PendingRevocation
+      ? "latest permissions change in full"
+      : "agent's permissions",
   detail:
     failure instanceof PendingRevocation
       ? `${failure.message} Open Permissions in Agent.`

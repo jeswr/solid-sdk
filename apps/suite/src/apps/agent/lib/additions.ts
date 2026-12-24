@@ -42,28 +42,35 @@ export interface AddedTasks {
   listTasks(stateStore: string): Promise<
     readonly {
       url: string;
-      task: { title?: string | undefined; created?: Date | undefined };
+      task: {
+        title?: string | undefined;
+        created?: Date | undefined;
+        dueDate?: Date | undefined;
+      };
     }[]
   >;
 }
 const taskId = (turn: string) => `agent-${bytesToHex(sha256(utf8ToBytes(turn))).slice(0, 32)}`;
 /**
  * Whether the task from this message is in Tasks. Moving a task to another project gives it a new
- * address, so there it is known by its title and by being newer than the message.
+ * address, so there it is known by its title, its date and by being newer than the message.
  */
 export async function taskAdded(
   store: AddedTasks,
-  { title }: Addition,
+  { title, start }: Addition,
   turn: Pick<ConversationTurn, "id" | "createdAt">,
 ): Promise<boolean> {
   const asked = Date.parse(turn.createdAt);
+  const due = start ? startOf(start).getTime() : undefined;
   for (const { tracker } of await store.listProjects()) {
     const tasks = tracker.stateStore ? await store.listTasks(tracker.stateStore) : [];
     if (
       tasks.some(
         ({ url, task }) =>
           url.endsWith(`/${taskId(turn.id)}.ttl`) ||
-          (task.title === title && (task.created?.getTime() ?? 0) >= asked),
+          (task.title === title &&
+            task.dueDate?.getTime() === due &&
+            (task.created?.getTime() ?? 0) >= asked),
       )
     )
       return true;

@@ -582,6 +582,47 @@ describe("what has not happened yet, and what nobody marked", () => {
       "Vitamin B12",
     );
   });
+  it("says which of the medications in a list have ended or not started", () => {
+    const [iron, , , , amoxicillin] = medications as [PodItem, PodItem, PodItem, PodItem, PodItem];
+    const zinc = medicine("Zinc", {}, { repeats: "every day", started: "2027-01-05" });
+    expect(ask("Do I take iron, amoxicillin and zinc?", [iron, amoxicillin, zinc]).text).toBe(
+      "Health has three medications: Iron, 1 tablet, every day at 08:00 and 20:00; Amoxicillin, 1 capsule, every day at 09:00 (ended Thursday 8 October); Zinc, every day (not started yet, from Tuesday 5 January).",
+    );
+    // An older record of the same name has no dose to mark.
+    const old = medicine(
+      "Iron",
+      {},
+      { repeats: "every day", started: "2026-08-01", ends: "2026-09-01" },
+    );
+    expect(ask("Did I take my iron today?", [iron, old]).text).toBe(
+      "Marked as taken today, Wednesday 23 December: Iron at 08:02. Still to come: Iron at 20:00.",
+    );
+  });
+  it.each([
+    [
+      "Did I take my tablets last night?",
+      "Marked as skipped: Iron at 20:00. Health has no dose of Vitamin D marked for then.",
+    ],
+    ["When did I start vitamin D?", "You started Vitamin D on Sunday 1 November."],
+    [
+      "Have I had my iron today?",
+      "Marked as taken today, Wednesday 23 December: Iron at 08:02. Still to come: Iron at 20:00.",
+    ],
+  ])("answers %s", (question, text) => {
+    expect(ask(question, medications).text).toBe(text);
+  });
+  it("answers what is still to take, and leaves food and Friday's packing alone", () => {
+    expect(ask("What do I still need to take today?", medications).text).toMatch(/^Due today/u);
+    expect(ask("How many doses did I miss in December?", medications).text).toMatch(/^Marked as/u);
+    expect(ask("Which tablets do I take with food?", medications).text).not.toContain("called");
+    expect(ask("What should I take on Friday?", medications).text).toMatch(/^I didn't understand/u);
+  });
+  it("says that a next dose leaves out what has a schedule of its own", () => {
+    const own = medicine("Cream", {}, { repeats: "on a schedule of its own" });
+    expect(ask("What's my next dose?", [...medications, own]).text).toMatch(
+      /Health can't say when Cream is due\.$/u,
+    );
+  });
   it("leaves out jabs, runs and readings that are dated in the future", () => {
     const future = [
       make("health", "Flu", { date: "2027-10-12", also: { type: "immunisation" } }),
