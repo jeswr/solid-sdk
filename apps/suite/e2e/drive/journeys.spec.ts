@@ -3,7 +3,14 @@
 // look through files, move, delete and take it back, and the same with a thumb.
 import { mkdir, writeFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
-import { type Browser, expect, type Locator, type Page, test } from "@playwright/test";
+import {
+  type Browser,
+  expect,
+  type Locator,
+  type Page,
+  type TestInfo,
+  test,
+} from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
 
 test.beforeEach(({ page }) => seedDemoSession(page, { story: true }));
@@ -24,7 +31,7 @@ async function accessible(page: Page) {
   expect(violations.filter((v) => v.impact === "serious" || v.impact === "critical")).toEqual([]);
 }
 /** A touch screen the size of a phone, whatever the project runs at. */
-async function phone(browser: Browser, info: { project: { use: { baseURL?: string } } }) {
+async function phone(browser: Browser, info: TestInfo) {
   const context = await browser.newContext({
     baseURL: info.project.use.baseURL as string,
     hasTouch: true,
