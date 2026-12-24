@@ -1290,6 +1290,7 @@ final class SecureStoreTests: XCTestCase {
             wait(for: [decrypting], timeout: 2)
             // The bridge records this on the calling thread before enqueuing prompt cleanup.
             if trigger == "navigation" { cancellation.documentChanged() }
+            else if trigger == "background" { cancellation.paused() }
             else { cancellation.cancel(key: trigger == "remove" ? "a" : nil) }
             queue.async { self.store.cancelInvalidated() }
             resume.signal()
@@ -1316,6 +1317,37 @@ final class SecureStoreTests: XCTestCase {
         cancellation.deliver(current, .success(read)) { result in
             XCTAssertEqual(try? result.get().value, "token")
         }
+    }
+
+    /// sst-5rq8: leaving the app while it opens made a signed-in person look signed out.
+    func testBackgroundingKeepsReadsThatNeedNoPromptAndEndsThoseThatDo() throws {
+        _ = try set()
+        let ungated = cancellation.ticket(key: "a")
+        cancellation.paused()
+        let kept = expectation(description: "read without a prompt")
+        queue.sync {
+            store.get(key: "a", ticket: ungated) { result in
+                XCTAssertEqual(try? result.get().value, "token")
+                kept.fulfill()
+            }
+        }
+        wait(for: [kept], timeout: 2)
+        XCTAssertTrue(authenticator.sessions.isEmpty)
+
+        // The record needs a prompt by the time it is read: none appears for a read from before.
+        let before = cancellation.ticket(key: "a")
+        _ = try set(gated: true, version: 1)
+        cancellation.paused()
+        let ended = expectation(description: "read that would prompt")
+        queue.sync {
+            store.get(key: "a", ticket: before) { result in
+                assertFailure(result, .cancelled)
+                ended.fulfill()
+            }
+        }
+        wait(for: [ended], timeout: 2)
+        XCTAssertTrue(authenticator.sessions.isEmpty)
+        XCTAssertEqual(keys.unwraps, 0)
     }
 
     func testDocumentGenerationRejectsAnUnlockedResultWaitingForBridgeDelivery() throws {
