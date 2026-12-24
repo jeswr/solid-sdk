@@ -3,7 +3,7 @@ import { createElement as h, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 import { MusicApp } from "../src/apps/music/components/music-app";
-import { albumHref, artistHref, playlistHref } from "../src/apps/music/lib/navigation";
+import { albumHref, artistHref, playlistHref, songHref } from "../src/apps/music/lib/navigation";
 import { encodeRef } from "../src/lib/refs";
 
 vi.mock("@/components/interim-shell/suite-frame", () => ({
@@ -56,4 +56,11 @@ it("keeps the shared Music sidebar renderable with a non-HTTP playlist identity"
   expect(markup).toContain('href="/music/playlists"');
   expect(markup).toContain("Imported playlist");
   expect(markup).not.toContain("urn:playlist:123");
+});
+
+it("leads from a song to its album, or to the list that someone shared it in", () => {
+  const albumId = "https://pod.test/music/albums/a.ttl#it";
+  const shared = "https://friend.test/music/shared/0123456789abcdef/";
+  expect(songHref({ albumId })).toBe(albumHref(albumId));
+  expect(songHref({ albumId, shared })).toBe(`/music/shared/${encodeRef(shared)}`);
 });

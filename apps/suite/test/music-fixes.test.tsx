@@ -35,6 +35,7 @@ import { settleCopies } from "../src/lib/session/device-databases";
 import { leavingNeedsWarning } from "../src/shell/lib/leave-warning";
 
 vi.stubGlobal("matchMedia", window.matchMedia);
+vi.stubGlobal("FormData", window.FormData);
 // The sliders look for the form around them.
 vi.stubGlobal("HTMLFormElement", window.HTMLFormElement);
 vi.stubGlobal(
@@ -446,6 +447,39 @@ it("deletes a playlist at once and brings it back with Undo", async () => {
     { id, name: "Mix", description: "For Sunday", tracks: tracks().map((track) => track.id) },
   ]);
   expect(music.snapshot?.playlists).toHaveLength(1);
+});
+
+it("corrects a song's track and disc number, and says when they are no numbers", async () => {
+  await open(h(MusicScreen, { view: "tracks" }));
+  const song = tracks()[1] as MusicTrack;
+  const trigger = named(`More actions for ${song.title}`);
+  await act(async () => trigger.focus());
+  await key(trigger, "ArrowDown");
+  await key(named("Edit details…"), "Enter");
+  await vi.waitFor(() => expect(document.querySelector('input[name="track"]')).not.toBeNull());
+  const field = (name: string) =>
+    document.querySelector<HTMLInputElement>(`input[name="${name}"]`) as HTMLInputElement;
+  const save = () =>
+    act(async () =>
+      field("track").form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
+    );
+  expect([field("track").value, field("disc").value]).toEqual(["", ""]);
+  for (const wrong of ["0", "2/9", "first", "-1", "1.5"]) {
+    field("track").value = wrong;
+    await save();
+    expect(document.querySelector('[role="dialog"] [role="alert"]')?.textContent).toContain(
+      "whole numbers from 1",
+    );
+  }
+  field("track").value = "07";
+  field("disc").value = "2";
+  await save();
+  await settled();
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(tracks().find(({ id }) => id === song.id)).toMatchObject({
+    trackNumber: 7,
+    discNumber: 2,
+  });
 });
 
 it("takes a deleted song out of the queue and a new title into it", async () => {

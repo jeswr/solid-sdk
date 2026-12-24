@@ -827,7 +827,9 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
         snapshot?.library.tracks.find((track) => track.id === id);
       const seen = (snapshot: MusicSnapshot) => {
         const now = track(snapshot);
-        return now && [now.title, now.artist, now.albumTitle, now.genre];
+        return (
+          now && [now.title, now.artist, now.albumTitle, now.genre, now.trackNumber, now.discNumber]
+        );
       };
       return mutate(
         { id, part: "details", what: named("song", track(baseline.current)?.title), seen },

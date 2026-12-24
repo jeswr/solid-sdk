@@ -29,6 +29,9 @@ export interface TrackDetails {
   /** Who the album belongs to. Left out, it stays as it was or follows the song's artist. */
   albumArtist?: string;
   genre: string;
+  /** Its place on the album. Undefined takes the number away; left out, it stays as it was. */
+  track?: number | undefined;
+  disc?: number | undefined;
 }
 export interface AlbumDetails {
   title: string;
@@ -37,6 +40,9 @@ export interface AlbumDetails {
   /** A new picture, when one was chosen. */
   cover?: Blob | undefined;
 }
+
+/** A track number is written as the first of these and read from any. */
+const TRACK_NUMBERS = [`${S}trackNumber`, `${S}position`, `${MO}track_number`] as const;
 
 /** Documents changed together, each read once and saved once. */
 function workspace(fetch: typeof globalThis.fetch, storage: string) {
@@ -107,6 +113,15 @@ export async function editTrack(
   ].map((value) => value.trim()) as [string, string, string, string];
   if (title !== known?.title) track.title = title;
   if (genre !== (known?.genre ?? "")) track.genre = genre || undefined;
+  const place = [
+    [details.track, "track", known?.trackNumber, TRACK_NUMBERS],
+    [details.disc, "disc", known?.discNumber, [`${S}discNumber`]],
+  ] as const;
+  for (const [number, name, former, terms] of place) {
+    if (!(name in details) || number === former) continue;
+    for (const term of terms) track.clear(term);
+    if (number !== undefined) track.writeString(terms[0], String(number));
+  }
   let artistId = track.artists[0]?.iri;
   if (artist !== known?.artist) {
     artistId = artistIn(library, doc, artist);

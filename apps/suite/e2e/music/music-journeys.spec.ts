@@ -382,3 +382,38 @@ test("an album gets a new cover from a picture on this device", async ({ page })
   await page.reload();
   await expect.poll(size).toEqual([1000, 1000]);
 });
+
+test("a song with a corrected track or disc number moves to its place on the album", async ({
+  page,
+}) => {
+  await page.goto("/music/albums");
+  await page
+    .locator(".mus-content")
+    .getByRole("link", { name: /Soft Horizons/ })
+    .first()
+    .click();
+  await expect(page.getByRole("heading", { level: 1, name: "Soft Horizons" })).toBeVisible();
+  await loaded(page);
+  const before = await titles(rows(page));
+  const dialog = page.getByRole("dialog", { name: "Edit song", exact: true });
+  const number = dialog.getByRole("textbox", { name: "Track number", exact: true });
+  await menu(page, rows(page).first(), "Edit details…");
+  await expect(number).toHaveValue("1");
+  await number.fill("one");
+  await dialog.getByRole("button", { name: /^Save/ }).click();
+  await expect(dialog.getByRole("alert")).toContainText("whole numbers from 1");
+  await number.fill("9");
+  await dialog.getByRole("button", { name: /^Save/ }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(rows(page).locator("strong")).toHaveText([...before.slice(1), before[0] as string]);
+
+  // On a disc of its own it comes last, under a heading for each disc.
+  await menu(page, rows(page).first(), "Edit details…");
+  await dialog.getByRole("textbox", { name: "Disc number", exact: true }).fill("2");
+  await dialog.getByRole("button", { name: /^Save/ }).click();
+  await expect(rows(page).last().locator("strong")).toHaveText(before[1] as string);
+  await expect(page.getByText("Disc 2", { exact: true })).toBeVisible();
+  await expect(page.locator(".mus-save")).toBeHidden();
+  await page.reload();
+  await expect(rows(page).last().locator("strong")).toHaveText(before[1] as string);
+});

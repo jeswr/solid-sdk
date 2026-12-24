@@ -119,6 +119,60 @@ describe("correcting the library", () => {
     expect(after.tracks.find((track) => track.id === song.id)?.albumId).toBe(target?.id);
   });
 
+  it("puts a song at its corrected place on the album, and only there", async () => {
+    const { pod, load, library } = await open();
+    const song = titled(library.tracks, "Morning Glass");
+    const same = {
+      title: song.title,
+      artist: song.artist,
+      album: song.albumTitle,
+      genre: song.genre ?? "",
+    };
+    const album = async () => {
+      const { albums } = await load();
+      const { tracks } = albums.find(({ id }) => id === song.albumId) as (typeof albums)[number];
+      return tracks.map(({ title }) => title);
+    };
+    const [first, second, third, fourth, fifth] = await album();
+    expect(first).toBe("Morning Glass");
+    await editTrack(pod.fetch, root, library, song.id, { ...same, track: 3, disc: 1 });
+    // Two songs with one number go by their titles until the other one is corrected too.
+    expect((await album()).slice(0, 1)).toEqual([second]);
+    expect((await album()).slice(1, 3).toSorted()).toEqual([first, third].toSorted());
+    await editTrack(pod.fetch, root, await load(), song.id, { ...same, track: 1, disc: 2 });
+    expect(await album()).toEqual([second, third, fourth, fifth, first]);
+    // Other details leave the numbers alone, and an empty field takes them away.
+    await editTrack(pod.fetch, root, await load(), song.id, { ...same, genre: "Jazz" });
+    expect(titled((await load()).tracks, "Morning Glass")).toMatchObject({
+      trackNumber: 1,
+      discNumber: 2,
+    });
+    await editTrack(pod.fetch, root, await load(), song.id, {
+      ...same,
+      track: undefined,
+      disc: undefined,
+    });
+    const bare = titled((await load()).tracks, "Morning Glass");
+    expect([bare.trackNumber, bare.discNumber]).toEqual([undefined, undefined]);
+    expect((await album()).at(-1)).toBe(first);
+  });
+
+  it("replaces a track number that came in other words", async () => {
+    const { pod, load } = await open();
+    const url = await put(pod, "tracks/elsewhere", (dataset, url) => {
+      const track = new Track(`${url}#it`, dataset).stampType();
+      track.title = "Elsewhere";
+      track.writeString("https://schema.org/position", "7");
+      track.writeString("http://purl.org/ontology/mo/track_number", "7");
+    });
+    const song = titled((await load()).tracks, "Elsewhere");
+    expect(song.trackNumber).toBe(7);
+    const details = { title: song.title, artist: song.artist, album: song.albumTitle, genre: "" };
+    await editTrack(pod.fetch, root, await load(), song.id, { ...details, track: 2 });
+    expect(titled((await load()).tracks, "Elsewhere").trackNumber).toBe(2);
+    expect(await (await pod.fetch(url)).text()).not.toMatch(/"7"/u);
+  });
+
   it("keeps the cover when a song's artist is corrected, and can clear its genre", async () => {
     const { pod, load, library } = await open();
     const song = titled(library.tracks, "Morning Glass");

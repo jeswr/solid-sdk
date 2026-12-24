@@ -127,6 +127,11 @@ function Field({
   );
 }
 const text = (form: FormData, name: string) => String(form.get(name) ?? "").trim();
+/** A place on an album: undefined when it is left empty, null when it is no such number. */
+const placeOf = (form: FormData, name: string): number | undefined | null => {
+  const value = text(form, name);
+  return value ? (/^0*[1-9]\d*$/u.test(value) ? Number(value) : null) : undefined;
+};
 const SAVE_FAILED = "Couldn’t save your changes. Try again.";
 
 export function EditTrack({ track, ...dialog }: ControlledDialog & { track: MusicTrack }) {
@@ -151,7 +156,12 @@ export function EditTrack({ track, ...dialog }: ControlledDialog & { track: Musi
         };
         if (!details.title || !details.artist || !details.album)
           return "Enter a title, artist and album.";
-        return (await music.editTrack(track.id, details)) ? undefined : SAVE_FAILED;
+        const [number, disc] = [placeOf(form, "track"), placeOf(form, "disc")];
+        if (number === null || disc === null)
+          return "Enter the track and disc as whole numbers from 1, or leave them empty.";
+        return (await music.editTrack(track.id, { ...details, track: number, disc }))
+          ? undefined
+          : SAVE_FAILED;
       }}
     >
       {(error, errorId) => (
@@ -165,6 +175,26 @@ export function EditTrack({ track, ...dialog }: ControlledDialog & { track: Musi
           <Field name="artist" label="Artist" value={track.artist} />
           <Field name="album" label="Album" value={track.albumTitle} />
           <Field name="albumArtist" label="Album artist" value={albumArtist} />
+          <div className="mus-form-pair">
+            <div>
+              <Field
+                name="track"
+                label="Track number"
+                value={String(track.trackNumber ?? "")}
+                inputMode="numeric"
+                maxLength={4}
+              />
+            </div>
+            <div>
+              <Field
+                name="disc"
+                label="Disc number"
+                value={String(track.discNumber ?? "")}
+                inputMode="numeric"
+                maxLength={4}
+              />
+            </div>
+          </div>
           <Field name="genre" label="Genre" value={track.genre ?? ""} />
         </>
       )}

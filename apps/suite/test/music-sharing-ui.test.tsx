@@ -9,6 +9,7 @@ import { MusicScreen } from "../src/apps/music/components/music-screen";
 import { SharedListScreen } from "../src/apps/music/components/shared-list";
 import { SharedWithYou } from "../src/apps/music/components/shared-with-you";
 import { CopyingStatus } from "../src/apps/music/components/sharing-status";
+import { loadHistory } from "../src/apps/music/lib/data/history";
 import { loadLibrary } from "../src/apps/music/lib/data/library";
 import { listPlaylists } from "../src/apps/music/lib/data/playlists";
 import { sharedFolder, sharedHref } from "../src/apps/music/lib/shared/address";
@@ -58,6 +59,7 @@ const mocks = vi.hoisted(() => ({
   session: undefined as unknown,
   path: "/music",
   load: vi.fn(),
+  audio: (_status: Partial<AudioStatus>) => {},
   items: [] as { url: string; name: string; sharedBy?: string }[],
   hidden: new Set<string>(),
   dialog: undefined as DialogProps | undefined,
@@ -104,6 +106,7 @@ vi.mock("../src/apps/music/lib/browser/audio", () => ({
   mediaSession: () => () => {},
   createAudioEngine: (_fetch: unknown, _root: unknown, update: (status: AudioStatus) => void) => {
     const now = { elapsed: 0, duration: 0, listened: 0, error: "", loading: false };
+    mocks.audio = (status) => update({ ...now, playing: true, wantsPlay: true, ...status });
     return {
       prime: vi.fn(),
       load: async (url: string) => {
@@ -392,6 +395,10 @@ it("opens a friend's list and plays it, with the friend's songs in the usual que
     "Last Bend Before Home",
   ]);
   await until(() => expect(named("Pause Two Lane Morning")).toBeTruthy());
+  // The listening history is about the person's own library.
+  await act(async () => mocks.audio({ elapsed: 140, duration: 141, listened: 140 }));
+  await act(async () => {});
+  expect(await loadHistory(own.http, storage, new Date())).toEqual([]);
   await click(named("Pause Two Lane Morning"));
   await until(() => expect(player.active).toBe(false));
   // A change to the person's own library doesn't take them out of the queue.

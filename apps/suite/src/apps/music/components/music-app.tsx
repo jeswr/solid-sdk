@@ -29,7 +29,7 @@ import {
   Users,
 } from "lucide-react";
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { lazy, type ReactNode, Suspense } from "react";
 import { useRoutePathname } from "@/lib/route-params";
 import { type PodSession, PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
@@ -44,9 +44,12 @@ import { useMusicSearchItems } from "../state/use-search-items";
 import { AddingStatus, AddMenu, AddMusicProvider } from "./add-files";
 import { MusicPlayer } from "./player";
 import { CreatePlaylist } from "./playlist-dialogs";
-import { SharedWithYou } from "./shared-with-you";
 import { CopyingStatus } from "./sharing-status";
 
+// The suite's list of shared things reads the inbox, for which the library doesn't wait.
+const SharedWithYou = lazy(() =>
+  import("./shared-with-you").then(({ SharedWithYou }) => ({ default: SharedWithYou })),
+);
 const navigation = [
   ["Home", "/music", House],
   ["Songs", "/music/tracks", Music2],
@@ -112,7 +115,9 @@ function Sidebar({ session }: { session: PodSession }) {
           </li>
         ))}
       </ul>
-      <SharedWithYou session={session} />
+      <Suspense fallback={null}>
+        <SharedWithYou session={session} />
+      </Suspense>
       <div className="mus-sidebar-foot">
         <Settings />
       </div>

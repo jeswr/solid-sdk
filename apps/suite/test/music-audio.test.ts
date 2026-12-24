@@ -563,3 +563,21 @@ it("does not begin a song that was stopped at the moment its last part arrived",
   }
   expect(URL.createObjectURL).not.toHaveBeenCalled();
 });
+
+it("reads each file from the folder that it belongs to, and nothing outside that", async () => {
+  const theirs = "https://friend.test/music/shared/0123456789abcdef/";
+  const asked: string[] = [];
+  const engine = createAudioEngine(
+    async (input) => {
+      asked.push(String(input));
+      return new Response(sampleWav(), { headers: { "content-type": "audio/wav" } });
+    },
+    (url) => (url.startsWith(theirs) ? theirs : root),
+    () => {},
+    () => {},
+  );
+  disposals.push(engine.dispose);
+  await engine.load(`${theirs}a.wav`);
+  await engine.load("https://elsewhere.test/a.wav").catch(() => {});
+  expect(asked).toEqual([`${theirs}a.wav`]);
+});

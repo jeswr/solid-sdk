@@ -819,6 +819,15 @@ a.mus-menu-link {
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
 }
+.mus-form-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-3);
+}
+.mus-form-pair > div {
+  display: grid;
+  gap: inherit;
+}
 .mus-form [data-slot="dialog-footer"] {
   margin-top: var(--space-4);
 }

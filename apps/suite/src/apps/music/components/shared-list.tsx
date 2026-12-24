@@ -464,6 +464,7 @@ function Songs({
     );
   };
   const album = list.albums.find(({ key }) => key === LIST_KEY);
+  const discs = album && new Set(tracks.map(({ discNumber }) => discNumber ?? 1)).size > 1;
   // An album by one artist has named them already.
   const credited = !album || new Set(tracks.map(({ artist }) => artist)).size > 1;
   return (
@@ -487,7 +488,10 @@ function Songs({
           // Phones play a song with a tap anywhere on its row; a mouse needs a double click.
           if (matchMedia("(max-width: 639px), (pointer: coarse)").matches !== double) toggle();
         };
-        return (
+        const disc = track.discNumber ?? 1;
+        const heading =
+          discs && disc !== (tracks[index - 1]?.discNumber ?? (index ? 1 : undefined));
+        const row = (
           // biome-ignore lint/a11y/useKeyWithClickEvents: The Play button in the row does the same for the keyboard.
           <li
             // A playlist can hold a song twice, and never changes places by itself.
@@ -506,7 +510,7 @@ function Songs({
           >
             <span className="mus-row-lead">
               <span className="mus-number" aria-hidden="true">
-                {active ? <AudioLines size={16} /> : index + 1}
+                {active ? <AudioLines size={16} /> : (album && track.trackNumber) || index + 1}
               </span>
               {playable && (
                 <IconButton
@@ -561,6 +565,14 @@ function Songs({
             </DropdownMenu>
           </li>
         );
+        return heading
+          ? [
+              <li key={`disc ${disc}`} className="mus-disc">
+                Disc {disc}
+              </li>,
+              row,
+            ]
+          : row;
       })}
       {drawn < tracks.length && <li ref={end} className="mus-rows-end" aria-hidden="true" />}
     </ol>
