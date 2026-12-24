@@ -96,8 +96,13 @@ set-ups with ACP; the nightly gate runs every journey on all five combinations b
 
 Nightly: 7, 7 with ACP, 7 with subdomains, 8, and 8 with ACP. `e2e/live/known-gaps.ts` lists what is
 expected to fail where. Such a journey still runs, and fails the run once it passes, so remove its
-entry with the fix. Node Solid Server is not in the list: no suite app can sign in there
+entry with the fix. Requests for access (`e2e/live/access-requests.spec.ts`) can only be answered where
+the owner can read every access rule above their storage. On ACP that means a hostname per pod, so with
+pods under one root that journey checks that the owner is pointed to Share instead.
+Node Solid Server is not in the list: no suite app can sign in there
 (`scripts/sign-in-live/README.md` says why).
+
+Asking for access is on by default. `NEXT_PUBLIC_SUITE_CAPS='{"accessRequests":false}'` turns it off.
 
 ### Journeys on a hosted service
 

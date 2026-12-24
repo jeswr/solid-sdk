@@ -624,6 +624,27 @@ describe("errors and capabilities", () => {
     }
   });
 
+  it.each([
+    "The server's root access rules are unreadable",
+    "The server's parent access rules can't be checked",
+  ])("points to Share where answers can't be kept private (%s)", (reason) => {
+    const refusal = Object.assign(new Error(`${reason} at https://pod.test/: https://pod.test/`), {
+      name: "RoleError",
+      code: "invalid-response",
+    });
+    expect(reviewError(refusal, true)).toEqual({
+      kind: "error",
+      category: "unsupported",
+      message:
+        "Requests can't be approved on this storage. Open the item and choose Share to give this person access.",
+      retry: false,
+    });
+    expect(reviewError(refusal, false)).toMatchObject({
+      message: "Requests can't be answered on this storage.",
+      retry: false,
+    });
+  });
+
   it("reads request capabilities from overrides, falling back to the public caps", () => {
     expect(requestCaps({})).toEqual({ accessRequests: true, grantExpiry: false });
     expect(requestCaps({}, '{"accessRequests":false}')).toEqual({

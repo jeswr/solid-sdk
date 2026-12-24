@@ -564,6 +564,17 @@ export function reviewError(error: unknown, approve: boolean, online = true): Re
         message: "Sharing this would lock you out of your own data, so nothing was changed.",
         retry: false,
       };
+    // Answers are only recorded where nobody else can read them. A server that keeps several
+    // people's storage may hide its own rules from them, so that can't be checked there.
+    if (/^The server's (root|parent) access rules/.test(error.message))
+      return {
+        kind: "error",
+        category: "unsupported",
+        message: approve
+          ? "Requests can't be approved on this storage. Open the item and choose Share to give this person access."
+          : "Requests can't be answered on this storage.",
+        retry: false,
+      };
     if (error.code !== "conflict") console.error("Access request decision failed", error);
     return {
       kind: "error",

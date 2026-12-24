@@ -9,6 +9,10 @@ import { expect, pageErrors, type SignedIn, settled, signedIn } from "./people";
 test.beforeEach(() => markKnownGap(test.info()));
 test.afterEach(() => expect(pageErrors.splice(0)).toEqual([]));
 
+const { SUITE_CSS_ACCESS, SUITE_CSS_PODS } = process.env;
+/** Pods under one ACP root can't read its rules, so an owner's answers can't be kept private. */
+const NO_ANSWERS = SUITE_CSS_ACCESS === "acp" && SUITE_CSS_PODS !== "subdomain";
+
 test.describe("asking for access", () => {
   // Two people throughout, and the first test turns requests on for the owner.
   test.describe.configure({ mode: "serial" });
@@ -42,11 +46,19 @@ test.describe("asking for access", () => {
     await page.close();
     return link;
   }
+  /** Agrees to open someone else's item; Photos asks first when it is kept on another host. */
+  async function withAccount(page: Page) {
+    const account = page.getByRole("button", { name: "Open with your account", exact: true });
+    const elsewhere = page.getByRole("button", { name: "Open photo", exact: true });
+    await account.or(elsewhere).first().waitFor();
+    if (await elsewhere.isVisible()) await elsewhere.click();
+    await account.click();
+  }
   /** Bob opens a link with his account, and is offered a way to ask. */
   async function refused(link: string): Promise<Page> {
     const page = await bob.context.newPage();
     await page.goto(link);
-    await page.getByRole("button", { name: "Open with your account", exact: true }).click();
+    await withAccount(page);
     await expect(page.getByRole("form", { name: "Request access" })).toBeVisible();
     return page;
   }
@@ -90,7 +102,7 @@ test.describe("asking for access", () => {
     });
     await owner.close();
     await openNotice(theirs, `You can now open ${title}`);
-    await theirs.getByRole("button", { name: "Open with your account", exact: true }).click();
+    await withAccount(theirs);
   }
 
   test("an owner who has nowhere to be asked is told, and turns requests on", async () => {
@@ -123,7 +135,45 @@ test.describe("asking for access", () => {
     await theirs.close();
   });
 
+  test("where answers can't be kept private, the owner is pointed to Share", async () => {
+    test.skip(!NO_ANSWERS, "this server lets owners answer requests");
+    test.slow();
+    const theirs = await refused(await privateDocument("Allotment rota", "Alice: Mondays"));
+    await ask(theirs);
+    await sent(theirs);
+    const title = `${bob.person.name} would like to view Allotment rota`;
+    const page = await review(title);
+    const request = page.getByRole("dialog", { name: title });
+    await expect(request).toContainText(
+      "Requests can't be approved on this storage. Open the item and choose Share to give this person access.",
+    );
+    await expect(request.getByRole("button", { name: "Approve", exact: true })).toBeDisabled();
+    const opened = page.waitForEvent("popup");
+    await request.getByRole("link", { name: /^Allotment rota/ }).click();
+    const document = await opened;
+    await document.getByRole("button", { name: "Share", exact: true }).click();
+    const dialog = document.getByRole("dialog");
+    const picker = dialog.getByRole("combobox", { name: "Add people", exact: true });
+    await picker.fill(bob.person.webId);
+    await picker.press("Enter");
+    await dialog.getByRole("button", { name: "Add", exact: true }).click();
+    await expect(
+      dialog
+        .getByRole("region", { name: "People with access", exact: true })
+        .getByRole("listitem")
+        .filter({ hasText: bob.person.name }),
+    ).toBeVisible({ timeout: 45_000 });
+    await dialog.getByRole("button", { name: "Done", exact: true }).click();
+    await theirs.reload();
+    await theirs.getByRole("button", { name: "Open with your account", exact: true }).click();
+    await expect(theirs.getByText("Alice: Mondays")).toBeVisible();
+    await page.close();
+    await document.close();
+    await theirs.close();
+  });
+
   test("a document: asked for, approved from the notice, and opened to edit", async () => {
+    test.skip(NO_ANSWERS, "answers can't be kept private here");
     test.slow();
     const link = await privateDocument("Allotment rota", "Alice: Mondays");
     const theirs = await refused(link);
@@ -175,6 +225,7 @@ test.describe("asking for access", () => {
   });
 
   test("a document: asked for and denied, and still shut", async () => {
+    test.skip(NO_ANSWERS, "answers can't be kept private here");
     const link = await privateDocument("Surprise party", "Alice: the cake");
     const theirs = await refused(link);
     await ask(theirs);
@@ -195,6 +246,7 @@ test.describe("asking for access", () => {
   });
 
   test("an editor's request can be approved for viewing only", async () => {
+    test.skip(NO_ANSWERS, "answers can't be kept private here");
     test.slow();
     const link = await privateDocument("Water rates", "Alice: 40 pounds");
     const theirs = await refused(link);
@@ -210,12 +262,30 @@ test.describe("asking for access", () => {
     await openNotice(theirs, "You can now open Water rates");
     await theirs.getByRole("button", { name: "Open with your account", exact: true }).click();
     await expect(theirs.getByText("Alice: 40 pounds").first()).toBeVisible();
-    await expect(theirs.locator('[contenteditable="true"]')).toHaveCount(0);
+    if (SUITE_CSS_ACCESS === "acp") {
+      // Docs only sees that it may not write where the server says so up front (WAC). Here the
+      // server refuses the words themselves.
+      const refusal = theirs.waitForResponse(
+        (response) =>
+          ["PUT", "POST", "PATCH"].includes(response.request().method()) &&
+          response.url().includes("/docs/water-rates") &&
+          !response.url().includes("/.notifications/"),
+      );
+      await theirs.getByRole("textbox", { name: "Document body" }).press("Control+End");
+      await theirs.keyboard.type(" Bob: 50 pounds");
+      expect([401, 403]).toContain((await refusal).status());
+      await page.goto(link);
+      await expect(page.getByRole("textbox", { name: "Document body" })).toContainText(
+        "Alice: 40 pounds",
+      );
+      await expect(page.getByText("Bob: 50 pounds")).toHaveCount(0);
+    } else await expect(theirs.locator('[contenteditable="true"]')).toHaveCount(0);
     await page.close();
     await theirs.close();
   });
 
   test("a note and a spreadsheet open in their apps once approved", async () => {
+    test.skip(NO_ANSWERS, "answers can't be kept private here");
     test.slow();
     const page = await alice.context.newPage();
     await page.goto("/notes");
@@ -261,6 +331,7 @@ test.describe("asking for access", () => {
   });
 
   test("a file kept in Drive opens once approved", async () => {
+    test.skip(NO_ANSWERS, "answers can't be kept private here");
     test.slow();
     const page = await alice.context.newPage();
     await page.goto("/drive/my");
@@ -283,6 +354,7 @@ test.describe("asking for access", () => {
   });
 
   test("a project opens with its tasks once approved", async () => {
+    test.skip(NO_ANSWERS, "answers can't be kept private here");
     test.slow();
     const page = await alice.context.newPage();
     await page.goto("/tasks/inbox");
@@ -312,6 +384,7 @@ test.describe("asking for access", () => {
   });
 
   test("a photo opens once approved", async () => {
+    test.skip(NO_ANSWERS, "answers can't be kept private here");
     test.slow();
     const page = await alice.context.newPage();
     await page.goto("/photos");
