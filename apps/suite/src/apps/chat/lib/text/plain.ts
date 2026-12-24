@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { attachmentLabel, isAttachmentLink } from "./attachments";
 import { parseMessageText } from "./markdown";
-import type { InlineNode } from "./types";
+import type { BlockNode, InlineNode } from "./types";
 
 function flatten(nodes: readonly InlineNode[], room: string | undefined): string {
   return nodes
@@ -30,7 +30,10 @@ function flatten(nodes: readonly InlineNode[], room: string | undefined): string
  * `room` its name, and formatting marks are gone. A plain link keeps its address.
  */
 export function messagePlainText(source: string, room?: string): string {
-  return parseMessageText(source)
+  return plainText(parseMessageText(source), room);
+}
+function plainText(blocks: readonly BlockNode[], room: string | undefined): string {
+  return blocks
     .map((block) =>
       block.type === "codeBlock"
         ? block.value
@@ -43,10 +46,17 @@ export function messagePlainText(source: string, room?: string): string {
 
 /** Longest one-line preview, in characters: rows cut it further to fit. */
 export const MAX_PREVIEW_LENGTH = 140;
-/** The first characters of `messagePlainText` on one line. */
+/**
+ * The first characters of `messagePlainText` on one line. A reply that starts by quoting what it
+ * answers is told by its own words.
+ */
 export function messagePreview(source: string, room?: string): string {
   // The start of a long message is enough, and keeps parsing it cheap in a list of rooms.
-  const line = messagePlainText(source.slice(0, 4000), room).replace(/\s+/g, " ").trim();
+  const blocks = parseMessageText(source.slice(0, 4000));
+  const own = blocks.findIndex(({ type }) => type !== "quote");
+  const line = plainText(blocks.slice(Math.max(own, 0)), room)
+    .replace(/\s+/g, " ")
+    .trim();
   const characters = [...line];
   return characters.length > MAX_PREVIEW_LENGTH
     ? `${characters.slice(0, MAX_PREVIEW_LENGTH - 1).join("")}…`

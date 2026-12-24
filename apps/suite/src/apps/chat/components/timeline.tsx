@@ -7,12 +7,9 @@ import {
   Button,
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
-  DropdownMenuPortal,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
   IconButton,
   toast,
@@ -43,7 +40,8 @@ import {
 import { type Outgoing, useChat, useChatActions } from "../state/chat-context";
 import { ChatAvatar } from "./avatar";
 import { useProfile } from "./chat-app";
-import { EmojiChoices, REACTION_EMOJI } from "./emoji";
+import { EmojiChoices, emojiKeys, REACTION_EMOJI } from "./emoji";
+import { fragment, messageElement } from "./message-focus";
 import { MessageText } from "./message-text";
 import { PersonMenu } from "./person-menu";
 
@@ -62,15 +60,15 @@ function dayLabel(day: string) {
   now.setDate(now.getDate() - 1);
   return day === key(now)
     ? "Yesterday"
-    : new Date(`${day}T12:00:00`).toLocaleDateString(dateLocale(), { dateStyle: "long" });
+    : new Date(`${day}T12:00:00`).toLocaleDateString(dateLocale(), {
+        weekday: "long",
+        day: "numeric",
+        month: "long",
+        ...(day.slice(0, 4) === String(now.getFullYear()) ? {} : { year: "numeric" }),
+      });
 }
-/** The article of a message, wherever a refresh has put it. */
-const messageElement = (id: string) =>
-  [...document.querySelectorAll<HTMLElement>("[data-message-id]")].find(
-    (node) => node.dataset.messageId === id,
-  );
-/** A message's own part of its address: the rest changes when the pod files it in a day. */
-const fragment = (id: string) => id.split("#")[1] ?? id;
+/** Pages read without being asked for, to fill the screen when a room opens. */
+const MAX_FILLS = 4;
 /** The message being read, and how far down the list its top edge is. */
 interface Place {
   id: string;
@@ -145,7 +143,8 @@ function MessageArticle({
   const chips = useRef<HTMLFieldSetElement>(null);
   const addReaction = useRef<HTMLButtonElement>(null);
   const refocus = useRef(false);
-  const quoting = useRef(false);
+  /** What the menu does once it has let go of the focus: it starts something in the composer. */
+  const afterMenu = useRef<(() => void) | undefined>(undefined);
   const react = (emoji: string) => {
     if (busy.current) return;
     busy.current = true;
@@ -334,6 +333,7 @@ function MessageArticle({
                 <IconButton
                   ref={addReaction}
                   label="Add reaction"
+                  className="chat-message-react"
                   size="icon-sm"
                   variant="ghost"
                   disabled={reacting}
@@ -345,6 +345,7 @@ function MessageArticle({
                 align="end"
                 className="chat-reaction-picker"
                 aria-label="Add reaction"
+                onKeyDownCapture={emojiKeys}
               >
                 <EmojiChoices emoji={REACTION_EMOJI} verb="React with" onPick={react} />
               </DropdownMenuContent>
@@ -365,38 +366,41 @@ function MessageArticle({
               align="end"
               className="chat-message-actions"
               onCloseAutoFocus={(event) => {
-                if (!quoting.current) return;
-                quoting.current = false;
-                // On to the message field, once the menu has let go of the focus.
+                const next = afterMenu.current;
+                if (!next) return;
+                afterMenu.current = undefined;
+                // On to the message field, not back to the menu's button.
                 event.preventDefault();
-                onQuote?.(message);
+                next();
               }}
             >
               {onQuote && (
                 <DropdownMenuItem
                   onSelect={() => {
-                    quoting.current = true;
+                    afterMenu.current = () => onQuote(message);
                   }}
                 >
                   Reply with a quote
                 </DropdownMenuItem>
               )}
               {!readOnly && (
-                <DropdownMenuSub>
-                  <DropdownMenuSubTrigger disabled={reacting}>Add reaction</DropdownMenuSubTrigger>
-                  <DropdownMenuPortal>
-                    <DropdownMenuSubContent
-                      className="chat-reaction-picker"
-                      aria-label="Add reaction"
-                    >
-                      <EmojiChoices emoji={REACTION_EMOJI} verb="React with" onPick={react} />
-                    </DropdownMenuSubContent>
-                  </DropdownMenuPortal>
-                </DropdownMenuSub>
+                <DropdownMenuGroup
+                  className="chat-reaction-picker"
+                  aria-label="Add reaction"
+                  onKeyDownCapture={emojiKeys}
+                >
+                  <EmojiChoices emoji={REACTION_EMOJI} verb="React with" onPick={react} />
+                </DropdownMenuGroup>
               )}
               {message.author === session.webId && canRewrite && (
                 <>
-                  <DropdownMenuItem onSelect={() => onEdit(message)}>Edit</DropdownMenuItem>
+                  <DropdownMenuItem
+                    onSelect={() => {
+                      afterMenu.current = () => onEdit(message);
+                    }}
+                  >
+                    Edit
+                  </DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => onDelete(message)}>Delete</DropdownMenuItem>
                 </>
               )}
@@ -436,7 +440,7 @@ function MessageArticle({
                       room,
                       message,
                       name,
-                      returnTo: () => messageElement(message.id),
+                      returnTo: () => messageElement(message.id, onThread === undefined),
                     })
                   }
                 >
@@ -450,7 +454,7 @@ function MessageArticle({
                       kind: "block",
                       webId: message.author as string,
                       name,
-                      returnTo: () => messageElement(message.id),
+                      returnTo: () => messageElement(message.id, onThread === undefined),
                     })
                   }
                 >
@@ -610,6 +614,15 @@ export function Timeline({
   }, [all, url]);
   const isOthers = ({ message }: { message: TimelineMessage }) =>
     message.author !== session.webId && !isBlocked(message) && !message.status && !message.deleted;
+  // Writing here means having read what came before, on this device or another.
+  const answered = rows.reduce(
+    (at, { message }) =>
+      message.author === session.webId && !message.status && message.published
+        ? Math.max(at, Date.parse(message.published))
+        : at,
+    Number.NEGATIVE_INFINITY,
+  );
+  const readUntil = Math.max(answered, lastRead ?? Number.NEGATIVE_INFINITY);
   const firstUnread =
     lastRead === undefined
       ? undefined
@@ -617,7 +630,7 @@ export function Timeline({
           (row) =>
             isOthers(row) &&
             row.message.published !== undefined &&
-            (lastRead === null || Date.parse(row.message.published) > lastRead),
+            Date.parse(row.message.published) > readUntil,
         )?.message.id;
   const virtual = rows.length > 200;
   const start = virtual ? Math.max(0, Math.min(windowStart, rows.length - 200)) : 0;
@@ -746,7 +759,9 @@ export function Timeline({
       opened.current = true;
       const line = index < 0 ? null : node.querySelector<HTMLElement>(".chat-unread-line");
       if (line) {
-        const top = line.getBoundingClientRect().top - node.getBoundingClientRect().top;
+        // With the day it was written, where that starts here too.
+        const start = line.previousElementSibling ?? line;
+        const top = start.getBoundingClientRect().top - node.getBoundingClientRect().top;
         // Everything new fits: the latest message is the better place to be.
         if (node.scrollHeight - (node.scrollTop + top) > node.clientHeight) {
           node.scrollTop += top;
@@ -849,24 +864,43 @@ export function Timeline({
     // The button is about to go: keep the keyboard in the messages.
     node.focus({ preventScroll: true });
   };
-  const older = () => {
+  const older = (filling = false) => {
     if (loading || !hasOlder) return;
-    if (scroll.current && !place.current) stayHere(scroll.current);
     askedFrom.current = messages;
-    nearBottom.current = false;
+    // Filling the screen keeps the latest message in view; anyone else stays where they are.
+    if (!filling || !nearBottom.current) {
+      if (scroll.current && !place.current) stayHere(scroll.current);
+      nearBottom.current = false;
+    }
     historyRequest.current = true;
     loadOlder();
   };
-  // Still at the top once a page has arrived, because it held nothing for this list: go on. A
-  // page that failed brings no new messages, and is asked for again only by the reader.
+  // Read ahead, so that scrolling up does not stop at every page. After a page that failed, wait
+  // for the reader to reach the top and ask again.
+  const fills = useRef(0);
+  const failedAt = useRef<Message[] | undefined>(undefined);
+  const nearTop = (node: HTMLElement) =>
+    node.scrollTop <= (failedAt.current === messages ? 2 : node.clientHeight);
+  // Still near the top once a page has arrived, because it held nothing for this list, or the
+  // room opened with less than fills the screen: go on. A page that failed brings no new
+  // messages, and is asked for again only by the reader.
   const askOlder = useRef(older);
   askOlder.current = older;
   useEffect(() => {
-    if (loading || !askedFrom.current || askedFrom.current === messages) return;
+    if (loading) return;
+    const asked = askedFrom.current;
     askedFrom.current = undefined;
+    if (asked === messages) {
+      failedAt.current = messages;
+      return;
+    }
     const node = scroll.current;
-    if (node && !nearBottom.current && node.scrollTop <= 2 && node.scrollHeight > node.clientHeight)
-      askOlder.current();
+    if (!node?.clientHeight || failedAt.current === messages) return;
+    // A few pages at most: a quiet room is no reason to read all of its history.
+    const short = node.scrollHeight <= node.clientHeight && fills.current < MAX_FILLS;
+    if (short) fills.current++;
+    if (short || (asked && !nearBottom.current && node.scrollTop <= node.clientHeight))
+      askOlder.current(short);
   }, [loading, messages]);
   const focusIndex = (index: number) => {
     const row = rows[Math.max(0, Math.min(rows.length - 1, index))];
@@ -959,7 +993,7 @@ export function Timeline({
           const nextStart = Math.max(0, Math.min(rows.length - 200, index - 30));
           if (nextStart !== start) setWindowStart(nextStart);
         }
-        if (node.scrollTop <= 2 && node.scrollHeight > node.clientHeight) older();
+        if (nearTop(node) && node.scrollHeight > node.clientHeight) older(nearBottom.current);
       }}
       // At the very top there is nothing left to scroll, so no scroll says more is wanted.
       onWheel={(event) => {
@@ -971,7 +1005,7 @@ export function Timeline({
       <div aria-live="off">
         <div className="chat-history-action">
           {hasOlder && (
-            <Button variant="ghost" size="sm" onClick={older} disabled={loading}>
+            <Button variant="ghost" size="sm" onClick={() => older()} disabled={loading}>
               {loading ? "Loading earlier messages…" : "Load earlier messages"}
             </Button>
           )}
@@ -1017,7 +1051,7 @@ export function Timeline({
         {!all.length && !loading && blank !== undefined && (
           <p className="chat-first-message">{blank}</p>
         )}
-        {!all.length && !loading && blank === undefined && (
+        {!all.length && !loading && !hasOlder && blank === undefined && (
           <p className="chat-first-message">
             This is the beginning of your conversation. Say hello.
           </p>

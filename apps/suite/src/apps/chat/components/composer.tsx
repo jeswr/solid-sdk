@@ -82,6 +82,7 @@ export function Composer({
   const { text: draft, files } = splitAttachments(whole, url);
   const setDraft = (text: string) => setWhole(joinAttachments(text, files));
   const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const form = useRef<HTMLFormElement>(null);
@@ -188,7 +189,9 @@ export function Composer({
   const id = useId();
   useEffect(() => {
     setEdited(editing?.content ?? "");
-    if (editing) field.current?.focus();
+    if (!editing) return;
+    setSaved(false);
+    field.current?.focus();
   }, [editing]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: resizing follows the draft text
   useLayoutEffect(() => {
@@ -201,6 +204,11 @@ export function Composer({
     node.style.height = `${Math.min(node.scrollHeight, 192)}px`;
     if (box) box.style.minHeight = "";
   }, [draft]);
+  const cancelEdit = () => {
+    if (saving) return;
+    onEdit(undefined);
+    field.current?.focus();
+  };
   const content = joinAttachments(draft.trimEnd(), files);
   const submit = async () => {
     if (!content.trim() || disabledReason || saving || uploading) return;
@@ -218,6 +226,9 @@ export function Composer({
           ).catch(() => {});
         onEdit(undefined);
         setWhole("");
+        setSaved(true);
+        // The button that saved it is off now, with nothing left to send.
+        field.current?.focus();
       } catch {
         toast.error("Couldn't save your edit. Your draft is still here.");
       } finally {
@@ -242,7 +253,7 @@ export function Composer({
       {editing && (
         <div className="chat-editing">
           <span>Editing message</span>
-          <IconButton label="Cancel edit" variant="ghost" onClick={() => onEdit(undefined)}>
+          <IconButton label="Cancel edit" variant="ghost" onClick={cancelEdit}>
             <X size={16} aria-hidden="true" />
           </IconButton>
         </div>
@@ -298,7 +309,9 @@ export function Composer({
           draft={draft}
           onDraft={setDraft}
           caret={caret}
-          disabled={!!disabledReason || saving}
+          disabled={!!disabledReason}
+          // Not disabled while an edit is saved: that would take the focus away.
+          readOnly={saving}
           aria-describedby={`${id}-hint`}
           onPaste={(event) => {
             // Text copied with a picture of itself (from a document or a sheet) stays text.
@@ -315,7 +328,7 @@ export function Composer({
             }
             if (event.key === "Escape" && editing) {
               event.preventDefault();
-              onEdit(undefined);
+              cancelEdit();
             }
             if (event.key === "ArrowUp" && !whole && lastOwn && !editing) {
               event.preventDefault();
@@ -353,6 +366,9 @@ export function Composer({
       )}
       <p className="chat-hint" role="status">
         {uploading && `Uploading ${uploading}…`}
+      </p>
+      <p className="sr-only" role="status">
+        {saved && "Message edited"}
       </p>
       {disabledReason ? (
         <p className="chat-hint" id={`${id}-hint`}>
