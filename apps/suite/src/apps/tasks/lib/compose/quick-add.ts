@@ -3,6 +3,7 @@ import { fieldLocale } from "../format/locale";
 import { humanise, type RecurrenceRule } from "../model/recurrence";
 import type { Reminder } from "../model/reminders";
 import { parseQuickAdd as parseTokens } from "../quickadd";
+import { MAX_MARKERS } from "../quickadd/bound";
 import { reminderPhrase } from "../quickadd/parse";
 import { localCalendar, toInstant } from "../quickadd/time";
 
@@ -141,7 +142,10 @@ export function parseQuickAdd(text: string, ctx: ComposeContext): ComposeResult 
   const mask = (start: number, end: number) => {
     working = working.slice(0, start) + "\u0000".repeat(end - start) + working.slice(end);
   };
-  for (const marker of text.matchAll(/(?<!\S)!\s*/g)) {
+  for (const marker of [...text.matchAll(/(?<!\S)!\s*(?=[\p{L}\p{N}+-])/gu)].slice(
+    0,
+    MAX_MARKERS,
+  )) {
     const start = marker.index;
     const rest = working.slice(start + marker[0].length);
     const offset = /^(\d+)\s*(h(?:ours?)?|m(?:inutes?)?|d(?:ays?)?)\s+before\b/i.exec(rest);
