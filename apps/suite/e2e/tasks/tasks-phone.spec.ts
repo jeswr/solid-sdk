@@ -68,3 +68,27 @@ test("adds five tasks without leaving the field, then swipes to complete and to 
   // Neither gesture opened a task.
   expect(new URL(page.url()).searchParams.has("task")).toBe(false);
 });
+
+// The circle took a tap only on its own 24 pixels; beside it, the tap opened the task.
+test("a tap beside the circle completes the task", async ({ page }) => {
+  await page.goto("/tasks/today");
+  const row = page.locator("[data-task-url]").filter({ hasText: "Water the seedlings" });
+  const box = await row.locator(".tsk-check").boundingBox();
+  if (!box) throw new Error("Missing circle");
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  const target = (dx: number, dy: number) =>
+    page.evaluate(
+      ([x, y]) => Boolean(document.elementFromPoint(x ?? 0, y ?? 0)?.closest(".tsk-check-target")),
+      [x + dx, y + dy],
+    );
+  for (const [dx, dy] of [
+    [-17, 0],
+    [25, 0],
+    [0, -21],
+    [0, 21],
+  ] as const)
+    expect(await target(dx, dy)).toBe(true);
+  await page.touchscreen.tap(x + 24, y + 15);
+  await expect(page).toHaveURL(/\/tasks\/today$/);
+  await expect(page.locator("[data-sonner-toast]").filter({ hasText: "Completed" })).toBeVisible();
+});

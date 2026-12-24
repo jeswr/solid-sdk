@@ -212,9 +212,12 @@ test("keys change every selected task, and one Undo puts them back", async ({ pa
 // Dropping on the wrong day had no way back.
 test("a task dragged to another day in Upcoming can be put back", async ({ page }) => {
   test.skip((page.viewportSize()?.width ?? 0) < 1024, "Dragging with a mouse");
-  await inboxWith(page, "Collect the parcel tomorrow");
-  await page.goto("/tasks/upcoming");
+  await inboxWith(page, "Collect the parcel");
   const row = page.locator("[data-task-url]").filter({ hasText: "Collect the parcel" });
+  await row.focus();
+  await page.keyboard.press("m");
+  await expect(row.locator(".tsk-due")).toHaveText("Tomorrow");
+  await page.goto("/tasks/upcoming");
   await expect(row.locator(".tsk-due")).toHaveText("Tomorrow");
   await row.hover();
   const target = page.locator("main h2").nth(2);

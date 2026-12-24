@@ -911,6 +911,15 @@ button.tsk-due:hover {
     position: relative;
     min-height: 24px;
   }
+  /* A tap that just misses the circle completes the task rather than opening it. */
+  .tsk-check-target {
+    position: relative;
+  }
+  .tsk-check-target::before {
+    content: "";
+    position: absolute;
+    inset: -10px -14px -10px -6px;
+  }
   button.tsk-due::before {
     content: "";
     position: absolute;
