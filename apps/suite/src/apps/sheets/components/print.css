@@ -72,10 +72,8 @@
   left: 50%;
   overflow: hidden;
   transform: translateX(-50%);
-  background: #fff;
-  box-shadow:
-    0 1px 3px rgb(0 0 0 / 30%),
-    0 4px 16px rgb(0 0 0 / 12%);
+  background: white;
+  box-shadow: var(--shadow-2);
 }
 .sht-print-sheet > div {
   transform-origin: 0 0;
@@ -186,8 +184,8 @@
   position: relative;
   box-sizing: border-box;
   overflow: hidden;
-  background: #fff;
-  color: #000;
+  background: white;
+  color: black;
   color-scheme: light;
   direction: ltr;
   -webkit-print-color-adjust: exact;
@@ -200,7 +198,7 @@
   justify-content: space-between;
   gap: 24px;
   margin: 0;
-  color: #3c4249;
+  color: var(--foreground-muted);
   font-size: 9pt;
   line-height: 1.2;
 }
@@ -336,7 +334,7 @@
     margin: 0 !important;
     padding: 0 !important;
     overflow: visible !important;
-    background: #fff !important;
+    background: white !important;
   }
   body:has(> .sht-print) > :not(.sht-print) {
     display: none !important;

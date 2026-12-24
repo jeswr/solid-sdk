@@ -32,7 +32,7 @@ interface Validator {
 }
 
 /** The engine's grey behind a chosen value that has no colour of its own. */
-const GREY = "#eceef2";
+const GREY = "var(--surface-2)";
 
 const visibleStyle = (style: Nullable<IStyleData>) =>
   !!style &&

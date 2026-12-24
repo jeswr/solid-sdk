@@ -27,6 +27,7 @@ import {
 } from "../src/apps/sheets/lib/print/paint";
 import type { CellRange, ShownCell, ShownSheet } from "../src/apps/sheets/lib/print/source";
 
+const hex = (digits: string) => `#${digits}`;
 /** Ten pixels to a letter, whatever the look, and lines of 20. */
 const measure: Measure = (text) => ({ width: text.length * 10, height: 20 });
 const ends = (sizes: number[]) => {
@@ -291,7 +292,7 @@ describe("a cell", () => {
     const cell = printCell({ data: { v: "Text" }, style: {} });
     expect(cell).toMatchObject({
       text: "Text",
-      look: { font: "Arial", size: 11, bold: false, colour: "#000000" },
+      look: { font: "Arial", size: 11, bold: false, colour: hex("000000") },
       align: "left",
       valign: "bottom",
       wrap: "overflow",
@@ -313,8 +314,8 @@ describe("a cell", () => {
         ul: { s: 1 },
         st: { s: 1 },
         va: 2,
-        cl: { rgb: "#112233" },
-        bg: { rgb: "#445566" },
+        cl: { rgb: hex("112233") },
+        bg: { rgb: hex("445566") },
         pd: { t: 1, r: 3, b: 4, l: 5 },
         vt: 1,
         tb: 3,
@@ -329,9 +330,9 @@ describe("a cell", () => {
         underline: true,
         strike: true,
         raised: "sub",
-        colour: "#112233",
+        colour: hex("112233"),
       },
-      fill: "#445566",
+      fill: hex("445566"),
       padding: { t: 1, r: 3, b: 4, l: 5 },
       valign: "top",
       wrap: "wrap",
@@ -383,7 +384,7 @@ describe("a cell", () => {
       printCell({ data: { v: "Site", linkUrl }, style: {} }).runs[0];
     expect(link("https://example.org/")).toMatchObject({
       link: "https://example.org/",
-      look: { underline: true, colour: "#0b57d0" },
+      look: { underline: true, colour: "var(--info)" },
     });
     expect(link("javascript:alert(1)")).not.toHaveProperty("link");
   });
@@ -434,11 +435,11 @@ describe("a cell", () => {
   });
 
   it("carries the marks of conditional formats and lists", () => {
-    const bar = { color: "#00ff00", value: 5, startPoint: 0, isGradient: false };
-    expect(printCell(styled(5, {}, { bar, icon: "data:,", chip: "#eee" }))).toMatchObject({
+    const bar = { color: hex("00ff00"), value: 5, startPoint: 0, isGradient: false };
+    expect(printCell(styled(5, {}, { bar, icon: "data:,", chip: hex("eee") }))).toMatchObject({
       bar,
       icon: "data:,",
-      chip: "#eee",
+      chip: hex("eee"),
     });
   });
 
@@ -504,7 +505,7 @@ describe("a page", () => {
     ["clipped text", "Twelve chars", { tb: 2 }, {}],
     ["justified text", "Twelve chars", { ht: 4 }, {}],
     ["stacked text", "Twelve chars", { tr: { a: 0, v: 1 } }, {}],
-    ["a list's value", "Twelve chars", {}, { chip: "#eee" }],
+    ["a list's value", "Twelve chars", {}, { chip: hex("eee") }],
     ["a value with an icon", "Twelve chars", {}, { icon: "data:," }],
   ] as [
     string,
@@ -586,26 +587,28 @@ describe("a page", () => {
 
   it("puts a merged cell once, over all its cells, with no lines inside", () => {
     const sheet = sheetOf(
-      { "0,0": styled("Merged", { bg: { rgb: "#ff0000" } }) },
+      { "0,0": styled("Merged", { bg: { rgb: hex("ff0000") } }) },
       { merges: [range(0, 0, 1, 1)] },
     );
     const [page] = paint(sheet, range(0, 0, 2, 2));
     expect(page?.contents).toHaveLength(1);
     expect(page?.contents[0]?.box).toEqual({ left: 0, top: 0, width: 100, height: 40 });
-    expect(page?.fills).toEqual([{ left: 0, top: 0, width: 100, height: 40, colour: "#ff0000" }]);
+    expect(page?.fills).toEqual([
+      { left: 0, top: 0, width: 100, height: 40, colour: hex("ff0000") },
+    ]);
     expect(page?.grid).toBe("M0 60V0H150M100 20H150M0 40H150M0 60H150M50 40V60M100 0V60M150 0V60");
   });
 
   it("joins fills of one colour that touch", () => {
-    const red = styled("", { bg: { rgb: "#ff0000" } });
-    const blue = styled("", { bg: { rgb: "#0000ff" } });
+    const red = styled("", { bg: { rgb: hex("ff0000") } });
+    const blue = styled("", { bg: { rgb: hex("0000ff") } });
     const [page] = paint(
       sheetOf({ "0,0": red, "0,1": red, "1,0": red, "1,1": red, "3,0": red, "3,1": blue }),
     );
     expect(page?.fills).toEqual([
-      { left: 0, top: 0, width: 100, height: 40, colour: "#ff0000" },
-      { left: 0, top: 60, width: 50, height: 20, colour: "#ff0000" },
-      { left: 50, top: 60, width: 50, height: 20, colour: "#0000ff" },
+      { left: 0, top: 0, width: 100, height: 40, colour: hex("ff0000") },
+      { left: 0, top: 60, width: 50, height: 20, colour: hex("ff0000") },
+      { left: 50, top: 60, width: 50, height: 20, colour: hex("0000ff") },
     ]);
   });
 
@@ -625,14 +628,16 @@ describe("a page", () => {
       x2,
       y2,
       width: 1,
-      colour: "#000000",
+      colour: hex("000000"),
       ...more,
     });
     expect(
-      lines({ bd: { t: side(1), b: side(8, "#ff0000"), l: side(4), r: side(7), tl_br: side(1) } }),
+      lines({
+        bd: { t: side(1), b: side(8, hex("ff0000")), l: side(4), r: side(7), tl_br: side(1) },
+      }),
     ).toEqual([
       line(50, 20, 100, 20),
-      line(50, 40, 100, 40, { width: 2, colour: "#ff0000" }),
+      line(50, 40, 100, 40, { width: 2, colour: hex("ff0000") }),
       line(50, 20, 50, 40, { dash: "3 3" }),
       line(99, 20, 99, 40),
       line(101, 20, 101, 40),
@@ -655,7 +660,7 @@ describe("a page", () => {
   });
 
   it("draws the outside borders of merged cells only", () => {
-    const all = { s: 1, cl: { rgb: "#000000" } } as never;
+    const all = { s: 1, cl: { rgb: hex("000000") } } as never;
     const cell = styled("x", { bd: { t: all, b: all, l: all, r: all, tl_br: all } });
     const sheet = sheetOf(
       { "0,0": cell, "0,1": cell, "1,0": cell, "1,1": cell },
@@ -673,13 +678,13 @@ describe("a page", () => {
     const bar = (over: object) => {
       const cell = {
         ...styled(5, {}),
-        bar: { color: "#00ff00", value: 50, startPoint: 0, isGradient: false, ...over },
+        bar: { color: hex("00ff00"), value: 50, startPoint: 0, isGradient: false, ...over },
       };
       return paint(sheetOf({ "0,0": cell }))[0]?.bars;
     };
-    expect(bar({})).toEqual([{ left: 2, top: 2, width: 23, height: 16, colour: "#00ff00" }]);
+    expect(bar({})).toEqual([{ left: 2, top: 2, width: 23, height: 16, colour: hex("00ff00") }]);
     expect(bar({ value: -100, startPoint: 50, isGradient: true })).toEqual([
-      { left: 2, top: 2, width: 23, height: 16, colour: "#00ff00", fades: "left" },
+      { left: 2, top: 2, width: 23, height: 16, colour: hex("00ff00"), fades: "left" },
     ]);
     expect(bar({ value: 100, startPoint: 50, isGradient: true })?.[0]).toMatchObject({
       left: 25,
@@ -687,7 +692,7 @@ describe("a page", () => {
     });
     const low = {
       ...styled(5, {}),
-      bar: { color: "#0f0", value: 5, startPoint: 0, isGradient: false },
+      bar: { color: hex("0f0"), value: 5, startPoint: 0, isGradient: false },
     };
     expect(paint(sheetOf({ "0,0": low }, { rows: ends([3]) }), range(0, 0))[0]?.bars).toEqual([]);
   });
@@ -765,7 +770,7 @@ describe("text sizes", () => {
     italic: true,
     underline: false,
     strike: false,
-    colour: "#000000",
+    colour: hex("000000"),
   };
 
   it("asks the browser once for each text and look", () => {

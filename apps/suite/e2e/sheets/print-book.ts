@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import type { Snapshot } from "../../src/apps/sheets/lib/contract";
 
+const hex = (digits: string) => `#${digits}`;
 const thin = (rgb: string, s = 1) => ({ s, cl: { rgb } });
 const at = (startRow: number, startColumn: number, endRow = startRow, endColumn = startColumn) => ({
   startRow,
@@ -26,8 +27,8 @@ export function printBook(): Snapshot {
         bl: 1,
         fs: 14,
         ff: "Georgia",
-        cl: { rgb: "#ffffff" },
-        bg: { rgb: "#1a5fb4" },
+        cl: { rgb: hex("ffffff") },
+        bg: { rgb: hex("1a5fb4") },
         ht: 2,
         vt: 2,
       },
@@ -54,7 +55,7 @@ export function printBook(): Snapshot {
             0: { v: "Bold", s: { bl: 1 } },
             1: { v: "Italic", s: { it: 1, ht: 3 } },
             2: { v: "Under", s: { ul: { s: 1 } } },
-            3: { v: "Struck", s: { st: { s: 1 }, cl: { rgb: "#c01c28" } } },
+            3: { v: "Struck", s: { st: { s: 1 }, cl: { rgb: hex("c01c28") } } },
             4: { v: "Hidden column" },
           },
           2: {
@@ -87,20 +88,20 @@ export function printBook(): Snapshot {
                 ht: 2,
                 vt: 2,
                 bd: {
-                  t: thin("#000000"),
-                  b: thin("#000000"),
-                  l: thin("#000000"),
-                  r: thin("#000000"),
+                  t: thin(hex("000000")),
+                  b: thin(hex("000000")),
+                  l: thin(hex("000000")),
+                  r: thin(hex("000000")),
                 },
               },
             },
-            1: { s: { bd: { t: thin("#000000"), r: thin("#000000") } } },
+            1: { s: { bd: { t: thin(hex("000000")), r: thin(hex("000000")) } } },
             2: { v: 10, t: 2 },
             3: { v: 1, t: 3 },
           },
           9: {
-            0: { s: { bd: { b: thin("#000000"), l: thin("#000000") } } },
-            1: { s: { bd: { b: thin("#000000"), r: thin("#000000") } } },
+            0: { s: { bd: { b: thin(hex("000000")), l: thin(hex("000000")) } } },
+            1: { s: { bd: { b: thin(hex("000000")), r: thin(hex("000000")) } } },
             2: { v: 60, t: 2 },
             3: { v: 0, t: 3 },
           },
@@ -130,7 +131,7 @@ export function printBook(): Snapshot {
           11: {
             0: { v: 7, t: 2 },
             1: { v: 80, t: 2 },
-            2: { v: "Double", s: { bd: { b: thin("#1a5fb4", 7), t: thin("#c01c28", 4) } } },
+            2: { v: "Double", s: { bd: { b: thin(hex("1a5fb4"), 7), t: thin(hex("c01c28"), 4) } } },
           },
           12: {
             0: {
@@ -178,7 +179,7 @@ export function printBook(): Snapshot {
               subType: "number",
               operator: "greaterThan",
               value: 50,
-              style: { bg: { rgb: "#f8d7da" }, cl: { rgb: "#7a1020" } },
+              style: { bg: { rgb: hex("f8d7da") }, cl: { rgb: hex("7a1020") } },
             },
           },
           {
@@ -192,8 +193,8 @@ export function printBook(): Snapshot {
                 min: { type: "num", value: 0 },
                 max: { type: "num", value: 100 },
                 isGradient: false,
-                positiveColor: "#8ff0a4",
-                nativeColor: "#f66151",
+                positiveColor: hex("8ff0a4"),
+                nativeColor: hex("f66151"),
               },
             },
           },

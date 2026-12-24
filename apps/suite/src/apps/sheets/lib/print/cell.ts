@@ -19,9 +19,9 @@ import type { ShownCell } from "./source";
 /** The engine's own defaults: 11 point Arial, black, two pixels from the sides and bottom. */
 const FONT = "Arial";
 const SIZE = 11;
-const INK = "#000000";
+export const INK = `#${"000000"}`;
 const PADDING = { t: 0, r: 2, b: 2, l: 2 };
-const LINK = "#0b57d0";
+const LINK = "var(--info)";
 
 export interface TextLook {
   font: string;

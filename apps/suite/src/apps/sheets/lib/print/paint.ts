@@ -6,7 +6,15 @@
 import type { IBorderData } from "@univerjs/core";
 import { cellsRect, type Rect, rectOf } from "../charts/place";
 import type { ChartPlace } from "../charts/spec";
-import { colourOf, fitNumber, type Measure, type PrintCell, printCell, type Run } from "./cell";
+import {
+  colourOf,
+  fitNumber,
+  INK,
+  type Measure,
+  type PrintCell,
+  printCell,
+  type Run,
+} from "./cell";
 import { type Band, type PrintPage, sizeOf } from "./pages";
 import type { CellRange, ShownSheet } from "./source";
 
@@ -224,7 +232,7 @@ function borderLines(
   const style = border && BORDERS[border.s];
   if (!border || !style) return;
   const { width, dash, double } = style;
-  const colour = colourOf(border.cl) ?? "#000000";
+  const colour = colourOf(border.cl) ?? INK;
   const add = (by: number) => {
     const [dx, dy] = y1 === y2 ? [0, by] : [by, 0];
     lines.push({

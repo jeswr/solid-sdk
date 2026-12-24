@@ -67,7 +67,12 @@ function Checkbox({ cell, box }: { cell: PrintCell; box: { width: number; height
         stroke="var(--primary)"
       />
       {cell.checkbox && (
-        <path d="M4.5 8.2l2.4 2.4 4.6-5" fill="none" stroke="#fff" strokeWidth="1.6" />
+        <path
+          d="M4.5 8.2l2.4 2.4 4.6-5"
+          fill="none"
+          stroke="var(--primary-foreground)"
+          strokeWidth="1.6"
+        />
       )}
     </svg>
   );
@@ -215,7 +220,7 @@ function Drawing({ painted }: { painted: Painted<PrintedChart> }) {
   const { size, fills, bars, grid, lines } = painted;
   return (
     <svg className="sht-print-lines" width={size.width} height={size.height} aria-hidden="true">
-      {grid && <path d={grid} fill="none" stroke="#d3d6da" strokeWidth={1} />}
+      {grid && <path d={grid} fill="none" stroke="var(--border-strong)" strokeWidth={1} />}
       {fills.map((fill) => (
         <rect
           key={`${fill.left} ${fill.top}`}
@@ -228,7 +233,7 @@ function Drawing({ painted }: { painted: Painted<PrintedChart> }) {
       ))}
       {bars.map((bar, index) => {
         const name = `${id}${index}`;
-        const [from, to] = bar.fades === "left" ? ["#fff", bar.colour] : [bar.colour, "#fff"];
+        const [from, to] = bar.fades === "left" ? ["white", bar.colour] : [bar.colour, "white"];
         return (
           <g key={`${bar.left} ${bar.top}`}>
             {bar.fades && (

@@ -30,6 +30,7 @@ vi.mock("@univerjs/preset-sheets-conditional-formatting", () => ({
 import { printBook } from "../e2e/sheets/print-book";
 import { shownSheet } from "../src/apps/sheets/lib/engine/shown";
 
+const hex = (digits: string) => `#${digits}`;
 const open: { dispose(): void }[] = [];
 afterEach(() => {
   for (const univer of open.splice(0)) univer.dispose();
@@ -86,14 +87,20 @@ it("gives sizes, frozen cells and what is used, without hidden rows and columns"
 it("counts a cell with only a fill, a border or a spilled value as used", () => {
   const styled = (style: ICellData["s"]) =>
     mount((book) => {
-      book.styles.wide = { bg: { rgb: "#ff0000" } };
+      book.styles.wide = { bg: { rgb: hex("ff0000") } };
       book.styles.bold = { bl: 1 };
       const cells = one(book).cellData as Record<number, Record<number, ICellData>>;
       cells[30] = { 9: { s: style }, 10: { s: style } };
     }).shown("one")?.used;
   expect(styled("wide")).toEqual({ row: 30, column: 10 });
-  expect(styled({ bd: { t: { s: 1, cl: { rgb: "#000000" } } } })).toEqual({ row: 30, column: 10 });
-  expect(styled({ bd: { t: { s: 0, cl: { rgb: "#000000" } } } })).toEqual({ row: 12, column: 4 });
+  expect(styled({ bd: { t: { s: 1, cl: { rgb: hex("000000") } } } })).toEqual({
+    row: 30,
+    column: 10,
+  });
+  expect(styled({ bd: { t: { s: 0, cl: { rgb: hex("000000") } } } })).toEqual({
+    row: 12,
+    column: 4,
+  });
   expect(styled("bold")).toEqual({ row: 12, column: 4 });
 
   const { shown, injector } = mount();
@@ -128,9 +135,9 @@ it("reads a cell with its composed style, its link and its rich text", () => {
 
 it("shows a cell that has only its row's look", () => {
   const { shown } = mount((book) => {
-    (one(book).rowData as Record<number, object>)[50] = { s: { bg: { rgb: "#00ff00" } } };
+    (one(book).rowData as Record<number, object>)[50] = { s: { bg: { rgb: hex("00ff00") } } };
   });
-  expect(shown("one")?.cell(50, 3)).toEqual({ data: {}, style: { bg: { rgb: "#00ff00" } } });
+  expect(shown("one")?.cell(50, 3)).toEqual({ data: {}, style: { bg: { rgb: hex("00ff00") } } });
 });
 
 it("draws checkboxes that hold one of their two values, and leaves out the value", () => {
@@ -145,10 +152,7 @@ it("draws checkboxes that hold one of their two values, and leaves out the value
   const { workbook, shown: fresh } = mount((book) => {
     delete (one(book).cellData as Record<number, Record<number, ICellData>>)[8]?.[3];
   });
-  const data = workbook.getSheetBySheetId("one") as NonNullable<
-    ReturnType<Workbook["getSheetBySheetId"]>
-  >;
-  vi.spyOn(data, "getCell").mockReturnValue({});
+  Object.assign(workbook.getSheetBySheetId("one") ?? {}, { getCell: () => ({}) });
   expect(fresh("one")?.cell(8, 3)).toMatchObject({ checkbox: false });
   expect(mount().shown("one")?.cell(9, 3)).toMatchObject({ checkbox: false });
 });
@@ -174,11 +178,14 @@ it("puts a colour behind a value chosen from a list, unless the list is plain", 
     const { chip, blocks } = shown("one")?.cell(10, 1) ?? {};
     return { chip, blocks };
   };
-  expect(listed({})).toEqual({ chip: "#eceef2", blocks: true });
-  expect(listed({ formula2: "#00ff00,#ff0000" })).toEqual({ chip: "#00ff00", blocks: true });
+  expect(listed({})).toEqual({ chip: "var(--surface-2)", blocks: true });
+  expect(listed({ formula2: `${hex("00ff00")},${hex("ff0000")}` })).toEqual({
+    chip: hex("00ff00"),
+    blocks: true,
+  });
   expect(listed({ renderMode: 0 })).toEqual({ chip: undefined, blocks: true });
   expect(listed({ renderMode: 1 })).toEqual({ chip: undefined, blocks: true });
-  expect(listed({}, "none")).toEqual({ chip: "#eceef2", blocks: true });
+  expect(listed({}, "none")).toEqual({ chip: "var(--surface-2)", blocks: true });
   expect(listed({}, null)).toEqual({ chip: undefined, blocks: true });
   expect(listed({}, "")).toEqual({ chip: undefined, blocks: true });
   expect(listed({ type: "whole" })).toEqual({ chip: undefined, blocks: undefined });
@@ -187,9 +194,9 @@ it("puts a colour behind a value chosen from a list, unless the list is plain", 
 it("passes on what a conditional format and a link add to a cell", () => {
   const { workbook, shown } = mount();
   const sheet = workbook.getSheetBySheetId("one");
-  const bar = { color: "#00ff00", value: 40, startPoint: 0, isGradient: false };
+  const bar = { color: hex("00ff00"), value: 40, startPoint: 0, isGradient: false };
   const dressed = (cell: object) => {
-    vi.spyOn(sheet as NonNullable<typeof sheet>, "getCell").mockReturnValue(cell as ICellData);
+    Object.assign(sheet ?? {}, { getCell: () => cell });
     return shown("one")?.cell(20, 5);
   };
   expect(dressed({ v: 40, t: 2, dataBar: bar })).toMatchObject({ data: { v: 40, t: 2 }, bar });

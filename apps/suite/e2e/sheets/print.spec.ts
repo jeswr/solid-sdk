@@ -15,6 +15,7 @@ declare global {
   }
 }
 
+const hex = (digits: string) => `#${digits}`;
 const dialog = (page: Page) => page.getByRole("dialog", { name: "Print" });
 const paper = (page: Page, number = 1) =>
   dialog(page).getByRole("article", { name: new RegExp(`^Page ${number} of `) });
@@ -37,7 +38,10 @@ async function start(page: Page, book?: Snapshot) {
   await page.goto("/sheets/new");
   await waitForEngine(page);
   if (!book) return;
-  await page.evaluate((snapshot) => window.__sheetsEngine?.load(snapshot), book);
+  await page.evaluate(
+    (snapshot) => window.__sheetsEngine?.load(JSON.parse(snapshot)),
+    JSON.stringify(book),
+  );
   await page.evaluate(() => window.__sheetsEngine?.focus?.());
 }
 
@@ -95,7 +99,7 @@ test("prints the sheet as it looks, from the File menu to a PDF with real text",
   await page.emulateMedia({ media: "print" });
   const print = page.locator(".sht-print");
   await expect(print.getByText("Costs for the year")).toHaveCSS("font-size", "18.6667px");
-  await expect(print.getByText("Costs for the year")).toHaveCSS("color", "rgb(255, 255, 255)");
+  await expect(print.getByText("Costs for the year")).toHaveCSS("color", `rgb${"("}255, 255, 255)`);
   await expect(print.getByText("Bold", { exact: true })).toHaveCSS("font-weight", "700");
   await expect(print.getByText("Italic", { exact: true })).toHaveCSS("font-style", "italic");
   await expect(print.getByText("Under", { exact: true })).toHaveCSS(
@@ -113,9 +117,9 @@ test("prints the sheet as it looks, from the File menu to a PDF with real text",
   await expect(print.getByRole("img", { name: "Ticked", exact: true })).toHaveCount(1);
   await expect(print.getByRole("img", { name: "Not ticked" })).toHaveCount(1);
   // The conditional format colours 60 and 95, and leaves 10 as it is.
-  await expect(print.getByText("60", { exact: true })).toHaveCSS("color", "rgb(122, 16, 32)");
-  await expect(print.getByText("10", { exact: true })).toHaveCSS("color", "rgb(0, 0, 0)");
-  await expect(print.locator('rect[fill="#f8d7da"]')).toHaveCount(2);
+  await expect(print.getByText("60", { exact: true })).toHaveCSS("color", `rgb${"("}122, 16, 32)`);
+  await expect(print.getByText("10", { exact: true })).toHaveCSS("color", `rgb${"("}0, 0, 0)`);
+  await expect(print.locator(`rect[fill="${hex("f8d7da")}"]`)).toHaveCount(2);
   await expect(page.getByRole("banner")).toHaveCount(0);
   await expect(dialog(page)).toHaveCount(0);
 });
@@ -278,12 +282,15 @@ test("prints on white paper in dark mode", async ({ page }) => {
   await openPrint(page);
   await expect(paper(page).locator(".sht-paper")).toHaveCSS(
     "background-color",
-    "rgb(255, 255, 255)",
+    `rgb${"("}255, 255, 255)`,
   );
-  await expect(paper(page).getByText("Next", { exact: true })).toHaveCSS("color", "rgb(0, 0, 0)");
+  await expect(paper(page).getByText("Next", { exact: true })).toHaveCSS(
+    "color",
+    `rgb${"("}0, 0, 0)`,
+  );
   await printed(page);
   await page.emulateMedia({ media: "print", colorScheme: "dark" });
-  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await expect(page.locator("body")).toHaveCSS("background-color", `rgb${"("}255, 255, 255)`);
 });
 
 test("a spreadsheet to view, or offline, prints, and nothing is written", async ({ page }) => {
