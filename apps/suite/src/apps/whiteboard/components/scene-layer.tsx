@@ -133,26 +133,38 @@ const NAMES: Record<string, string> = {
   frame: "section",
   embeddable: "web page",
 };
+/** What a shape is called, with its words when it has any. */
+function nameWith(e: SceneElement, label: SceneElement | undefined): string {
+  if (e.type === "text") return writtenIn(e);
+  const words = e.type === "frame" ? frameName(e) : label && writtenIn(label);
+  return `${NAMES[kindOf(e)] ?? e.type}${words === undefined ? "" : ` “${words}”`}`;
+}
+export const nameOfShape = (scene: Scene, e: SceneElement) =>
+  nameWith(
+    e,
+    scene.elements.find((other) => other.containerId === e.id && !other.isDeleted),
+  );
 const ShapeButton = memo(function ShapeButton({
   element: e,
   label,
   place,
+  chosen,
   onSelect,
 }: {
   element: SceneElement;
   label: SceneElement | undefined;
   place: number;
-  onSelect: (id: string) => void;
+  chosen: boolean;
+  onSelect: (id: string, more: boolean) => void;
 }) {
-  const words = e.type === "frame" ? frameName(e) : label && writtenIn(label);
   return (
     <li>
-      <button type="button" onClick={() => onSelect(e.id)}>
-        {place}.{" "}
-        {e.type === "text"
-          ? writtenIn(e)
-          : `${NAMES[kindOf(e)] ?? e.type}${words === undefined ? "" : ` “${words}”`}`}{" "}
-        at {Math.round(e.x)}, {Math.round(e.y)}
+      <button
+        type="button"
+        aria-pressed={chosen}
+        onClick={(event) => onSelect(e.id, event.shiftKey || event.ctrlKey || event.metaKey)}
+      >
+        {place}. {nameWith(e, label)} at {Math.round(e.x)}, {Math.round(e.y)}
         {e.locked ? ", locked" : ""}
       </button>
     </li>
@@ -161,13 +173,16 @@ const ShapeButton = memo(function ShapeButton({
 /** Every shape as a button, for people who can't use the canvas by sight or pointer. */
 export const ShapeList = memo(function ShapeList({
   elements: latest,
+  selected,
   onSelect,
 }: {
   elements: Scene["elements"];
-  onSelect: (id: string) => void;
+  selected: readonly string[];
+  onSelect: (id: string, more: boolean) => void;
 }) {
   // The canvas comes first: on a large board this follows when there is time.
   const elements = useDeferredValue(latest);
+  const chosen = new Set(selected);
   const labels = new Map(
     elements
       .filter((e) => e.type === "text" && !e.isDeleted && e.containerId)
@@ -178,6 +193,7 @@ export const ShapeList = memo(function ShapeList({
   return (
     <div className="wb-sr-only">
       <h2>Shapes on this board</h2>
+      <p>Enter selects a shape. Shift and Enter selects more than one.</p>
       <ul>
         {elements
           .filter((e) => isRenderable(e) && !(inside.has(e.id) && ids.has(e.containerId as string)))
@@ -187,6 +203,7 @@ export const ShapeList = memo(function ShapeList({
               element={e}
               label={labels.get(e.id)}
               place={index + 1}
+              chosen={chosen.has(e.id)}
               onSelect={onSelect}
             />
           ))}

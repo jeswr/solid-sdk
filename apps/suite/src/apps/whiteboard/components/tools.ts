@@ -10,9 +10,11 @@ import {
   Hand,
   Highlighter,
   ImagePlus,
+  MessageSquare,
   Minus,
   MousePointer2,
   Pencil,
+  Smile,
   Square,
   StickyNote,
   Type,
@@ -24,6 +26,8 @@ export type Tool =
   | "eraser"
   | "note"
   | "highlighter"
+  | "sticker"
+  | "comment"
   | Exclude<ElementType, "image" | "embeddable">;
 /** `image` opens a file instead of staying chosen. */
 export const TOOLS = [
@@ -39,8 +43,26 @@ export const TOOLS = [
   { id: "text", label: "Text", key: "T", icon: Type },
   { id: "note", label: "Sticky note", key: "N", icon: StickyNote },
   { id: "frame", label: "Section", key: "F", icon: Frame },
+  { id: "sticker", label: "Sticker", key: "S", icon: Smile },
+  { id: "comment", label: "Comment", key: "C", icon: MessageSquare },
   { id: "image", label: "Image", key: "I", icon: ImagePlus },
   { id: "eraser", label: "Eraser", key: "E", icon: Eraser },
 ] as const;
 /** Tools that make something, so their style matters before they are used. */
-export const isDrawing = (tool: Tool) => !["select", "hand", "eraser"].includes(tool);
+export const isDrawing = (tool: Tool) =>
+  !["select", "hand", "eraser", "sticker", "comment"].includes(tool);
+/** What people add to a retro or a vote. Each is text, so it is the same in Excalidraw. */
+export const STICKERS = [
+  { emoji: "👍", name: "Thumbs up" },
+  { emoji: "👎", name: "Thumbs down" },
+  { emoji: "❤️", name: "Heart" },
+  { emoji: "🎉", name: "Party" },
+  { emoji: "⭐", name: "Star" },
+  { emoji: "🔥", name: "Fire" },
+  { emoji: "💡", name: "Idea" },
+  { emoji: "✅", name: "Done" },
+  { emoji: "❌", name: "Cross" },
+  { emoji: "❓", name: "Question" },
+  { emoji: "⚠️", name: "Warning" },
+  { emoji: "😀", name: "Smile" },
+] as const;

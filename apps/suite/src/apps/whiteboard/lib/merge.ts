@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { isKnown, type Scene, type SceneElement } from "@jeswr/excalidraw-scene";
+import { COMMENTS_KEY, mergeThreads, withThreads } from "./comments";
 
 /** Two versions of a shape as saved: every edit gives it a new number. */
 const same = (a: SceneElement, b: SceneElement) =>
@@ -95,10 +96,13 @@ export function mergeScenes(base: Scene, mine: Scene, theirs: Scene): Scene {
     ];
     return Object.fromEntries(
       [...new Set([...Object.keys(t), ...Object.keys(m)])]
-        .filter((key) => part === "appState" || !["elements", "files"].includes(key))
+        .filter((key) => part === "appState" || !["elements", "files", COMMENTS_KEY].includes(key))
         .map((key) => [key, alike(m[key], b[key]) ? t[key] : m[key]])
         .filter(([, value]) => value !== undefined),
     );
   };
-  return { ...(rest("scene") as Scene), appState: rest("appState"), elements, files };
+  return withThreads(
+    { ...(rest("scene") as Scene), appState: rest("appState"), elements, files },
+    mergeThreads(base, mine, theirs),
+  );
 }

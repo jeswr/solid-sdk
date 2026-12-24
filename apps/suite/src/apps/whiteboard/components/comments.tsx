@@ -1,0 +1,409 @@
+// AUTHORED-BY Claude Opus 5.6
+"use client";
+import type { Scene } from "@jeswr/excalidraw-scene";
+import { Button, IconButton } from "@jeswr/suite-ui";
+import { Check, Pencil, RotateCcw, Trash2, X } from "lucide-react";
+import { type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { formatAge, formatDateTime } from "@/lib/dates";
+import { plainTextLinks } from "@/lib/plain-text-links";
+import { useDisplayNames } from "@/lib/profile/use-display-names";
+import {
+  type BoardMessage,
+  type BoardThread,
+  editMessage,
+  MAX_COMMENT,
+  pinOf,
+  removeMessage,
+  reply,
+  resolveThread,
+  startThread,
+  threadsOf,
+} from "../lib/comments";
+import type { Viewport } from "../lib/viewport";
+import { usePhone } from "./use-phone";
+
+/** Where a comment not sent yet will go. */
+export type CommentPlace = Omit<BoardThread, "messages">;
+/** The conversation that is open: one on the board, or one about to start. */
+export type OpenComment = { id: string } | { place: CommentPlace };
+
+const CARD = { width: 320, height: 380 };
+const EDGE = 8;
+
+/** Several lines, sent with Ctrl or Cmd and Enter, or with the button. */
+function Composer({
+  label,
+  action,
+  value,
+  autoFocus = false,
+  onChange,
+  onSend,
+  onCancel,
+}: {
+  label: string;
+  action: string;
+  value: string;
+  autoFocus?: boolean;
+  onChange: (value: string) => void;
+  onSend: () => void;
+  onCancel?: () => void;
+}) {
+  const box = useRef<HTMLTextAreaElement>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: as tall as what is written in it.
+  useLayoutEffect(() => {
+    const area = box.current;
+    if (!area) return;
+    area.style.height = "0";
+    area.style.height = `${Math.min(160, area.scrollHeight + 2)}px`;
+  }, [value]);
+  useEffect(() => {
+    if (autoFocus) box.current?.focus({ preventScroll: true });
+  }, [autoFocus]);
+  const ready = value.trim() !== "";
+  return (
+    <form
+      className="wb-comment-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (ready) onSend();
+      }}
+    >
+      <textarea
+        ref={box}
+        aria-label={label}
+        placeholder={label}
+        maxLength={MAX_COMMENT}
+        rows={1}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing || event.key !== "Enter") return;
+          if (!event.metaKey && !event.ctrlKey) return;
+          event.preventDefault();
+          if (ready) onSend();
+        }}
+      />
+      {(ready || onCancel) && (
+        <div>
+          {onCancel && (
+            <Button type="button" size="sm" variant="ghost" onClick={onCancel}>
+              Cancel
+            </Button>
+          )}
+          <Button type="submit" size="sm" disabled={!ready}>
+            {action}
+          </Button>
+        </div>
+      )}
+    </form>
+  );
+}
+function Message({
+  message,
+  name,
+  mine,
+  removable,
+  onEdit,
+  onRemove,
+}: {
+  message: BoardMessage;
+  name: string;
+  mine: boolean;
+  removable: boolean;
+  onEdit: (text: string) => void;
+  onRemove: () => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <li>
+      <div className="wb-comment-by">
+        <strong>{name}</strong>
+        <time dateTime={message.at} title={formatDateTime(message.at)}>
+          {formatAge(message.at)}
+        </time>
+        <span className="wb-space" />
+        {mine && draft === null && (
+          <IconButton label="Edit comment" variant="ghost" onClick={() => setDraft(message.text)}>
+            <Pencil size={14} aria-hidden="true" />
+          </IconButton>
+        )}
+        {removable && draft === null && (
+          <IconButton label="Delete comment" variant="ghost" onClick={onRemove}>
+            <Trash2 size={14} aria-hidden="true" />
+          </IconButton>
+        )}
+      </div>
+      {draft === null ? (
+        <p>{plainTextLinks(message.text)}</p>
+      ) : (
+        <Composer
+          label="Edit your comment"
+          action="Save"
+          autoFocus
+          value={draft}
+          onChange={setDraft}
+          onCancel={() => setDraft(null)}
+          onSend={() => {
+            onEdit(draft);
+            setDraft(null);
+          }}
+        />
+      )}
+    </li>
+  );
+}
+/** The pins on a board, the conversation that is open, and the list of every one. */
+export function BoardComments({
+  scene,
+  view,
+  size,
+  me,
+  owner,
+  pins,
+  open,
+  listing,
+  onOpen,
+  onListing,
+  onChange,
+  onRemoved,
+  onGoTo,
+}: {
+  scene: Scene;
+  view: Viewport;
+  size: { width: number; height: number };
+  /** Who is writing. Absent for someone who may only read the board. */
+  me: string | undefined;
+  /** The board is this person's own, so they may delete anyone's comment on it. */
+  owner: boolean;
+  /** Whether the pins show. The open conversation's always does. */
+  pins: boolean;
+  open: OpenComment | null;
+  listing: boolean;
+  onOpen: (open: OpenComment | null) => void;
+  onListing: (listing: boolean) => void;
+  onChange: (make: (scene: Scene) => Scene) => void;
+  /** Says that a comment has gone, and how to have it back. */
+  onRemoved: (before: BoardThread) => void;
+  onGoTo: (thread: BoardThread) => void;
+}) {
+  const threads = threadsOf(scene);
+  const people = useMemo(
+    () => [...new Set(threads.flatMap(({ messages }) => messages.map(({ by }) => by)))].sort(),
+    [threads],
+  );
+  const nameOf = useDisplayNames(people);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [resolvedToo, setResolvedToo] = useState(false);
+  const card = useRef<HTMLElement>(null);
+  const phone = usePhone();
+  const place = open && "place" in open ? open.place : null;
+  const thread = open && "id" in open ? threads.find(({ id }) => id === open.id) : undefined;
+  const key = place?.id ?? thread?.id;
+  // Someone else deleted the conversation that was open.
+  const gone = open !== null && !place && !thread;
+  useEffect(() => {
+    if (gone) onOpen(null);
+  }, [gone, onOpen]);
+  // A thread opened from its pin or the list takes the focus, so it is read and can be answered.
+  useEffect(() => {
+    if (key && !place) card.current?.focus({ preventScroll: true });
+  }, [key, place]);
+  const at = (where: CommentPlace) => {
+    const [x, y] = pinOf(scene, where);
+    return { left: x * view.zoom + view.x, top: y * view.zoom + view.y };
+  };
+  const shown = threads.filter(
+    ({ id, resolved }) => id === thread?.id || (pins && (!resolved || (listing && resolvedToo))),
+  );
+  const close = () => {
+    onOpen(null);
+    const pin = thread && document.getElementById(`wb-pin-${thread.id}`);
+    // The pin, else the board: never nowhere.
+    (pin ?? document.querySelector<HTMLElement>(".wb-canvas"))?.focus({ preventScroll: true });
+  };
+  const own = (event: { stopPropagation: () => void }) => event.stopPropagation();
+  const keys = (leave: () => void) => (event: KeyboardEvent) => {
+    // The board's one-letter tools and its Delete key have no place in a conversation.
+    event.stopPropagation();
+    if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    leave();
+  };
+  const anchor = place ?? thread;
+  const spot = anchor && at(anchor);
+  const draft = (key && drafts[key]) || "";
+  const write = (text: string) => key && setDrafts((all) => ({ ...all, [key]: text }));
+  const listed = threads.filter(({ resolved }) => resolvedToo || !resolved);
+  const settled = threads.filter(({ resolved }) => resolved).length;
+  return (
+    <>
+      <div className="wb-pins">
+        {shown.map((t) => {
+          const first = t.messages[0] as BoardMessage;
+          const more = t.messages.length - 1;
+          return (
+            <button
+              key={t.id}
+              id={`wb-pin-${t.id}`}
+              type="button"
+              className="wb-pin"
+              style={at(t)}
+              data-resolved={t.resolved ? "" : undefined}
+              aria-expanded={t.id === thread?.id}
+              aria-label={`Comment by ${nameOf(first.by)}: ${first.text.slice(0, 80)}${
+                more ? `, ${more} ${more === 1 ? "reply" : "replies"}` : ""
+              }`}
+              onClick={() => onOpen(t.id === thread?.id ? null : { id: t.id })}
+            >
+              {more ? t.messages.length : nameOf(first.by).slice(0, 1).toUpperCase()}
+            </button>
+          );
+        })}
+        {place && <span className="wb-pin" data-new="" style={at(place)} aria-hidden="true" />}
+      </div>
+      {anchor && spot && (
+        <section
+          ref={card}
+          tabIndex={-1}
+          className="wb-comment-card"
+          aria-label={place ? "New comment" : "Comment"}
+          // A phone shows it at the foot of the screen.
+          style={
+            phone
+              ? undefined
+              : {
+                  left: Math.max(EDGE, Math.min(spot.left + 28, size.width - CARD.width - EDGE)),
+                  top: Math.max(EDGE, Math.min(spot.top - 20, size.height - CARD.height - EDGE)),
+                }
+          }
+          onKeyDown={keys(close)}
+          onCopy={own}
+          onCut={own}
+          onPaste={own}
+        >
+          <header>
+            <h2>{place ? "New comment" : thread?.resolved ? "Resolved" : "Comment"}</h2>
+            <span className="wb-space" />
+            {thread && me && (
+              <IconButton
+                label={thread.resolved ? "Open again" : "Resolve"}
+                variant="ghost"
+                onClick={() => {
+                  onChange((now) => resolveThread(now, thread.id, !thread.resolved));
+                  if (!thread.resolved) close();
+                }}
+              >
+                {thread.resolved ? (
+                  <RotateCcw size={16} aria-hidden="true" />
+                ) : (
+                  <Check size={18} aria-hidden="true" />
+                )}
+              </IconButton>
+            )}
+            <IconButton label="Close comment" variant="ghost" onClick={close}>
+              <X size={17} aria-hidden="true" />
+            </IconButton>
+          </header>
+          {thread && (
+            <ol>
+              {thread.messages.map((m) => (
+                <Message
+                  key={m.id}
+                  message={m}
+                  name={nameOf(m.by)}
+                  mine={me === m.by}
+                  removable={me !== undefined && (owner || me === m.by)}
+                  onEdit={(text) => onChange((now) => editMessage(now, thread.id, m.id, text))}
+                  onRemove={() => {
+                    onChange((now) => removeMessage(now, thread.id, m.id));
+                    onRemoved(thread);
+                    if (m === thread.messages[0]) close();
+                    else card.current?.focus({ preventScroll: true });
+                  }}
+                />
+              ))}
+            </ol>
+          )}
+          {me && (
+            <Composer
+              key={anchor.id}
+              label={place ? "Write a comment" : "Reply"}
+              action={place ? "Comment" : "Reply"}
+              autoFocus={place !== null}
+              value={draft}
+              onChange={write}
+              onSend={() => {
+                write("");
+                if (place) {
+                  onChange((now) => startThread(now, place, me, draft));
+                  onOpen({ id: place.id });
+                } else if (thread) onChange((now) => reply(now, thread.id, me, draft));
+              }}
+            />
+          )}
+        </section>
+      )}
+      {listing && (
+        <section
+          className="wb-comment-list"
+          aria-label="Comments on this board"
+          onKeyDown={keys(() => onListing(false))}
+        >
+          <header>
+            <h2>Comments</h2>
+            <span className="wb-space" />
+            <IconButton label="Close comments" variant="ghost" onClick={() => onListing(false)}>
+              <X size={17} aria-hidden="true" />
+            </IconButton>
+          </header>
+          {settled > 0 && (
+            <label>
+              <input
+                type="checkbox"
+                checked={resolvedToo}
+                onChange={(event) => setResolvedToo(event.target.checked)}
+              />
+              Show resolved ({settled})
+            </label>
+          )}
+          {listed.length ? (
+            <ul>
+              {listed.map((t) => {
+                const last = t.messages.at(-1) as BoardMessage;
+                const more = t.messages.length - 1;
+                return (
+                  <li key={t.id}>
+                    <button
+                      type="button"
+                      aria-current={t.id === thread?.id ? "true" : undefined}
+                      onClick={() => onGoTo(t)}
+                    >
+                      <span className="wb-comment-by">
+                        <strong>{nameOf(t.messages[0]?.by)}</strong>
+                        <time dateTime={last.at}>{formatAge(last.at)}</time>
+                      </span>
+                      <span className="wb-comment-words">{t.messages[0]?.text}</span>
+                      {(more > 0 || t.resolved) && (
+                        <small>
+                          {[
+                            ...(more > 0 ? [`${more} ${more === 1 ? "reply" : "replies"}`] : []),
+                            ...(t.resolved ? ["Resolved"] : []),
+                          ].join(" · ")}
+                        </small>
+                      )}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <p>
+              {settled ? "Every comment is resolved." : "No comments yet."}
+              {me && " Press C, then the place you want to talk about."}
+            </p>
+          )}
+        </section>
+      )}
+    </>
+  );
+}

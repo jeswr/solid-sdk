@@ -69,6 +69,7 @@ import {
 } from "../lib/repository";
 import { sharedBoardFiles } from "../lib/shared-board";
 import { canShare } from "../lib/sharing";
+import { UNDO_MS } from "../lib/undo-time";
 import type { Arrival, BoardAutosave } from "../state/autosave";
 import { mergeBoardFields } from "../state/board-fields";
 import { BoardList } from "./board-list";
@@ -168,12 +169,24 @@ function Boards({ session }: { session: PodSession }) {
   // Signing out saves what it can while the session still lets it.
   useEffect(
     () =>
-      registerOpenCopy(session.webId, () =>
-        Promise.all([...writers.current.values()].map(({ writer }) => writer.flush())),
-      ),
+      registerOpenCopy(session.webId, async () => {
+        for (const go of [...removals.current.values()]) go();
+        await Promise.all([
+          ...[...writers.current.values()].map(({ writer }) => writer.flush()),
+          queue.current,
+        ]);
+      }),
     [session.webId],
   );
   const deleting = useRef(new Set<string>());
+  /** Boards taken off the list whose files are still there, each with what deletes them now. */
+  const removals = useRef(new Map<string, () => void>());
+  useEffect(
+    () => () => {
+      for (const go of [...removals.current.values()]) go();
+    },
+    [],
+  );
   const latest = useRef(boards);
   latest.current = boards;
   const openId = useRef(selected);
@@ -460,7 +473,7 @@ function Boards({ session }: { session: PodSession }) {
         for (const b of latest.current) if (writers.current.has(b.id)) merged.set(b.id, b);
         for (const b of [...arrived.current.values(), ...dirty.current.values()])
           merged.set(b.id, b);
-        setBoards([...merged.values()]);
+        setBoards([...merged.values()].filter((b) => !deleting.current.has(b.id)));
         setBoot("ready");
       })
       .catch(() => {
@@ -608,22 +621,58 @@ function Boards({ session }: { session: PodSession }) {
   };
   const remove = (board: Board) => {
     if (!repository) return;
-    const writer = writers.current.get(board.id)?.writer;
-    const local = dirty.current.get(board.id) ?? board;
+    const { id } = board;
+    const writer = writers.current.get(id)?.writer;
+    const local = dirty.current.get(id) ?? board;
     // Keep the draft on disk until the pod confirms deletion.
     deleting.current.add(board.id);
     setBoards((current) => current.filter((b) => b.id !== board.id));
     if (selected === board.id) show(null, "replace");
     let undone = false;
     toast(`Deleted “${board.title}”`, {
+      duration: UNDO_MS,
       action: {
         label: "Undo",
         onClick: () => {
-          if (!undone) create(local.title, local.scene);
+          if (undone) return;
           undone = true;
+          // The message stays up for as long as the pointer rests on it.
+          if (!removals.current.has(id)) return create(local.title, local.scene);
+          clearTimeout(timer);
+          removals.current.delete(id);
+          deleting.current.delete(id);
+          // The same board, at its own address and shared with the same people.
+          setBoards((current) =>
+            current.some((b) => b.id === id)
+              ? current
+              : [dirty.current.get(id) ?? kept, ...current],
+          );
         },
       },
     });
+    let kept = local;
+    // Its editor has just closed, and may still be sending the last edit.
+    void writer?.flush().then(() => {
+      if (writer.unsent || !deleting.current.has(id)) return;
+      kept = mergeBoardFields(local, writer.saved, "canvas");
+      const fields = pendingFields.current.get(id);
+      fields?.delete("scene");
+      if (fields?.size) return;
+      dirty.current.delete(id);
+      pendingFields.current.delete(id);
+      keep(id);
+    });
+    const go = () => {
+      clearTimeout(timer);
+      if (!removals.current.delete(id)) return;
+      erase(board, local, writer);
+    };
+    const timer = setTimeout(go, UNDO_MS);
+    removals.current.set(id, go);
+  };
+  /** Deletes a board's files, and puts it back on the list when that can't be done. */
+  const erase = (board: Board, local: Board, writer: BoardAutosave | undefined) => {
+    if (!repository) return;
     let remote: Board | null | undefined;
     void task(async () => {
       const saved = writer ? mergeBoardFields(board, await writer.finish(), "canvas") : board;
@@ -770,6 +819,7 @@ function Boards({ session }: { session: PodSession }) {
         onWriter={registerWriter}
         repository={access}
         headerSlot={headerSlot}
+        me={session.webId}
         watch={watch}
         joined={joined.current.get(firstIds.current.get(board.id) ?? "")}
         onShare={

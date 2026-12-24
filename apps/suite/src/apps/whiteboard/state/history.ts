@@ -19,6 +19,7 @@ import {
   wrapText,
   writtenIn,
 } from "@jeswr/excalidraw-scene";
+import { keepComments } from "../lib/comments";
 import { measureRow } from "../lib/text-metrics";
 
 export interface History {
@@ -61,6 +62,12 @@ export function commit(state: History, changed: Scene): History {
   checkEdited(scene);
   return { past: [...state.past.slice(-49), state.present], present: scene, future: [] };
 }
+/** What is said about a drawing is not a step to undo: only the drawing as it is now takes it. */
+export function comment(state: History, commented: Scene): History {
+  if (state.present === commented) return state;
+  checkEdited(commented);
+  return { ...state, present: commented };
+}
 /** Undo restores content but revisions still advance, as required for Excalidraw reconciliation. */
 function restored(current: Scene, target: Scene): Scene {
   const existing = new Map(current.elements.map((e) => [e.id, e]));
@@ -84,7 +91,7 @@ function restored(current: Scene, target: Scene): Scene {
         versionNonce: Math.floor(Math.random() * 2147483647),
         updated: Date.now(),
       });
-  return { ...target, elements };
+  return keepComments(current, { ...target, elements });
 }
 export function undo(state: History): History {
   const previous = state.past.at(-1);

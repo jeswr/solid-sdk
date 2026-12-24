@@ -17,7 +17,9 @@ const GROUPS: readonly { title: string; rows: readonly (readonly [string, string
     rows: [
       ["Write in the shape or edit text", "Enter"],
       ["Add the next shape, joined by an arrow", "Ctrl arrows"],
+      ["Start the next sticky note", "Tab"],
       ["Select more than one", "Shift click"],
+      ["Everything a shape can do", "Right click"],
       ["Move by a little, or by 10", "Arrows, Shift arrows"],
       ["Copy by dragging", "Alt drag"],
       ["Keep proportions or straight lines", "Shift drag"],
@@ -40,6 +42,7 @@ const GROUPS: readonly { title: string; rows: readonly (readonly [string, string
       ["Zoom in, zoom out", "+, −"],
       ["Actual size", "0"],
       ["Fit the drawing", "Shift 1"],
+      ["Zoom to what is selected", "Shift 2"],
       ["Move around", "Space drag, or scroll"],
       ["Finish typing", "Esc"],
     ],

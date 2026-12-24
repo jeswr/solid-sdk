@@ -15,6 +15,7 @@ export function TextBox({
   view,
   onChange,
   onDone,
+  onNext,
 }: {
   entry: TextEntry;
   /** The text as the board has it so far, or undefined while there is none. */
@@ -23,6 +24,8 @@ export function TextBox({
   view: Viewport;
   onChange: (value: string, caret: number) => void;
   onDone: () => void;
+  /** Finishes a sticky note and starts the next one. Absent for anything else. */
+  onNext?: (() => void) | undefined;
 }) {
   const box = useRef<HTMLTextAreaElement>(null);
   const opened = useRef(entry);
@@ -62,7 +65,7 @@ export function TextBox({
       ref={box}
       className="wb-text-box"
       aria-label={container ? "Label" : "Text"}
-      aria-describedby="wb-text-help"
+      aria-describedby={onNext ? "wb-note-help" : "wb-text-help"}
       value={entry.value}
       spellCheck
       rows={1}
@@ -76,6 +79,13 @@ export function TextBox({
       onBlur={onDone}
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing) return;
+        // An empty note lets Tab leave, so nobody is kept here.
+        if (event.key === "Tab" && !event.shiftKey && onNext && entry.value.trim()) {
+          event.preventDefault();
+          event.stopPropagation();
+          onNext();
+          return;
+        }
         if (event.key === "Escape" || (event.key === "Enter" && (event.metaKey || event.ctrlKey))) {
           event.preventDefault();
           event.stopPropagation();

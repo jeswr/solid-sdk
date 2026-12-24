@@ -60,6 +60,8 @@ import {
 import { StorageError } from "@jeswr/storage-client";
 import {
   Button,
+  ContextMenu,
+  ContextMenuTrigger,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -68,12 +70,13 @@ import {
   IconButton,
   toast,
 } from "@jeswr/suite-ui";
-import { Maximize, Minus, Plus, Redo2, Undo2 } from "lucide-react";
+import { Map as MapIcon, Maximize, Minus, Plus, Redo2, Undo2 } from "lucide-react";
 import {
   type ClipboardEvent,
   type DragEvent,
   type KeyboardEvent,
   type PointerEvent,
+  type MouseEvent as ReactMouseEvent,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -82,6 +85,14 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { PASTED_TEXT, pickShapes, shapesFromText, shapesToText } from "../lib/clipboard";
+import {
+  type BoardThread,
+  pinOf,
+  placeAt,
+  threadsOf,
+  withoutComments,
+  withThreads,
+} from "../lib/comments";
 import { type DrawnArea, drawnArea } from "../lib/cull";
 import { fillPictures } from "../lib/drafts";
 import { BoardCanvasError } from "../lib/drawing-io";
@@ -89,6 +100,15 @@ import { copyPicture, downloadBoard, scenePng } from "../lib/export";
 import { centreOn } from "../lib/find";
 import { readImage } from "../lib/images";
 import { mergeScenes } from "../lib/merge";
+import {
+  addNotes,
+  afterNote,
+  isNote,
+  linesForNotes,
+  MOST_NOTES,
+  makeNote,
+  NOTE_SIZE,
+} from "../lib/notes";
 import { CANVAS_VARIABLES, INK, NOTE_FILL, WHITE } from "../lib/palette";
 import { type CanvasPreferences, readPreferences, writePreferences } from "../lib/preferences";
 import type { Board, BoardAccess } from "../lib/repository";
@@ -106,6 +126,7 @@ import {
 import { type Arrival, BoardAutosave, type SaveState } from "../state/autosave";
 import {
   applyText,
+  comment,
   commit,
   type History,
   history,
@@ -129,17 +150,21 @@ import {
   styleOf,
   stylesFor,
 } from "../state/style";
+import { BoardMap } from "./board-map";
 import { BoardMarks } from "./board-marks";
+import { BoardMenu } from "./board-menu";
+import { BoardComments, type OpenComment } from "./comments";
 import { EditorHeader, type ExportFormat } from "./editor-header";
 import { FindBar } from "./find-bar";
 import { Presenter, PrintPages } from "./presenter";
-import { SceneLayer, ShapeList } from "./scene-layer";
+import { nameOfShape, SceneLayer, ShapeList } from "./scene-layer";
 import { SelectionFrame, type Side } from "./selection-frame";
 import { ShortcutsDialog } from "./shortcuts-dialog";
 import { type PanelActions, StylePanel } from "./style-panel";
 import { TextBox } from "./text-box";
 import { ToolBar } from "./tool-bar";
-import { isDrawing, TOOLS, type Tool } from "./tools";
+import { isDrawing, STICKERS, TOOLS, type Tool } from "./tools";
+import { usePhone } from "./use-phone";
 
 const PREVIEW = { preview: true };
 /** What still works on a board a person may only look at. */
@@ -172,7 +197,12 @@ function styleWithLabel(scene: Scene, e: SceneElement): DrawStyle {
   if (kindOf(e) === "note") style.strokeColor = label?.strokeColor ?? INK;
   return style;
 }
-const NOTE_SIZE = 180;
+const STICKER_SIZE = 48;
+/** How long a finger rests on the board before its menu opens. */
+const LONG_PRESS = 550;
+/** Moves by the arrow keys are said once they stop. */
+const SAY_AFTER = 600;
+const countOf = (count: number) => `${count} ${count === 1 ? "shape" : "shapes"}`;
 /** How far a pointer moves, on screen, before a press becomes a drag. */
 const SLOP = 4;
 /** After a closing dialog has given its focus back. */
@@ -252,6 +282,8 @@ export function BoardEditor({
   onShare,
   watch,
   joined,
+  me,
+  owner = true,
 }: {
   /** The editor stays open when a new board's address in the pod replaces its first id. */
   board: Board;
@@ -277,6 +309,10 @@ export function BoardEditor({
   joined?: Arrival | undefined;
   /** Calls back when the board may have changed in the pod. */
   watch?: ((check: () => void) => () => void) | undefined;
+  /** The WebID that comments are written as. Without one they can only be read. */
+  me?: string | undefined;
+  /** Whether the board is this person's own. */
+  owner?: boolean;
 }) {
   const [state, setState] = useState(() => history(board.scene)),
     [preview, setPreview] = useState<Scene | null>(null),
@@ -296,6 +332,13 @@ export function BoardEditor({
     [panning, setPanning] = useState(false),
     [help, setHelp] = useState(false),
     [finding, setFinding] = useState(false),
+    [talk, setTalk] = useState<OpenComment | null>(null),
+    [listing, setListing] = useState(false),
+    [sticker, setSticker] = useState<string>(STICKERS[0].emoji),
+    /** The last thing done, for people who can't see the board. */
+    [said, setSaid] = useState(""),
+    /** Whether the open menu is for shapes, or for the board. */
+    [menuFor, setMenuFor] = useState<"shapes" | "board">("board"),
     [showing, setShowing] = useState(false),
     [printing, setPrinting] = useState(false),
     [onlySelected, setOnlySelected] = useState(false),
@@ -304,11 +347,19 @@ export function BoardEditor({
     [preferences, setPreferences] = useState(readPreferences),
     [textEntry, setTextEntry] = useState<TextEntry | null>(null),
     [style, setStyle] = useState<DrawStyle>(DEFAULT_DRAW_STYLE);
+  const phone = usePhone();
+  const touch = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
   const [size, setSize] = useState({ width: 0, height: 0 });
   const root = useRef<HTMLDivElement>(null),
     picker = useRef<HTMLInputElement>(null),
     gesture = useRef<Gesture | null>(null),
     held = useRef<(() => void)[]>([]),
+    /** A finger resting on the board, about to open the menu. */
+    resting = useRef<ReturnType<typeof setTimeout> | undefined>(undefined),
+    touched = useRef(false),
+    /** What was chosen in the menu, done once it has closed and let go of the focus. */
+    chosenInMenu = useRef<(() => void) | null>(null),
+    saying = useRef<ReturnType<typeof setTimeout> | undefined>(undefined),
     lastTap = useRef<{ at: number; screen: Point } | null>(null),
     pointer = useRef<Point | null>(null),
     clipboard = useRef<Scene | null>(null),
@@ -577,6 +628,29 @@ export function BoardEditor({
     }
     setPreview(null);
   };
+  const say = (words: string) => {
+    clearTimeout(saying.current);
+    setSaid(words);
+  };
+  useEffect(
+    () => () => {
+      clearTimeout(resting.current);
+      clearTimeout(saying.current);
+    },
+    [],
+  );
+  /** Changes what is said about the board, which is saved with it but is no step to undo. */
+  const discuss = (make: (scene: Scene) => Scene) => {
+    if (!me) return;
+    try {
+      const next = comment(current.current, make(current.current.present));
+      current.current = next;
+      latest.current = next.present;
+      setState(next);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Couldn't add this comment");
+    }
+  };
   /**
    * Makes an edit once nothing is being dragged. Letting go keeps the drag's own copy of the
    * board, which would leave the edit out.
@@ -609,6 +683,7 @@ export function BoardEditor({
   const step = (move: (state: History) => History) =>
     whenStill(() => {
       const next = move(current.current);
+      if (next !== current.current) say(move === undo ? "Undone" : "Done again");
       current.current = next;
       latest.current = dropDeleted(next.present);
       setState(next);
@@ -683,32 +758,96 @@ export function BoardEditor({
     });
   };
   const addNote = (centre: Point) => {
-    const note = createElement(
-      "rectangle",
-      centre[0] - NOTE_SIZE / 2,
-      centre[1] - NOTE_SIZE / 2,
-      NOTE_SIZE,
-      NOTE_SIZE,
-      {
-        backgroundColor:
-          style.backgroundColor === "transparent" ? NOTE_FILL : style.backgroundColor,
-        strokeColor: "transparent",
-        customData: NOTE_DATA,
-      },
-    );
+    const note = makeNote([centre[0] - NOTE_SIZE / 2, centre[1] - NOTE_SIZE / 2], {
+      backgroundColor: style.backgroundColor === "transparent" ? NOTE_FILL : style.backgroundColor,
+    });
     edit(() => addElement(current.current.present, note, PREVIEW));
     if (current.current.present.elements.includes(note)) writeIn(note);
+  };
+  /** Brings a shape just added into view, when it landed off the screen. */
+  const reveal = (e: Bounds) => {
+    const { width, height } = size;
+    const [left, top] = [e.x * view.zoom + view.x, e.y * view.zoom + view.y];
+    const [w, h] = [e.width * view.zoom, e.height * view.zoom];
+    if (width && (left < 0 || top < 0 || left + w > width || top + h > height))
+      setView((v) => centreOn(v, e, size));
+  };
+  /** From one sticky note straight to the next, as they come to mind. */
+  const nextNote = () => {
+    const id = typing.current?.containerId;
+    finishText();
+    const now = current.current.present;
+    const from = now.elements.find((e) => e.id === id && !e.isDeleted);
+    if (!from) return;
+    const { backgroundColor, width, height } = from;
+    const note = { ...makeNote(afterNote(now, from), { backgroundColor }), width, height };
+    edit(() => addElement(current.current.present, note, PREVIEW));
+    if (!current.current.present.elements.some((e) => e.id === note.id)) return;
+    reveal(note);
+    writeIn(note);
+  };
+  /** Makes a sticky note of each line in a text on the board, in its place. */
+  const splitIntoNotes = (id: string) =>
+    whenStill(() => {
+      const now = current.current.present;
+      const words = now.elements.find((e) => e.id === id && !e.isDeleted);
+      if (!words) return;
+      const lines = linesForNotes(writtenIn(words));
+      if (lines.length > MOST_NOTES)
+        return void toast.error(`That's too many notes at once. Try up to ${MOST_NOTES} lines.`);
+      if (!lines.length || isFull(now, lines.length * 2)) return void toast.error(FULL_NOTICE);
+      let ids: string[] = [];
+      edit(() => {
+        const made = addNotes(deleteElements(now, [id], PREVIEW), lines, [words.x, words.y]);
+        ids = made.ids;
+        return made.scene;
+      });
+      setTool("select");
+      setSelection(ids);
+      say(`Added ${ids.length} sticky notes`);
+    });
+  const addSticker = (at: Point) => {
+    const id = newId();
+    const look = { fontSize: STICKER_SIZE, strokeColor: INK };
+    const wide = measureRow(sticker, look);
+    const point: Point = [at[0] - wide / 2, at[1] - (STICKER_SIZE * 1.25) / 2];
+    if (isFull(current.current.present)) return void toast.error(FULL_NOTICE);
+    edit(() => applyText(current.current.present, { id, point, value: sticker, style: look }));
+    say(`Added ${STICKERS.find(({ emoji }) => emoji === sticker)?.name ?? "sticker"}`);
+  };
+  /** On a phone the conversation covers the foot of the board, so its pin moves up out of the way. */
+  const aboveCard = ([, y]: Point) => {
+    const low = y * view.zoom + view.y - size.height * 0.35;
+    if (phone && low > 0) setView((v) => ({ ...v, y: v.y - low }));
+  };
+  /** Starts a comment on the shape there, or on the board itself. */
+  const commentAt = (at: Point, on?: string) => {
+    if (!me) return;
+    const now = current.current.present;
+    const found = on ? undefined : hitElement(now, at, 6 / view.zoom);
+    setTalk({ place: placeAt(now, at, on ?? (found && holderOf(now, found)?.id)) });
+    aboveCard(at);
+    setTool("select");
+  };
+  /** On the corner of the chosen shape, or in the middle of the screen. */
+  const commentHere = () => {
+    const shape = selected[0];
+    if (!shape) return commentAt(middle());
+    const box = sceneBounds(current.current.present, [shape.id]);
+    commentAt([box.x + box.width, box.y], shape.id);
   };
   const addSection = (x: number, y: number) => {
     const section = createElement("frame", x, y, 480, 360, { name: "Section" });
     edit(() => addElement(current.current.present, section, PREVIEW));
     setSelection([section.id]);
+    say("Added a section");
     if (!keep) setTool("select");
   };
   const addBox = (type: "rectangle" | "ellipse" | "diamond", x: number, y: number) => {
     const element = createElement(type, x, y, 140, 80, elementStyle(style, type));
     edit(() => addElement(current.current.present, element, PREVIEW));
     setSelection([element.id]);
+    say(`Added ${type}`);
     if (!keep) setTool("select");
   };
   /** Adds the next step of a diagram beside the chosen shape, joined to it, and writes in it. */
@@ -755,11 +894,7 @@ export function BoardEditor({
     });
     const added = current.current.present.elements.find((e) => e.id === next.id);
     if (!added) return;
-    const { width = 0, height = 0 } = root.current?.getBoundingClientRect() ?? {};
-    const [left, top] = [x * view.zoom + view.x, y * view.zoom + view.y];
-    const [w, h] = [from.width * view.zoom, from.height * view.zoom];
-    if (width && (left < 0 || top < 0 || left + w > width || top + h > height))
-      setView((v) => centreOn(v, next, { width, height }));
+    reveal(next);
     writeIn(added);
   };
   const connect = () => {
@@ -854,6 +989,12 @@ export function BoardEditor({
     whenStill(() => {
       edit(() => applyText(current.current.present, { ...entry, value }));
       setSelection([entry.id]);
+      const lines = linesForNotes(words).length;
+      if (lines > 1 && lines <= MOST_NOTES)
+        toast(`Pasted ${lines} lines as one text.`, {
+          id: "whiteboard-lines",
+          action: { label: "Make sticky notes", onClick: () => splitIntoNotes(entry.id) },
+        });
     });
   };
   const remove = () => {
@@ -861,6 +1002,16 @@ export function BoardEditor({
     change((next) => deleteElements(next, ids, PREVIEW));
     // Locked shapes stay, and stay chosen, so Unlock is still at hand.
     setSelection((chosen) => chosen.filter((id) => !ids.includes(id)));
+    if (ids.length) say(`Deleted ${countOf(ids.length)}`);
+    // The button that was pressed has gone with the panel.
+    root.current?.focus({ preventScroll: true });
+  };
+  /** Cut and copy from a menu, where there is no clipboard event to write to. */
+  const copyChosen = () => {
+    const picked = pickShapes(current.current.present, selection);
+    clipboard.current = picked;
+    // Refused by some browsers: it can still be pasted on this board.
+    void navigator.clipboard?.writeText(shapesToText(picked)).catch(() => {});
   };
   const duplicate = () =>
     change((next, ids) => {
@@ -924,6 +1075,7 @@ export function BoardEditor({
     return [event.clientX - (box?.left ?? 0), event.clientY - (box?.top ?? 0)];
   };
   const drop = () => {
+    clearTimeout(resting.current);
     gesture.current = null;
     setPreview(null);
     setMarquee(null);
@@ -937,6 +1089,7 @@ export function BoardEditor({
       });
   };
   const begin = (event: PointerEvent<HTMLDivElement>) => {
+    touched.current = event.pointerType === "touch";
     if (event.button !== 0 && event.button !== 1) return;
     event.preventDefault();
     // Leaving the text box keeps what was typed, so this comes before reading the board.
@@ -969,6 +1122,15 @@ export function BoardEditor({
         };
       drop();
       return;
+    }
+    if (touched.current && !isDrawing(tool) && tool !== "eraser") {
+      const { currentTarget: canvas, clientX, clientY } = event;
+      const at = { bubbles: true, cancelable: true, clientX, clientY };
+      clearTimeout(resting.current);
+      resting.current = setTimeout(
+        () => canvas.dispatchEvent(new MouseEvent("contextmenu", at)),
+        LONG_PRESS,
+      );
     }
     const p = canvasPoint(view, ...s);
     pointer.current = p;
@@ -1022,7 +1184,7 @@ export function BoardEditor({
         gesture.current = { ...base, kind: "turn", bounds };
       if (gesture.current) return;
     }
-    if (tool === "text" || tool === "note") {
+    if (tool === "text" || tool === "note" || tool === "sticker" || tool === "comment") {
       gesture.current = { ...base, kind: "place" };
       return;
     }
@@ -1131,6 +1293,7 @@ export function BoardEditor({
     const far = Math.hypot(s[0] - g.screen[0], s[1] - g.screen[1]) >= SLOP;
     if (!g.moved && !far && g.element?.type !== "freedraw") return;
     g.moved ||= far;
+    clearTimeout(resting.current);
     let p = canvasPoint(g.view, ...s);
     pointer.current = p;
     const exact = event.ctrlKey || event.metaKey;
@@ -1288,7 +1451,11 @@ export function BoardEditor({
   const tap = (g: Gesture, s: Point) => {
     const p = canvasPoint(view, ...s);
     if (g.side) return grow(g.side);
-    if (g.kind === "place") return tool === "note" ? addNote(p) : textAt(p);
+    if (g.kind === "place") {
+      if (tool === "sticker") return addSticker(p);
+      if (tool === "comment") return commentAt(p);
+      return tool === "note" ? addNote(p) : textAt(p);
+    }
     if (g.kind === "draw" && g.element) {
       const { type } = g.element;
       if (type === "rectangle" || type === "ellipse" || type === "diamond")
@@ -1355,6 +1522,50 @@ export function BoardEditor({
       }
     } else if (!g.moved) tap(g, screen(event));
   };
+  const openMenu = (event: ReactMouseEvent<HTMLDivElement>) => {
+    // A long press is timed here, so the browser's own would open the menu twice.
+    if (event.nativeEvent.isTrusted && touched.current) return event.preventDefault();
+    const byKey = chosenInMenu.current !== null;
+    chosenInMenu.current = null;
+    pointers.current.clear();
+    pinch.current = null;
+    drop();
+    finishText();
+    const now = current.current.present;
+    let ids = byKey ? selection : [];
+    if (!byKey) {
+      const p = canvasPoint(view, ...screen(event));
+      pointer.current = p;
+      const named = (event.target as Element).closest("[data-frame]")?.getAttribute("data-frame");
+      const found = named
+        ? now.elements.find((e) => e.id === named)
+        : hitElement(now, p, 6 / view.zoom);
+      const hit = found && holderOf(now, found);
+      if (hit) ids = selection.includes(hit.id) ? selection : wholeGroups(now, [hit.id]);
+      setSelection(ids);
+    }
+    if (tool !== "hand") setTool("select");
+    setMenuFor(ids.length ? "shapes" : "board");
+  };
+  /** The keyboard's menu key opens the menu beside what is chosen. */
+  const menuKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.target !== event.currentTarget) return;
+    if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+    event.preventDefault();
+    const canvas = event.currentTarget.getBoundingClientRect();
+    const box = selection.length ? sceneBounds(current.current.present, selection) : undefined;
+    const x = box ? (box.x + box.width / 2) * view.zoom + view.x : canvas.width / 2;
+    const y = box ? (box.y + box.height / 2) * view.zoom + view.y : canvas.height / 2;
+    chosenInMenu.current = () => {};
+    event.currentTarget.dispatchEvent(
+      new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        clientX: canvas.left + Math.max(0, Math.min(x, canvas.width)),
+        clientY: canvas.top + Math.max(0, Math.min(y, canvas.height)),
+      }),
+    );
+  };
   const guarded = (run: (event: PointerEvent<HTMLDivElement>) => void) => {
     return (event: PointerEvent<HTMLDivElement>) => {
       try {
@@ -1395,6 +1606,7 @@ export function BoardEditor({
   /** Colours and widths are then chosen for what will be drawn, not for what was selected. */
   const chooseTool = (next: Tool) => {
     setTool(next);
+    say(`${TOOLS.find(({ id }) => id === next)?.label} tool`);
     // Two shapes stay chosen for the arrow, which can join them.
     if (isDrawing(next) && next !== "arrow") setSelection([]);
   };
@@ -1454,6 +1666,7 @@ export function BoardEditor({
     if (key === "+" || key === "=") return does(() => zoom(1.2));
     if (key === "-") return does(() => zoom(1 / 1.2));
     if (event.shiftKey && event.code === "Digit1") return does(() => fitTo(scene));
+    if (event.shiftKey && event.code === "Digit2") return does(fitChosen);
     if (key === "0") return does(actualSize);
     if (key === "?") return does(() => setHelp(true));
     if (key === "q") return does(() => setKeep((value) => !value));
@@ -1466,6 +1679,8 @@ export function BoardEditor({
           const [x, y] = middle();
           if (tool === "text") textAt([x, y]);
           else if (tool === "note") addNote([x, y]);
+          else if (tool === "sticker") addSticker(selected[0] ? cornerOf(selected[0]) : [x, y]);
+          else if (tool === "comment") commentHere();
           else if (tool === "rectangle" || tool === "ellipse" || tool === "diamond")
             addBox(tool, x, y);
           else if (tool === "arrow" && canConnect) {
@@ -1475,6 +1690,7 @@ export function BoardEditor({
             const element = createElement(tool as "line", x, y, 140, 80, elementStyle(style, tool));
             edit(() => addElement(current.current.present, element, PREVIEW));
             setSelection([element.id]);
+            say(`Added ${tool}`);
             if (!keep) setTool("select");
           } else writeIn(only);
         });
@@ -1488,13 +1704,27 @@ export function BoardEditor({
       if (delta)
         return does(() => {
           const by = event.shiftKey ? 10 : 1;
-          if (selection.length)
+          if (selection.length) {
             change((next, ids) => moveElements(next, ids, delta[0] * by, delta[1] * by, PREVIEW));
-          else setView((v) => ({ ...v, x: v.x - delta[0] * 40, y: v.y - delta[1] * 40 }));
+            clearTimeout(saying.current);
+            saying.current = setTimeout(() => {
+              const box = sceneBounds(current.current.present, selection);
+              setSaid(`Moved to ${Math.round(box.x)}, ${Math.round(box.y)}`);
+            }, SAY_AFTER);
+          } else setView((v) => ({ ...v, x: v.x - delta[0] * 40, y: v.y - delta[1] * 40 }));
         });
     }
     const chosen = event.shiftKey ? undefined : TOOLS.find((t) => t.key.toLowerCase() === key);
+    if (chosen?.id === "comment" && !me) return;
     if (chosen && chosen.id !== "image") does(() => chooseTool(chosen.id));
+  };
+  const cornerOf = (e: SceneElement): Point => {
+    const box = sceneBounds(current.current.present, [e.id]);
+    return [box.x + box.width, box.y];
+  };
+  const fitChosen = () => {
+    if (!selection.length) return fitTo(scene);
+    setView((v) => centreOn({ ...v, zoom: 1 }, sceneBounds(scene, selection), size));
   };
   const actualSize = () => zoom(1 / view.zoom);
   /** The drawing to hand over: all of it, or the chosen shapes when that is asked for. */
@@ -1505,7 +1735,8 @@ export function BoardEditor({
     return { ...now, elements, files };
   };
   const exportFile = (format: ExportFormat) => {
-    const now = handed();
+    // What people said stays with the board, not with a copy given to someone else.
+    const now = withoutComments(handed());
     void (async () => {
       const blob =
         format === "png"
@@ -1574,9 +1805,19 @@ export function BoardEditor({
     },
     onKeep: () => setKeep((value) => !value),
     onImage: () => picker.current?.click(),
-    onSelect: (id: string) => {
+    onSelect: (id: string, more: boolean) => {
       setTool("select");
+      const shape = current.current.present.elements.find((e) => e.id === id);
+      const name = shape ? nameOfShape(current.current.present, shape) : "shape";
+      if (more) {
+        // The list keeps the focus, for the next one.
+        const taken = selection.includes(id);
+        const next = taken ? selection.filter((other) => other !== id) : [...selection, id];
+        setSelection(next);
+        return say(`${taken ? "Left out" : "Selected"} ${name}. ${countOf(next.length)} selected`);
+      }
       setSelection([id]);
+      say(`Selected ${name}`);
       root.current?.focus();
     },
     onBack,
@@ -1588,6 +1829,20 @@ export function BoardEditor({
       else toast("Copy or cut some shapes first, then paste them here.");
     },
     onSelectAll: selectAll,
+    onSticker: (emoji: string) => {
+      setSticker(emoji);
+      chooseTool("sticker");
+      root.current?.focus({ preventScroll: true });
+    },
+    onTalk: (next: OpenComment | null) => {
+      setTalk(next);
+      const thread = next && "id" in next && threadsOf(typed).find((other) => other.id === next.id);
+      if (thread) aboveCard(pinOf(typed, thread));
+    },
+    onListing: (next: boolean) => {
+      setListing(next);
+      if (!next) root.current?.focus({ preventScroll: true });
+    },
     onFind: () => setFinding(true),
     onShow: () => setShowing(true),
     onPrint: () => setPrinting(true),
@@ -1630,6 +1885,8 @@ export function BoardEditor({
       onRename={onRename ? stable.onRename : undefined}
       onShare={onShare ? stable.onShare : undefined}
       readOnly={readOnly}
+      comments={threadsOf(scene).filter(({ resolved }) => !resolved).length}
+      listing={listing}
       selected={selection.length > 0}
       onlySelected={onlySelected}
     />
@@ -1638,6 +1895,98 @@ export function BoardEditor({
   const container = textEntry?.containerId
     ? scene.elements.find((e) => e.id === textEntry.containerId)
     : undefined;
+  const chosenText = only?.type === "text" && !only.locked ? only : undefined;
+  const anyLocked = selected.some((e) => e.locked);
+  const menu =
+    menuFor === "shapes" && !readOnly
+      ? [
+          [
+            !anyLocked &&
+              only &&
+              (only.type === "text" || canHoldLabel(only)) && {
+                label: "Edit text",
+                keys: "Enter",
+                run: () => writeIn(only),
+              },
+            chosenText &&
+              linesForNotes(writtenIn(chosenText)).length > 1 && {
+                label: "Turn lines into sticky notes",
+                run: () => splitIntoNotes(chosenText.id),
+              },
+            !!me && {
+              label: "Comment",
+              keys: "C",
+              run: () => commentAt(pointer.current ?? middle(), selected[0]?.id),
+            },
+          ],
+          [
+            !anyLocked && {
+              label: "Cut",
+              keys: "Ctrl X",
+              run: () => {
+                copyChosen();
+                remove();
+              },
+            },
+            { label: "Copy", keys: "Ctrl C", run: copyChosen },
+            !anyLocked && { label: "Duplicate", keys: "Ctrl D", run: duplicate },
+            !anyLocked && { label: "Delete", keys: "Delete", run: remove },
+          ],
+          anyLocked
+            ? [{ label: "Unlock", keys: "Ctrl Shift L", run: () => lock(false) }]
+            : [
+                canConnect && { label: "Connect with an arrow", run: connect },
+                selected.length > 1 && { label: "Group", keys: "Ctrl G", run: actions.group },
+                selected.some((e) => e.groupIds.length > 0) && {
+                  label: "Ungroup",
+                  keys: "Ctrl Shift G",
+                  run: actions.ungroup,
+                },
+                { label: "Bring to front", keys: "Ctrl Shift ]", run: actions.front },
+                { label: "Send to back", keys: "Ctrl Shift [", run: actions.back },
+                { label: "Lock", keys: "Ctrl Shift L", run: () => lock(true) },
+              ],
+          [
+            { label: "Copy style", keys: "Ctrl Alt C", run: actions.copyStyle },
+            !anyLocked &&
+              actions.pasteStyle && {
+                label: "Paste style",
+                keys: "Ctrl Alt V",
+                run: actions.pasteStyle,
+              },
+            { label: "Zoom to selection", keys: "Shift 2", run: fitChosen },
+          ],
+        ]
+      : [
+          readOnly
+            ? []
+            : [
+                {
+                  label: "Paste here",
+                  keys: "Ctrl V",
+                  run: () => {
+                    if (clipboard.current) place(clipboard.current, pointer.current ?? middle());
+                    else toast("Copy or cut some shapes first, then paste them here.");
+                  },
+                },
+                {
+                  label: "Add a sticky note",
+                  keys: "N",
+                  run: () => addNote(pointer.current ?? middle()),
+                },
+                { label: "Write here", keys: "T", run: () => textAt(pointer.current ?? middle()) },
+                !!me && {
+                  label: "Comment",
+                  keys: "C",
+                  run: () => commentAt(pointer.current ?? middle()),
+                },
+              ],
+          [
+            !readOnly && { label: "Select all", keys: "Ctrl A", run: selectAll },
+            { label: "Find on this board", keys: "Ctrl F", run: () => setFinding(true) },
+            { label: "Fit the drawing", keys: "Shift 1", run: () => fitTo(scene) },
+          ],
+        ];
   const missing = scene.elements.some((e) => !e.isDeleted && !isRenderable(e));
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: shortcuts work from the canvas and the controls over it.
@@ -1653,102 +2002,153 @@ export function BoardEditor({
     >
       {headerSlot ? createPortal(header, headerSlot) : header}
       <div className="wb-stage">
-        <div
-          ref={root}
-          role="application"
-          aria-label="Whiteboard canvas"
-          aria-describedby="wb-help"
-          // biome-ignore lint/a11y/noNoninteractiveTabindex: the application canvas receives drawing shortcuts and has an accessible shape list.
-          tabIndex={0}
-          className="wb-canvas"
-          data-tool={panning ? "hand" : tool}
-          data-grid={preferences.grid ? "" : undefined}
-          style={{
-            backgroundColor: background,
-            backgroundPosition: `${view.x}px ${view.y}px`,
-            backgroundSize: `${gridStep(view.zoom)}px ${gridStep(view.zoom)}px`,
-          }}
-          onPointerDown={guarded(begin)}
-          onPointerMove={guarded(motion)}
-          onPointerUp={guarded(finish)}
-          onPointerCancel={() => {
-            pointers.current.clear();
-            pinch.current = null;
-            drop();
-          }}
-          onBlur={() => setPanning(false)}
-          onDragOver={(event) => event.preventDefault()}
-          onDrop={dropFiles}
-        >
-          <svg
-            className="wb-svg"
-            role="img"
-            aria-label="Drawing and selected shapes"
-            width="100%"
-            height="100%"
-          >
-            <title>{board.title}</title>
-            <g transform={`translate(${view.x} ${view.y}) scale(${view.zoom})`}>
-              <SceneLayer
-                elements={scene.elements}
-                files={scene.files}
-                background={background}
-                hidden={hiddenText}
-                area={area}
-              />
-              <BoardMarks elements={scene.elements} area={area} zoom={view.zoom} />
-              <SelectionFrame
-                scene={scene}
-                selected={selected}
-                targets={targets}
-                zoom={view.zoom}
-                marquee={marquee}
-                guides={guides}
-                busy={busy}
-              />
-            </g>
-          </svg>
-          {!readOnly && !scene.elements.some(isRenderable) && !textEntry && (
-            <p className="wb-canvas-hint" aria-hidden="true">
-              Choose a tool and drag to draw, or double-click to write.
-            </p>
-          )}
-          {textEntry && (
-            <TextBox
-              key={textEntry.id}
-              entry={textEntry}
-              element={scene.elements.find((e) => e.id === textEntry.id && !e.isDeleted)}
-              container={container}
-              view={view}
-              onChange={(value, caret) =>
-                setTextEntry((entry) => entry && { ...entry, value, caret })
-              }
-              onDone={() => {
-                finishText();
-                if (document.activeElement?.closest(".wb-text-box"))
-                  root.current?.focus({ preventScroll: true });
+        <ContextMenu>
+          <ContextMenuTrigger asChild>
+            <div
+              ref={root}
+              role="application"
+              aria-label="Whiteboard canvas"
+              aria-describedby="wb-help"
+              // biome-ignore lint/a11y/noNoninteractiveTabindex: the application canvas receives drawing shortcuts and has an accessible shape list.
+              tabIndex={0}
+              className="wb-canvas"
+              data-tool={panning ? "hand" : tool}
+              data-grid={preferences.grid ? "" : undefined}
+              style={{
+                backgroundColor: background,
+                backgroundPosition: `${view.x}px ${view.y}px`,
+                backgroundSize: `${gridStep(view.zoom)}px ${gridStep(view.zoom)}px`,
               }}
-            />
-          )}
-          {saveStatus === "error" && foreign && (
-            <Button
-              size="sm"
-              onClick={() => {
-                retireWriter();
-                // The new board holds the drawing; this one goes back to what the pod has.
-                callbacks.current.onCopy(current.current.present);
-                callbacks.current.retain(board, false);
-                void repository.read(board.descriptor).then(
-                  (stored) => callbacks.current.onChange(stored, true),
-                  () => {},
-                );
-                onBack();
+              onPointerDown={guarded(begin)}
+              onPointerMove={guarded(motion)}
+              onPointerUp={guarded(finish)}
+              onContextMenu={openMenu}
+              onKeyDown={menuKey}
+              onPointerCancel={() => {
+                pointers.current.clear();
+                pinch.current = null;
+                drop();
               }}
+              onBlur={() => setPanning(false)}
+              onDragOver={(event) => event.preventDefault()}
+              onDrop={dropFiles}
             >
-              Save as a new board
-            </Button>
-          )}
-        </div>
+              <svg
+                className="wb-svg"
+                role="img"
+                aria-label="Drawing and selected shapes"
+                width="100%"
+                height="100%"
+              >
+                <title>{board.title}</title>
+                <g transform={`translate(${view.x} ${view.y}) scale(${view.zoom})`}>
+                  <SceneLayer
+                    elements={scene.elements}
+                    files={scene.files}
+                    background={background}
+                    hidden={hiddenText}
+                    area={area}
+                  />
+                  <BoardMarks elements={scene.elements} area={area} zoom={view.zoom} />
+                  <SelectionFrame
+                    scene={scene}
+                    selected={selected}
+                    targets={targets}
+                    zoom={view.zoom}
+                    marquee={marquee}
+                    guides={guides}
+                    busy={busy}
+                  />
+                </g>
+              </svg>
+              {!readOnly && !scene.elements.some(isRenderable) && !textEntry && (
+                <p className="wb-canvas-hint" aria-hidden="true">
+                  Choose a tool and drag to draw, or {touch ? "tap twice" : "double-click"} to
+                  write.
+                </p>
+              )}
+              {textEntry && (
+                <TextBox
+                  key={textEntry.id}
+                  entry={textEntry}
+                  element={scene.elements.find((e) => e.id === textEntry.id && !e.isDeleted)}
+                  container={container}
+                  view={view}
+                  onNext={isNote(container) ? nextNote : undefined}
+                  onChange={(value, caret) =>
+                    setTextEntry((entry) => entry && { ...entry, value, caret })
+                  }
+                  onDone={() => {
+                    finishText();
+                    if (document.activeElement?.closest(".wb-text-box"))
+                      root.current?.focus({ preventScroll: true });
+                  }}
+                />
+              )}
+              {saveStatus === "error" && foreign && (
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    retireWriter();
+                    // The new board holds the drawing; this one goes back to what the pod has.
+                    callbacks.current.onCopy(current.current.present);
+                    callbacks.current.retain(board, false);
+                    void repository.read(board.descriptor).then(
+                      (stored) => callbacks.current.onChange(stored, true),
+                      () => {},
+                    );
+                    onBack();
+                  }}
+                >
+                  Save as a new board
+                </Button>
+              )}
+            </div>
+          </ContextMenuTrigger>
+          <BoardMenu
+            groups={menu}
+            onChoose={(run) => {
+              chosenInMenu.current = run;
+            }}
+            onClosed={(event) => {
+              event.preventDefault();
+              root.current?.focus({ preventScroll: true });
+              const run = chosenInMenu.current;
+              chosenInMenu.current = null;
+              run?.();
+            }}
+          />
+        </ContextMenu>
+        <BoardComments
+          scene={typed}
+          view={view}
+          size={size}
+          me={me}
+          owner={owner}
+          pins={preferences.comments}
+          open={talk}
+          listing={listing}
+          onOpen={stable.onTalk}
+          onListing={stable.onListing}
+          onChange={discuss}
+          onRemoved={(before) =>
+            toast("Deleted the comment", {
+              action: {
+                label: "Undo",
+                onClick: () =>
+                  discuss((now) => {
+                    const rest = threadsOf(now).filter(({ id }) => id !== before.id);
+                    return withThreads(now, [...rest, before]);
+                  }),
+              },
+            })
+          }
+          onGoTo={(thread: BoardThread) => {
+            const [x, y] = pinOf(typed, thread);
+            setView((v) => centreOn(v, { x: x - 1, y: y - 1, width: 2, height: 2 }, size));
+            setTalk({ id: thread.id });
+          }}
+        />
         {missing && (
           <p className="wb-import-note" role="status">
             Some shapes in this board can't be shown here. They stay in the file.
@@ -1761,6 +2161,9 @@ export function BoardEditor({
             onTool={stable.onTool}
             onKeep={stable.onKeep}
             onImage={stable.onImage}
+            sticker={sticker}
+            onSticker={stable.onSticker}
+            canComment={me !== undefined}
           />
         )}
         {finding && (
@@ -1785,6 +2188,20 @@ export function BoardEditor({
             canConnect={canConnect}
             onStyle={changeStyle}
             actions={actions}
+          />
+        )}
+        {preferences.map && !phone && (
+          <BoardMap
+            scene={scene}
+            view={view}
+            size={size}
+            onCentre={(x, y) =>
+              setView((v) => ({
+                ...v,
+                x: size.width / 2 - x * v.zoom,
+                y: size.height / 2 - y * v.zoom,
+              }))
+            }
           />
         )}
         <fieldset className="wb-view" aria-label="Undo and zoom">
@@ -1830,6 +2247,16 @@ export function BoardEditor({
           <IconButton label="Fit drawing" variant="ghost" onClick={() => fitTo(scene)}>
             <Maximize size={16} aria-hidden="true" />
           </IconButton>
+          {!phone && (
+            <IconButton
+              label="Map of the board"
+              aria-pressed={preferences.map}
+              variant="ghost"
+              onClick={() => stable.onPreferences({ ...preferences, map: !preferences.map })}
+            >
+              <MapIcon size={16} aria-hidden="true" />
+            </IconButton>
+          )}
         </fieldset>
       </div>
       <p id="wb-help" className="wb-hidden">
@@ -1838,6 +2265,12 @@ export function BoardEditor({
       </p>
       <p id="wb-text-help" className="wb-hidden">
         Press Escape when you finish typing.
+      </p>
+      <p id="wb-note-help" className="wb-hidden">
+        Press Tab to start the next sticky note, or Escape when you finish typing.
+      </p>
+      <p className="wb-hidden" role="status">
+        {said}
       </p>
       <input
         ref={picker}
@@ -1852,7 +2285,7 @@ export function BoardEditor({
           void addImages(files, middle());
         }}
       />
-      <ShapeList elements={typed.elements} onSelect={stable.onSelect} />
+      <ShapeList elements={typed.elements} selected={selection} onSelect={stable.onSelect} />
       {showing && <Presenter scene={lasting} title={board.title} onClose={stable.onShowEnd} />}
       {printing && <PrintPages scene={lasting} title={board.title} onDone={stable.onPrintEnd} />}
       <ShortcutsDialog open={help} onClose={() => setHelp(false)} />

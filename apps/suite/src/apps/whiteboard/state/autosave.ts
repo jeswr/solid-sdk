@@ -64,6 +64,14 @@ export class BoardAutosave {
   adopt(board: Board) {
     if (!this.board.descriptor) this.board = board;
   }
+  /** The board as the pod last took it. */
+  get saved(): Board {
+    return this.board;
+  }
+  /** Whether there are edits the pod does not have. */
+  get unsent(): boolean {
+    return this.pending !== null || this.blocked;
+  }
   update(scene: Scene) {
     if (this.finished) return;
     // An editor hands back what came from the pod, or is on its way there.

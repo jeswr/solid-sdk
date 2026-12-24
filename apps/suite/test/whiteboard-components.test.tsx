@@ -42,6 +42,7 @@ vi.mock("react", async (original) => {
       runtime.current.effect(effect, deps),
     useMemo: (fn: () => unknown, deps: unknown[]) => runtime.current.memo(fn, deps),
     useCallback: (fn: unknown, deps: unknown[]) => runtime.current.memo(() => fn, deps),
+    useSyncExternalStore: (_watch: unknown, read: () => unknown) => read(),
   };
 });
 const pod = vi.hoisted(() => ({
@@ -60,6 +61,8 @@ const repo = vi.hoisted(() => ({
   truncated: false,
   registration: { state: "registered" } as { state: string; reason?: string },
 }));
+// A deleted board's files go at once here: the wait for Undo has its own test in a browser.
+vi.mock("../src/apps/whiteboard/lib/undo-time", () => ({ UNDO_MS: 0 }));
 const notices = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn(), warning: vi.fn() }));
 vi.mock("@jeswr/suite-ui", () =>
   Object.fromEntries([
@@ -80,6 +83,12 @@ vi.mock("@jeswr/suite-ui", () =>
       "DropdownMenuContent",
       "DropdownMenuItem",
       "DropdownMenuTrigger",
+      "ContextMenu",
+      "ContextMenuContent",
+      "ContextMenuItem",
+      "ContextMenuSeparator",
+      "ContextMenuShortcut",
+      "ContextMenuTrigger",
     ].map((name) => [name, name]),
     ["toast", notices],
   ]),
@@ -378,6 +387,8 @@ it("keeps an unsaved drawing after a delete 412, Escape, and reload", async () =
   await writer.flush();
   editor.onBack();
 
+  // The last edit is sent once more while the board can still come back, and fails again.
+  repo.save.mockRejectedValueOnce(new Error("offline"));
   const remote = { ...board, title: "Changed elsewhere", descriptorEtag: '"theirs"' };
   repo.remove.mockRejectedValueOnce(stale());
   repo.read.mockResolvedValueOnce(remote);
@@ -417,6 +428,26 @@ it("clears a retained draft when deletion succeeds", async () => {
   deletion.resolve();
   await vi.waitFor(() => expect(readDrafts(localStorage, pod.webId, pod.storageUrl)).toEqual([]));
   expect(listOf(render()).boards).toEqual([]);
+});
+
+it("brings a deleted board back as it was, and makes a copy once its files have gone", async () => {
+  const { driver, render } = await mount();
+  const undo = () => {
+    const [, options] = notices.mock.lastCall as [string, { action: { onClick: () => void } }];
+    options.action.onClick();
+  };
+  listOf(render()).onDelete(board);
+  expect(listOf(render()).boards).toEqual([]);
+  undo();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  expect(listOf(render()).boards).toEqual([board]);
+  expect(repo.remove).not.toHaveBeenCalled();
+  // Asked again, and left before the time is up: it goes.
+  listOf(render()).onDelete(board);
+  driver.unmount();
+  await vi.waitFor(() => expect(repo.remove).toHaveBeenCalledOnce());
+  undo();
+  await vi.waitFor(() => expect(repo.create).toHaveBeenCalled());
 });
 
 it("warns, without blocking the boards, when Type Index registration failed", async () => {

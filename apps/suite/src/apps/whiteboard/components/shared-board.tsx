@@ -131,6 +131,8 @@ export function SharedBoardView({
         readOnly={!access.canEdit}
         headerSlot={headerSlot}
         watch={watch}
+        me={access.canEdit ? session.webId : undefined}
+        owner={false}
         onBack={onBack}
         onWriter={onWriter}
         onChange={(next) => setOpened({ board: next, access })}

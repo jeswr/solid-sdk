@@ -5,13 +5,29 @@ export interface CanvasPreferences {
   snap: boolean;
   /** Only a pen draws; fingers move the board. */
   pen: boolean;
+  /** The pins of comments on the board. */
+  comments: boolean;
+  /** The small map of the whole board. */
+  map: boolean;
 }
 const KEY = "whiteboard.canvas.v1";
-export const DEFAULT_PREFERENCES: CanvasPreferences = { grid: true, snap: true, pen: false };
+export const DEFAULT_PREFERENCES: CanvasPreferences = {
+  grid: true,
+  snap: true,
+  pen: false,
+  comments: true,
+  map: false,
+};
 export function readPreferences(): CanvasPreferences {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? "{}");
-    return { grid: saved.grid !== false, snap: saved.snap !== false, pen: saved.pen === true };
+    return {
+      grid: saved.grid !== false,
+      snap: saved.snap !== false,
+      pen: saved.pen === true,
+      comments: saved.comments !== false,
+      map: saved.map === true,
+    };
   } catch {
     return DEFAULT_PREFERENCES;
   }
