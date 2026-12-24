@@ -229,7 +229,7 @@ describe("lists, letters and papers", () => {
       ["Who gets the house in my will?", "doesn't mention “house”"],
       ["Who is running the choir?", "Denis Holt", "Gwen Asher", "!Garage"],
       ["Who runs the book club?", "None of your contacts says who runs"],
-      ["What is my bank pin?", "Nothing in your pod", "!9,000"],
+      ["What is my bank pin?", "Be careful", "!9,000"],
       ["Did I win a prize?", "Nothing in your pod says so directly"],
       ["How long do I bake the victoria sponge?", "25 minutes", "!eggs"],
       ["Does the victoria sponge have gluten?", "nothing else with “gluten”", "!Yes"],

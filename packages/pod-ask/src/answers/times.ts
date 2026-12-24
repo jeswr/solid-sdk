@@ -196,7 +196,7 @@ const WENT =
   /\b(?:been|gone|go|went|tak(?:e|en)|took|visit(?:ed)?|travel(?:led)?|fly|flew|flown|stay(?:ed)?|last|previous|most recent)\b/u;
 /** "When are we going to France?" is not when something for it has to be bought. */
 const TO_A_PLACE =
-  /^when (?:am|are|do|will) (?:i|we) (?:going|go|flying|travelling|driving|off|leaving for|be in|in)\b/u;
+  /^when (?:am|are|do|will) (?:i|we) (?:going(?! to (?!(?:the|my|our|a|an)\b)\p{L}+ (?:the|my|our|a|an|some|it|this|that)\b)|go|flying|travelling|driving|off|leaving for|be in|in)\b/u;
 const DUE = /\b(?:due|deadline|task|todo)\b/u;
 const PAYING = stemmed("pay buy spend");
 

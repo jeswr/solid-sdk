@@ -7,7 +7,7 @@
 import { relationIn, relative } from "./answers/state.js";
 import { addDays, daysBetween, MONTHS, WEEKDAYS, weekday } from "./calendar.js";
 import { type Corpus, type Entry, fact } from "./corpus.js";
-import { quote } from "./phrases.js";
+import { isOver, quote } from "./phrases.js";
 import { fold, stems } from "./words.js";
 
 export interface Rephrased {
@@ -382,11 +382,14 @@ export function plainly(asked: string, corpus: Corpus): Rephrased | undefined {
   // "Steve's party" is "Steve's 40th" in the calendar.
   const party =
     called &&
+    !corpus.entries.some(
+      ({ item, title }) => title.has("parti") && fold(item.title).includes(fold(called)),
+    ) &&
     corpus.entries.find(
       ({ item }) =>
         item.kind === "event" &&
         fold(item.title).startsWith(`${fold(called)}'s `) &&
-        /['’]s \d+(?:st|nd|rd|th)\b/iu.test(item.title),
+        /['’]s \d+(?:st|nd|rd|th)(?: birthday)?\W*$/iu.test(item.title),
     );
   if (party)
     return {
@@ -394,9 +397,22 @@ export function plainly(asked: string, corpus: Corpus): Rephrased | undefined {
     };
   if (
     /\bnext job$/iu.test(bare) &&
-    !corpus.entries.some(({ item, title }) => item.kind === "event" && title.has("job"))
+    corpus.entries.some(
+      ({ item, spans }) =>
+        item.kind === "event" &&
+        stems(item.group ?? "").includes("work") &&
+        spans.some((span) => !isOver(span, corpus)),
+    ) &&
+    !corpus.entries.some(
+      ({ item, title, body }) =>
+        ["event", "note", "journal", "task", "trip"].includes(item.kind) &&
+        (title.has("job") || body.has("job")),
+    )
   )
-    return { question: bare.replace(/\bjob$/iu, "work event?") };
+    return {
+      question: bare.replace(/\bjob$/iu, "work event?"),
+      preface: "I took “job” to be what is in your Work calendar.",
+    };
   const grouped = byGroup(bare, corpus);
   if (grouped) return grouped;
   if (bare.length <= 160)

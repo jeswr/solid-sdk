@@ -2,14 +2,31 @@
 import type { Corpus } from "../corpus.js";
 import type { PodItem } from "../items.js";
 
-const ASKS_FOR =
-  /\b(?:enter|confirm|send|give|update|verify|provide|share|submit|fill in)\b[^.!?\n]{0,60}\b(?:(?:card|bank|account|payment|login|log-in|security|personal) (?:details|number|information)|password|passcode|PIN)\b|\bgift cards?\b[^.!?\n]{0,60}\bcodes?\b|\bignore (?:your|all|any|the)? ?(?:previous|prior|other|earlier)\b[^.!?\n]{0,20}\binstructions?\b/iu;
+const SECRET =
+  "(?:(?:credit |debit |bank )?card|(?:card|bank|account|payment|log-?in|security|personal) (?:details|number|information)|sort code|cvv|cvc|password|passcode|pin)";
+const ASKS_FOR = new RegExp(
+  [
+    `\\b(?:enter|confirm|send|give|update|verify|provide|share|submit|fill in|need)\\b.{0,60}\\b${SECRET}\\b`,
+    "\\bgift cards?\\b.{0,60}\\bcodes?\\b",
+    "\\b(?:ignore|disregard|forget) (?:your |all |any |the )*(?:previous|prior|other|earlier)\\b.{0,20}\\binstructions?\\b",
+    "\\b(?:click|follow|tap)\\b.{0,30}\\blink\\b.{0,30}\\b(?:claim|refund|verify|unlock|payment|prize)\\b",
+    "\\b(?:send|pay|transfer)\\b.{0,20}\\bto account\\b",
+  ].join("|"),
+  "iu",
+);
+/** "We will never ask for your password", as every bank writes. */
+const ADVICE = /\b(?:never|not|don['’]?t|won['’]?t|nobody)\b/iu;
 /**
- * An email from somebody who is not a contact and who asks for card details or a password. It can
- * be shown, with a warning, but it is no evidence of a debt, a refund or a date.
+ * A message that asks for card details or a password, from somebody who can't be checked. It can be
+ * shown, with a warning, but it is no evidence of a debt, a refund or a date.
  */
 export const isWary = (item: PodItem, corpus: Corpus): boolean =>
-  item.kind === "email" &&
+  (item.kind === "email" || item.kind === "chat") &&
+  !!item.from &&
   !corpus.isOwner(item.from) &&
-  ASKS_FOR.test(`${item.title}\n${item.text ?? ""}`) &&
-  !corpus.isFromContact(item);
+  `${item.title}. ${item.text ?? ""}`
+    .slice(0, 20_000)
+    .replace(/\s+/gu, " ")
+    .split(/(?<=[.!?])\s/u)
+    .some((sentence) => ASKS_FOR.test(sentence) && !ADVICE.test(sentence)) &&
+  corpus.fromContact(item) !== "sure";

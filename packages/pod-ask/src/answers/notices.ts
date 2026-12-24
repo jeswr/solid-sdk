@@ -1,10 +1,10 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Times and changes that somebody wrote about, where the calendar has only something of like name. */
-import { onDay } from "../calendar.js";
+import { addDays, onDay } from "../calendar.js";
 import { type Entry, fact, isDraft, passages } from "../corpus.js";
 import { clean, isOver, quote, result, titleOf, whenOf } from "../phrases.js";
 import { normalise, stems } from "../words.js";
-import { type Answerer, asks, during, having, occurrence, overlaps } from "./common.js";
+import { type Answerer, asks, during, having, overlaps } from "./common.js";
 import { ended } from "./passage.js";
 import { CANCELLED } from "./shifts.js";
 import { isWary } from "./wary.js";
@@ -23,6 +23,16 @@ const ASKED = new RegExp(
   `^(?:what time|when|what day) (?:do|does|did|is|are|will) (?:the |my |our )?(.{2,40}?) (${SAID.map(([words]) => words).join("|")})(?:e?s)?$`,
   "u",
 );
+/** "School finishes", but not "The school play starts". */
+const isOf = (said: string, says: RegExp, line: string): boolean => {
+  const last = said.split(" ").at(-1) ?? "";
+  const at = line.toLowerCase().replace(/-/gu, " ").indexOf(`${last} `);
+  if (at < 0) return false;
+  const after = line
+    .slice(at + last.length)
+    .replace(/^ (?:of [\d.,%£$€]+ )?(?:(?:is|will|now|usually|always|also|hours|times|be) )*/u, "");
+  return says.exec(after)?.index === 0 || after.search(says) === 1;
+};
 const BACK =
   /^when (?:do|does|are|is|will) .{1,30}? (?:(?:have to |need to )?(?:go(?:es|ing)?|be) )?back (?:to|at|in) (school|nursery|college|uni|university|work)$|^when does (school|nursery|college|uni|university) (?:start|open) again$/u;
 
@@ -51,7 +61,10 @@ export const backWith: Answerer = (context) => {
     .sort((a, b) => (b.date?.at ?? 0) - (a.date?.at ?? 0))
     .flatMap((entry) => {
       const line = passages(entry.item.text ?? "").find(
-        (one) => /\b(?:back|return\w*)\b/iu.test(one) && TIMED.test(one),
+        (one) =>
+          /\bback (?:with|by|at|to|home|on|before)\b|\b(?:bring|have|drop|return)\b.{0,30}\bback\b/iu.test(
+            one,
+          ) && TIMED.test(one),
       );
       return line ? [{ entry, line }] : [];
     });
@@ -85,7 +98,11 @@ export const saidWhen: Answerer = (context) => {
       ["event", "booking", "trip", "place"].includes(item.kind) &&
       terms.every((term) => title.has(term)) &&
       // "School disco" is no school, and "Blood pressure check" is no check in.
-      (terms.length > 1 || normalise(item.title).replace(/-/gu, " ").endsWith(said)),
+      (terms.length > 1 ||
+        normalise(item.title)
+          .replace(/-(?=\p{L})/gu, " ")
+          .split(/\s*[:(,–|-]\s*|\s(?:with|at|for|in|and)\s/u)
+          .some((part) => part.trim().endsWith(said))),
   );
   if (named && !back) return undefined;
   const [best] = corpus.entries
@@ -94,12 +111,22 @@ export const saidWhen: Answerer = (context) => {
         ["email", "chat", "note", "document", "contact"].includes(entry.item.kind) &&
         !corpus.isOwner(entry.item.from) &&
         !isDraft(entry) &&
-        !isWary(entry.item, corpus),
+        !isWary(entry.item, corpus) &&
+        // Last year's letter is about last year.
+        (!entry.date ||
+          !["email", "chat"].includes(entry.item.kind) ||
+          entry.date.day >= addDays(corpus.calendar.today, -120)),
     )
     .flatMap((entry) => {
       const line = passages(entry.item.text ?? "")
         .flatMap((one) => one.split(/(?<=[.!?])\s+(?=\p{Lu})/u))
-        .filter((one) => says.test(one) && TIMED.test(one))
+        .filter(
+          (one) =>
+            says.test(one) &&
+            TIMED.test(one) &&
+            !/\bnot\b|n['’]t\b/iu.test(one) &&
+            (back || isOf(said, says, one)),
+        )
         .map((one) => {
           const own = new Set(stems(one));
           return { one, score: terms.filter((term) => own.has(term)).length };
@@ -125,7 +152,7 @@ export const saidWhen: Answerer = (context) => {
     "excerpt",
     ended(`${lead} ${quote(one, 280)}`),
     [entry],
-    `What is written about when ${quote(said, 40)} ${back ? "is back" : `${verb}s`}`,
+    `What is written about when ${quote(said, 40)} ${back ? "is back" : `${verb.replace(/^be /u, "")}${/(?:sh|ch)$/u.test(verb) ? "es" : "s"}`}`,
   );
 };
 
@@ -150,6 +177,9 @@ export const whoHas: Answerer = (context) => {
       const own = stems(whom);
       if (
         entry.item.kind !== "event" ||
+        !(
+          /^(?:kids|children|boys|girls|dogs?|cats?|car|van)$/iu.test(whom) || corpus.person(whom)
+        ) ||
         own.length !== terms.length ||
         !terms.every((term) => own.includes(term)) ||
         !corpus.person(where)
@@ -176,54 +206,69 @@ export const whoHas: Answerer = (context) => {
 };
 
 const IS_OFF =
-  /^(?:is|was|are|were|has|have) (?:the |my |our )?(?!(?:anything|something|any)\b)(.{2,40}?) (?:been )?(?:cancell?ed|called off|postponed|moved|rescheduled)$/u;
-const OFF_WORDS = /\b(?:cancel\w*|called off|postpon\w*|moved|reschedul\w*)\b/iu;
+  /^(?:is|was|are|were|has|have) (?:the |my |our )?(?!(?:anything|something|any)\b)(.{2,40}?) (?:been )?(?:cancell?ed|called off|postponed|(moved|rescheduled))$/u;
+const OFF_WORDS =
+  /\b(?:cancell?ed|called off|postponed|rescheduled)\b|\bmoved (?:to|from) (?:\d|next|the|mon|tue|wed|thu|fri|sat|sun|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/iu;
+const says = (one: string) =>
+  OFF_WORDS.test(one) && !/\b(?:not|never|if|unless|once|when)\b|n['’]t\b/iu.test(one);
 /** "Is book club cancelled?", from its title, its text, or what somebody wrote. */
 export const isOff: Answerer = (context) => {
   const { corpus, reading } = context;
   const { period } = reading;
-  const [, said = ""] = IS_OFF.exec(reading.text.trim().replace(/[\s?.!,]+$/u, "")) ?? [];
+  const text = reading.text.trim().replace(/[\s?.!,]+$/u, "");
+  const [, said = "", moved] = IS_OFF.exec(text) ?? [];
   const terms = corpus.stemsOf(said);
-  if (!terms.length) return undefined;
-  const past = /^(?:was|were)\b/u.test(reading.text.trim());
-  const marked = (entry: Entry) =>
-    CANCELLED.test(entry.item.title) || OFF_WORDS.test(fact(entry.item, "status")?.value ?? "");
-  const events = having(corpus, terms, ["event", "booking", "trip"])
-    .map(({ entry }) => entry)
-    .filter(({ title }) => terms.every((term) => title.has(term)))
-    .flatMap((entry) => {
-      const span = occurrence(entry, corpus, past, period);
-      return span ? [{ entry, span }] : [];
-    })
-    .filter(({ span }) => !!period || past === isOver(span, corpus) || past)
+  // "Has Josh moved?" is about where he lives.
+  if (!terms.length || (moved && reading.mentions.length)) return undefined;
+  const { today } = corpus.calendar;
+  const marked = ({ item }: Entry) =>
+    CANCELLED.test(item.title) || OFF_WORDS.test(fact(item, "status")?.value ?? "");
+  const named = corpus.entries.filter(({ title }) => terms.every((term) => title.has(term)));
+  // A task to cancel something is no event of that name.
+  if (named.some(({ item }) => /^cancel\b/iu.test(item.title))) return undefined;
+  const timed = named.filter(({ item }) => ["event", "booking", "trip"].includes(item.kind));
+  // "Was the MOT moved?" can be about one that is still to come.
+  const past =
+    /^(?:was|were)\b/u.test(text) &&
+    timed.some(({ spans }) => spans.some((span) => isOver(span, corpus)));
+  const events = timed
+    .flatMap((entry) =>
+      entry.spans
+        .filter((span) => (period ? overlaps(span, period) : past === isOver(span, corpus)))
+        .map((span) => ({ entry, span })),
+    )
     .sort((a, b) => (a.span.start.at - b.span.start.at) * (past ? -1 : 1));
-  const event =
-    events.find(({ entry }) => marked(entry)) ??
-    events.find(({ entry }) => OFF_WORDS.test(entry.item.text ?? "")) ??
-    events[0];
+  const [event] = events;
   if (!event) return undefined;
-  const written = corpus.entries
-    .filter(({ item }) => ["email", "chat", "note"].includes(item.kind) && !isWary(item, corpus))
-    .flatMap((entry) => {
-      const line = passages(entry.item.text ?? "").find((one) => OFF_WORDS.test(one));
-      const own = new Set(stems(`${entry.item.title} ${line ?? ""}`));
-      return line && terms.every((term) => own.has(term)) ? [{ entry, line }] : [];
-    })
-    .sort((a, b) => (b.entry.date?.at ?? 0) - (a.entry.date?.at ?? 0))[0];
-  context.claims.all();
   const { entry, span } = event;
+  if (moved && !normalise(entry.item.title).endsWith(said)) return undefined;
+  context.claims.all();
   const title = quote(titleOf(entry.item), 80);
   const when = whenOf(span, corpus);
   const understood = `Whether ${quote(said, 40)} is off`;
-  if (marked(entry))
+  const status = ({ item }: Entry) =>
+    fact(item, "status")?.value.toLowerCase() ??
+    (/postpon/iu.test(item.title) ? "postponed" : "cancelled");
+  const off = events.find((one) => marked(one.entry));
+  if (off && off !== event)
     return result(
       "fact",
-      `${title}, ${when}, is marked as ${/postpon/iu.test(entry.item.title) ? "postponed" : "cancelled"} in your calendar.`,
-      [entry],
+      `${title}, ${when}, is not marked as cancelled in your calendar. ${quote(titleOf(off.entry.item), 80)}, ${whenOf(off.span, corpus)}, is.`,
+      [entry, off.entry],
+      understood,
+      [event, off],
+    );
+  if (off) {
+    const next = past ? undefined : events.find((one) => !marked(one.entry));
+    return result(
+      "fact",
+      `${title}, ${when}, is marked as ${clean(status(entry), 30)} in your calendar.${next ? ` ${quote(titleOf(next.entry.item), 80)}, ${whenOf(next.span, corpus)}, is not.` : ""}`,
+      [entry, ...(next ? [next.entry] : [])],
       understood,
       [event],
     );
-  const note = passages(entry.item.text ?? "").find((one) => OFF_WORDS.test(one));
+  }
+  const note = passages(entry.item.text ?? "").find(says);
   if (note)
     return result(
       "excerpt",
@@ -232,14 +277,43 @@ export const isOff: Answerer = (context) => {
       understood,
       [event],
     );
+  // What was written long before it is about another one.
+  const near = addDays(span.start.day < today ? span.start.day : today, -30);
+  const name = [...entry.title].filter((term) => !/^\d/u.test(term));
+  const [written] = corpus.entries
+    .filter(
+      ({ item, date }) =>
+        ["email", "chat", "note"].includes(item.kind) &&
+        !isWary(item, corpus) &&
+        !!date &&
+        date.day >= near &&
+        date.day <= span.lastDay,
+    )
+    .flatMap((one) => {
+      const line = passages(one.item.text ?? "").find(says);
+      const own = new Set(stems(`${one.item.title} ${line ?? ""}`));
+      return line && name.every((term) => own.has(term)) ? [{ entry: one, line }] : [];
+    })
+    .sort((a, b) => (b.entry.date?.at ?? 0) - (a.entry.date?.at ?? 0));
+  if (!written)
+    return result(
+      "fact",
+      `Nothing in your pod says so. ${title} is in your calendar, ${when}.`,
+      [entry],
+      understood,
+      [event],
+    );
+  const { item } = written.entry;
+  const who =
+    item.kind === "note"
+      ? `${quote(titleOf(item), 80)} says`
+      : `${clean(item.from ?? "somebody", 80)} wrote`;
   return result(
-    written ? "excerpt" : "fact",
-    written
-      ? ended(
-          `${title} is still in your calendar, ${when}. But ${written.entry.item.kind === "note" ? `${quote(titleOf(written.entry.item), 80)} says` : `${clean(written.entry.item.from ?? "somebody", 80)} wrote`}${written.entry.date ? ` ${onDay(written.entry.date.day, corpus.calendar.today)}` : ""}: ${quote(written.line, 200)}`,
-        )
-      : `Nothing in your pod says so. ${title} is in your calendar, ${when}.`,
-    written ? [entry, written.entry] : [entry],
+    "excerpt",
+    ended(
+      `${title} is still in your calendar, ${when}. But ${who} ${onDay(written.entry.date?.day ?? today, today)}: ${quote(written.line, 200)}`,
+    ),
+    [entry, written.entry],
     understood,
     [event],
   );

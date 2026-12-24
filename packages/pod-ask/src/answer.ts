@@ -255,11 +255,19 @@ function warily(
     wary.some(({ title }) => corpus.stemsOf(title).filter((term) => said.has(term)).length > 1);
   const others = corpus.entries.flatMap(({ item }) => (wary.includes(item) ? [] : [item]));
   const rest = standing(question, new Corpus(others, corpus.calendar, corpus.owner), answerFrom);
-  if (!isMeant || (all.kind === "excerpt" && isFound(rest))) return rest;
+  const one = wary.length === 1;
   const names = listed(wary.map((item) => quote(titleOf(item), 100)));
+  const why = `${one ? "it asks" : "they ask"} for card details, a password or the like, and I can't check who sent ${one ? "it" : "them"}`;
+  if (isMeant && !(all.kind === "excerpt" && isFound(rest)))
+    return { ...all, text: `${all.text} Be careful with ${names}: ${why}.` };
+  if (isFound(rest) || (rest.kind === "excerpt" && !rest.unchecked)) return rest;
+  // "Your pod has nothing about a refund" would not be true.
+  const from = listed([...new Set(wary.map((item) => clean(item.from ?? "", 80)))]);
   return {
-    ...all,
-    text: `${all.text} Be careful with ${names}: ${wary.length === 1 ? "it asks" : "they ask"} for card details, a password or the like, and the sender is not one of your contacts.`,
+    kind: "excerpt",
+    text: `The only thing I found is ${names}, from ${from}. Be careful: ${why}.`,
+    sources: wary,
+    ...(all.understood ? { understood: all.understood } : {}),
   };
 }
 
@@ -376,19 +384,27 @@ function detail(
   );
   if (!which || !after) return undefined;
   const last = solve(after, corpus);
+  if (LOST.test(last.text)) return undefined;
+  // "What bookings do I have?" was about each of them.
+  const several = last.kind === "list" && last.sources.length > 1;
+  if (several && [PLACE, REFERENCE, BRING].includes(which)) {
+    if (
+      last.sources.length > 6 ||
+      ([REFERENCE, BRING].includes(which) && isFound(solve(asked, corpus)))
+    )
+      return undefined;
+    const each = last.sources.flatMap((one) => ofSource(which, one, corpus) ?? []);
+    const found = each.filter(({ kind }) => kind !== "not-found");
+    return found.length ? joined(...(found as [PodAnswer, ...PodAnswer[]])) : each[0];
+  }
   const [source] = last.sources;
-  if (!source || LOST.test(last.text)) return undefined;
+  if (!source) return undefined;
   const entry = corpus.entryOf(source);
   if (!entry) return undefined;
   // "My booking reference" by itself may have an answer of its own.
   if ([REFERENCE, BRING, WHO_IS].includes(which) && isFound(solve(asked, corpus))) return undefined;
   const title = quote(titleOf(source), 80);
-  const said = (kind: PodAnswer["kind"], text: string, understood: string): PodAnswer => ({
-    kind,
-    text,
-    sources: [source],
-    understood: `${understood} ${title}`,
-  });
+  const said = saidOf(source);
   const again = (whole: string): PodAnswer | undefined => {
     const answer = solve(whole, corpus);
     return isFound(answer) ||
@@ -401,29 +417,17 @@ function detail(
   const line = (pattern: RegExp) => linesOf(entry).find((one) => pattern.test(one));
   switch (which) {
     case PLACE:
-      return ["event", "booking", "trip"].includes(source.kind)
-        ? source.location
-          ? said("fact", `${title} is at ${clean(source.location, 120)}.`, "The place of")
-          : said("not-found", `No place is saved with ${title}.`, "The place of")
-        : undefined;
-    case REFERENCE: {
-      const code = source.facts?.find(({ kind }) => kind === "reference");
-      return code
-        ? said("fact", `The reference of ${title} is ${clean(code.value, 60)}.`, "The reference of")
-        : undefined;
-    }
-    case BRING: {
-      const says = line(/\b(?:bring|take|need|pack|wear|don['’]?t forget)\b/iu);
+    case REFERENCE:
+    case BRING:
+      return ofSource(which, source, corpus);
+    case PAY_BY: {
+      if (source.kind === "task" && entry.due)
+        return said("fact", `${title} is ${dueOf(entry, corpus)}.`, "The due day of");
+      const says = line(/\b(?:pay\w*|due|deposit|balance)\b.*\b(?:by|before|on|due)\b/iu);
       return says
-        ? said("excerpt", ended(`${title} says: ${quote(says, 200)}`), "What to bring for")
-        : ["event", "booking", "trip"].includes(source.kind)
-          ? said("not-found", `${title} doesn't say what to bring.`, "What to bring for")
-          : undefined;
+        ? said("excerpt", ended(`${title} says: ${quote(says, 200)}`), "When to pay for")
+        : said("not-found", `${title} doesn't say when to pay.`, "When to pay for");
     }
-    case PAY_BY:
-      return source.kind === "task" && entry.due
-        ? said("fact", `${title} is ${dueOf(entry, corpus)}.`, "The due day of")
-        : undefined;
     case HOW_MUCH: {
       const sums = [...new Set(last.text.match(new RegExp(SUM, "gu")) ?? [])];
       const says = line(SUM);
@@ -444,6 +448,46 @@ function detail(
         : undefined;
     }
   }
+}
+const saidOf =
+  (source: PodItem) =>
+  (kind: PodAnswer["kind"], text: string, understood: string): PodAnswer => ({
+    kind,
+    text,
+    sources: [source],
+    understood: `${understood} ${quote(titleOf(source), 80)}`,
+  });
+/** The place or the reference of one thing, or what it says to bring. */
+function ofSource(which: RegExp, source: PodItem, corpus: Corpus): PodAnswer | undefined {
+  const title = quote(titleOf(source), 80);
+  const said = saidOf(source);
+  const isTimed = ["event", "booking", "trip"].includes(source.kind);
+  if (which === PLACE) {
+    if (!isTimed) return undefined;
+    return source.location
+      ? said("fact", `${title} is at ${clean(source.location, 120)}.`, "The place of")
+      : said("not-found", `No place is saved with ${title}.`, "The place of");
+  }
+  if (which === REFERENCE) {
+    const code = source.facts?.find(({ kind }) => kind === "reference");
+    return (
+      code &&
+      said("fact", `The reference of ${title} is ${clean(code.value, 60)}.`, "The reference of")
+    );
+  }
+  const entry = corpus.entryOf(source);
+  const says =
+    entry &&
+    linesOf(entry).find((one) =>
+      /\b(?:bring|pack|wear|don['’]?t forget|take (?:your|a|an|the|some)|need (?:a|an|your|the|some))\b/iu.test(
+        one,
+      ),
+    );
+  if (says)
+    return said("excerpt", ended(`${title} says: ${quote(says, 200)}`), "What to bring for");
+  return isTimed
+    ? said("not-found", `${title} doesn't say what to bring.`, "What to bring for")
+    : undefined;
 }
 const SUM = /[£$€]\s?\d[\d,]*(?:\.\d\d)?/u;
 

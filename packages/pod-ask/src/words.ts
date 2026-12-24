@@ -83,6 +83,11 @@ const PHRASES: readonly (readonly [RegExp, string])[] = [
   [/\b(booking|order|flight|ferry|customer|payment) ref\b/gu, "$1 reference"],
   [/\bam i allergic to (?:anything|something)\b/gu, "do i have any allergies"],
   [/^(what is .{2,40}?) (?:meant|supposed) to be(?=\W*$)/gu, "$1"],
+  // "Refunded by Peak" says who did it, and "by Friday" says until when.
+  [
+    /\brefunded by (?=(?:the )?(?!(?:the|end|mon|tues|wednes|thurs|fri|satur|sun|today|tomorrow|next|this|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|\d)\p{L})/gu,
+    "refunded from ",
+  ],
   [/\bmusic by\b/gu, "songs by"],
   [/\bon the (morning|afternoon|evening) of (.+?)(?=\W*$)/gu, "on $2 in the $1"],
   [/\bwi-?fi (?:details?|code|login|info(?:rmation)?|key)\b/gu, "wifi password"],

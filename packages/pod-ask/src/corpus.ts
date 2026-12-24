@@ -248,12 +248,15 @@ export class Corpus {
   }
 
   isOwner(name: string | undefined): boolean {
-    return !!name && !!this.owner && fold(withoutAddress(name)) === fold(this.owner);
+    return !!name && !!this.owner && fold(name) === fold(this.owner);
   }
 
   #contacts?: ReadonlyMap<string, PodItem>;
-  /** Whether a message is from a contact, and from the address of that contact if it has one. */
-  isFromContact({ from }: PodItem): boolean {
+  /**
+   * Whether a message is from a contact: "known" when a contact has that name, and "sure" when it
+   * also has that address, or when it is a chat, which nobody can send in another's name.
+   */
+  fromContact({ from, kind }: PodItem): "sure" | "known" | undefined {
     this.#contacts ??= new Map(
       this.entries.flatMap(({ item }) =>
         item.kind === "contact" ? [[words(fold(item.title)).join(" "), item] as const] : [],
@@ -262,12 +265,11 @@ export class Corpus {
     const contact = this.#contacts.get(this.person(from ?? "")?.tokens.join(" ") ?? "");
     const [, address] = ADDRESS.exec(from ?? "") ?? [];
     const known = (contact?.facts ?? []).flatMap(({ value }) => (value.includes("@") ? value : []));
-    return (
-      !!contact &&
-      (!address ||
-        !known.length ||
-        known.some((one) => one.trim().toLowerCase() === address.toLowerCase()))
-    );
+    if (!contact) return undefined;
+    if (kind === "chat" || known.some((one) => one.trim().toLowerCase() === address?.toLowerCase()))
+      return "sure";
+    // Another address than the one that is saved can be anybody's.
+    return address && known.length ? undefined : "known";
   }
 
   /** The person that a name in an item means, so that "Bob" and "Bob Meadow" are one. */

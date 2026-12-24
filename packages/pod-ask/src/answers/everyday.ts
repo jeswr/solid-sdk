@@ -21,8 +21,9 @@ import { type Answerer, asks, during, having, inPeriod, occurrence, overlaps } f
 import { isOwn } from "./gaps.js";
 import { isTransfer, totals, value, written } from "./money.js";
 import { ended, linesOf } from "./passage.js";
-import { CANCELLED, shiftsOf } from "./shifts.js";
+import { CANCELLED, isOfOthers, shiftsOf } from "./shifts.js";
 import { relationIn, relative } from "./state.js";
+import { isWary } from "./wary.js";
 
 const newest = (a: Entry, b: Entry) => (b.date?.at ?? 0) - (a.date?.at ?? 0);
 const has = (text: string, terms: readonly string[]) => {
@@ -60,7 +61,8 @@ export const hoursWorked: Answerer = (context) => {
   // "Have I worked" is about what is done, and "have I got to work" is not.
   const past = !left && (reading.past || /\b(?:did|had|was|worked|done)\b/u.test(match[0]));
   if (!all.length || (!period && !left)) return undefined;
-  if (!asks(context, HOURS)) return undefined;
+  // Half of a shift is in the morning, and what is said here is of whole days.
+  if (period?.fromTime || !asks(context, HOURS)) return undefined;
   const now = corpus.calendar.now.at;
   const counting = match[1] === "shifts";
   const found = all.filter(
@@ -81,6 +83,13 @@ export const hoursWorked: Answerer = (context) => {
   const minutes = found.reduce(
     (sum, { span }) => sum + minutesIn(span, days, past ? now : undefined),
     0,
+  );
+  const others = corpus.entries.filter(
+    ({ item, spans }) =>
+      item.kind === "event" &&
+      /\bshifts?\b/iu.test(item.title) &&
+      isOfOthers(item.title, corpus) &&
+      spans.some((span) => !period || overlaps(span, period)),
   );
   const untimed = found.filter(({ span }) => !span.start.time || !span.end?.time);
   const running = past && found.some(({ span }) => span.end?.time && span.end.at > now);
@@ -108,6 +117,9 @@ export const hoursWorked: Answerer = (context) => {
       : "",
     running ? "The one that is on now is counted up to this moment." : "",
     cut ? `Only the hours${when} are counted.` : "",
+    others.length
+      ? `That leaves out ${listed(others.map(({ item }) => quote(titleOf(item), 60)))}, as somebody else's.`
+      : "",
   ].filter(Boolean);
   return result(
     "total",
@@ -204,8 +216,9 @@ const A_DEBT =
   /[£$€]\s?\d|\b\d+(?:\.\d\d)? ?(?:pounds|euros?|dollars|quid)\b|\bback\b|\b(?:bills?|invoices?|rent|tax|fees?|deposit|subs|fines?|balance|money|debts?|loan)\b/iu;
 /** "You owe me £20", said to the owner. */
 const THEY_SAY =
-  /\byou (?:still |also |now )?owe (?:me|us)\b|\byou (?:still |also |now )?owe\b.*(?:[£$€]\s?\d|\bmoney\b)|^(?:still )?owe me\b/iu;
-const NOT_OWED = /\b(?:don['’]?t|do not|doesn['’]?t|no longer|never|not) (?:\w+ )?owe\b/iu;
+  /(?:\byou (?:still |also |now )?owe\b|^(?:still )?owe (?:me|us)\b).*(?:[£$€]?\s?\d|\b(?:money|tenner|fiver|quid|for)\b)|\byou (?:still |also |now )?owe (?:me|us)\W*$/iu;
+const NOT_OWED =
+  /\?|\b(?:sorted|settled|all paid)\b|\b(?:don['’]?t|do not|doesn['’]?t|no longer|never|not) (?:\w+ )?owe\b/iu;
 /** "Do I owe Josh anything?": the tasks to pay somebody, and what people wrote. */
 export const owed: Answerer = (context) => {
   const { corpus, reading } = context;
@@ -252,8 +265,7 @@ export const owed: Answerer = (context) => {
         (item.kind === "chat" || item.kind === "email") &&
         !!item.from &&
         !corpus.isOwner(item.from) &&
-        // A stranger who writes "you owe" is after money, and is no evidence of a debt.
-        corpus.isFromContact(item) &&
+        !isWary(item, corpus) &&
         (anybody || wanted.includes(corpus.person(item.from)?.name ?? item.from)),
     )
     .sort(newest)
@@ -288,7 +300,7 @@ export const owed: Answerer = (context) => {
       : `You have no open task to pay ${anybody ? "anybody" : who}.`,
     ...lines.map(({ entry, line }) =>
       ended(
-        `${clean(entry.item.from ?? "", 60)} wrote${entry.date ? ` ${onDay(entry.date.day, today)}` : ""}: ${quote(line, 200)}`,
+        `${clean(entry.item.from ?? "", 60)}${corpus.fromContact(entry.item) ? "" : ", who is not in your contacts,"} wrote${entry.date ? ` ${onDay(entry.date.day, today)}` : ""}: ${quote(line, 200)}`,
       ),
     ),
   ].join(" ");
@@ -327,8 +339,10 @@ export const myPeople: Answerer = (context) => {
 
 const LEADS =
   /^who (?:is |are )?(?:running|runs?|leading|leads?|in charge of|organi[sz]ing|organi[sz]es?|heading|heads?|directing|directs?|conducting|conducts?|managing|manages?|chairing|chairs?|coaching|coaches) (?:the |my |our )?(.{2,60})$/u;
+const LEADS_IT =
+  /\b(?:runs?|leads?|organi[sz]es?|manages?|chairs?|coaches|conducts|directs|heads|in charge of)\b(?! (?:with|for|in|to|at|from|out)\b)([^,.;]{0,40})/iu;
 const LEADER =
-  /\b(?:runs?|leads?|leader|directors?|chair(?:s|man|woman|person)?|secretary|president|organi[sz]\w+|manag\w+|heads?|captain|coach\w*|conduct\w+|treasurer|in charge)\b/iu;
+  /\b(?:leader|directors?|chair(?:man|woman|person)?|secretary|president|organi[sz]er|manager|head of|captain|coach|conductor|treasurer)\b/iu;
 /** What was, and what somebody else does. */
 const NOT_THEY =
   /\b(?:used to|until|former(?:ly)?|previous(?:ly)?|retired|ex|was|were|her|his|their|hates?|wants?|not|no longer)\b|['’]s (?:mum|dad|mother|father|sister|brother|wife|husband|son|daughter|partner|boss)\b/iu;
@@ -349,10 +363,11 @@ export const leaders: Answerer = (context) => {
       ...(role ? [[role, ...place].filter(Boolean).join(", ")] : []),
     ].find(
       (one) =>
-        LEADER.test(one) &&
         !NOT_THEY.test(one) &&
         // "Musical director." is of the choir that the contact is filed under.
-        (has(one, terms) || (one.split(" ").length <= 3 && has(labels, terms))),
+        (has(LEADS_IT.exec(one)?.[1] ?? "", terms) ||
+          (LEADER.test(one) &&
+            (has(one, terms) || (one.split(" ").length <= 3 && has(labels, terms))))),
     );
   };
   const found = corpus.entries.filter((entry) => entry.item.kind === "contact" && saying(entry));
@@ -462,9 +477,27 @@ export const toBuy: Answerer = (context) => {
     .flatMap((entry) =>
       (entry.item.checks ?? [])
         .filter(({ text }) => has(text, terms))
+        // "Raffle tickets" on a list says nothing about the tickets for the concert.
+        .filter(
+          ({ text }) =>
+            match[2] === undefined ||
+            stems(text).every(
+              (term) => terms.includes(term) || /^\d|^(?:x|kg|g|ml|l|pack|of)$/u.test(term),
+            ),
+        )
         .map((check) => ({ entry, check })),
     );
   if (!all.length) return undefined;
+  // "Do I have the tickets?", when there is a booking of that name.
+  if (
+    match[2] !== undefined &&
+    corpus.entries.some(
+      ({ item, title }) =>
+        ["booking", "event", "other", "document"].includes(item.kind) &&
+        terms.every((term) => title.has(term)),
+    )
+  )
+    return undefined;
   context.claims.all();
   // Last month's list doesn't say what is needed now.
   const latest = all.reduce((a, b) => (madeAt(b.entry) > madeAt(a.entry) ? b : a)).entry;

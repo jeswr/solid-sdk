@@ -23,6 +23,8 @@ interface Invoice {
   readonly currency: string;
   readonly due?: string;
   readonly paid: boolean;
+  /** What the table says when that is neither a yes nor a no, such as "Part". */
+  readonly unclear?: string;
 }
 const CURRENCIES = new Map([
   ["£", "GBP"],
@@ -30,24 +32,45 @@ const CURRENCIES = new Map([
   ["€", "EUR"],
 ]);
 
-function invoicesOf(entry: Entry, sheet: Sheet, dayOf: (cell?: string) => string | undefined) {
+/** Words of a table of what the owner has to pay to others. */
+const PAYABLE = /\b(?:suppliers?|vendors?|to pay|payable|bills?|received from|from)\b/iu;
+const CUSTOMER = /\b(?:customers?|clients?|billed to|bill to)\b/iu;
+
+function invoicesOf(
+  entry: Entry,
+  sheet: Sheet,
+  dayOf: (cell?: string) => string | undefined,
+  owedToOwner: boolean,
+): Invoice[] {
   const column = (pattern: RegExp, holds?: Column["holds"]) =>
     sheet.columns.find((one) => pattern.test(one.name) && (!holds || one.holds === holds));
   const paid = column(/^(?:paid|settled|payment received|received)\??$/iu);
-  const amount = column(/\b(?:amount|total|price|sum|value|fee)\b/iu, "number");
+  const numbers = sheet.columns.filter(
+    ({ name, holds }) => holds === "number" && !/\b(?:paid|vat|tax|net|discount)\b/iu.test(name),
+  );
+  const amount = [
+    /\b(?:due|outstanding|balance|owed|left)\b/iu,
+    /\btotal\b/iu,
+    /\b(?:amount|price|sum|value|fee)\b/iu,
+  ]
+    .map((pattern) => numbers.find(({ name }) => pattern.test(name)))
+    .find(Boolean);
   const customer = column(/\b(?:customer|client|billed to|for|name|company)\b/iu);
   const due = column(/\bdue\b/iu);
   // A table of what the owner has to pay looks alike, so it has to be called what it is.
-  const isInvoices =
-    [entry.item.title, sheet.name, ...sheet.columns.map(({ name }) => name)].some((name) =>
-      /\binvoices?\b/iu.test(name ?? ""),
-    ) || /\b(?:customer|client)\b/iu.test(customer?.name ?? "");
+  const names = [entry.item.title, sheet.name ?? "", ...sheet.columns.map(({ name }) => name)];
+  const toOwner = names.some((name) => CUSTOMER.test(name));
+  const isInvoices = toOwner || names.some((name) => /\binvoices?\b/iu.test(name));
   if (!paid || !amount || !isInvoices) return [];
+  if (owedToOwner && (!toOwner || names.some((name) => PAYABLE.test(name)))) return [];
   return sheet.rows.flatMap((row): Invoice[] => {
     const said = row.cells[paid.at]?.trim() ?? "";
     // Only a yes or a no says which it is, or a day on which it was paid.
     const isPaid = /^(?:yes|y|paid|true|x|✓|✔)$/iu.test(said) || !!dayOf(said);
-    if (!isPaid && !/^(?:|no|n|not yet|unpaid|false|outstanding|overdue|-|–)$/iu.test(said))
+    const isOpen = /^(?:|no|n|not yet|unpaid|false|outstanding|overdue|-|–|✗|✘)$/iu.test(said);
+    const name = row.label || (row.cells[0] ?? "");
+    // The last row of many tables adds up the others.
+    if (row.cells.some((cell) => /^(?:sub-?|grand )?(?:totals?|sum|balance)\b/iu.test(cell.trim())))
       return [];
     const cell = row.cells[amount.at];
     const [on, sum, whom] = [
@@ -59,8 +82,9 @@ function invoicesOf(entry: Entry, sheet: Sheet, dayOf: (cell?: string) => string
       {
         entry,
         row,
-        name: row.label || (row.cells[0] ?? ""),
+        name,
         paid: isPaid,
+        ...(isPaid || isOpen ? {} : { unclear: said }),
         currency: CURRENCIES.get(unitIn(cell)) ?? "",
         ...(whom ? { customer: whom } : {}),
         ...(sum === undefined ? {} : { amount: sum }),
@@ -78,11 +102,18 @@ export const invoices: Answerer = (context) => {
   );
   if (!which) return undefined;
   const { calendar } = corpus;
-  const all = corpus.entries.flatMap((entry) =>
-    sheetsOf(entry.item).flatMap((sheet) =>
-      invoicesOf(entry, sheet, (cell) => dayIn(cell, calendar)),
-    ),
-  );
+  const seen = new Set<string>();
+  const all = corpus.entries
+    .flatMap((entry) =>
+      sheetsOf(entry.item).flatMap((sheet) =>
+        invoicesOf(entry, sheet, (cell) => dayIn(cell, calendar), which !== WHICH),
+      ),
+    )
+    // A copy of the table has the same invoices.
+    .filter(({ name, customer, amount, currency }) => {
+      const key = [name, customer, amount, currency].join("\u0000");
+      return !seen.has(key) && !!seen.add(key);
+    });
   if (!all.length) return undefined;
   const match = asks(context, which);
   if (!match) return undefined;
@@ -112,8 +143,16 @@ export const invoices: Answerer = (context) => {
       return said.length > 0 && said.every((word) => parts.includes(word));
     });
     if (!own.length || new Set(own.map(({ customer }) => customer)).size > 1) return undefined;
-    const open = own.filter(({ paid }) => !paid);
-    const settled = own.length - open.length;
+    const open = own.filter(({ paid, unclear }) => !paid && unclear === undefined);
+    const settled = own.filter(({ paid }) => paid).length;
+    const unsure = own.filter(({ unclear }) => unclear !== undefined);
+    if (unsure.length)
+      return result(
+        "fact",
+        `I can't tell. ${source} has ${listed(own.map((one) => `${described(one)}, marked ${quote(one.unclear ?? (one.paid ? "Yes" : "No"), 30)}`))}.`,
+        sheets(own),
+        `Whether ${quote(match[1] ?? "", 60)} has paid`,
+      );
     return result(
       "fact",
       open.length
@@ -125,12 +164,27 @@ export const invoices: Answerer = (context) => {
   }
 
   const late = which === WHICH && match[2] !== undefined;
-  const open = all.filter(({ paid, due }) => !paid && (!late || (!!due && due < today)));
+  const unpaid = all.filter(({ paid, unclear }) => !paid && unclear === undefined);
+  const open = unpaid.filter(({ due }) => !late || (!!due && due < today));
+  const unsure = all.filter(({ unclear }) => unclear !== undefined);
+  const undated = late ? unpaid.filter(({ due }) => !due) : [];
+  const notes = [
+    unsure.length
+      ? `I can't tell about ${listed(unsure.map((one) => `${described(one)}, which is marked ${quote(one.unclear ?? "", 30)}`))}.`
+      : "",
+    undated.length
+      ? `No due day is given for ${listed(undated.map(described))}, not marked as paid.`
+      : "",
+  ].filter(Boolean);
   const understood = `Invoices in ${source} that are ${late ? "past their due day and " : ""}not marked as paid`;
   if (!open.length)
     return result(
       "not-found",
-      `Every invoice${late ? " that is past its due day" : ""} in ${source} is marked as paid.`,
+      notes.length
+        ? [`No other invoice in ${source} is ${late ? "overdue" : "unpaid"}.`, ...notes]
+            .reverse()
+            .join(" ")
+        : `Every invoice${late ? " that is past its due day" : ""} in ${source} is marked as paid.`,
       sheets(all),
       understood,
     );
@@ -142,8 +196,8 @@ export const invoices: Answerer = (context) => {
   );
   return result(
     which === OWED ? "total" : "list",
-    `${capital(amountOf(open.length, "invoice"))} in ${source} ${open.length === 1 ? "is" : "are"} ${late ? "overdue" : "not marked as paid"}${open.length > 1 ? `, ${listed(sum)} in all` : ""}: ${listed(open.map(described), 8)}.`,
-    sheets(open),
+    `${capital(amountOf(open.length, "invoice"))} in ${source} ${open.length === 1 ? "is" : "are"} ${late ? "overdue" : "not marked as paid"}${open.length > 1 ? `, ${listed(sum)} in all` : ""}: ${listed(open.map(described), 8)}.${notes.map((note) => ` ${note}`).join("")}`,
+    sheets([...open, ...unsure]),
     understood,
   );
 };
