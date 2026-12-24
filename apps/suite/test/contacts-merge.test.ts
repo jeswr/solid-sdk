@@ -7,8 +7,10 @@ import {
   type ContactGroupData,
   type Snapshot,
 } from "../src/apps/contacts/lib/model";
+import { contactData } from "../src/apps/contacts/lib/model/data";
 import { ensureReplaced, openDocument, saveDocument } from "../src/apps/contacts/lib/model/intent";
 import { ContactsWriteError } from "../src/apps/contacts/lib/model/transport";
+import { pointKind, pointTypes } from "../src/apps/contacts/lib/points";
 import {
   ContactsController,
   type ContactsData,
@@ -282,6 +284,26 @@ describe("merge review choices", () => {
     expect(defaultSelection(mergeChoices([c]), id(c))).toEqual({ name: "Ada", note: "Analyst" });
   });
 
+  it("neither loses a label nor makes one up, whichever contact is kept", () => {
+    const [mine, theirs] = ["tel:+12025550100", "tel:+12025550111"] as const;
+    const old = { name: "Ada", phones: [mine], created: new Date("2026-03-01T00:00:00Z") };
+    const recent = { name: "Ada", phones: [theirs], created: new Date("2027-03-01T00:00:00Z") };
+    for (const [kept, copy] of [
+      [old, recent],
+      [recent, old],
+    ] as const) {
+      const merged = mergeContactData(kept, [copy], {});
+      expect(pointTypes(merged, "phones", mine)).toEqual([]);
+      expect(pointTypes(merged, "phones", theirs)).toContain("mobile");
+      // Read back from the pod, they are the same.
+      const person = { url: "https://pod.example/ada.ttl", data: kept, dataset: new Store() };
+      const store = mergedDocument({ ...person, etag: null } as never, merged);
+      const contact = new Contact("https://pod.example/ada.ttl#this", store, DataFactory);
+      contact.created = kept.created;
+      expect(pointKind(pointTypes(contactData(contact), "phones", mine))).toBe("");
+      expect(pointKind(pointTypes(contactData(contact), "phones", theirs))).toBe("mobile");
+    }
+  });
   it("unions contact points by normalised value, keeping the primary's spelling first", () => {
     const merged = mergeContactData(
       {
@@ -304,6 +326,13 @@ describe("merge review choices", () => {
     expect(merged).toEqual({
       name: "Ada L.",
       emails: ["mailto:Ada@Example.org", "mailto:odd value", "mailto:work@example.org"],
+      // The copy, from an app that means what it says, gives labels to the older contact.
+      emailTypes: {
+        "mailto:Ada@Example.org": ["home"],
+        "mailto:odd value": ["home"],
+        "mailto:work@example.org": ["home"],
+      },
+      phoneTypes: { "tel:+1 (202) 555-0100": ["mobile", "voice"], "tel:12;x": ["mobile"] },
       phones: ["tel:+1 (202) 555-0100", "tel:12;x"],
       organization: "Engines",
       note: "Keep",

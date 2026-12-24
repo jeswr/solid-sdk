@@ -14,7 +14,7 @@ import {
 import type { DatasetCore, Term } from "@rdfjs/types";
 import { DatasetWrapper } from "@rdfjs/wrapper";
 import { DataFactory } from "n3";
-import { chosenTypes, comparableTypes, type PointField, TYPES_OF } from "../points";
+import { comparableTypes, type PointField, storedTypes, TYPES_OF } from "../points";
 import { MAX_ADDRESS_COMPONENT_LENGTH, MAX_STREET_LINES } from "../postal/types";
 
 export const VCARD = "http://www.w3.org/2006/vcard/ns#";
@@ -80,9 +80,9 @@ export function contactData(contact: Contact): ContactData {
   const phones = contact.phones;
   if (emails.length) data.emails = emails;
   if (phones.length) data.phones = phones;
-  const emailTypes = chosenTypes("emails", contact.emailTypes);
+  const emailTypes = storedTypes("emails", emails, contact.emailTypes);
   if (emailTypes) data.emailTypes = emailTypes;
-  const phoneTypes = chosenTypes("phones", contact.phoneTypes);
+  const phoneTypes = storedTypes("phones", phones, contact.phoneTypes);
   if (phoneTypes) data.phoneTypes = phoneTypes;
   const addresses = contact.addresses;
   if (addresses.length) data.addresses = addresses;
@@ -251,8 +251,17 @@ export function applyContact(contact: Contact, data: ContactData): void {
     (data[TYPES_OF[field]] === undefined ||
       comparableTypes(field, data[TYPES_OF[field]]) ===
         comparableTypes(field, before[TYPES_OF[field]]));
-  if (!same("emails")) writer.setEmails(data.emails ?? [], data.emailTypes);
-  if (!same("phones")) writer.setPhones((data.phones ?? []).map(barePhone), data.phoneTypes);
+  /** Only what someone changed: a value without a type stays as it was written. */
+  const changed = (field: PointField) => {
+    const old = before[TYPES_OF[field]] ?? {};
+    return Object.fromEntries(
+      Object.entries(data[TYPES_OF[field]] ?? {}).filter(
+        ([value, types]) => [...types].sort().join(" ") !== old[value]?.toSorted().join(" "),
+      ),
+    );
+  };
+  if (!same("emails")) writer.setEmails(data.emails ?? [], changed("emails"));
+  if (!same("phones")) writer.setPhones((data.phones ?? []).map(barePhone), changed("phones"));
   // The account first: a contact with websites and no account says so. Only when one of them
   // changes, because it says so in the document.
   const webId = safeHttpIri(data.webId);
@@ -262,10 +271,11 @@ export function applyContact(contact: Contact, data: ContactData): void {
     writer.setWebsites(websites);
   }
   reconcileAddresses(contact, data.addresses ?? []);
-  contact.name = data.name;
-  contact.note = data.note;
-  contact.organization = data.organization;
-  contact.jobTitle = data.jobTitle;
+  // Another app may have written a second note or organisation: only a change replaces them.
+  if (contact.name !== data.name) contact.name = data.name;
+  if (contact.note !== data.note) contact.note = data.note;
+  if (contact.organization !== data.organization) contact.organization = data.organization;
+  if (contact.jobTitle !== data.jobTitle) contact.jobTitle = data.jobTitle;
   // Write a birthday or photo only when it changed from the value the model can read: an
   // unchanged save then leaves values the reader cannot show (a partial or zoned date, a
   // literal or data: photo, extra values) and never narrows a date-time to a date (review M1).

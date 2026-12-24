@@ -188,6 +188,11 @@ function detailsFrom(properties: Property[], text: (entry: Property) => string):
     );
   const uid = named("UID")[0]?.value.trim();
   if (uid) details.uid = uid;
+  // The card has the last one.
+  for (const entry of named("TITLE").slice(0, -1)) {
+    const value = unescapeText(text(entry)).trim();
+    if (value) details.other.push({ name: "JOB TITLE", value, types: [] });
+  }
   for (const entry of properties) {
     const { name, parameters, group } = entry;
     if (name === "PHOTO") {

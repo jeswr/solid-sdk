@@ -313,6 +313,13 @@ it("saves what each number is for, a job title, websites and a birthday without 
   );
   await click(view.button("Add website"));
   await fill(view.field("websites.0.value"), "mira.example");
+  // The month first, as in the United States: the day must not fill itself in.
+  await choose(part("month"), "02");
+  expect(part("day").value).toBe("");
+  await fill(part("day"), "2");
+  await fill(part("day"), "");
+  expect(part("day").value).toBe("");
+  await choose(part("month"), "");
   await fill(part("day"), "29");
   await submit(view.form);
   expect(mutations.create).not.toHaveBeenCalled();

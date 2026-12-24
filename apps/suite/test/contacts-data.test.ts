@@ -87,6 +87,9 @@ describe("contacts pure data", () => {
     expect(candidate?.data).toEqual({
       name: "Pat Morgan",
       emails: ["mailto:pat@example.org", "mailto:work@example.org"],
+      // Plain links, which say nothing about what they are for.
+      emailTypes: { "mailto:pat@example.org": [], "mailto:work@example.org": [] },
+      phoneTypes: { "tel:+44123": [], "tel:+44567": [] },
       phones: ["tel:+44123", "tel:+44567"],
       note: "Original note",
       organization: "PM Inc",
@@ -169,6 +172,37 @@ test("renaming parsed contacts preserves every structured value node and its met
       expect(dataset.has(quad)).toBe(true);
     }
   }
+});
+
+test("a plain phone link has no label, and gets none when another phone is added", async () => {
+  const dataset = await parse(
+    '<#this> a vcard:Individual; vcard:fn "Alice"; vcard:hasTelephone <tel:+441234567> .',
+    ALICE,
+  );
+  const contact = new Contact(`${ALICE}#this`, dataset, DataFactory);
+  const before = contactData(contact);
+  expect(before.phoneTypes).toEqual({ "tel:+441234567": [] });
+  applyContact(contact, {
+    ...before,
+    phones: ["tel:+441234567", "tel:+449876543"],
+    phoneTypes: { "tel:+441234567": [], "tel:+449876543": ["work"] },
+  });
+  expect(contactData(contact).phoneTypes).toEqual({
+    "tel:+441234567": [],
+    "tel:+449876543": ["work"],
+  });
+});
+
+test("an unrelated edit keeps a second note and organisation of another app's", async () => {
+  const dataset = await parse(
+    `<#this> a vcard:Individual; vcard:fn "Alice"; vcard:note "One", "Two";
+      vcard:organization-name "Acme", "Lane Ltd" .`,
+    ALICE,
+  );
+  const contact = new Contact(`${ALICE}#this`, dataset, DataFactory);
+  applyContact(contact, { ...contactData(contact), jobTitle: "Baker" });
+  const objects = [...dataset].map(({ object }) => object.value);
+  expect(objects).toEqual(expect.arrayContaining(["One", "Two", "Acme", "Lane Ltd", "Baker"]));
 });
 
 test.each([

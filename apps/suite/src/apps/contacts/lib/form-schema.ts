@@ -46,13 +46,17 @@ export function phoneToStore(
   { region, stored = [] }: PhoneOptions = {},
 ): string | undefined {
   const value = bare(input);
-  if (stored.includes(value)) return value.replace(/ ext\. (\d+)$/, ";ext=$1");
+  if (stored.includes(value)) return value.replace(/ ext\. (\d+)$/, ";ext=$1").replace(/#/g, "%23");
   const kept = keepPhone(value, region);
   if (kept) return kept.extension ? `${kept.number};ext=${kept.extension}` : kept.number;
   return phoneIri(value)?.slice(4);
 }
 /** A stored number as the form shows it, with an extension as people write it. */
-export const shownPhone = (value: string) => bare(value).replace(/;ext=(\d+)$/i, " ext. $1");
+export const shownPhone = (value: string) =>
+  bare(value)
+    .replace(/;ext=(\d+)$/i, " ext. $1")
+    // A code such as *100#, whose # an address can't hold.
+    .replace(/%23/g, "#");
 const phoneField = (options?: PhoneOptions) =>
   z
     .string()

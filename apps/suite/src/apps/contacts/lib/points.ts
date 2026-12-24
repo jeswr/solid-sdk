@@ -7,10 +7,11 @@ export type PointField = "phones" | "emails";
 export const TYPES_OF = { phones: "phoneTypes", emails: "emailTypes" } as const;
 const USUAL = { phones: "mobile", emails: "home" } as const;
 /**
- * Contacts could not say what a number is for until this day: every phone was written as mobile
- * and every email as home, whatever it was. Those say nothing, so they aren't shown.
+ * Contacts could not say what a number is for before late December 2026: every phone was written as
+ * mobile and every email as home, whatever it was. Those say nothing, so they aren't shown. The day
+ * is a little later, for devices that still ran the older version (see `newTypes`).
  */
-const CHOSEN_SINCE = Date.UTC(2026, 11, 25);
+const CHOSEN_SINCE = Date.UTC(2027, 0, 1);
 
 function nobodyChose({ created, phoneTypes, emailTypes }: ContactData): boolean {
   return !phoneTypes && !emailTypes && created !== undefined && created.getTime() < CHOSEN_SINCE;
@@ -51,6 +52,12 @@ export function firstTypes(before: ContactData, change: Partial<ContactData>) {
     [value]: [USUAL[field], ON_PURPOSE[field]],
   };
   return types;
+}
+
+/** The types to save for a new contact, so that what someone chose for it is seen. */
+export function newTypes({ phoneTypes, emailTypes, ...before }: ContactData) {
+  const chosen = { ...(phoneTypes && { phoneTypes }), ...(emailTypes && { emailTypes }) };
+  return { ...chosen, ...firstTypes({ created: new Date(), ...before }, chosen) };
 }
 
 /** What can be chosen in the form. The key is what `pointKind` gives for its types. */
@@ -97,4 +104,8 @@ export function comparableTypes(field: PointField, types: ContactPointTypes | un
 /** The types to keep of a contact's phones or emails: none when each has the usual one. */
 export function chosenTypes(field: PointField, types: ContactPointTypes) {
   return Object.values(types).some((list) => !isUsual(field, list)) ? types : undefined;
+}
+/** The types that are stored, with none for a value that has none: a plain link, say. */
+export function storedTypes(field: PointField, values: string[], types: ContactPointTypes) {
+  return chosenTypes(field, Object.fromEntries(values.map((value) => [value, types[value] ?? []])));
 }

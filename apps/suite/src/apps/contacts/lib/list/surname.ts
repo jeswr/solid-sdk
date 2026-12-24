@@ -7,7 +7,9 @@ const AFTER = new Set(["jr", "sr", "ii", "iii", "iv", "phd", "md", "mba", "obe",
 
 /** The last name of a name written in the usual order, and what comes before and after it. */
 export function lastNameFirst(name: string): { familyName: string; givenName?: string } {
-  const words = name.trim().split(/\s+/u);
+  // "Amir Vale , PhD" has a comma of its own, which is nobody's last name.
+  const words = name.split(/\s+/u).filter((word) => /[\p{L}\p{N}]/u.test(word));
+  if (!words.length) return { familyName: name };
   let last = words.length - 1;
   while (last > 1 && AFTER.has((words[last] as string).replace(/[.,]/g, "").toLowerCase())) last--;
   const familyName = (words[last] as string).replace(/,$/, "");

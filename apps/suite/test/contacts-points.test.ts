@@ -5,6 +5,7 @@ import {
   comparableTypes,
   firstTypes,
   kindName,
+  newTypes,
   pointKind,
   pointKinds,
   pointTypes,
@@ -68,10 +69,17 @@ describe("what an address book calls a phone or email", () => {
       own: "Summer house",
     });
     expect(channelTypes(["boat"], "Boat")).toEqual({ types: [], own: "Boat" });
+    expect(channelTypes(["work", "car"])).toEqual({ types: ["work"], own: "Car" });
+    expect(channelTypes([], "Main")).toEqual({ types: [], own: "Main" });
   });
 });
 
 describe("contacts from before there were labels", () => {
+  it("never mistakes a new contact's own label for one that nobody chose", () => {
+    const data = { name: "New", phones: [TEL], phoneTypes: { [TEL]: ["mobile"] } };
+    expect(newTypes(data)).toEqual({ phoneTypes: { [TEL]: ["mobile", "voice"] } });
+    expect(newTypes({ name: "New", phones: [TEL] })).toEqual({});
+  });
   it("shows none that nobody chose", () => {
     expect(pointTypes({ ...old, phones: [TEL] }, "phones", TEL)).toEqual([]);
     expect(pointTypes({ name: "Mira", emails: [MAIL] }, "emails", MAIL)).toEqual(["home"]);
@@ -128,5 +136,18 @@ describe("sorting by last name", () => {
       { label: "B", contacts: [contacts[2] && contacts[1], contacts[2]].sort() },
       { label: "#", contacts: [contacts[3]] },
     ]);
+  });
+});
+
+describe("names that are hard to sort", () => {
+  // These used to give an empty last name, which stopped the whole list from opening.
+  it.each([
+    ["Amir Vale , PhD", "Vale"],
+    ["Smith ,", "Smith"],
+    ["Dr. , MD", "MD"],
+    ["...", "..."],
+  ])("%s goes under %s", (name, familyName) => {
+    expect(lastNameFirst(name).familyName).toBe(familyName);
+    expect(sectionByLastName([{ id: "a", displayName: name }])).toHaveLength(1);
   });
 });

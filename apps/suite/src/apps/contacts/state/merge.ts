@@ -305,6 +305,8 @@ function validAddress(address: ContactAddress): boolean {
   }
 }
 
+const sameTypes = (left: readonly string[] = [], right: readonly string[]) =>
+  [...left].sort().join(" ") === [...right].sort().join(" ");
 const birthdayOf = (data: ContactData) => data.birthday ?? data.birthdayMonthDay;
 /** What each kept phone or email is for: what the first contact that says so says. */
 function mergedTypes(all: readonly ContactData[], field: PointField, kept: readonly string[]) {
@@ -358,9 +360,17 @@ export function mergeContactData(
   }
   if (emails.length) merged.emails = emails;
   if (phones.length) merged.phones = phones;
-  if (all.some((data) => data.emailTypes ?? data.phoneTypes)) {
-    if (emails.length) merged.emailTypes = mergedTypes(all, "emails", emails);
-    if (phones.length) merged.phoneTypes = mergedTypes(all, "phones", phones);
+  const emailTypes = mergedTypes(all, "emails", emails);
+  const phoneTypes = mergedTypes(all, "phones", phones);
+  // Written out unless the primary says the same of them without it: the usual types mean nothing
+  // on a contact from before there were labels, and something on a newer one.
+  if (
+    all.some((data) => data.emailTypes ?? data.phoneTypes) ||
+    emails.some((value) => !sameTypes(emailTypes[value], pointTypes(primary, "emails", value))) ||
+    phones.some((value) => !sameTypes(phoneTypes[value], pointTypes(primary, "phones", value)))
+  ) {
+    if (emails.length) merged.emailTypes = emailTypes;
+    if (phones.length) merged.phoneTypes = phoneTypes;
     Object.assign(merged, firstTypes(primary, merged));
   }
   const websites = [...new Set(all.flatMap((data) => data.websites ?? []))].filter(

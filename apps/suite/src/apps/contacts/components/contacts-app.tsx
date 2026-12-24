@@ -6,7 +6,7 @@
 import { Button, Toaster, toast } from "@jeswr/suite-ui";
 import { X } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
 import { isShortcutLayerTarget } from "@/shell/lib/shortcuts";
@@ -119,14 +119,42 @@ function ContactsChrome({ children }: { children: ReactNode }) {
   /** What Enter was last pressed for. Going to a search from a link counts too. */
   const entered = useRef(sought);
   const pause = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(pause.current), []);
+  /** Puts what was typed in the address, while that is still to be done. */
+  const unwritten = useRef<() => void>(undefined);
+  const forget = useCallback(() => {
+    clearTimeout(pause.current);
+    unwritten.current = undefined;
+  }, []);
+  // Whatever someone does next may go elsewhere, so the address is written first: afterwards it
+  // would take them back to the list.
+  useEffect(() => {
+    const write = (event: Event) => {
+      if (
+        event instanceof KeyboardEvent &&
+        (!["Enter", "Escape", " "].includes(event.key) || event.target instanceof HTMLInputElement)
+      )
+        return;
+      const run = unwritten.current;
+      forget();
+      run?.();
+    };
+    addEventListener("click", write, true);
+    addEventListener("keydown", write, true);
+    addEventListener("popstate", forget);
+    return () => {
+      forget();
+      removeEventListener("click", write, true);
+      removeEventListener("keydown", write, true);
+      removeEventListener("popstate", forget);
+    };
+  }, [forget]);
   useEffect(() => {
     // Another address than the one written here: that one says what to look for.
     if (sought === written.current) return;
     written.current = sought;
-    clearTimeout(pause.current);
+    forget();
     setTyped(undefined);
-  }, [sought]);
+  }, [sought, forget]);
   const restoreFocus = useRef(false);
   const listHost = useRef<HTMLDivElement>(null);
   /** The best match of the search in the list, once it is shown. */
@@ -142,7 +170,7 @@ function ContactsChrome({ children }: { children: ReactNode }) {
   };
   const open = (contact: ListContact) => {
     openedId.current = contact.id;
-    clearTimeout(pause.current);
+    forget();
     const query = withQuery(typed ?? sought);
     returnPath.current = basePath + query;
     router.push(`/contacts/c/${encodeContactRef(state.bookUrl, contact.id)}${query}`);
@@ -165,7 +193,7 @@ function ContactsChrome({ children }: { children: ReactNode }) {
     ref || formRoute ? (returnPath.current.split("?")[0] as string) : pathname;
   // biome-ignore lint/correctness/useExhaustiveDependencies: Another view is the trigger.
   useEffect(() => {
-    clearTimeout(pause.current);
+    forget();
     setTyped(undefined);
   }, [basePath]);
   const close = () => {
@@ -274,13 +302,18 @@ function ContactsChrome({ children }: { children: ReactNode }) {
   ) : undefined;
   const filter = (text: string) => {
     setTyped(text);
-    clearTimeout(pause.current);
-    pause.current = setTimeout(() => {
-      if (text.trim() === sought) return;
+    forget();
+    // Another search: its first Enter keeps to the matches.
+    if (text.trim() !== entered.current) entered.current = "";
+    if (text.trim() === sought) return;
+    const write = () => {
+      unwritten.current = undefined;
       const query = withQuery(text);
       returnPath.current = basePath + query;
       router.replace(pathname + query, { scroll: false });
-    }, 400);
+    };
+    unwritten.current = write;
+    pause.current = setTimeout(write, 400);
   };
   return (
     <AppFrame
@@ -295,12 +328,12 @@ function ContactsChrome({ children }: { children: ReactNode }) {
         ...(formRoute ? {} : { onChange: filter }),
         suggest: true,
         onSubmit: (q) => {
-          clearTimeout(pause.current);
+          forget();
           // Enter keeps to the matches; Enter again opens the first of them.
           const again = q && q === entered.current;
           entered.current = q;
           if (again && bestMatch.current) open(bestMatch.current);
-          else router.push(q ? `${basePath}?q=${encodeURIComponent(q)}` : basePath);
+          else router.push(basePath + withQuery(q));
         },
       }}
       details={wide ? detail : undefined}

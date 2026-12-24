@@ -148,6 +148,36 @@ test("the list filters as you type, and going back and reloading keep it", async
   await expect(card(page).getByRole("heading", { name: "Zoe River" })).toBeVisible();
 });
 
+test("going somewhere right after typing in the search stays there", async ({ page }) => {
+  test.skip(width(page) < 768, "Phones search in a sheet that lists its own matches.");
+  await openContacts(page);
+  const search = page.getByRole("combobox", { name: "Search Contacts", exact: true });
+  // The address follows the typing a moment later. That used to take people back to the list.
+  await search.fill("zoe");
+  await page.getByRole("link", { name: "New contact", exact: true }).first().click();
+  await expect(box(page, "Full name")).toBeVisible();
+  await page.waitForTimeout(700);
+  await expect(page).toHaveURL(/\/contacts\/new$/);
+  await expect(box(page, "Full name")).toBeVisible();
+
+  await openContacts(page);
+  await contactRow(page, "Ada Fern").click();
+  await expect(card(page)).toBeVisible();
+  await search.fill("bob");
+  await card(page).getByRole("button", { name: "Back to contacts", exact: true }).click();
+  await expect(card(page)).toHaveCount(0);
+  await page.waitForTimeout(700);
+  await expect(card(page)).toHaveCount(0);
+  await expect(contactCount(page)).toHaveText("1 contact matching “bob”");
+  // Another search: Enter keeps to its matches, even for words that were searched before.
+  await search.press("Enter");
+  await search.fill("");
+  await search.fill("bob");
+  await search.press("Enter");
+  await expect(contactCount(page)).toHaveText("1 contact matching “bob”");
+  await expect(card(page)).toHaveCount(0);
+});
+
 test("deleting never says the contact can't be found, and focus stays on the page", async ({
   page,
 }) => {

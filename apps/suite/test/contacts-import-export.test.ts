@@ -23,6 +23,24 @@ const card = (name: string, fields = "") =>
 const previewVcards = (...args: Parameters<typeof previewFile>) => previewFile(...args).rows;
 
 describe("vCard preview and export", () => {
+  it("keeps a code such as *100#, a website's own name and a second job title", () => {
+    const [row] = previewVcards(
+      card(
+        "Mira",
+        "TEL;VALUE=uri:tel:*100%23\r\na.URL:https://mira.example/\r\na.X-ABLABEL:Portfolio\r\n" +
+          "TITLE:Baker\r\nTITLE:Editor\r\n",
+      ),
+      [],
+    );
+    expect(row?.data).toMatchObject({
+      phones: ["tel:*100%23"],
+      websites: ["https://mira.example/"],
+      jobTitle: "Editor",
+    });
+    expect(row?.data.note).toBe("Portfolio: https://mira.example/\nJob title: Baker");
+    const [again] = previewVcards(exportContacts([row?.data as ContactData]), []);
+    expect(again?.data).toMatchObject({ phones: ["tel:*100%23"], note: row?.data.note });
+  });
   it("exports the kinds an address book knows, and leaves out another vocabulary's", () => {
     const tel = "tel:+12025550123";
     const phoneTypes = { [tel]: ["work", "https://example.org/kinds#Boat"] };

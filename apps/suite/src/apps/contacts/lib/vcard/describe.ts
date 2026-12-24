@@ -30,6 +30,13 @@ const sentence = (words: string) => words.charAt(0).toUpperCase() + words.slice(
 const GENERIC =
   /^(?:|other|custom|home|work|business|cell|mobile|iphone|phone|fax|pager|main|voice|email|pref|internet)$/;
 
+/** What a type says that the ones below hold, or that says nothing about the phone or email. */
+const HELD = new Set(
+  (
+    "work business workfax home homefax cell mobile iphone fax pager text video textphone " +
+    "voice phone email pref internet other custom msg x400"
+  ).split(" "),
+);
 /**
  * The types a contact can keep of a phone or email, as the model names them. `own` is a name the
  * person gave it, such as "Summer house", which no type can hold.
@@ -55,6 +62,9 @@ export function channelTypes(
     any("video") && "video",
     any("textphone") && "textphone",
   ].filter((type) => type !== false);
+  // "Main", or a car phone: nothing here can say so, and the note can.
+  const unusual = own ? undefined : [...said].find((word) => word && !HELD.has(word));
+  if (unusual) return { types: found, own: sentence(unusual) };
   return { types: found, ...(own ? { own: sentence(label) } : {}) };
 }
 

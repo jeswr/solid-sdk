@@ -7,13 +7,14 @@ import {
   contactFormDefaults,
   contactFormSchemaFor,
   emptyPoint,
+  phoneToStore,
   secureContactUrl,
   shownPhone,
   websiteToStore,
 } from "./form-schema";
 import type { ContactAddress, ContactData } from "./model";
 import { MAX_ADDRESSES } from "./model/data";
-import { formatPhoneNumber, keepPhone, type PhoneRegion } from "./phone";
+import { formatPhoneNumber, type PhoneRegion } from "./phone";
 import { type PointField, pointTypes } from "./points";
 import {
   channelName,
@@ -37,6 +38,7 @@ export interface KeptInNote {
 /** What the note can hold, one and several, as the summary counts them. */
 export const KEPT_KINDS = {
   website: ["website", "websites"],
+  websiteName: ["website name", "website names"],
   birthday: ["birthday", "birthdays"],
   phone: ["phone number", "phone numbers"],
   phoneType: ["phone name", "phone names"],
@@ -98,7 +100,7 @@ function displayNumber(number: string): string {
   try {
     return formatPhoneNumber(number, "international");
   } catch {
-    return number;
+    return shownPhone(number);
   }
 }
 const nameWords = (name: string) => {
@@ -247,15 +249,15 @@ function importedContact(card: ReadVCard, region: PhoneRegion | undefined) {
     const phone = bare(value.trim());
     if (!phone) continue;
     const name = channelName("phone", parameters.TYPE ?? [], labelOf(group));
-    const stored = keepPhone(phone, region);
+    const stored = phoneToStore(phone.replace(/%23/g, "#"), { region });
     if (!stored) {
       keep("phone", name ?? "Phone", phone);
       continue;
     }
-    const tel = `tel:${stored.number}${stored.extension ? `;ext=${stored.extension}` : ""}`;
+    const tel = `tel:${stored}`;
     const { types, own } = channelTypes(parameters.TYPE ?? [], labelOf(group));
     if (!phones.has(tel)) phones.set(tel, types);
-    if (own) keep("phoneType", own, displayNumber(stored.number));
+    if (own) keep("phoneType", own, displayNumber(stored));
   }
   if (phones.size) {
     data.phones = [...phones.keys()];
@@ -293,6 +295,9 @@ function importedContact(card: ReadVCard, region: PhoneRegion | undefined) {
       // One without its https:// is still a website; anything else is only text.
       if (website) {
         data.websites = [...new Set([...(data.websites ?? []), website])];
+        const own = labelOf(group);
+        if (own && !/^(?:home ?page|website|url|profile|home|work|other|custom)$/i.test(own))
+          keep("websiteName", own, url);
         continue;
       }
       const [label] = describeDetail({
