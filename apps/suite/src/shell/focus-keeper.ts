@@ -76,6 +76,14 @@ function signatureOf(el: Element): string {
   ].join("|");
 }
 
+/** The words of the rows after and before the one `el` is in. */
+function neighbours(el: Element): string[] {
+  const row = el.closest(ROW);
+  return [row?.nextElementSibling, row?.previousElementSibling].flatMap((at) =>
+    at?.matches(ROW) && nameOf(at) ? [nameOf(at)] : [],
+  );
+}
+
 function usable(el: HTMLElement): boolean {
   return (
     el.isConnected &&
@@ -100,7 +108,7 @@ export function keepFocus(): () => void {
   let places: Place[] = [];
   /** The pages that led here, for telling a return from a first visit. */
   let trail = [address()];
-  const left = new Map<string, string>();
+  const left = new Map<string, { signature: string; near: string[] }>();
   let returning = false;
   /** The address that Back or Forward has just led to. */
   let popped: string | undefined;
@@ -251,7 +259,7 @@ export function keepFocus(): () => void {
     if (!nothingFocused()) return;
     if (returning) {
       const here = address();
-      const known = left.get(here);
+      const { signature: known, near = [] } = left.get(here) ?? {};
       // The list may have been there all along, beside the item.
       const row = places.findLast((place) => isAt(place, here) && place.signature === known);
       if (row && focus(row.el)) return;
@@ -259,6 +267,13 @@ export function keepFocus(): () => void {
       if (back && focus(back)) return;
       // The row has gone since: the item was deleted.
       if (row && beside(row)) return;
+      // On a phone the whole list was away while the item was open.
+      const rows = [...document.querySelectorAll<HTMLElement>("main :is(li, tr, article, [role])")];
+      for (const name of near) {
+        const neighbour = rows.find((el) => el.matches(ROW) && nameOf(el) === name);
+        const link = neighbour?.querySelector<HTMLElement>("a[href]");
+        if ((link && focus(link)) || focusRow(neighbour ?? null)) return;
+      }
     }
     const waiting = Date.now() < until;
     // The list that is being returned to may still be loading; its heading is there already.
@@ -370,7 +385,7 @@ export function keepFocus(): () => void {
       { el: target, url, overlay, area, signature },
     ];
     if (!overlay && area?.matches("main") && target.matches(FOCUSABLE) && !target.matches("h1"))
-      left.set(url, signature);
+      left.set(url, { signature, near: neighbours(target) });
     if (left.size > 100) left.delete([...left.keys()][0] as string);
   };
   const onFocusOut = ({ target, relatedTarget }: FocusEvent) => {

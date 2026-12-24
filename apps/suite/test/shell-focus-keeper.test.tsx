@@ -221,7 +221,10 @@ it("returns to the item on coming back, once the list is drawn", async () => {
   await settle(100);
   expect(focused()).toBe("open-b");
 });
-it("goes to the heading on coming back when the item is gone", async () => {
+it.each([
+  ["to the next one on coming back when the item is gone", ["row-b"], "open-c"],
+  ["to the heading when its neighbours are gone too", ["row-a", "row-b", "row-c"], "title"],
+])("goes %s", async (_, gone, expected) => {
   const list = get("main-content").innerHTML;
   get("open-b").focus();
   go("/drive/f/b");
@@ -230,9 +233,9 @@ it("goes to the heading on coming back when the item is gone", async () => {
   get("back").focus();
   go("/drive");
   draw(list);
-  get("row-b").remove();
+  for (const id of gone) get(id).remove();
   await settle(2_300);
-  expect(focused()).toBe("title");
+  expect(focused()).toBe(expected);
 });
 it("goes to the heading when a shortcut or a link moved the page with nothing focused", async () => {
   fireEvent.keyDown(document.body, { key: "d" });
@@ -626,4 +629,20 @@ it("leaves focus on a panel that the app chose", async () => {
   get("panel").focus();
   await settle();
   expect(focused()).toBe("panel");
+});
+
+it("goes on from the next row when an item opened from a list is deleted on a phone", async () => {
+  // The list makes way for the item there, so nothing of it is left to go by.
+  const list = (names: string[]) =>
+    `<ul>${names.map((name) => `<li id="row-${name}"><button id="${name}">${name}</button></li>`).join("")}</ul>`;
+  go("/places?view=list");
+  draw(list(["fern", "garden", "harbour"]));
+  get("garden").focus();
+  go("/places?view=list&place=garden");
+  draw(`<h1 id="title" tabindex="-1">garden</h1><button id="delete">Delete</button>`);
+  get("delete").focus();
+  go("/places?view=list");
+  draw(list(["fern", "harbour"]));
+  await settle();
+  expect(focused()).toBe("row-harbour");
 });
