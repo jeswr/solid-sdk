@@ -9,7 +9,9 @@
 
 import AxeBuilder from "@axe-core/playwright";
 import { request } from "@jeswr/pod-access/requests-solid";
-import { expect, type Page, test } from "@playwright/test";
+import { serialize } from "@jeswr/rdf-serialize";
+import { buildDocument } from "@jeswr/solid-docs/document";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import { Parser } from "n3";
 import { seedDemoSession } from "../demo-session";
 import { editSavedPod, savedPod, savedSnapshot } from "../demo-storage";
@@ -200,20 +202,161 @@ test.describe("scenario 9: requests (accessRequests)", () => {
   });
 });
 
+/** The demo pod once it is saved, which answering its own request does, for others to arrive in. */
+async function answered(page: Page) {
+  await page.goto(`/permissions/requests?request=${encodeURIComponent(REQUEST)}`);
+  const first = page.getByRole("dialog", { name: /MaraCoach requests access to:$/ });
+  await first.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Deny", exact: true }).click();
+  await expect(first).toBeHidden();
+  return savedPod(page);
+}
+type Pod = Awaited<ReturnType<typeof answered>>;
+const put = async (pod: Pod, path: string, body: BodyInit, type = "text/turtle") => {
+  const headers = { "content-type": type };
+  expect((await pod.fetch(ROOT + path, { method: "PUT", headers, body })).ok).toBe(true);
+};
+const asks = (pod: Pod, targets: string[], modes: ("read" | "write")[] = ["read"]) =>
+  request(
+    { requester: BOB, requesterName: "Bob Rowe", targets, modes },
+    { fetch: pod.fetch, inbox: `${ROOT}inbox/` },
+  );
+/** Opens the review of Bob's request, once it is in the saved pod. */
+async function reviewed(page: Page, pod: Pod) {
+  await editSavedPod(page, () => pod.snapshot());
+  await page.goto("/permissions/requests");
+  const row = page.getByRole("listitem", { name: "Request from Bob Rowe" });
+  await row.getByRole("button", { name: "Review" }).click();
+  return { row, sheet: page.getByRole("dialog", { name: /^Bob Rowe/ }) };
+}
+async function fits(sheet: Locator) {
+  await expect
+    .poll(() => sheet.evaluate((element) => element.scrollWidth - element.clientWidth))
+    .toBeLessThanOrEqual(0);
+}
+async function denies(page: Page, sheet: Locator) {
+  await sheet.getByRole("button", { name: "Deny", exact: true }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Deny", exact: true }).click();
+  await expect(
+    page.locator("[data-sonner-toast]").filter({ hasText: "You denied Bob Rowe's request." }),
+  ).toBeVisible();
+}
+
+test.describe("requests that ask for more than they seem to", () => {
+  test.skip(caps.accessRequests === false, "Requests are switched off");
+
+  // It was shown as a request for the one file, and approving shared the other data as well.
+  test("a file and a kind of data at once: everything is listed, and it can only be denied", async ({
+    page,
+  }, info) => {
+    const pod = await answered(page);
+    await asks(pod, [`${ROOT}docs/launch.ttl`, "https://schema.org/Event"], ["read", "write"]);
+    const { row, sheet } = await reviewed(page, pod);
+    await expect(row).not.toContainText("would like to");
+    const cards = sheet.getByRole("list", { name: "Data requested" }).getByRole("listitem");
+    await expect(cards).toHaveCount(2);
+    await expect(sheet).toContainText("it can't be approved. You can only deny it.");
+    for (const name of ["Approve", "Share", "Try again"])
+      await expect(sheet.getByRole("button", { name, exact: true })).toHaveCount(0);
+    await accessible(page);
+    await fits(sheet);
+    await page.screenshot({ path: info.outputPath("mixed.png") });
+    await denies(page, sheet);
+    expect(await podDocuments(page, `${ROOT}docs/launch.ttl.acl`)).toEqual([]);
+  });
+
+  // Editing a group is a way into everything the group can open.
+  test("editing a group: refused with the reason, and denied", async ({ page }, info) => {
+    const pod = await answered(page);
+    await put(pod, "people/team.ttl", "<#it> a <http://www.w3.org/2006/vcard/ns#Group> .");
+    await asks(pod, [`${ROOT}people/team.ttl`], ["read", "write"]);
+    const { sheet } = await reviewed(page, pod);
+    await expect(sheet).toContainText("This would let them change who can open your things");
+    await expect(sheet.getByRole("button", { name: "Approve", exact: true })).toHaveCount(0);
+    await accessible(page);
+    await fits(sheet);
+    await page.screenshot({ path: info.outputPath("group.png") });
+    await denies(page, sheet);
+  });
+
+  // A note's editor could point it at any picture; it was shared behind a fold.
+  test("a note with pictures: the owner sees each one before sharing it", async ({
+    page,
+  }, info) => {
+    const pod = await answered(page);
+    const pictures = await page.evaluate(() =>
+      ["#c2410c", "#1d4ed8"].map((colour) => {
+        const canvas = document.createElement("canvas");
+        [canvas.width, canvas.height] = [320, 200];
+        const paint = canvas.getContext("2d") as CanvasRenderingContext2D;
+        paint.fillStyle = colour;
+        paint.fillRect(0, 0, 320, 200);
+        return canvas.toDataURL("image/png").split(",")[1] as string;
+      }),
+    );
+    const names = ["shed.png", "passport.png"];
+    for (const [index, name] of names.entries())
+      await put(
+        pod,
+        `notes/media/${name}`,
+        new Uint8Array(Buffer.from(pictures[index] as string, "base64")),
+        "image/png",
+      );
+    const note = `${ROOT}notes/shed.ttl`;
+    await put(
+      pod,
+      "notes/shed.ttl",
+      await serialize([
+        ...buildDocument(note, {
+          title: "Shed plans",
+          body: names.map((name) => `<img src="${ROOT}notes/media/${name}" alt="">`).join(""),
+          format: "text/html",
+          creator: `${ROOT}profile/card#me`,
+        }),
+      ]),
+    );
+    await asks(pod, [note]);
+    const { sheet } = await reviewed(page, pod);
+    await expect(sheet).toContainText("Also shares these 2 pictures.");
+    for (const name of names) {
+      const picture = sheet.getByRole("img", { name: `notes/media/${name}` });
+      await expect(picture).toBeVisible();
+      await expect
+        .poll(() => picture.evaluate((image: HTMLImageElement) => image.naturalWidth))
+        .toBe(320);
+    }
+    await accessible(page);
+    await fits(sheet);
+    await page.screenshot({ path: info.outputPath("pictures.png") });
+    await sheet.getByRole("button", { name: "Approve", exact: true }).click();
+    await expect(
+      page.locator("[data-sonner-toast]").filter({ hasText: "Bob Rowe can now view Shed plans." }),
+    ).toBeVisible();
+  });
+
+  test("a crowded inbox: the newest requests are shown, and the page says some are not", async ({
+    page,
+  }, info) => {
+    const pod = await answered(page);
+    for (let i = 0; i < 110; i++) await put(pod, `inbox/hello-${i}.ttl`, "<> a <#Hello> .");
+    await asks(pod, [`${ROOT}docs/launch.ttl`]);
+    await editSavedPod(page, () => pod.snapshot());
+    await page.goto("/permissions/requests");
+    await expect(page.getByRole("listitem", { name: "Request from Bob Rowe" })).toBeVisible();
+    await expect(page.getByText(/Your inbox holds \d+ items\. Only the newest 100/)).toBeVisible();
+    await accessible(page);
+    await page.screenshot({ path: info.outputPath("crowded.png") });
+  });
+});
+
 test.describe("a request for one file", () => {
   test.skip(caps.accessRequests === false, "Requests are switched off");
 
   test("the owner sees who wants which file, gives less than was asked for, and it is recorded", async ({
     page,
   }, info) => {
-    // Answering another request saves the demo pod, which Bob's request then arrives in.
-    await page.goto(`/permissions/requests?request=${encodeURIComponent(REQUEST)}`);
-    const first = page.getByRole("dialog", { name: /MaraCoach requests access to:$/ });
-    await first.getByRole("button", { name: "Cancel", exact: true }).click();
-    await page.getByRole("alertdialog").getByRole("button", { name: "Deny", exact: true }).click();
-    await expect(first).toBeHidden();
+    const pod = await answered(page);
     const file = `${ROOT}docs/launch.ttl`;
-    const pod = await savedPod(page);
     await request(
       {
         requester: BOB,

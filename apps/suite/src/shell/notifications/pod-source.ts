@@ -85,10 +85,13 @@ function notificationHref(
   }
 }
 
+/** An answer to nothing that was asked for here: it says only that somebody sent one. */
+const UNKNOWN_ANSWER = "Someone answered a request for access";
+
 /**
- * An owner's answer to a request for access. Anyone could have sent it, so it opens the page the
- * person asked from when they did ask for this item here, and otherwise Drive's page for an
- * announced item, like a share.
+ * An owner's answer to a request for access. Anyone could have sent it, so what it says is repeated
+ * only when this person did ask for this item here; it then opens the page they asked from.
+ * Otherwise an approval opens Drive's page for an announced item, like a share.
  */
 function answerOf(
   notification: InboxNotification,
@@ -98,17 +101,19 @@ function answerOf(
   const { type, target } = notification;
   if ((type !== "Accept" && type !== "Reject") || !notification.object) return undefined;
   const asked = target ? askedBefore(webId).find(({ url }) => url === target) : undefined;
-  if (type === "Reject")
+  if (asked)
     return {
-      title: "Your request for access was declined",
-      ...(asked ? { href: asked.page } : {}),
+      title:
+        type === "Reject"
+          ? "Your request for access was declined"
+          : `You can now open ${notification.summary?.trim() || "something you asked for"}`,
+      href: asked.page,
     };
   const href =
-    asked?.page ?? (target && notificationHref({ ...notification, object: target }, storageUrl));
-  return {
-    title: `You can now open ${notification.summary?.trim() || "something you asked for"}`,
-    ...(href ? { href } : {}),
-  };
+    type === "Accept" && target
+      ? notificationHref({ ...notification, object: target }, storageUrl)
+      : undefined;
+  return { title: UNKNOWN_ANSWER, ...(href ? { href } : {}) };
 }
 
 function suiteNotification(

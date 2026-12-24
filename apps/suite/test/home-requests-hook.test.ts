@@ -19,6 +19,8 @@ vi.mock("@jeswr/pod-access/requests-solid", async (original) => ({
   listRequests: mocks.list,
   requestsInbox: mocks.inbox,
   decide: mocks.decide,
+  // Denying is a call of its own, which takes no decision.
+  deny: (entry: unknown, options: unknown) => mocks.decide(entry, { approve: false }, options),
   previewDecision: mocks.preview,
 }));
 vi.mock("@jeswr/suite-sdk/shared", async (original) => ({
@@ -96,6 +98,7 @@ it("lists with the session's fetch and splits pending, decided and unreadable", 
     webId: `${ROOT}profile#me`,
     storage: ROOT,
     inbox: `${ROOT}inbox/`,
+    onTruncated: expect.any(Function),
   });
 });
 

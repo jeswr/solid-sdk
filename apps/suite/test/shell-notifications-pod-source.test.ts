@@ -2,7 +2,6 @@
 import { createInboxReader, type InboxNotification } from "@jeswr/pod-access/notify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { encodeRef } from "../src/lib/refs";
-import { ANNOUNCED_QUERY } from "../src/lib/shared/announced";
 import { mergeNotifications, UNDATED } from "../src/shell/lib/notifications-model";
 import { createPodNotificationSource, TRAY_PAGE } from "../src/shell/notifications/pod-source";
 import { rememberAsked } from "../src/shell/share/asked-before";
@@ -359,20 +358,31 @@ describe("an owner's answer to a request for access", () => {
     expect(await answers(answer({ type: "Accept", summary: " Trip plan " }))).toMatchObject([
       { kind: "shared", title: "You can now open Trip plan", href: "/docs/d/abc" },
     ]);
+    expect((await answers(answer({ type: "Accept" })))[0]?.title).toBe(
+      "You can now open something you asked for",
+    );
     expect(await answers(answer({ type: "Reject", summary: "Ignored" }))).toMatchObject([
       { title: "Your request for access was declined", href: "/docs/d/abc" },
     ]);
   });
 
-  it("treats an answer nobody here asked for like any announced item", async () => {
+  // It used to say "You can now open …" for whatever name a stranger put in it.
+  it("repeats nothing an answer says when nobody here asked for it", async () => {
     // Asked from this browser, but for something else.
     rememberAsked(webId, { url: "https://alice.example/docs/other.ttl", at: 1, page: "/docs/d/x" });
-    const [accepted] = await answers(answer({ type: "Accept" }));
-    expect(accepted?.title).toBe("You can now open something you asked for");
-    expect(accepted?.href).toBe(`/drive/p/${encodeRef(target)}?${ANNOUNCED_QUERY}`);
-    expect((await answers(answer({ type: "Reject" })))[0]).not.toHaveProperty("href");
+    const [accepted] = await answers(answer({ type: "Accept", summary: "Your bank statement" }));
+    expect(accepted?.title).toBe("Someone answered a request for access");
+    // Where any announced document opens, once the person chooses to.
+    expect(accepted?.href).toBe(`/docs/d/${encodeRef(target)}`);
+    const [declined] = await answers(answer({ type: "Reject", summary: "Ignored" }));
+    expect(declined?.title).toBe("Someone answered a request for access");
+    expect(declined).not.toHaveProperty("href");
+    // Another account on this device asked for it.
+    rememberAsked("https://other.example/#me", { url: target, at: 1, page: "/docs/d/abc" });
+    expect((await answers(answer({ type: "Accept" })))[0]?.title).toBe(accepted?.title);
     const { target: _target, ...bare } = answer({ type: "Accept" });
     expect((await answers(bare))[0]).not.toHaveProperty("href");
+    expect((await answers(bare))[0]?.title).toBe(accepted?.title);
     // Without a request it answers, it is an ordinary notification.
     const { object: _object, ...nothing } = answer({ type: "Accept" });
     expect((await answers(nothing))[0]?.title).toBe("New inbox notification");

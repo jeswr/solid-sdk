@@ -2,7 +2,9 @@
 // AUTHORED-BY Claude Opus 5.5
 import {
   DecisionPreviewConflictError,
+  MixedRequestError,
   RequestConflictError,
+  RequestControlDocumentError,
   UnsupportedAccessModelError,
 } from "@jeswr/pod-access/requests-solid";
 import { NS } from "@jeswr/suite-vocab";
@@ -31,6 +33,7 @@ import {
   accessText,
   approvedMessage,
   askedHeadline,
+  askedResource,
   askedRole,
   cardLabels,
   classLocalName,
@@ -41,9 +44,11 @@ import {
   headline,
   initialSelection,
   initials,
+  isMixed,
   isReadable,
   isShareable,
   listText,
+  MIXED_REQUEST,
   NOT_SAVED,
   purposeLine,
   purposeText,
@@ -60,9 +65,11 @@ import {
   splitRequests,
   targetRoleText,
 } from "../src/apps/home/lib/requests/model";
+import { sharedPictures } from "../src/apps/home/lib/requests/pictures";
 
 const STEPS = `${NS.HEALTH}StepCountObservation`;
 const EXERCISE = `${NS.HEALTH}ObservationActivity`;
+const ROOT = "https://pod.test/";
 const NOW = new Date(2026, 10, 1, 9, 30);
 const ZERO = { years: 0, months: 0, weeks: 0, days: 0, hours: 0, minutes: 0, seconds: 0 };
 
@@ -516,8 +523,9 @@ describe("errors and capabilities", () => {
     expect(reviewError(new UnsupportedAccessModelError("acp"), true)).toEqual({
       kind: "error",
       category: "unsupported",
-      message: "Approving requests isn't available on this storage yet",
+      message: "Requests can't be approved on this storage yet. You can still deny this one.",
       retry: false,
+      deny: true,
     });
     expect(reviewError(new UnsupportedAccessModelError("unknown"), false)).toMatchObject({
       message: "Answering requests isn't available on this storage yet",
@@ -636,13 +644,75 @@ describe("errors and capabilities", () => {
       kind: "error",
       category: "unsupported",
       message:
-        "Requests can't be approved on this storage. Open the item and choose Share to give this person access.",
+        "Requests can't be approved on this storage. Open the item and choose Share to give this person access. You can then deny this request to clear it.",
       retry: false,
+      deny: true,
     });
     expect(reviewError(refusal, false)).toMatchObject({
       message: "Requests can't be answered on this storage.",
       retry: false,
     });
+  });
+
+  it("asks to try again while the server's own rules only fail for now", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const busy = Object.assign(
+      new Error(
+        "The server's root access rules are unreadable at https://pod.test/ (503, try again)",
+      ),
+      { name: "RoleError", code: "invalid-response" },
+    );
+    expect(reviewError(busy, true)).toMatchObject({ category: "unknown", retry: true });
+    expect(reviewError(busy, true)).not.toHaveProperty("deny");
+  });
+
+  it("leaves only Deny for what can never be approved", () => {
+    const control = reviewError(new RequestControlDocumentError(`${ROOT}groups/a.ttl`), true);
+    expect(control).toMatchObject({ retry: false, deny: true });
+    expect(control.kind === "error" && control.message).toContain(
+      "change who can open your things",
+    );
+    expect(control.kind === "error" && control.message).not.toContain("https://");
+    expect(reviewError(new MixedRequestError(), true)).toMatchObject({
+      message: MIXED_REQUEST,
+      retry: false,
+      deny: true,
+    });
+    expect(
+      reviewError(new Error("Checking what would be shared failed (503)"), true),
+    ).toMatchObject({ retry: true });
+  });
+
+  it("takes a request for one file only when it names nothing else", () => {
+    const file = `${ROOT}docs/a.ttl`;
+    const other = "http://www.w3.org/2006/vcard/ns#Individual";
+    expect(askedResource({ dataTypes: [file], resources: [file] })).toBe(file);
+    expect(isMixed({ dataTypes: [file], resources: [file] })).toBe(false);
+    expect(askedResource({ dataTypes: [file, other], resources: [file] })).toBeUndefined();
+    expect(isMixed({ dataTypes: [file, other], resources: [file] })).toBe(true);
+    expect(
+      askedResource({ dataTypes: [file, `${ROOT}b`], resources: [file, `${ROOT}b`] }),
+    ).toBeUndefined();
+    expect(isMixed({ dataTypes: [file, `${ROOT}b`], resources: [file, `${ROOT}b`] })).toBe(false);
+    expect(askedResource({ dataTypes: [other] })).toBeUndefined();
+    expect(isMixed({ dataTypes: [other] })).toBe(false);
+  });
+
+  it("shows each picture once, and nothing that isn't one", () => {
+    const urls = [
+      "docs/a1.ttl",
+      "docs/a1/",
+      "photos/items/p1.ttl",
+      "photos/originals/p1.jpg",
+      "photos/thumbs/p1.webp",
+      "photos/originals/p2.jpg",
+      "notes/media/plan",
+    ].map((path) => ({ url: ROOT + path, role: "viewer" as const, modes: [], dataTypes: [] }));
+    expect(sharedPictures(urls, `${ROOT}notes/media/plan`)).toEqual([
+      `${ROOT}photos/thumbs/p1.webp`,
+      `${ROOT}photos/originals/p2.jpg`,
+    ]);
+    expect(sharedPictures(urls, `${ROOT}docs/a1.ttl`)).toContain(`${ROOT}notes/media/plan`);
   });
 
   it("reads request capabilities from overrides, falling back to the public caps", () => {

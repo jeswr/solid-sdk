@@ -131,6 +131,27 @@ export function purposeLine(purpose: string | undefined): string | undefined {
   return first.toLocaleUpperCase() + text.slice(first.length);
 }
 
+/**
+ * The one file or folder a request asks for, and nothing else. Undefined for every other request,
+ * including one that names a file beside a kind of data.
+ */
+export function askedResource(
+  entry: Pick<ReadableRequest, "dataTypes" | "resources">,
+): string | undefined {
+  return entry.dataTypes.length === 1 && entry.resources?.length === 1
+    ? entry.resources[0]
+    : undefined;
+}
+
+/** Files and kinds of data in one request that doesn't say which it means: it can only be denied. */
+export function isMixed(entry: Pick<ReadableRequest, "dataTypes" | "resources">): boolean {
+  const files = entry.resources?.length ?? 0;
+  return files > 0 && files < entry.dataTypes.length;
+}
+
+export const MIXED_REQUEST =
+  "This request asks for files and kinds of data together, so it can't be approved. You can only deny it.";
+
 export interface RequestCard {
   /** The Home data type id, or the requested IRI when the Home model has no data type for it. */
   id: string;
@@ -500,9 +521,27 @@ const KNOWN_ERRORS: readonly {
   {
     match: /can't be shared through an access request$/,
     message:
-      "This request asks for something that always stays private, such as your settings, your profile or your whole storage. You can only deny it.",
+      "This request asks for something that always stays private, such as your settings, your profile, your groups or your whole storage. You can only deny it.",
     retry: false,
     deny: true,
+  },
+  {
+    match: /controls who has access, so editing it can't be approved from a request$/,
+    message:
+      "This would let them change who can open your things, such as a group or your profile, so it can't be approved. You can only deny it.",
+    retry: false,
+    deny: true,
+  },
+  {
+    match: /^This request asks for files and kinds of data/,
+    message: MIXED_REQUEST,
+    retry: false,
+    deny: true,
+  },
+  {
+    match: /^Checking what would be shared failed/,
+    message: "We couldn't check everything this would share. Try again.",
+    retry: true,
   },
   {
     match: /^Too many files to share$/,
@@ -537,9 +576,10 @@ export function reviewError(error: unknown, approve: boolean, online = true): Re
       kind: "error",
       category: "unsupported",
       message: approve
-        ? "Approving requests isn't available on this storage yet"
+        ? "Requests can't be approved on this storage yet. You can still deny this one."
         : "Answering requests isn't available on this storage yet",
       retry: false,
+      ...(approve && { deny: true as const }),
     };
   if (!online)
     return {
@@ -566,14 +606,15 @@ export function reviewError(error: unknown, approve: boolean, online = true): Re
       };
     // Answers are only recorded where nobody else can read them. A server that keeps several
     // people's storage may hide its own rules from them, so that can't be checked there.
-    if (/^The server's (root|parent) access rules/.test(error.message))
+    if (/^The server's (root|parent) access rules(?!.*try again\))/.test(error.message))
       return {
         kind: "error",
         category: "unsupported",
         message: approve
-          ? "Requests can't be approved on this storage. Open the item and choose Share to give this person access."
+          ? "Requests can't be approved on this storage. Open the item and choose Share to give this person access. You can then deny this request to clear it."
           : "Requests can't be answered on this storage.",
         retry: false,
+        ...(approve && { deny: true as const }),
       };
     if (error.code !== "conflict") console.error("Access request decision failed", error);
     return {

@@ -24,6 +24,8 @@ vi.mock("@jeswr/pod-access/requests-solid", async (original) => ({
   // The listing resolves the inbox once and passes it on (504-F12).
   requestsInbox: async () => "https://pod.test/inbox/",
   decide: mocks.decide,
+  // Denying is a call of its own, which takes no decision.
+  deny: (entry: unknown, options: unknown) => mocks.decide(entry, { approve: false }, options),
   previewDecision: mocks.preview,
   denyUnreadable: mocks.denyUnreadable,
 }));
@@ -422,16 +424,20 @@ it("asks before denying: Keep reviewing returns, Deny decides once", async () =>
   expect(onDone).toHaveBeenCalledWith("denied");
 });
 
+const NOT_APPROVABLE =
+  "Requests can't be approved on this storage yet. You can still deny this one.";
+
 it("keeps the sheet open with plain copy, and closes on a lost race", async () => {
   mocks.decide.mockRejectedValueOnce(new UnsupportedAccessModelError("acp"));
   const first = await review();
   await click(button(dialog(), "Share"));
   const alert = dialog().querySelector('[role="alert"]');
   expect(alert?.textContent).toContain("Not available on this storage");
-  expect(alert?.textContent).toContain("Approving requests isn't available on this storage yet");
+  expect(alert?.textContent).toContain(NOT_APPROVABLE);
   expect(first.onDone).not.toHaveBeenCalled();
-  // Trying the same approval again can't help here.
-  expect(button(dialog(), "Try again").disabled).toBe(true);
+  // Trying the same approval again can't help here: only denying is left.
+  expect(() => button(dialog(), "Try again")).toThrow();
+  expect(button(dialog(), "Deny").disabled).toBe(false);
   await first.view.unmount();
   const second = await review();
   mocks.decide.mockRejectedValueOnce(new RequestConflictError(request.id, "approved"));
@@ -1241,18 +1247,15 @@ it("says approving is unavailable when the storage's access model can't be appro
   });
   const { onDone } = await review();
   const sheet = dialog();
-  expect(sheet.querySelector('[role="alert"]')?.textContent).toBe(
-    "Approving requests isn't available on this storage yet",
-  );
-  expect(button(sheet, "Share").disabled).toBe(true);
+  expect(sheet.querySelector('[role="alert"]')?.textContent).toContain(NOT_APPROVABLE);
+  expect(() => button(sheet, "Share")).toThrow();
   // Unsupported is final: there is nothing to check again.
   expect([...sheet.querySelectorAll("button")].some((b) => b.textContent === "Check again")).toBe(
     false,
   );
-  await click(button(sheet, "Share"));
   expect(mocks.decide).not.toHaveBeenCalled();
   // Denying is still offered, and needs no preview.
-  await click(button(sheet, "Cancel"));
+  await click(button(sheet, "Deny"));
   await click(button(document.querySelector('[role="alertdialog"]') as HTMLElement, "Deny"));
   expect(mocks.decide).toHaveBeenCalledWith(request, { approve: false }, expect.anything());
   expect(mocks.decide.mock.calls[0]?.[2]).not.toHaveProperty("expected");
@@ -1293,8 +1296,8 @@ it("keeps the reason visible and announced when a preview refusal leaves only De
   expect(alert?.textContent).toContain("You can still deny it");
   // The preview panel is gone with the actions it offered; the reason is not.
   expect(sheet.querySelector(`[aria-label="${SHARE_PREVIEW_TITLE}"]`)).toBeNull();
-  expect(button(sheet, "Share").disabled).toBe(true);
-  expect(button(sheet, "Cancel")).toBeTruthy();
+  expect(() => button(sheet, "Share")).toThrow();
+  expect(button(sheet, "Deny").disabled).toBe(false);
 });
 
 it("says a folder includes everything inside it, later items too", async () => {

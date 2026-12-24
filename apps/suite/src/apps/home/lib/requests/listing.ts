@@ -34,6 +34,8 @@ export interface InboxListing {
   entries: AccessRequestEntry[];
   /** Unreadable entries' ids that are share notifications or answers to this account's requests. */
   shares: ReadonlySet<string>;
+  /** Set when the inbox holds more than was read: only the newest `read` of `listed` items. */
+  truncated?: { listed: number; read: number };
 }
 
 function href(url: string): string {
@@ -47,14 +49,21 @@ export async function listInboxRequests(
 ): Promise<InboxListing> {
   const inbox = options.inbox ?? (await requestsInbox(options));
   if (inbox === undefined) return { entries: [], shares: new Set() };
-  const entries = await listRequests({ ...options, inbox });
+  let cut: Pick<InboxListing, "truncated"> = {};
+  const entries = await listRequests({
+    ...options,
+    inbox,
+    onTruncated: (listed, read) => {
+      cut = { truncated: { listed, read } };
+    },
+  });
   const unreadable = entries.flatMap((entry) => (entry.status === "unreadable" ? [entry.id] : []));
-  if (!unreadable.length) return { entries, shares: new Set() };
+  if (!unreadable.length) return { entries, shares: new Set(), ...cut };
   const read = await sharedRead?.().catch(() => undefined);
   options.signal?.throwIfAborted();
   if (read?.status === "ok" && href(read.inbox) === href(inbox) && !read.truncated) {
     const known = new Set(read.notifications.filter(isOther).map((n) => href(n.url)));
-    return { entries, shares: new Set(unreadable.filter((id) => known.has(href(id)))) };
+    return { entries, shares: new Set(unreadable.filter((id) => known.has(href(id)))), ...cut };
   }
   const shares = await shareNotificationUrls(unreadable, {
     fetch: options.fetch,
@@ -70,5 +79,5 @@ export async function listInboxRequests(
     options.signal?.throwIfAborted();
     return new Set();
   });
-  return { entries, shares };
+  return { entries, shares, ...cut };
 }

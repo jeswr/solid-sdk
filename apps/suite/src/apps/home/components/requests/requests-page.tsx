@@ -132,6 +132,11 @@ export function UnreadableNote({ count, onDismiss }: { count: number; onDismiss:
   );
 }
 
+/** Said whenever items are left out, so a waiting request is never silently missing. */
+export function truncatedText({ listed, read }: { listed: number; read: number }): string {
+  return `Your inbox holds ${listed.toLocaleString("en-GB")} items. Only the newest ${read} are shown here. To see older requests, choose Clear old notifications in Notifications.`;
+}
+
 export const UNREADABLE_TITLE = "Couldn't read this request";
 /**
  * `/permissions/requests?request=<id>` (the notifications tray's "Review request"): open that
@@ -338,6 +343,9 @@ export function RequestsPage() {
           <TabsTrigger value="decided">Decided</TabsTrigger>
         </TabsList>
         <TabsContent value="pending">
+          {requests.status === "ready" && requests.truncated && (
+            <p className="hm-request-note">{truncatedText(requests.truncated)}</p>
+          )}
           {list(requests.pending, true)}
           {requests.status === "ready" && requests.unreadable.length > 0 && (
             <>

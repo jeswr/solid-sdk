@@ -147,7 +147,7 @@ test.describe("asking for access", () => {
     await expect(request).toContainText(
       "Requests can't be approved on this storage. Open the item and choose Share to give this person access.",
     );
-    await expect(request.getByRole("button", { name: "Approve", exact: true })).toBeDisabled();
+    await expect(request.getByRole("button", { name: "Approve", exact: true })).toHaveCount(0);
     const opened = page.waitForEvent("popup");
     await request.getByRole("link", { name: /^Allotment rota/ }).click();
     const document = await opened;
@@ -167,6 +167,14 @@ test.describe("asking for access", () => {
     await theirs.reload();
     await theirs.getByRole("button", { name: "Open with your account", exact: true }).click();
     await expect(theirs.getByText("Alice: Mondays")).toBeVisible();
+    // Denying clears the request here too, instead of leaving it waiting for good.
+    await request.getByRole("button", { name: "Deny", exact: true }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Deny", exact: true }).click();
+    await expect(page.getByText(`You denied ${bob.person.name}'s request.`)).toBeVisible({
+      timeout: 45_000,
+    });
+    await page.goto("/permissions/requests");
+    await expect(page.getByText("No requests waiting", { exact: false })).toBeVisible();
     await page.close();
     await document.close();
     await theirs.close();

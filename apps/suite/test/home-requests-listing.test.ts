@@ -40,7 +40,11 @@ it("reads nothing more when every member is a request", async () => {
   expect(await listInboxRequests(options)).toEqual({ entries: [request], shares: new Set() });
   // 504-F12: the inbox is resolved once and handed to the listing.
   expect(mocks.inbox).toHaveBeenCalledWith(options);
-  expect(mocks.list).toHaveBeenCalledWith({ ...options, inbox: INBOX });
+  expect(mocks.list).toHaveBeenCalledWith({
+    ...options,
+    inbox: INBOX,
+    onTruncated: expect.any(Function),
+  });
   expect(mocks.shares).not.toHaveBeenCalled();
   // A supplied inbox is used as is; no inbox lists nothing.
   await listInboxRequests({ ...options, inbox: `${ROOT}other/` });
@@ -48,6 +52,19 @@ it("reads nothing more when every member is a request", async () => {
   mocks.inbox.mockResolvedValueOnce(undefined);
   expect(await listInboxRequests(options)).toEqual({ entries: [], shares: new Set() });
   expect(mocks.list).toHaveBeenCalledTimes(2);
+});
+
+it("says when the inbox holds more than was read, however shares are recognised", async () => {
+  mocks.list.mockImplementation(async (given: { onTruncated(a: number, b: number): void }) => {
+    given.onTruncated(151, 100);
+    return mocks.list.mock.calls.length > 1 ? [request, share] : [request];
+  });
+  const truncated = { listed: 151, read: 100 };
+  expect(await listInboxRequests(options)).toMatchObject({ truncated });
+  mocks.shares.mockResolvedValue(new Set([share.id]));
+  expect(await listInboxRequests(options)).toMatchObject({ truncated });
+  const read = { status: "ok", inbox: INBOX, notifications: [], truncated: false } as never;
+  expect(await listInboxRequests(options, async () => read)).toMatchObject({ truncated });
 });
 
 // 504-F8: Shared with me's complete read of the same inbox already says which members are shares.

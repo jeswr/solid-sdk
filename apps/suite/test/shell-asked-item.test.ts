@@ -67,6 +67,18 @@ it("falls back to the file it is when it isn't what its folder suggests", async 
   });
 });
 
+// It used to be called a file, without the warning that a folder shares everything in it.
+it("calls a folder one, even where its app keeps something else", async () => {
+  const made = await world();
+  await made.put("sheets/plain/letter.txt", "x", "text/plain");
+  await made.put("photos/albums/a/b.txt", "x", "text/plain");
+  for (const path of ["sheets/plain/", "photos/albums/a/"])
+    expect(await look(made, path)).toMatchObject({
+      thing: "folder",
+      href: `/drive/f/${encodeRef(ROOT + path)}`,
+    });
+});
+
 it("says when nothing is there, and rejects when it can't look", async () => {
   const made = await world();
   expect(await look(made, "docs/gone.ttl")).toMatchObject({ name: "gone.ttl", missing: true });

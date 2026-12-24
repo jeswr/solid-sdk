@@ -312,6 +312,26 @@ it("says who would like to do what with which file, by the owner's own name for 
   ]);
 });
 
+// It used to say only "would like to view Report.pdf", leaving out the contacts beside it.
+it("names no single file when a request asks for something else as well", async () => {
+  const file = "https://pod.example/files/Report.pdf";
+  const contacts = "http://www.w3.org/2006/vcard/ns#Individual";
+  vi.mocked(listRequests).mockResolvedValue([
+    entry({
+      requesterName: "Rowan",
+      dataTypes: [file, contacts],
+      resources: [file],
+      modesByType: { [file]: ["read"], [contacts]: ["read"] },
+    } as Partial<AccessRequestEntry>),
+  ]);
+  const [item] = await createAccessRequestSource({
+    webId: owner,
+    storageUrl: "https://pod.example/",
+    fetch: vi.fn(async () => new Response(null)),
+  }).list(new AbortController().signal);
+  expect(item?.title).toBe("Rowan requested access");
+});
+
 describe("asking from a page that can't be opened", () => {
   const page = "/docs/d/abc";
   const adapterOf = (send = vi.fn(async () => {})) => ({ requestAccess: send });

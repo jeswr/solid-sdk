@@ -3,6 +3,7 @@ import { listRequests } from "@jeswr/pod-access/requests-solid";
 import type { PodSession } from "@/lib/session/types";
 import {
   askedHeadline,
+  askedResource,
   askedRole,
   isReadable,
   purposeLine,
@@ -88,8 +89,8 @@ export function createAccessRequestSource({
       const session = { fetch, webId, storageUrl, mode: "solid" } as Reader;
       return Promise.all(
         shown.map(async (entry, index) => {
-          const [url, ...more] = entry.resources ?? [];
-          if (!url || more.length || index >= NAMED) return trayItem(entry);
+          const url = askedResource(entry);
+          if (!url || index >= NAMED) return trayItem(entry);
           const item = await readAskedItem(session, url).catch(() => undefined);
           return trayItem(entry, item?.name ?? (url.endsWith("/") ? "a folder" : "a file"));
         }),

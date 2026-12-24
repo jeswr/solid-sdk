@@ -31,7 +31,13 @@ vi.mock("@jeswr/pod-access/requests-solid", async (original) => ({
   listRequests: mocks.list,
   requestsInbox: async () => "https://pod.test/inbox/",
   decide: mocks.decide,
+  // Denying is a call of its own, which takes no decision.
+  deny: (entry: unknown, options: unknown) => mocks.decide(entry, { approve: false }, options),
   previewDecision: mocks.preview,
+}));
+vi.mock("@jeswr/pod-access/roles", async (original) => ({
+  ...(await original<Record<string, unknown>>()),
+  isRoleError: (error: unknown) => error instanceof Error && error.name === "RoleError",
 }));
 vi.mock("next/navigation", async (original) => ({
   ...(await original<Record<string, unknown>>()),
@@ -201,6 +207,141 @@ it("warns that a folder shares everything in it, now and later", async () => {
   await review(request(`${ROOT}files/photos/`, ["read"]));
   expect(dialog().textContent).toContain(
     "Everything in it now, and anything you add later, will be shared.",
+  );
+});
+
+it("warns about a folder whatever its app makes of it, and while its name can't be read", async () => {
+  const warning = "This is a folder.";
+  for (const thing of ["file", "album", "folder"]) {
+    mocks.item.mockImplementation(async (_session, url: string) => ({
+      url,
+      thing,
+      name: "photos",
+      href: "/drive/f/x",
+    }));
+    const view = await mount(
+      h(RequestReview, { entry: request(`${ROOT}x/`, ["read"]), onDone: vi.fn() }),
+    );
+    await settle();
+    expect(dialog().textContent).toContain(warning);
+    await view.unmount();
+  }
+  mocks.item.mockRejectedValue(new Error("offline"));
+  const view = await mount(
+    h(RequestReview, { entry: request(`${ROOT}x/`, ["read"]), onDone: vi.fn() }),
+  );
+  await settle();
+  expect(dialog().textContent).toContain(warning);
+  await view.unmount();
+  // A workbook is a folder that its own app opens as one thing, and says so itself.
+  mocks.item.mockImplementation(async (_session, url: string) => ({
+    url,
+    thing: "spreadsheet",
+    name: "Budget",
+    href: "/sheets/s/x",
+  }));
+  await review(request(`${ROOT}sheets/b/`, ["read"]));
+  expect(dialog().textContent).not.toContain(warning);
+});
+
+// It used to be shown as a request for the one file, and approving shared the contacts too.
+it("lists everything in a request for a file and a kind of data, and lets it only be denied", async () => {
+  const contacts = "http://www.w3.org/2006/vcard/ns#Individual";
+  const entry: Readable = {
+    ...request(),
+    dataTypes: [FILE, contacts],
+    modesByType: { [FILE]: ["read"], [contacts]: ["read", "write"] },
+  };
+  const onDone = await review(entry);
+  expect(dialog().querySelector("h2")?.textContent).toBe("Bob requests access to:");
+  const cards = [...dialog().querySelectorAll('[aria-label="Data requested"] > li')];
+  expect(cards).toHaveLength(2);
+  expect(cards[0]?.textContent).toContain("a1.ttl");
+  expect(cards[1]?.textContent).toContain("Can change");
+  for (const box of dialog().querySelectorAll('[role="checkbox"]')) {
+    expect(box.getAttribute("data-state")).toBe("unchecked");
+    expect(box.hasAttribute("disabled")).toBe(true);
+  }
+  expect(dialog().textContent).toContain("can't be approved");
+  expect(mocks.preview).not.toHaveBeenCalled();
+  for (const name of ["Approve", "Share", "Try again"])
+    expect(() => button(dialog(), name)).toThrow();
+  await click(button(dialog(), "Deny"));
+  await click(button(document.querySelector('[role="alertdialog"]') as HTMLElement, "Deny"));
+  await settle();
+  expect(mocks.decide.mock.calls[0]?.[1]).toEqual({ approve: false });
+  expect(onDone).toHaveBeenCalledWith("denied");
+});
+
+// A note's editor could point it at any picture the owner keeps: it was shared behind a fold.
+it("shows the owner every picture that comes with it", async () => {
+  const pictures = Array.from({ length: 14 }, (_, i) => `${ROOT}notes/media/${i}.png`);
+  const png = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0]);
+  const made = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:picture");
+  const freed = vi.spyOn(URL, "revokeObjectURL").mockReturnValue(undefined);
+  const serve = vi.fn<typeof fetch>(async (input) =>
+    String(input).endsWith("/1.png")
+      ? new Response(null, { status: 403 })
+      : new Response(png, { headers: { "content-type": "image/png" } }),
+  );
+  mocks.session = { ...mocks.session, fetch: serve };
+  mocks.preview.mockImplementation(async (entry: Readable) => ({
+    requestId: entry.id,
+    webId: `${ROOT}profile#me`,
+    storage: ROOT,
+    requester: entry.requester,
+    approve: true,
+    model: "wac",
+    dataTypes: entry.dataTypes,
+    targets: [target(FILE, "viewer"), ...pictures.map((url) => target(url, "viewer"))],
+  }));
+  const view = await mount(h(RequestReview, { entry: request(FILE, ["read"]), onDone: vi.fn() }));
+  await settle();
+  await settle();
+  const section = dialog().querySelector(".hm-request-pictures") as HTMLElement;
+  expect(section.textContent).toContain("Also shares these 14 pictures.");
+  expect(section.closest("details")).toBeNull();
+  expect(section.querySelectorAll("img")).toHaveLength(11);
+  expect(section.querySelector("img")?.alt).toBe("notes/media/0.png");
+  // One that can't be shown is still named, and every one opens in full.
+  expect(section.textContent).toContain("notes/media/1.png");
+  expect(section.querySelectorAll('a[href^="/drive/p/"]')).toHaveLength(12);
+  expect(dialog().querySelector("summary")).toBeNull();
+  await click(button(section, "Show all 14 pictures"));
+  await settle();
+  await settle();
+  expect(section.querySelectorAll("li")).toHaveLength(14);
+  expect(made).toHaveBeenCalledTimes(13);
+  await view.unmount();
+  expect(freed).toHaveBeenCalledTimes(13);
+});
+
+it("says so when only denying is possible on this storage, and denies", async () => {
+  mocks.preview.mockRejectedValue(
+    Object.assign(new Error("The server's root access rules are unreadable at https://x.test/"), {
+      name: "RoleError",
+      code: "invalid-response",
+    }),
+  );
+  const onDone = await review();
+  expect(dialog().textContent).toContain("You can then deny this request to clear it.");
+  expect(() => button(dialog(), "Approve")).toThrow();
+  mocks.decide.mockResolvedValue({ status: "denied", notified: false, expiryEnforced: false });
+  await click(button(dialog(), "Deny"));
+  await click(button(document.querySelector('[role="alertdialog"]') as HTMLElement, "Deny"));
+  await settle();
+  expect(onDone).toHaveBeenCalledWith("denied");
+});
+
+it("says when older requests aren't shown", async () => {
+  mocks.list.mockImplementation(async (options: { onTruncated(a: number, b: number): void }) => {
+    options.onTruncated(1510, 100);
+    return [request()];
+  });
+  const view = await mount(h(RequestsPage));
+  await settle();
+  expect(view.host.textContent).toContain(
+    "Your inbox holds 1,510 items. Only the newest 100 are shown here.",
   );
 });
 

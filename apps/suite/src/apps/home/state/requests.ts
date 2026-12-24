@@ -13,7 +13,9 @@ import {
   type AccessRequestEntry,
   type DecisionPreview,
   type DecisionResult,
+  type DenialResult,
   decide as decideRequest,
+  deny as denyRequest,
   denyUnreadable as denyUnreadableRequest,
   previewDecision,
   type RequestDecision,
@@ -30,8 +32,9 @@ import { provenanceOf } from "../lib/model/provenance";
 import { inStorage } from "../lib/model/rdf";
 import { readTypeIndexes } from "../lib/model/type-index";
 import { type RequestCaps, requestCaps } from "../lib/requests/caps";
-import { listInboxRequests } from "../lib/requests/listing";
+import { type InboxListing, listInboxRequests } from "../lib/requests/listing";
 import {
+  askedResource,
   type ReadableRequest,
   type RequestCard,
   type RequestLists,
@@ -47,7 +50,12 @@ export interface RequestsSnapshot {
   entries: readonly AccessRequestEntry[];
   /** Unreadable entries recognised as share notifications, kept out of the unreadable note. */
   shares: ReadonlySet<string>;
+  /** Set when the inbox holds more than was read: only the newest `read` of `listed` items. */
+  truncated?: InboxListing["truncated"];
 }
+
+/** What a decision did: a denial has no choices, nor a record where the storage can't keep one. */
+export type RequestOutcome = DecisionResult | (DenialResult & { choices?: undefined });
 
 interface RequestsStore {
   identity: string;
@@ -115,8 +123,8 @@ function load(store: RequestsStore, session: PodSession): Promise<void> {
   const loading = (async () => {
     try {
       const shared = sharedInboxStore(session);
-      const { entries, shares } = await listInboxRequests(requestOptions(session), shared.current);
-      if (generation === store.generation) publish(store, { status: "ready", entries, shares });
+      const listing = await listInboxRequests(requestOptions(session), shared.current);
+      if (generation === store.generation) publish(store, { status: "ready", ...listing });
     } catch {
       // A failed refresh keeps the requests already shown.
       if (generation === store.generation && store.snapshot.status !== "ready")
@@ -132,6 +140,7 @@ function load(store: RequestsStore, session: PodSession): Promise<void> {
 
 export interface RequestsBinding extends RequestLists {
   status: RequestsSnapshot["status"];
+  truncated: RequestsSnapshot["truncated"];
   refresh(): Promise<void>;
   /**
    * One SDK decision; the inbox is re-listed afterwards whatever the outcome. A decided request
@@ -142,7 +151,7 @@ export interface RequestsBinding extends RequestLists {
     entry: AccessRequestEntry,
     decision: RequestDecision,
     expected?: DecisionPreview,
-  ): Promise<DecisionResult>;
+  ): Promise<RequestOutcome>;
   /**
    * What `decision` would grant, read-only (GET/HEAD only). Pass the result to `decide` as
    * `expected` so the decision refuses (DecisionPreviewConflictError) if the access it would
@@ -196,21 +205,24 @@ export function useRequests(): RequestsBinding {
   const decide = useCallback(
     async (entry: AccessRequestEntry, decision: RequestDecision, expected?: DecisionPreview) => {
       try {
-        const asked = entry.status === "unreadable" ? [] : (entry.resources ?? []);
+        const asked = entry.status === "unreadable" ? undefined : askedResource(entry);
         // The person is told which file it is by the name its owner gave it.
         const name =
-          decision.approve && asked.length === 1
-            ? await readAskedItem(session, asked[0] as string).then(
+          decision.approve && asked
+            ? await readAskedItem(session, asked).then(
                 (item) => item.name,
                 () => undefined,
               )
             : undefined;
-        const result = await decideRequest(entry, decision, {
-          ...requestOptions(session),
-          ...resourceOptions(session, entry),
-          ...(name && { resourceName: name }),
-          ...(expected && { expected }),
-        });
+        const result: RequestOutcome = decision.approve
+          ? await decideRequest(entry, decision, {
+              ...requestOptions(session),
+              ...resourceOptions(session, entry),
+              ...(name && { resourceName: name }),
+              ...(expected && { expected }),
+            })
+          : // Also where nothing can be approved: the request must not wait for good.
+            await denyRequest(entry, requestOptions(session));
         store.answered.add(entry.id);
         publish(store, { ...store.snapshot });
         return result;
@@ -234,7 +246,7 @@ export function useRequests(): RequestsBinding {
   const denyUnreadable = useCallback(
     async (entry: UnreadableRequest) => {
       try {
-        await denyUnreadableRequest(entry, requestOptions(session));
+        await denyUnreadableRequest(entry, { ...requestOptions(session), orDelete: true });
         store.answered.add(entry.id);
         publish(store, { ...store.snapshot });
       } finally {
@@ -251,6 +263,7 @@ export function useRequests(): RequestsBinding {
 
   return {
     status: snapshot.status,
+    truncated: snapshot.truncated,
     ...splitRequests(snapshot.entries, new Date(), store.answered, snapshot.shares),
     refresh,
     decide,
@@ -267,7 +280,7 @@ export type Asked =
   | { status: "ready"; url: string; item: AskedItem }
   | { status: "error"; url: string };
 export function useAsked(entry: ReadableRequest): Asked | undefined {
-  return useOwnItem(entry.resources?.length === 1 ? entry.resources[0] : undefined);
+  return useOwnItem(askedResource(entry));
 }
 /** The owner's name for something in their storage. */
 export function useOwnItem(url: string | undefined): Asked | undefined {

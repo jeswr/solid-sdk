@@ -117,6 +117,108 @@ it("keeps an inbox that another tab named in the meantime", async () => {
   expect(await ensureInbox(session)).toBe(true);
   expect(await profileText(made)).toContain("other/");
   expect(await profileText(made)).not.toContain("alice/inbox/");
+  // The folder this tab made is nobody's inbox, so strangers can't add to it.
+  expect(await open(made, "inbox/")).toBe(false);
+});
+
+/** Whether a stranger can add to a folder of Alice's. */
+const open = async (made: Awaited<ReturnType<typeof world>>, folder: string) =>
+  (await made.as(BOB)(ROOT + folder, { method: "POST", headers: turtle, body: "" })).status === 201;
+const folders = async (made: Awaited<ReturnType<typeof world>>) => [
+  ...new Set((await (await made.pod.fetch(ROOT)).text()).match(/inbox(?:-[0-9a-f]{8})?\//g)),
+];
+/** Alice's session, where saving her profile fails as `answer` says. */
+const failing = (
+  made: Awaited<ReturnType<typeof world>>,
+  answer: (put: () => Promise<Response>) => Promise<Response>,
+) =>
+  ({
+    ...made.session,
+    fetch: ((input, init) =>
+      String(input) === PROFILE && init?.method && init.method !== "GET"
+        ? answer(() => made.session.fetch(input, init))
+        : made.session.fetch(input, init)) as typeof fetch,
+  }) as PodSession;
+
+// Each failed try used to leave one more folder that anybody could add to.
+it("leaves no folder open to strangers when the profile can't be saved, and uses it next time", async () => {
+  const made = await world();
+  for (let i = 0; i < 2; i++) {
+    expect(await ensureInbox(failing(made, async () => new Response(null, { status: 403 })))).toBe(
+      false,
+    );
+    expect(await open(made, "inbox/")).toBe(false);
+    expect(await folders(made)).toEqual(["inbox/"]);
+  }
+  expect(await ensureInbox(made.session)).toBe(true);
+  expect(await profileText(made)).toContain("inbox/");
+  expect(await folders(made)).toEqual(["inbox/"]);
+  expect(await open(made, "inbox/")).toBe(true);
+});
+
+it('removes a folder of its own making when "inbox" was taken', async () => {
+  const made = await world();
+  await made.pod.fetch(`${ROOT}inbox/letters.txt`, { method: "PUT", body: "Private" });
+  const refuse = failing(made, async () => new Response(null, { status: 403 }));
+  expect(await ensureInbox(refuse)).toBe(false);
+  expect(await folders(made)).toEqual(["inbox/"]);
+  // Also when the rules couldn't be set.
+  const strict = { ...made.session, publicFetch: (async () => new Response("")) as typeof fetch };
+  expect(await ensureInbox(strict as PodSession)).toBe(false);
+  expect(await folders(made)).toEqual(["inbox/"]);
+  // Clearing up is only that: a server that refuses it changes nothing else.
+  const inner = failing(made, async () => new Response(null, { status: 403 }));
+  const stuck = {
+    ...inner,
+    fetch: ((input, init) =>
+      init?.method === "DELETE"
+        ? Promise.reject(new Error("offline"))
+        : inner.fetch(input, init)) as typeof fetch,
+  } as PodSession;
+  expect(await ensureInbox(stuck)).toBe(false);
+  const [, left] = await folders(made);
+  expect(await open(made, left as string)).toBe(false);
+});
+
+it("uses an empty inbox that an earlier try left open to senders only", async () => {
+  const made = await world();
+  // The tab closed after opening the folder, before the profile was saved.
+  const never = failing(made, () => new Promise(() => {}));
+  void ensureInbox(never);
+  await vi.waitFor(async () => expect(await open(made, "inbox/")).toBe(true));
+  // The probe above put something in it.
+  const items = (await (await made.pod.fetch(`${ROOT}inbox/`)).text()).match(
+    /[0-9a-f-]{36}[^>"]*/g,
+  );
+  for (const item of new Set(items))
+    await made.pod.fetch(`${ROOT}inbox/${item}`, { method: "DELETE" });
+  expect(await ensureInbox(made.session)).toBe(true);
+  expect(await folders(made)).toEqual(["inbox/"]);
+  expect(await open(made, "inbox/")).toBe(true);
+});
+
+it("keeps the inbox open when the profile names it after all, or can't be read to tell", async () => {
+  // The save went through, but its answer was lost.
+  const lost = await world();
+  const saved = failing(lost, async (put) => {
+    await put();
+    throw new Error("offline");
+  });
+  expect(await ensureInbox(saved)).toBe(true);
+  expect(await open(lost, "inbox/")).toBe(true);
+  // Nothing can be read any more: closing the folder could stop every delivery for good.
+  const down = await world();
+  let failed = false;
+  const session = {
+    ...down.session,
+    fetch: (async (input, init) => {
+      if (String(input) !== PROFILE) return down.session.fetch(input, init);
+      if (init?.method && init.method !== "GET") failed = true;
+      return failed ? new Response(null, { status: 503 }) : down.session.fetch(input, init);
+    }) as typeof fetch,
+  } as PodSession;
+  expect(await ensureInbox(session)).toBe(false);
+  expect(await open(down, "inbox/")).toBe(true);
 });
 
 it("makes nothing for a profile kept elsewhere, the demo or an extension", async () => {

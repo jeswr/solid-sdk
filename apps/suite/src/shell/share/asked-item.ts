@@ -192,6 +192,12 @@ function kindOf(url: string, session: Reader): Kind {
           companions: async () => files([url]),
         };
   }
+  return plainKind(url);
+}
+
+/** What it is to Drive: a folder's address always ends in a slash, and sharing one shares it all. */
+function plainKind(url: string): Pick<Kind, "thing" | "href"> {
+  const ref = encodeRef(url);
   return url.endsWith("/")
     ? { thing: "folder", href: `/drive/f/${ref}` }
     : { thing: "file", href: `/drive/p/${ref}` };
@@ -215,8 +221,8 @@ async function readItem(session: Reader, url: string): Promise<AskedItem> {
     if (title === undefined) throw new Error("Not what its folder suggests");
     return { url, thing, href, name: readableName(title) || `${UNTITLED}${thing}` };
   } catch {
-    // Shown as the file it is, rather than under a name nothing gave it.
-    return { url, thing: "file", href: `/drive/p/${encodeRef(url)}`, name: fileName(url) };
+    // Shown as the file or folder it is, rather than under a name nothing gave it.
+    return { url, ...plainKind(url), name: fileName(url) };
   }
 }
 

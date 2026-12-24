@@ -50,7 +50,9 @@ import {
   finishedMessage,
   headline,
   initialSelection,
+  isMixed,
   isShareable,
+  MIXED_REQUEST,
   messageText,
   type ReadableRequest,
   type RequestCard,
@@ -182,7 +184,8 @@ function AskedItemPanel({
   const session = useHomeSession();
   const item = asked.status === "ready" ? asked.item : undefined;
   const address = plainPath(asked.url, session.storageUrl);
-  const thing = item?.thing ?? (asked.url.endsWith("/") ? "folder" : "file");
+  const folder = asked.url.endsWith("/");
+  const thing = item?.thing ?? (folder ? "folder" : "file");
   return (
     <div className="hm-request-asked">
       <div className="hm-request-item">
@@ -201,7 +204,7 @@ function AskedItemPanel({
           {thing.slice(1)} at <span className="hm-request-target">{address}</span>
         </p>
       </div>
-      {thing === "folder" && <p className="hm-request-warning">{FOLDER_WARNING}</p>}
+      {folder && thing !== "spreadsheet" && <p className="hm-request-warning">{FOLDER_WARNING}</p>}
       {thing === "spreadsheet" && <p className="hm-request-muted">{WORKBOOK_NOTE}</p>}
       {most === "editor" && (
         <fieldset className="hm-request-roles" disabled={disabled}>
@@ -338,7 +341,18 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
       : { value: "until-revoked", customDate: "" },
   );
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<ShownError>();
+  const mixed = isMixed(entry);
+  const [error, setError] = useState<ShownError | undefined>(() =>
+    mixed
+      ? {
+          kind: "error",
+          category: "unknown",
+          message: MIXED_REQUEST,
+          retry: false,
+          attempt: "share",
+        }
+      : undefined,
+  );
   // After any failed approval the decision may already be pinned: its choices never change again.
   const [frozen, setFrozen] = useState<FrozenApproval>();
   // The SDK reported an approval already pinned: only finishing it can succeed.
@@ -346,7 +360,7 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
   // Finishing was refused for good (e.g. the request was denied): it can't be offered again.
   const [finishRefused, setFinishRefused] = useState(false);
   // The SDK refused approving outright (a claimed approval with no record): only Deny is left.
-  const [denyOnly, setDenyOnly] = useState(false);
+  const [denyOnly, setDenyOnly] = useState(mixed);
   // Denying was refused for good (e.g. approving already started): Deny isn't offered again.
   const [denyRefused, setDenyRefused] = useState(false);
   // Bumped to read the preview again: after a failed approval, or when the owner asks.
@@ -561,7 +575,9 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
                   : RECORDED_TEXT
                 : asked
                   ? "You can stop sharing at any time."
-                  : "Choose what to share. You can revoke access at any time."}
+                  : denyOnly
+                    ? "Everything this request asks for is listed here."
+                    : "Choose what to share. You can revoke access at any time."}
           </DialogDescription>
           <p className="hm-request-id">Request from {requesterId(entry)}</p>
           {message && (
@@ -586,24 +602,26 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
         {!unknownChoices && !asked && (
           <>
             {fixed && <p className="hm-request-muted">{FROZEN_NOTE}</p>}
-            <div className="hm-request-check hm-request-all">
-              <Checkbox
-                id={allId}
-                checked={allChecked ? true : chosen.length ? "indeterminate" : false}
-                disabled={locked || shareable.length === 0}
-                onCheckedChange={(value) =>
-                  setSelected(value === true ? shareable.map((card) => card.id) : [])
-                }
-              />
-              <label htmlFor={allId}>Select all</label>
-            </div>
+            {!denyOnly && (
+              <div className="hm-request-check hm-request-all">
+                <Checkbox
+                  id={allId}
+                  checked={allChecked ? true : chosen.length ? "indeterminate" : false}
+                  disabled={locked || shareable.length === 0}
+                  onCheckedChange={(value) =>
+                    setSelected(value === true ? shareable.map((card) => card.id) : [])
+                  }
+                />
+                <label htmlFor={allId}>Select all</label>
+              </div>
+            )}
             <ul className="hm-request-cards" aria-label="Data requested">
               {cards.map((card) => (
                 <CardItem
                   key={card.id}
                   card={card}
-                  checked={selected.includes(card.id)}
-                  disabled={locked}
+                  checked={!denyOnly && selected.includes(card.id)}
+                  disabled={locked || denyOnly}
                   count={summaries[card.id]?.count}
                   sources={summaries[card.id]?.sources ?? []}
                   onChange={(checked) =>
@@ -618,7 +636,7 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
             </ul>
           </>
         )}
-        {!unknownChoices && (!asked || caps.grantExpiry) && (
+        {!unknownChoices && !denyOnly && (!asked || caps.grantExpiry) && (
           <DurationChips
             value={duration.value}
             onChange={(value: SharingDuration) => setDuration((current) => ({ ...current, value }))}
@@ -658,12 +676,12 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
             <>
               <DenyButton
                 name={name}
-                label={asked ? "Deny" : "Cancel"}
-                prominent={asked !== undefined && denyOnly}
+                label={asked || denyOnly ? "Deny" : "Cancel"}
+                prominent={denyOnly}
                 disabled={saving || denyRefused}
                 onDeny={() => void run("deny")}
               />
-              {!(asked && denyOnly) && (
+              {!denyOnly && (
                 <Button
                   variant={asked ? "default" : "outline"}
                   disabled={saving || !current?.preview}
