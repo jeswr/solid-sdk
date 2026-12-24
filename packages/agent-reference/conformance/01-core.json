@@ -370,7 +370,7 @@
         "small-business-loan--needed-claim-left-out--baseline.json"
       ],
       "reasons": [],
-      "note": "The engine meets this outcome obligation on every kind of claim an operation needs being covered through CORE-IN-21, whose rows carry the detailed evidence, but where no replacement could pass the engine asks for more instead of refusing as CORE-E-9 requires (sst-ans.348).",
+      "note": "The engine meets this outcome obligation on every kind of claim an operation needs being covered through CORE-IN-21, whose rows carry the detailed evidence, the gate refuses where the profile accepts no source or no method for a needed kind, but where the profile gives no source list and the trust framework accepts nobody it still asks for more (sst-ans.348).",
       "bead": "sst-ans.348"
     },
     {

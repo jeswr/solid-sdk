@@ -379,6 +379,71 @@ it("covers required kinds with this message or same-task fit evidence; missing a
   }
 });
 
+// Decision Semantics 5.2, "Curability comes first" (sst-ans.348).
+it.each([
+  { situation: "a replaceable failure", kinds: ["assessment"], sent: true },
+  { situation: "a configured case", kinds: ["assessment"], sent: true, confidence: true },
+  { situation: "a kind that did not arrive", kinds: ["assessment"], sent: false },
+  {
+    situation: "a stale statement beside a missing kind",
+    kinds: ["income", "assessment"],
+    sent: true,
+  },
+])("refuses when no source is accepted for a needed kind: $situation", async (row) => {
+  const run = async (accepted: string[]) => {
+    const f = await fixture(row.kinds);
+    f.claim.asOf = "2026-01-01T00:00:00.000Z";
+    if (row.confidence)
+      Object.assign(f.gate, {
+        statedConfidence: {
+          receivers: [],
+          rules: [
+            {
+              claimType: "assessment",
+              minimum: 0.9,
+              metric: "urn:test:metric",
+              methods: ["urn:test:calibration"],
+            },
+          ],
+        },
+      });
+    if (row.confidence) f.claim.asOf = AT;
+    f.sources.assessment = accepted;
+    const result = await messageAdmission(f, row.sent ? [await signClaim(f.key, f.claim)] : []);
+    return { result, decision: f.recorder.events().at(-1), facts: f.memory.facts.size };
+  };
+  const curable = await run([ISSUER]);
+  expect(curable.result).toMatchObject({ ok: false, askMore: true });
+  const hopeless = await run([]);
+  const reason =
+    row.sent && row.kinds.length === 1 ? "source-not-authoritative" : "evidence-missing";
+  expect(hopeless.result).toMatchObject({ ok: false, reason });
+  expect(hopeless.result).not.toHaveProperty("askMore");
+  expect(hopeless.decision).toMatchObject({ kind: "decision", outcome: "refuse", reason });
+  expect(hopeless.facts).toBe(0);
+});
+
+it("still asks for a derived answer, which needs no listed source", async () => {
+  const f = await fixture();
+  f.sources.assessment = [];
+  for (const rule of f.gate.reliance?.rules ?? [])
+    if (rule.claimType === "assessment") Object.assign(rule, { methods: ["derived"] });
+  expect(await messageAdmission(f, [])).toMatchObject({
+    ok: false,
+    reason: "evidence-missing",
+    askMore: true,
+  });
+});
+
+it("refuses when no method is accepted for a needed kind", async () => {
+  const f = await fixture();
+  for (const rule of f.gate.reliance?.rules ?? [])
+    if (rule.claimType === "assessment") Object.assign(rule, { methods: [] });
+  const result = await messageAdmission(f, [await signClaim(f.key, f.claim)]);
+  expect(result).toMatchObject({ ok: false, reason: "method-not-accepted" });
+  expect(result).not.toHaveProperty("askMore");
+});
+
 const claimRegister = {
   id: "urn:test:assessment-register",
   name: "Assessment register",
@@ -1483,7 +1548,7 @@ it("asks for the required claim and accepted sources/methods, keeps failed evide
     const f = await fixture();
     if (reason === "method-not-accepted") f.claim.method = "self-reported";
     if (reason === "stale-data") f.claim.asOf = "2025-01-01T00:00:00.000Z";
-    if (reason === "source-not-authoritative") f.sources.assessment = [];
+    if (reason === "source-not-authoritative") f.sources.assessment = ["urn:test:other-assessor"];
     const opts = { task: "urn:test:task", operation: OP, purpose: PURPOSE };
     const bad = { jws: await signClaim(f.key, f.claim) };
     for (let attempt = 0; attempt < 2; attempt++) {

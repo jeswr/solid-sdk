@@ -2044,7 +2044,30 @@ export class InboundGate {
     }
   }
 
+  /**
+   * Whether some statement of this kind could pass. Where the profile accepts no source or no
+   * method for it, none could, so the gate refuses and never asks for more (Decision
+   * Semantics 5.2). A derived answer needs no listed source: its rule and proof stand behind
+   * it. Without a source list the trust framework decides and may accept one.
+   */
+  curable(claimType: string): boolean {
+    const { claimSources, reliance } = this.deps.gate;
+    const rule = reliance?.rules.find((r) =>
+      r.claimType.endsWith(".*")
+        ? claimType.startsWith(r.claimType.slice(0, -1))
+        : r.claimType === claimType,
+    );
+    if (rule?.methods.length === 0) return false;
+    return claimSources?.[claimType]?.length !== 0 || !!rule?.methods.includes("derived");
+  }
+
   requiredFailure(c: Claim, reason: string, operation?: string): string | undefined {
+    const needed =
+      !!operation &&
+      !!this.deps.gate.actionClaims?.some(
+        (r) => r.action === operation && r.claims.includes(c.claimType),
+      );
+    if (needed && !this.curable(c.claimType)) return undefined;
     if (this.deps.gate.statedConfidence && reason === "confidence-too-low")
       return "A source confidence measurement with an accepted calibration method meeting this task’s threshold is required.";
     if (
@@ -2059,13 +2082,7 @@ export class InboundGate {
       reason === "unsupported-term"
     )
       return "Employment status requires a mapping signed by a publisher accepted for both code lists.";
-    if (!operation || !CURABLE_CLAIM_FAILURES.has(reason)) return undefined;
-    if (
-      !this.deps.gate.actionClaims?.some(
-        (r) => r.action === operation && r.claims.includes(c.claimType),
-      )
-    )
-      return undefined;
+    if (!needed || !CURABLE_CLAIM_FAILURES.has(reason)) return undefined;
     return claimRequest(this.deps.gate, c.claimType);
   }
 
@@ -4385,6 +4402,41 @@ export class Admission {
       msg.body.ref === msg.body.basis.agreement
         ? this.deps.agreementTerms(conv.id)?.evidenceRequest
         : undefined;
+    const letterFor = (kind: string) =>
+      this.admittedClaims.find(
+        (claim) =>
+          claim.claimType === "unstructured-content" &&
+          this.deps.gate.claimSources?.[kind]?.includes(claim.issuer),
+      );
+    // "Curability comes first": one needed kind that no statement could cover decides.
+    const hopeless = required.filter((kind) => !this.gate.curable(kind));
+    if (hopeless.length) {
+      const { missing, blocked } = this.missingClaims(hopeless, task, subject, need);
+      const [kind] = missing;
+      if (kind) {
+        const failed = [...this.claimCache.values()].find(
+          (r) => r.claim?.claimType === kind,
+        )?.claim;
+        const reason = ((failed &&
+          this.deps.memory.refusals[`statement:${failed.id ?? digestOf(failed)}`]) ??
+          (blocked.has(kind)
+            ? "source-not-authoritative"
+            : letterFor(kind)
+              ? "structured-form-required"
+              : "evidence-missing")) as ReasonCode;
+        const detail = `No statement of the kind ${kind} would be accepted here, so the request cannot go ahead.`;
+        this.gate.verdictEvent("fitness", "fail", detail, {
+          reason,
+          refs: this.coverageRefs(missing),
+          rule: {
+            id: "CORE-IN-20",
+            text: "Ask for more only when the sender could supply a statement that passes.",
+          },
+        });
+        this.refuse(reason, detail);
+        return { ok: false, reason, detail };
+      }
+    }
     for (const r of this.claimCache.values()) {
       if (!r.claim || freshClaims.has(r.claim)) continue;
       const claimType = r.claim.claimType;
@@ -4438,13 +4490,9 @@ export class Admission {
     this.restrictCarriedClaims(need, freshClaims);
     if (required.length > 0) {
       const { missing, blocked } = this.missingClaims(required, task, subject, need);
-      const sources = this.deps.gate.claimSources;
       const content = new Map(
         missing.flatMap((kind) => {
-          const letter = this.admittedClaims.find(
-            (claim) =>
-              claim.claimType === "unstructured-content" && sources?.[kind]?.includes(claim.issuer),
-          );
+          const letter = letterFor(kind);
           return letter ? [[kind, letter] as const] : [];
         }),
       );
