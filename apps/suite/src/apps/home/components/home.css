@@ -270,6 +270,17 @@
   position: static;
   color: inherit;
 }
+.hm-app-summary {
+  padding: var(--space-4);
+}
+.hm-app-summary > .hm-card-open {
+  font-weight: 600;
+}
+.hm-app-summary > p {
+  margin: var(--space-1) 0 0;
+  font-size: var(--text-sm);
+  color: var(--foreground-muted);
+}
 .hm-card-open::after {
   content: "";
   position: absolute;

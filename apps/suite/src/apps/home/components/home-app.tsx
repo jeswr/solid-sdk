@@ -14,6 +14,7 @@ import { createContext, type ReactNode, useContext } from "react";
 import { type PodSession, PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { useDateRefresh } from "@/lib/use-date-format";
 import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
+import { shownCounts } from "../lib/model/app-summaries";
 import { useDomainItems } from "../state/use-domain-items";
 import { HomeSidebar } from "./home-sidebar";
 import { useDomainShortcuts } from "./use-domain-shortcuts";
@@ -58,7 +59,7 @@ function SessionGate({ children }: { children: ReactNode }) {
 }
 
 function HomeFrame({ session, children }: { session: PodSession; children: ReactNode }) {
-  const { counts } = useDomainItems(session);
+  const { counts, apps } = useDomainItems(session);
   const pathname = usePathname();
   useDomainShortcuts(pathname);
   return (
@@ -66,7 +67,7 @@ function HomeFrame({ session, children }: { session: PodSession; children: React
       <AppFrame
         app="home"
         pageTitle={pathname === "/shared" ? "Shared with me" : undefined}
-        sidebar={<HomeSidebar counts={counts} />}
+        sidebar={<HomeSidebar counts={shownCounts(counts, apps)} />}
       >
         {children}
       </AppFrame>
