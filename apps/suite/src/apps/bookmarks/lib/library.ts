@@ -2,17 +2,8 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 import { type BookmarkData, httpIriOrUndefined } from "@jeswr/solid-bookmark";
-import { parseNetscapeBookmarks } from "@jeswr/solid-bookmark/netscape";
 import type { BookmarkPatch } from "@jeswr/solid-bookmark/pod";
-
-export const importSizeMessage =
-  "This import exceeds the size limit. Use an HTML export under 10 MB with up to 5,000 bookmarks and shorter titles, notes, descriptions, URLs, or tags.";
-export function bookmarkImport(html: string) {
-  const result = parseNetscapeBookmarks(html);
-  if (result.error === "file-too-large" || result.bookmarks.length > 5000)
-    throw new Error(importSizeMessage);
-  return result;
-}
+import { siteName } from "./links";
 
 export type BookmarkView = "all" | "unread" | "archived";
 export type BookmarkSort = "newest" | "oldest" | "title";
@@ -81,6 +72,11 @@ export function rebaseDraft(
 export function localDay(date: Date): string {
   return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
 }
+/** Capitals and accents don't matter in a search: "cafe" finds "Café". */
+const plain = (text: string) =>
+  text.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("en-GB");
+/** Kept: making one for every comparison takes most of the time of sorting thousands. */
+const byTitle = new Intl.Collator("en-GB");
 export function visibleBookmarks(
   items: readonly BookmarkItem[],
   filters: {
@@ -89,31 +85,49 @@ export function visibleBookmarks(
     tags: readonly string[];
     search: string;
     sort: BookmarkSort;
+    /** Only links to this site, as `siteName` writes it. */
+    site?: string | undefined;
   },
 ): BookmarkItem[] {
-  const terms = filters.search.toLocaleLowerCase("en-GB").split(/\s+/).filter(Boolean);
+  const terms = plain(filters.search).split(/\s+/).filter(Boolean);
   return items
     .filter(({ data }) => {
       if (filters.view === "unread" && data.archived) return false;
       if (filters.view === "archived" && !data.archived) return false;
       if (!filters.tags.every((tag) => data.tags?.includes(tag))) return false;
-      const haystack = [data.title, data.url, data.description, data.notes, ...(data.tags ?? [])]
-        .join(" ")
-        .toLocaleLowerCase("en-GB");
+      if (filters.site && siteName(data.url) !== filters.site) return false;
+      if (!terms.length) return true;
+      const haystack = plain(
+        [data.title, data.url, data.description, data.notes, ...(data.tags ?? [])].join(" "),
+      );
       return terms.every((term) => haystack.includes(term));
     })
     .sort((a, b) => {
       const order =
         filters.sort === "title"
-          ? bookmarkTitle(a.data).localeCompare(bookmarkTitle(b.data), "en-GB")
+          ? byTitle.compare(bookmarkTitle(a.data), bookmarkTitle(b.data))
           : ((a.data.created?.getTime() ?? 0) - (b.data.created?.getTime() ?? 0)) *
             (filters.sort === "newest" ? -1 : 1);
-      return order || a.id.localeCompare(b.id);
+      return order || byTitle.compare(a.id, b.id);
     });
 }
 export function bookmarkTags(items: readonly BookmarkItem[]): [string, number][] {
   const counts = new Map<string, number>();
   for (const { data } of items)
     for (const tag of new Set(data.tags ?? [])) counts.set(tag, (counts.get(tag) ?? 0) + 1);
-  return [...counts].sort(([a], [b]) => a.localeCompare(b, "en-GB"));
+  return [...counts].sort(([a], [b]) => byTitle.compare(a, b));
+}
+/** The most used tags, in order of name, with any of `chosen` that is in use. */
+export function commonTags(
+  tags: readonly [string, number][],
+  limit: number,
+  chosen: readonly string[],
+): [string, number][] {
+  const common = new Set(
+    [...tags]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, limit)
+      .map(([name]) => name),
+  );
+  return tags.filter(([name]) => common.has(name) || chosen.includes(name));
 }

@@ -10,7 +10,7 @@ import {
   IconButton,
 } from "@jeswr/suite-ui";
 import { Check, CheckSquare, Ellipsis, Pencil, Trash2, Undo2 } from "lucide-react";
-import type { CSSProperties } from "react";
+import { type CSSProperties, memo } from "react";
 import { formatDay } from "@/lib/dates";
 import { type BookmarkItem, bookmarkTitle, localDay } from "../lib/library";
 import { siteName, siteTile } from "../lib/links";
@@ -22,13 +22,16 @@ export interface RowActions {
   remove: (ids: string[]) => void;
   select: (id: string, selected: boolean) => void;
   toggleTag: (tag: string) => void;
+  toggleSite: (site: string) => void;
 }
 
-export function BookmarkRow({
+/** Drawn again only when something in it changes, so a long list stays quick. */
+export const BookmarkRow = memo(function BookmarkRow({
   item,
   terms,
   selected,
   activeTags,
+  siteActive,
   editable,
   actions,
 }: {
@@ -36,6 +39,7 @@ export function BookmarkRow({
   terms: readonly string[];
   selected: boolean;
   activeTags: readonly string[];
+  siteActive: boolean;
   editable: boolean;
   actions: RowActions;
 }) {
@@ -74,9 +78,15 @@ export function BookmarkRow({
           </a>
         </h2>
         <div className="bkm-meta">
-          <span className="bkm-site">
+          <button
+            type="button"
+            className="bkm-site"
+            title={`Show only ${siteName(data.url)}`}
+            aria-pressed={siteActive}
+            onClick={() => actions.toggleSite(siteName(data.url))}
+          >
             <Highlight text={siteName(data.url)} terms={terms} />
-          </span>
+          </button>
           {data.created && (
             <time dateTime={data.created.toISOString()}>{formatDay(localDay(data.created))}</time>
           )}
@@ -155,4 +165,4 @@ export function BookmarkRow({
       </div>
     </li>
   );
-}
+});

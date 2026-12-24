@@ -35,6 +35,7 @@ import {
   CheckSquare,
   Circle,
   Ellipsis,
+  PanelTop,
   Plus,
   RefreshCw,
   Tag,
@@ -53,6 +54,7 @@ import {
   type BookmarkView,
   bookmarkTags,
   bookmarkTitle,
+  commonTags,
   rebaseDraft,
   visibleBookmarks,
 } from "../lib/library";
@@ -71,13 +73,17 @@ import { BookmarkRow, type RowActions } from "./bookmark-row";
 import { Editor } from "./editor";
 import { ImportDialog } from "./import-dialog";
 import { QuickAdd } from "./quick-add";
+import { SaveButtonDialog } from "./save-button-dialog";
 import { fromSidebar, SideLink } from "./side-link";
 import { escapeSuggestionsFirst, TagField } from "./tag-field";
 import { TagManager } from "./tag-manager";
 import { type AddressMode, useUrlQuery } from "./use-url-query";
 
 const PAGE = 100;
-const plural = (count: number) => `${count} ${count === 1 ? "bookmark" : "bookmarks"}`;
+/** The sidebar starts with this many tags, the most used ones. */
+const TAGS = 20;
+const plural = (count: number) =>
+  `${count.toLocaleString("en-GB")} ${count === 1 ? "bookmark" : "bookmarks"}`;
 export function Library() {
   const store = useBookmarks();
   const snapshot = useBookmarkSnapshot();
@@ -85,8 +91,11 @@ export function Library() {
   const [query, setQuery] = useUrlQuery();
   // Searched words are not in the address, which the browser's history keeps after sign-out.
   const [search, setSearch] = useState("");
-  const filters = useMemo(() => ({ ...readFilters(query), search }), [query, search]);
+  /** Chosen by pressing a site's name in the list. Like searched words, it stays off the address. */
+  const [site, setSite] = useState<string>();
+  const filters = useMemo(() => ({ ...readFilters(query), search, site }), [query, search, site]);
   const { view, tags: chosen } = filters;
+  const [everyTag, setEveryTag] = useState(false);
   const [preferences, setPreferences] = useState(() => readPreferences(() => localStorage));
   const { sort, layout } = preferences;
   const [selecting, setSelecting] = useState(false);
@@ -96,7 +105,7 @@ export function Library() {
     { key: string; item: BookmarkItem; initial?: BookmarkDraft }[]
   >([]);
   const editor = editors[0];
-  const [dialog, setDialog] = useState<"import" | "tag" | "tags">();
+  const [dialog, setDialog] = useState<"import" | "tag" | "tags" | "button">();
   const [bulkTags, setBulkTags] = useState<string[]>([]);
   const [registrationHintDismissed, setRegistrationHintDismissed] = useState(false);
   const [filterNotice, setFilterNotice] = useState("");
@@ -108,21 +117,32 @@ export function Library() {
   /** Where j and k carry on from once the row that had focus has left the list. */
   const cursor = useRef(-1);
 
-  const matching = visibleBookmarks(snapshot.items, { ...filters, sort });
-  const terms = searchTerms(search);
-  const selection = selected.filter((id) => matching.some((item) => item.id === id));
-  const allTags = bookmarkTags(snapshot.items);
-  // Only tags that would still find something, counted within the current choice.
-  const tagChoices = bookmarkTags(
-    visibleBookmarks(snapshot.items, { ...filters, sort, search: "" }),
+  const { items } = snapshot;
+  const matching = useMemo(
+    () => visibleBookmarks(items, { ...filters, sort }),
+    [items, filters, sort],
   );
-  const filtered = view !== "all" || chosen.length > 0 || search !== "";
+  const terms = useMemo(() => searchTerms(search), [search]);
+  const selection = useMemo(() => {
+    if (!selected.length) return selected;
+    const shown = new Set(matching.map((item) => item.id));
+    return selected.filter((id) => shown.has(id));
+  }, [matching, selected]);
+  const selectedIds = useMemo(() => new Set(selection), [selection]);
+  const allTags = useMemo(() => bookmarkTags(items), [items]);
+  // Only tags that would still find something, counted within the current choice.
+  const tagChoices = useMemo(
+    () => bookmarkTags(visibleBookmarks(items, { ...filters, sort: "newest", search: "" })),
+    [items, filters],
+  );
+  const shownTags = everyTag ? tagChoices : commonTags(tagChoices, TAGS, chosen);
+  const filtered = view !== "all" || chosen.length > 0 || search !== "" || !!site;
   const editable = snapshot.status === "ready" && connection === "online";
   const unreadable = snapshot.skipped.filter(
     ({ reason }) => reason !== "not-found" && reason !== "not-rdf",
   ).length;
   const rateLimited = snapshot.skipped.some(({ reason }) => reason === "rate-limited");
-  const unread = snapshot.items.filter((item) => !item.data.archived).length;
+  const unread = useMemo(() => items.filter((item) => !item.data.archived).length, [items]);
   const views = [
     { key: "all", label: "All bookmarks", icon: Bookmark, count: snapshot.items.length },
     { key: "unread", label: "Unread", icon: Circle, count: unread },
@@ -143,7 +163,7 @@ export function Library() {
   }, [saving]);
 
   const filter = (
-    patch: Partial<LibraryFilters & { search: string }>,
+    patch: Partial<LibraryFilters & { search: string; site: string | undefined }>,
     mode: AddressMode = "push",
   ) => {
     const next = { ...filters, ...patch };
@@ -153,6 +173,7 @@ export function Library() {
       announcementTimer.current = setTimeout(() => setFilterNotice(plural(count)), 300);
     }
     setSearch(next.search);
+    setSite(next.site);
     setQuery(writeFilters(next), mode);
     setSelected([]);
     setLimit(PAGE);
@@ -190,9 +211,10 @@ export function Library() {
     });
   };
   const setRead = (ids: string[], read: boolean) => {
-    const changed = ids.filter(
-      (id) => (snapshot.items.find((item) => item.id === id)?.data.archived ?? false) !== read,
-    );
+    const wanted = new Set(ids);
+    const changed = snapshot.items
+      .filter(({ id, data }) => wanted.has(id) && (data.archived ?? false) !== read)
+      .map(({ id }) => id);
     if (!store || !changed.length) return;
     void store.edit(changed, { archived: read });
     setSelected([]);
@@ -217,16 +239,46 @@ export function Library() {
     const initial = rebaseDraft(draft, opening, now.data);
     setEditors((open) => [...open, { key: crypto.randomUUID(), item: now, initial }]);
   };
-  const actions: RowActions = {
+  const rowActions: RowActions = {
     edit,
     setRead,
     remove,
     toggleTag,
+    toggleSite: (name) => filter({ site: site === name ? undefined : name }),
     select: (id, on) => {
       setSelecting(true);
       setSelected(on ? [...selection, id] : selection.filter((item) => item !== id));
     },
   };
+  const latestActions = useRef(rowActions);
+  latestActions.current = rowActions;
+  /** The same object every time, so the rows need not be drawn again for it. */
+  const actions = useMemo<RowActions>(
+    () => ({
+      edit: (item) => latestActions.current.edit(item),
+      setRead: (ids, read) => latestActions.current.setRead(ids, read),
+      remove: (ids) => latestActions.current.remove(ids),
+      select: (id, on) => latestActions.current.select(id, on),
+      toggleTag: (tag) => latestActions.current.toggleTag(tag),
+      toggleSite: (name) => latestActions.current.toggleSite(name),
+    }),
+    [],
+  );
+  const more = useRef<HTMLButtonElement>(null);
+  const hasMore = matching.length > limit;
+  // The next ones are there before the end of the list is reached. The button stays for keyboards.
+  // `limit` starts it again after each step, for a screen taller than one step.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: see above
+  useEffect(() => {
+    if (!hasMore || !more.current || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      (entries) =>
+        entries.some((entry) => entry.isIntersecting) && setLimit((value) => value + PAGE),
+      { rootMargin: "1200px" },
+    );
+    observer.observe(more.current);
+    return () => observer.disconnect();
+  }, [hasMore, limit]);
   const exportFile = async () => {
     try {
       const blob = new Blob([serializeNetscapeBookmarks(snapshot.items.map((item) => item.data))], {
@@ -302,7 +354,7 @@ export function Library() {
       "Select bookmark",
       () => {
         const item = current();
-        if (item) actions.select(item.id, !selection.includes(item.id));
+        if (item) actions.select(item.id, !selectedIds.has(item.id));
       },
     ],
   ];
@@ -315,7 +367,8 @@ export function Library() {
       </Button>
       <nav aria-label="Bookmark views">
         {views.map(({ key, label, icon: Icon, count }) => {
-          const next = { view: key, tags: key === "all" ? [] : chosen };
+          const next =
+            key === "all" ? { view: key, tags: [], site: undefined } : { view: key, tags: chosen };
           return (
             <SideLink
               key={key}
@@ -340,7 +393,7 @@ export function Library() {
       </div>
       <nav aria-label="Bookmark tags">
         {tagChoices.length
-          ? tagChoices.map(([name, count]) => (
+          ? shownTags.map(([name, count]) => (
               <SideLink
                 key={name}
                 query={writeFilters({ view, tags: withTag(name) })}
@@ -358,6 +411,16 @@ export function Library() {
               </p>
             )}
       </nav>
+      {tagChoices.length > (everyTag ? TAGS : shownTags.length) && (
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-expanded={everyTag}
+          onClick={() => setEveryTag(!everyTag)}
+        >
+          {everyTag ? "Show fewer tags" : `Show all ${tagChoices.length} tags`}
+        </Button>
+      )}
     </div>
   );
   return (
@@ -419,6 +482,12 @@ export function Library() {
                 <ArrowDownToLine aria-hidden="true" />
                 Import
               </DropdownMenuItem>
+              {process.env.NEXT_PUBLIC_SUITE_TARGET !== "native" && (
+                <DropdownMenuItem onSelect={() => setDialog("button")}>
+                  <PanelTop aria-hidden="true" />
+                  Save from your browser
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem
                 disabled={!snapshot.items.length}
                 onSelect={() => void exportFile()}
@@ -443,6 +512,7 @@ export function Library() {
             filter({
               view: "all",
               tags: [],
+              site: undefined,
               search: item.data.url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, ""),
             })
           }
@@ -459,6 +529,20 @@ export function Library() {
               ? "Some bookmarks are missing. The pod is receiving too many requests. Try refreshing later."
               : `${unreadable} ${unreadable === 1 ? "item couldn't" : "items couldn't"} be read.`}
           </p>
+        )}
+        {snapshot.progress && (
+          <div className="bkm-notice">
+            <span>
+              Saved {snapshot.progress.done.toLocaleString("en-GB")} of{" "}
+              {plural(snapshot.progress.total)}. Keep this page open.
+            </span>
+            <progress
+              className="bkm-progress"
+              aria-label="Saving bookmarks"
+              value={snapshot.progress.done}
+              max={snapshot.progress.total}
+            />
+          </div>
         )}
         {snapshot.importRemaining > 0 && snapshot.saving === 0 && (
           <div className="bkm-notice" role="status">
@@ -499,7 +583,7 @@ export function Library() {
             </button>
           ))}
         </fieldset>
-        {(search || chosen.length > 0) && (
+        {(search || site || chosen.length > 0) && (
           <fieldset className="bkm-active-tags" aria-label="Filters">
             {search && (
               <button
@@ -509,6 +593,17 @@ export function Library() {
                 onClick={() => filter({ search: "" }, "replace")}
               >
                 “{search}”
+                <X size={14} aria-hidden="true" />
+              </button>
+            )}
+            {site && (
+              <button
+                type="button"
+                className="bkm-chip"
+                aria-label={`Stop showing only ${site}`}
+                onClick={() => filter({ site: undefined })}
+              >
+                {site}
                 <X size={14} aria-hidden="true" />
               </button>
             )}
@@ -577,14 +672,20 @@ export function Library() {
             </Button>
           </section>
         ) : (
-          (search || chosen.length > 0) &&
+          (search || site || chosen.length > 0) &&
           matching.length > 0 && <p className="bkm-muted">{plural(matching.length)}</p>
         )}
         <span className="sr-only bkm-filter-notice" role="status" aria-atomic="true">
           {filterNotice}
         </span>
         {snapshot.status === "loading" ? (
-          <LoadingSkeleton preset="list" label="Loading your bookmarks" />
+          matching.length ? (
+            <p className="bkm-muted" role="status">
+              Loading more bookmarks…
+            </p>
+          ) : (
+            <LoadingSkeleton preset="list" label="Loading your bookmarks" />
+          )
         ) : snapshot.status === "error" ? (
           <ErrorState error="unreachable" actions={{ retry: () => void store?.load() }}>
             <p>Couldn't refresh your bookmarks. Check your connection and try again.</p>
@@ -597,14 +698,14 @@ export function Library() {
               headingLevel={2}
               title="No bookmarks match"
               body={
-                view === "unread" && !chosen.length && !search
+                view === "unread" && !chosen.length && !search && !site
                   ? "You've read everything you saved."
                   : "Try another search, tag or view."
               }
               primaryAction={
                 <Button
                   variant="outline"
-                  onClick={() => filter({ view: "all", tags: [], search: "" })}
+                  onClick={() => filter({ view: "all", tags: [], search: "", site: undefined })}
                 >
                   Clear filters
                 </Button>
@@ -638,15 +739,17 @@ export function Library() {
               key={item.id}
               item={item}
               terms={terms}
-              selected={selection.includes(item.id)}
+              selected={selectedIds.has(item.id)}
               activeTags={chosen}
+              siteActive={site !== undefined}
               editable={editable}
               actions={actions}
             />
           ))}
         </ul>
-        {matching.length > limit && (
+        {hasMore && (
           <Button
+            ref={more}
             variant="outline"
             className="bkm-more"
             onClick={() => setLimit((value) => value + PAGE)}
@@ -676,6 +779,7 @@ export function Library() {
         />
       )}
       {dialog === "import" && <ImportDialog onClose={() => setDialog(undefined)} />}
+      {dialog === "button" && <SaveButtonDialog onClose={() => setDialog(undefined)} />}
       {dialog === "tags" && (
         <TagManager
           onClose={() => setDialog(undefined)}
