@@ -172,9 +172,15 @@ function Boards({ session }: { session: PodSession }) {
       const board = dirty.current.get(id);
       const kept = board && drafts?.write(board, podPictures.current.get(id));
       if (!board) drafts?.remove(id);
+      // The copy from before the board had an address goes once this one is stored or not needed.
+      const first = firstIds.current.get(id);
+      if (first && (!board || kept === true)) {
+        drafts?.remove(first);
+        unkept.current.delete(first);
+      }
       if (!board || kept) {
         unkept.current.delete(id);
-        return kept !== "fenced";
+        return;
       }
       unkept.current.add(id);
       toast.error(
@@ -183,7 +189,6 @@ function Boards({ session }: { session: PodSession }) {
           : "This browser could not retain your unsaved board. Export a copy before closing.",
         { id: "whiteboard-storage" },
       );
-      return false;
     },
     [drafts],
   );
@@ -243,9 +248,8 @@ function Boards({ session }: { session: PodSession }) {
       if (drawn !== sent) {
         dirty.current.set(saved.id, saved);
         pendingFields.current.set(saved.id, new Set(["scene"]));
-        // Until the newer strokes are stored, the first copy is the only one.
-        if (keep(saved.id)) keep(id);
-      } else keep(id);
+      }
+      keep(saved.id);
       arrived.current.set(saved.id, saved);
       if (!live.current) return;
       // Together, so an open board never goes missing and closes its editor.
