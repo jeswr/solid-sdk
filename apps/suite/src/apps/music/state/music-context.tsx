@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { toast } from "@jeswr/suite-ui";
 import {
@@ -13,6 +14,7 @@ import {
 } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
+import { reportUnsaved, type Unsaved } from "@/shell/lib/unsaved";
 import { ensureSample } from "../demo/sample";
 import {
   type AlbumDetails,
@@ -67,7 +69,20 @@ export interface MusicSnapshot {
   libraryError?: unknown;
 }
 type Patch = (snapshot: MusicSnapshot) => MusicSnapshot;
+type Work = (current: MusicSnapshot) => Promise<ConfirmedWrite> | Promise<void>;
 type ConfirmedWrite = { apply: Patch; document?: Pick<MusicDocument, "url" | "etag"> };
+/** What a change is about, for someone who has left Music when it fails. */
+interface Subject extends Pick<Unsaved, "what" | "act"> {
+  id: string;
+  /** Its content, compared before another try so that a newer change is never replaced. */
+  seen: (snapshot: MusicSnapshot) => unknown;
+  /** Whether an earlier try got there after all. Default: `seen` is what the change makes it. */
+  there?: (snapshot: MusicSnapshot) => boolean;
+}
+const playlistContent = (id: string) => (snapshot: MusicSnapshot) => {
+  const found = snapshot.playlists.find((playlist) => playlist.id === id);
+  return found && [found.name, found.description, found.tracks];
+};
 type State = {
   status: "loading" | "ready" | "empty" | "error";
   snapshot?: MusicSnapshot;
@@ -107,6 +122,7 @@ interface MusicContextValue extends State {
 /** Takes a change back. It rejects when that could not be saved. */
 export type Undo = () => Promise<void>;
 const Context = createContext<MusicContextValue | undefined>(undefined);
+const named = (kind: string, name: string | undefined) => (name ? `${kind} ${name}` : kind);
 export function optimisticPlaylist(
   snapshot: MusicSnapshot,
   id: string,
@@ -150,6 +166,8 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
   const olderRequest = useRef<Promise<void> | undefined>(undefined);
   const dirty = useRef(false);
   const reconciliationPending = useRef(false);
+  /** The content that the last successful retry left, by subject, and which change it was. */
+  const retried = useRef(new Map<string, { at: number; content: string | undefined }>());
   const publish = useCallback(() => {
     if (!mounted.current || !baseline.current) return;
     const snapshot = patches.current.reduce((value, patch) => patch.apply(value), baseline.current);
@@ -332,9 +350,61 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
     baseline.current = next;
   }
 
+  /** What to tell someone who has left Music, with the way to try again. */
+  function lost(
+    subject: Subject,
+    change: { at: number; base: MusicSnapshot; apply: Patch; work: Work },
+    error: unknown,
+  ): Unsaved {
+    const { id, what, act, seen, there } = subject;
+    const unsaved: Unsaved = { app: "Music", what, ...(act && { act }) };
+    if (error instanceof MusicWriteError && error.status === 412)
+      return { ...unsaved, changed: true };
+    if (error instanceof OwnedRecordingConflictError || error instanceof ShownError)
+      return { ...unsaved, detail: error.message };
+    const { at, base, apply, work } = change;
+    const content = (snapshot: MusicSnapshot) => JSON.stringify(seen(snapshot));
+    const load = async () => {
+      const { snapshot } = await read();
+      if (snapshot.libraryError) throw snapshot.libraryError;
+      baseline.current = snapshot;
+      return snapshot;
+    };
+    return {
+      ...unsaved,
+      async retry() {
+        const task = serial.current.then(async () => {
+          const snapshot = await load();
+          const now = content(snapshot);
+          const before = content(base);
+          const wanted = content(apply(base));
+          if (there ? there(snapshot) : wanted !== before && now === wanted) return;
+          const last = retried.current.get(id);
+          if (now !== (last && last.at < at ? last.content : before))
+            throw new MusicWriteError(412, null);
+          try {
+            confirm((await work(snapshot)) ?? { apply });
+          } catch (cause) {
+            if (!(cause instanceof LikedSyncPendingError)) throw cause;
+          }
+          await load().then(
+            (saved) => retried.current.set(id, { at, content: content(saved) }),
+            () => {},
+          );
+        });
+        serial.current = task.catch(() => undefined);
+        return task.then(
+          () => undefined,
+          (cause: unknown) => lost(subject, change, cause),
+        );
+      },
+    };
+  }
+
   function mutate(
+    subject: Subject,
     apply: Patch,
-    work: (current: MusicSnapshot) => Promise<ConfirmedWrite> | Promise<void>,
+    work: Work,
     success: string | (() => string),
     playlistId?: string,
     positional = false,
@@ -346,12 +416,19 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
     publish();
     const task = serial.current.then(async () => {
       // A failed earlier edit invalidates positions captured from its optimistic order.
-      if (!patches.current.some((patch) => patch.id === id)) return false;
+      const base = baseline.current;
+      const tell = (error: unknown) => {
+        if (base) reportUnsaved(session, lost(subject, { at: id, base, apply, work }, error));
+      };
+      if (!patches.current.some((patch) => patch.id === id)) {
+        if (!mounted.current) tell(undefined);
+        return false;
+      }
       let ok = false;
       let message = typeof success === "string" ? success : "";
       try {
-        if (!baseline.current) throw new Error("Music is unavailable");
-        const committed = await work(baseline.current);
+        if (!base) throw new Error("Music is unavailable");
+        const committed = await work(base);
         confirm(committed ?? { apply });
         ok = true;
         message = typeof success === "string" ? success : success();
@@ -371,6 +448,7 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
             patches.current = patches.current.filter((patch) => patch.positionalFor !== playlistId);
             message += " Queued song moves and removals were cancelled; please try them again.";
           }
+          if (!mounted.current) tell(error);
         }
         if (mounted.current) toast.error(message);
       }
@@ -412,7 +490,14 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
           ),
         },
       });
+      const track = (snapshot?: MusicSnapshot) =>
+        snapshot?.library.tracks.find((track) => track.id === id);
       void mutate(
+        {
+          id,
+          what: named("song", track(baseline.current)?.title),
+          seen: (snapshot) => track(snapshot)?.loved ?? false,
+        },
         apply,
         async (snapshot) => {
           const document = await setLiked(
@@ -429,14 +514,21 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
     },
     async create(name, description) {
       let id: string | undefined;
+      const key = crypto.randomUUID();
       const created = await mutate(
+        {
+          id: key,
+          what: named("playlist", name),
+          seen: () => undefined,
+          there: (snapshot) => snapshot.playlists.some((playlist) => playlist.id.includes(key)),
+        },
         (snapshot) => snapshot,
         async () => {
           await provision(session.fetch, session.storageUrl, session);
           const playlist = await createPlaylist(
             session.fetch,
             session.storageUrl,
-            crypto.randomUUID(),
+            key,
             name,
             description,
           );
@@ -469,6 +561,11 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
       )
         return Promise.resolve(true);
       return mutate(
+        {
+          id: playlist.id,
+          what: named("playlist", playlist.name),
+          seen: playlistContent(playlist.id),
+        },
         (snapshot) => optimisticPlaylist(snapshot, playlist.id, edit),
         async (snapshot) => {
           const current = snapshot.playlists.find((p) => p.id === playlist.id) ?? playlist;
@@ -503,6 +600,12 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
     async remove(playlist) {
       let deleted: DeletedPlaylist | undefined;
       const ok = await mutate(
+        {
+          id: playlist.id,
+          what: named("playlist", playlist.name),
+          act: "delete",
+          seen: playlistContent(playlist.id),
+        },
         (snapshot) => ({
           ...snapshot,
           playlists: snapshot.playlists.filter((p) => p.id !== playlist.id),
@@ -521,6 +624,13 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
       const kept = deleted;
       return async () => {
         const restored = await mutate(
+          {
+            id: playlist.id,
+            what: named("playlist", playlist.name),
+            act: "put back",
+            seen: playlistContent(playlist.id),
+            there: (snapshot) => snapshot.playlists.some(({ id }) => id === playlist.id),
+          },
           (snapshot) => snapshot,
           async () => {
             const back = await restorePlaylist(session.fetch, session.storageUrl, kept);
@@ -536,6 +646,11 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
     artwork(enabled) {
       const preference = { artwork: enabled ? ("hot-link" as const) : ("none" as const) };
       void mutate(
+        {
+          id: "artwork",
+          what: "artwork preference",
+          seen: ({ preferences }) => preferences.value.artwork,
+        },
         (snapshot) => ({
           ...snapshot,
           preferences: { ...snapshot.preferences, value: preference },
@@ -558,7 +673,15 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
           : current.some((entry) => entry.id === saving.id)
             ? current.map((entry) => (entry.id === saving.id ? saving : entry))
             : [...current, saving];
+      const entry = (snapshot?: MusicSnapshot) =>
+        snapshot?.smart?.playlists.find(({ id }) => id === playlist.id);
       return mutate(
+        {
+          id: playlist.id,
+          what: named("smart playlist", (saving ?? entry(baseline.current))?.name),
+          ...(!saving && { act: "delete" }),
+          seen: entry,
+        },
         (snapshot) => ({
           ...snapshot,
           smart: snapshot.smart && {
@@ -579,21 +702,34 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
       );
     },
     editTrack(id, details) {
+      const track = (snapshot?: MusicSnapshot) =>
+        snapshot?.library.tracks.find((track) => track.id === id);
+      const seen = (snapshot: MusicSnapshot) => {
+        const now = track(snapshot);
+        return now && [now.title, now.artist, now.albumTitle, now.genre];
+      };
       return mutate(
+        { id, what: named("song", track(baseline.current)?.title), seen },
         (snapshot) => snapshot,
         (snapshot) => editTrack(session.fetch, session.storageUrl, snapshot.library, id, details),
         "Song details saved",
       );
     },
     editAlbum(id, details) {
+      const album = (snapshot?: MusicSnapshot) =>
+        snapshot?.library.albums.find((album) => album.id === id);
       return mutate(
+        { id, what: named("album", album(baseline.current)?.title), seen: album },
         (snapshot) => snapshot,
         () => editAlbum(session.fetch, session.storageUrl, id, details),
         "Album details saved",
       );
     },
     renameArtist(id, name) {
+      const artist = (snapshot?: MusicSnapshot) =>
+        snapshot?.library.artists.find((artist) => artist.id === id);
       return mutate(
+        { id, what: named("artist", artist(baseline.current)?.name), seen: artist },
         (snapshot) => snapshot,
         () => renameArtist(session.fetch, session.storageUrl, id, name),
         "Artist renamed",
@@ -601,7 +737,18 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
     },
     removeTracks(ids) {
       const removed = new Set(ids);
+      const tracks = (snapshot?: MusicSnapshot) =>
+        snapshot?.library.tracks.filter((track) => removed.has(track.id));
       return mutate(
+        {
+          id: ids.join(" "),
+          what:
+            removed.size === 1
+              ? named("song", tracks(baseline.current)?.[0]?.title)
+              : `${removed.size} songs`,
+          act: "delete",
+          seen: tracks,
+        },
         (snapshot) => ({
           ...snapshot,
           library: {
@@ -617,6 +764,8 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
       let result: OwnedUploadResult | false = false;
       const ok = await uninterrupted(() =>
         mutate(
+          // Uploading again finds a song that an earlier try had already added.
+          { id: file.name, what: named("song", file.name), seen: () => undefined },
           (snapshot) => snapshot,
           async () => {
             result = await uploadMusicFile(session.fetch, session.storageUrl, file, session);
@@ -631,6 +780,7 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
     },
     fromDrive(url) {
       return mutate(
+        { id: url, what: "song from Drive", seen: () => undefined },
         (snapshot) => snapshot,
         async () => {
           await addDriveAudio(session.fetch, session.storageUrl, url, session);
@@ -648,6 +798,15 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
           await provision(session.fetch, session.storageUrl, session);
           return saveScrobbles(session.fetch, session.storageUrl, plan, onProgress);
         });
+      } catch (error) {
+        // While Music is open the import dialog says so.
+        if (!mounted.current)
+          reportUnsaved(session, {
+            app: "Music",
+            what: "imported listens",
+            detail: "What was saved already is kept. Open Music and import the same file again.",
+          });
+        throw error;
       } finally {
         // Months saved before a failure are kept, so show them either way.
         await refresh();

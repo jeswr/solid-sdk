@@ -46,7 +46,7 @@ async function setup() {
   const send = async <T>(write: () => T) => {
     await Promise.resolve();
     if (at.mode === "offline") throw new Error("offline");
-    if (at.mode === "private?") throw new PlacesPrivacyError("shared");
+    if (at.mode === "private?") throw new PlacesPrivacyError();
     const result = write();
     if (at.mode === "answer lost") throw new Error("lost");
     return result;

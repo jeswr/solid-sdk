@@ -48,7 +48,7 @@ function pod() {
   const send = async <T>(write: () => T): Promise<T> => {
     await Promise.resolve();
     if (at.mode === "offline") throw new UnconfirmedWriteError(new Error("offline"));
-    if (at.mode === "private?") throw new TripsPrivacyError("shared");
+    if (at.mode === "private?") throw new TripsPrivacyError("shared", "shared");
     const result = write();
     if (at.mode === "answer lost") throw new UnconfirmedWriteError(new Error("lost"));
     return result;

@@ -20,7 +20,7 @@ export function UnsavedNotices() {
       ownUnsaved(() => {
         const { active, getActiveAccount } = latest.current;
         // The rendered account can lag a switch that React has not committed yet.
-        return getActiveAccount ? getActiveAccount() : active;
+        return getActiveAccount ? getActiveAccount() : (active ?? undefined);
       }),
     [webId, storageUrl],
   );

@@ -12,7 +12,7 @@ export interface Unsaved {
   /** What was changed, to follow "your": `trip Lisbon`. */
   what: string;
   /** What was being done to it. Default `save`. */
-  act?: keyof typeof DONE;
+  act?: keyof typeof DONE | undefined;
   /** Newer data is there now, so the change was refused. It can't be tried again. */
   changed?: boolean;
   /** What the person can do about it, when trying again is not enough. */
