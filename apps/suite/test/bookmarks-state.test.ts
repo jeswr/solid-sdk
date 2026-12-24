@@ -412,6 +412,15 @@ describe("optimistic bookmark library", () => {
     // Straight after: too soon to draw again.
     arrive?.([first, record("two")]);
     expect(store.getSnapshot()).toMatchObject({ status: "loading", items: [{ id: first.url }] });
+    expect(store.getSnapshot().items).toHaveLength(1);
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 600);
+    arrive?.([first, record("two")]);
+    expect(store.getSnapshot().items).toHaveLength(2);
+    // Each time it waits longer than the last.
+    clock.mockReturnValue(Date.now() + 600);
+    arrive?.([first]);
+    expect(store.getSnapshot().items).toHaveLength(2);
+    clock.mockRestore();
     const item = store.getSnapshot().items[0];
     rest.resolve({ items: [first, record("two")], skipped: [] });
     await loading;
