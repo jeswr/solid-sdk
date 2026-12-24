@@ -175,10 +175,7 @@ export function TripPage({
         )}
         add={(day) => book({ day })}
         disabled={connection.disabled}
-        write={(change) => {
-          const now = state.getSnapshot().trips.find(({ id }) => id === state.resolveId(trip.id));
-          state.edit(trip.id, { notes: change((now ?? trip).notes) });
-        }}
+        write={(change) => state.editNotes(trip.id, change)}
       />
       {mapping && (
         <TripMap

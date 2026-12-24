@@ -296,3 +296,34 @@ it("opens the form for a new booking or trip again when it couldn't be added", a
   await wait();
   expect(offers()).toHaveLength(0);
 });
+
+// Two ticks waiting for the pod used to put the notes back as this page had read them.
+it("ticks the packing list without undoing what another device wrote in the notes", async () => {
+  await leave();
+  const notes = "Clothes\n- [ ] Hat\n- [ ] Socks\n\nBathroom\n- [ ] Soap";
+  const [trip] = (await other.load()).trips;
+  const seen = await other.saveTrip({ ...(trip as Trip), notes });
+  await mount(h(TripsApp));
+  await wait();
+  await other.saveTrip({ ...seen, notes: `Bring cash\n- [ ] Map\n${notes}` });
+  const tick = (name: string) => {
+    const label = [...document.querySelectorAll("label")].find((item) => item.textContent === name);
+    return click(document.getElementById(label?.htmlFor as string) as HTMLElement);
+  };
+  await tick("Hat");
+  await tick("Soap");
+  await wait();
+  expect((await other.load()).trips[0]?.notes).toBe(
+    "Bring cash\n- [ ] Map\nClothes\n- [x] Hat\n- [ ] Socks\n\nBathroom\n- [x] Soap",
+  );
+  expect(toasts().join()).not.toContain("Couldn't save");
+  // Editing something else about the trip leaves the list as it is.
+  await choose("More actions for this trip", "Edit trip");
+  await type("Trip name", "Lisboa");
+  await press("Save changes");
+  await wait();
+  expect((await other.load()).trips[0]).toMatchObject({
+    name: "Lisboa",
+    notes: "Bring cash\n- [ ] Map\nClothes\n- [x] Hat\n- [ ] Socks\n\nBathroom\n- [x] Soap",
+  });
+});

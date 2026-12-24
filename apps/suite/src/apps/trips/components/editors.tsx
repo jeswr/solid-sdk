@@ -38,7 +38,7 @@ import {
   twoClocks,
   zoneCity,
 } from "../lib/booking-form";
-import { readNotes, writeNotes } from "../lib/packing";
+import { readNotes, writeText } from "../lib/packing";
 import { useTrips } from "../state/trips-context";
 import { bookingInput } from "../state/trips-state";
 
@@ -144,7 +144,7 @@ export function TripEditor({
               destination: place || undefined,
               startDate: start,
               endDate: end,
-              notes: writeNotes(notes, readNotes(trip?.notes).packing),
+              notes: writeText(trip?.notes, notes),
               cover: cover.trim() || undefined,
             };
             const refused =

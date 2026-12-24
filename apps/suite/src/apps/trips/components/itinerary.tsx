@@ -6,7 +6,7 @@ import { ChevronDown, Plus } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { plainTextLinks } from "@/lib/plain-text-links";
 import { placeOf } from "../lib/calendar-entries";
-import { readNotes, writeNotes } from "../lib/packing";
+import { readNotes } from "../lib/packing";
 import { clock, countdown, localDay, longDay, shortDay, upcoming } from "../lib/when";
 import { BookingCard, Confirmation, MapLink, NEXT_ID } from "./booking-card";
 import { PackingList } from "./packing-list";
@@ -52,22 +52,11 @@ export function Itinerary({
       actions={actions?.(moment.item)}
     />
   );
-  const { text, packing } = readNotes(trip.notes);
+  const { text } = readNotes(trip.notes);
   const extras = (
     <>
       {text && <p className="tr-notes">{plainTextLinks(text)}</p>}
-      <PackingList
-        items={packing}
-        disabled={disabled}
-        change={
-          write &&
-          ((edit) =>
-            write((notes) => {
-              const now = readNotes(notes);
-              return writeNotes(now.text, edit(now.packing));
-            }))
-        }
-      />
+      <PackingList notes={trip.notes} disabled={disabled} change={write} />
     </>
   );
   // Someone on their way looks for today. A journey that began yesterday is still under way.

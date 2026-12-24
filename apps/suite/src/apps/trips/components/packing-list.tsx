@@ -3,35 +3,51 @@
 import { Button, Checkbox, IconButton, Input, Label, toast } from "@jeswr/suite-ui";
 import { X } from "lucide-react";
 import { useId, useRef, useState } from "react";
-import { MAX_ITEM, type PackingItem, packingFrom } from "../lib/packing";
+import {
+  addItems,
+  MAX_ITEM,
+  packingFrom,
+  putItemBack,
+  readNotes,
+  removeItem,
+  tickItem,
+} from "../lib/packing";
 
 export function PackingList({
-  items,
+  notes,
   change,
   disabled = false,
 }: {
-  items: readonly PackingItem[];
-  /** Is handed the list as it is by then, which an undo pressed later needs. */
-  change?: ((next: (now: readonly PackingItem[]) => readonly PackingItem[]) => void) | undefined;
+  /** The trip's notes, which hold the list. */
+  notes: string | undefined;
+  /** Hands over what changes the notes as they are by the time they are saved. */
+  change?: ((next: (now: string | undefined) => string | undefined) => void) | undefined;
   disabled?: boolean;
 }) {
   const ids = useId();
   const [typed, setTyped] = useState("");
   const input = useRef<HTMLInputElement>(null);
+  const items = readNotes(notes).packing;
   if (!change && !items.length) return null;
   const packed = items.filter(({ done }) => done).length;
   const add = (text: string) => {
     const more = packingFrom(text);
-    if (more.length) change?.((now) => [...now, ...more]);
+    if (more.length) change?.((now) => addItems(now, more));
     setTyped("");
   };
-  const remove = (item: PackingItem, at: number) => {
-    change?.((now) => now.filter((_, index) => index !== at));
+  /** Which item it is, however far the list has moved by the time it is saved. */
+  const refTo = (at: number) => {
+    const { text } = items[at] as (typeof items)[number];
+    return { text, nth: items.slice(0, at).filter((item) => item.text === text).length };
+  };
+  const remove = (at: number) => {
+    const item = refTo(at);
+    change?.((now) => removeItem(now, item));
     input.current?.focus();
     toast(`Removed '${item.text}'`, {
       action: {
         label: "Undo",
-        onClick: () => change?.((now) => [...now.slice(0, at), item, ...now.slice(at)]),
+        onClick: () => change?.((now) => putItemBack(now, notes, item)),
       },
     });
   };
@@ -56,13 +72,10 @@ export function PackingList({
                 id={`${ids}-${at}`}
                 checked={item.done}
                 disabled={!change || disabled}
-                onCheckedChange={(value) =>
-                  change?.((now) =>
-                    now.map((old, index) =>
-                      index === at ? { ...old, done: value === true } : old,
-                    ),
-                  )
-                }
+                onCheckedChange={(value) => {
+                  const ref = refTo(at);
+                  change?.((now) => tickItem(now, ref, value === true));
+                }}
               />
               <Label htmlFor={`${ids}-${at}`}>{item.text}</Label>
               {change && (
@@ -70,7 +83,7 @@ export function PackingList({
                   variant="ghost"
                   label={`Remove ${item.text}`}
                   disabled={disabled}
-                  onClick={() => remove(item, at)}
+                  onClick={() => remove(at)}
                 >
                   <X size={16} aria-hidden="true" />
                 </IconButton>

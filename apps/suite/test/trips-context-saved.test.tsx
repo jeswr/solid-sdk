@@ -34,13 +34,18 @@ const trip = {
   name: "Porto",
   startDate: "2027-01-01",
   endDate: "2027-01-03",
-  reservations: [],
+  reservations: ["https://ana.example/trips/reservations/r.ttl#it"],
 };
+const booking = { id: trip.reservations[0], kind: "FoodEstablishmentReservation", title: "Lunch" };
 type Opened = Awaited<ReturnType<typeof openTrips>>;
 const opened = (name = "Porto") =>
   ({
-    store: { saveTrip: vi.fn(async (value: object) => ({ ...value })), readers: () => undefined },
-    snapshot: { trips: [{ ...trip, name, etag: "1" }], reservations: [] },
+    store: {
+      saveTrip: vi.fn(async (value: object) => ({ ...value })),
+      updateReservation: vi.fn(async (item: object, input: object) => ({ ...item, ...input })),
+      readers: () => undefined,
+    },
+    snapshot: { trips: [{ ...trip, name, etag: "1" }], reservations: [booking] },
   }) as unknown as Opened;
 const gone = new TypeError("fetch failed");
 
@@ -72,6 +77,17 @@ function Shown() {
       </button>
       <button type="button" onClick={() => state.edit(trip.id, { name: "Faro" })}>
         Rename
+      </button>
+      <button
+        type="button"
+        onClick={() =>
+          state.editBooking(booking.id as string, {
+            kind: "FoodEstablishmentReservation",
+            title: "Tea",
+          })
+        }
+      >
+        Rebook
       </button>
     </>
   );
@@ -147,6 +163,14 @@ it("keeps up with what is saved, and not with what isn't yet", async () => {
   expect(localStorage.getItem(key)).toContain("Porto");
   await act(async () => settle({ ...trip, name: "Faro", etag: "2" }));
   expect(localStorage.getItem(key)).toContain("Faro");
+});
+it("keeps up with a booking that is changed while its trip stays as it is", async () => {
+  vi.mocked(openTrips).mockResolvedValue(opened());
+  await show();
+  expect(localStorage.getItem(key)).toContain("Lunch");
+  await press("Rebook");
+  expect(localStorage.getItem(key)).toContain("Tea");
+  expect(localStorage.getItem(key)).not.toContain("Lunch");
 });
 it("shows no copy when the pod answers with a refusal", async () => {
   vi.mocked(openTrips).mockResolvedValueOnce(opened()).mockRejectedValue(new Error("403"));
