@@ -856,7 +856,7 @@ export const scenarioSchema = z.strictObject({
       subject: slug,
       reader: slug,
       index: slug,
-      purpose: iri,
+      purpose: z.union([iri, z.array(iri).min(1)]),
       claimTypes: strings,
       expired: z.boolean().optional(),
       businessOnly: z.boolean().optional(),

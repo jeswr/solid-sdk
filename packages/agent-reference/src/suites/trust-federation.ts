@@ -15,7 +15,8 @@ export interface FederationPolicy {
   readonly anchor: string;
   readonly keys: readonly PublicKeyRecord[];
   readonly subject: string;
-  readonly purpose: string;
+  /** Every purpose the chain is relied on for. Each statement in the chain must cover them all. */
+  readonly purpose: string | readonly string[];
   readonly claimTypes: readonly string[];
   readonly expectedSubjectKey: string;
 }
@@ -136,7 +137,7 @@ export async function verifyFederationChain(
     if (answers.some(({ status }) => status !== undefined && status !== "authorized"))
       return { ok: false, reason: "status-withdrawn", path, answers };
     if (
-      !purposes.every((p) => p.includes(policy.purpose)) ||
+      !purposes.every((p) => [policy.purpose].flat().every((purpose) => p.includes(purpose))) ||
       !claims.every((c) => policy.claimTypes.every((t) => c.includes(t)))
     )
       return { ok: false, reason: "source-not-authoritative", path, answers };
@@ -217,9 +218,14 @@ export class PresentedFederationResolver extends TrustResolver {
   override resolveSource(input: Parameters<TrustResolver["resolveSource"]>[0]): Resolution {
     if (input.source !== this.policy.subject) return super.resolveSource(input);
     const question = "Is the presented lender authoritative for this statement?";
+    // The chain was verified for stated purposes only, so a use for another, or for none stated,
+    // is outside it.
+    const covered =
+      this.policy.claimTypes.includes(input.claimType) &&
+      input.purpose !== undefined &&
+      [this.policy.purpose].flat().includes(input.purpose);
     return (
-      this.blockedBy(input.source, question, input.at) ??
-      this.result(question, input.at, this.policy.claimTypes.includes(input.claimType))
+      this.blockedBy(input.source, question, input.at) ?? this.result(question, input.at, covered)
     );
   }
   override resolveRecipient(input: Parameters<TrustResolver["resolveRecipient"]>[0]): Resolution {

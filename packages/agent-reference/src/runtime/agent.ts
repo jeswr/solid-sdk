@@ -4210,8 +4210,10 @@ export class AgentRuntime {
           at: this.now(),
         };
         return (
-          (gate.resolver?.resolveSource(query) ?? this.trust.assessSource(query)).outcome ===
-            "accepted" &&
+          (
+            gate.resolver?.resolveSource({ ...query, purpose: input.purpose }) ??
+            this.trust.assessSource(query)
+          ).outcome === "accepted" &&
           (!gate.claimSources?.[claimType] || gate.claimSources[claimType].includes(source))
         );
       },

@@ -118,14 +118,27 @@ it("expires a previously presented chain before another source or recipient deci
       source: policy.subject,
       claimType: "mortgage.product",
       at,
+      purpose: input.purpose,
     }).outcome,
   ).toBe("accepted");
+  // The federation answers for one purpose: a use for another, or for none stated, is outside it.
+  const relied = (purpose?: string) =>
+    resolver.resolveSource({
+      evaluator: "urn:sam-agent",
+      source: policy.subject,
+      claimType: "mortgage.product",
+      at,
+      purpose,
+    }).outcome;
+  expect(relied()).toBe("not-accepted");
+  expect(relied("urn:purpose:marketing")).toBe("not-accepted");
   expect(
     resolver.resolveSource({
       evaluator: "urn:sam-agent",
       source: policy.subject,
       claimType: "mortgage.product",
       at: "2026-11-15T09:00:00Z",
+      purpose: input.purpose,
     }).outcome,
   ).toBe("unresolved");
   expect(
@@ -179,6 +192,7 @@ it.each([
       source: input.subject.id,
       claimType: "mortgage.product",
       at,
+      purpose: input.purpose,
     });
   const recipient = (party = input.subject.id) =>
     resolver.resolveRecipient({

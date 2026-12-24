@@ -2234,6 +2234,7 @@ export class OutboundGate {
               claimType,
               subject: item.subject,
               at: this.deps.now(),
+              purpose: scope.purpose,
             }).outcome ?? "accepted") === "accepted",
         );
         if (!reading && !letter && !taskItems.some((i) => i.kind === "content")) {
@@ -2256,6 +2257,7 @@ export class OutboundGate {
               claimType,
               subject: reading?.subject,
               at: this.deps.now(),
+              purpose: scope.purpose,
             }).outcome ?? "accepted") === "accepted",
         );
         const requestSource = letter?.source ?? acceptedSources[0] ?? original?.source ?? "unknown";
