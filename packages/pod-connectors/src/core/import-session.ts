@@ -14,6 +14,7 @@ import {
   SampleRefusedError,
 } from "./errors.js";
 import { copyDataset, mergeItems } from "./incremental.js";
+import type { PageSession } from "./paged.js";
 import { registrationsFor } from "./pod-writer.js";
 import {
   isStrongEtag,
@@ -55,6 +56,19 @@ const active = new Set<string>();
 /** Run provenance is a bounded summary; documents retain every item origin. */
 export const MAX_RUN_SOURCES = 1_000;
 
+/** A short stand-in for a long text, to tell whether it has changed. */
+function fingerprint(text: string): number {
+  let [a, b] = [0xdeadbeef, 0x41c6ce57];
+  for (let at = 0; at < text.length; at++) {
+    const code = text.charCodeAt(at);
+    a = Math.imul(a ^ code, 2654435761);
+    b = Math.imul(b ^ code, 1597334677);
+  }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return 4294967296 * (b & 0x1fffff) + (a >>> 0);
+}
+
 /** What an import did with the records a person would count: films, trips, messages. */
 export interface RecordCounts {
   readonly added: number;
@@ -66,7 +80,6 @@ export interface RecordCounts {
 const HOLDERS: ReadonlySet<string> = new Set(["http://www.w3.org/2006/vcard/ns#AddressBook"]);
 const { namedNode, quad } = DataFactory;
 const RDF_TYPE = namedNode("http://www.w3.org/1999/02/22-rdf-syntax-ns#type");
-const GENERATED_BY = namedNode(`${PROV}wasGeneratedBy`);
 /**
  * What each of these subjects says, without where it came from. Read in one pass: asking a large
  * store about one subject takes time in proportion to the whole store.
@@ -179,9 +192,9 @@ export function createImportSession(
   const registrations = new Map<string, TypeRegistrationRequest>();
   // Retain one counter per document, never identifiers for every imported subject.
   const itemCounts = new Map<string, number>();
-  /** One tally per document of the records it is for. */
-  const recordCounts = new Map<string, { added: number; updated: number; unchanged: number }>();
-  /** Tally each record on the first write of this run that holds it. */
+  /** By document, the records it is for: what each said before this run, and says now. */
+  const recordCounts = new Map<string, Map<string, { readonly before?: number; now: number }>>();
+  /** An import can write one record several times, so only its first and last state count. */
   function tally(
     url: string,
     classes: readonly string[],
@@ -189,21 +202,26 @@ export function createImportSession(
     before: DatasetCore | undefined,
     after: DatasetCore,
   ) {
-    const total = recordCounts.get(url) ?? { added: 0, updated: 0, unchanged: 0 };
-    recordCounts.set(url, total);
+    const known = recordCounts.get(url) ?? new Map();
+    recordCounts.set(url, known);
     const main = classes.filter((name) => !HOLDERS.has(name)).map((name) => namedNode(name));
     const counted = new Set<string>();
     for (const subject of records)
       if (main.some((type) => after.has(quad(namedNode(subject), RDF_TYPE, type))))
         counted.add(subject);
-    const stored = before && statements(before, counted);
-    const now = stored?.size ? statements(after, counted) : undefined;
-    const run = namedNode(activityUrl);
-    for (const subject of counted)
-      if (!stored?.has(subject)) total.added++;
-      else if (before?.has(quad(namedNode(subject), GENERATED_BY, run))) continue;
-      else if (stored.get(subject) === now?.get(subject)) total.unchanged++;
-      else total.updated++;
+    const first = new Set([...counted].filter((subject) => !known.has(subject)));
+    const stored = before && first.size ? statements(before, first) : undefined;
+    for (const [subject, now] of statements(after, counted)) {
+      const record = known.get(subject);
+      if (record) record.now = fingerprint(now);
+      else {
+        const was = stored?.get(subject);
+        known.set(subject, {
+          ...(was !== undefined && { before: fingerprint(was) }),
+          now: fingerprint(now),
+        });
+      }
+    }
   }
   const privateImport = requiresPrivateDestination(id);
   let privacyRefused: Promise<PrivateDestinationError> | undefined;
@@ -329,16 +347,36 @@ export function createImportSession(
     }
   }
   let keepAll = false;
+  /** Documents whose losses were agreed to as part of a longer list, until they are written. */
+  const settled = new Set<string>();
+  /** For lists in several documents (see `paged.ts`). */
+  const pages: PageSession = {
+    versioned: (slug) => isStrongEtag(reads.get(writer.resolve(slug))?.etag),
+    async settle(input, stored, slugs) {
+      if (!options.onReplace || attribution || keepAll || input.recomputed) return;
+      const url = writer.resolve(input.slug);
+      const doc = vocabMap
+        ? vocabMap({ ...input, dataset: copyDataset(input.dataset) }, { webId: writer.webId })
+        : input;
+      const { rest } = splitSample(url, connectorRoot, stored);
+      const loss = replacementLoss(doc, url, connectorRoot, rest, doc.dataset);
+      if (!loss || loss === "parts") return;
+      keepAll = (await options.onReplace(loss)) !== "replace";
+      options.signal?.throwIfAborted();
+      if (!keepAll) for (const slug of slugs) settled.add(writer.resolve(slug));
+    },
+  };
   /** Settle what happens to stored records the new copy lacks. */
   async function protect(
     doc: NormalisedDoc,
     url: string,
     previous: DatasetCore,
     dataset: Store,
+    agreed: boolean,
   ): Promise<Store> {
     const details = storedDetails(previous, dataset, url, connectorRoot);
     const loss = replacementLoss(doc, url, connectorRoot, previous, dataset);
-    if (loss && loss !== "parts" && !keepAll)
+    if (!agreed && loss && loss !== "parts" && !keepAll)
       keepAll = (await options.onReplace?.(loss)) !== "replace";
     options.signal?.throwIfAborted();
     const keep = loss === "parts" || (loss !== undefined && keepAll);
@@ -401,11 +439,17 @@ export function createImportSession(
         itemCount++;
     }
     // Only adapter-supplied subjects replace existing descriptions; provenance adds the URL.
-    let dataset = doc.writeMode === "merge" ? mergeItems(previous?.dataset, incoming) : incoming;
+    let dataset =
+      doc.writeMode !== "merge"
+        ? incoming
+        : doc.superseded?.length && previous
+          ? keepStored(previous.dataset, incoming, doc.superseded)
+          : mergeItems(previous?.dataset, incoming);
     refuseRealData(url, previous?.dataset);
+    const agreed = settled.delete(url);
     if (options.onReplace && previous && !attribution) {
       const { rest, sample } = splitSample(url, connectorRoot, previous.dataset);
-      if (!doc.recomputed) dataset = await protect(doc, url, rest, dataset);
+      if (!doc.recomputed) dataset = await protect(doc, url, rest, dataset, agreed);
       // Examples that are still here were kept on purpose, or were mixed in before; they are the
       // person's to remove, and no reason to ask whether real records may go.
       if (sample.size) dataset = keepStored(sample, dataset, doc.superseded);
@@ -717,6 +761,7 @@ export function createImportSession(
     read,
     readResource,
     releaseRead,
+    pages,
     write: trackPrivateWrite(write),
     writeBinary: trackPrivateWrite(writeBinary),
     remove,
@@ -728,11 +773,9 @@ export function createImportSession(
     /** What the run did with the records a person would count. */
     records(): RecordCounts {
       const total = { added: 0, updated: 0, unchanged: 0 };
-      for (const { added, updated, unchanged } of recordCounts.values()) {
-        total.added += added;
-        total.updated += updated;
-        total.unchanged += unchanged;
-      }
+      for (const records of recordCounts.values())
+        for (const { before, now } of records.values())
+          total[before === undefined ? "added" : before === now ? "unchanged" : "updated"]++;
       return total;
     },
     /** Bounded run provenance summary, exposed read-only for diagnostics. */

@@ -26,7 +26,7 @@ import { abortablePodWriter, unlessAborted } from "./abort.js";
 import { DamagedExportError, IntegrationSyncError, PrivateDestinationError } from "./errors.js";
 import type { ImportReport } from "./import-runner.js";
 import { createImportSession, type StoredRecordOptions } from "./import-session.js";
-import { pagedContext } from "./paged.js";
+import { type PageSession, pagedContext } from "./paged.js";
 import type {
   BinaryDoc,
   ConnectorStateOptions,
@@ -88,6 +88,8 @@ export interface FileImportContext {
   readonly maxRows: number;
   /** The run's cancellation signal (see `RunFileImportOptions.signal`). */
   readonly signal?: AbortSignal;
+  /** For `pagedContext`, not for adapters. */
+  readonly pages?: PageSession;
 }
 
 /**
@@ -203,6 +205,7 @@ export async function runFileImport(opts: RunFileImportOptions): Promise<ImportR
         removed = true;
       }),
       signal,
+      pages: session.pages,
     };
     const outcome = await adapter.importFile(file, adapter.paged ? pagedContext(context) : context);
     await session.waitForPrivateWrites();

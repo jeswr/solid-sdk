@@ -756,6 +756,13 @@ still reads and writes one list; `core/paged.ts` divides it. A stored record nev
 page, so its address is stable, and a history that was already stored as one
 longer document stays there, with new records on the next page. Each page is a document of its own, with its own checks and conditional write.
 
+The pages are found by reading the list's folder, which costs one request for each folder and import.
+Neither the size of page one nor a missing page says anything about the pages after it. A record that is on two pages (stored so
+by an earlier version, or by two devices at once) goes from the later one on the next import: the first
+keeps it and gains what only the other said, and links follow. Where the server sends no strong ETag
+for that page the copy stays, because removing it could undo a change made meanwhile. `onReplace` is
+asked once for a whole list.
+
 ## Mail (Gmail and the shared MailWriter)
 
 `@jeswr/pod-connectors/mail` is the source of truth for the framework-free MAI-01
@@ -1109,7 +1116,7 @@ Each import reconciles the stored month documents against the new export.
   months individually and releases unused reads.
 
 When the archive also contains Semantic Location History, the semantic visit wins:
-`Records.json` is read after every other entry, and a derived stay that overlaps an imported
+`Records.json` is read after every other entry but mail, and a derived stay that overlaps an imported
 semantic visit in time (`stay.start < visit.end` and `visit.start < stay.end`) is not written.
 A month whose stays are all left out is still reconciled, so stays derived by an earlier
 import are removed once a later export supplies semantic visits for them. Only the semantic

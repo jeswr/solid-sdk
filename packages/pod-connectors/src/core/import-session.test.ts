@@ -388,6 +388,20 @@ describe("what a person would count", () => {
     expect(first.session.records()).toEqual({ added: 2, updated: 0, unchanged: 0 });
   });
 
+  // An archive with a GPX and a FIT of one run changes the run and changes it back.
+  it("compares what was stored before the run with what is there after it", async () => {
+    const first = setup();
+    await first.session.write(songs(first, ["a", "b"]));
+    await first.session.finish();
+    const second = again(first);
+    await second.write(songs(first, ["a", "b"], "Another name"));
+    expect(second.records()).toEqual({ added: 0, updated: 1, unchanged: 1 });
+    await second.write(songs(first, ["a", "b", "c"]));
+    expect(second.records()).toEqual({ added: 1, updated: 0, unchanged: 2 });
+    await second.write(songs(first, ["b", "a", "c"], "Another name"));
+    expect(second.records()).toEqual({ added: 1, updated: 1, unchanged: 1 });
+  });
+
   it("is untouched by links to nameless things, which every read names afresh", async () => {
     const first = setup();
     const { namedNode, quad, blankNode } = DataFactory;
@@ -408,6 +422,15 @@ describe("what a person would count", () => {
     await third.write(linked(2));
     expect(third.records().updated).toBe(1);
   });
+});
+
+it("takes superseded records out of the document that a merge adds to", async () => {
+  const { session, doc, pod, writer } = setup();
+  await session.write(doc("songs.ttl", ["a", "b"]));
+  const url = writer.resolve("songs.ttl");
+  await session.write({ ...doc("songs.ttl", ["c"], "merge"), superseded: [`${url}#a`] });
+  const stored = new Set([...pod.dataset(url)].map(({ subject }) => subject.value));
+  expect(["a", "b", "c"].map((id) => stored.has(`${url}#${id}`))).toEqual([false, true, true]);
 });
 
 describe("a second pass over a document", () => {
