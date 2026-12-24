@@ -5,7 +5,7 @@
  * in its name or in what it is asked for, or there is no answer from it. Cells are given as they
  * are written.
  */
-import { addDays, type Calendar, clockText, dateText, startOfWeek } from "../calendar.js";
+import { addDays, clockText, dateText, startOfWeek, weekdayName } from "../calendar.js";
 import type { Corpus, Entry } from "../corpus.js";
 import type { PodAnswer } from "../items.js";
 import { measured } from "../measures.js";
@@ -13,8 +13,8 @@ import { type Period, readPeriod } from "../period.js";
 import { amountOf, capital, clean, join, listed, quote, result, titleOf } from "../phrases.js";
 import {
   type Column,
-  dayIn,
   dayName,
+  daysIn,
   numberIn,
   PART_OF_DAY,
   type Row,
@@ -172,23 +172,31 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
   const timed = timeWords(asked);
   const literal = timed.filter(({ word }) => !isFiller(word));
   // A timesheet can have a column for each day, or a row: "Tue" is what "on Tuesday" asks for.
-  const daily = [...literal, ...asked.tokens.filter(({ word }) => dayName(word))];
+  const single = period?.from && period.from === period.to ? period.from : undefined;
+  /** "Tuesday", also for "tomorrow" on a Monday. */
+  const weekdayOf = ({ word }: Token) =>
+    single && /^(?:today|tonight|tomorrow|yesterday)$/u.test(word)
+      ? weekdayName(single).toLowerCase()
+      : dayName(word);
+  const daily = [...literal, ...asked.tokens.filter((token) => weekdayOf(token))];
   const headed = sheet.columns.filter(({ at, name }) => {
     const day = dayName(name);
     const part = PART_OF_DAY.test(name) ? stem(fold(name)) : "";
     return (
       !sheet.label.includes(at) &&
-      daily.some((token) => (day ? dayName(token.word) === day : part && stemOf(token) === part))
+      daily.some((token) => (day ? weekdayOf(token) === day : part && stemOf(token) === part))
     );
   });
-  const inRow = (row: Row, { word }: Token) =>
-    row.cells.some((text) => text.length < 12 && dayName(word) && dayName(text) === dayName(word));
+  const inRow = (row: Row, token: Token) => {
+    const day = weekdayOf(token);
+    return !!day && row.cells.some((text) => text.length < 12 && dayName(text) === day);
+  };
   const inRows = daily.filter((token) => sheet.rows.some((row) => inRow(row, token)));
   const isPlaced = (token: Token) =>
     CLOCK.test(token.word) ||
     inRows.includes(token) ||
     headed.some(({ name }) =>
-      dayName(name) ? dayName(name) === dayName(token.word) : stem(fold(name)) === stemOf(token),
+      dayName(name) ? dayName(name) === weekdayOf(token) : stem(fold(name)) === stemOf(token),
     );
   const placed = (headed.length > 0 || inRows.length > 0) && literal.every(isPlaced);
   const written = (token: Token) =>
@@ -208,14 +216,12 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
   // The days in a table are mostly of things that were counted or paid, so "1 December" is the
   // last one, unless the table has the one to come: "27 December" in a rota.
   const dayColumn = sheet.columns.find(({ holds }) => holds === "day");
-  const hasDay = (time: Period) =>
-    !!dayColumn &&
-    rows.some(({ cells }) => {
-      const on = writtenDay(cells[dayColumn.at], calendar);
-      return (
-        on !== undefined && inPeriod({ day: on, at: 0 }, { ...time, fromTime: "", toTime: "" })
-      );
-    });
+  const daysOn = dayColumn ? daysIn(sheet, dayColumn, calendar) : new Map<Row, string>();
+  const isOn = (row: Row, time: Period) => {
+    const on = daysOn.get(row);
+    return on !== undefined && inPeriod({ day: on, at: 0 }, { ...time, fromTime: "", toTime: "" });
+  };
+  const hasDay = (time: Period) => rows.some((row) => isOn(row, time));
   const when =
     period && !spelledOut
       ? (period.from ?? "") > calendar.today && !/\b\d{4}\b/u.test(full) && !hasDay(period)
@@ -238,13 +244,7 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
         const from = weeks.get(row) as string;
         return (!when.to || from <= when.to) && (!when.from || addDays(from, 6) >= when.from);
       });
-    else if (!clockOnly && day)
-      rows = rows.filter(({ cells }) => {
-        const on = dayIn(cells[day.at], calendar);
-        return (
-          on !== undefined && inPeriod({ day: on, at: 0 }, { ...when, fromTime: "", toTime: "" })
-        );
-      });
+    else if (!clockOnly && day) rows = rows.filter((row) => isOn(row, when));
     // A table of opening hours says nothing about one day.
     else if (!clockOnly && !(openAt || opens)) return undefined;
     else if (!clockOnly) unread = true;
@@ -265,7 +265,7 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
   const scores = sheet.columns.map((column) => {
     // "What colour are the flowers on 3 January?" asks for what a day is called by here.
     const naming = sheet.label.indexOf(column.at);
-    const isAsked = naming > 0 && !!period && /^(?:and )?what\b/u.test(full);
+    const isAsked = naming > 0 && !!period && /^(?:and )?wh(?:at|o)\b/u.test(full);
     if (naming >= 0 && column.holds === "text" && !isAsked) return 0;
     const content = column.stems.filter((term) => !isStop(term));
     // "Planned" is an everyday word in a question, and the whole of a heading.
@@ -337,9 +337,14 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
   if (amount) {
     const [flag] = flagged as [Column];
     const not = says(NEGATED);
-    const kept = rows.filter(({ cells, total }) => !total && NO.test(cells[flag.at] ?? "") === not);
-    if (kept.length) rows = kept;
-    condition = ` with ${quote(`${clean(flag.name, 60)}: ${not ? "No" : "Yes"}`)}`;
+    const answers = rows.filter(({ total }) => !total);
+    const isSaid = ({ cells }: Row, pattern: RegExp) => pattern.test(cells[flag.at] ?? "");
+    const kept = answers.filter((row) => isSaid(row, not ? NO : YES));
+    if (!kept.length) return undefined;
+    // "Maybe" is no yes, and neither is an empty cell.
+    const other = answers.filter((row) => !isSaid(row, NO) && !isSaid(row, YES)).length;
+    rows = kept;
+    condition = ` with ${quote(`${clean(flag.name, 60)}: ${not ? "No" : "Yes"}`)}${other ? ` (${amountOf(other, "other row")} ${other === 1 ? "says" : "say"} neither yes nor no)` : ""}`;
     columns = [amount];
     for (const token of reading.tokens) if (flag.stems.includes(stemOf(token))) used.add(token);
   } else if (flagged.length && !columns.some((column) => flagged.includes(column))) {
@@ -379,6 +384,15 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
       !inTitle.has(token.word) &&
       !around.has(stemOf(token)),
   );
+  // "The long run": a word that says little alone, in the whole name of a row.
+  const spoken = rows.filter((row) =>
+    sheet.label.some((at) => {
+      const own = fold(row.cells[at] ?? "").replace(/ \d+$/u, "");
+      return /\p{L} \p{L}/u.test(own) && ` ${full} `.includes(` ${own} `);
+    }),
+  );
+  const isSpoken = spoken.length > 0 && spoken.length < rows.length;
+  if (isSpoken) rows = spoken;
   const need = [...new Set(needed.map(stemOf))];
   const said = new Set(reading.tokens.map(stemOf));
   const called = rows.filter(({ labelStems, total }) => {
@@ -387,7 +401,7 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
     return own.length > 0 && own.every((term) => said.has(term));
   });
   const me = stem(fold(owner ?? "").split(" ")[0] ?? "");
-  let picked = dated && rows.length < 5;
+  let picked = isSpoken || (dated && rows.length < 5);
   if (need.length) {
     const all = rows.filter(({ stems }) => need.every((term) => stems.has(term)));
     const exact = all.filter((row) => called.includes(row));
@@ -483,11 +497,37 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
     candidates.filter(({ holds }) => holds === "number");
   const measure = () => numeric(columns)[0] ?? numeric(others)[0];
   /** "The longest book" is by its pages, and never by whichever number comes first. */
+  // "Which season had the most wins?" is about seasons, by their wins.
+  const [, asksFor = ""] = /\b(?:which|what) (\p{L}+)/u.exec(full) ?? [];
+  const subject = sheet.columns.find(({ stems }) => stems.includes(stem(asksFor)));
   const ranked = () => {
-    const [one, more] = numeric(columns).length ? numeric(columns) : numeric(others);
-    if (numeric(columns).length || !more) return one;
+    const isMeasure = (column: Column) =>
+      column !== subject &&
+      !sheet.label.includes(column.at) &&
+      !/^(?:years?|seasons?)$/iu.test(column.name);
+    const named = numeric(columns).filter(isMeasure);
+    const [one, more] = named.length ? named : numeric(others).filter(isMeasure);
+    if (named.length || !more) return one;
     const [, unit] = SIZES.find(([said]) => said.test(full)) ?? [];
     return numeric(others).find(({ name }) => unit?.test(name));
+  };
+  /** The time that something begins, for a column of the times that it ends. */
+  const beginning = ({ at }: Column) =>
+    sheet.columns.find((column) => column.holds === "time" && column.at < at);
+  /** A place that closes at two in the morning closes later than one that closes at ten at night. */
+  const worthOf = (row: Row, column: Column) => {
+    if (column.holds !== "time") return numberIn(row.cells[column.at]) ?? Number.NaN;
+    const time = timeIn(row.cells[column.at]);
+    const from = timeIn(row.cells[beginning(column)?.at ?? -1]);
+    return time ? Number(time.replace(":", "")) + (from && time < from ? 2400 : 0) : Number.NaN;
+  };
+  /** Whether 00:10 beside 23:40 is known to be earlier or later. */
+  const hasClearHours = (column: Column) => {
+    const times = plain.flatMap(({ cells }) => timeIn(cells[column.at]) ?? []);
+    return (
+      !!beginning(column) ||
+      !(times.some((time) => time < "05:00") && times.some((time) => time >= "17:00"))
+    );
   };
   /** The one column of numbers that two rows can be compared by, when none is named. */
   const only = () =>
@@ -600,8 +640,13 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
   };
 
   // "When is maths on Wednesday?", in a timetable with a column for each day.
-  const [head] = headed;
-  if (head && placed && need.length && !called.length) {
+  const [inside, twoOf] = columns;
+  const [head] = placed
+    ? headed
+    : WHEN.test(full) && inside?.holds === "text" && !twoOf && !sheet.label.includes(inside.at)
+      ? [inside]
+      : [];
+  if (head && need.length && !called.length) {
     const found = plain.filter((row) => {
       const own = stems(row.cells[head.at] ?? "");
       return need.every((term) => own.includes(term));
@@ -745,7 +790,8 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
     if (!column || more || isMixed(column)) return undefined;
     says(/\b(?:up|down)\b/gu);
     const label = sheet.columns[sheet.label[0] as number] as Column;
-    const days = plain.map((row) => dayIn(row.cells[label.at], calendar));
+    const dated = daysIn(sheet, label, calendar);
+    const days = plain.map((row) => dated.get(row));
     const newest = days[0] && days.at(-1) && (days[0] as string) > (days.at(-1) as string);
     // A week that is not over never looks like a fall.
     const inOrder = (newest ? [...plain].reverse() : plain).filter(
@@ -885,10 +931,8 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
     says(
       /\b(?:later|earlier|more expensive|more|higher|bigger|busier|dearer|longer|less|fewer|lower|cheaper|quieter|smaller|or|than|stays?|open)\b/gu,
     );
-    const worth = (row: Row) =>
-      column.holds === "time"
-        ? Number(timeIn(row.cells[column.at])?.replace(":", "") ?? Number.NaN)
-        : (numberIn(row.cells[column.at]) ?? Number.NaN);
+    if (column.holds === "time" && !hasClearHours(column)) return undefined;
+    const worth = (row: Row) => worthOf(row, column);
     const [one, two] = rows as [Row, Row];
     if (Number.isNaN(worth(one)) || Number.isNaN(worth(two))) return undefined;
     const least = /^(?:earlier|less|fewer|lower|cheaper|quieter|smaller)$/u.test(said);
@@ -913,6 +957,9 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
     );
   }
   if ((high || low || early || late) && plain.length > 1) {
+    // "Which team had the most wins?" names what is compared, and by what.
+    if (subject && columns.some((column) => column !== subject && column.holds === "number"))
+      sure = 0.6;
     const column = early || late ? timely : ranked();
     if (column && isMixed(column)) {
       says(HIGHEST);
@@ -925,7 +972,9 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
     const repeats = new Set(plain.map(({ label }) => label)).size < plain.length;
     const group = sheet.columns.find(
       (candidate) =>
-        candidate.holds !== "number" &&
+        (candidate.holds !== "number" || candidate === subject) &&
+        // Prices and marks don't add up to anything.
+        !/\b(?:scores?|ratings?|prices?|temperature|marks?|age|average)\b/iu.test(column.name) &&
         candidate.at !== column.at &&
         !flags.includes(candidate) &&
         // "Who has paid the most?", when somebody has more than one row.
@@ -958,10 +1007,8 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
     }
     says(high ? HIGHEST : low ? LOWEST : early ? EARLIEST : LATEST);
     says(/\b(?:expensive|busy)\b/gu);
-    const worth = (row: Row) =>
-      column.holds === "time"
-        ? Number(timeIn(row.cells[column.at])?.replace(":", "") ?? Number.NaN)
-        : (numberIn(row.cells[column.at]) ?? Number.NaN);
+    if (column.holds === "time" && !hasClearHours(column)) return undefined;
+    const worth = (row: Row) => worthOf(row, column);
     const values = plain.map(worth).filter((value) => !Number.isNaN(value));
     if (!values.length) return undefined;
     const top = high || late ? Math.max(...values) : Math.min(...values);
@@ -969,7 +1016,7 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
     columns = [column];
     return finish(
       "fact",
-      `${listed(found.map(name), 6)}: ${labelled(found[0] as Row, [column])}, the ${late ? "latest" : early ? "earliest" : high ? "highest" : "lowest"}${on} in ${table}.`,
+      `${listed(found.map(name), 6)}: ${labelled(found[0] as Row, subject && subject !== column && !sheet.label.includes(subject.at) ? [subject, column] : [column])}, the ${late ? "latest" : early ? "earliest" : high ? "highest" : "lowest"}${on} in ${table}.`,
       top,
     );
   }
@@ -984,11 +1031,11 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
       sheet.columns.find(({ holds }) => holds === kind),
     );
     const at = (row: Row) =>
-      `${day ? (dayIn(row.cells[day.at], calendar) ?? "") : ""} ${time ? (timeIn(row.cells[time.at]) ?? "") : ""}`;
+      `${daysOn.get(row) ?? ""} ${time ? (timeIn(row.cells[time.at]) ?? "") : ""}`;
     // "My last run" is behind us, and "which exam is last" is not.
     const isPast =
       ordered.word !== "first" &&
-      !/^(?:and )?(?:when|which|what \p{L}+) (?:\p{L}+ )?(?:is|are|will)\b/u.test(full);
+      !/^(?:and )?(?:when|which|who|what \p{L}+) (?:\p{L}+ )?(?:is|are|will)\b/u.test(full);
     const inTime = day || time ? plain.filter((row) => at(row).trim()) : plain;
     const known =
       isPast && day ? inTime.filter((row) => at(row).slice(0, 10) <= calendar.today) : inTime;
@@ -1060,7 +1107,10 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
       const shown = named.length ? named : people;
       if (!shown.length || rows.length > 4) return undefined;
       if (rows.every((row) => !labelled(row, shown)))
-        return finish("fact", `${table} has nobody for ${listed(rows.map(name))}.`);
+        return finish(
+          "fact",
+          `${table} has nobody ${named.length ? `under ${listed(named.map((column) => quote(column.name, 60)))} ` : ""}for ${listed(rows.map(name))}.`,
+        );
       return finish(
         "fact",
         `${stated} for ${rows.map((row) => `${name(row)}: ${labelled(row, shown)}`).join("; ")}.`,
@@ -1274,9 +1324,6 @@ const partOf = (time: string) =>
     : time < "17:00"
       ? /^(?:afternoons?|pm)$/iu
       : /^(?:evenings?|nights?|pm)$/iu;
-/** A day that is written with its year, which leaves nothing to guess. */
-const writtenDay = (text: string | undefined, calendar: Calendar) =>
-  /\d{4}/u.test(text ?? "") ? dayIn(text, calendar) : undefined;
 /** Yes and no in every cell that is filled, or nearly. */
 function isFlag({ at, holds }: Column, { rows }: Sheet): boolean {
   if (holds !== "text") return false;

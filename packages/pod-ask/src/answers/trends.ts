@@ -43,8 +43,8 @@ const between = (entries: readonly Entry[], from: string, to: string) =>
 const round = (amount: number) => Math.round(amount * 100) / 100;
 const mean = (values: readonly number[]) =>
   values.reduce((all, one) => all + one, 0) / values.length;
-/** Less than one part in twenty is no change that anybody would notice. */
-const alike = (now: number, before: number) => Math.abs(now - before) <= Math.abs(before) * 0.05;
+/** Less than one part in fifty is no change that anybody would notice. */
+const alike = (now: number, before: number) => Math.abs(now - before) <= Math.abs(before) * 0.02;
 
 const MONTH_NAMES = new RegExp(`\\bin (?:${MONTHS.join("|")})\\b`, "gu");
 /** The time that was read, also when there was none. */
@@ -225,7 +225,7 @@ function spendingTrend(context: Context): PodAnswer | undefined {
   if (past) {
     const { asked, against, week } = past;
     const held = against.filter(
-      ({ from }) => (from as string) >= startOfMonth(start) || (week && (from as string) >= start),
+      ({ from }) => (from as string) >= (week ? startOfWeek(start) : startOfMonth(start)),
     );
     if (!held.length) return undefined;
     const during = ({ from, to }: Period) => between(matches, from as string, to as string);

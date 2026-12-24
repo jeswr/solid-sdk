@@ -406,3 +406,39 @@ export const oddPod: readonly PodItem[] = [
   make("task", "Buy candles", { facts: [{ label: "status", value: "open" }] }),
   paid("Corner Shop", "2026-12-05", -150, "Groceries"),
 ];
+
+/** Answers that are neither yes nor no, days without a year, hours past midnight and shared roles. */
+export const rotaPod: readonly PodItem[] = [
+  make("contact", "Tom Reed"),
+  make("contact", "Dana Finch"),
+  sheet("Garden party", [
+    table("Guest|RSVP|Adults", "Tom|Yes|2", "Dana|Maybe|3", "Priya||1", "Omar|No|4"),
+  ]),
+  sheet("Sponsor money", [
+    table("Name|Paid|Amount", "Tom|Yes|10.00", "Dana||25.00", "Priya|No|5.00"),
+  ]),
+  sheet("Flower rota", [
+    table("Date|Who", "20 December|Tom", "27 December|Dana", "3 January|Tom", "10 January|Dana"),
+  ]),
+  sheet("Night shifts", [
+    table("Nurse|Starts|Finishes", "Tom|20:00|04:00", "Dana|14:00|23:30", "Priya|06:00|14:00"),
+  ]),
+  sheet("Last buses", [table("Stop|Last bus", "Station|23:40", "Quay|00:10", "Market|22:50")]),
+  sheet("League results", [
+    table("Season|Team|Wins", "2024|Reds|12", "2024|Blues|5", "2025|Reds|9", "2025|Blues|9"),
+  ]),
+  sheet("Films watched", [table("Film|Year|Score", "Up|2009|7", "Alien|1979|9", "Heat|1995|8")]),
+  sheet("Dog walking", [
+    table("Day|Morning|Evening", "Monday|Dana|", "Wednesday|Tom|Dana", "Thursday|Priya|Tom"),
+  ]),
+  sheet("Minibus rota", [
+    table("Date|Driver|Snacks", "5 January|Tom|Dana", "12 January|Dana|Tom", "19 January|Priya|"),
+  ]),
+  sheet("Hall bookings", [
+    table("Time|Main hall|Small hall", "09:00|Yoga|Chess", "14:00||Yoga", "18:00|Choir|"),
+  ]),
+  sheet("Dinner plan", [table("Day|Dinner", "Wednesday|Curry", "Thursday|Pie", "Friday|Fish")]),
+  paid("City Trains", "2025-12-08", -100, "Trains"),
+  paid("City Trains", "2026-01-08", -80, "Trains"),
+  paid("City Trains", "2026-12-08", -90, "Trains"),
+];

@@ -3,7 +3,16 @@
 import { describe, expect, it } from "vitest";
 import { answerQuestion, type PodItem } from "../src/index.js";
 import { make, options } from "./pod.js";
-import { mixedPod, movingPod, oddPod, sheet, sheetPod, table, trendPod } from "./sheet-pod.js";
+import {
+  mixedPod,
+  movingPod,
+  oddPod,
+  rotaPod,
+  sheet,
+  sheetPod,
+  table,
+  trendPod,
+} from "./sheet-pod.js";
 
 const text = (question: string, items: readonly PodItem[] = sheetPod) =>
   answerQuestion(question, items, options).text;
@@ -145,7 +154,7 @@ describe("spreadsheets and ticked lists", () => {
     ],
     [
       "Which place on the harbour map closes latest?",
-      "West pier: Closes 21:10, the latest in “Places on the map”.",
+      "Night market: Closes 02:00, the latest in “Places on the map”.",
     ],
     ["Which place opens first?", "West pier: Opens 06:40, the earliest in “Places on the map”."],
     [
@@ -592,6 +601,11 @@ describe("sheets beside the calendar, the contacts, the tasks and the bank", () 
       "What is the highest amount in the foreign trip?",
       "The numbers under “Amount” in “Foreign trip” are not all of one kind (€, £ and $), so they can't be added up or compared.",
     ],
+    [
+      "Has the long run been done?",
+      "“Running plan” says nothing under “Done” for 28 December, Long run 16.",
+    ],
+    ["Is the easy run done?", "“Running plan” says for 14 December, Easy run 5: Done Yes."],
   ])("%s", (question, answer) => {
     expect(text(question, mixedPod)).toBe(answer);
   });
@@ -948,6 +962,100 @@ describe("codes, counters, rotas for days to come and timetables", () => {
     ["What is the goal for the car in the savings pots?", "“Savings pots” says for Car: Goal 900."],
   ])("%s", (question, answer) => {
     expect(text(question, oddPod)).toBe(answer);
+  });
+});
+describe("maybes, days without a year, hours past midnight and shared roles", () => {
+  it.each([
+    ["How many adults are coming to the garden party?", "“Garden party” says for Tom: Adults 2."],
+    [
+      "How many adults are not coming to the garden party?",
+      "“Garden party” says for Omar: Adults 4.",
+    ],
+    [
+      "Who is coming to the garden party?",
+      "Tom (Yes) and Dana (Maybe), by “RSVP: not No” in “Garden party”.",
+    ],
+    ["How much has been paid in the sponsor money?", "“Sponsor money” says for Tom: Amount 10.00."],
+    ["Who is doing the flowers on Sunday?", "“Flower rota” says for 27 December: Who Dana."],
+    [
+      "Who is on the flower rota this month?",
+      "“Flower rota” says for 20 December: Who Tom; 27 December: Who Dana.",
+    ],
+    [
+      "Who is on the flower rota next month?",
+      "“Flower rota” says for 3 January: Who Tom; 10 January: Who Dana.",
+    ],
+    ["Who is on the flower rota this weekend?", "“Flower rota” says for 27 December: Who Dana."],
+    ["Who is first on the flower rota?", "“Flower rota” says for 20 December: Who Tom."],
+    ["Who is last on the flower rota?", "“Flower rota” says for 10 January: Who Dana."],
+    ["Who did the flowers last Sunday?", "“Flower rota” says for 20 December: Who Tom."],
+    ["Which nurse finishes latest?", "Tom: Finishes 04:00, the latest in “Night shifts”."],
+    ["Which nurse finishes earliest?", "Priya: Finishes 14:00, the earliest in “Night shifts”."],
+    ["Which nurse starts earliest?", "Priya: Starts 06:00, the earliest in “Night shifts”."],
+    ["Which stop has the latest last bus?", "I couldn't find an answer to that in your pod."],
+    [
+      "Which season had the most wins?",
+      "2025: Wins 18 in all, the highest of two different seasons in “League results”.",
+    ],
+    [
+      "Which team had the most wins?",
+      "Reds: Wins 21 in all, the highest of two different teams in “League results”.",
+    ],
+    [
+      "Which year had the highest score?",
+      "Alien: Year 1979, Score 9, the highest in “Films watched”.",
+    ],
+    ["Which film had the highest score?", "Alien: Score 9, the highest in “Films watched”."],
+    ["What is the newest film?", "“Films watched” says for Heat: Year 1995, Score 8."],
+    [
+      "Who is on the dog walking on Monday evening?",
+      "“Dog walking” has nobody under “Evening” for Monday.",
+    ],
+    ["Who is on the dog walking on Monday?", "“Dog walking” says for Monday: Morning Dana."],
+    ["Who is on the dog walking tonight?", "“Dog walking” says for Wednesday: Evening Dana."],
+    [
+      "Who is walking the dog tomorrow?",
+      "“Dog walking” says for Thursday: Morning Priya, Evening Tom.",
+    ],
+    [
+      "Who is on the dog walking tomorrow morning?",
+      "“Dog walking” says for Thursday: Morning Priya.",
+    ],
+    ["Who is on snacks on 12 January?", "“Minibus rota” says for 12 January: Snacks Tom."],
+    ["Who is on snacks on 19 January?", "“Minibus rota” has nobody under “Snacks” for 19 January."],
+    ["Who is driving on 12 January?", "I didn't understand “driving”, so I can't answer that."],
+    ["Who is the driver on 5 January?", "“Minibus rota” says for 5 January: Driver Tom."],
+    ["When is yoga in the small hall?", "“Hall bookings” says under “Small hall”: Yoga (14:00)."],
+    ["When is yoga in the main hall?", "“Hall bookings” says under “Main hall”: Yoga (09:00)."],
+    ["When is choir?", "“Hall bookings” says: “18:00, Main hall: Choir”."],
+    ["What is for dinner tomorrow?", "“Dinner plan” says for Thursday: Dinner Pie."],
+    ["What is for dinner on Friday?", "“Dinner plan” says for Friday: Dinner Fish."],
+    ["What was for dinner today?", "“Dinner plan” says for Wednesday: Dinner Curry."],
+    [
+      "Did I spend more on trains in January than in December?",
+      "No. In January it was £20.00 less than in December 2025. You spent £80.00 on trains in January: “City Trains”. You spent £100.00 on trains in December 2025: “City Trains”.",
+    ],
+    [
+      "Did my train spending go up in January?",
+      "Down. You spent £80.00 on trains in January. In December it was £100.00: £20.00 less in January.",
+    ],
+    [
+      "Did I spend more on trains in December than in January?",
+      "Yes. In December it was £10.00 more than in January. You spent £90.00 on trains in December: “City Trains”. You spent £80.00 on trains in January: “City Trains”.",
+    ],
+  ])("%s", (question, answer) => {
+    expect(text(question, rotaPod)).toBe(answer);
+  });
+  it.each([
+    ["2026-12-28T09:00:00Z", "3 January: Who Tom"],
+    ["2027-01-01T09:00:00Z", "3 January: Who Tom"],
+    ["2027-01-04T09:00:00Z", "10 January: Who Dana"],
+  ])("means the coming Sunday when asked on %s", (now, answer) => {
+    const asked = answerQuestion("Who is doing the flowers on Sunday?", rotaPod, {
+      ...options,
+      now: new Date(now),
+    });
+    expect(asked.text).toContain(answer);
   });
 });
 

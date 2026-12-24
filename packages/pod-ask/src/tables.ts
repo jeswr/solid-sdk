@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 /** The tables of a spreadsheet, with what each row is called and what each column holds. */
-import { type Calendar, MONTHS, WEEKDAYS } from "./calendar.js";
+import { type Calendar, daysBetween, MONTHS, WEEKDAYS } from "./calendar.js";
 import type { PodItem, PodTable } from "./items.js";
 import { readPeriod } from "./period.js";
 import { fold, stems } from "./words.js";
@@ -117,6 +117,66 @@ function spelledDays(rows: PodTable["rows"]): PodTable["rows"] {
   );
 }
 
+/** Whether another column has some of the same words in its cells. */
+const isShared = (lines: PodTable["rows"], at: number) => {
+  const own = new Set(
+    lines.map((cells) => cells[at]).filter((cell) => cell && /\p{L}/u.test(cell)),
+  );
+  return lines.some((cells) =>
+    cells.some(
+      (cell, other) => other !== at && own.has(cell) && !/^(?:yes|no|n\/?a|tbc)$/iu.test(cell),
+    ),
+  );
+};
+
+/**
+ * The day of each row. "27 December" and then "3 January" are days that follow each other, so a
+ * column without years is read as one run of days, and the run is the one that is nearest to now.
+ */
+export function daysIn(
+  { rows }: Sheet,
+  { at }: Column,
+  calendar: Calendar,
+): ReadonlyMap<Row, string> {
+  const days = new Map<Row, string>();
+  for (const row of rows) {
+    const day = dayIn(row.cells[at], calendar);
+    if (day) days.set(row, day);
+  }
+  const bare = [...days].filter(([row]) => !/\d{4}/u.test(row.cells[at] ?? ""));
+  if (!bare.length || bare.length < days.size) return days;
+  const { today } = calendar;
+  const inYear = (day: string, year: number) => `${year}${day.slice(4)}`;
+  const run: (readonly [Row, string, number])[] = [];
+  let year = 0;
+  for (const [row, day] of bare) {
+    const before = run.at(-1)?.[1];
+    const gap = before ? daysBetween(inYear(before, 2024), inYear(day, 2024)) : 0;
+    year += gap < -183 ? 1 : gap > 183 ? -1 : 0;
+    run.push([row, day, year]);
+  }
+  const from = (base: number) => run.map(([, day, more]) => inYear(day, base + more));
+  const sample = from(2024);
+  const isRun =
+    sample.every((day, one) => !one || day >= (sample[one - 1] as string)) ||
+    sample.every((day, one) => !one || day <= (sample[one - 1] as string));
+  // Birthdays and the like, in no order, are each a day of their own.
+  if (!isRun) return days;
+  const now = Number(today.slice(0, 4));
+  const away = (dates: readonly string[]) => {
+    const [first = "", last = ""] = [[...dates].sort()[0], [...dates].sort().at(-1)];
+    if (first <= today && today <= last) return 0;
+    // A year of payments that has just ended is behind us.
+    return first > today
+      ? daysBetween(today, first)
+      : daysBetween(last, today) / (daysBetween(first, last) > 120 ? 4 : 1);
+  };
+  const [best = []] = [now - 2, now - 1, now, now + 1, now + 2]
+    .map(from)
+    .sort((a, b) => away(a) - away(b));
+  return new Map(run.map(([row], one) => [row, best[one] as string]));
+}
+
 const known = new WeakMap<PodTable, Sheet>();
 function sheetOf(table: PodTable): Sheet {
   const before = known.get(table);
@@ -147,8 +207,10 @@ function sheetOf(table: PodTable): Sheet {
     .slice(1, 4)
     .filter(({ holds, name }) => holds === "text" && !dayName(name) && !PART_OF_DAY.test(name));
   const what =
-    // Who does it is asked for, and is not what it is called.
-    wordy.find(({ name }) => !WHO.test(name)) ?? (second?.holds === "time" ? second : undefined);
+    // Who does it is asked for, and is not what it is called. Nor is one of two columns that hold
+    // the same things: "Main hall" beside "Small hall", or "Driver" beside "Snacks".
+    wordy.find(({ name, at }) => !WHO.test(name) && !isShared(lines, at)) ??
+    (second?.holds === "time" ? second : undefined);
   const label = !second
     ? [0]
     : counted

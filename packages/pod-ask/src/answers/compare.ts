@@ -133,7 +133,7 @@ function split(part: string): [thing: string, time: string] {
   return [(at < 0 ? part : part.slice(0, at)).trim(), month ? `in ${time}` : time];
 }
 /** "More on groceries in November than in October" is one question asked of two months. */
-export function versus(question: string): Versus | undefined {
+export function versus(question: string, today: string): Versus | undefined {
   // "More on Fridays than on Mondays" is about all of them, and each side would be one day.
   if (REPEATED.test(question)) return undefined;
   const at = VERSUS.findIndex((pattern) => pattern.test(question));
@@ -150,8 +150,18 @@ export function versus(question: string): Versus | undefined {
   // "Than usual" is for the trends.
   if (/\b(?:usual|usually|normal|normally|average)\b/iu.test(two)) return undefined;
   // What only one side says goes for both.
+  // In "more in January than in December", December is the one before.
+  const [first, second] = [time, otherTime].map((named) =>
+    MONTHS.findIndex((name) => named.toLowerCase() === `in ${name}`),
+  ) as [number, number];
+  const month = Number(today.slice(5, 7)) - 1;
+  const ago = (named: number) => (month - named + 12) % 12;
+  const earlier =
+    first >= 0 && second >= 0 && ago(first) - ago(second) > 6
+      ? ` ${Number(today.slice(0, 4)) - (first > month ? 1 : 0) - (second > first ? 1 : 0)}`
+      : "";
   const a = [thing || on, time || otherTime] as const;
-  const b = [on || thing, otherTime || time] as const;
+  const b = [on || thing, `${otherTime || time}${earlier}`] as const;
   const name = ([what, when]: readonly [string, string]) =>
     [...(a[0] === b[0] ? [] : [what]), ...(a[1] === b[1] ? [] : [when])].join(" ");
   const ask = ([what, when]: readonly [string, string]) =>

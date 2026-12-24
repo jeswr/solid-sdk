@@ -140,7 +140,7 @@ function solve(question: string, corpus: Corpus): PodAnswer {
   const limit = comparison(asked);
   const against = limit && compared(limit, solveOne(limit.question, corpus));
   if (against) return against;
-  const two = versus(asked);
+  const two = versus(asked, corpus.calendar.today);
   const between = two && difference(two, ...two.questions.map((one) => solveOne(one, corpus)));
   if (between) return between;
   const answer = both(asked, corpus) ?? together(asked, corpus) ?? solveOne(asked, corpus);
