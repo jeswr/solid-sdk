@@ -67,7 +67,7 @@ CSS login works. Do not swap it back to the published provider.
 
 > **Known limitation.** Interactive login over **HTTP/loopback** only works because of
 > `allowInsecureLoopback`, which is gated behind `NEXT_PUBLIC_ALLOW_INSECURE_LOOPBACK=true`
-> (set in `.env.local` for dev). In production, log into **HTTPS** pods (e.g.
+> (`npm run dev` sets it; copy `.env.example` to `.env.local` to run `next dev` on its own). In production, log into **HTTPS** pods (e.g.
 > `solidcommunity.net`); leave the flag unset.
 
 ## The shared suite shell (`@jeswr/app-shell`) — already wired
@@ -118,7 +118,7 @@ theme system or account menu.
 - **Lockfile transport (#78).** `npm run lint` runs `check:lockfile-transport`, which
   fails if a stray `npm install` rewrites the `@jeswr` `git+https` deps to
   `git+ssh://` in `package-lock.json` (that breaks keyless `npm ci` on CI/Vercel).
-  If it fires, rewrite each `resolved` back to `git+https://github.com/…`.
+  If it fires, run `npm run fix:lockfile-transport` and commit the lockfile.
 
 The chrome is from `@jeswr/app-shell` + `@jeswr/solid-elements` (`git+https`-pinned
 deps that ship their own built `dist/`, so `npm install` / `npm ci` is keyless). Don't
@@ -228,7 +228,6 @@ to `@jeswr/solid-components`.
 ## Local dev
 
 ```sh
-cp .env.example .env.local        # enables loopback login for the dev pod
 npm run dev                       # boots a seeded in-memory CSS on :3000 + app on :3200
 ```
 

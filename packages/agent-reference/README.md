@@ -125,6 +125,10 @@ using `baseline` for the default. Each table stores the JSON-LD, context and
 Turtle under the SHA-256 of the JSON-LD text. Use
 `node scripts/run-scenarios.mjs --scenario=<id> --no-linked` to regenerate
 the original trace format.
+The runner prints a line as each scenario configuration ends. One that takes longer than ten
+minutes stops the run and is named in the error; set another limit with
+`--scenario-timeout=<seconds>` (0 for none). Recording has no limit unless you give one.
+
 The runtime builds the view graphs only when requested, and the recorder
 serialises them after the run.
 

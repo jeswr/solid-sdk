@@ -118,6 +118,47 @@ describe("scaffold", () => {
     expect(await readFile(join(target, "CLAUDE.md"), "utf8")).toContain("AGENTS.md");
   });
 
+  it("the generated docs hold no placeholder that lint:iris would try to fetch", async () => {
+    // The env matrix used to print `https://…`, which lint:iris read as a real address.
+    const linter = await readFile(join(target, "scripts", "lint-iris.mjs"), "utf8");
+    const source = /const IRI_RE = \/(.+)\/g;/.exec(linter)?.[1];
+    expect(source).toBeDefined();
+    const iri = new RegExp(source as string, "g");
+    const deploy = await readFile(join(target, "docs", "deploy.md"), "utf8");
+    expect(deploy).toContain("`https://<deployment>`");
+    expect(deploy.match(iri)).toBeNull();
+    const readme = await readFile(join(target, "README.md"), "utf8");
+    expect(readme.match(iri)).toBeNull();
+  });
+
+  it("the browser tests never import JSON (Node refuses it without a type attribute)", async () => {
+    const spec = await readFile(join(target, "e2e", "disclaimers.spec.ts"), "utf8");
+    expect(spec).not.toMatch(/^import .*\.json"/m);
+    expect(spec).toContain("../apps/tour/content/walkthrough.json");
+    // The consent cookie follows the address under test.
+    expect(spec).not.toContain("localhost:3000");
+  });
+
+  it("every generated Vitest config allows 30 seconds per test", async () => {
+    const configs = result.files.filter((file) => file.endsWith("vitest.config.ts"));
+    expect(configs).toHaveLength(5);
+    for (const file of configs) {
+      expect(await readFile(join(target, file), "utf8"), file).toContain("testTimeout: 30_000");
+    }
+  });
+
+  it("says which three files a persona rename touches", async () => {
+    const readme = await readFile(join(target, "README.md"), "utf8");
+    for (const file of [
+      "apps/tour/content/walkthrough.json",
+      "seeds/persona.ts",
+      "packages/data-model/shapes/persona.ttl",
+    ]) {
+      expect(readme.slice(readme.indexOf("To rename the persona")), file).toContain(file);
+      expect(existsSync(join(target, file)), file).toBe(true);
+    }
+  });
+
   it("refuses a non-empty target", async () => {
     await expect(scaffold({ spec, targetDir: target })).rejects.toThrow(/not empty/);
   });

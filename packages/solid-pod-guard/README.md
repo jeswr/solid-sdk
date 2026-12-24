@@ -36,7 +36,7 @@ export async function GET(request: Request) {
 
 **Read [`SKILL.md`](./SKILL.md) before deploying** — it documents the
 operator trust assumption (owner-only-writable `<pod>profile/card` on every
-allowlisted host) and the L3 consumer obligation
+allowlisted host, and when to check it again) and the L3 consumer obligation
 (`credentialSubject == caller.webid` in your handlers).
 
 MIT © Jesse Wright

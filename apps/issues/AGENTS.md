@@ -467,7 +467,7 @@ encounter it.
   TypeScript + Tailwind + [shadcn/ui](https://ui.shadcn.com/)**, deployed on **Vercel**
   (auto-deploy on push; no CI deploy job). The rules below generalise to other frameworks.
 - **No hand-rolled UI primitives.** Buttons, dialogs, dropdowns, forms come from shadcn/ui;
-  icons from Lucide; forms with `react-hook-form` + `zod`; toasts with `sonner`.
+  icons from Lucide; forms with `react-hook-form` + `zod`; toasts from `@jeswr/suite-ui`.
 - **UI quality is a requirement, not a polish phase.** Default output tends to look bland —
   before building any UI surface, consult the `web-design-guidelines`, `emil-design-eng`,
   `web-typography`, and `color-mode-and-theme` skills (in the default set below): deliberate
