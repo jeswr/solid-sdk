@@ -97,9 +97,13 @@ function address(iri: string): string {
 }
 /** The reader's own addresses, lower case: the WebID and the account's recorded addresses. */
 type Own = ReadonlySet<string>;
+const isOwn = (iri: string | undefined, owner: Own) =>
+  iri !== undefined && owner.has(address(iri).toLowerCase());
 function displayAddress(message: Message, iri: string, owner: Own): string {
-  if (owner.has(address(iri).toLowerCase())) return "me";
-  return mailAddressName(message, iri) ?? address(iri);
+  if (isOwn(iri, owner)) return "me";
+  const name = mailAddressName(message, iri)?.trim();
+  // "me" is the reader's own word: someone else who goes by it is shown by their address.
+  return name && name.toLowerCase() !== "me" ? name : address(iri);
 }
 function headerAddress(message: Message, iri: string, owner: Own): string {
   const label = displayAddress(message, iri, owner);
@@ -137,7 +141,7 @@ function people(newest: readonly Message[], owner: Own) {
     ...new Set(newest.flatMap((m) => [...iris(m)].map((iri) => displayAddress(m, iri, owner)))),
   ];
   const participants = names((m) => (m.sender ? [m.sender] : []));
-  return participants.length && participants.every((name) => name === "me")
+  return participants.length && newest.every((m) => !m.sender || isOwn(m.sender, owner))
     ? { participants, recipients: names((m) => [...m.to, ...m.cc]) }
     : { participants };
 }
@@ -335,6 +339,7 @@ export class MailClient {
       views.push({
         iri: message.value,
         from: message.sender ? headerAddress(message, message.sender, own) : "Unknown sender",
+        fromMe: isOwn(message.sender, own),
         to: [...message.to].map((iri) => headerAddress(message, iri, own)),
         cc: [...message.cc].map((iri) => headerAddress(message, iri, own)),
         date: message.dateSent ?? new Date(0),
