@@ -880,6 +880,16 @@
     padding: 3px;
     transform: none;
   }
+  /* A phone is for sketching and notes: those come before the shapes, without scrolling the row. */
+  .wb-toolbar :is([data-tool="select"], [data-tool="hand"]) {
+    order: -3;
+  }
+  .wb-toolbar :is([data-tool="freedraw"], [data-tool="note"], [data-tool="text"]) {
+    order: -2;
+  }
+  .wb-toolbar [data-tool="eraser"] {
+    order: -1;
+  }
   .wb-view {
     top: 8px;
     right: 8px;
