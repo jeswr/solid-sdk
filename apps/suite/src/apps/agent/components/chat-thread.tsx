@@ -186,8 +186,8 @@ export function Thread({
                   {turn.failed ? (
                     <div role="alert" className="agent-chat-failed">
                       <p>
-                        This may not have been sent. Check your connection and try again. It can't
-                        be sent twice.
+                        This may not have been sent. Check your connection and try again. Trying
+                        again won't send it twice.
                       </p>
                       <Button size="sm" variant="outline" onClick={() => retry(turn)}>
                         Try again
@@ -238,9 +238,8 @@ function Reference({
   const slug = resourceSlug(id);
   const found = requests.find(id);
   if (card) {
-    if (!slug) return <small>{id}</small>;
     if (!found) {
-      const looked = requests.lookup(id);
+      const looked = slug ? requests.lookup(id) : "missing";
       if (looked === "missing")
         return (
           <p className="agent-chat-missing">

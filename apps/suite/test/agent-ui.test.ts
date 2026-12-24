@@ -90,7 +90,7 @@ async function until(condition: () => boolean, timeoutMs = 5000) {
   expect(condition()).toBe(true);
 }
 
-it("renders URN proposal references as plain text beside supported proposal links", async () => {
+it("says that a request it can't open can't be shown, beside the ones it can", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(NOW);
   const f = await fixture();
@@ -110,13 +110,11 @@ it("renders URN proposal references as plain text beside supported proposal link
   await until(() =>
     Boolean(view.host.querySelector(".agent-inline-proposal .agent-proposal-link")),
   );
-  expect(view.host.textContent).toContain("urn:test:proposal");
+  expect(view.host.textContent).toContain("This request can't be shown.");
+  expect(view.host.textContent).not.toContain("urn:test:proposal");
   expect(view.host.querySelector(".agent-proposal-link")?.getAttribute("href")).toBe(
     "/agent/approvals/send-reply",
   );
-  expect(
-    [...view.host.querySelectorAll("a")].some((a) => a.textContent?.includes("urn:test:proposal")),
-  ).toBe(false);
   expect(
     [...view.host.querySelectorAll(".agent-inline-proposal button")].map((b) => b.textContent),
   ).toEqual(["Approve", "Change", "Decline"]);

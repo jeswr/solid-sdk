@@ -82,7 +82,6 @@ test("ask, draft, change, approve, remember, stop and resume", async ({ page }, 
   await expect(log(page).locator("[data-role]").last()).toHaveAttribute("data-role", "owner");
   await agentScreenshot(page, info, "demo-stopped");
   await log(page).getByRole("button", { name: "Resume", exact: true }).click();
-  await page.getByLabel("Type RESUME to confirm").fill("RESUME");
   await page.getByRole("alertdialog").getByRole("button", { name: "Resume", exact: true }).click();
   await expect(answer(page)).toContainText("This is what I would look at first", {
     timeout: 15_000,

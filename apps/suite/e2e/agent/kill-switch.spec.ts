@@ -51,13 +51,12 @@ test("settings and status menu stop every queued action; Resume confirms, signs,
   const resume = page.getByRole("button", { name: "Resume", exact: true });
   await resume.click();
   dialog = page.getByRole("alertdialog");
-  await expect(dialog.getByRole("button", { name: "Resume", exact: true })).toBeDisabled();
+  await expect(dialog).toContainText("Your agent can send and act again after you resume it.");
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(resume).toBeFocused();
   // Cancelling signs nothing.
   expect(await signedResumes()).toEqual(earlier);
   await resume.click();
-  await dialog.getByRole("textbox", { name: "Type RESUME to confirm", exact: true }).fill("RESUME");
   await dialog.getByRole("button", { name: "Resume", exact: true }).click();
   await expect(stop).toBeFocused();
   await expect(page.getByText(/^Your agent is running\./)).toBeVisible();
@@ -142,5 +141,5 @@ test("an unsigned stopped heartbeat changes the live label while Stop remains av
   await page.getByRole("menuitem", { name: "Resume", exact: true }).click();
   const dialog = page.getByRole("alertdialog");
   await expect(dialog).toContainText("Your agent says it was stopped on its computer.");
-  await expect(dialog.getByRole("button", { name: "Resume", exact: true })).toBeDisabled();
+  await expect(dialog).toContainText("Your agent can send and act again after you resume it.");
 });

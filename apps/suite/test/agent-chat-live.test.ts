@@ -1,0 +1,400 @@
+// AUTHORED-BY Claude Opus 5.6
+/**
+ * A conversation on a pod that never announces a change. The agent writes from its own computer,
+ * so nothing tells this page about it: every answer, request and outcome has to be asked for.
+ */
+import { issueApproval } from "@jeswr/agent-mandate/approval";
+import {
+  type ActionProposal,
+  type ConversationTurn,
+  digestOf,
+  recordToTurtle,
+  type Transmission,
+} from "@jeswr/agent-model";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { type AgentClient, createAgentClient } from "../src/apps/agent/lib/client";
+import { AgentWorkspaceProvider } from "../src/apps/agent/lib/hooks";
+import { loadedRecords, readProposals, readTurns } from "../src/apps/agent/lib/readers";
+import { demoApprovalKey } from "../src/apps/agent/lib/seed";
+import { createDemoPod } from "../src/lib/demo-pod/pod";
+import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
+import type { PodSession } from "../src/lib/session/pod-session";
+import { act, h, mount } from "./drive-ui-dom";
+
+const router = vi.hoisted(() => ({ push: vi.fn(), params: "" }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => router,
+  usePathname: () => "/agent/chat",
+  useSearchParams: () => new URLSearchParams(router.params),
+}));
+vi.mock("next/link", () => ({ default: "a" }));
+vi.mock("../src/apps/agent/components/approval-key-setup-sheet", () => ({
+  useApprovalDevice: () => ({ requireKey: vi.fn((action: () => void) => action()) }),
+}));
+// Seconds in the app, so that the page asks as rarely as it can.
+vi.mock("../src/apps/agent/lib/conversation", async (original) => ({
+  ...(await original<typeof import("../src/apps/agent/lib/conversation")>()),
+  replyPollDelay: () => 30,
+}));
+const signing = vi.hoisted(() => ({ hold: undefined as Promise<void> | undefined }));
+vi.mock("../src/apps/agent/lib/sign", async (original) => ({
+  ...(await original<typeof import("../src/apps/agent/lib/sign")>()),
+  // The key of this device is not set up here, so the decision is signed with the sample one.
+  createAgentSigner: (_session: unknown, client: AgentClient) => ({
+    async signApproval(proposal: ActionProposal, decision: "approve" | "deny") {
+      await signing.hold;
+      const now = new Date();
+      const claims = {
+        id: `${client.paths.approvals}${crypto.randomUUID()}.trig`,
+        approves: proposal.id,
+        termsDigest: proposal.intent.termsDigest,
+        decision,
+        expires: new Date(now.getTime() + 3_600_000).toISOString(),
+      };
+      await client.create(
+        claims.id,
+        await issueApproval(claims, await demoApprovalKey(), now),
+        "application/trig",
+      );
+      return claims;
+    },
+  }),
+}));
+
+import { ChatScreen } from "../src/apps/agent/components/chat";
+
+vi.stubGlobal("matchMedia", window.matchMedia);
+vi.stubGlobal("location", window.location);
+const BASE = `${DEMO_ROOT}agent/`;
+const CONVERSATION = `${BASE}conversations/welcome/`;
+beforeEach(() => {
+  router.params = "";
+  router.push.mockClear();
+  signing.hold = undefined;
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+const wait = (ms: number) =>
+  act(async () => {
+    await new Promise<void>((resolve) => setTimeout(resolve, ms));
+  });
+async function until(condition: () => unknown, timeoutMs = 8000) {
+  const deadline = performance.now() + timeoutMs;
+  while (!(await condition()) && performance.now() < deadline) await wait(5);
+  expect(await condition()).toBeTruthy();
+}
+
+async function fixture() {
+  const now = Date.now();
+  const pod = createDemoPod({ root: DEMO_ROOT, seed: await buildDemoSeed(now) });
+  const agent = createAgentClient({ fetch: pod.fetch, storage: DEMO_ROOT, workspace: BASE });
+  const [seeded] = loadedRecords(await readProposals(agent));
+  if (!seeded) throw new Error("Missing seeded proposal");
+  const requests: { url: string; method: string }[] = [];
+  /** What stands between this page and its pod. */
+  const network = {
+    before: async (_url: string, _method: string) => {},
+    after: async (_url: string, _method: string) => {},
+  };
+  const session: PodSession = {
+    mode: "solid",
+    publicFetch: pod.fetch,
+    webId: DEMO_WEBID,
+    displayName: "Alice",
+    storageUrl: DEMO_ROOT,
+    fetch: async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      requests.push({ url, method });
+      await network.before(url, method);
+      const response = await pod.fetch(input, init);
+      await network.after(url, method);
+      return response;
+    },
+    subscribe: () => () => undefined,
+  };
+  const screen = (id?: string) =>
+    h(AgentWorkspaceProvider, {
+      session,
+      children: h(ChatScreen, id ? { id, key: id } : { key: "new" }),
+      fallback: () => null,
+    });
+  const view = await mount(screen("welcome"));
+  const turns = async (slug = "welcome") =>
+    loadedRecords(await readTurns(agent, slug)).toReversed();
+  await until(() => view.host.querySelector(".agent-turns li"));
+  /** The agent's computer writes a request and the message that brings it. */
+  const draft = async (slug: string, summary = "Send the agenda") => {
+    const written = await turns();
+    const intent = {
+      ...seeded.intent,
+      conversation: CONVERSATION,
+      parameters: { ...seeded.intent.parameters, summary, prohibited: false },
+      termsDigest: "",
+    };
+    intent.termsDigest = digestOf(intent);
+    const proposal: ActionProposal = {
+      ...seeded,
+      id: `${BASE}proposals/${slug}.ttl`,
+      intent,
+      state: "proposed",
+      createdAt: new Date().toISOString(),
+      validUntil: new Date(Date.now() + 86_400_000).toISOString(),
+    };
+    await agent.create(proposal.id, await recordToTurtle(proposal));
+    const turn: ConversationTurn = {
+      type: "conversation-turn",
+      id: `${CONVERSATION}${written.length}.ttl`,
+      conversation: CONVERSATION,
+      attributedTo: `${BASE}#agent`,
+      role: "agent",
+      text: `Draft ${slug} is ready.`,
+      createdAt: new Date().toISOString(),
+      refersToProposal: [proposal.id],
+    };
+    await agent.create(turn.id, await recordToTurtle(turn));
+    return proposal;
+  };
+  const outcome = async (proposal: ActionProposal, status: Transmission["status"]) => {
+    const at = new Date().toISOString();
+    const url = `${BASE}outbox/${proposal.id.split("/").pop()}`;
+    await agent.create(
+      url,
+      await recordToTurtle({
+        type: "transmission",
+        id: url,
+        proposal: proposal.id,
+        status,
+        wireDigest: digestOf(proposal.renderedPreview),
+        underMandate: agent.paths.mandatesCurrent,
+        startedAt: at,
+        endedAt: at,
+      }),
+    );
+  };
+  const box = () => view.host.querySelector("textarea") as HTMLTextAreaElement;
+  const type = (text: string) =>
+    act(async () => {
+      Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set?.call(
+        box(),
+        text,
+      );
+      box().dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  const button = (name: string, within: Element = view.host) =>
+    [...within.querySelectorAll("button")].find(
+      (node) => (node.getAttribute("aria-label") ?? node.textContent) === name,
+    ) as HTMLButtonElement;
+  const press = (name: string, within?: Element) =>
+    act(async () => {
+      button(name, within).click();
+    });
+  /** The card under the message that brought the draft, not one that was there before. */
+  const card = () =>
+    [...view.host.querySelectorAll(".agent-turns li")]
+      .find((row) => row.textContent?.includes("Draft agenda is ready."))
+      ?.querySelector(".agent-inline-proposal") as HTMLElement;
+  const state = () => card()?.querySelector('footer [role="status"]')?.textContent;
+  return {
+    agent,
+    requests,
+    network,
+    view,
+    screen,
+    turns,
+    draft,
+    outcome,
+    box,
+    type,
+    button,
+    press,
+    card,
+    state,
+  };
+}
+
+it("shows a draft that arrives ready to approve, and follows it until it is sent", async () => {
+  const f = await fixture();
+  await f.type("Reply to Dana");
+  await f.press("Send message");
+  await until(async () => (await f.turns()).at(-1)?.text === "Reply to Dana");
+  const proposal = await f.draft("agenda");
+  // Nothing announced it, and nobody reloaded the page.
+  await until(() => f.state() === "Awaiting your approval");
+  expect(f.button("Approve", f.card()).disabled).toBe(false);
+  await f.press("Approve", f.card());
+  await until(() => f.state()?.startsWith("Approved."));
+  expect(f.button("Approve", f.card())).toBeUndefined();
+  await f.outcome(proposal, "sent");
+  await until(() => f.state() === "Sent");
+  // Once it is known, the page stops asking about it.
+  await wait(800);
+  f.requests.length = 0;
+  await wait(500);
+  expect(f.requests.filter(({ url }) => /outbox|proposals|approvals/.test(url))).toEqual([]);
+  await f.view.unmount();
+});
+
+it.each([
+  ["not-sent", "Not sent. Your agent tried, but it didn't go through."],
+  ["refused", "Not sent. Your agent's last check before sending it said no."],
+] as const)("says that an approved message was %s, and why", async (status, words) => {
+  const f = await fixture();
+  await f.type("Reply to Dana");
+  await f.press("Send message");
+  await until(async () => (await f.turns()).at(-1)?.role === "owner");
+  const proposal = await f.draft("agenda");
+  await until(() => f.state() === "Awaiting your approval");
+  await f.press("Approve", f.card());
+  await until(() => f.state()?.startsWith("Approved."));
+  await f.outcome(proposal, status);
+  await until(() => f.state() === words);
+  await f.view.unmount();
+});
+
+it("asks nothing while the page is hidden or closed, and catches up when it is shown", async () => {
+  const f = await fixture();
+  await f.type("Reply to Dana");
+  await f.press("Send message");
+  await until(async () => (await f.turns()).at(-1)?.role === "owner");
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  const change = () =>
+    act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+  await change();
+  await wait(700);
+  f.requests.length = 0;
+  await f.draft("agenda");
+  await wait(300);
+  expect(f.requests).toEqual([]);
+  visibility.mockReturnValue("visible");
+  await change();
+  await until(() => f.state() === "Awaiting your approval");
+  // A request that is not there is looked for once, not over and over.
+  await f.view.unmount();
+  f.requests.length = 0;
+  await wait(300);
+  expect(f.requests).toEqual([]);
+});
+
+it("looks once for a request that isn't there, and says so", async () => {
+  const f = await fixture();
+  await f.type("Reply to Dana");
+  await f.press("Send message");
+  await until(async () => (await f.turns()).at(-1)?.role === "owner");
+  const n = (await f.turns()).length;
+  const id = `${CONVERSATION}${n}.ttl`;
+  await f.agent.create(
+    id,
+    await recordToTurtle({
+      type: "conversation-turn",
+      id,
+      conversation: CONVERSATION,
+      attributedTo: `${BASE}#agent`,
+      role: "agent",
+      text: "Here it is.",
+      createdAt: new Date().toISOString(),
+      refersToProposal: [`${BASE}proposals/gone.ttl`],
+    }),
+  );
+  await until(() => f.view.host.textContent?.includes("Here it is."));
+  await wait(900);
+  f.requests.length = 0;
+  await wait(500);
+  expect(f.requests.filter(({ url }) => url.includes("proposals"))).toEqual([]);
+  expect(f.view.host.querySelector(".agent-turns li:last-child")?.textContent).toMatch(
+    /It may have been removed/,
+  );
+  await f.view.unmount();
+});
+
+it("saves a message once when the pod's answer to it was lost, however often it is retried", async () => {
+  const f = await fixture();
+  let lost = 1;
+  let unreachable = false;
+  f.network.before = async (url) => {
+    if (unreachable && url.startsWith(CONVERSATION)) throw new TypeError("offline");
+  };
+  f.network.after = async (url, method) => {
+    if (method === "PUT" && url.startsWith(CONVERSATION) && lost-- > 0) {
+      unreachable = true;
+      throw new TypeError("offline");
+    }
+  };
+  const before = (await f.turns()).length;
+  await f.type("Only once, please");
+  await f.press("Send message");
+  await until(() => f.view.host.textContent?.includes("This may not have been sent."));
+  // Still out of reach: it can't tell, so it writes nothing.
+  await f.press("Try again", f.view.host.querySelector(".agent-turns") as Element);
+  await wait(100);
+  await until(() => f.view.host.textContent?.includes("This may not have been sent."));
+  unreachable = false;
+  await f.press("Try again", f.view.host.querySelector(".agent-turns") as Element);
+  await until(() => !f.view.host.textContent?.includes("This may not have been sent."));
+  await wait(200);
+  const said = (await f.turns()).slice(before);
+  expect(said.map(({ text }) => text)).toEqual(["Only once, please"]);
+  expect(f.view.host.textContent?.split("Only once, please")).toHaveLength(2 + shownInList(f));
+  await f.view.unmount();
+});
+/** The list beside the conversation previews the last message, too. */
+const shownInList = (f: { view: { host: HTMLElement } }) =>
+  [...f.view.host.querySelectorAll(".agent-chat-list a")].filter((row) =>
+    row.textContent?.includes("Only once, please"),
+  ).length;
+
+it("keeps what is being typed when a first message moves its conversation to its own page", async () => {
+  const f = await fixture();
+  router.params = "new=1";
+  await f.view.render(f.screen());
+  await until(() => f.box());
+  await f.type("What's on this week?");
+  await f.press("Send message");
+  await f.type("And next week?");
+  f.box().focus();
+  f.box().setSelectionRange(4, 8);
+  await until(() => router.push.mock.calls.length);
+  const [path] = router.push.mock.calls[0] as [string];
+  const slug = path.split("/").pop() as string;
+  router.params = "";
+  await f.view.render(f.screen(slug));
+  await until(() => f.box());
+  expect(f.box().value).toBe("And next week?");
+  expect(document.activeElement).toBe(f.box());
+  expect([f.box().selectionStart, f.box().selectionEnd]).toEqual([4, 8]);
+  expect((await f.turns(slug)).map(({ text }) => text)).toEqual(["What's on this week?"]);
+  // It is still there after a visit to another conversation.
+  await f.view.render(f.screen("welcome"));
+  await until(() => f.box().value === "");
+  await f.view.render(f.screen(slug));
+  expect(f.box().value).toBe("And next week?");
+  await f.view.unmount();
+});
+
+it("keeps the draft decided while the pod is slow, so it can't be approved twice", async () => {
+  const f = await fixture();
+  await f.type("Reply to Dana");
+  await f.press("Send message");
+  await until(async () => (await f.turns()).at(-1)?.role === "owner");
+  await f.draft("agenda");
+  await until(() => f.state() === "Awaiting your approval");
+  let release = () => {};
+  const slow = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  f.network.before = async (url, method) => {
+    if (method === "GET" && url.includes("/approvals/")) await slow;
+  };
+  await f.press("Approve", f.card());
+  await until(() => f.state()?.startsWith("Approved."));
+  await wait(400);
+  expect(f.button("Approve", f.card())).toBeUndefined();
+  release();
+  await wait(400);
+  expect(f.state()).toMatch(/^Approved\./);
+  await f.view.unmount();
+});
