@@ -265,12 +265,18 @@ describe("editing keeps what other apps stored", () => {
     expect(contact.phoneTypes).toEqual({ "tel:+441": ["home"], "tel:+442": ["work"] });
   });
 
-  it("gives a directly linked address a node, which can hold a type", () => {
+  it("gives a directly linked address a node only to hold a type or be moved", () => {
     const { contact } = open("vcard:hasTelephone <tel:+441> ; vcard:hasEmail <mailto:a@b.example>");
     contact.setPhones(["tel:+441"], { "tel:+441": ["work"] });
     contact.setEmails(["mailto:a@b.example"]);
+    expect(contact.emailTypes).toEqual({});
+    contact.setEmails(["new@b.example", "a@b.example"]);
+    expect(contact.emails).toEqual(["mailto:new@b.example", "mailto:a@b.example"]);
     expect(contact.phoneTypes).toEqual({ "tel:+441": ["work"] });
-    expect(contact.emailTypes).toEqual({ "mailto:a@b.example": ["home"] });
+    expect(contact.emailTypes).toEqual({
+      "mailto:new@b.example": ["home"],
+      "mailto:a@b.example": ["home"],
+    });
   });
 });
 
