@@ -68,7 +68,9 @@ callbacks are fenced by wizard lifetime and import generation.
   `onRead` reports bytes of the chosen file, so progress stays within its size.
 - `replyPrefill(client, messageIri, "reply" | "all" | "forward")` (`reply.ts`) builds the
   draft fields with `lib/compose` in the message's own account (`client.accountOf`). Replies
-  carry `inReplyTo`: the draft joins the answered conversation. `draftThreading` gives
+  go to the addresses in `Reply-To`, read from the message's stored original because the model has
+  no field for them, or else to the sender. They carry `inReplyTo`: the draft joins the answered
+  conversation. `draftThreading` gives
   In-Reply-To / References for a future `composeMessage` transport.
 - The importer learns the owner's own addresses (Delivered-To, senders of Sent mail;
   `owner.ts`) and keeps them in `mail/<account>/account.ttl` (`schema:email`); Reply all
