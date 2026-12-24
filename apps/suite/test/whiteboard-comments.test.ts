@@ -13,6 +13,7 @@ import {
 } from "@jeswr/excalidraw-scene";
 import { describe, expect, it } from "vitest";
 import {
+  bringBack,
   COMMENTS_KEY,
   editMessage,
   pinOf,
@@ -58,10 +59,20 @@ describe("comments on a board", () => {
     const gone = deleteElements(moved, ["box"]);
     expect(pinOf(gone, first(gone))).toEqual([150, 125]);
     expect(placeAt(plan, [1, 2])).not.toHaveProperty("shape");
+    expect(placeAt(plan, [1, 2], "no-such-shape")).not.toHaveProperty("shape");
+    // A flat line has no height to share out.
+    const flat = { ...rectangle(0, 0, 0, 0, { id: "flat" }), width: 0, height: 0 };
+    const on = placeAt({ ...plan, elements: [flat] }, [5, 5], "flat");
+    expect(on.shape).toEqual({ id: "flat", across: 0, down: 0 });
   });
   it("are answered, resolved, opened again by an answer, corrected and taken away", () => {
     let scene = begin(plan, "Bigger?");
     const { id } = first(scene);
+    const other = begin(scene, "Another matter");
+    expect(said(reply(other, id, BEN, "Yes"))).toEqual([["Bigger?", "Yes"], ["Another matter"]]);
+    expect(said(removeMessage(other, id, first(other).messages[0]?.id as string))).toEqual([
+      ["Another matter"],
+    ]);
     scene = resolveThread(scene, id, true);
     expect(first(scene).resolved).toBe(true);
     scene = reply(scene, id, BEN, "Yes, by half");
@@ -69,7 +80,14 @@ describe("comments on a board", () => {
     const answer = first(scene).messages[1]?.id as string;
     scene = editMessage(scene, id, answer, "Yes, double it");
     expect(said(scene)).toEqual([["Bigger?", "Yes, double it"]]);
-    expect(said(removeMessage(scene, id, answer))).toEqual([["Bigger?"]]);
+    const before = first(scene);
+    const without = removeMessage(scene, id, answer);
+    expect(said(without)).toEqual([["Bigger?"]]);
+    // Undo brings it back beside what was said since, and a whole thread as it was.
+    expect(said(bringBack(reply(without, id, ANA, "Why?"), before))).toEqual([
+      ["Bigger?", "Yes, double it", "Why?"],
+    ]);
+    expect(said(bringBack(withoutComments(scene), before))).toEqual(said(scene));
   });
   it("leaves out what is not a comment, and never trusts who or how much", () => {
     const good = {
@@ -78,6 +96,17 @@ describe("comments on a board", () => {
       y: 2,
       messages: [{ id: "m", by: ANA, at: "2026-12-24T10:00:00Z", text: "x".repeat(9000) }],
     };
+    const [written] = good.messages;
+    const unreadable = [
+      "words",
+      { ...written, id: "" },
+      { ...written, at: 5 },
+      { ...written, at: "yesterday" },
+      { ...written, text: 5 },
+      { ...written, text: "  " },
+      { ...written, by: 5 },
+      { ...written, by: `https://ana.example/${"a".repeat(2000)}` },
+    ];
     const wrong = { ...good.messages[0], by: "javascript:alert(1)" };
     const scene = {
       ...plan,
@@ -86,6 +115,9 @@ describe("comments on a board", () => {
         { id: "none", x: 1, y: 2, messages: [] },
         { ...good, id: "far", x: 1e300 },
         { ...good, id: "who", messages: [wrong, { ...wrong, by: "nobody" }] },
+        { ...good, id: "nonsense", messages: unreadable },
+        { ...good, id: "" },
+        { ...good, id: "low", y: "2" },
         { ...good, shape: { id: "box" } },
         good,
       ],
@@ -100,6 +132,7 @@ describe("comments on a board", () => {
     let state = commit(history(plan), moveElements(plan, ["box"], 5, 5));
     state = comment(state, begin(state.present, "Moved it"));
     expect(state.past).toHaveLength(1);
+    expect(comment(state, state.present)).toBe(state);
     state = undo(state);
     expect(state.present.elements[0]?.x).toBe(100);
     expect(said(state.present)).toEqual([["Moved it"]]);
@@ -123,6 +156,10 @@ describe("comments on a board", () => {
     expect(COMMENTS_KEY in mergeScenes(base, base, empty)).toBe(false);
     expect(COMMENTS_KEY in mergeScenes(base, empty, base)).toBe(false);
     expect(said(mergeScenes(base, empty, theirs))[0]).toContain("Theirs");
+    // Neither copy knows what the board was before: both answers stay.
+    const apart = mergeScenes(plan, resolveThread(base, id, true), reply(base, id, BEN, "Yes"));
+    expect(said(apart)).toEqual([["Start", "Yes"]]);
+    expect(first(apart).resolved).toBe(true);
     const root = first(base).messages[0]?.id as string;
     const corrected = mergeScenes(base, base, editMessage(base, id, root, "Begin"));
     expect(said(corrected)).toEqual([["Begin"]]);

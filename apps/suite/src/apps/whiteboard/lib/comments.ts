@@ -158,6 +158,14 @@ export function removeMessage(scene: Scene, id: string, messageId: string): Scen
     messages: t.messages.filter((m) => m.id !== messageId),
   }));
 }
+/** Undoes a deletion, with whatever has been said in the thread since. */
+export function bringBack(scene: Scene, before: BoardThread): Scene {
+  const now = threadsOf(scene).find(({ id }) => id === before.id);
+  if (!now) return withThreads(scene, [...threadsOf(scene), before]);
+  const had = new Set(before.messages.map(({ id }) => id));
+  const messages = [...before.messages, ...now.messages.filter(({ id }) => !had.has(id))];
+  return change(scene, before.id, (thread) => ({ ...thread, messages }));
+}
 /** Where a thread's pin is now: on its shape, or where it was left once the shape has gone. */
 export function pinOf(scene: Scene, { x, y, shape }: Omit<BoardThread, "messages">): Point {
   const e = shape && scene.elements.find(({ id, isDeleted }) => id === shape.id && !isDeleted);

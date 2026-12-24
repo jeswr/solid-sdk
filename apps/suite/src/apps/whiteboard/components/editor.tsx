@@ -87,11 +87,11 @@ import { createPortal } from "react-dom";
 import { PASTED_TEXT, pickShapes, shapesFromText, shapesToText } from "../lib/clipboard";
 import {
   type BoardThread,
+  bringBack,
   pinOf,
   placeAt,
   threadsOf,
   withoutComments,
-  withThreads,
 } from "../lib/comments";
 import { type DrawnArea, drawnArea } from "../lib/cull";
 import { fillPictures } from "../lib/drafts";
@@ -200,6 +200,8 @@ function styleWithLabel(scene: Scene, e: SceneElement): DrawStyle {
 const STICKER_SIZE = 48;
 /** How long a finger rests on the board before its menu opens. */
 const LONG_PRESS = 550;
+/** As wide as the menu is, with a margin. */
+const MENU_WIDTH = 250;
 /** Moves by the arrow keys are said once they stop. */
 const SAY_AFTER = 600;
 const countOf = (count: number) => `${count} ${count === 1 ? "shape" : "shapes"}`;
@@ -356,6 +358,8 @@ export function BoardEditor({
     held = useRef<(() => void)[]>([]),
     /** A finger resting on the board, about to open the menu. */
     resting = useRef<ReturnType<typeof setTimeout> | undefined>(undefined),
+    /** Where a long press was. Its menu may open further left, to fit on a phone. */
+    pressed = useRef<Point | null>(null),
     touched = useRef(false),
     /** What was chosen in the menu, done once it has closed and let go of the focus. */
     chosenInMenu = useRef<(() => void) | null>(null),
@@ -1124,13 +1128,15 @@ export function BoardEditor({
       return;
     }
     if (touched.current && !isDrawing(tool) && tool !== "eraser") {
-      const { currentTarget: canvas, clientX, clientY } = event;
+      const { currentTarget: canvas, clientY } = event;
+      const clientX = Math.max(0, Math.min(event.clientX, innerWidth - MENU_WIDTH));
       const at = { bubbles: true, cancelable: true, clientX, clientY };
       clearTimeout(resting.current);
-      resting.current = setTimeout(
-        () => canvas.dispatchEvent(new MouseEvent("contextmenu", at)),
-        LONG_PRESS,
-      );
+      resting.current = setTimeout(() => {
+        pressed.current = s;
+        canvas.dispatchEvent(new MouseEvent("contextmenu", at));
+        pressed.current = null;
+      }, LONG_PRESS);
     }
     const p = canvasPoint(view, ...s);
     pointer.current = p;
@@ -1450,6 +1456,8 @@ export function BoardEditor({
   };
   const tap = (g: Gesture, s: Point) => {
     const p = canvasPoint(view, ...s);
+    // A press on the board puts the open conversation away; its words are kept.
+    setTalk(null);
     if (g.side) return grow(g.side);
     if (g.kind === "place") {
       if (tool === "sticker") return addSticker(p);
@@ -1531,11 +1539,12 @@ export function BoardEditor({
     pinch.current = null;
     drop();
     finishText();
+    setTalk(null);
     const now = current.current.present;
     let ids = byKey ? selection : [];
+    const p = canvasPoint(view, ...(pressed.current ?? screen(event)));
+    pointer.current = p;
     if (!byKey) {
-      const p = canvasPoint(view, ...screen(event));
-      pointer.current = p;
       const named = (event.target as Element).closest("[data-frame]")?.getAttribute("data-frame");
       const found = named
         ? now.elements.find((e) => e.id === named)
@@ -1561,7 +1570,10 @@ export function BoardEditor({
       new MouseEvent("contextmenu", {
         bubbles: true,
         cancelable: true,
-        clientX: canvas.left + Math.max(0, Math.min(x, canvas.width)),
+        clientX: Math.max(
+          canvas.left,
+          Math.min(canvas.left + Math.min(x, canvas.width), innerWidth - MENU_WIDTH),
+        ),
         clientY: canvas.top + Math.max(0, Math.min(y, canvas.height)),
       }),
     );
@@ -1658,6 +1670,7 @@ export function BoardEditor({
     if (key === "delete" || key === "backspace") return does(remove);
     if (key === "escape") {
       drop();
+      setTalk(null);
       setSelection([]);
       setTool(readOnly ? "hand" : "select");
       setKeep(false);
@@ -1836,11 +1849,14 @@ export function BoardEditor({
     },
     onTalk: (next: OpenComment | null) => {
       setTalk(next);
+      if (next && phone) setListing(false);
       const thread = next && "id" in next && threadsOf(typed).find((other) => other.id === next.id);
       if (thread) aboveCard(pinOf(typed, thread));
     },
     onListing: (next: boolean) => {
       setListing(next);
+      // A phone has room for one of them.
+      if (next && phone) setTalk(null);
       if (!next) root.current?.focus({ preventScroll: true });
     },
     onFind: () => setFinding(true),
@@ -2135,18 +2151,17 @@ export function BoardEditor({
             toast("Deleted the comment", {
               action: {
                 label: "Undo",
-                onClick: () =>
-                  discuss((now) => {
-                    const rest = threadsOf(now).filter(({ id }) => id !== before.id);
-                    return withThreads(now, [...rest, before]);
-                  }),
+                onClick: () => discuss((now) => bringBack(now, before)),
               },
             })
           }
           onGoTo={(thread: BoardThread) => {
             const [x, y] = pinOf(typed, thread);
-            setView((v) => centreOn(v, { x: x - 1, y: y - 1, width: 2, height: 2 }, size));
+            // On a phone, in the part that the conversation leaves uncovered.
+            const room = phone ? { ...size, height: size.height * 0.4 } : size;
+            setView((v) => centreOn(v, { x: x - 1, y: y - 1, width: 2, height: 2 }, room));
             setTalk({ id: thread.id });
+            if (phone) setListing(false);
           }}
         />
         {missing && (

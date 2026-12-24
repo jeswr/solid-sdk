@@ -394,6 +394,54 @@ test.describe("two people", () => {
     await page.close();
   });
 
+  test("two people draw and talk on one board, and each sees the other without a reload", async () => {
+    const page = await alice.context.newPage();
+    await page.goto("/whiteboard");
+    await page.getByRole("button", { name: "New board", exact: true }).click();
+    await page.getByLabel("Board name", { exact: true }).fill("Plot plan");
+    await page.getByRole("button", { name: "Create board", exact: true }).click();
+    const canvas = (on: Page) => on.getByRole("application", { name: "Whiteboard canvas" });
+    const add = async (on: Page, tool: string) => {
+      await on.bringToFront();
+      await canvas(on).focus();
+      await on.keyboard.press(tool);
+      await on.keyboard.press("Enter");
+    };
+    const shape = (on: Page, name: RegExp) => on.getByRole("button", { name });
+    await add(page, "r");
+    await expect(page.locator(".wb-save")).toHaveText("Saved");
+    await page.getByRole("button", { name: "Share", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await shareWithBob(page, dialog, "Editor");
+    const theirs = await openShared(await copiedLink(page, dialog));
+    await expect(shape(theirs, /rectangle at/)).toHaveCount(1);
+    // Bob draws and leaves a comment on Alice's board, in her pod.
+    await add(theirs, "o");
+    await add(theirs, "c");
+    await theirs.getByRole("textbox", { name: "Write a comment" }).fill("Is this the pond?");
+    await theirs.keyboard.press("Control+Enter");
+    await expect(theirs.locator(".wb-save")).toHaveText("Saved");
+    await page.bringToFront();
+    await expect(shape(page, /ellipse at/)).toHaveCount(1);
+    await shape(page, /^Comment by .*Is this the pond\?/).click();
+    const card = page.getByRole("region", { name: "Comment", exact: true });
+    await expect(card.getByText(bob.person.name, { exact: true })).toBeVisible();
+    await card.getByRole("textbox", { name: "Reply" }).fill("Yes, two metres across");
+    await page.keyboard.press("Control+Enter");
+    await add(page, "d");
+    await expect(page.locator(".wb-save")).toHaveText("Saved");
+    await theirs.bringToFront();
+    await expect(theirs.getByText("Yes, two metres across")).toBeVisible();
+    await expect(shape(theirs, /diamond at/)).toHaveCount(1);
+    // Neither lost anything to the other.
+    await page.bringToFront();
+    await page.reload();
+    for (const name of [/rectangle at/, /ellipse at/, /diamond at/, /^Comment by .*, 1 reply$/])
+      await expect(shape(page, name)).toHaveCount(1);
+    await theirs.close();
+    await page.close();
+  });
+
   test("an invited guest answers an event, and is shut out once taken off the list", async () => {
     const page = await alice.context.newPage();
     await page.goto("/events");

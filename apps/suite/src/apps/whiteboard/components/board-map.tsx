@@ -8,7 +8,7 @@ import {
   type Scene,
   sceneBounds,
 } from "@jeswr/excalidraw-scene";
-import { memo, type PointerEvent, useDeferredValue, useMemo } from "react";
+import { memo, type PointerEvent, useDeferredValue, useMemo, useState } from "react";
 import { canvasPoint, type Viewport } from "../lib/viewport";
 
 const MAP = { width: 200, height: 130 };
@@ -43,6 +43,16 @@ const Blocks = memo(function Blocks({ elements }: { elements: Scene["elements"] 
     ),
   );
 });
+/** The least box round both. */
+function around(a: Bounds, b: Bounds): Bounds {
+  const [x, y] = [Math.min(a.x, b.x), Math.min(a.y, b.y)];
+  return {
+    x,
+    y,
+    width: Math.max(a.x + a.width, b.x + b.width) - x,
+    height: Math.max(a.y + a.height, b.y + b.height) - y,
+  };
+}
 /** The whole board, small, with a frame round what is on screen. Press or drag to go there. */
 export function BoardMap({
   scene,
@@ -62,7 +72,9 @@ export function BoardMap({
   );
   const [x, y] = canvasPoint(view, 0, 0);
   const seen: Bounds = { x, y, width: size.width / view.zoom, height: size.height / view.zoom };
-  const all = drawing ?? seen;
+  // The map holds still while it is dragged on, or it would run away from the pointer.
+  const [held, setHeld] = useState<Bounds | null>(null);
+  const all = held ?? (drawing ? around(drawing, seen) : seen);
   const room = Math.max(all.width / MAP.width, all.height / MAP.height, 1) * 1.1;
   const [width, height] = [MAP.width * room, MAP.height * room];
   const [left, top] = [all.x + (all.width - width) / 2, all.y + (all.height - height) / 2];
@@ -84,9 +96,12 @@ export function BoardMap({
         aria-label="Map of the board"
         onPointerDown={(event) => {
           event.currentTarget.setPointerCapture(event.pointerId);
+          setHeld(all);
           go(event);
         }}
         onPointerMove={(event) => event.buttons && go(event)}
+        onPointerUp={() => setHeld(null)}
+        onPointerCancel={() => setHeld(null)}
       >
         <Blocks elements={settled.elements} />
         <rect {...seen} className="wb-map-view" vectorEffect="non-scaling-stroke" />

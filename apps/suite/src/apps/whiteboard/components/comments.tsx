@@ -57,7 +57,11 @@ function Composer({
     area.style.height = `${Math.min(160, area.scrollHeight + 2)}px`;
   }, [value]);
   useEffect(() => {
-    if (autoFocus) box.current?.focus({ preventScroll: true });
+    const area = box.current;
+    if (!autoFocus || !area) return;
+    area.focus({ preventScroll: true });
+    // Words already there are gone on with, not written in front of.
+    area.setSelectionRange(area.value.length, area.value.length);
   }, [autoFocus]);
   const ready = value.trim() !== "";
   return (
@@ -215,11 +219,11 @@ export function BoardComments({
   const shown = threads.filter(
     ({ id, resolved }) => id === thread?.id || (pins && (!resolved || (listing && resolvedToo))),
   );
-  const close = () => {
+  const close = (removed = false) => {
     onOpen(null);
-    const pin = thread && document.getElementById(`wb-pin-${thread.id}`);
+    const pin = !removed && thread && document.getElementById(`wb-pin-${thread.id}`);
     // The pin, else the board: never nowhere.
-    (pin ?? document.querySelector<HTMLElement>(".wb-canvas"))?.focus({ preventScroll: true });
+    (pin || document.querySelector<HTMLElement>(".wb-canvas"))?.focus({ preventScroll: true });
   };
   const own = (event: { stopPropagation: () => void }) => event.stopPropagation();
   const keys = (leave: () => void) => (event: KeyboardEvent) => {
@@ -231,8 +235,10 @@ export function BoardComments({
   };
   const anchor = place ?? thread;
   const spot = anchor && at(anchor);
-  const draft = (key && drafts[key]) || "";
-  const write = (text: string) => key && setDrafts((all) => ({ ...all, [key]: text }));
+  // Words for a comment not sent yet go with it, wherever it is put instead.
+  const kept = place ? "new" : thread?.id;
+  const draft = (kept && drafts[kept]) || "";
+  const write = (text: string) => kept && setDrafts((all) => ({ ...all, [kept]: text }));
   const listed = threads.filter(({ resolved }) => resolvedToo || !resolved);
   const settled = threads.filter(({ resolved }) => resolved).length;
   return (
@@ -253,10 +259,9 @@ export function BoardComments({
               aria-label={`Comment by ${nameOf(first.by)}: ${first.text.slice(0, 80)}${
                 more ? `, ${more} ${more === 1 ? "reply" : "replies"}` : ""
               }`}
+              data-mark={more ? t.messages.length : nameOf(first.by).slice(0, 1).toUpperCase()}
               onClick={() => onOpen(t.id === thread?.id ? null : { id: t.id })}
-            >
-              {more ? t.messages.length : nameOf(first.by).slice(0, 1).toUpperCase()}
-            </button>
+            />
           );
         })}
         {place && <span className="wb-pin" data-new="" style={at(place)} aria-hidden="true" />}
@@ -276,7 +281,7 @@ export function BoardComments({
                   top: Math.max(EDGE, Math.min(spot.top - 20, size.height - CARD.height - EDGE)),
                 }
           }
-          onKeyDown={keys(close)}
+          onKeyDown={keys(() => close())}
           onCopy={own}
           onCut={own}
           onPaste={own}
@@ -300,7 +305,7 @@ export function BoardComments({
                 )}
               </IconButton>
             )}
-            <IconButton label="Close comment" variant="ghost" onClick={close}>
+            <IconButton label="Close comment" variant="ghost" onClick={() => close()}>
               <X size={17} aria-hidden="true" />
             </IconButton>
           </header>
@@ -317,7 +322,7 @@ export function BoardComments({
                   onRemove={() => {
                     onChange((now) => removeMessage(now, thread.id, m.id));
                     onRemoved(thread);
-                    if (m === thread.messages[0]) close();
+                    if (m === thread.messages[0]) close(true);
                     else card.current?.focus({ preventScroll: true });
                   }}
                 />
