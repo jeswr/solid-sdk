@@ -72,6 +72,21 @@ export function assertSharedWorkbook(root: string, container: string, storage?: 
   return url;
 }
 
+/** Whether Sheets opens a workbook at this address, as `openShared` decides it, asking no more. */
+export async function opensInSheets(
+  root: string,
+  container: string,
+  fetch: typeof globalThis.fetch,
+): Promise<boolean> {
+  try {
+    const { owner } = sharedWorkbookParts(root, container);
+    assertSharedWorkbook(root, container, await ownerStorageVerdict(owner, fetch));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** The rel="type" targets of a Link header, resolved against the response URL. */
 export function linkTypes(header: string | null, base: string): string[] {
   const types: string[] = [];

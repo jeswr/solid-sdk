@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import type { SessionResourceGrant } from "@/shell/session/types";
 import type { SolidExtensionState } from "./extension-session";
 
@@ -15,6 +16,11 @@ interface SessionAccount {
    * React commit that replaces it (its `fetch` then throws). Absent: always live.
    */
   active?(): boolean;
+  /**
+   * The person asked to try a save again after its app closed ("Try again" of `reportUnsaved`):
+   * `fetch` sends for another while. False, and nothing is sent, once this session has ended.
+   */
+  resume?(): boolean;
 }
 
 export interface DemoPodSession extends SessionAccount {

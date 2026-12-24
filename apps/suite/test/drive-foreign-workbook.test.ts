@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 // A friend's spreadsheet and its fictional pod: shown as a table, read without the network.
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { DriveError } from "../src/apps/drive/lib/client/client";
 import { foreignPreviewFetch, foreignSecondaryFetch } from "../src/apps/drive/lib/preview/foreign";
 import { isWorkbookAddress, readWorkbook } from "../src/apps/drive/lib/preview/workbook";
 import { workbookLayout } from "../src/apps/sheets/lib/model";
@@ -20,13 +21,24 @@ const client = {
   }),
 };
 const recordOpen = vi.hoisted(() => vi.fn());
-vi.mock("../src/apps/drive/state/drive-context", () => ({ useDrive: () => ({ client }) }));
+const mocks = vi.hoisted(() => ({ replace: vi.fn() }));
+vi.mock("next/navigation", () => ({ useRouter: () => mocks }));
+const solid = () => ({
+  mode: "solid",
+  storageUrl: "https://alice.example/",
+  webId: "https://alice.example/me",
+  fetch: vi.fn<typeof fetch>(),
+  grantResource: vi.fn(),
+});
+const drive = { client, session: solid() };
+vi.mock("../src/apps/drive/state/drive-context", () => ({ useDrive: () => drive }));
 vi.mock("../src/apps/drive/state/shared", () => ({ useRecordSharedOpen: () => recordOpen }));
 
 import { ForeignWorkbook } from "../src/apps/drive/components/foreign-workbook";
 
 beforeEach(async () => {
   recordOpen.mockClear();
+  client.read.mockClear();
   files = new Map(
     (await seedFriendsPod(Date.now())).map(({ path, body }) => [`${FRIENDS}${path}`, String(body)]),
   );
@@ -83,8 +95,45 @@ it("reads the title and the cells of every sheet, bounded", async () => {
   expect(tables[4]?.rows).toEqual([]);
 });
 
-it("shows the table and records the open by its title", async () => {
-  const view = await mount(h(ForeignWorkbook, { url: BOOK, fallback: h("p", null, "Folder") }));
+/** Every request that reached the network, and whether it could have carried the account. */
+let sent: { url: string; method: string; credentials: string | undefined }[];
+beforeEach(() => {
+  sent = [];
+  mocks.replace.mockClear();
+  drive.session = solid();
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    sent.push({ url: String(input), method, credentials: init?.credentials });
+    return new Response(null, { status: 401 });
+  });
+});
+const network = globalThis.fetch;
+afterEach(() => vi.stubGlobal("fetch", network));
+const show = (url = BOOK) => mount(h(ForeignWorkbook, { url, fallback: h("p", null, "Folder") }));
+
+it("opens in Sheets once its title is read, and records the open", async () => {
+  const view = await show();
+  await vi.waitFor(() => expect(mocks.replace).toHaveBeenCalledWith(workbookHref(BOOK)));
+  expect(view.host.querySelector("a")?.getAttribute("href")).toBe(workbookHref(BOOK));
+  expect(view.host.querySelector("table")).toBeNull();
+  expect(recordOpen).toHaveBeenCalledExactlyOnceWith({
+    url: BOOK,
+    name: "Trip budget",
+    kind: "folder",
+  });
+  // Drive reads the title alone, and asks only that pod what it is, never as the reader.
+  expect(client.read.mock.calls.map(([url]) => url)).toEqual([layout.index]);
+  expect(sent).toEqual([{ url: FRIENDS, method: "HEAD", credentials: "omit" }]);
+  expect(drive.session.fetch).not.toHaveBeenCalled();
+  await view.unmount();
+});
+
+it("shows the cells here for an address that Sheets refuses", async () => {
+  // Two folders down in a pod that doesn't say it is a storage: Sheets can't tell what it is.
+  const deep = `${FRIENDS}people/maya/sheets/trip-budget/`;
+  for (const [url, body] of [...files])
+    files.set(url.replace(BOOK, deep), body.replaceAll(BOOK, deep));
+  const view = await show(deep);
   await vi.waitFor(() => expect(view.host.querySelector("caption")?.textContent).toBe("Budget"));
   expect([...view.host.querySelectorAll("td")].map((cell) => cell.textContent)).toEqual([
     "Item",
@@ -94,19 +143,37 @@ it("shows the table and records the open by its title", async () => {
     "Lunch",
     "20",
   ]);
-  // Someone who may edit it isn't told that they can't, and is one step from Sheets.
-  expect(view.host.textContent).not.toContain("View only");
-  expect(view.host.querySelector("header a")?.getAttribute("href")).toBe(workbookHref(BOOK));
-  expect(view.host.textContent).not.toContain("Folder");
-  expect(recordOpen).toHaveBeenCalledWith({ url: BOOK, name: "Trip budget", kind: "folder" });
+  // Sheets would refuse it, so there is no link there.
+  expect(view.host.querySelector("a")).toBeNull();
+  expect(mocks.replace).not.toHaveBeenCalled();
+  expect(recordOpen).toHaveBeenCalledWith({ url: deep, name: "Trip budget", kind: "folder" });
+  expect(drive.session.fetch).not.toHaveBeenCalled();
   await view.unmount();
+});
+
+it("leaves a private one to Sheets, which asks before it uses the account", async () => {
+  const refused = (status: number) => new DriveError("forbidden", status, layout.index);
+  client.read.mockRejectedValueOnce(refused(401));
+  const view = await show();
+  await vi.waitFor(() => expect(mocks.replace).toHaveBeenCalledWith(workbookHref(BOOK)));
+  expect(recordOpen).not.toHaveBeenCalled();
+  expect(drive.session.fetch).not.toHaveBeenCalled();
+  await view.unmount();
+  mocks.replace.mockClear();
+  // No account to open it with: Drive says why it can't be opened.
+  client.read.mockRejectedValueOnce(refused(403));
+  const denied = await show();
+  await vi.waitFor(() => expect(denied.host.textContent).toBe("Folder"));
+  expect(mocks.replace).not.toHaveBeenCalled();
+  await denied.unmount();
 });
 
 it("falls back to the folder when there is no workbook to read", async () => {
   files.delete(layout.index);
-  const view = await mount(h(ForeignWorkbook, { url: BOOK, fallback: h("p", null, "Folder") }));
+  const view = await show();
   await vi.waitFor(() => expect(view.host.textContent).toBe("Folder"));
   expect(recordOpen).not.toHaveBeenCalled();
+  expect(sent).toEqual([]);
   await view.unmount();
 });
 

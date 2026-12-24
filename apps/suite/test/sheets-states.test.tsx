@@ -162,3 +162,21 @@ it("says why a shared spreadsheet can't be edited, and what to do about it", () 
   view.rerender(notice("lost"));
   expect(screen.getByRole("alert").textContent).toContain("your latest changes aren't saved");
 });
+
+it("says whose spreadsheet it is, with the host beside a name the pod chose", () => {
+  const notice = (props: Partial<Parameters<typeof SheetsAccessNotice>[0]>) => {
+    cleanup();
+    render(<SheetsAccessNotice offline={false} readOnly={false} {...props} />);
+    return screen.getByRole("status").textContent;
+  };
+  const host = "maya.example";
+  expect(notice({ from: { host }, readOnly: true, reason: "viewer" })).toMatch(
+    /^From maya\.example\.View only\. /,
+  );
+  expect(notice({ from: { host, owner: "Maya" }, readOnly: true, reason: "viewer" })).toMatch(
+    /^From Maya \(maya\.example\)\.View only\. /,
+  );
+  expect(notice({ from: { host, owner: "Maya" } })).toBe(
+    "From Maya (maya.example). Your changes go to their copy.",
+  );
+});

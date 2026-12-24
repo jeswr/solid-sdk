@@ -5,6 +5,9 @@ import { buildDigest } from "@jeswr/suite-sdk/digest";
 import { CapabilityProvider } from "@jeswr/suite-ui/sync";
 import { act, useEffect, useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { saveBlocked } from "../src/apps/chat/lib/model";
+import { ChatLocalState } from "../src/apps/chat/state/local-state";
+import { createDemoPod } from "../src/lib/demo-pod/pod";
 import type { SuiteNotification } from "../src/shell/lib/notifications-model";
 import {
   defaultPreferences,
@@ -197,6 +200,7 @@ it("adds a ready real account's inbox using its fenced authenticated fetch and k
     webId: alice.webId,
     storageUrl: alice.storageUrl,
     fetch: expect.any(Function),
+    blocked: expect.any(Function),
   });
   const fetch = fencedFetch(0);
   expect(fetch).not.toBe(accounts.current.fetch);
@@ -293,6 +297,7 @@ it("rebuilds for a changed WebID on the same account id", async () => {
     webId: bob.webId,
     storageUrl: alice.storageUrl,
     fetch: expect.any(Function),
+    blocked: expect.any(Function),
   });
 });
 
@@ -422,4 +427,46 @@ it("reads access requests with a credential-free fetch for profiles outside the 
     credentials: "omit",
   });
   expect(options?.publicFetch).not.toBe(options?.fetch);
+});
+
+it("leaves out what a person blocked in Chat sends, as soon as they are blocked or unblocked", async () => {
+  const mallory = "https://mallory.example/card#me";
+  const pod = createDemoPod({ root: alice.storageUrl });
+  const change = (part: { block?: string[]; unblock?: string }) =>
+    saveBlocked(pod.fetch, alice.storageUrl, alice.webId, {
+      block: [],
+      at: new Date(),
+      secure: async () => {},
+      ...part,
+    });
+  const active = { ...alice, id: "pod-notifications-blocking" };
+  accounts.current = { ...accounts.current, active, fetch: vi.fn(pod.fetch) };
+  vi.mocked(createInboxReader).mockImplementation(() => ({
+    inbox: async (webId) => webId,
+    list: async () => [
+      { ...notification("Editor"), url: "https://inbox.example/1", actor: mallory },
+      { ...notification("Viewer"), url: "https://inbox.example/2", actor: bob.webId },
+    ],
+    listPage: vi.fn(),
+  }));
+  render(tree());
+  await screen.findByText("Shared with you as Editor, Shared with you as Viewer");
+  expect(actions.unread).toBe(2);
+  // Chat keeps the person on this device at once, and the pod's list follows.
+  const local = new ChatLocalState(alice.webId);
+  act(() => local.setBlockedHere(alice.storageUrl, [mallory]));
+  await screen.findByText("Shared with you as Viewer");
+  expect(actions.unread).toBe(1);
+  await change({ block: [mallory] });
+  act(() => local.setBlockedHere(alice.storageUrl, []));
+  await act(() => new Promise((resolve) => setTimeout(resolve, 400)));
+  expect(screen.getByTestId("items").textContent).toBe("Shared with you as Viewer");
+  await change({ unblock: mallory });
+  act(() => local.setBlocked(alice.storageUrl, []));
+  await screen.findByText("Shared with you as Editor, Shared with you as Viewer");
+  // The inbox is only ever read.
+  const writes = vi
+    .mocked(accounts.current.fetch)
+    .mock.calls.filter(([, init]) => init?.method && init.method !== "GET");
+  expect(writes).toEqual([]);
 });

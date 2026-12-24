@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import type { TripsRegistration, TripsStore } from "@jeswr/solid-trips";
+import { type TripsRegistration, type TripsStore, TypeIndexSetupError } from "@jeswr/solid-trips";
 import { Button } from "@jeswr/suite-ui";
 import { useEffect, useState } from "react";
 
@@ -11,6 +11,8 @@ type Store = Pick<TripsStore, "registration" | "sharedFolders" | "retryRegistrat
 /**
  * What the store knows about its own folders: a folder that is shared (so private writes refuse
  * and its bookings read as unverified) and a Type Index registration that failed or was skipped.
+ * A new account has no Type Index until an app that makes one is used. There is nothing to do about
+ * that, and Trips registers the next time it opens, so it isn't mentioned.
  * Trips never changes sharing itself; the user fixes it in Drive, then retries here.
  */
 export function StorageNotice({ store }: { store: Store }) {
@@ -30,7 +32,11 @@ export function StorageNotice({ store }: { store: Store }) {
   // Read on every render: each load refreshes the store's view of its folders.
   const shared = store.sharedFolders;
   const unregistered =
-    registration.status === "failed" || registration.status === "skipped" ? registration : null;
+    (registration.status === "failed" &&
+      !(registration.cause instanceof TypeIndexSetupError && registration.cause.missing)) ||
+    registration.status === "skipped"
+      ? registration
+      : null;
   if (!shared.length && !unregistered) return null;
   function retry() {
     setRetrying(true);

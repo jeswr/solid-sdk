@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import type { TripsStore } from "@jeswr/solid-trips";
 import { toast } from "@jeswr/suite-ui";
@@ -12,6 +13,7 @@ import {
 } from "react";
 import { askWhileSaving } from "@/lib/ask-while-saving";
 import type { PodSession } from "@/lib/session/pod-session";
+import { reportUnsaved } from "@/shell/lib/unsaved";
 import { openTrips } from "../lib/data/open";
 import { createTripsState, type TripsState } from "./trips-state";
 
@@ -43,6 +45,7 @@ export function TripsProvider({
           snapshot,
           (message) => toast.error(message),
           askWhileSaving(),
+          (unsaved) => reportUnsaved(session, unsaved),
         );
         setReady({ state, store, session });
       },

@@ -13,6 +13,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useLeftUnsaved } from "@/shell/unsaved/use-left-unsaved";
 import {
   createDiaryPreferencesStore,
   DEFAULT_DIARY_PREFERENCES,
@@ -45,6 +46,7 @@ interface DiaryMode {
 const Context = createContext<DiaryMode | null>(null);
 export function DiaryModeProvider({ children }: { children: ReactNode }) {
   const { session, boot } = useHealth();
+  const leftUnsaved = useLeftUnsaved(session);
   const store = useMemo(
     () => createDiaryPreferencesStore(session.fetch, session.storageUrl, session.webId),
     [session],
@@ -124,6 +126,15 @@ export function DiaryModeProvider({ children }: { children: ReactNode }) {
           ? error.message
           : "Couldn't save diary settings. Check your connection and try again.",
       );
+      // No second try: it would replace settings that may have been changed since.
+      leftUnsaved({
+        app: "Health",
+        what: "diary settings",
+        ...(error instanceof HealthPrivacyError &&
+          !error.removed &&
+          !error.unwritten && { act: "check who can see" }),
+        detail: error instanceof HealthPrivacyError ? error.message : undefined,
+      });
     } finally {
       writing.current = false;
       setSaving(false);

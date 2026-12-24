@@ -16,6 +16,7 @@ import {
 import { askWhileSaving } from "@/lib/ask-while-saving";
 import { lendFirstLoad } from "@/lib/lend-first-load";
 import type { PodSession } from "@/lib/session/pod-session";
+import { reportUnsaved } from "@/shell/lib/unsaved";
 import { onBeforeSignOut } from "@/shell/session/sign-out-cleanup";
 import { ensureSample } from "../demo/sample";
 import { forgetDevice } from "./device";
@@ -72,6 +73,7 @@ export function RecipesProvider({
             else toast.error("Couldn't save that change. Check your connection and try again.");
           },
           askWhileSaving(),
+          (unsaved) => reportUnsaved(session, unsaved),
         );
         opened = { state, pictures: createPictures(recipes), session };
         setBox(opened);

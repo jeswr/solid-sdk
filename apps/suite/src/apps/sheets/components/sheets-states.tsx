@@ -114,6 +114,7 @@ export function SheetsAccessNotice({
   readOnly,
   reason = "own",
   offlineCopy,
+  from,
   children,
 }: {
   offline: boolean;
@@ -121,10 +122,12 @@ export function SheetsAccessNotice({
   reason?: ViewOnlyReason;
   /** When this device stored the copy on screen; set only while showing that copy. */
   offlineCopy?: Date | undefined;
+  /** Whose spreadsheet this is, when it is someone else's: the pod chose the name, not the host. */
+  from?: { host: string; owner?: string | undefined } | undefined;
   /** What the person can do about it. */
   children?: ReactNode;
 }) {
-  if (!offline && !readOnly && !offlineCopy) return null;
+  if (!offline && !readOnly && !offlineCopy && !from) return null;
   return (
     <div
       className="sht-access-notice"
@@ -141,6 +144,15 @@ export function SheetsAccessNotice({
       ) : (
         <>
           {offline && <p>You're offline. Reconnect to load or share spreadsheets.</p>}
+          {from && (
+            <p>
+              From{" "}
+              <strong>
+                <bdi>{from.owner ?? from.host}</bdi>
+              </strong>
+              {from.owner && ` (${from.host})`}.{!readOnly && " Your changes go to their copy."}
+            </p>
+          )}
           {readOnly && <p>{VIEW_ONLY[reason]}</p>}
           {readOnly && children}
         </>

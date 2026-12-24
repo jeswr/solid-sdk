@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AppHeading } from "@/shell/app-frame";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
+import { reportUnsaved } from "@/shell/lib/unsaved";
 import type { Inputs } from "../lib/answers";
 import { openDraft } from "../state/autosave";
 import { AnswerForm } from "./answer-form";
@@ -36,7 +37,7 @@ export function FormPage({
   answerView: AnswerView;
   go: (view: FormView, answerView?: AnswerView) => void;
 }) {
-  const { put } = useForms();
+  const { put, session } = useForms();
   const { store } = useLibrary();
   const [draft] = useState(() => openDraft(store, entry, put));
   const { model, status } = useSyncExternalStore(draft.subscribe, draft.getState, draft.getState);
@@ -61,10 +62,10 @@ export function FormPage({
       window.removeEventListener("pagehide", hide);
       window.removeEventListener("online", online);
       document.removeEventListener("visibilitychange", hidden);
-      // Leaving the form must not lose the last words typed.
-      hide();
+      // Leaving the form must not lose the last words typed, or lose them unsaid.
+      void draft.leave((unsaved) => reportUnsaved(session, unsaved));
     };
-  }, [draft]);
+  }, [draft, session]);
   // Leaving for another app sends the last words. When they can't be saved, ask first; Forms itself
   // keeps them while its own pages change.
   useEffect(

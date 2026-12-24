@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
+import type { Unsaved } from "@/shell/lib/unsaved";
 import { createAutosave } from "./autosave";
 import type { MergedSnapshot } from "./collaboration/merge";
 import {
@@ -69,8 +70,53 @@ export function createPendingSaves() {
     const listeners = new Set<() => void>();
     const publish = () => {
       for (const listener of listeners) listener();
+      tell();
     };
+    /** What to say of edits that no screen shows, with the way to try again. */
+    const lost = (): Unsaved | undefined => {
+      if (!queue.dirty) return undefined;
+      const unsaved = { app: "Sheets", what: `spreadsheet ${title}` };
+      if (queue.status === "conflict")
+        return {
+          ...unsaved,
+          changed: true,
+          detail: "Open it in Sheets to choose which version to keep.",
+        };
+      if (opened.readOnly)
+        return {
+          ...unsaved,
+          detail: "You can only view it now. Open it in Sheets to copy your changes.",
+        };
+      return {
+        ...unsaved,
+        async retry() {
+          await queue.retry().then(releaseIdle);
+          return lost();
+        },
+      };
+    };
+    let told = false;
+    let withdraw: (() => void) | undefined;
+    /** Nothing is waiting any more: saved after a reconnection, on a new visit, or thrown away. */
+    function settle() {
+      // The queue reports "saving" just before, and "saved" just after, its save counts as running.
+      if (queue.status === "saving" || (queue.status !== "saved" && queue.dirty)) return;
+      withdraw?.();
+      withdraw = undefined;
+    }
+    function tell() {
+      settle();
+      if (told || dropped || listeners.size) return;
+      if (queue.status !== "error" && queue.status !== "conflict") return;
+      told = true;
+      // What couldn't be saved stays queued, so there is something to tell.
+      const old = withdraw;
+      withdraw = service.onUnsaved?.(lost() as Unsaved);
+      // After the new one, so that a message they share stays.
+      old?.();
+    }
     const releaseIdle = () => {
+      settle();
       if (!dropped && listeners.size === 0 && !queue.dirty) {
         entries.delete(keyOf(initial.container, initialService.webId));
         prune();
@@ -240,11 +286,12 @@ export function createPendingSaves() {
       },
       subscribe(listener: () => void) {
         listeners.add(listener);
+        told = false;
         return () => {
           // Capture now, while the engine still exists. The writer outlives its subscriber.
           listeners.delete(listener);
           capture();
-          void flush();
+          void flush().then(tell);
           read = () => local;
         };
       },
@@ -317,6 +364,7 @@ export function createPendingSaves() {
       drop() {
         dropped = true;
         queue.reset();
+        settle();
         listeners.clear();
         savedListeners.clear();
       },
