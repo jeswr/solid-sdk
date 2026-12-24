@@ -19,9 +19,8 @@ import {
 import { ArrowLeft, ChevronRight, Menu as MenuIcon } from "lucide-react";
 import Link from "next/link";
 import { type ReactElement, type ReactNode, type Ref, useEffect, useRef, useState } from "react";
-import type { SheetEngine } from "../lib/contract";
+import type { SheetEngine, SortChoice, SortScope } from "../lib/contract";
 import { NUMBER_FORMATS, type NumberFormat, type SheetAction } from "../lib/engine/commands";
-import { columnToIndex } from "../lib/refs/notation";
 
 /** One entry of a menu; `null` draws a line between groups. */
 export type MenuEntry = {
@@ -175,12 +174,35 @@ export function DataMenus({
   fileTrigger?: Ref<HTMLButtonElement>;
 }) {
   const [sorting, setSorting] = useState(false);
-  const [scope, setScope] = useState<"range" | "sheet">("range");
-  const [column, setColumn] = useState("A");
+  const [choices, setChoices] = useState<SortChoice[]>([]);
+  const [scope, setScope] = useState<SortScope>("table");
+  const [column, setColumn] = useState(0);
   const [ascending, setAscending] = useState(true);
   const [header, setHeader] = useState(true);
   const [filtered, setFiltered] = useState(false);
   const [error, setError] = useState<string>();
+  const choose = (choice: SortChoice | undefined) => {
+    if (!choice) return;
+    setScope(choice.scope);
+    setHeader(choice.header);
+    setColumn(choice.column);
+  };
+  const openSort = (first = true) => {
+    const found = engine?.sortChoices?.() ?? [];
+    setChoices(found);
+    choose(found[0]);
+    setAscending(first);
+    setError(undefined);
+    setSorting(true);
+  };
+  const latest = useRef(openSort);
+  latest.current = openSort;
+  useEffect(
+    () => engine?.onSortRequest?.((request) => latest.current(request.ascending)),
+    [engine],
+  );
+  const choice = choices.find((each) => each.scope === scope);
+  const notes = header ? choice?.withHeader : choice?.withoutHeader;
   useEffect(() => {
     if (!engine) return;
     const refresh = () => setFiltered(engine.hasFilter?.() ?? false);
@@ -317,10 +339,7 @@ export function DataMenus({
       entries: [
         {
           label: "Sort range",
-          run: () => {
-            setError(undefined);
-            setSorting(true);
-          },
+          run: () => openSort(),
           disabled: locked,
         },
         {
@@ -375,12 +394,18 @@ export function DataMenus({
         </nav>
       )}
       <Dialog open={sorting} onOpenChange={setSorting}>
-        <DialogContent>
+        <DialogContent
+          // Back to the cells, where Ctrl+Z undoes the sort.
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            engine?.focus?.();
+          }}
+        >
           <DialogHeader>
             <DialogTitle>Sort range</DialogTitle>
             <DialogDescription>
-              Sort cell contents by a column. Comments and chart ranges stay at their cell
-              addresses.
+              {choice ? `Puts the rows of ${choice.range} in order. ` : ""}Comments and charts stay
+              where they are.
             </DialogDescription>
           </DialogHeader>
           <form
@@ -388,48 +413,62 @@ export function DataMenus({
             onSubmit={(event) => {
               event.preventDefault();
               if (locked) return;
-              try {
-                const index = columnToIndex(column.toUpperCase());
-                const result = engine?.sortRange?.({
-                  scope,
-                  column: index - 1,
-                  ascending,
-                  header,
-                });
-                if (!result) throw new Error("Sort unavailable");
-                if (result.status === "blocked") setError(result.reason);
-                else setSorting(false);
-              } catch {
-                setError("Select a range with data and enter a column within it.");
-              }
+              const result = engine?.sortRange?.({ scope, column, ascending, header });
+              if (result?.status === "sorted") setSorting(false);
+              else setError(result?.reason ?? "Select a range with data to sort.");
             }}
           >
-            <label htmlFor="sht-sort-scope">Sort</label>
+            {choices.length > 1 && (
+              <fieldset className="sht-sort-scope">
+                <legend>What to sort</legend>
+                {choices.map((each) => (
+                  <label key={each.scope}>
+                    <input
+                      type="radio"
+                      name="sht-sort-scope"
+                      value={each.scope}
+                      checked={each.scope === scope}
+                      onChange={() => choose(each)}
+                    />
+                    {each.scope === "table"
+                      ? "Sort the whole table"
+                      : each.scope === "sheet"
+                        ? "Sort the whole sheet"
+                        : each.narrow
+                          ? "Only these cells"
+                          : "Only the selected rows"}{" "}
+                    ({each.range})
+                  </label>
+                ))}
+              </fieldset>
+            )}
+            {choice?.narrow && (
+              <p className="sht-sort-note">
+                The cells beside these won't move, so the rows will no longer match up.
+              </p>
+            )}
+            <label htmlFor="sht-sort-column">Sort by</label>
             <select
-              id="sht-sort-scope"
-              value={scope}
-              onChange={(event) => setScope(event.target.value as "range" | "sheet")}
-            >
-              <option value="range">Selected range</option>
-              <option value="sheet">Whole sheet</option>
-            </select>
-            <label htmlFor="sht-sort-column">Column</label>
-            <input
               id="sht-sort-column"
               value={column}
-              onChange={(event) => setColumn(event.target.value)}
-              placeholder="A"
-            />
+              onChange={(event) => setColumn(Number(event.target.value))}
+            >
+              {choice?.columns.map(({ index, letter, heading }) => (
+                <option key={index} value={index}>
+                  {header && heading ? `${heading} (column ${letter})` : `Column ${letter}`}
+                </option>
+              ))}
+            </select>
             <label htmlFor="sht-sort-direction">Order</label>
             <select
               id="sht-sort-direction"
               value={ascending ? "asc" : "desc"}
               onChange={(event) => setAscending(event.target.value === "asc")}
             >
-              <option value="asc">A–Z</option>
-              <option value="desc">Z–A</option>
+              <option value="asc">A–Z, smallest first</option>
+              <option value="desc">Z–A, largest first</option>
             </select>
-            <label>
+            <label className="sht-sort-header">
               <input
                 type="checkbox"
                 checked={header}
@@ -437,6 +476,21 @@ export function DataMenus({
               />
               Data has a header row
             </label>
+            {notes && notes.totals > 0 && (
+              <p className="sht-sort-note">
+                {notes.totals === 1
+                  ? "The last row adds up the rows above it, so it stays at the bottom."
+                  : `The last ${notes.totals} rows add up the rows above them, so they stay at the bottom.`}
+              </p>
+            )}
+            {notes && notes.unsettled > 0 && (
+              <p className="sht-sort-note" role="status">
+                {notes.unsettled === 1
+                  ? "1 formula uses a row that will move, so its result may change."
+                  : `${notes.unsettled} formulas use rows that will move, so their results may change.`}{" "}
+                You can undo the sort.
+              </p>
+            )}
             {error && <p role="alert">{error}</p>}
             <Button type="submit" disabled={locked}>
               Sort

@@ -55,6 +55,7 @@ import {
   mergeLocales,
 } from "@univerjs/presets";
 import {
+  expandToContinuousRange,
   INTERCEPTOR_POINT,
   SheetInterceptorService,
   SheetsSelectionsService,
@@ -71,7 +72,7 @@ import {
 } from "../collaboration/ranges";
 import { type AnchorDeletions, WorkbookCommentAnchors } from "../comments/anchors";
 import { type CellAnchor, commentStructuralEdit, shiftCellAnchor } from "../comments/selector";
-import type { MountEngine, Snapshot } from "../contract";
+import type { MountEngine, Snapshot, SortChoice, SortRequest, SortScope } from "../contract";
 import { readDelimited, tableCells } from "../csv/import";
 import {
   openCellLink,
@@ -89,6 +90,13 @@ import { renameSheetReferences } from "../xlsx/sheet-refs";
 import { NUMBER_FORMATS, sheetCommand } from "./commands";
 import { SHEET_FUNCTIONS } from "./functions";
 import { viewOnlyMessages } from "./messages";
+import {
+  movedFormula,
+  type SortArea,
+  type SortFormula,
+  totalRows,
+  unsettledFormulas,
+} from "./sort-plan";
 import { sheetsTheme } from "./theme";
 
 /**
@@ -137,6 +145,8 @@ const SETTLE_MS = 400;
 /** Opens and closes the cell editor, which the formula bar writes to as well. */
 const SHOW_EDITOR = "sheet.operation.set-cell-edit-visible";
 const TYPED = "doc.mutation.rich-text-editing";
+/** The engine's own sort commands, in its toolbar and right-click menu. */
+const QUICK_SORT = /^sheet\.command\.sort-range-(asc|desc|custom)(-|$)/;
 
 /** The corner of a cell with an open comment. */
 const COMMENT_MARK = { size: 8, color: SHEET_PALETTE.primary[500] };
@@ -421,6 +431,7 @@ export const mountUniver: MountEngine = async (container, options) => {
     announce();
     return pending;
   };
+  const sortListeners = new Set<(request: SortRequest) => void>();
   const positionOf = (sheetId: string): Axes | undefined => {
     const state = options.collaboration && sheetStates(options.collaboration.doc).get(sheetId);
     return state ? axes(state) : undefined;
@@ -496,8 +507,126 @@ export const mountUniver: MountEngine = async (container, options) => {
         /^univer\.command\.(undo|redo)$/.test(command.id))
     )
       throw new CanceledError();
+    // They sort the selection as it is, or take a header and totals along: ask in the app's dialog.
+    const quick = QUICK_SORT.exec(command.id);
+    if (quick) {
+      for (const listener of sortListeners)
+        listener(quick[1] === "custom" ? {} : { ascending: quick[1] === "asc" });
+      throw new CanceledError();
+    }
   });
   const interceptors = injector.get(SheetInterceptorService);
+  const formulasOf = (sheet: ReturnType<typeof workbook.getActiveSheet>) => {
+    const found: SortFormula[] = [];
+    const name = sheet.getSheetName();
+    sheet
+      .getSheet()
+      .getCellMatrix()
+      .forValue((row, column, cell) => {
+        // A shared formula is written out in its first cell only.
+        const formula = cell?.f || (cell?.si && sheet.getRange(row, column).getFormula());
+        if (formula) found.push({ sheet: name, row, column, formula });
+      });
+    return found;
+  };
+  // The engine's own formula handling shifts what stays in place too; this runs after it.
+  const keepFixedReferences = interceptors.interceptCommand({
+    priority: -1,
+    getMutations(command) {
+      const none = { redos: [], undos: [] };
+      if (command.id !== "sheet.command.reorder-range") return none;
+      const { unitId, subUnitId, range, order } = command.params as {
+        unitId: string;
+        subUnitId: string;
+        range: SortArea;
+        order: Record<number, number>;
+      };
+      // The command has just found the sheet itself.
+      const sheet = workbook.getSheetBySheetId(subUnitId) as NonNullable<
+        ReturnType<typeof workbook.getSheetBySheetId>
+      >;
+      const cellValue: Record<number, Record<number, ICellData>> = {};
+      const target = new Map(Object.entries(order).map(([to, from]) => [from, Number(to)]));
+      for (const cell of formulasOf(sheet)) {
+        const to = target.get(cell.row);
+        if (
+          to === undefined ||
+          to === cell.row ||
+          cell.column < range.startColumn ||
+          cell.column > range.endColumn
+        )
+          continue;
+        const f = movedFormula(cell, to - cell.row, range, sheet.getSheetName());
+        if (f === undefined) continue;
+        cellValue[to] = {
+          ...cellValue[to],
+          [cell.column]: {
+            ...structuredClone(sheet.getSheet().getCellRaw(cell.row, cell.column)),
+            f,
+            si: null,
+          },
+        };
+      }
+      return Object.keys(cellValue).length === 0
+        ? none
+        : {
+            // The engine's own undo brings back every cell of the range.
+            redos: [
+              { id: "sheet.mutation.set-range-values", params: { unitId, subUnitId, cellValue } },
+            ],
+            undos: [],
+          };
+    },
+  });
+  /** The cells a sort would cover, header included; undefined where there is nothing to sort. */
+  const sortArea = (scope: SortScope): SortArea | undefined => {
+    const sheet = workbook.getActiveSheet();
+    const data = sheet.getDataRange().getRange();
+    const plain = ({ startRow, endRow, startColumn, endColumn }: SortArea) => ({
+      startRow,
+      endRow,
+      startColumn,
+      endColumn,
+    });
+    if (scope === "sheet") return plain(data);
+    const selected = sheet.getActiveRange()?.getRange();
+    if (!selected) return undefined;
+    const raw = sheet.getSheet();
+    const filled = (row: number, column: number) => {
+      const cell = raw.getCellRaw(row, column);
+      return cell?.f || cell?.si || cell?.p || (cell?.v ?? "") !== "" ? 1 : 0;
+    };
+    const count = (row: number, { startColumn, endColumn }: SortArea) => {
+      let cells = 0;
+      for (let column = startColumn; column <= endColumn; column++) cells += filled(row, column);
+      return cells;
+    };
+    // A whole column or row goes on to the end of the sheet: leave out what is empty there.
+    const area = plain({ ...selected, endRow: Math.min(selected.endRow, data.endRow) });
+    if (area.startColumn === 0 && area.endColumn === raw.getMaxColumns() - 1)
+      area.endColumn = data.endColumn;
+    while (area.startRow <= area.endRow && !count(area.startRow, area)) area.startRow++;
+    while (area.startRow <= area.endRow && !count(area.endRow, area)) area.endRow--;
+    if (area.startRow > area.endRow) return undefined;
+    if (scope === "range") return area;
+    const table = plain(
+      expandToContinuousRange({ ...area }, { up: true, down: true, left: true, right: true }, raw),
+    );
+    // A title above the header, alone on its row, is not part of the table.
+    while (
+      table.endRow - table.startRow > 1 &&
+      count(table.startRow, table) === 1 &&
+      count(table.startRow + 1, table) > 1
+    )
+      table.startRow++;
+    return table;
+  };
+  /** The rows of an area that move: neither its header nor the totals under it. */
+  const sortedRows = (area: SortArea, header: boolean, formulas: SortFormula[]) => {
+    const rows = { ...area, startRow: area.startRow + Number(header) };
+    const totals = totalRows(rows, workbook.getActiveSheet().getSheetName(), formulas);
+    return { rows: { ...rows, endRow: rows.endRow - totals }, totals };
+  };
   const commentMarks = interceptors.intercept(INTERCEPTOR_POINT.CELL_CONTENT, {
     effect: InterceptorEffectEnum.Style,
     handler: (cell, { subUnitId, row, col }, next) =>
@@ -799,12 +928,9 @@ export const mountUniver: MountEngine = async (container, options) => {
       if (commentsLoading)
         return { status: "blocked", reason: "Wait for comments to finish loading before sorting." };
       const sheet = workbook.getActiveSheet();
-      const range =
-        config.scope === "sheet"
-          ? sheet.getDataRange().getRange()
-          : sheet.getActiveRange()?.getRange();
+      const range = sortArea(config.scope);
+      if (!range) return { status: "blocked", reason: "Select a range with data to sort." };
       if (
-        !range ||
         !Number.isInteger(config.column) ||
         config.column < range.startColumn ||
         config.column > range.endColumn ||
@@ -812,14 +938,14 @@ export const mountUniver: MountEngine = async (container, options) => {
       )
         return {
           status: "blocked",
-          reason: "Select a range with data and enter a column within it.",
+          reason: "Select a range with data and choose a column within it.",
         };
       // Validate and dispatch only the data rows. Passing the merged header to
       // SortRangeCommand makes its merge handling skip the unmerged data rows.
       const location = {
         unitId: workbook.getId(),
         subUnitId: sheet.getSheetId(),
-        range: { ...range, startRow: range.startRow + Number(config.header) },
+        range: sortedRows(range, config.header, formulasOf(sheet)).rows,
       };
       // Match the four checks performed by Univer's native sort UI.
       const sort = injector.get(SheetsSortService);
@@ -852,6 +978,80 @@ export const mountUniver: MountEngine = async (container, options) => {
       return sorted
         ? { status: "sorted" }
         : { status: "blocked", reason: "Couldn't sort this range." };
+    },
+    sortChoices() {
+      const sheet = workbook.getActiveSheet();
+      const name = sheet.getSheetName();
+      const raw = sheet.getSheet();
+      const here = formulasOf(sheet);
+      const everywhere = workbook
+        .getSheets()
+        .flatMap((each) => (each.getSheetId() === sheet.getSheetId() ? here : formulasOf(each)));
+      const areas = new Map<SortScope, SortArea>();
+      const table = sortArea("table");
+      const range = sortArea("range");
+      const holds = (outer: SortArea, inner: SortArea) =>
+        outer.startRow <= inner.startRow &&
+        outer.endRow >= inner.endRow &&
+        outer.startColumn <= inner.startColumn &&
+        outer.endColumn >= inner.endColumn;
+      if (table) areas.set("table", table);
+      // One cell only says which table is meant.
+      if (table && range && range.endRow > range.startRow && !holds(range, table)) {
+        const rowsOnly =
+          range.startColumn <= table.startColumn &&
+          range.endColumn >= table.endColumn &&
+          range.startRow >= table.startRow;
+        // Whole rows of the table stay together, so the selection can be taken at its word.
+        if (rowsOnly) areas.clear();
+        areas.set("range", range);
+        if (rowsOnly) areas.set("table", table);
+      }
+      const whole = sortArea("sheet") as SortArea;
+      if (![...areas.values()].some((area) => holds(area, whole))) areas.set("sheet", whole);
+      const active = workbook.getActiveCell()?.getColumn();
+      return [...areas].map(([scope, area]): SortChoice => {
+        const columns = [];
+        let words = 0;
+        let others = 0;
+        for (let index = area.startColumn; index <= area.endColumn; index++) {
+          const cell = raw.getCell(area.startRow, index);
+          const value = `${cell?.v ?? cell?.p?.body?.dataStream ?? ""}`.trim();
+          if (value !== "") {
+            if (cell?.f || Number.isFinite(Number(value))) others++;
+            else words++;
+          }
+          columns.push({ index, letter: indexToColumn(index + 1), heading: value });
+        }
+        const notes = (header: boolean) => {
+          const { rows, totals } = sortedRows(area, header, here);
+          return { totals, unsettled: unsettledFormulas(rows, name, everywhere) };
+        };
+        return {
+          scope,
+          range: `${indexToColumn(area.startColumn + 1)}${area.startRow + 1}:${indexToColumn(area.endColumn + 1)}${area.endRow + 1}`,
+          narrow:
+            scope === "range" &&
+            table !== undefined &&
+            (area.startColumn > table.startColumn || area.endColumn < table.endColumn),
+          column:
+            active !== undefined && active >= area.startColumn && active <= area.endColumn
+              ? active
+              : area.startColumn,
+          columns,
+          // Rows from the middle of a table have no header of their own.
+          header:
+            words > 0 &&
+            others === 0 &&
+            (scope !== "range" || table === undefined || area.startRow <= table.startRow),
+          withHeader: notes(true),
+          withoutHeader: notes(false),
+        };
+      });
+    },
+    onSortRequest(listener) {
+      sortListeners.add(listener);
+      return () => sortListeners.delete(listener);
     },
     focus: () => injector.get(ILayoutService).focus(),
     async run(action) {
@@ -1188,6 +1388,7 @@ export const mountUniver: MountEngine = async (container, options) => {
       sheetSubscription.dispose();
       beforeStructure.dispose();
       afterStructure.dispose();
+      keepFixedReferences.dispose();
       structuralCommand.dispose();
       commentMarks.dispose();
       selections.clear();
@@ -1195,6 +1396,7 @@ export const mountUniver: MountEngine = async (container, options) => {
       listeners.clear();
       valueListeners.clear();
       typingListeners.clear();
+      sortListeners.clear();
       // The formula editor's timers throw when they find the engine gone.
       if (settled) setTimeout(() => univer.dispose(), SETTLE_MS);
       else univer.dispose();

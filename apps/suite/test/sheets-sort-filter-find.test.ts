@@ -979,7 +979,7 @@ it("opens the native find dialog and rejects invalid sort columns and header-onl
         f.engine.sortRange?.({ scope: "range", column, ascending: true, header: true }),
       ).toEqual({
         status: "blocked",
-        reason: "Select a range with data and enter a column within it.",
+        reason: "Select a range with data and choose a column within it.",
       });
     }
     f.sheet().setActiveRange(f.sheet().getRange("A1:B1"));
@@ -987,7 +987,7 @@ it("opens the native find dialog and rejects invalid sort columns and header-onl
       f.engine.sortRange?.({ scope: "range", column: 0, ascending: true, header: true }),
     ).toEqual({
       status: "blocked",
-      reason: "Select a range with data and enter a column within it.",
+      reason: "Select a range with data and choose a column within it.",
     });
   } finally {
     f.engine.dispose();
@@ -1050,7 +1050,7 @@ it("reports missing selections and sort commands refused after validation", asyn
       f.engine.sortRange?.({ scope: "range", column: 0, ascending: true, header: false }),
     ).toEqual({
       status: "blocked",
-      reason: "Select a range with data and enter a column within it.",
+      reason: "Select a range with data to sort.",
     });
   } finally {
     guard.dispose();
@@ -1342,5 +1342,264 @@ describe("the app's own menus", () => {
     f.engine.focus?.();
     expect(focus).toHaveBeenCalledOnce();
     f.engine.dispose();
+  });
+});
+
+describe("sorting without scrambling a table", () => {
+  /** Costs with a total under them, a rate beside them and a second sheet that reads them. */
+  function costs(rows: string, formulas: Record<string, string> = {}) {
+    const data = snapshot(rows, true);
+    const sheets = (data as unknown as IWorkbookData).sheets;
+    for (const sheet of Object.values(sheets))
+      Object.assign(sheet, { rowCount: 1000, columnCount: 26 });
+    for (const [address, f] of Object.entries(formulas)) {
+      const [, sheet = "data", column = "", row = ""] = /^(?:(\w+)!)?([A-Z])(\d+)$/.exec(
+        address,
+      ) as RegExpExecArray;
+      const cells = (sheets[sheet] as { cellData: Record<number, Record<number, ICellData>> })
+        .cellData;
+      cells[Number(row) - 1] = {
+        ...cells[Number(row) - 1],
+        [column.charCodeAt(0) - 65]: { f },
+      };
+    }
+    return data;
+  }
+  const Table = "What,Who,Amount\nFlights,Alice,408\nFlat,Alice,330\nTrain,Maya,13.5\nTotal,,";
+  const select = (f: Awaited<ReturnType<typeof mount>>, range: string) =>
+    f.sheet().setActiveRange(f.sheet().getRange(range));
+  const formula = (f: Awaited<ReturnType<typeof mount>>, cell: string) =>
+    f.sheet().getRange(cell).getFormula();
+  const order = (f: Awaited<ReturnType<typeof mount>>) =>
+    f.engine
+      .exportCsv()
+      .trim()
+      .split("\r\n")
+      .map((row) => row.split(",").slice(0, 2).join(" "));
+
+  it("offers the table around one selected column first, and keeps its rows and total together", async () => {
+    const f = await mount(costs(Table, { C5: "=SUM(C2:C4)" }));
+    try {
+      const before = f.engine.exportCsv();
+      select(f, "C1:C1000");
+      const choices = f.engine.sortChoices?.() ?? [];
+      expect(choices.map(({ scope, range, narrow }) => [scope, range, narrow])).toEqual([
+        ["table", "A1:C5", false],
+        ["range", "C1:C5", true],
+      ]);
+      expect(choices[0]).toMatchObject({
+        column: 2,
+        header: true,
+        withHeader: { totals: 1, unsettled: 0 },
+        columns: [
+          { index: 0, letter: "A", heading: "What" },
+          { index: 1, letter: "B", heading: "Who" },
+          { index: 2, letter: "C", heading: "Amount" },
+        ],
+      });
+      expect(
+        f.engine.sortRange?.({ scope: "table", column: 2, ascending: true, header: true }),
+      ).toEqual({ status: "sorted" });
+      expect(order(f)).toEqual(["What Who", "Train Maya", "Flat Alice", "Flights Alice", "Total "]);
+      expect(formula(f, "C5")).toBe("=SUM(C2:C4)");
+      expect(await f.current.univerAPI.undo()).toBe(true);
+      expect(f.engine.exportCsv()).toBe(before);
+    } finally {
+      f.engine.dispose();
+    }
+  });
+
+  it("sorts only the selected cells when asked to, and still leaves the total where it is", async () => {
+    const f = await mount(costs(Table, { C5: "=SUM(C2:C4)" }));
+    try {
+      select(f, "C1:C5");
+      f.engine.sortRange?.({ scope: "range", column: 2, ascending: true, header: true });
+      expect(f.sheet().getRange("A2:A5").getValues().flat()).toEqual([
+        "Flights",
+        "Flat",
+        "Train",
+        "Total",
+      ]);
+      expect(f.sheet().getRange("C2:C4").getValues().flat()).toEqual(["13.5", "330", "408"]);
+      expect(formula(f, "C5")).toBe("=SUM(C2:C4)");
+    } finally {
+      f.engine.dispose();
+    }
+  });
+
+  it("keeps a rate beside the table and cells of another sheet in moved formulas, also after redo", async () => {
+    const f = await mount(
+      costs("What,Amount,In pounds,,3\nB,2,,,\nA,1,,,", {
+        C2: "=B2*E1",
+        C3: "=B3*$E$1+Other!A2",
+      }),
+    );
+    try {
+      select(f, "A2");
+      const sort = () =>
+        f.engine.sortRange?.({ scope: "table", column: 0, ascending: true, header: true });
+      expect(sort()).toEqual({ status: "sorted" });
+      expect([formula(f, "C2"), formula(f, "C3")]).toEqual(["=B2*$E$1+Other!A2", "=B3*E1"]);
+      await f.current.univerAPI.undo();
+      expect([formula(f, "C2"), formula(f, "C3")]).toEqual(["=B2*E1", "=B3*$E$1+Other!A2"]);
+      await f.current.univerAPI.redo();
+      expect([formula(f, "C2"), formula(f, "C3")]).toEqual(["=B2*$E$1+Other!A2", "=B3*E1"]);
+    } finally {
+      f.engine.dispose();
+    }
+  });
+
+  it("counts formulas anywhere that read rows which move", async () => {
+    const f = await mount(
+      costs(`${Table}\n\nBest,,`, {
+        C5: "=SUM(C2:C4)",
+        C7: "=C2",
+        "other!B1": "=Data!C3",
+      }),
+    );
+    try {
+      select(f, "B2");
+      const choices = f.engine.sortChoices?.() ?? [];
+      expect(choices.map(({ scope, range }) => `${scope} ${range}`)).toEqual([
+        "table A1:C5",
+        "sheet A1:C7",
+      ]);
+      expect(choices[0]?.withHeader).toEqual({ totals: 1, unsettled: 2 });
+    } finally {
+      f.engine.dispose();
+    }
+  });
+
+  it("takes whole rows of a table at their word, without a header of their own", async () => {
+    const f = await mount(costs(Table));
+    try {
+      select(f, "A2:C3");
+      expect(
+        f.engine.sortChoices?.().map(({ scope, narrow, header }) => [scope, narrow, header]),
+      ).toEqual([
+        ["range", false, false],
+        ["table", false, true],
+      ]);
+      // An empty column taken along changes nothing.
+      select(f, "A1:D5");
+      expect(f.engine.sortChoices?.().map(({ scope }) => scope)).toEqual(["table"]);
+    } finally {
+      f.engine.dispose();
+    }
+  });
+
+  it("leaves out a title above the header, and sees that numbers are not one", async () => {
+    const titled = await mount(costs("Trip costs,,\nWhat,Who,Amount\nFlat,Alice,330\nBus,Bob,2"));
+    try {
+      select(titled, "A3");
+      expect(titled.engine.sortChoices?.()[0]).toMatchObject({ range: "A2:C4", header: true });
+      // Whole rows, to the end of the sheet.
+      select(titled, "A3:Z4");
+      expect(titled.engine.sortChoices?.()[0]).toMatchObject({ scope: "range", range: "A3:C4" });
+    } finally {
+      titled.engine.dispose();
+    }
+    const plain = await mount(costs("3,Flat\n2,Bus"));
+    try {
+      select(plain, "A1");
+      expect(plain.engine.sortChoices?.()[0]).toMatchObject({ range: "A1:B2", header: false });
+    } finally {
+      plain.engine.dispose();
+    }
+  });
+
+  it("leaves out empty rows around the selected cells", async () => {
+    const f = await mount(costs(",,\n,,\nWhat,Who,\nFlat,Alice,\nBus,Bob,\n,,\n,,note"));
+    try {
+      select(f, "A1:A1000");
+      expect(f.engine.sortChoices?.()[1]).toMatchObject({ scope: "range", range: "A3:A5" });
+    } finally {
+      f.engine.dispose();
+    }
+  });
+
+  it("has nothing to sort between a header and its total", async () => {
+    const data = costs("What,Amount\n,\n,\n,", { B4: "=SUM(B2:B3)" });
+    const cells = (data as unknown as IWorkbookData).sheets.data?.cellData ?? {};
+    delete cells[1];
+    delete cells[2];
+    const f = await mount(data);
+    try {
+      select(f, "A1:B4");
+      expect(
+        f.engine.sortRange?.({ scope: "range", column: 0, ascending: true, header: true }),
+      ).toEqual({ status: "blocked", reason: "Select a range with data to sort." });
+    } finally {
+      f.engine.dispose();
+    }
+  });
+
+  it("sees a formula that a cell shares with the one above it", async () => {
+    const data = costs(`${Table}\n,,\nBest,,`);
+    const cells = (data as unknown as IWorkbookData).sheets.data?.cellData as Record<
+      number,
+      Record<number, ICellData>
+    >;
+    Object.assign(cells[6] ?? {}, { 1: { f: "=C2", si: "one" }, 2: { si: "one" } });
+    const f = await mount(data);
+    try {
+      select(f, "A2");
+      expect(formula(f, "C7")).toBe("=D2");
+      expect(f.engine.sortChoices?.()[0]?.withHeader.unsettled).toBe(1);
+      select(f, "B7:C7");
+      expect(f.engine.sortChoices?.()[0]?.range).toBe("A7:C7");
+    } finally {
+      f.engine.dispose();
+    }
+  });
+
+  it("offers the whole sheet when the selected cell is in no table", async () => {
+    const f = await mount(costs(Table));
+    try {
+      select(f, "H20");
+      expect(f.engine.sortChoices?.()).toMatchObject([
+        { scope: "sheet", range: "A1:C5", column: 0, header: true },
+      ]);
+      expect(
+        f.engine.sortRange?.({ scope: "table", column: 0, ascending: true, header: true }),
+      ).toEqual({ status: "blocked", reason: "Select a range with data to sort." });
+    } finally {
+      f.engine.dispose();
+    }
+  });
+
+  it("asks instead of sorting when a sort is chosen in the engine's own menus", async () => {
+    const f = await mount(costs(Table));
+    try {
+      const before = f.engine.exportCsv();
+      const asked = vi.fn();
+      const stop = f.engine.onSortRequest?.(asked);
+      const sorted = vi.fn(() => true);
+      const ids = ["asc", "asc-ext", "desc", "desc-ext", "custom", "asc-ctx", "desc-ext-ctx"];
+      for (const id of ids)
+        f.commands.registerCommand({
+          id: `sheet.command.sort-range-${id}`,
+          type: headless.core.CommandType.COMMAND,
+          handler: sorted,
+        });
+      for (const id of ids)
+        expect(await f.commands.executeCommand(`sheet.command.sort-range-${id}`)).toBe(false);
+      expect(asked.mock.calls.map(([request]) => request.ascending)).toEqual([
+        true,
+        true,
+        false,
+        false,
+        undefined,
+        true,
+        false,
+      ]);
+      expect(sorted).not.toHaveBeenCalled();
+      expect(f.engine.exportCsv()).toBe(before);
+      stop?.();
+      await f.commands.executeCommand("sheet.command.sort-range-asc");
+      expect(asked).toHaveBeenCalledTimes(ids.length);
+    } finally {
+      f.engine.dispose();
+    }
   });
 });
