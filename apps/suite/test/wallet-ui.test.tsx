@@ -14,6 +14,9 @@ import { CARD_TYPES } from "@/apps/wallet/lib/card-types";
 import { createWalletState, type WalletState } from "@/apps/wallet/state/wallet-state";
 
 let state: WalletState;
+// jsdom has no scrolling, and the form scrolls to its error a frame later, sometimes after the
+// test has ended.
+HTMLElement.prototype.scrollIntoView = vi.fn();
 // One object for the whole test, as the real provider gives: a new one starts a new check.
 const session = { mode: "demo" };
 vi.mock("next/navigation", () => {
