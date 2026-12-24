@@ -176,14 +176,12 @@ it("opens without a network on what was read before, sends no change, and reads 
   await act(async () => {
     window.dispatchEvent(new Event("online"));
   });
-  // A new session: an app remembers for a while that its folder is private, by its session's
-  // fetch. Learnt from a saved answer, that must not let a later save through.
-  const live = session();
-  expect(live.fetch).not.toBe(pod.fetch);
-  await expect(pod.fetch(url, { method: "PUT", body: "new" })).rejects.toThrow("Sign in");
-  expect(value.fetch).not.toHaveBeenCalled();
-  expect(await (await live.fetch(url, check)).text()).toBe("new body");
-  expect((await live.fetch(url, { method: "PUT", body: "new" })).ok).toBe(true);
+  // The same session goes on, so an app keeps what was being typed, and its apps read again.
+  expect(session()).toBe(pod);
+  expect(listener).toHaveBeenCalledExactlyOnceWith(alice.storageUrl);
+  listener.mockClear();
+  expect(await (await pod.fetch(url, check)).text()).toBe("new body");
+  expect((await pod.fetch(url, { method: "PUT", body: "new" })).ok).toBe(true);
 
   // Losing the network later never brings the old answers back: a change could rest on them.
   online.mockReturnValue(false);
@@ -191,12 +189,12 @@ it("opens without a network on what was read before, sends no change, and reads 
     window.dispatchEvent(new Event("offline"));
   });
   vi.mocked(value.fetch).mockRejectedValue(new TypeError("Offline"));
-  await expect(live.fetch(url, check)).rejects.toThrow("Offline");
+  await expect(pod.fetch(url, check)).rejects.toThrow("Offline");
   online.mockReturnValue(true);
   await act(async () => {
     window.dispatchEvent(new Event("online"));
   });
-  expect(session()).toBe(live);
+  expect(session()).toBe(pod);
   expect(listener).not.toHaveBeenCalled();
   stop();
 });
@@ -213,13 +211,13 @@ it("shows only saved reads for an account whose sign-in could not be checked yet
   const unchecked = session();
   expect(await (await unchecked.fetch(url, { cache: "no-store" })).text()).toBe("private body");
   await expect(unchecked.fetch(url, { method: "DELETE" })).rejects.toThrow(TypeError);
-  // Still so until the accounts say otherwise, and then with a session of its own.
+  // Still so until the accounts say otherwise.
   signedIn = true;
   await expect(unchecked.fetch(url, { method: "DELETE" })).rejects.toThrow(TypeError);
   expect(value.fetch).not.toHaveBeenCalled();
   await mounted.render(tree({ ...value }));
-  await expect(unchecked.fetch(url, { method: "DELETE" })).rejects.toThrow("Sign in");
   const live = session();
+  expect(live).toBe(unchecked);
   await live.fetch(url, { method: "DELETE" });
   expect(value.fetch).toHaveBeenCalledOnce();
   // A sign-in that ends later is the account's to report: old answers do not hide it.
@@ -406,6 +404,58 @@ it.each([
   expect(register).toHaveBeenCalledTimes(target === "web" ? 1 : 0);
   expect(postMessage).toHaveBeenCalledTimes(target === "web" ? 1 : 0);
   Reflect.deleteProperty(navigator, "serviceWorker");
+});
+
+it("starts a new session when someone changed the access rules while the app was offline", async () => {
+  const online = vi.spyOn(navigator, "onLine", "get");
+  const rules = `${url}.acl`;
+  const value = accounts();
+  const answer = (version: string) =>
+    vi
+      .mocked(value.fetch)
+      .mockImplementation(async () => new Response(version, { headers: { etag: version } }));
+  answer("private");
+  const first = await mount(tree(value));
+  await session().fetch(rules, { cache: "no-store" });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  await first.unmount();
+  online.mockReturnValue(false);
+  await mount(tree(value));
+  const pod = session();
+  expect(await (await pod.fetch(rules, { cache: "no-store" })).text()).toBe("private");
+
+  // An app remembers for a while that its folder is private, by its session's fetch. That must
+  // not let a save through once the folder is public.
+  answer("public");
+  vi.mocked(value.fetch).mockClear();
+  online.mockReturnValue(true);
+  await act(async () => {
+    window.dispatchEvent(new Event("online"));
+  });
+  const save = { method: "PUT", body: "new" };
+  await act(async () => {
+    await expect(pod.fetch(url, save)).rejects.toThrow();
+  });
+  // Only the rules were asked for.
+  expect(value.fetch).toHaveBeenCalledOnce();
+  await expect(pod.fetch(url, save)).rejects.toThrow("Sign in");
+  expect(value.fetch).toHaveBeenCalledOnce();
+  expect(session().fetch).not.toBe(pod.fetch);
+  expect((await session().fetch(url, { method: "PUT", body: "new" })).ok).toBe(true);
+});
+
+it("keeps what an app saves as it closes, on this phone too", async () => {
+  const value = accounts();
+  const mounted = await mount(tree(value));
+  const pod = session();
+  await pod.fetch(url);
+  await mounted.unmount();
+  const saved = await pod.fetch(url, { method: "PUT", body: "last words" });
+  expect(saved.ok).toBe(true);
+  // Reads go through the phone's copy for as long, and sign-out still finds and clears it.
+  expect((await pod.fetch(url)).headers.get("x-solid-offline-cache")).not.toBeNull();
+  await purgeNativePodCache(alice.webId);
+  await expect(pod.fetch(url)).rejects.toThrow("Sign in");
 });
 
 it("lets the shell's own pages read what was saved, whichever app is open", async () => {

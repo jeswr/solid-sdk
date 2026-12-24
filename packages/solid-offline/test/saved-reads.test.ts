@@ -31,7 +31,7 @@ function phone() {
   const idb = new IDBFactory();
   const pod = new Map<string, { body: string; status?: number; headers?: HeadersInit }>();
   let at = 1;
-  const state = { savedOnly: false, online: true };
+  const state = { savedOnly: false, online: true, outdated: vi.fn() };
   const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
     if (!state.online) throw new TypeError('Load failed');
     const request = new Request(input, init);
@@ -57,6 +57,7 @@ function phone() {
       fetch,
       usable: () => true,
       savedOnly: () => state.savedOnly,
+      onOutdated: state.outdated,
       isOnline: () => state.online,
       indexedDB: idb,
       now: () => at++,
@@ -87,6 +88,12 @@ function phone() {
     /** Saving happens beside the read: wait until this many are kept. */
     kept: (count: number) =>
       vi.waitFor(async () => expect(await rows()).toHaveLength(count), { interval: 1 }),
+    /** The network is back. */
+    back() {
+      state.savedOnly = false;
+      state.online = true;
+      fetch.mockClear();
+    },
     /** Launch again without a network. */
     away() {
       state.savedOnly = true;
@@ -606,4 +613,177 @@ it('lets go of old reads, and of the oldest beyond a size', async () => {
   expect(await store.getReads()).toEqual([]);
   expect(first).toBeDefined();
   store.close();
+});
+
+const rules = (who: string) => `<#owner> <http://www.w3.org/ns/auth/acl#agent> <${who}>.`;
+/** A folder with its access rules, wherever the server keeps them, read by an app that opened. */
+async function guarded(link = '<notes/.rules>; rel="acl"') {
+  const h = phone();
+  const folder = `${root}notes/`;
+  h.pod.set(folder, { body: 'one', headers: { etag: '"one"', link } });
+  h.pod.set(`${folder}.rules`, { body: rules(webId) });
+  h.pod.set(`${folder}one.acl`, { body: '', status: 404 });
+  const cache = h.open();
+  for (const address of [folder, `${folder}.rules`, `${folder}one.acl`])
+    await cache.fetch(address, fresh);
+  await h.kept(3);
+  const away = h.away();
+  for (const address of [folder, `${folder}.rules`, `${folder}one.acl`])
+    await away.fetch(address, fresh);
+  return { ...h, away, folder };
+}
+
+it('goes on with the same session once the access rules turn out to be the same', async () => {
+  const h = await guarded();
+  h.back();
+  const asked = () => h.fetch.mock.calls.map(([input]) => (input as Request).url).sort();
+  await Promise.all([
+    h.away.fetch(url, { method: 'PUT', body: 'a' }),
+    h.away.fetch(`${root}notes/two`, { method: 'PUT', body: 'b' }),
+  ]);
+  // The rules and the missing ones, once each, before either change. Not the folder's contents.
+  expect(asked().slice(0, 4)).toEqual(
+    [`${h.folder}.rules`, `${h.folder}one.acl`, url, `${root}notes/two`].sort(),
+  );
+  expect(h.state.outdated).not.toHaveBeenCalled();
+});
+
+it.each([
+  [
+    'someone was let in',
+    (h: Awaited<ReturnType<typeof guarded>>) =>
+      h.pod.set(`${h.folder}.rules`, { body: rules('https://other.example/#me') }),
+  ],
+  [
+    'something got rules of its own',
+    (h: Awaited<ReturnType<typeof guarded>>) =>
+      h.pod.set(`${h.folder}one.acl`, { body: rules('https://other.example/#me') }),
+  ],
+])('sends no change after %s while the app was without a network', async (_, change) => {
+  const h = await guarded();
+  change(h);
+  h.back();
+  await h.away.start();
+  await vi.waitFor(() => expect(h.state.outdated).toHaveBeenCalledOnce());
+  await expect(h.away.fetch(url, { method: 'PUT', body: 'x' })).rejects.toThrow(TypeError);
+  expect(h.pod.has(url)).toBe(false);
+  // Reading goes on.
+  expect((await h.away.fetch(h.folder)).ok).toBe(true);
+  expect(h.state.outdated).toHaveBeenCalledOnce();
+});
+
+it('asks about the access rules again when the server could not be reached', async () => {
+  const h = await guarded('<notes/.rules>; rel="http://www.w3.org/ns/solid/acp#accessControl"');
+  h.back();
+  h.fetch.mockRejectedValueOnce(new TypeError('Load failed'));
+  await expect(h.away.fetch(url, { method: 'PUT', body: 'x' })).rejects.toThrow('Load failed');
+  expect(h.pod.has(url)).toBe(false);
+  // Some servers give no version: what the rules say decides.
+  h.pod.set(`${h.folder}.rules`, { body: rules(webId), headers: {} });
+  expect((await h.away.fetch(url, { method: 'PUT', body: 'x' })).ok).toBe(true);
+});
+
+it('asks the server when the network returns during a read', async () => {
+  const h = phone();
+  h.pod.set(url, { body: 'old' });
+  await h.open().fetch(url, fresh);
+  await h.kept(1);
+  const away = h.away();
+  h.pod.set(url, { body: 'new' });
+  const reading = away.fetch(url);
+  h.back();
+  expect(await (await reading).text()).toBe('new');
+});
+
+it('stores nothing from an ordinary read that a refusal or a save overtook', async () => {
+  const h = phone();
+  const cache = h.open();
+  const slow = async () => {
+    let end = () => {};
+    h.fetch.mockResolvedValueOnce(
+      new Response(
+        new ReadableStream({
+          start(body) {
+            end = () => {
+              body.enqueue(new TextEncoder().encode('early'));
+              body.close();
+            };
+          },
+        }),
+        { headers: { etag: '"early"', 'content-type': 'text/turtle' } },
+      ),
+    );
+    const sent = h.fetch.mock.calls.length;
+    const reading = cache.fetch(url);
+    await vi.waitFor(() => expect(h.fetch.mock.calls.length).toBe(sent + 1));
+    return { reading, end: () => end() };
+  };
+  const first = await slow();
+  await cache.fetch(url, { method: 'PUT', body: 'saved' });
+  first.end();
+  expect(await (await first.reading).text()).toBe('saved');
+  const second = await slow();
+  h.pod.set(url, { body: 'no', status: 403 });
+  await cache.fetch(url, { method: 'HEAD' });
+  second.end();
+  expect((await second.reading).status).toBe(403);
+  expect((await h.away().fetch(url)).status).toBe(403);
+});
+
+it('is not talked out of a refusal by what the server allows on the address', async () => {
+  const h = phone();
+  h.pod.set(url, { body: 'secret' });
+  const cache = h.open();
+  await cache.fetch(url);
+  let refuse!: (response: Response) => void;
+  h.fetch.mockReturnValueOnce(
+    new Promise((resolve) => {
+      refuse = resolve;
+    }),
+  );
+  const check = cache.fetch(url, { method: 'HEAD' });
+  await vi.waitFor(() => expect(h.fetch).toHaveBeenCalledTimes(2));
+  await cache.fetch(url, { method: 'OPTIONS' });
+  await h.kept(1);
+  refuse(new Response(null, { status: 403 }));
+  await check;
+  await vi.waitFor(async () => expect(await h.shared()).toEqual([]));
+});
+
+it('drops the shared copy when reading back finds a refusal', async () => {
+  const h = phone();
+  h.pod.set(url, { body: 'secret' });
+  const cache = h.open();
+  await cache.fetch(url);
+  await cache.fetch(url, { method: 'HEAD' });
+  await cache.fetch(url, { method: 'OPTIONS' });
+  await h.kept(2);
+  const store = await MetadataStore.open(webId, h.idb);
+  await store.updateReads(url, (row) => ({ ...row, due: true }));
+  store.close();
+  h.pod.set(url, { body: 'no', status: 403 });
+  void cache.start();
+  await vi.waitFor(async () => {
+    await vi.advanceTimersByTimeAsync(READ_BACK_MS);
+    expect(await h.shared()).toEqual([]);
+  });
+});
+
+it('hears of what a closed app was still saving, then closes', async () => {
+  const h = phone();
+  h.pod.set(url, { body: 'old' });
+  const cache = h.open();
+  await cache.fetch(url);
+  cache.retire(30_000);
+  cache.retire(1);
+  await cache.start();
+  await cache.fetch(url, { method: 'PUT', body: 'new' });
+  await vi.waitFor(async () => {
+    await vi.advanceTimersByTimeAsync(READ_BACK_MS);
+    expect((await h.shared())[0]?.etag).toBe('"new"');
+  });
+  await vi.advanceTimersByTimeAsync(30_000);
+  await expect(cache.fetch(url)).rejects.toThrow('Sign in');
+  cache.retire(1);
+  expect(await (await h.away().fetch(url)).text()).toBe('new');
 });

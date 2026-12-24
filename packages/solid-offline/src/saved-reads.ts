@@ -26,6 +26,8 @@ export interface SavedReadsOptions {
   isWithinStorage(url: string): boolean;
   /** The account's store, already fenced to the live session. */
   open(): Promise<MetadataStore>;
+  /** Reads of this address that are under way may bring something older: they start again. */
+  overtake(url: string): void;
   /** Ask the server about the shared cache's own copy of this address. */
   refresh(url: string): Promise<void>;
   transport: typeof fetch;
@@ -41,6 +43,10 @@ const KEPT_MS = 90 * 24 * 60 * 60_000;
 const KEPT_BYTES = 100 * 1024 * 1024;
 
 const keyOf = (method: string, url: string, accept: string) => `${method} ${url} ${accept}`;
+const sameBytes = (one: ArrayBuffer, other: ArrayBuffer) => {
+  const [a, b] = [new Uint8Array(one), new Uint8Array(other)];
+  return a.length === b.length && a.every((byte, index) => byte === b[index]);
+};
 const parentOf = (url: string) => new URL(url.endsWith('/') ? '..' : '.', url).href;
 /** What a storage at the root of its server shares that root with. */
 const ENDPOINT =
@@ -48,6 +54,17 @@ const ENDPOINT =
 /** Statuses that say something lasting about a resource. Others are failures of the moment. */
 const lasting = (status: number) =>
   (status >= 200 && status < 300 && status !== 206) || [403, 404, 410].includes(status);
+
+/** Documents that say who can read something, by address or by what is in them. */
+const ACCESS_ADDRESS = /(?:\.(?:acl|acr)|\?ext=acr)$/;
+const ACCESS_TERMS = /http:\/\/www\.w3\.org\/ns\/(?:auth\/acl|solid\/acp)#/;
+
+interface HandedOut {
+  request: Request;
+  status: number;
+  etag: string | null;
+  body: ArrayBuffer;
+}
 
 export function createSavedReads(options: SavedReadsOptions) {
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -57,10 +74,39 @@ export function createSavedReads(options: SavedReadsOptions) {
   let sent = 0;
   const applied = new Map<string, number>();
   const refused = new Map<string, number>();
+  /** The newest read of each address that says whether it may be read. */
+  const answered = new Map<string, number>();
   /** The last change known of, by address. An answer asked for before it is still to be read back. */
   const changedAt = new Map<string, number>();
   const overtaken = (key: string, url: string, ticket: number) =>
     ticket < (applied.get(key) ?? 0) || ticket < (refused.get(url) ?? 0);
+  /** The access documents answered from the device, which an app may still go by. */
+  const handedOut = new Map<string, HandedOut>();
+  /** Where answers said their access document is, which servers name as they like. */
+  const accessDocuments = new Set<string>();
+  const noteHandedOut = async (request: Request, response: Response) => {
+    for (const [, target, parameters] of (response.headers.get('link') ?? '').matchAll(
+      /<([^>]*)>([^<]*)/g,
+    ))
+      if (/;\s*rel="?[^"]*(?:\bacl\b|acp#accessControl)/.test(parameters as string))
+        accessDocuments.add(new URL(target as string, request.url).href);
+    const body = await response.clone().arrayBuffer();
+    if (
+      accessDocuments.has(request.url) ||
+      ACCESS_ADDRESS.test(request.url) ||
+      ACCESS_TERMS.test(new TextDecoder().decode(body))
+    )
+      handedOut.set(`${request.method} ${request.url} ${request.headers.get('accept')}`, {
+        request: new Request(request.url, {
+          method: request.method,
+          headers: { accept: request.headers.get('accept') ?? '*/*' },
+          cache: 'no-store',
+        }),
+        status: response.status,
+        etag: response.headers.get('etag'),
+        body,
+      });
+  };
   /** Found from the storage by clients, and public by design: no credentials pass through it. */
   const isDescription = (url: string) => {
     const { origin, pathname } = new URL(url);
@@ -107,6 +153,8 @@ export function createSavedReads(options: SavedReadsOptions) {
     const key = keyOf(method, url, accept);
     if (overtaken(key, url, ticket)) return;
     applied.set(key, ticket);
+    // What a server allows on an address says nothing about reading it.
+    if (method !== 'OPTIONS') answered.set(url, Math.max(ticket, answered.get(url) ?? 0));
     const store = await options.open();
     if (!keepable(request, response)) {
       // The server withdrew its permission to keep it.
@@ -133,8 +181,9 @@ export function createSavedReads(options: SavedReadsOptions) {
   /** Refused or gone: nothing read before may be shown again, whoever kept it. */
   const forget = async (url: string, ticket: number) => {
     // A newer answer already says otherwise.
-    for (const [key, at] of applied) if (at > ticket && key.split(' ')[1] === url) return;
+    if (ticket < (answered.get(url) ?? 0)) return;
     refused.set(url, Math.max(ticket, refused.get(url) ?? 0));
+    options.overtake(url);
     const store = await options.open();
     await store.updateReads(url, (row) => (row.status < 400 ? undefined : row));
     const records = (await store.getByUrl(url)).filter(({ status }) => status < 400);
@@ -149,8 +198,10 @@ export function createSavedReads(options: SavedReadsOptions) {
       const request = new Request(url, { method, headers: { accept }, cache: 'no-store' });
       const ticket = ++sent;
       const response = await options.transport(request);
-      if (lasting(response.status)) await save(request, response, ticket);
-      else void response.body?.cancel().catch(() => {});
+      if (lasting(response.status)) {
+        if (response.status >= 400 && method !== 'OPTIONS') await forget(url, ticket);
+        await save(request, response, ticket);
+      } else void response.body?.cancel().catch(() => {});
     }
     // A change notice usually brought the shared copy up to date already.
     if ((await store.getByUrl(url)).some(({ fetchedAt }) => fetchedAt === 0))
@@ -166,6 +217,7 @@ export function createSavedReads(options: SavedReadsOptions) {
   /** `own`: this account made the change, so the shared copy is known to be old as well. */
   const markDue = async (url: string, own: boolean) => {
     changedAt.set(url, ++sent);
+    if (own) options.overtake(url);
     const store = await options.open();
     let kept = await store.updateReads(url, (row) => ({ ...row, due: true }));
     if (own)
@@ -216,6 +268,28 @@ export function createSavedReads(options: SavedReadsOptions) {
       const store = await options.open();
       for (const url of await store.pruneReads(options.now() - KEPT_MS, KEPT_BYTES)) schedule(url);
     },
+    /**
+     * Whether who can read what is still as the device said while it had only saved answers. Apps
+     * remember those answers. Rejects when the server cannot be asked now.
+     */
+    async stillTrue(): Promise<boolean> {
+      const all = [...handedOut];
+      // A few at a time, as the app is reading as well.
+      const next = async (): Promise<boolean> => {
+        const entry = all.shift();
+        if (!entry) return true;
+        const [key, { request, status, etag, body }] = entry;
+        const now = await options.transport(request.clone());
+        const same =
+          now.status === status &&
+          ((etag !== null && now.headers.get('etag') === etag) ||
+            (request.method === 'GET' && sameBytes(await now.arrayBuffer(), body)) ||
+            status >= 400);
+        if (same) handedOut.delete(key);
+        return same && next();
+      };
+      return (await Promise.all(Array.from({ length: 6 }, next))).every(Boolean);
+    },
     /** The newest thing known about this read, or undefined when it was never read here. */
     async answer(request: Request): Promise<Response | undefined> {
       if (!eligible(request)) return undefined;
@@ -252,6 +326,7 @@ export function createSavedReads(options: SavedReadsOptions) {
         response = new Response(empty ? null : found.body, found);
       }
       if (!response) return undefined;
+      if (!asked) await noteHandedOut(request, response);
       const etag = response.headers.get('etag');
       if (head) return new Response(null, response);
       if (etag && request.headers.get('if-none-match') === etag)

@@ -248,6 +248,7 @@ export function createPushChannel(
       const ready = () => {
         if (opened !== groups.length) return;
         attempt = 0;
+        unsupported = false;
         subscription.transition("live");
         if (current() && interrupted) {
           interrupted = false;

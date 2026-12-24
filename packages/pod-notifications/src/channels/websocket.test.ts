@@ -1092,5 +1092,10 @@ test.each([
   expect(f.posts()).toHaveLength(3);
   f.sockets[0]?.open();
   expect(subscription.state).toBe("live");
+  // Another answer like it, later, is again a first one.
+  f.status(status);
+  f.sockets[0]?.close();
+  await f.timers.advanceBy(60_000);
+  expect(f.posts()).toHaveLength(5);
   await subscription.close();
 });

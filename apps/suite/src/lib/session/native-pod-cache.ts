@@ -30,13 +30,22 @@ export function openNativePodCache(options: Parameters<typeof createPageCache>[0
   const accountCaches = caches.get(options.webId) ?? new Set<PageCache>();
   accountCaches.add(cache);
   caches.set(options.webId, accountCaches);
+  const close = () => {
+    cache.close();
+    accountCaches.delete(cache);
+    if (!accountCaches.size && caches.get(options.webId) === accountCaches)
+      caches.delete(options.webId);
+  };
   return {
     cache,
-    close() {
-      cache.close();
-      accountCaches.delete(cache);
-      if (!accountCaches.size && caches.get(options.webId) === accountCaches)
-        caches.delete(options.webId);
+    close,
+    /** Close once what the app was still saving has had its time; a purge still finds it. */
+    retire(graceMs: number, closed: () => void) {
+      cache.retire(graceMs);
+      setTimeout(() => {
+        close();
+        closed();
+      }, graceMs);
     },
   };
 }

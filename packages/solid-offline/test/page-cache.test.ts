@@ -353,6 +353,25 @@ it('closes late subscriptions and wires change/resync callbacks without another 
   late.resolve(subscription);
   await starting;
   expect(closed).toHaveBeenCalledTimes(2);
+  // An app that closes while saving stops listening at once.
+  const leaving = createPageCache({
+    webId,
+    storageRoot: root,
+    usable: () => true,
+    fetch: h.fetch,
+    indexedDB: h.idb,
+    notificationsClient: client,
+  });
+  cleanups.push(leaving);
+  closed.mockRejectedValue(new Error('Already gone'));
+  await leaving.start();
+  await leaving.fetch(url);
+  await vi.waitFor(() =>
+    expect(client.subscribe).toHaveBeenLastCalledWith([url], expect.anything()),
+  );
+  await Promise.resolve();
+  leaving.retire(60_000);
+  expect(closed).toHaveBeenCalledTimes(4);
 });
 
 it('degrades to authenticated network when IndexedDB is unavailable', async () => {

@@ -148,10 +148,17 @@ answered from the device, the newest copy first, whatever freshness it asks for,
 `stale`; every other method is refused with a `TypeError`, as a lost connection would, before
 anything is sent (except that a create with `If-None-Match: *` of something known to exist gets the
 412 the server would give); and a read that was never made here goes to the network. Pass a
-function that holds for a session opened without a network, and end that session, with a new page
-cache and a new `fetch` for the apps, once the network is there. Do not let the same session go on:
-apps remember for some minutes that a folder is private, and learnt from a saved answer that would
-let a later change through unchecked.
+function that holds for a session opened without a network, until the network is first seen, and
+never again for that cache.
+
+Apps remember for some minutes that a folder is private. Learnt from a saved answer, that must not
+let a later change through unchecked. So when `savedOnly()` has ended, on `start()` and at the latest
+before the first change, the cache asks again for every access document that it answered from the
+device. If they are the same, the session goes on and nothing on screen is lost. If one differs, no
+change is sent any more and `onOutdated()` is called: start a new session, with a new `fetch`.
+
+`retire(graceMs)` is for an app that closes while it may still be saving: subscriptions and events
+end at once, and the cache closes after that time, so it hears of the last saves.
 
 What is kept about a changed resource, the shared cache's copy after this account's own change
 included, is read back about two seconds after the last change, or on the next `start()`. Until then

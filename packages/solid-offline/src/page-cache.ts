@@ -28,9 +28,14 @@ export interface PageCacheOptions {
    * Whether this session has nothing but the device to read from: opened without a network, or not
    * checked yet. While it holds, every read is answered with what was last read here, whatever
    * freshness it asks for, and every change is refused before it is sent. Once it stops holding it
-   * must not start again for the same session: a change could then rest on an old answer.
+   * must not start again for the same cache.
    */
   savedOnly?(): boolean;
+  /**
+   * Who can read something changed while this had only saved answers. Apps remember such answers,
+   * so this cache sends no change any more: start a new session, with a new cache.
+   */
+  onOutdated?(): void;
   indexedDB?: IDBFactory;
   isOnline?(): boolean;
   now?(): number;
@@ -44,6 +49,11 @@ export interface PageCache {
   start(): Promise<void>;
   notify(frame: NotificationFrame): Promise<void>;
   resync(): Promise<void>;
+  /**
+   * The app has closed but may still be saving: end the subscriptions and events now, and close
+   * after `graceMs`, so that what it saves is known here too.
+   */
+  retire(graceMs: number): void;
   /** Fence retained handles and release resources, retaining durable reads. */
   close(): void;
   /** Fence immediately, close handles, then run the shared per-WebID purge. */
@@ -63,11 +73,18 @@ export function createPageCache(options: PageCacheOptions): PageCache {
   if (!options.webId) throw new Error('Offline cache requires an account');
   let closed = false;
   const revisions = new Map<string, { value: number; readers: number }>();
-  const beforeChange = (url: string) => {
+  const overtake = (url: string) => {
     const revision = revisions.get(url);
     if (revision) revision.value++;
+  };
+  const beforeChange = (url: string) => {
+    overtake(url);
     saved?.changed(url);
   };
+  let retiring: ReturnType<typeof setTimeout> | undefined;
+  /** Whether what the device said while it was alone has been compared with the server. */
+  let comparing: Promise<boolean> | undefined;
+  let alone = false;
   let opening: Promise<MetadataStore> | undefined;
   let subscription: Subscription | undefined;
   let starting: Promise<void> | undefined;
@@ -76,6 +93,8 @@ export function createPageCache(options: PageCacheOptions): PageCache {
   const watched = new Set<string>();
   const resources = new Set<Subscription>();
   const controller = new AbortController();
+  /** Ends the subscriptions, which can be before the reads and saves end. */
+  const watching = new AbortController();
   const isOnline = options.isOnline ?? (() => globalThis.navigator?.onLine !== false);
   const now = options.now ?? Date.now;
   /** `live` runs each time the subscription connects, `resync` also after a gap in it. */
@@ -95,15 +114,16 @@ export function createPageCache(options: PageCacheOptions): PageCache {
     });
   };
   const watch = async (url: string) => {
-    if (!notificationClient || watched.has(url) || watched.size >= 49 || !isOnline()) return;
+    if (!notificationClient || retiring || watched.has(url) || watched.size >= 49 || !isOnline())
+      return;
     if (UNWATCHED.test(new URL(url).pathname)) return;
     watched.add(url);
     try {
       const opened = await notificationClient.subscribe([url], {
         depth: 'resource',
-        signal: controller.signal,
+        signal: watching.signal,
       });
-      if (closed || !options.usable()) {
+      if (closed || retiring || !options.usable()) {
         await opened.close();
         return;
       }
@@ -147,15 +167,18 @@ export function createPageCache(options: PageCacheOptions): PageCache {
       isWithinStorage: boundary.isWithinStorage,
       open: async () => (await meta()).withFence(check),
       transport,
+      overtake,
       refresh: async (url) => {
-        await resyncSweep(await invalidationDeps(), new Set([url]));
+        // What is kept beside the shared copy has just been read back.
+        const deps = { ...(await invalidationDeps()), beforeChange: overtake };
+        await resyncSweep(deps, new Set([url]));
       },
       isOnline,
       now,
     });
   const broadcast = {
     postMessage: (event: OfflineEvent) => {
-      if (!closed && options.usable()) {
+      if (!closed && !retiring && options.usable()) {
         try {
           options.onEvent?.(event);
         } catch {
@@ -276,6 +299,22 @@ export function createPageCache(options: PageCacheOptions): PageCache {
     const response = await transport(request);
     return request.method === 'GET' ? withCacheProvenance(response, 'miss') : response;
   };
+  /** Before a change is sent: is what the app learnt from saved answers still so? */
+  const compared = async (): Promise<void> => {
+    if (!saved || !alone) return;
+    comparing ??= saved.stillTrue().then(
+      (same) => {
+        if (!same) options.onOutdated?.();
+        return same;
+      },
+      (error) => {
+        comparing = undefined;
+        throw error;
+      },
+    );
+    if (!(await comparing)) throw new TypeError('Failed to fetch');
+    check();
+  };
   const adapter: PageCache = {
     fetch: async (input, init) => {
       check();
@@ -283,6 +322,7 @@ export function createPageCache(options: PageCacheOptions): PageCache {
       request.signal.throwIfAborted();
       const reads = ['GET', 'HEAD', 'OPTIONS'].includes(request.method);
       if (saved && options.savedOnly?.()) {
+        alone = true;
         if (!reads) {
           // "Make this folder unless it exists" is how some apps open. It exists.
           if (request.headers.get('if-none-match') === '*') {
@@ -298,9 +338,11 @@ export function createPageCache(options: PageCacheOptions): PageCache {
         const answer = await saved.answer(request).catch(() => undefined);
         check();
         request.signal.throwIfAborted();
-        return answer ?? transport(request);
+        if (options.savedOnly()) return answer ?? transport(request);
+        // The network came back meanwhile: ask it instead.
       }
       if (!reads) {
+        await compared();
         let response: Response;
         try {
           response = await transport(request);
@@ -358,10 +400,15 @@ export function createPageCache(options: PageCacheOptions): PageCache {
     },
     start: () => {
       check();
-      if (!isOnline()) return Promise.resolve();
+      if (!isOnline() || retiring) return Promise.resolve();
       // Again on each start: a page that was without a network has reads left to finish.
       void saved?.start().catch(() => {});
-      if (starting) return starting;
+      // Early, so that an app learns of it before someone saves.
+      if (!options.savedOnly?.()) void compared().catch(() => {});
+      if (starting) {
+        void checkOlder().catch(() => {});
+        return starting;
+      }
       starting = (async () => {
         const client =
           options.notificationsClient ??
@@ -373,9 +420,9 @@ export function createPageCache(options: PageCacheOptions): PageCache {
         notificationClient = client;
         const opened = await client.subscribe([options.storageRoot], {
           depth: 'recursive',
-          signal: controller.signal,
+          signal: watching.signal,
         });
-        if (closed || !options.usable()) {
+        if (closed || retiring || !options.usable()) {
           await opened.close();
           return;
         }
@@ -389,9 +436,18 @@ export function createPageCache(options: PageCacheOptions): PageCache {
       });
       return starting;
     },
+    retire: (graceMs) => {
+      if (closed || retiring) return;
+      retiring = setTimeout(adapter.close, graceMs);
+      watching.abort();
+      void subscription?.close().catch(() => {});
+      for (const resource of resources) void resource.close().catch(() => {});
+    },
     close: () => {
       if (closed) return;
       closed = true;
+      clearTimeout(retiring);
+      watching.abort();
       saved?.close();
       controller.abort();
       void subscription?.close().catch(() => {});
