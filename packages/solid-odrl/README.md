@@ -134,7 +134,8 @@ has no such exception.
   matching value is enough for a prohibition. `isAllOf` asks that every listed right operand
   is among the request's values.
 - A prohibition also applies to a requested action that covers the prohibited one: `write`
-  includes `append`, and `use` includes every data-use action.
+  includes `append`. A request for `use` names no single operation, so a prohibition on
+  `distribute` leaves it alone; ask for the operation itself before performing it.
 
 ## Key API
 

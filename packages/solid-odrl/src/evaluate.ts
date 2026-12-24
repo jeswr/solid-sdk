@@ -355,12 +355,15 @@ function ruleMatchStatus(
 
 /**
  * Does the rule's action concept cover the requested action (odrl:use umbrella)? A
- * prohibition also applies when the requested action covers the prohibited one.
+ * prohibition also applies when the requested action covers the prohibited one, unless the
+ * request is for `use` itself: that names no single operation, and "use this, but do not
+ * distribute it" is a policy that permits use. Distributing is its own request.
  */
 function actionApplies(ruleAction: OdrlAction, requested: OdrlActionName, side: RuleSide): boolean {
   if (ACTION_IMPLIED_BY[requested].has(ruleAction as OdrlActionName)) return true;
   return (
     side === "prohibition" &&
+    requested !== "use" &&
     Object.hasOwn(ACTION_IMPLIED_BY, ruleAction) &&
     ACTION_IMPLIED_BY[ruleAction as OdrlActionName].has(requested)
   );

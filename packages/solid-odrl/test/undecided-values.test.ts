@@ -334,7 +334,14 @@ describe("a request for a broader action", () => {
 
   it("is caught by a prohibition on an action it covers", () => {
     expect(decide("write", "append")).toBe("deny");
-    expect(decide("use", "delete")).toBe("deny");
+  });
+
+  it("leaves general use alone, and the prohibited operation prohibited", () => {
+    // "Use this, but do not distribute it": use names no single operation.
+    expect(decide("use", "distribute")).toBe("permit");
+    expect(decide("distribute", "distribute")).toBe("deny");
+    expect(decide("use", "use")).toBe("deny");
+    expect(decide("distribute", "use")).toBe("deny");
   });
 
   it("is not caught by a prohibition on an unrelated action", () => {
