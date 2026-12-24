@@ -290,6 +290,15 @@ async function inspect(
     let current: string | undefined = url;
     // Detection has just walked these: ask for all of them again, together.
     readAhead(storage, expected, sweep);
+    const aboveThePod = () =>
+      shared(sweep.above, root, () =>
+        publicFromAbove(root, options.publicFetch ?? globalThis.fetch, options.signal),
+      );
+    if (model === "acp") {
+      // Every rule up to the root counts, whatever the nearest document says: ask for them all.
+      readAhead(storage, containersAbove(url, root), sweep);
+      if (acpDialect === "css" && !audience?.own) aboveThePod().catch(() => {});
+    }
     for (let depth = 0; current !== undefined && depth < 64; depth++) {
       const target: string = current;
       const head = await shared(sweep.heads, target, () =>
@@ -321,14 +330,14 @@ async function inspect(
       // ACR, and it then applies the ancestors' member rules alone; a missing ACR anywhere else,
       // or one the server names with the ACP relation, refuses.
       const document = await shared(sweep.documents, found.endpoint, () =>
-        loadAccessDocument(storage, found.endpoint, sweep.documentHeads),
+        loadAccessDocument(storage, found.endpoint),
       );
       if (!document) {
         if (model === "acp" && (acpDialect !== "css" || found.acpLink))
           return done(refused("unknown"));
         // Nothing of its own: whatever decides is above, so ask for all of that together.
-        // What detection has walked is already asked for.
-        if (depth === 0 && !expected.length)
+        // On ACP, and for what detection has walked, that has been asked for.
+        if (depth === 0 && model === "wac" && !expected.length)
           readAhead(storage, containersAbove(current, root), sweep);
         current = parent(current, root);
         continue;
@@ -393,9 +402,7 @@ async function inspect(
       if (current === root) {
         // A source audience may be understated, so it needs no word on the folders above.
         if (acpDialect === "css" && !audience?.own) {
-          const above = await shared(sweep.above, root, () =>
-            publicFromAbove(root, options.publicFetch ?? globalThis.fetch, options.signal),
-          );
+          const above = await aboveThePod();
           if (above === "unknown" || (audience && above === "public"))
             return done(refused("unknown"));
           if (above === "public")
