@@ -1315,4 +1315,12 @@ it("goes straight to a new conditional format where a sheet has none to look thr
   await engine.run?.("conditionalFormatting");
   expect(mock.commandService.executeCommand).toHaveBeenLastCalledWith(panel, { value: 2 });
   mock.formats.length = 0;
+  for (const [look, ...command] of [
+    [{ size: 18 }, "sheet.command.set-range-fontsize", { value: 18 }],
+    [{ text: "#c00000" }, "sheet.command.set-range-text-color", { value: "#c00000" }],
+    [{ text: null }, "sheet.command.reset-range-text-color"],
+  ] as const) {
+    await engine.setLook?.(look);
+    expect(mock.commandService.executeCommand).toHaveBeenLastCalledWith(...command);
+  }
 });

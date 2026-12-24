@@ -27,7 +27,7 @@ import type { SessionResourceGrant } from "@/shell/session/types";
 import type { WorkbookCollaboration } from "./collaboration/persistence";
 import type { DraftAnchor } from "./comments/anchors";
 import type { CellAnchor } from "./comments/selector";
-import type { NumberFormat, SheetAction } from "./engine/commands";
+import type { CellLook, NumberFormat, SheetAction } from "./engine/commands";
 import type { Snapshot } from "./model/snapshot";
 import type { StructuralEdit } from "./refs/model";
 import type { SummarySheet, SummarySource } from "./summary";
@@ -367,6 +367,8 @@ export interface SheetEngine {
   run?(action: SheetAction): Promise<boolean>;
   /** Show the selected cells' numbers this way. */
   setNumberFormat?(format: NumberFormat): Promise<boolean>;
+  /** Give the selected cells a colour or a size. */
+  setLook?(look: CellLook): Promise<boolean>;
   /** This person's own zoom, from 0.1 to 4. */
   setZoom?(ratio: number): Promise<boolean>;
   hasFilter?(): boolean;

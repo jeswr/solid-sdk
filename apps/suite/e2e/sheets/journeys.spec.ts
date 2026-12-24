@@ -141,6 +141,22 @@ test("puts today's date in a cell, and money in the reader's own currency", asyn
   await expect.poll(() => csv(page)).toBe(`1234.5|${today}|${today}`);
 });
 
+test("colours cells and draws lines around them from the menus", async ({ page }, info) => {
+  await open(page, SALES);
+  await drag(page, await at(page, "A1"), await at(page, "C1"));
+  await chooseFrom(page, "Format", "Colours and size…");
+  const dialog = page.getByRole("dialog", { name: "Colours and size" });
+  await accessible(page, info, "cell-colours");
+  await dialog.getByRole("group", { name: "Fill" }).getByRole("button", { name: "Yellow" }).click();
+  await expect(dialog).toBeHidden();
+  const styles = () =>
+    page.evaluate(() => JSON.stringify(window.__sheetsEngine?.snapshot().styles ?? {}));
+  await expect.poll(styles).toContain("#fff2cc");
+  await chooseFrom(page, "Format", "Borders around cells");
+  await expect.poll(styles).toContain('"bd"');
+  await saved(page);
+});
+
 test("cuts, copies, pastes and deletes rows from the Edit menu", async ({ page }) => {
   await open(page, SALES);
   await press(page, "A2");

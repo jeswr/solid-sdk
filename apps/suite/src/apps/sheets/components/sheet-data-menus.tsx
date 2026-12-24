@@ -21,6 +21,7 @@ import Link from "next/link";
 import { type ReactElement, type ReactNode, type Ref, useEffect, useRef, useState } from "react";
 import type { SheetEngine, SortChoice, SortScope } from "../lib/contract";
 import { NUMBER_FORMATS, type NumberFormat, type SheetAction } from "../lib/engine/commands";
+import { CellColours } from "./cell-colours";
 import { Summarise } from "./summarise";
 
 /** One entry of a menu; `null` draws a line between groups. */
@@ -190,6 +191,7 @@ export function DataMenus({
   const [filtered, setFiltered] = useState(false);
   const [error, setError] = useState<string>();
   /** The table to summarise; null when the selection is in none. */
+  const [colours, setColours] = useState(false);
   const [summary, setSummary] = useState<ReturnType<NonNullable<SheetEngine["table"]>> | null>();
   const choose = (choice: SortChoice | undefined) => {
     if (!choice) return;
@@ -342,6 +344,9 @@ export function DataMenus({
         command("Italic", "italic", "Ctrl+I"),
         command("Underline", "underline", "Ctrl+U"),
         command("Strikethrough", "strikethrough"),
+        { label: "Colours and size…", run: () => setColours(true), disabled: locked },
+        command("Borders around cells", "borders"),
+        command("No borders", "noBorders"),
         null,
         ...(Object.keys(NUMBER_FORMATS) as NumberFormat[]).map((format) => ({
           label: format,
@@ -446,6 +451,7 @@ export function DataMenus({
           ))}
         </nav>
       )}
+      {colours && <CellColours engine={engine} onClose={() => setColours(false)} />}
       {summary !== undefined && (
         <Summarise table={summary} engine={engine} onClose={() => setSummary(undefined)} />
       )}

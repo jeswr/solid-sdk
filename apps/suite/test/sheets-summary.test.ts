@@ -257,6 +257,33 @@ describe("the menus and buttons for everyday edits", () => {
     grid.remove();
   });
 
+  // A phone has no toolbar, so a cell there could not be given a colour at all.
+  it("gives cells a colour or a size from the Format menu", async () => {
+    const given = { ...engine(), setLook: vi.fn(async () => true) };
+    const ui = await mount(h(DataMenus, { engine: given, locked: false }));
+    for (const [group, name, look] of [
+      ["Fill", "Yellow", { fill: "#fff2cc" }],
+      ["Fill", "No fill", { fill: null }],
+      ["Text", "Red", { text: "#c00000" }],
+      ["Text", "Automatic", { text: null }],
+      ["Text size", "18", { size: 18 }],
+    ] as const) {
+      await key(button("Format"), "ArrowDown");
+      await click(item("Colours and size…"));
+      await closed();
+      const part = [...document.querySelectorAll("fieldset")].find(
+        (one) => one.querySelector("legend")?.textContent === group,
+      );
+      const choice = [...(part?.querySelectorAll("button") ?? [])].find(
+        (one) => (one.getAttribute("aria-label") ?? one.textContent) === name,
+      );
+      await click(choice as Element);
+      expect(given.setLook).toHaveBeenLastCalledWith(look);
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
+    }
+    await ui.unmount();
+  });
+
   // On a phone there was no way to take anything back.
   it("has undo and redo as buttons where there is no toolbar", async () => {
     const given = engine();

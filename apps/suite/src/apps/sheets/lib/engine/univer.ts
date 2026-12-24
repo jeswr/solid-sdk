@@ -91,7 +91,7 @@ import { indexToColumn, parseA1 } from "../refs/notation";
 import { workbookToCsv } from "../univer-spike/workbook";
 import { combineExtras } from "../xlsx/combine";
 import { LIMITS } from "../xlsx/common";
-import { NUMBER_FORMATS, type NumberFormat, sheetCommand } from "./commands";
+import { lookCommand, NUMBER_FORMATS, type NumberFormat, sheetCommand } from "./commands";
 import { followDateOrder, followPastedDates, monthFirst } from "./date-order";
 import { SHEET_FUNCTIONS } from "./functions";
 import { plainPanels, viewOnlyMessages } from "./messages";
@@ -1224,6 +1224,10 @@ export const mountUniver: MountEngine = async (container, options) => {
       return commands.executeCommand(id, params);
     },
     setNumberFormat,
+    async setLook(look) {
+      if (readOnly || commentsLoading) return false;
+      return commands.executeCommand(...lookCommand(look));
+    },
     async setZoom(ratio) {
       return commands.executeCommand("sheet.command.set-zoom-ratio", {
         unitId: workbook.getId(),

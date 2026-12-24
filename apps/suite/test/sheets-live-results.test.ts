@@ -189,6 +189,30 @@ describe("everyday typing", () => {
     expect(search.getSearchListByNameFirstLetter("su")[0]?.name).toBe("SUM");
   });
 
+  it("colours, sizes and frames the selected cells", async () => {
+    engine = await open(book({ 1: { 1: { v: "x" } } }));
+    select(engine, "B2");
+    expect(await engine.setLook?.({ fill: "#fff2cc" })).toBe(true);
+    expect(await engine.run?.("borders")).toBe(true);
+    const style = () => {
+      const saved = engine?.snapshot() as unknown as {
+        styles: Record<string, object>;
+        sheets: Record<string, { cellData: Record<number, Record<number, { s: string }>> }>;
+      };
+      return saved.styles[saved.sheets.data?.cellData[1]?.[1]?.s ?? ""];
+    };
+    expect(style()).toMatchObject({
+      bg: { rgb: "#fff2cc" },
+      bd: { t: { s: 1 }, b: { s: 1 }, l: { s: 1 }, r: { s: 1 } },
+    });
+    await engine.setLook?.({ fill: null });
+    await engine.run?.("noBorders");
+    expect(style()).not.toMatchObject({ bg: { rgb: "#fff2cc" } });
+    expect(style()).not.toMatchObject({ bd: { t: { s: 1 } } });
+    engine.setReadOnly(true);
+    expect(await engine.setLook?.({ size: 12 })).toBe(false);
+  });
+
   it("puts today in a cell as the reader writes dates, and not while the sheet is locked", async () => {
     setDateLocale("en-GB");
     engine = await open(book({}));

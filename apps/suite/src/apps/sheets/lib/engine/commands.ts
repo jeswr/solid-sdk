@@ -38,6 +38,14 @@ const COMMANDS = {
   overflowText: ["sheet.command.set-text-wrap", { value: 1 }],
   clipText: ["sheet.command.set-text-wrap", { value: 2 }],
   wrapText: ["sheet.command.set-text-wrap", { value: 3 }],
+  borders: [
+    "sheet.command.set-border-basic",
+    { value: { type: "all", color: "#000000", style: 1 } },
+  ],
+  noBorders: [
+    "sheet.command.set-border-basic",
+    { value: { type: "none", color: "#000000", style: 0 } },
+  ],
   merge: ["sheet.command.add-worksheet-merge-all"],
   unmerge: ["sheet.command.remove-worksheet-merge"],
   moreDecimals: ["sheet.command.numfmt.add.decimal.command"],
@@ -58,6 +66,21 @@ const COMMANDS = {
 export type SheetAction = keyof typeof COMMANDS;
 /** Undo and redo act on this person's own edits, which a view-only sheet has none of. */
 export const sheetCommand = (action: SheetAction): readonly [string, object?] => COMMANDS[action];
+
+/** One change to how the selected cells look; null takes their own colour away. */
+export type CellLook =
+  | { readonly fill: string | null }
+  | { readonly text: string | null }
+  | { readonly size: number };
+export const FONT_SIZES = [8, 9, 10, 11, 12, 14, 18, 24, 36] as const;
+export const lookCommand = (look: CellLook): readonly [string, object?] => {
+  if ("size" in look) return ["sheet.command.set-range-fontsize", { value: look.size }];
+  const [name, value] =
+    "fill" in look ? ["background-color", look.fill] : ["range-text-color", look.text];
+  return value === null
+    ? [`sheet.command.reset-${name}`]
+    : [`sheet.command.set-${name}`, { value }];
+};
 
 /** Number formats as a file stores them, by the name the Format menu shows. */
 export const NUMBER_FORMATS = {
