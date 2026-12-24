@@ -3,16 +3,22 @@
 import type { MediaEntry, MediaRecord } from "@jeswr/solid-media-log";
 import { describe, expect, it } from "vitest";
 import {
+  againEntry,
   againLabel,
   countLabel,
   creatorLabel,
   entryPatch,
+  extraFilters,
   filterMedia,
+  filterYears,
   finishedAgain,
   frontPage,
+  groupShelf,
   historyOf,
+  isNarrowed,
   localMediaDate,
   type MediaFilters,
+  onePerWork,
   progressLabel,
   progressStep,
   progressUnitFor,
@@ -22,6 +28,8 @@ import {
   sourceName,
   statusLabel,
   statusPatch,
+  timesFinished,
+  timesLabel,
 } from "../../src/apps/media/lib/view";
 
 const record = (id: string, data: MediaEntry, modified?: string): MediaRecord => ({
@@ -58,7 +66,14 @@ const records: MediaRecord[] = [
     year: 1999,
   }),
 ];
-const all: MediaFilters = { kind: "all", status: "all", query: "", rating: "any", sort: "title", list: false };
+const all: MediaFilters = {
+  kind: "all",
+  status: "all",
+  query: "",
+  rating: "any",
+  sort: "title",
+  list: false,
+};
 const ids = (found: MediaRecord[]) => found.map(({ id }) => id).join("");
 
 describe("the shelf", () => {
@@ -230,5 +245,82 @@ describe("changes", () => {
     Object.assign(local, { getFullYear: () => 2026, getMonth: () => 10, getDate: () => 11 });
     expect(localMediaDate(local)).toBe("2026-11-11");
     expect(localMediaDate(new Date(2026, 0, 2, 3))).toBe("2026-01-02");
+  });
+});
+
+describe("a long shelf", () => {
+  const work = (id: string, data: Partial<MediaEntry>) =>
+    record(id, { title: `Work ${id}`, kind: "film", status: "finished", ...data });
+  const shelf = [
+    work("a", { title: "Émile", rating: 5, year: 1994, finished: "2024-03-01" }),
+    work("b", { title: "Eastwards", rating: 3.5, year: 2001, finished: "2025-03-01" }),
+    work("c", { title: "99 Boats", year: 1999, finished: "2025-01-01" }),
+    work("d", { title: "Undated", rating: 1 }),
+  ];
+  const found = (filters: Partial<MediaFilters>) => ids(filterMedia(shelf, { ...all, ...filters }));
+  it("filters by rating, decade and the year it was finished", () => {
+    expect(found({ rating: "5" })).toBe("a");
+    expect(found({ rating: "3" })).toBe("ba");
+    expect(found({ rating: "none" })).toBe("c");
+    expect(found({ decade: 1990 })).toBe("ca");
+    expect(found({ finishedIn: 2025 })).toBe("cb");
+    expect(found({ finishedIn: 2025, rating: "3" })).toBe("b");
+    expect(filterYears(shelf)).toEqual({ decades: [2000, 1990], finishedIn: [2025, 2024] });
+  });
+  it("tells whether part of the shelf was asked for", () => {
+    expect(isNarrowed({ ...all, kind: "book", sort: "year" })).toBe(false);
+    expect(isNarrowed({ ...all, query: "x" })).toBe(true);
+    expect(isNarrowed({ ...all, status: "want" })).toBe(true);
+    expect(isNarrowed({ ...all, decade: 1990 })).toBe(true);
+    expect(extraFilters({ ...all, decade: 1990, finishedIn: 2024, rating: "4" })).toBe(3);
+    expect(readFilters(new URLSearchParams("decade=1994&finished=last"))).toMatchObject({
+      decade: 1990,
+      finishedIn: undefined,
+    });
+  });
+  it("is divided by what it is sorted by", () => {
+    const labels = (sort: MediaFilters["sort"]) =>
+      groupShelf(sortMedia(shelf, sort), { ...all, sort }).map(
+        ({ label, records: part }) => `${label}:${ids(part)}`,
+      );
+    expect(labels("title")).toEqual(["0–9:c", "E:ba", "U:d"]);
+    expect(labels("rating")).toEqual(["5 stars:a", "3.5 stars:b", "1 star:d", "Not rated:c"]);
+    expect(labels("year")).toEqual(["2000s:b", "1990s:ca", "No year:d"]);
+    expect(labels("recent")).toEqual(["2025:bc", "2024:a", "No date:d"]);
+  });
+  // Each reread used to put the same cover on the shelf once more.
+  it("shows a work once, as it was logged last, with how often it was finished", () => {
+    const first = work("1", { title: "Again", finished: "2024-01-01" });
+    const second = work("2", { title: "Again", finished: "2026-01-01" });
+    const now = work("3", { title: "Again", status: "in-progress", started: "2026-02-01" });
+    const logs = [first, second, now];
+    expect(ids(onePerWork(logs))).toBe("3");
+    expect(ids(filterMedia(logs, { ...all, status: "finished" }))).toBe("2");
+    const imported = work("4", { title: "Imported", repeatCount: 2 });
+    const times = timesFinished([...logs, imported]);
+    expect(times(now)).toBe(2);
+    expect(times(imported)).toBe(3);
+    expect(times(work("5", {}))).toBe(0);
+    expect(timesLabel("film", 2)).toBe("Watched 2 times");
+    expect(timesLabel("book", 3)).toBe("Read 3 times");
+  });
+  it("starts another time through, and keeps what tells which work it is", () => {
+    const book = work("1", {
+      kind: "book",
+      rating: 4,
+      review: "Good",
+      origin: "https://www.goodreads.com/book/show/42",
+    });
+    const mine = { ...book, url: "https://pod.example/media/1" };
+    const again = againEntry(mine, "2026-05-05");
+    expect(again).toMatchObject({ status: "in-progress", started: "2026-05-05" });
+    expect(again).not.toHaveProperty("rating");
+    // Without its address it used to count as another work.
+    expect(ids(historyOf([book, record("2", again)], book))).toHaveLength(2);
+    expect(againEntry(book).origin).toBeUndefined();
+    expect(againEntry(work("1", {}), "2026-05-05")).toMatchObject({
+      status: "finished",
+      finished: "2026-05-05",
+    });
   });
 });

@@ -206,6 +206,201 @@ test("imports a list once, and exports the shelf", async ({ page }) => {
   expect((await download).suggestedFilename()).toMatch(/^media-\d{4}-\d\d-\d\d\.csv$/);
 });
 
+/** A Letterboxd diary with this many fictional films, all finished in the past. */
+const diary = (count: number) =>
+  [
+    "Name,Year,Watched Date,Rating",
+    ...Array.from({ length: count }, (_, index) => {
+      const name = ["Amber", "Paper", "Winter"][index % 3];
+      const day = `${2023 + (index % 3)}-0${1 + (index % 9)}-15`;
+      return `${name} Harbour ${index},${1980 + index},${day},${1 + (index % 5)}`;
+    }),
+  ].join("\n");
+async function importFile(page: Page, name: string, text: string, items: number) {
+  await open(page, "/media?do=import");
+  const dialog = page.getByRole("dialog", { name: "Import and export" });
+  await dialog
+    .getByLabel("CSV files")
+    .setInputFiles({ name, mimeType: "text/csv", buffer: Buffer.from(text) });
+  await dialog.getByRole("button", { name: `Import ${items} items` }).click();
+  await expect(page.getByText(`Added ${items} items.`)).toBeVisible({ timeout: 90_000 });
+}
+
+test("a long shelf comes in parts, filters, and is found again where it was left", async ({
+  page,
+}) => {
+  test.slow();
+  await importFile(page, "diary.csv", diary(45), 45);
+  const whole = page.locator("#shelf");
+  // Part of the shelf used to be shown below everything else, out of sight.
+  await page.getByRole("button", { name: "Finished", exact: true }).first().click();
+  await expect(page.getByRole("heading", { name: "Up next" })).toHaveCount(0);
+  await expect(whole.getByRole("heading", { name: "Everything" })).toBeInViewport();
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  await page.getByRole("combobox", { name: "Finished in" }).click();
+  await page.getByRole("option", { name: "2024" }).click();
+  await expect(page.getByRole("button", { name: "Filters (1)" })).toBeVisible();
+  await expect(whole.getByText("15 items")).toBeVisible();
+  await expect(page).toHaveURL(/finished=2024/);
+  await accessible(page);
+  await page.getByRole("button", { name: "Clear filters" }).click();
+
+  await page.getByRole("combobox", { name: "Sort by" }).click();
+  await page.getByRole("option", { name: "Title" }).click();
+  await page
+    .getByRole("navigation", { name: "Jump to" })
+    .getByRole("button", { name: "W", exact: true })
+    .click();
+  const film = whole.getByRole("link", { name: "Winter Harbour 26" });
+  await film.scrollIntoViewIfNeeded();
+  await expect(film).toBeInViewport();
+  await accessible(page);
+  await film.click();
+  // The page used to open part of the way down, and Back used to go to the top of the shelf.
+  await expect(page.getByRole("link", { name: "Back to your shelf" })).toBeInViewport(opened);
+  await page.goBack();
+  await expect(film).toBeInViewport(opened);
+  await expect(film).toBeFocused();
+});
+
+test("a film is watched again with its own date, and stands on the shelf once", async ({
+  page,
+}) => {
+  await open(page);
+  await shelf(page).getByRole("link", { name: "Canal Street" }).click();
+  await page.getByRole("button", { name: "Watched again" }).click();
+  const dialog = page.getByRole("dialog", { name: "Watched Canal Street again" });
+  await dialog.getByRole("slider", { name: "Rating" }).press("5");
+  await accessible(page);
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(dialog).toBeHidden(opened);
+  await expect(page.getByText("This one")).toBeVisible();
+  await page.getByRole("link", { name: "Back to your shelf" }).click();
+  await expect(shelf(page).getByRole("link", { name: "Canal Street" })).toHaveCount(1);
+  await expect(shelf(page).getByRole("listitem").filter({ hasText: "Canal Street" })).toContainText(
+    "Watched 2 times",
+  );
+});
+
+test("what was typed is kept when a tap or Back would close the form", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "Add item" }).first().click();
+  const dialog = page.getByRole("dialog", { name: "Add to your shelf" });
+  const title = dialog.getByLabel("Title", { exact: true });
+  await title.fill("Half a title");
+  // Both used to throw it away, and Back left Media as well.
+  await page.mouse.click(3, 300);
+  await expect(dialog.getByText("Discard what you entered?")).toBeVisible();
+  await accessible(page);
+  await dialog.getByRole("button", { name: "Keep editing" }).click();
+  await expect(dialog.getByText("Discard what you entered?")).toHaveCount(0);
+  await page.goBack();
+  await expect(dialog.getByText("Discard what you entered?")).toBeVisible();
+  await dialog.getByRole("button", { name: "Keep editing" }).click();
+  await expect(title).toHaveValue("Half a title");
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await dialog.getByRole("button", { name: "Discard", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page).toHaveURL(/\/media$/);
+});
+
+test("a book is filled in from Open Library, only once that is allowed", async ({ page }) => {
+  const asked: { url: string; headers: Record<string, string> }[] = [];
+  let down = true;
+  await page.route(/^https:\/\/(covers\.)?openlibrary\.org\//, async (route) => {
+    const request = route.request();
+    asked.push({ url: request.url(), headers: await request.allHeaders() });
+    if (down) return route.abort();
+    const headers = { "access-control-allow-origin": "*" };
+    if (request.url().includes("/b/id/")) {
+      const png = await page.evaluate(() => {
+        const canvas = document.createElement("canvas");
+        canvas.width = 200;
+        canvas.height = 300;
+        canvas.getContext("2d")?.fillRect(0, 0, 200, 300);
+        return canvas.toDataURL("image/png").split(",")[1] as string;
+      });
+      return route.fulfill({ headers, contentType: "image/png", body: Buffer.from(png, "base64") });
+    }
+    return route.fulfill({
+      headers,
+      json: {
+        docs: [
+          {
+            key: "/works/OL1W",
+            title: "The Lantern Keeper",
+            author_name: ["Oda Finch"],
+            first_publish_year: 1987,
+            cover_i: 7,
+          },
+        ],
+      },
+    });
+  });
+  await open(page, "/media?kind=book");
+  await page.getByRole("button", { name: "Add item" }).first().click();
+  const dialog = page.getByRole("dialog", { name: "Add to your shelf" });
+  await dialog.getByLabel("Title", { exact: true }).fill("lantern keeper");
+  const look = dialog.getByRole("button", { name: "Look up author, year and cover" });
+  await look.click();
+  await expect(dialog.getByText("Look up books on Open Library?")).toBeVisible();
+  await accessible(page);
+  expect(asked).toEqual([]);
+  await dialog.getByRole("button", { name: "Allow and look up" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("Couldn't reach Open Library");
+  down = false;
+  await look.click();
+  await dialog.getByRole("button", { name: /The Lantern Keeper/ }).click();
+  await expect(dialog.getByRole("img", { name: "Cover found" })).toBeVisible();
+  await expect(dialog.getByLabel("Author")).toHaveValue("Oda Finch");
+  await accessible(page);
+  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(dialog).toBeHidden(opened);
+  for (const { headers } of asked) {
+    expect(headers.cookie).toBeUndefined();
+    expect(headers.referer).toBeUndefined();
+    expect(headers.authorization).toBeUndefined();
+  }
+  await saved(page);
+  await page.locator("#shelf").getByRole("link", { name: "The Lantern Keeper" }).click();
+  await expect(page.getByText("Book · 1987")).toBeVisible(opened);
+  await expect(page.getByRole("link", { name: /^Open Library/ })).toHaveAttribute(
+    "href",
+    "https://openlibrary.org/works/OL1W",
+  );
+  await page.reload();
+  await expect(page.locator(".media-item-cover .media-cover img")).toHaveAttribute(
+    "src",
+    /^blob:/,
+    opened,
+  );
+});
+
+test("an old export says which rows match changed items, and skips them", async ({ page }) => {
+  await open(page);
+  await shelf(page).getByRole("link", { name: "Canal Street" }).click();
+  const day = await page
+    .getByLabel("Finished", { exact: true })
+    .and(page.locator("[type=date]"))
+    .inputValue();
+  const old = [
+    "Title,Kind,Status,Year,Creator,Finished,Rating",
+    `Canal Street,film,finished,2019,Lotte Maes,${day},1`,
+    "Slate and Salt,film,want,2024,,,",
+  ].join("\n");
+  await open(page, "/media?do=import");
+  const dialog = page.getByRole("dialog", { name: "Import and export" });
+  await dialog
+    .getByLabel("CSV files")
+    .setInputFiles({ name: "media.csv", mimeType: "text/csv", buffer: Buffer.from(old) });
+  await expect(dialog.getByText(/1 row matches an item on your shelf/)).toBeVisible();
+  await expect(dialog.getByRole("checkbox", { name: "Skip it" })).toBeChecked();
+  await accessible(page);
+  await dialog.getByRole("button", { name: "Import 1 item" }).click();
+  await expect(page.getByText("Added 1 item. 1 already on your shelf.")).toBeVisible(opened);
+  await expect(shelf(page).getByRole("link", { name: "Slate and Salt" })).toBeVisible();
+});
+
 test("the year shows its months, ratings, a goal, a table and a picture to save", async ({
   page,
 }) => {

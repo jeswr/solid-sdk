@@ -140,6 +140,8 @@
 /* ----------------------------------------------------------------- covers */
 .media-cover {
   position: relative;
+  /* In a flex link, WebKit would take the width from the drawing, which has none of its own. */
+  width: 100%;
   aspect-ratio: 2 / 3;
   overflow: hidden;
   border-radius: var(--radius-md);
