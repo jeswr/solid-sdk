@@ -96,8 +96,11 @@ Expired legacy descriptions repeat discovery because there is no description res
 
 Every network request uses the injected fetch, `redirect: 'manual'`, and the supplied signal.
 Pass a guarded authenticated fetch for SSRF protection. Descriptions for both protocols and their
-roots must share the requested resource's origin. Foreign descriptions are rejected with
-`root-mismatch` before GET, including cached records and refreshes (SSD-CLI-18).
+roots must share the requested resource's origin (SSD-CLI-18). A foreign LWS description, and a
+cached foreign record of either kind, is rejected with `root-mismatch` before GET. A foreign Solid
+description is never read either, but the storage still resolves, as one without a description and
+with `foreign-description-ignored` in its evidence: Community Solid Server serves a single
+description from its own hostname when each pod has one of its own.
 All description bodies are capped at 1 MiB of streamed bytes, even with a
 missing or dishonest Content-Length. Parsing uses `parseRdf` and the description URL as base.
 The standard W3C notifications context (and its legacy notification/v1 alias) and trusted

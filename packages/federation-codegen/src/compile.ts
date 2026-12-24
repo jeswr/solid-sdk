@@ -96,12 +96,19 @@ export function isHttpPattern(pattern: string | undefined): boolean {
 
 /**
  * Closed LITERAL string patterns with a reviewed runtime projection, matched by exact
- * pattern TEXT (no regex is ever compiled from shape input). Only `^[A-Z]{3}$` (the
- * ISO 4217 alphabetic currency-code shape) maps, to `upper-alpha-3`. Every other
- * pattern, including equivalent spellings, stays unsupported.
+ * pattern TEXT (no regex is ever compiled from shape input). `^[A-Z]{3}$` (the
+ * ISO 4217 alphabetic currency-code shape) maps to `upper-alpha-3`, and a 24-hour `HH:MM`
+ * to `time-of-day`: as a person writes it, and as Concord does, which groups the pattern of
+ * a datatype before anchoring it. Every other pattern, including equivalent spellings,
+ * stays unsupported.
  */
+const STRING_PATTERN_TEXTS = new Map<string, StringPattern>([
+  ["^[A-Z]{3}$", "upper-alpha-3"],
+  ["^([01][0-9]|2[0-3]):[0-5][0-9]$", "time-of-day"],
+  ["^(([01][0-9]|2[0-3]):[0-5][0-9])$", "time-of-day"],
+]);
 export function stringPatternFor(pattern: string | undefined): StringPattern | undefined {
-  return pattern === "^[A-Z]{3}$" ? "upper-alpha-3" : undefined;
+  return pattern === undefined ? undefined : STRING_PATTERN_TEXTS.get(pattern);
 }
 
 /**
@@ -283,7 +290,7 @@ function compileField(
     guards.minLength = constraint.minLength;
   }
   if (constraint.pattern === "\\S" && hasStringRuntimeValue(constraint)) guards.nonBlank = true;
-  // Shape-derived closed string pattern (`^[A-Z]{3}$` on an xsd:string literal).
+  // Shape-derived closed string pattern (such as `^[A-Z]{3}$`, on an xsd:string literal).
   const stringPattern = stringPatternGuard(constraint);
   if (stringPattern !== undefined) guards.stringPattern = stringPattern;
 

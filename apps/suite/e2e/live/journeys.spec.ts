@@ -4,7 +4,8 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { type Locator, type Page, test } from "@playwright/test";
 import { encodeRef } from "../../src/lib/refs";
-import { POD_ORIGIN } from "./origins";
+import { markKnownGap } from "./known-gaps";
+import { POD_ORIGIN, podUrl } from "./origins";
 import {
   expect,
   logIn,
@@ -18,6 +19,7 @@ import {
   signIn,
 } from "./people";
 
+test.beforeEach(() => markKnownGap(test.info()));
 /** No page in a journey may throw. Refusals are not failures here: a shared link starts with one. */
 test.afterEach(() => expect(pageErrors.splice(0)).toEqual([]));
 
@@ -29,13 +31,18 @@ test("sign up, first run, make something, sign out and come back to it", async (
     name: "Fern Hollis",
     email: `${username}@registration.invalid`,
     password: `live-${randomUUID()}`,
-    storage: `${POD_ORIGIN}/${username}/`,
-    webId: `${POD_ORIGIN}/${username}/profile/card#me`,
+    storage: podUrl(username),
+    webId: `${podUrl(username)}profile/card#me`,
   };
   await test.step("sign up", async () => {
     await page.goto(`/signup?provider=${encodeURIComponent(`${POD_ORIGIN}/`)}`);
     await page.getByRole("textbox", { name: "Username", exact: true }).fill(username);
-    await expect(page.getByText(`${username} is available.`)).toBeVisible();
+    // A server that hides what a stranger may not read cannot say whether a name is free.
+    await expect(
+      page
+        .getByText(`${username} is available.`)
+        .or(page.getByText(`We can't tell whether ${username} is free`)),
+    ).toBeVisible();
     await page.getByLabel("Password", { exact: true }).fill(person.password);
     await page.getByRole("checkbox").check();
     await page.getByRole("button", { name: "Create my account", exact: true }).click();
@@ -94,11 +101,20 @@ test.describe("two people", () => {
   let alice: SignedIn;
   let bob: SignedIn;
   test.beforeAll(async ({ browser }) => {
-    [alice, bob] = await Promise.all([signedIn(browser, "Alice"), signedIn(browser, "Bob")]);
+    // Each is kept as soon as it is there, so that one failing still closes the other.
+    const people = await Promise.allSettled([
+      signedIn(browser, "Alice").then((person) => {
+        alice = person;
+      }),
+      signedIn(browser, "Bob").then((person) => {
+        bob = person;
+      }),
+    ]);
+    for (const person of people) if (person.status === "rejected") throw person.reason;
   });
   test.afterAll(async () => {
-    await alice?.context.close();
-    await bob?.context.close();
+    const closed = await Promise.allSettled([alice?.close(), bob?.close()]);
+    for (const result of closed) if (result.status === "rejected") throw result.reason;
   });
 
   /** Give Bob a role in an open share dialog, where he then appears by name. */
@@ -373,7 +389,10 @@ test.describe("two people", () => {
     await form.getByRole("combobox", { name: /Guests/ }).fill(bob.person.webId);
     await form.getByRole("combobox", { name: /Guests/ }).press("Enter");
     await form.getByRole("button", { name: "Publish", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "1 person invited" })).toBeVisible();
+    // On ACP publishing reads the rules of every folder above, for each of its documents.
+    await expect(page.getByRole("heading", { name: "1 person invited" })).toBeVisible({
+      timeout: 45_000,
+    });
     await page.getByRole("button", { name: "More actions", exact: true }).click();
     await page.getByRole("menuitem", { name: "Copy invite link", exact: true }).click();
     const link = await page.evaluate(() => navigator.clipboard.readText());

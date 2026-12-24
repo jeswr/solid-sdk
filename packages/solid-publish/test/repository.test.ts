@@ -1,9 +1,15 @@
 // AUTHORED-BY Codex GPT-6
-import { readWac } from "@jeswr/pod-access";
+import { checkOwnerOnly, readWac } from "@jeswr/pod-access";
+import { readGrants, setGrants } from "@jeswr/pod-access/roles";
 import { StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
-import { describe, expect, it } from "vitest";
-import { openPublishRepository, parsePage, publishRepository } from "../src/index.js";
+import { describe, expect, it, vi } from "vitest";
+import {
+  openPublishRepository,
+  parsePage,
+  publishRepository,
+  RetainedFilesError,
+} from "../src/index.js";
 import { at, editSourceDirectly, owner, pageData, podFixture, root, siteData } from "./fixtures.js";
 
 async function prepared() {
@@ -33,6 +39,70 @@ describe("pod source, Type Index and public artifacts", () => {
     });
     const repo = await openPublishRepository(pod.fetch, root, owner, { protocol: "solid" });
     expect((await repo.listSites()).items).toEqual([]);
+  });
+  it("publishes on an ACP pod: the pages are public, their sources stay the owner's", async () => {
+    // Publish only knew WAC, so it refused every pod on a server set up with ACP.
+    const pod = await podFixture(owner, "acp");
+    const repo = await openPublishRepository(pod.fetch, root, owner, { protocol: "solid" });
+    const site = await repo.createSite("field", siteData);
+    const page = await repo.createPage(site, "first", pageData);
+    await repo.publish(site, page, pageData, true);
+    const access = (url: string) =>
+      checkOwnerOnly({ storage: pod.storage, url, ownerWebId: owner, acpDialect: "css" });
+    expect(await access(page.url)).toEqual({ private: true });
+    expect(await access(`${repo.publicUrl(site)}index.html`)).toMatchObject({ private: false });
+    expect((await repo.listSites()).items).toHaveLength(1);
+    const discovered = await openPublishRepository(pod.fetch, root, owner);
+    expect((await discovered.listSites()).items).toHaveLength(1);
+  });
+  it("says what is left in an unpublished folder stays readable on ACP, and never reuses it", async () => {
+    // The site's public rule reaches every folder below it, whatever a folder's own rules say,
+    // so Publish used to call files owner-only that anyone could still read.
+    const pod = await podFixture(owner, "acp");
+    const warning = vi.fn();
+    const repo = publishRepository(pod.storage, pod.fetch, owner, warning);
+    let site = await repo.createSite("field", siteData);
+    const pages = [];
+    for (const slug of ["one", "two"]) {
+      const page = await repo.createPage(site, slug, { ...pageData, slug });
+      const published = await repo.publish(site, page, page.data, true);
+      site = published.site;
+      pages.push(published.page);
+    }
+    const folder = `${repo.publicUrl(site)}two/`;
+    await pod.storage.create(folder, "mine", { name: "extra.txt", contentType: "text/plain" });
+    const left = await repo.unpublish(site, pages[1] as (typeof pages)[number]);
+    expect(
+      await checkOwnerOnly({
+        ...{ storage: pod.storage, url: `${folder}extra.txt`, ownerWebId: owner },
+        acpDialect: "css",
+      }),
+    ).toMatchObject({ private: false });
+    expect(warning.mock.calls.flat().join()).toContain("others may still be able to read");
+    expect(warning.mock.calls.flat().join()).not.toContain("now owner-only");
+    await expect(repo.publish(left.site, left.page, left.page.data, true)).rejects.toBeInstanceOf(
+      RetainedFilesError,
+    );
+  });
+  it("keeps updating an ACP site whose live page folder has sharing of its own", async () => {
+    const pod = await podFixture(owner, "acp");
+    const repo = publishRepository(pod.storage, pod.fetch, owner);
+    const created = await repo.createSite("field", siteData);
+    const page = await repo.createPage(created, "first", pageData);
+    const { site } = await repo.publish(created, page, page.data, true);
+    const folder = `${repo.publicUrl(site)}${pageData.slug}/`;
+    const options = {
+      ...{ fetch: pod.fetch, webId: owner, root, model: "acp" as const },
+      kind: "folder" as const,
+    };
+    const expected = await readGrants(folder, options);
+    const agent = (id: string, role: "manager" | "editor") => ({
+      ...{ agent: { type: "webid" as const, id }, role, inherited: false, source: "" },
+    });
+    const shared = [agent(owner, "manager"), agent("https://bob.example/#me", "editor")];
+    const result = await setGrants([folder], shared, { ...options, expected, ownOnly: true });
+    expect(result.failed).toEqual([]);
+    await expect(repo.refreshPublic(site)).resolves.toBeDefined();
   });
   it("saves on a server that sends no version with a write, unless another writer got in", async () => {
     // Community Solid Server's PUT has no ETag, so no site could be created there at all.

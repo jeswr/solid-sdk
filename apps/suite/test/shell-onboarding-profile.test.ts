@@ -78,6 +78,15 @@ describe("onboarding profile editor", () => {
     expect(await loadProfileEditor(account, failing)).toBe(READ_ONLY_PROFILE);
   });
 
+  it("offers a profile in the account's own storage when the server sends no WAC-Allow", async () => {
+    // Servers with ACP send none, so the first run said the name couldn't be changed.
+    const plain = async () =>
+      new Response(profile, { headers: { "content-type": "text/turtle", etag: '"v1"' } });
+    expect((await loadProfileEditor(account, plain)).writable).toBe(true);
+    const elsewhere = { ...account, storageUrl: "https://files.example/sam/" };
+    expect(await loadProfileEditor(elsewhere, plain)).toBe(READ_ONLY_PROFILE);
+  });
+
   it("saves the name conditionally and keeps the other statements", async () => {
     const f = server();
     const editor = await loadProfileEditor(account, f.fetch, {

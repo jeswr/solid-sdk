@@ -5,6 +5,13 @@
  */
 export const SUITE_ORIGIN = "https://suite.test";
 export const POD_ORIGIN = "https://pod.test";
+/** A plain web host, for WebIDs kept away from any pod. A test PUTs a profile; everyone reads it. */
+export const ID_ORIGIN = "https://id.test";
+/** SUITE_CSS_PODS=subdomain gives each pod its own hostname, as many public servers do. */
+export const podUrl = (slug: string) =>
+  process.env.SUITE_CSS_PODS === "subdomain"
+    ? `https://${slug}.${new URL(POD_ORIGIN).host}/`
+    : `${POD_ORIGIN}/${slug}/`;
 /** Where the harness really listens. */
 export const LIVE_PORT = Number(process.env.SUITE_LIVE_PORT ?? 8443);
 /** Chromium flags that send both addresses there. */
