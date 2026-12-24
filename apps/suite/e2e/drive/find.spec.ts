@@ -51,7 +51,8 @@ test("names come before contents, and other apps' documents are looked in too", 
   page,
 }) => {
   await page.goto("/drive/search?q=tomato");
-  await expect(row(page, "First tomatoes.jpg")).toBeVisible();
+  // The first visit also fills the demo pod with its story.
+  await row(page, "First tomatoes.jpg").waitFor();
   await expect(row(page, "Plant stall prices.csv").locator("mark").first()).toHaveText(/tomato/i);
   // A note, found by what it says.
   await expect(row(page, "Weekday soup").locator("mark").first()).toBeVisible();
@@ -69,7 +70,7 @@ test("names come before contents, and other apps' documents are looked in too", 
 test("the search stays in the box, to be changed", async ({ page }) => {
   test.skip(phone(page), "A phone's search box opens empty over the page.");
   await page.goto("/drive/search?q=budget%20harbour");
-  await expect(row(page, "Harbour Map budget")).toBeVisible();
+  await row(page, "Harbour Map budget").waitFor();
   const box = await searchBox(page);
   await expect(box).toHaveValue("budget harbour");
   await box.fill("budget zeppelin");
