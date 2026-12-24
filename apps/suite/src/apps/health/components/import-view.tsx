@@ -12,6 +12,7 @@ import { hasWorkout, importGpx, PartialGpxImportError, previewGpx } from "../lib
 import { diaryDay } from "../lib/diary-time";
 import { dateText } from "../lib/format";
 import { useHealth } from "../state/health-context";
+import { CsvImport } from "./csv-import";
 import { ImportOutcome } from "./import-outcome";
 
 const LABELS: Record<string, string> = {
@@ -34,11 +35,13 @@ export function ImportView() {
       <div className="hlt-import-grid">
         <AppleImport />
         <GpxImport />
+        <CsvImport />
       </div>
       <p className="hlt-bottom-note">
         <LockKeyhole size={16} aria-hidden="true" />
         Files are processed on this device. Only the readings are saved from Apple Health and
-        spreadsheets; the files themselves stay on your device. GPX route files are saved privately with your workouts.
+        spreadsheets; the files themselves stay on your device. GPX route files are saved privately
+        with your workouts.
       </p>
     </div>
   );

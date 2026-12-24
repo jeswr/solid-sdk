@@ -20,7 +20,10 @@ export function ImportOutcome({
         </p>
       )}
       {leftOut > 0 && (
-        <p>{many(leftOut)} left out because you had deleted, corrected or moved them.</p>
+        <p>
+          {many(leftOut)} left out because you had deleted, corrected or moved{" "}
+          {leftOut === 1 ? "it" : "them"}.
+        </p>
       )}
       {tooMany > 0 && (
         <p>

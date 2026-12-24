@@ -1,0 +1,99 @@
+// AUTHORED-BY Claude Opus 5.6
+import { fileURLToPath } from "node:url";
+import { expect, type Page, test } from "@playwright/test";
+import { seedDemoSession } from "../demo-session";
+import { accessible, ready, resetHealthDemo } from "./helpers";
+
+const fixture = (name: string) => fileURLToPath(new URL(`fixtures/${name}`, import.meta.url));
+const card = (page: Page) => page.getByRole("region", { name: "Spreadsheet (CSV)", exact: true });
+const choose = (page: Page, name: string) =>
+  card(page).getByLabel("Choose or drop a CSV file").setInputFiles(fixture(name));
+
+test.beforeEach(async ({ page }) => {
+  await resetHealthDemo(page);
+  await seedDemoSession(page);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await ready(page, "/health/import", "Import");
+});
+
+test("imports a home-made spreadsheet once, however often it is chosen, and undoes it", async ({
+  page,
+}) => {
+  await choose(page, "csv/home-made.csv");
+  const csv = card(page);
+  await expect(csv.getByLabel("Weight (kg)", { exact: false }).first()).toHaveValue("weight");
+  // Nothing can be saved until somebody says which day 03/04/2026 is.
+  await expect(csv.getByRole("button", { name: /^Import/ })).toBeDisabled();
+  const question = csv.getByRole("group", { name: "Which day is 03/04/2026?" });
+  await question.getByRole("radio").first().focus();
+  await page.keyboard.press("Space");
+  await expect(csv.getByRole("heading", { name: "Preview", exact: true })).toBeVisible();
+  await expect(csv.getByRole("table")).toContainText("128 / 82 mmHg");
+  await csv.getByText("2 rows can't be read", { exact: true }).click();
+  await expect(csv.getByText("Line 6: “yesterday” isn't a date Health can read.")).toBeVisible();
+  await expect(csv.getByText("1 reading looks unusual", { exact: true })).toBeVisible();
+  await accessible(page);
+  await csv.getByRole("button", { name: "Import 8 readings", exact: true }).click();
+  await expect(csv.getByText("8 new readings saved.", { exact: true })).toBeVisible();
+
+  await choose(page, "csv/home-made.csv");
+  await csv.getByRole("radio").first().check();
+  await csv.getByRole("checkbox", { name: "Import it anyway" }).check();
+  await csv.getByRole("button", { name: "Import 9 readings", exact: true }).click();
+  await expect(csv.getByText("1 new reading saved.", { exact: true })).toBeVisible();
+  await expect(csv.getByText("8 readings were already in Health.", { exact: true })).toBeVisible();
+  await csv.getByRole("button", { name: "Undo import", exact: true }).click();
+  await expect(csv.getByText("Import undone.", { exact: true })).toBeVisible();
+
+  // Undo took back the one that import added, and left no mark that would keep it out.
+  await choose(page, "csv/home-made.csv");
+  await csv.getByRole("radio").first().check();
+  await csv.getByRole("checkbox", { name: "Import it anyway" }).check();
+  await csv.getByRole("button", { name: "Import 9 readings", exact: true }).click();
+  await expect(csv.getByText("1 new reading saved.", { exact: true })).toBeVisible();
+});
+
+test("imports one table of a file at a time, and asks for a unit the file doesn't give", async ({
+  page,
+}) => {
+  await choose(page, "csv/fitbit.csv");
+  const csv = card(page);
+  await expect(csv.getByRole("alert")).toHaveText(
+    "Choose the unit to see and import these readings.",
+  );
+  await csv.getByLabel("Unit of Weight", { exact: true }).selectOption("lb");
+  await expect(csv.getByRole("alert")).toHaveCount(0);
+  await expect(csv.getByRole("button", { name: "Import 2 readings", exact: true })).toBeEnabled();
+  await csv.getByLabel(/^This file has 3 tables/).selectOption({ label: "Activities" });
+  await expect(csv.getByRole("table")).toContainText("Steps 13,845");
+  await accessible(page);
+});
+
+test("the same Apple Health file doesn't bring back a deleted reading", async ({ page }) => {
+  const importExport = async () => {
+    await page.getByLabel("Choose or drop an XML file").setInputFiles(fixture("export.xml"));
+    await page.getByRole("button", { name: "Import 50 measurements", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Import complete", exact: true })).toBeVisible();
+  };
+  await importExport();
+  await ready(page, "/health/m/weight", "Weight");
+  const reading = page.locator(".hlt-entry").filter({ hasText: "74.9 kg" });
+  await reading.getByRole("button", { name: /^Actions for/ }).click();
+  await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+  await expect(reading).toHaveCount(0);
+  await expect(page.getByText("Saving to your pod…")).toHaveCount(0);
+
+  await ready(page, "/health/import", "Import");
+  await importExport();
+  await expect(
+    page.getByText("1 reading left out because you had deleted, corrected or moved it.", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("49 readings were already in Health.", { exact: true }),
+  ).toBeVisible();
+  await ready(page, "/health/m/weight", "Weight");
+  await expect(page.locator(".hlt-entry").filter({ hasText: "74.8 kg" })).toHaveCount(1);
+  await expect(reading).toHaveCount(0);
+});

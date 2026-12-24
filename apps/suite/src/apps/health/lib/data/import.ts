@@ -1,11 +1,11 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+import { DataFactory } from "n3";
 import {
   addMeasurement,
   editReading,
   emptyHealthDocument,
   importAppleHealth,
-  isDeleted,
   type Measurement,
   monthKey,
   type Precondition,
@@ -90,7 +90,12 @@ export async function saveImported(
         const iri = `${store.base}${path}#${sample.iri.split("#").at(-1)}`;
         const reading = { ...sample, iri };
         const there = storedReading(document, reading);
-        if (isDeleted(document, iri) || (there && isEdited(there))) saved.leftOut.push(reading);
+        // Something there that isn't one of our readings is a mark that it was deleted, or what
+        // another app made of it.
+        const theirs = there
+          ? isEdited(there)
+          : document.match(DataFactory.namedNode(iri)).size > 0;
+        if (theirs) saved.leftOut.push(reading);
         else if (!there && room <= 0) saved.tooMany.push(reading);
         else if (!there) {
           room--;

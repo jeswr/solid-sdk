@@ -145,6 +145,22 @@ describe("importing the same Apple Health file again", () => {
     expect(await one("systolic")).toMatchObject({ value: 123, source: "Omron (edited in Health)" });
     expect(await one("diastolic")).toMatchObject({ source: "Omron (edited in Health)" });
   });
+  it("leaves a reading that another app rewrote in pounds as that app left it", async () => {
+    const { pod, importAgain, quads } = setup();
+    await importAgain();
+    const turtle = await (await pod.fetch(NOVEMBER)).text();
+    const rewritten = turtle.replaceAll("73.2", "161.4").replaceAll(/KiloGM\b/g, "LB");
+    expect(rewritten).not.toBe(turtle);
+    await pod.fetch(NOVEMBER, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle" },
+      body: rewritten,
+    });
+    expect(await importAgain()).toMatchObject({ samplesKnown: 2, samplesLeftOut: 1 });
+    const text = (await quads(NOVEMBER)).map(({ object }) => object.value);
+    expect(text).toContain("161.4");
+    expect(text).not.toContain("73.2");
+  });
   it("adds no second copy of a reading that moved to another month, and lets it move back", async () => {
     const { store, one, all, importAgain } = setup();
     await importAgain();
