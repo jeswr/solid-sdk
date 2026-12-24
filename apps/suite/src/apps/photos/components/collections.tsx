@@ -35,6 +35,7 @@ import { useRouter } from "next/navigation";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { decodeRef, encodeRef } from "@/lib/refs";
 import { useRoutePathname } from "@/lib/route-params";
+import { refusalMessage } from "@/lib/wac-view";
 import { AppHeading } from "@/shell/app-frame";
 import { sharedFromHere } from "../lib/data/access";
 import { changeMembers, type StoredAlbum } from "../lib/data/albums";
@@ -377,8 +378,10 @@ function AlbumPage({ album, from }: { album: StoredAlbum; from: string }) {
       setLosing(text);
       if (text) setDialog("delete");
       else await remove(true);
-    } catch {
-      toast.error("Couldn't check who this album is shared with, so it wasn't deleted. Try again.");
+    } catch (error) {
+      toast.error(
+        `Couldn't check who this album is shared with, so it wasn't deleted. ${refusalMessage(error) ?? "Try again."}`,
+      );
     }
   }
   return (

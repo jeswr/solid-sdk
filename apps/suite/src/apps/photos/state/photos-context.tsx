@@ -16,6 +16,7 @@ import {
 } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
 import { useDateRefresh } from "@/lib/use-date-format";
+import { refusalMessage } from "@/lib/wac-view";
 import { browserEncoder, LocationStripError } from "../lib/browser/encoder";
 import { clearMediaCaches, mediaCache } from "../lib/browser/media-cache";
 import { sharedFromHere } from "../lib/data/access";
@@ -246,7 +247,7 @@ function usePhotosState(session: PodSession) {
               ? "This item changed elsewhere. Your photos have been refreshed."
               : error instanceof PrivateDestinationError
                 ? "Photos couldn't confirm that your photo folders are private to you, so this change wasn't saved."
-                : "Couldn't save this change. Please try again.",
+                : `Couldn't save this change. ${refusalMessage(error) ?? "Please try again."}`,
           );
         } finally {
           pending.current = pending.current.filter((item) => item.id !== id);

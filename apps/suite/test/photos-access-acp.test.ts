@@ -3,6 +3,7 @@
 // album opened without any of its photos, and nobody was told.
 import { afterEach, expect, it, vi } from "vitest";
 import { endAccess, sharedFromHere, sharedWith } from "../src/apps/photos/lib/data/access";
+import { refusalMessage } from "../src/lib/wac-view";
 
 const POD = "https://photos-acp.example/alice/";
 const OWNER = `${POD}profile/card#me`;
@@ -54,17 +55,19 @@ it("reads and ends the access that someone has to a photo", async () => {
   expect(documents.get(`${FILE}.acr`)).toContain(OWNER);
 });
 
-it.each([
-  ["anyone can read the storage", all, true],
-  [
-    "a rule depends on the app",
-    `${all}, [ acp:apply [ acp:allow acl:Read; acp:anyOf [ acp:agent <${BOB}>; acp:client <https://app.example/id> ] ] ]`,
-    false,
-  ],
-])("lets albums change where %s, without calling them unshared", async (_, own, anyoneReads) => {
-  const { session } = pod(own, anyoneReads);
+it("lets albums change where anyone can read the storage, without calling them unshared", async () => {
+  const { session } = pod(all, true);
   await expect(sharedWith(session, FILE)).rejects.toThrow();
   expect(await sharedFromHere(session, FILE)).toEqual([]);
+});
+
+// Taken as shared with nobody, removing the photo left Bob's access in place and said nothing.
+it("stops when a rule that depends on the app stands beside someone's access", async () => {
+  const { session } = pod(
+    `${all}, ${control(BOB, "acl:Read")}, [ acp:apply [ acp:allow acl:Read; acp:anyOf [ acp:agent <${BOB}>; acp:client <https://app.example/id> ] ] ]`,
+  );
+  const error = await sharedFromHere(session, FILE).catch((reason: unknown) => reason);
+  expect(refusalMessage(error)).toBe("This has access rules that can't be shown or changed here.");
 });
 
 it("doesn't change an album while its rules can't be read", async () => {

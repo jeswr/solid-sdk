@@ -60,16 +60,16 @@ export async function sharedWith(session: AccessSession, url: string): Promise<P
   }
 }
 /**
- * The same for changes that follow an edit. Where the rules can never be managed from here, as on
- * a storage that anyone can read, Photos has shared nothing: nobody loses access with the edit,
- * and it must not be refused each time.
+ * The same for changes that follow an edit. On a storage that anyone can read, everyone keeps
+ * seeing the photos whatever Photos does, so an edit must not be refused each time. Rules that
+ * can't be read, or that say more than Photos can show, are still an error: there may be people
+ * among them who would silently keep their access.
  */
 export async function sharedFromHere(session: AccessSession, url: string): Promise<Principal[]> {
   try {
     return await sharedWith(session, url);
   } catch (error) {
-    const refusal = refusalOf(error);
-    if (refusal === "open" || refusal === "unsupported") return [];
+    if (refusalOf(error) === "open") return [];
     throw error;
   }
 }
