@@ -566,7 +566,7 @@
 .wb-find {
   position: absolute;
   z-index: 3;
-  top: 12px;
+  top: 68px;
   right: 12px;
   display: flex;
   align-items: center;
@@ -704,6 +704,7 @@
 .wb-template {
   position: relative;
   display: grid;
+  align-content: start;
   gap: 2px;
   padding: 8px;
   border: 1px solid var(--border);
@@ -717,7 +718,6 @@
   margin-bottom: 4px;
   border-radius: 6px;
   object-fit: contain;
-  background: var(--surface-2);
 }
 .wb-template input {
   position: absolute;
@@ -868,6 +868,9 @@
     text-overflow: ellipsis;
   }
   /* Tools sit within reach of a thumb, in one row that scrolls sideways. */
+  .wb-find {
+    top: 64px;
+  }
   .wb-toolbar {
     top: auto;
     bottom: 8px;

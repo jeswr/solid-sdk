@@ -429,3 +429,14 @@ it("inks a stroke that goes back exactly where it came from", () => {
   );
   expect(elementToSvg(back)).not.toContain("NaN");
 });
+it("keeps one width along a stroke that was drawn without pressure", () => {
+  // A highlighter used to thin out as the pointer sped up.
+  const even = freedraw(0, 0, [0, 5, 20, 60, 140].map((x) => [x, 0] as const) as Point[], {
+    roughness: 1,
+    simulatePressure: false,
+  });
+  const radii = [...elementToSvg(even).matchAll(/A([\d.]+) /g)].map((m) => m[1]);
+  expect(radii.length).toBeGreaterThan(1);
+  const edges = new Set(radii);
+  expect(edges.size).toBe(1);
+});

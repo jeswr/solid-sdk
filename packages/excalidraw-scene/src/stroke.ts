@@ -39,6 +39,8 @@ function dabs(e: SceneElement): Dab[] {
     [x, y] = [nx, ny];
     const told = given[i];
     if (typeof told === "number") pressure = Math.min(1, Math.max(0, told));
+    // Drawn with nothing to say how hard: the same all the way along.
+    else if (e.simulatePressure === false) pressure = 0.5;
     else {
       const speed = Math.min(1, moved / size);
       pressure = Math.min(1, pressure + (1 - speed - pressure) * speed * 0.275);

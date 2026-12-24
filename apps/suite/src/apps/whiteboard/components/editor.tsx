@@ -169,7 +169,7 @@ function styleWithLabel(scene: Scene, e: SceneElement): DrawStyle {
   const style = styleOf(e);
   const label = labelOf(scene, e.id);
   if (label?.fontSize) style.fontSize = label.fontSize;
-  if (label && kindOf(e) === "note") style.strokeColor = label.strokeColor;
+  if (kindOf(e) === "note") style.strokeColor = label?.strokeColor ?? INK;
   return style;
 }
 const NOTE_SIZE = 180;
@@ -1533,11 +1533,7 @@ export function BoardEditor({
   };
 
   const canConnect = selected.length === 2 && selected.every((e) => canAttach(e) && !e.locked);
-  const shownStyle = selected[0]
-    ? only
-      ? styleWithLabel(scene, only)
-      : styleOf(selected[0])
-    : styleFor(tool);
+  const shownStyle = selected[0] ? styleWithLabel(scene, selected[0]) : styleFor(tool);
   const styleKeys = useMemo(() => {
     const kinds = selected.length ? selected.map(kindOf) : isDrawing(tool) ? [tool] : [];
     const all = new Set<StyleKey>(kinds.flatMap(stylesFor));

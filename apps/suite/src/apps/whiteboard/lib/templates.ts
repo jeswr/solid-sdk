@@ -5,13 +5,13 @@ import {
   createElement,
   emptyScene,
   followArrows,
+  type Point,
   type Scene,
   type SceneElement,
   setLabel,
   settleFrames,
   shapeArrow,
 } from "@jeswr/excalidraw-scene";
-import { applyText } from "../state/history";
 import { NOTE_DATA } from "../state/style";
 import { FILLS, INK, NOTE_FILL, WHITE } from "./palette";
 import { measureRow } from "./text-metrics";
@@ -27,10 +27,6 @@ class Sheet {
   }
   section(name: string, x: number, y: number, width: number, height: number) {
     this.put(createElement("frame", x, y, width, height, { name }));
-  }
-  words(x: number, y: number, value: string, fontSize: number) {
-    const id = createElement("text", 0, 0).id;
-    this.scene = applyText(this.scene, { id, point: [x, y], value, style: { fontSize } });
   }
   shape(
     type: "rectangle" | "diamond" | "ellipse",
@@ -52,15 +48,14 @@ class Sheet {
       customData: NOTE_DATA,
     });
   }
-  join(from: string, to: string, label = "") {
-    const line = arrow(0, 0, [
-      [0, 0],
-      [1, 1],
-    ]);
+  /** Joins two shapes with an elbow arrow, or by way of a corner of its own. */
+  join(from: string, to: string, label = "", corner?: Point) {
+    const line = arrow(0, 0, [[0, 0], ...(corner ? [corner] : []), [1, 1]]);
     this.put(line);
     this.scene = attachArrow(this.scene, line.id, "startBinding", from);
     this.scene = attachArrow(this.scene, line.id, "endBinding", to);
-    this.scene = followArrows(shapeArrow(this.scene, [line.id], "elbow"), [line.id]);
+    if (!corner) this.scene = shapeArrow(this.scene, [line.id], "elbow");
+    this.scene = followArrows(this.scene, [line.id]);
     this.scene = setLabel(this.scene, line.id, label, { measure: measureRow });
   }
   done(): Scene {
@@ -70,14 +65,13 @@ class Sheet {
     );
   }
 }
-/** Columns with a heading and a first note in each. */
+/** Named columns with their first notes. */
 function columns(all: readonly (readonly [string, string, string])[], width: number, notes = 1) {
   const sheet = new Sheet();
   for (const [i, [name, hint, colour]] of all.entries()) {
     const x = i * (width + 40);
-    sheet.section(name, x, 0, width, 560);
-    sheet.words(x + 24, 20, name, 28);
-    for (let n = 0; n < notes; n++) sheet.note(x + 24 + n * 180, 90, n ? "" : hint, colour);
+    sheet.section(name, x, 0, width, 460);
+    for (let n = 0; n < notes; n++) sheet.note(x + 24 + n * 184, 24, n ? "" : hint, colour);
   }
   return sheet.done();
 }
@@ -114,7 +108,7 @@ export const TEMPLATES: readonly Template[] = [
       sheet.join(step, choice);
       sheet.join(choice, end, "Yes");
       sheet.join(choice, again, "No");
-      sheet.join(again, step);
+      sheet.join(again, step, "", [410, 200]);
       return sheet.done();
     },
   },
