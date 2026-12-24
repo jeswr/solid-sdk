@@ -199,23 +199,17 @@ export function subjectAgent(subject: Subject): AgentRef {
 export function agentKey(agent: AgentRef): string {
   return JSON.stringify("id" in agent ? [agent.type, agent.id] : [agent.type]);
 }
-function allowed(
-  iris: Iterable<string>,
-  model: "wac" | "acp",
-  implementation: PodImplementation,
-): Set<Mode> {
-  const vocabulary = model === "acp" && implementation === "ess" ? ACP : ACL;
+/** Every supported server names modes acl:*, ESS included. */
+function allowed(iris: Iterable<string>): Set<Mode> {
   const raw = [...iris];
   if (
     raw.some(
       (iri) =>
-        !["read", "append", "write", "control"].some(
-          (mode) => modeIri(mode as Mode).replace(ACL, vocabulary) === iri,
-        ),
+        !["read", "append", "write", "control"].some((mode) => modeIri(mode as Mode) === iri),
     )
   )
     throw new TypeError("Unknown access mode");
-  return readModes(raw.map((iri) => iri.replace(vocabulary, ACL)));
+  return readModes(raw);
 }
 function matcherSubjects(matcher: Matcher, implementation: PodImplementation): Subject[] {
   for (const q of matcher.dataset.match(matcher as Term))
@@ -333,8 +327,7 @@ export function readPolicy(
       throw new TypeError("Unknown access-control construct");
   }
   if (model === "wac") {
-    for (const auth of new AclResource(dataset, DataFactory).authorizations)
-      allowed(auth.mode, model, implementation);
+    for (const auth of new AclResource(dataset, DataFactory).authorizations) allowed(auth.mode);
     return readWac(dataset, resource, url, implementation);
   }
   const result: RolePolicy = { grants: [], denials: [] };
@@ -363,7 +356,7 @@ export function readPolicy(
       for (const matcher of [...policy.allOf, ...policy.anyOf, ...policy.noneOf])
         visit(matcher as Term);
       const who = policySubjects(policy, implementation);
-      const modes = allowed(policy.allow, model, implementation);
+      const modes = allowed(policy.allow);
       if (management) {
         if (modes.size && (modes.has("control") || !(modes.has("read") && modes.has("write"))))
           throw new TypeError("Partial ACR management");
@@ -389,6 +382,9 @@ export function readPolicy(
     ] as const)
       for (const control of controls) {
         visit(control as Term);
+        // Inrupt's client links ACR policies from here. The role layer keeps them on the root.
+        if (properties(control as Term, dataset).nodes(`${ACP}access`).length)
+          throw new TypeError("ACR management through an access control needs a richer model");
         for (const policy of control.apply)
           add(policy, scope, implementation === "ess" && target === url);
       }
@@ -796,7 +792,6 @@ function appendAcpRows(
   implementation: PodImplementation,
   members: boolean | "only",
 ): void {
-  const vocabulary = implementation === "ess" ? ACP : ACL;
   for (const row of rows) {
     const matcher = properties(DataFactory.blankNode(), dataset);
     const subject = agentSubject(row.agent);
@@ -818,13 +813,12 @@ function appendAcpRows(
     if (members) root.terms(`${ACP}memberAccessControl`).add(control as Term);
     const resourceModes = new Set(row.modes);
     if (implementation === "ess") resourceModes.delete("control");
-    for (const mode of resourceModes)
-      policy.add(`${ACP}allow`, modeIri(mode).replace(ACL, vocabulary));
+    for (const mode of resourceModes) policy.add(`${ACP}allow`, modeIri(mode));
     if (row.modes.has("control") && implementation === "ess") {
       const management = properties(DataFactory.blankNode(), dataset);
       management.terms(`${ACP}allOf`).add(matcher as Term);
-      management.add(`${ACP}allow`, `${vocabulary}Read`);
-      management.add(`${ACP}allow`, `${vocabulary}Write`);
+      management.add(`${ACP}allow`, `${ACL}Read`);
+      management.add(`${ACP}allow`, `${ACL}Write`);
       root.terms(`${ACP}access`).add(management as Term);
     }
   }

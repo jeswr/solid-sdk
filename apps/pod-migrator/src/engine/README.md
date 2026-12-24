@@ -125,7 +125,7 @@ DESIGN.md as follows. These notes are colocated with the engine and reflected in
   CSS dereferences groups anonymously, so owner-readable private membership cannot activate
   sharing. Missing public transport, unreadable or foreign groups offer only skip/abort.
   The same anonymous snapshot is rechecked before execution.
-- RDF rewriting is opt-in. Parsed term positions are mapped; literal text stays untouched.
+- RDF rewriting (`rewrite.ts`) is opt-in. Named nodes and `xsd:anyURI` literals are mapped; other text stays untouched.
   Rewritten data uses TriG so named graphs survive. Default copying preserves the source bytes.
   If completeness depends on graph agreement with a converted representation, default copying
   warns: graphs cannot prove preservation of duplicate triples or other lexical bytes. Explicit

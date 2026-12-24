@@ -57,6 +57,8 @@ describe("two app-session cores", () => {
         clientId: "https://jeswr.github.io/solid-sdk/pod-migrator/clientid.jsonld",
         redirectUri: `https://jeswr.github.io/solid-sdk/pod-migrator/callback/${id}/`,
         allowInsecureLoopback: false,
+        // PodSpaces only reads the sign-in when it comes with the first request.
+        preemptive: true,
       });
       expect(configs[index]?.boundary).toBeUndefined();
     }

@@ -2,7 +2,17 @@
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { DataFactory } from "n3";
 import { assertNotWider, ownerPolicy, policiesEqual, scopePolicy } from "./policy.js";
-import { ACL, ACP, aclLink, links, parse, RDF, requireOk, serialize } from "./rdf.js";
+import {
+  ACL,
+  ACP,
+  aclLink,
+  links,
+  parse,
+  RDF,
+  requireOk,
+  requireStored,
+  serialize,
+} from "./rdf.js";
 import { ResourceReadError } from "./resource-body.js";
 import { type AcpDialect, readAcp, writeAcp } from "./systems/acp.js";
 import { readWac, writeWac } from "./systems/wac.js";
@@ -101,7 +111,8 @@ export async function readAccess(
               ? side.implementation
               : undefined,
             requireSpecific,
-            (node, reason) => inactiveGrants.push({ node, reason }),
+            (node, reason, accessGrant) =>
+              inactiveGrants.push({ node, reason, ...(accessGrant ? { accessGrant } : {}) }),
           ),
     url,
     // All later scope checks and merges consume Turtle, even if the server
@@ -146,7 +157,7 @@ export async function writeAccess(
   for (const scope of ["resource", "members"] as const)
     if (!policiesEqual(scopePolicy(policy, scope), scopePolicy(emitted, scope)))
       throw new TypeError("Serialized access policy differs from the plan");
-  return requireOk(
+  return requireStored(
     await side.http.put(url, turtle, { contentType: "text/turtle", ...conditional }),
   );
 }

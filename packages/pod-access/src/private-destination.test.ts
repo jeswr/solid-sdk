@@ -1046,12 +1046,13 @@ describe("owner-only destination checks: clean-up on refusal and detected dialec
 
     for (const dialect of ["css", "ess"] as const) {
       // ESS manages an ACR through acp:access, so its own policies grant no Control mode.
-      const modes = dialect === "css" ? "acl:Read, acl:Write, acl:Control" : "acp:Read, acp:Write";
+      const modes = dialect === "css" ? "acl:Read, acl:Write, acl:Control" : "acl:Read, acl:Write";
+      const access = dialect === "css" ? "" : "; acp:access <#p>";
       const acr = (resource: string, member: boolean) => `
         @prefix acl: <http://www.w3.org/ns/auth/acl#>.
         @prefix acp: <http://www.w3.org/ns/solid/acp#>.
         <> a acp:AccessControlResource; acp:resource <${resource}>; acp:accessControl <#c>
-          ${member ? "; acp:memberAccessControl <#c>" : ""}.
+          ${member ? "; acp:memberAccessControl <#c>" : ""}${access}.
         <#c> acp:apply <#p>.
         <#p> acp:allow ${modes}; acp:allOf <#m>.
         <#m> acp:agent <${ownerWebId}>.`;

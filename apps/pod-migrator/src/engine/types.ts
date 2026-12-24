@@ -48,6 +48,8 @@ export interface MigrationPlan {
   targetSystem: AccessSystem;
   resources: PlannedResource[];
   report: ReportItem[];
+  /** WebIDs the source's own rules name. */
+  agents: string[];
   stats: { containers: number; resources: number; bytes: number; aclDocuments: number };
 }
 export interface Progress {
@@ -64,6 +66,12 @@ export interface MigrationResult {
   copied: string[];
   skipped: { url: string; reason: string }[];
   failed: { url: string; error: string }[];
+  /** The new pod ran out of room (413 or 507) and the run stopped there. */
+  stopped?: "quota";
+  /** With `stopped`: what arrived, but whose sharing did not fit. Only the new owner can open it. */
+  sharingLeft?: string[];
+  /** Copied files that still mention the old pod's addresses, when links were to be updated. */
+  oldLinks?: string[];
   aclWritten: string[];
   verified: boolean;
   cancelled: boolean;

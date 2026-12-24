@@ -110,3 +110,15 @@ it("blames the unreadable file, not the destination's permission system", () => 
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   expect(screen.getByText(/The plan stopped here/)).toBeVisible();
 });
+
+it("lists every place a pod-wide item is about, by its path", async () => {
+  show([
+    {
+      ...reportItem("source-owner-kept", sourceRoot, "Kept.", ["acknowledge"]),
+      affected: [`${sourceRoot}a.txt`, `${sourceRoot}photos/`],
+    },
+  ]);
+  fireEvent.click(screen.getByText("Where (2)"));
+  expect(await screen.findByText("a.txt")).toBeInTheDocument();
+  expect(screen.getByText("photos/")).toBeInTheDocument();
+});

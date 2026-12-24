@@ -113,6 +113,7 @@ export const samplePlan: MigrationPlan = {
       size: 80,
     },
   ],
+  agents: [],
   stats: { resources: 1, containers: 1, bytes: 80, aclDocuments: 2 },
   report: [
     {

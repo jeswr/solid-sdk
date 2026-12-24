@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
 
 test("connection, options, review, run, and result screens", async ({ page }, info) => {
+  test.setTimeout(90_000);
   await page.route("**/*", (route) =>
     ["127.0.0.1", "localhost"].includes(new URL(route.request().url()).hostname)
       ? route.continue()
@@ -32,7 +33,9 @@ test("connection, options, review, run, and result screens", async ({ page }, in
   };
   await page.goto("/?signed-out=both");
   await expect(
-    page.getByRole("region", { name: "source connection" }).getByRole("textbox", { name: "Account ID" }),
+    page
+      .getByRole("region", { name: "source connection" })
+      .getByRole("textbox", { name: "Account ID" }),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "Continue to target" })).toBeDisabled();
   await expect(page.getByText("Finish signing in in the other window.").first()).toBeHidden();
@@ -45,13 +48,18 @@ test("connection, options, review, run, and result screens", async ({ page }, in
   await page.goto("/");
   await page.getByRole("button", { name: "Continue to target" }).click();
   await page.getByRole("button", { name: "Continue to options" }).click();
+  await expect(page.getByRole("radio", { name: /leaving it/ })).toBeChecked();
   await capture("options");
   await page.getByRole("button", { name: "Create migration plan" }).click();
   await expect(page.getByRole("button", { name: "Start migration" })).toBeDisabled();
   const suggestions = page.getByRole("radio", { name: /Suggested/ });
   await expect(suggestions).toHaveCount(3);
   await page.getByText("Choose one by one (3)", { exact: true }).click();
+  await page.getByText("Choose what to move").click();
+  await page.getByRole("button", { name: "Open photos/" }).click();
+  await page.getByRole("checkbox", { name: "summer/" }).uncheck();
   await capture("review");
+  await page.getByRole("checkbox", { name: "summer/" }).check();
   await page
     .getByRole("radio", { name: /Stop the migration/ })
     .first()
@@ -66,8 +74,30 @@ test("connection, options, review, run, and result screens", async ({ page }, in
   await capture("run");
   await page.evaluate(() => window.dispatchEvent(new Event("finish-fixture-migration")));
   await expect(page.getByText("Verification passed", { exact: true })).toBeVisible();
+  await expect(page.getByText(/Your apps can find your data in 2 new/)).toBeVisible();
   await capture("result");
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download report JSON" }).click();
   expect((await download).suggestedFilename()).toBe("pod-migration-report.json");
+});
+
+test("a new pod that fills up", async ({ page }, info) => {
+  await page.goto("/?full");
+  await page.getByRole("button", { name: "Continue to target" }).click();
+  await page.getByRole("button", { name: "Continue to options" }).click();
+  await page.getByRole("button", { name: "Create migration plan" }).click();
+  await expect(page.getByRole("button", { name: "Start migration" })).toBeVisible();
+  for (const suggestion of await page.getByRole("radio", { name: /Suggested/ }).all())
+    await suggestion.check();
+  await page.getByRole("checkbox", { name: /I have reviewed the destination/ }).check();
+  await page.getByRole("button", { name: "Start migration" }).click();
+  await expect(page.getByRole("progressbar")).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event("finish-fixture-migration")));
+  await expect(page.getByRole("heading", { name: "Your new pod is full" })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({
+    path: fileURLToPath(new URL(`./screens/${info.project.name}-full.png`, import.meta.url)),
+    fullPage: true,
+    animations: "disabled",
+  });
 });

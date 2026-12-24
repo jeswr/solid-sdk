@@ -59,7 +59,19 @@ and insecure loopback authentication require both a development build and a loop
 a production bundle on localhost does not enable either. Migration storage roots retain their
 HTTPS-only policy.
 
-The app uses shared app-shell light/dark/system themes. The flow is connect source → connect target → options → plan → run → result. Linked-data IRI rewriting defaults off. Targets must be folders inside the selected target pod; overlapping source and destination trees are refused. Only informational report items have preselected choices. Items of one kind that offer the same options are one question, answered once or item by item; its details give the engine’s explanation and the original Turtle rule of each. The plain wording is in `src/ui/report-words.ts`.
+The app uses shared app-shell light/dark/system themes. The flow is connect source → connect target → options → plan → run → result. The options ask first whether the person is leaving the old pod; see below. Targets must be folders inside the selected target pod; overlapping source and destination trees are refused. Only informational report items have preselected choices. Items of one kind that offer the same options are one question, answered once or item by item; its details give the engine’s explanation and the original Turtle rule of each. The plain wording is in `src/ui/report-words.ts`.
+
+### Leaving a service that closes
+
+Inrupt PodSpaces is expected to close, so a pod or WebID under `inrupt.com` preselects “I’m leaving it”. That choice:
+
+- turns on link updates (`src/engine/rewrite.ts`). Named nodes and `xsd:anyURI` literals under the old root move to the planned new address, in every RDF type fetch-rdf reads. A file whose links are all relative keeps its exact bytes; a changed file keeps its media type but loses comments and prefixes. Signed data, JSON-LD that needs a remote context, and files that are not RDF are copied unchanged. The result lists the copied text files that still contain the old address;
+- offers, unticked, to replace the person’s own old WebID with the new one in their data. Files with signatures, OIDC issuers, keys or group members are never changed by it;
+- lists people with access whose WebIDs are with the same service, and ends with the new WebID and what to do next.
+
+The plan shows the size and lets the person leave out folders or files, whose questions then need no answer. A pod that fills up stops the run with a page on what arrived and what to do.
+
+After the copy, `src/auth/account.ts` adds the old type index entries whose places arrived to the new account’s matching index through `@jeswr/pod-type-index` (on by default) and reads them back. It can also add the old name and photo to a new profile that has none (off by default, as a profile is public). Both are offered only when the old account has something to offer. Neither can fail the move.
 
 While a migration runs, the browser asks before the tab closes or reloads. If either account signs out or changes, the run stops and its record is kept under “previous run”. Cancel during planning discards the plan. Cancel during execution waits for the in-flight operation and displays the engine’s partial result. Progress and the final report are kept in this tab’s `sessionStorage`, including resource paths and permission decisions, without credentials. A reload labels an unfinished run interrupted and never resumes writes automatically. Download the JSON report to retain it after closing the tab. If browser storage is unavailable, a notice explains that the log cannot survive reload.
 

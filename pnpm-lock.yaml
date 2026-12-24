@@ -2004,12 +2004,24 @@ importers:
       '@jeswr/pod-export':
         specifier: workspace:*
         version: link:../../packages/pod-export
+      '@jeswr/pod-type-index':
+        specifier: workspace:*
+        version: link:../../packages/pod-type-index
+      '@jeswr/rdf-serialize':
+        specifier: workspace:*
+        version: link:../../packages/rdf-serialize
       '@jeswr/storage-capabilities':
         specifier: workspace:*
         version: link:../../packages/storage-capabilities
+      '@jeswr/storage-client':
+        specifier: workspace:*
+        version: link:../../packages/storage-client
       '@jeswr/suite-ui':
         specifier: workspace:*
         version: link:../../packages/suite-ui
+      '@rdfjs/wrapper':
+        specifier: 0.34.0
+        version: 0.34.0
       '@solid/object':
         specifier: 0.6.0
         version: 0.6.0
@@ -2032,9 +2044,6 @@ importers:
       '@rdfjs/types':
         specifier: 2.0.1
         version: 2.0.1
-      '@rdfjs/wrapper':
-        specifier: 0.34.0
-        version: 0.34.0
       '@solid/community-server':
         specifier: 7.2.0
         version: 7.2.0(jiti@2.7.0)

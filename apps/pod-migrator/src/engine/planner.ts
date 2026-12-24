@@ -17,6 +17,7 @@ import { aclLink, links, parent, parse, requireOk } from "./rdf.js";
 import { ResourceReadError } from "./resource-body.js";
 import { type AcpDialect, isPolicyTooComplex } from "./systems/acp.js";
 import { assertSpecificAccess, targetAccessLinks } from "./target-access.js";
+import { isMovableName, targetUrlFor } from "./target-url.js";
 import { reportItem, type TranslationContext, translatePolicy } from "./translation.js";
 import {
   type AccessDocument,
@@ -53,9 +54,12 @@ export interface PlanState {
   groups: Map<string, string[]>;
   dialect: AcpDialect;
   rewriteIris: boolean;
+  rewriteWebId: boolean;
   snapshot: string;
   targetDocuments: Map<string, AccessDocument | undefined>;
   materializeMembers: boolean;
+  /** Source items whose names cannot be asked for, or cannot exist in the target. */
+  unmovable: string[];
 }
 export interface ExecutionState {
   state: PlanState;
@@ -64,8 +68,17 @@ export interface ExecutionState {
     policy: EffectivePolicy;
     decision?: OptionId;
     skipped: boolean;
+    leftOut: boolean;
   }[];
 }
+/** Kinds whose "skip" leaves out the item itself, and everything in it when it is a folder. */
+const SKIPS_CONTENT = new Set<string>([
+  "acl-unreadable",
+  "too-complex",
+  "protected-target",
+  "target-exists",
+  "name-conflict",
+]);
 const plans = new WeakMap<MigrationPlan, PlanState>();
 export const executions = new WeakMap<ExecutablePlan, ExecutionState>();
 function bound(side: PodSide): PodSide {
@@ -106,6 +119,8 @@ async function buildPlan(opts: {
   target: PodSide;
   targetContainer?: string;
   rewriteIris?: boolean;
+  /** Replace the source owner's WebID with the target owner's inside linked data. */
+  rewriteWebId?: boolean;
   signal?: AbortSignal;
   onProgress?: (p: Progress) => void;
 }): Promise<MigrationPlan> {
@@ -117,6 +132,8 @@ async function buildPlan(opts: {
     throw new TypeError("Source and target pods must be disjoint");
   const report: MigrationPlan["report"] = [];
   const aclUrls = new Map<string, string | undefined>();
+  const unmovable: string[] = [];
+  const dollar = target.implementation !== "ess";
   const inventory = await inventoryPod({
     root: source.root,
     fetch: async (input, init) => {
@@ -132,13 +149,27 @@ async function buildPlan(opts: {
     numericContentLength: true,
     onHead: (head, url) => aclUrls.set(url, aclLink(head, url, source.root)),
     readMembers: async (url) => {
-      const dataset = await parse(
-        requireOk(await source.http.get(url, { accept: "text/turtle", signal: opts.signal }), url),
+      const response = requireOk(
+        await source.http.get(url, { accept: "text/turtle", signal: opts.signal }),
         url,
-        source.http,
-        opts.signal,
       );
-      return [...new Container(url, dataset, DataFactory).contains].map((member) => member.id);
+      if (links(response, url, "next").length)
+        throw new ResourceReadError(url, "This folder lists its contents in several pages.");
+      const dataset = await parse(response, url, source.http, opts.signal);
+      return [...new Container(url, dataset, DataFactory).contains]
+        .map((member) => member.id)
+        .filter((member) => {
+          // Anything listed from outside this folder is left for the inventory to refuse.
+          if (!member.startsWith(url) || isMovableName(source.root, member, dollar)) return true;
+          unmovable.push(member);
+          report.push(
+            reportItem("name-conflict", member, "The new pod can't hold an item with this name.", [
+              "skip",
+              "abort",
+            ]),
+          );
+          return false;
+        });
     },
     onSkipAuxiliary: (url, advertised) =>
       report.push(
@@ -158,7 +189,7 @@ async function buildPlan(opts: {
       sourceUrl: item.url,
       targetUrl: assertWithinPodScope(
         target.root,
-        destination + item.url.slice(source.root.length),
+        targetUrlFor(item.url, source.root, destination),
       ),
       kind: item.kind === "container" ? "container" : "resource",
     };
@@ -191,6 +222,9 @@ async function buildPlan(opts: {
     targetSystem === "acp" && (sourceSystem === "wac" || source.implementation === "ess");
   const sourceErrors = new Set<string>();
   const sourceIntegrityErrors = new Set<string>();
+  /** What only an access grant could open, and what sharing from above may have reached. */
+  const accessGrants: string[] = [];
+  const inherited: string[] = [];
   for (const [index, item] of resources.entries()) {
     if (sourceSystem !== "unknown")
       try {
@@ -202,7 +236,10 @@ async function buildPlan(opts: {
           item.acl,
         );
         sourceDocs.set(item.resource.sourceUrl, doc);
-        for (const inactive of doc?.inactiveGrants ?? [])
+        const inactiveGrants = doc?.inactiveGrants ?? [];
+        if (inactiveGrants.some((inactive) => inactive.accessGrant))
+          accessGrants.push(item.resource.sourceUrl);
+        for (const inactive of inactiveGrants.filter((inactive) => !inactive.accessGrant))
           report.push(
             reportItem(
               "condition-unsupported",
@@ -290,6 +327,7 @@ async function buildPlan(opts: {
         }
       }
   const targetInventory = await targetAccessLinks(target, opts.signal);
+  const present = new Set(targetInventory.keys());
   for (const [url, head] of targetHeads) {
     const acl = aclLink(head, url, target.root);
     if (acl) targetInventory.set(url, acl);
@@ -301,6 +339,32 @@ async function buildPlan(opts: {
       ...links(response, url, "describedby"),
     ]),
   ]);
+  const folders = new Set(resources.map((item) => item.resource.targetUrl));
+  const taken = new Set<string>();
+  const conflicted: string[] = [];
+  for (const { resource } of resources) {
+    const { sourceUrl, targetUrl, kind } = resource;
+    // Everything inside a folder that can't be copied goes with it, without another question.
+    if (conflicted.some((folder) => sourceUrl.startsWith(folder))) continue;
+    const otherForm = kind === "container" ? targetUrl.slice(0, -1) : `${targetUrl}/`;
+    if (
+      targetUrl !== target.root &&
+      (taken.has(targetUrl) ||
+        present.has(otherForm) ||
+        (kind === "resource" && folders.has(otherForm)))
+    ) {
+      if (kind === "container") conflicted.push(sourceUrl);
+      report.push(
+        reportItem(
+          "name-conflict",
+          sourceUrl,
+          "In the new pod another item has this name. A file and a folder can't share one there.",
+          ["skip", "abort"],
+        ),
+      );
+    }
+    taken.add(targetUrl);
+  }
   const states: ResourceState[] = [];
   const hasError = (url: string, root: string, errors: Set<string>) => {
     let current: string | undefined = url;
@@ -336,6 +400,18 @@ async function buildPlan(opts: {
       unreadable || resource.kind === "resource"
         ? emptyPolicy()
         : effectiveMembers(sourceSystem, resource.sourceUrl, source.root, sourceDocs);
+    // ESS may also apply the member rules of the folders above. See effectivePolicy.
+    if (
+      !unreadable &&
+      source.implementation === "ess" &&
+      sourceSystem === "acp" &&
+      !admits(
+        unionPolicies(sourceEffective, ownerPolicy(source.ownerWebId)),
+        effectivePolicy(sourceSystem, resource.sourceUrl, source.root, sourceDocs),
+        { groups },
+      )
+    )
+      inherited.push(resource.sourceUrl);
     const targetEffective = effectivePolicy(
       targetSystem,
       resource.targetUrl,
@@ -471,12 +547,35 @@ async function buildPlan(opts: {
       targetUnreadable,
     });
   }
+  for (const [kind, affected, explanation] of [
+    [
+      "access-grants-dropped",
+      accessGrants,
+      "Access grants are checked by the old pod's own service, so they cannot be moved.",
+    ],
+    [
+      "inherited-access-dropped",
+      inherited,
+      "These items have rules of their own. Whether the member rules of the folders above also applied is not established, so only their own rules are carried over.",
+    ],
+  ] as const)
+    if (affected.length)
+      report.push({ ...reportItem(kind, source.root, explanation, ["acknowledge"]), affected });
   const dialect = target.implementation === "ess" ? "ess" : "css";
   const plan: MigrationPlan = {
     sourceSystem,
     targetSystem,
     resources: resources.map((item) => item.resource),
     report: [...new Map(report.map((item) => [item.id, item])).values()],
+    agents: [
+      ...new Set(
+        [...sourceDocs.values()].flatMap((doc) =>
+          (doc?.policy.grants ?? [])
+            .flatMap((rule) => rule.who.flat())
+            .flatMap((subject) => (subject.kind === "agent" ? [subject.webId] : [])),
+        ),
+      ),
+    ],
     stats: {
       containers: resources.filter((item) => item.resource.kind === "container").length,
       resources: resources.filter((item) => item.resource.kind === "resource").length,
@@ -495,9 +594,11 @@ async function buildPlan(opts: {
     groups,
     dialect,
     rewriteIris: opts.rewriteIris ?? false,
+    rewriteWebId: opts.rewriteWebId ?? false,
     snapshot: JSON.stringify(plan),
     targetDocuments: targetDocs,
     materializeMembers,
+    unmovable,
   });
   opts.onProgress?.({ phase: "plan", done: resources.length, total: resources.length });
   return plan;
@@ -513,17 +614,32 @@ export async function planMigration(opts: Parameters<typeof buildPlan>[0]): Prom
       targetSystem: "unknown",
       resources: [],
       report: [reportItem("resource-unreadable", error.resourceUrl, error.message, ["abort"])],
+      agents: [],
       stats: { containers: 0, resources: 0, bytes: 0, aclDocuments: 0 },
     };
   }
 }
-export function finalizePlan(plan: MigrationPlan, resolutions: Resolutions): ExecutablePlan {
+/** `leaveOut` names source files, or folders with all they hold; their questions need no answer. */
+export function finalizePlan(
+  plan: MigrationPlan,
+  answers: Resolutions,
+  leaveOut: readonly string[] = [],
+): ExecutablePlan {
+  const left = (url: string) =>
+    leaveOut.some((out) => url === out || (out.endsWith("/") && url.startsWith(out)));
+  const report = plan.report.filter((item) => !left(item.resourceUrl));
+  const unasked = new Set(
+    plan.report.filter((item) => left(item.resourceUrl)).map((item) => item.id),
+  );
+  const resolutions = Object.fromEntries(
+    Object.entries(answers).filter(([id]) => !unasked.has(id)),
+  ) as Resolutions;
   if (Object.values(resolutions).includes("abort"))
     throw new MigrationAborted("Migration aborted during review");
   const state = plans.get(plan);
   if (!state || JSON.stringify(plan) !== state.snapshot)
     throw new TypeError("Plan is not an unmodified engine plan");
-  for (const item of plan.report) {
+  for (const item of report) {
     const resolution = resolutions[item.id];
     if (
       (item.severity === "needs-decision" && !resolution) ||
@@ -545,29 +661,24 @@ export function finalizePlan(plan: MigrationPlan, resolutions: Resolutions): Exe
     // An existing container is never written, like the skipped root: only its contents are active.
     // Unlike "skip" this does not cascade; every descendant is still proven against its policies.
     const keptContainer = existingDecision === "per-resource";
+    const leftOut = left(resource.sourceUrl);
     const skip =
+      leftOut ||
       keptContainer ||
       state.resources.some(
         (ancestor) =>
           ancestor.resource.kind === "container" &&
           ancestor.resource.targetUrl !== state.target.root &&
           ancestor !== resourceState &&
-          resource.targetUrl.startsWith(ancestor.resource.targetUrl) &&
+          resource.sourceUrl.startsWith(ancestor.resource.sourceUrl) &&
           plan.report.some(
             (item) =>
               item.resourceUrl === ancestor.resource.sourceUrl &&
-              ["acl-unreadable", "too-complex", "protected-target", "target-exists"].includes(
-                item.kind,
-              ) &&
+              SKIPS_CONTENT.has(item.kind) &&
               resolutions[item.id] === "skip",
           ),
       ) ||
-      related.some(
-        (item) =>
-          ["acl-unreadable", "too-complex", "protected-target", "target-exists"].includes(
-            item.kind,
-          ) && resolutions[item.id] === "skip",
-      );
+      related.some((item) => SKIPS_CONTENT.has(item.kind) && resolutions[item.id] === "skip");
     const translationContext: TranslationContext = {
       resourceUrl: resource.sourceUrl,
       sourceOwner: state.source.ownerWebId,
@@ -612,6 +723,7 @@ export function finalizePlan(plan: MigrationPlan, resolutions: Resolutions): Exe
       state: resourceState,
       policy,
       skipped: skip,
+      leftOut,
       decision: protectedDecision ?? existingDecision,
     };
   });
