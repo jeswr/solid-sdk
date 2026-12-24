@@ -4,6 +4,7 @@
 import { readGrants, removeGrant } from "@jeswr/pod-access/roles";
 import {
   GROUP_UNSAFE,
+  GROUP_UNSUPPORTED,
   GROUPS_UNVERIFIED,
   type GroupDirectory,
   type UnverifiedFolder,
@@ -57,7 +58,11 @@ vi.stubGlobal(
     disconnect() {}
   },
 );
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  shareResults.length = 0;
+});
+const shareResults: { complete: boolean; members: string[] }[] = [];
 /** The share dialog's half of group sharing: one picker, one role and one button drive it. */
 function GroupSharingHost(props: ComponentProps<typeof GroupSharing>) {
   const handle = useRef<GroupSharingHandle>(null);
@@ -91,10 +96,12 @@ function GroupSharingHost(props: ComponentProps<typeof GroupSharing>) {
           type="button"
           disabled={!selected.length}
           onClick={() =>
-            void handle.current?.share(
-              selected.map((group) => group.webId),
-              role,
-            )
+            void handle.current
+              ?.share(
+                selected.map((group) => group.webId),
+                role,
+              )
+              .then((result) => shareResults.push(result))
           }
         >
           Share with group
@@ -613,13 +620,12 @@ it("words keeping a single group", async () => {
   ).toBeTruthy();
   expect(directory.verifyFolder).not.toHaveBeenCalled();
 });
-it("shows why ACP group sharing is unavailable", async () => {
+it("says nothing about groups in the share dialog on a pod that can't share with them", async () => {
   setup();
-  vi.mocked(groupDirectory).mockRejectedValueOnce(
-    new Error("Group sharing is available on WAC pods only. ACP is unsupported."),
-  );
+  vi.mocked(groupDirectory).mockRejectedValueOnce(new Error(GROUP_UNSUPPORTED));
   render(<GroupSharingHost session={session} url={`${root}drive/file.txt`} />);
-  expect(await screen.findByText(/Group sharing is available on WAC pods only/)).toBeTruthy();
+  await waitFor(() => expect(screen.queryByRole("region", { name: "Group sharing" })).toBeNull());
+  expect(screen.queryByText(GROUP_UNSUPPORTED)).toBeNull();
   expect(
     (screen.getByRole("button", { name: "Share with group" }) as HTMLButtonElement).disabled,
   ).toBe(true);
@@ -648,7 +654,7 @@ it("shares a multi-resource item through one library operation", async () => {
       `${root}groups/family.ttl#this`,
       targets,
       "viewer",
-      { signal: expect.any(AbortSignal) },
+      { signal: expect.any(AbortSignal), notify: false },
     ),
   );
 });
@@ -722,7 +728,8 @@ it("refreshes group grants after a failed sharing write and reports the partial 
   fireEvent.click(await screen.findByRole("option", { name: /Family · 1 member/ }));
   fireEvent.click(screen.getByRole("button", { name: "Share with group" }));
   expect(await screen.findByText(/Review Permissions before retrying/)).toBeTruthy();
-  await waitFor(() => expect(readGrants).toHaveBeenCalledTimes(2));
+  // The list, whether the share did land, and the list again.
+  await waitFor(() => expect(readGrants).toHaveBeenCalledTimes(3));
   expect(onSaved).not.toHaveBeenCalled();
 });
 
@@ -1024,20 +1031,109 @@ it("lets a group removal in flight finish after the dialog unmounts (M4)", async
   session.fetch.mockReset();
 });
 
-it("shares as Editor and reports members who could not be notified", async () => {
+it("shares as Editor, and leaves telling the members to the dialog", async () => {
   const directory = setup();
-  directory.share.mockResolvedValueOnce([{ delivered: false }] as never);
   render(<GroupSharingHost session={session} url={`${root}drive/file.txt`} />);
   await pickFamily();
   fireEvent.change(screen.getByLabelText("Group role"), { target: { value: "editor" } });
   fireEvent.click(screen.getByRole("button", { name: "Share with group" }));
-  expect(await screen.findByText(/Some members could not receive a notification/)).toBeTruthy();
-  expect(directory.share).toHaveBeenCalledWith(
-    `${root}groups/family.ttl#this`,
-    [`${root}drive/file.txt`],
-    "editor",
-    { signal: expect.any(AbortSignal) },
+  await waitFor(() =>
+    expect(directory.share).toHaveBeenCalledWith(
+      `${root}groups/family.ttl#this`,
+      [`${root}drive/file.txt`],
+      "editor",
+      { signal: expect.any(AbortSignal), notify: false },
+    ),
   );
+  // The members of what was shared, and that all of it was: what the dialog tells them by.
+  await waitFor(() =>
+    expect(shareResults).toEqual([{ complete: true, members: ["https://bob.example/#me"] }]),
+  );
+});
+
+it("names the members of a group whose access was saved although the answer was lost", async () => {
+  const directory = setup();
+  const target = `${root}drive/file.txt`;
+  const book = `${root}groups/book.ttl#this`;
+  const club = { id: book, name: "Book club", members: ["https://kit.example/#me"], family: false };
+  const [family] = await directory.list();
+  directory.list.mockResolvedValue([family, club] as never);
+  const held = new Set<string>();
+  vi.mocked(readGrants).mockImplementation(async (url) => ({
+    url,
+    version: "test" as never,
+    grants: [...held].map((id) => ({
+      agent: { type: "group" as const, id },
+      role: "viewer" as const,
+      inherited: false,
+      source: url,
+    })),
+  }));
+  // The first group's access is saved and its answer lost, so the second is never tried.
+  directory.share.mockImplementationOnce(async (id) => {
+    held.add(id);
+    throw new Error("Connection lost");
+  });
+  render(<GroupSharingHost session={session} url={target} />);
+  await pickFamily();
+  const input = screen.getByRole("combobox", { name: "Add groups" });
+  fireEvent.change(input, { target: { value: "Book" } });
+  fireEvent.click(await screen.findByRole("option", { name: /Book club/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Share with group" }));
+  await waitFor(() =>
+    expect(shareResults).toEqual([{ complete: false, members: ["https://bob.example/#me"] }]),
+  );
+  expect(directory.share).toHaveBeenCalledTimes(1);
+});
+
+it("counts a share as saved when every group turns out to have access", async () => {
+  const directory = setup();
+  const release = vi.fn();
+  const onSaved = vi.fn();
+  let held = false;
+  let answer = () => {};
+  vi.mocked(readGrants).mockImplementation(async (url) => {
+    // The check that follows the lost answer: nothing else may be saved until it is in.
+    if (held) await new Promise<void>((resolve) => (answer = resolve));
+    return {
+      url,
+      version: "test" as never,
+      grants: held
+        ? [
+            {
+              agent: { type: "group" as const, id: `${root}groups/family.ttl#this` },
+              role: "viewer" as const,
+              inherited: false,
+              source: url,
+            },
+          ]
+        : [],
+    };
+  });
+  directory.share.mockImplementationOnce(async () => {
+    held = true;
+    throw new Error("Connection lost");
+  });
+  render(
+    <GroupSharingHost
+      session={session}
+      url={`${root}drive/file.txt`}
+      hold={() => release}
+      onSaved={onSaved}
+    />,
+  );
+  await pickFamily();
+  const reads = vi.mocked(readGrants).mock.calls.length;
+  fireEvent.click(screen.getByRole("button", { name: "Share with group" }));
+  await waitFor(() => expect(vi.mocked(readGrants).mock.calls.length).toBe(reads + 1));
+  expect(release).not.toHaveBeenCalled();
+  answer();
+  await waitFor(() =>
+    expect(shareResults).toEqual([{ complete: true, members: ["https://bob.example/#me"] }]),
+  );
+  expect(release).toHaveBeenCalledTimes(1);
+  expect(onSaved).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText(/couldn't be fully saved/)).toBeNull();
 });
 
 it("offers a group again while it has access to only part of the item", async () => {

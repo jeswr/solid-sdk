@@ -4,7 +4,10 @@
 "use client";
 import { Button, Input } from "@jeswr/suite-ui";
 import { useEffect, useId, useState } from "react";
+import { PodSessionProvider } from "@/lib/session/pod-session";
+import { InboxSetting } from "@/lib/shared/inbox-offer";
 import { NativePushSettings } from "../push/settings";
+import { useShareSession } from "../share/share-people";
 import { NotificationSummarySettings } from "./notification-summary";
 import { usePreferences } from "./preferences";
 
@@ -122,6 +125,9 @@ export function NotificationSettings() {
     <>
       <NativePushSettings />
       {native ? <p>Everything new is listed under the bell.</p> : <DesktopSettings />}
+      <PodSessionProvider>
+        <AccountInboxSetting />
+      </PodSessionProvider>
       <NotificationSummarySettings />
       <fieldset>
         <legend>
@@ -160,4 +166,9 @@ export function NotificationSettings() {
       </fieldset>
     </>
   );
+}
+
+function AccountInboxSetting() {
+  const session = useShareSession();
+  return session ? <InboxSetting key={session.webId} session={session} /> : null;
 }

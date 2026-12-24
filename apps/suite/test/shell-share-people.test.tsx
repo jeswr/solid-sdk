@@ -33,18 +33,33 @@ const BOB = "https://bob.example/profile/card#me";
 const DANA = "https://dana.example/profile/card#me";
 const NAMELESS = "https://nameless.example/profile/card#me";
 const TEAM = `${ROOT}groups/team.ttl#this`;
-const { order, share, books, groupChoices } = vi.hoisted(() => ({
-  groupChoices: { report: (_choices: SharingPerson[], _shared: SharingPerson[]) => {} },
+const { order, share, books, groupChoices, tellShared } = vi.hoisted(() => ({
+  groupChoices: {
+    report: (_choices: SharingPerson[], _shared: SharingPerson[]) => {},
+    unsupported: () => {},
+    removed: () => {},
+  },
+  tellShared: vi.fn(),
   order: [] as string[],
   share: vi.fn(),
   books: { opened: 0, broken: false },
 }));
 
+vi.mock("../src/lib/shared/tell", async (original) => ({
+  ...(await original<typeof import("../src/lib/shared/tell")>()),
+  tellShared,
+}));
 vi.mock("../src/shell/groups/group-sharing", () => ({
   GroupSharing: function GroupSharing({
     onChoices,
+    onUnsupported,
+    onSaved,
+    onRemoved,
     ref,
   }: {
+    onUnsupported(): void;
+    onSaved(): void;
+    onRemoved(group: { id: string; name: string }): void;
     onChoices(groups: SharingPerson[], shared: SharingPerson[]): void;
     ref: Ref<GroupSharingHandle>;
   }) {
@@ -52,7 +67,18 @@ vi.mock("../src/shell/groups/group-sharing", () => ({
       groupChoices.report = onChoices;
       onChoices([{ webId: TEAM, displayName: "Garden team · 3 members" }], []);
     }, [onChoices]);
-    useImperativeHandle(ref, () => ({ share }));
+    useEffect(() => {
+      groupChoices.unsupported = onUnsupported;
+      groupChoices.removed = () => onRemoved({ id: TEAM, name: "Garden team" });
+    }, [onUnsupported, onRemoved]);
+    useImperativeHandle(ref, () => ({
+      share: async (...args: Parameters<GroupSharingHandle["share"]>) => {
+        const result = await share(...args);
+        // As the real one: a saved share has the dialog load who has access again.
+        if (result.complete) onSaved();
+        return result;
+      },
+    }));
     return null;
   },
 }));
@@ -164,9 +190,10 @@ beforeEach(() => {
   order.length = 0;
   books.opened = 0;
   books.broken = false;
+  tellShared.mockReset().mockResolvedValue([]);
   share.mockReset().mockImplementation(async (ids: string[]) => {
     order.push(...ids);
-    return true;
+    return { complete: true, members: [] };
   });
   vi.stubGlobal(
     "matchMedia",
@@ -326,6 +353,114 @@ it("adds people and groups with one role and one button", async () => {
   await waitFor(() => expect(order).toEqual([DANA, TEAM]));
   expect(setPerson.mock.calls[0]?.[2]).toBe("editor");
   expect(share).toHaveBeenCalledExactlyOnceWith([TEAM], "editor");
+});
+
+const telling = { ...caps, notifyAgents: true };
+/** A pod's adapter has no notices of its own, so the dialog sends them. */
+const podAdapter = () =>
+  Object.defineProperty(new MemorySharingAdapter(state, 0), "notify", { value: undefined });
+const messageBox = () => screen.getByLabelText<HTMLInputElement>("Message");
+const write = (value: string) => fireEvent.change(messageBox(), { target: { value } });
+const told = () => tellShared.mock.calls.map(([, { people, message }]) => ({ people, message }));
+
+// The dialog used to say that people in a group aren't told, while each of them was, also with
+// "Notify people" unticked, and without the item's name or what the sharer wrote.
+it("tells a group's members what the sharer wrote, once each, and nobody when told not to", async () => {
+  share.mockResolvedValue({ complete: true, members: [DANA, BOB] });
+  const { open } = show({ caps: telling, adapter: podAdapter() });
+  open();
+  await pick("dana", /Dana Finch/);
+  await pick("garden", /Garden team/);
+  write("For Sunday");
+  add();
+  await waitFor(() =>
+    expect(told()).toEqual([
+      { people: [DANA], message: "For Sunday" },
+      { people: [BOB], message: "For Sunday" },
+    ]),
+  );
+  expect(tellShared.mock.calls[0]?.[1]).toMatchObject({ name: "notes.md", role: "viewer" });
+  // Written for them: whoever is added next doesn't get it.
+  await waitFor(() => expect(messageBox().value).toBe(""));
+  cleanup();
+  tellShared.mockClear();
+  share.mockClear();
+  show({ caps: telling, adapter: podAdapter() }).open();
+  await pick("garden", /Garden team/);
+  fireEvent.click(screen.getByRole("checkbox", { name: "Notify people" }));
+  add();
+  await waitFor(() => expect(share).toHaveBeenCalledTimes(1));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(tellShared).not.toHaveBeenCalled();
+});
+
+it("keeps the message for a group whose access couldn't be saved", async () => {
+  share.mockResolvedValueOnce({ complete: false, members: [] });
+  const { open } = show({ caps: telling, adapter: podAdapter() });
+  open();
+  await pick("dana", /Dana Finch/);
+  await pick("garden", /Garden team/);
+  write("For Sunday");
+  add();
+  await waitFor(() => expect(told()).toEqual([{ people: [DANA], message: "For Sunday" }]));
+  expect(messageBox().value).toBe("For Sunday");
+  share.mockResolvedValueOnce({ complete: true, members: [BOB] });
+  add();
+  await waitFor(() => expect(told()[1]).toEqual({ people: [BOB], message: "For Sunday" }));
+});
+
+it("names the members who couldn't be told", async () => {
+  share.mockResolvedValue({ complete: true, members: [DANA] });
+  // Slower than the list loading again after the save.
+  tellShared.mockImplementation(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    return [DANA];
+  });
+  show({ caps: telling }).open();
+  await pick("garden", /Garden team/);
+  add();
+  expect(await screen.findByText(/^Dana Finch can open this, but couldn't be told\./)).toBeTruthy();
+  act(() => groupChoices.removed());
+  expect(screen.queryByText(/can open this, but/)).toBeNull();
+});
+
+it("leaves the people it lists to an app with notices of its own, and tells the group's members", async () => {
+  share.mockResolvedValue({ complete: true, members: [BOB] });
+  const own = vi.spyOn(MemorySharingAdapter.prototype, "notify").mockResolvedValue();
+  show({ caps: telling }).open();
+  await pick("dana", /Dana Finch/);
+  await pick("garden", /Garden team/);
+  add();
+  await waitFor(() => expect(told()).toEqual([{ people: [BOB], message: "" }]));
+  expect(own).toHaveBeenCalledExactlyOnceWith(`${ROOT}notes.md`, [DANA], undefined);
+  own.mockRestore();
+});
+
+it("keeps saying that an app's own notices failed after the list has loaded again", async () => {
+  let saved = (_: unknown) => {};
+  share.mockReturnValue(new Promise((resolve) => (saved = resolve)));
+  const own = vi
+    .spyOn(MemorySharingAdapter.prototype, "notify")
+    .mockRejectedValue(new Error("offline"));
+  show({ caps: telling }).open();
+  await pick("dana", /Dana Finch/);
+  await pick("garden", /Garden team/);
+  add();
+  await screen.findByText(/people couldn't be notified/);
+  const load = vi.spyOn(MemorySharingAdapter.prototype, "load");
+  saved({ complete: true, members: [] });
+  await waitFor(() => expect(load).toHaveBeenCalled());
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+  expect(screen.getByText(/people couldn't be notified/)).toBeTruthy();
+  load.mockRestore();
+  own.mockRestore();
+});
+
+it("doesn't offer groups on a pod that can't share with them", async () => {
+  show().open();
+  expect((await box()).getAttribute("placeholder")).toBe("Name, group or account ID");
+  act(() => groupChoices.unsupported());
+  expect((await box()).getAttribute("placeholder")).toBe("Name or account ID");
 });
 
 it("never grants a wider role than the one shown once a group is picked", async () => {

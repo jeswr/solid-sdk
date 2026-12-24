@@ -56,6 +56,11 @@ export function sharePodDescription(fetch: typeof globalThis.fetch, account: obj
   byFetch.set(fetch, shared);
 }
 
+/** What is known of the pod that `fetch` reaches, for a client that `openPodClient` can't open. */
+export function podCapabilities(fetch: typeof globalThis.fetch): DescriptionCache {
+  return known(fetch).cache;
+}
+
 /** `work`, unless the caller gives up first. Its failure is not the caller's. */
 function settled(work: Promise<unknown>, signal: AbortSignal | undefined): Promise<void> {
   return new Promise((resolve) => {
