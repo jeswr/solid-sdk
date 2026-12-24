@@ -10,13 +10,20 @@ import {
   kindOf,
   ownWorkoutId,
   SOMETHING_ELSE,
+  UnansweredDeleteError,
   WORKOUT_KINDS,
   WorkoutChangedError,
   type WorkoutDraft,
   type WorkoutKind,
 } from "../src/apps/health/lib/data/own-workouts";
 import { createHealthDataStore } from "../src/apps/health/lib/data/store";
-import { speedOf, weeklyTotals, workoutName } from "../src/apps/health/lib/data/workout-stats";
+import {
+  countedWorkouts,
+  speedOf,
+  twins,
+  weeklyTotals,
+  workoutName,
+} from "../src/apps/health/lib/data/workout-stats";
 import type { WorkoutSummary } from "../src/apps/health/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 
@@ -274,4 +281,108 @@ it("leaves workouts from elsewhere alone", async () => {
     expect(ownWorkoutId(store, other)).toBeUndefined();
   const theirs = { ...own, source: "Watch" } as WorkoutSummary;
   await expect(editWorkout(store, theirs, draft())).rejects.toThrow("can't be changed here");
+});
+
+// The delete had gone through, but Health said it hadn't and offered no way to undo it.
+it("deletes a workout whose answer was lost, and still puts it back", async () => {
+  let lose: "none" | "answer" | "everything" | "delete" = "none";
+  let status = 503;
+  const { pod, store, only } = setup((fetch) => async (input, init) => {
+    if (String(input) !== FILE || lose === "none") return fetch(input, init);
+    if (init?.method === "DELETE") {
+      if (lose === "delete") return new Response(null, { status });
+      await fetch(input, init);
+      throw new TypeError("Failed to fetch");
+    }
+    if (lose === "everything") throw new TypeError("Failed to fetch");
+    return fetch(input, init);
+  });
+  await addWorkout(store, OWNER, "mine", draft());
+  const seen = await only();
+  // The server did nothing: it is still there, and deleting it failed.
+  lose = "delete";
+  await expect(deleteOwnWorkout(store, seen)).rejects.toMatchObject({ status: 503 });
+  status = 403;
+  await expect(deleteOwnWorkout(store, seen)).rejects.toMatchObject({ status: 403 });
+  lose = "answer";
+  const undo = await deleteOwnWorkout(store, seen);
+  expect(pod.has(FILE)).toBe(false);
+  await undo();
+  expect(await only()).toEqual(seen);
+  // Not even the check gets through, so nobody can say. What it was is kept all the same.
+  const read = store.read;
+  const failing = {
+    ...store,
+    read: async (path: string) => {
+      const found = await read(path);
+      lose = "everything";
+      return found;
+    },
+  };
+  const error = await deleteOwnWorkout(failing, seen).catch((caught: unknown) => caught);
+  expect(error).toBeInstanceOf(UnansweredDeleteError);
+  lose = "none";
+  expect(pod.has(FILE)).toBe(false);
+  await (error as UnansweredDeleteError).restore();
+  expect(await only()).toEqual(seen);
+});
+
+const recorded = (
+  iri: string,
+  from: string,
+  to: string,
+  change: Partial<WorkoutSummary> = {},
+): WorkoutSummary => ({
+  iri,
+  name: undefined,
+  activity: "Run",
+  start: new Date(`2026-10-28T${from}:00Z`),
+  end: new Date(`2026-10-28T${to}:00Z`),
+  distance: undefined,
+  gpx: undefined,
+  source: "Manual entry",
+  ...change,
+});
+
+it("counts a workout recorded twice once, by the record that says most", () => {
+  const typed = recorded("typed", "12:00", "12:30", { distance: 5000 });
+  const file = recorded("file", "12:03", "12:29", { distance: 5210, gpx: "route", source: "GPX" });
+  const bare = recorded("bare", "12:01", "12:31");
+  const now = new Date("2026-10-30T12:00:00Z");
+  expect(countedWorkouts([typed, bare, file])).toEqual([file]);
+  expect(weeklyTotals([typed, file], now).at(-1)).toMatchObject({ metres: 5210, count: 1 });
+  expect(highlights([], {}, [typed, file], now)[0]?.text).toBe("1 workout in the last 7 days");
+  expect(twins([typed, file]).get("typed")).toEqual({ other: file, once: true });
+  expect(twins([typed, file]).get("file")).toEqual({ other: typed, once: true });
+});
+
+it("counts both when two workouts at once may be different ones", () => {
+  const run = recorded("run", "12:00", "12:30");
+  const both = (other: WorkoutSummary) => {
+    expect(countedWorkouts([run, other])).toHaveLength(2);
+    return twins([other, run]).get("run");
+  };
+  const different = [
+    // Another kind, another start, and another length.
+    recorded("other", "12:00", "12:30", { activity: "Ride" }),
+    recorded("other", "12:10", "12:40"),
+    recorded("other", "12:00", "13:30"),
+    recorded("other", "12:00", "12:30", { activity: "Other", name: "Padel" }),
+    recorded("other", "12:00", "12:30", { activity: "Other" }),
+    recorded("other", "12:00", "12:30", { activity: undefined }),
+  ];
+  for (const other of different) expect(both(other)).toEqual({ other, once: false });
+  // One after the other, barely together, or without a length: nothing to point out.
+  expect(both(recorded("next", "12:30", "13:00"))).toBeUndefined();
+  expect(both(recorded("late", "12:20", "12:50"))).toBeUndefined();
+  expect(both({ ...run, iri: "open", end: undefined })).toBeUndefined();
+  // Something without a kind of its own is known by its name.
+  const padel = (iri: string, name: string) =>
+    recorded(iri, "12:00", "12:30", { activity: "Other", name });
+  expect(countedWorkouts([padel("a", "Padel"), padel("b", "padel ")])).toHaveLength(1);
+  // The record of the same workout is pointed out before that of another one.
+  const same = recorded("same", "12:01", "12:30");
+  const ride = different[0] as WorkoutSummary;
+  expect(twins([same, run, ride]).get("run")?.other).toBe(same);
+  expect(twins([ride, run, same]).get("run")?.other).toBe(same);
 });

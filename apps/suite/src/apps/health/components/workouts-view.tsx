@@ -5,16 +5,18 @@ import { Button, EmptyState, ErrorState, LoadingSkeleton, toast } from "@jeswr/s
 import { Dumbbell, Pencil, Plus, Trash2, Upload } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { dateLocale } from "@/lib/dates";
 import { decodeRef, encodeRef } from "@/lib/refs";
-import { deleteOwnWorkout, ownWorkoutId } from "../lib/data/own-workouts";
+import { deleteOwnWorkout, ownWorkoutId, UnansweredDeleteError } from "../lib/data/own-workouts";
 import {
   metresOf,
   paceText,
   secondsOf,
   speedOf,
   splits,
+  type Twin,
+  twins,
   type WeekTotal,
   weeklyTotals,
   workoutKind,
@@ -122,6 +124,8 @@ export function WorkoutsView() {
   const loader = useCallback(() => listWorkouts(store, session.fetch), [store, session]);
   const state = useHealthResource(loader, noWorkouts);
   const [adding, setAdding] = useState(false);
+  const loaded = state.status === "ready" ? state.data : null;
+  const together = useMemo(() => twins(loaded ?? []), [loaded]);
   return (
     <div className="hlt-page hlt-narrow">
       <header className="hlt-page-header">
@@ -196,6 +200,11 @@ export function WorkoutsView() {
                       <span>{Math.round(item.elevationGain)} m climb</span>
                     )}
                   </p>
+                  {together.has(item.iri) && (
+                    <p className="hlt-muted hlt-small">
+                      {alsoText((together.get(item.iri) as Twin).other, store.base)}
+                    </p>
+                  )}
                   {item.routeError && (
                     <p className="hlt-muted hlt-small">The route couldn't be loaded.</p>
                   )}
@@ -246,8 +255,55 @@ function Splits({ segments }: { segments: Parameters<typeof splits>[0] }) {
   );
 }
 const notEmpty = () => false;
-/** Deletes at once and goes back to the list, with an Undo there. */
-function DeleteWorkout({ workout }: { workout: WorkoutSummary }) {
+/** Where the other record of a workout comes from. */
+function alsoText({ iri, gpx, source }: WorkoutSummary, base: string) {
+  if (ownWorkoutId({ base }, { iri, gpx, source })) return "Also added by hand at the same time.";
+  return gpx || !source
+    ? "Also imported from a file at the same time."
+    : `Also recorded by ${source} at the same time.`;
+}
+/** Says that a workout is there twice, and offers to delete the other one. */
+function TwinNote({ twin: { other, once } }: { twin: Twin }) {
+  const { store, clock } = useHealth();
+  const own = ownWorkoutId(store, other) !== undefined;
+  return (
+    <section className="hlt-panel" aria-labelledby="hlt-twin">
+      <h2 id="hlt-twin">{once ? "Recorded twice" : "Another at the same time"}</h2>
+      <p>
+        {alsoText(other, store.base)}{" "}
+        {once
+          ? "Your totals count it once."
+          : "Your totals count both. If they are the same workout, delete one."}
+      </p>
+      <p>
+        <Link href={`/health/w/${encodeRef(other.iri)}`}>{workoutName(other)}</Link>
+        <span className="hlt-muted">
+          {" · "}
+          {[other.start ? momentLabel(other.start, clock) : "", duration(other)]
+            .filter(Boolean)
+            .join(" · ")}
+        </span>
+      </p>
+      {(own || importedId(store, other)) && (
+        <DeleteWorkout
+          workout={other}
+          label={own ? "Delete the one added by hand" : "Delete the imported one"}
+        />
+      )}
+    </section>
+  );
+}
+/**
+ * Deletes at once with an Undo, and goes back to the list. With a `label` it deletes another
+ * workout than the page's own, which stays open.
+ */
+function DeleteWorkout({
+  workout,
+  label,
+}: {
+  workout: WorkoutSummary;
+  label?: string | undefined;
+}) {
   const { store, session, mutate } = useHealth();
   const router = useRouter();
   const [deleting, setDeleting] = useState(false);
@@ -268,19 +324,31 @@ function DeleteWorkout({ workout }: { workout: WorkoutSummary }) {
     // The list first: this page has nothing to show once the workout is gone. If it can't be
     // deleted, Health's own message says so and the list still has it.
     // It takes this page's place, so that Back doesn't open a workout that isn't there.
-    router.replace("/health/workouts");
+    if (!label) router.replace("/health/workouts");
     const gone = await mutate(async () => {
-      if (own) return { restore: await deleteOwnWorkout(store, workout) };
       try {
+        if (own) return { restore: await deleteOwnWorkout(store, workout) };
         const { id, xml } = await deleteWorkout(store, workout, session.fetch);
         return { restore: xml === null ? null : () => restoreWorkout(store, id, xml) };
       } catch (error) {
         // Health's own message would say that everything is as it was.
-        if (error instanceof RouteRemovedError) return error;
+        if (error instanceof RouteRemovedError || error instanceof UnansweredDeleteError)
+          return error;
         throw error;
       }
     }).catch(() => null);
+    setDeleting(false);
     if (!gone) return;
+    // The button goes with the workout.
+    if (label) document.getElementById("main-content")?.focus();
+    if (gone instanceof UnansweredDeleteError) {
+      toast.error(gone.message, {
+        // This holds what may be the only copy.
+        duration: Number.POSITIVE_INFINITY,
+        action: { label: "Keep it", onClick: () => void bringBack(gone.restore) },
+      });
+      return;
+    }
     if (gone instanceof RouteRemovedError) {
       toast.error(gone.message, {
         duration: Number.POSITIVE_INFINITY,
@@ -300,7 +368,7 @@ function DeleteWorkout({ workout }: { workout: WorkoutSummary }) {
   return (
     <Button variant="outline" disabled={deleting} onClick={() => void remove()}>
       <Trash2 size={16} aria-hidden="true" />
-      {deleting ? "Deleting…" : "Delete"}
+      {deleting ? "Deleting…" : (label ?? "Delete")}
     </Button>
   );
 }
@@ -310,9 +378,11 @@ export function WorkoutView({ reference }: { reference: string }) {
   const [editing, setEditing] = useState(false);
   const loader = useCallback(async () => {
     const iri = decodeRef(reference);
-    const workout = (await store.loadWorkouts()).find((item) => item.iri === iri);
+    const all = await store.loadWorkouts();
+    const workout = all.find((item) => item.iri === iri);
     if (!workout) return null;
-    return loadWorkout(store, workout, session.fetch);
+    const detail = await loadWorkout(store, workout, session.fetch);
+    return { ...detail, twin: twins(all).get(workout.iri) };
   }, [reference, store, session]);
   const state = useHealthResource(loader, notEmpty);
   const loaded = state.status === "ready" || state.status === "empty" ? state.data : null;
@@ -399,6 +469,7 @@ export function WorkoutView({ reference }: { reference: string }) {
                 </div>
               ))}
           </dl>
+          {loaded.twin && <TwinNote twin={loaded.twin} />}
           {loaded.workout.note && (
             <section className="hlt-panel" aria-labelledby="hlt-note-title">
               <h2 id="hlt-note-title">Note</h2>

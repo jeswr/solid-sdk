@@ -10,7 +10,7 @@ test.beforeEach(async ({ page }) => {
   await resetHealthDemo(page);
 });
 const reminders = (page: Page) => page.getByRole("region", { name: "Medication reminders" });
-const toast = (page: Page, text: string) =>
+const toast = (page: Page, text: string | RegExp) =>
   page.locator("[data-sonner-toast]").filter({ hasText: text });
 const saved = (page: Page) => expect(page.getByText("Saving to your pod…")).toHaveCount(0);
 const noSidewaysScroll = async (page: Page) =>
@@ -355,6 +355,35 @@ test("a workout is added by hand, counted this week, changed, deleted and brough
   await page.reload();
   await expect(row).toHaveCount(1, { timeout: 30000 });
   await accessible(page);
+});
+
+// It counted twice in the week, and nothing said that it was there twice.
+test("a workout typed in and imported is pointed out, and either one can be deleted", async ({
+  page,
+}) => {
+  await ready(page, "/health/import", "Import");
+  await page
+    .getByLabel("Choose or drop GPX files")
+    .setInputFiles(fileURLToPath(new URL("fixtures/route.gpx", import.meta.url)));
+  await page.getByRole("button", { name: "Import 1 workout", exact: true }).click();
+  await expect(page.getByRole("link", { name: "Open route.gpx", exact: true })).toBeVisible();
+  await ready(page, "/health/workouts", "Workouts");
+  await page.getByRole("button", { name: "Add workout", exact: true }).click();
+  const add = page.getByRole("dialog", { name: "Add workout", exact: true });
+  await add.getByRole("textbox", { name: "Minutes", exact: true }).fill("15");
+  await add.getByLabel("Started", { exact: true }).fill("today 8:02am");
+  await add.getByLabel("Name (optional)", { exact: true }).fill("Typed run");
+  await add.getByRole("button", { name: "Save workout", exact: true }).click();
+  await expect(add).toBeHidden();
+  await page.getByRole("link", { name: "Typed run", exact: true }).click();
+  const note = page.getByRole("region", { name: "Recorded twice", exact: true });
+  await expect(note).toContainText("Also imported from a file at the same time.");
+  await accessible(page);
+  await noSidewaysScroll(page);
+  await note.getByRole("button", { name: "Delete the imported one", exact: true }).click();
+  await expect(note).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1, name: "Typed run" })).toBeVisible();
+  await expect(toast(page, /^Deleted/).getByRole("button", { name: "Undo" })).toBeVisible();
 });
 
 test("a workout is logged from the summary by keyboard, and Escape keeps what was typed", async ({

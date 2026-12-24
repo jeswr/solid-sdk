@@ -93,7 +93,11 @@ export function WorkoutSheet({
   const finish = useFinish(onClose);
   const { kind, name, hours, minutes, distance, unit, note } = fields;
   const set = (change: Partial<Fields>) => setFields((current) => ({ ...current, ...change }));
-  const seconds = secondsIn(fields);
+  // A length that was only shown to the minute stays as it was recorded.
+  const seconds =
+    seen && hours === opened.fields.hours && minutes === opened.fields.minutes
+      ? (secondsOf(seen) ?? 0)
+      : secondsIn(fields);
   const start =
     fields.start === null
       ? new Date(opened.at.getTime() - (seconds > 0 && seconds <= LONGEST ? seconds * 1000 : 0))

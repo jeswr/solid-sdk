@@ -52,3 +52,34 @@ it("goes back to readings from years ago, and forward again", async () => {
   await says(page.host, "Latest: 71 kg");
   await eventually(() => expect(later().disabled).toBe(true));
 });
+
+const night = (days: number, hour: number, hours: number): Measurement => {
+  const at = daysAgo(days);
+  at.setHours(hour, 0, 0, 0);
+  return {
+    iri: `${ROOT}x#apple-${days}-${hour}`,
+    kind: "sleep",
+    value: hours * 3600,
+    at,
+    source: "Watch",
+  };
+};
+// The last evening's hour before midnight stood as a night of its own, one more than the period has.
+it("gives an earlier period of sleep whole nights only", async () => {
+  const root = "https://earlier-sleep.test/";
+  const { store, owner, show } = await healthUi(root);
+  const nights = Array.from({ length: 16 }, (_, days) => [
+    // Asleep by 21:00, awake, and asleep again after midnight.
+    night(days + 1, 21, 1),
+    night(days, 1, 7),
+  ]);
+  await writeSamples(store, nights.flat(), owner, () => {});
+  const page = await show(h(MetricView, { metric: "sleep" }));
+  await eventually(() => control("Week"));
+  await click(control("Week"));
+  await click(control("Earlier"));
+  await says(page.host, "Daily average8 hLowest day8 hHighest day8 h");
+  await click(control("Show as table"));
+  await eventually(() => expect(page.host.querySelectorAll("tbody tr")).toHaveLength(7));
+  await page.unmount();
+});

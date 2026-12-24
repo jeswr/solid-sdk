@@ -5,7 +5,7 @@ import type { WorkoutSummary } from "../model";
 import { average, type DashboardCard, dailyValues } from "./dashboard";
 import type { Goals } from "./goals";
 import type { MetricId } from "./metrics";
-import { secondsOf } from "./workout-stats";
+import { countedWorkouts, secondsOf } from "./workout-stats";
 
 export interface Highlight {
   id: string;
@@ -74,8 +74,8 @@ export function highlights(
     }
   }
   const week = diaryDay(shift(now, -6));
-  const recentRuns = workouts.filter(
-    (workout) => workout.start && workout.start <= now && diaryDay(workout.start) >= week,
+  const recentRuns = countedWorkouts(
+    workouts.filter(({ start }) => start && start <= now && diaryDay(start) >= week),
   );
   if (recentRuns.length) {
     const metres = recentRuns.reduce(

@@ -168,14 +168,23 @@ export async function editWorkout(
   describe(document, seen.iri, draft);
   await store.write(pathOf(id), document, { etag });
 }
+/** Nobody can tell whether a workout was deleted: its answer was lost, and so was the check. */
+export class UnansweredDeleteError extends Error {
+  constructor(
+    /** Puts the workout back if it did go. */
+    readonly restore: () => Promise<void>,
+    readonly cause: unknown,
+  ) {
+    super("Couldn't tell whether the workout was deleted.");
+  }
+}
 /** Deletes a workout, and returns what puts it back exactly as it was. */
 export async function deleteOwnWorkout(
   store: HealthStore,
   seen: WorkoutSummary,
 ): Promise<() => Promise<void>> {
   const { id, document, etag } = await opened(store, seen);
-  await store.remove(pathOf(id), etag);
-  return async () => {
+  const restore = async () => {
     try {
       await store.write(pathOf(id), document, { create: true });
     } catch (error) {
@@ -183,4 +192,15 @@ export async function deleteOwnWorkout(
       if (!isConflict(error)) throw error;
     }
   };
+  try {
+    await store.remove(pathOf(id), etag);
+  } catch (error) {
+    // Refused, so it is still there.
+    if (error instanceof HealthIoError && error.status < 500) throw error;
+    // Otherwise the answer may be all that was lost.
+    const left = await readShard(store, pathOf(id)).catch(() => undefined);
+    if (left === undefined) throw new UnansweredDeleteError(restore, error);
+    if (left) throw error;
+  }
+  return restore;
 }

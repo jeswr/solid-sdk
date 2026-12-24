@@ -214,6 +214,23 @@ export function summarizeMetric(
       : null,
   };
 }
+/**
+ * The readings that count in these days. A stretch of sleep counts on the day somebody woke, so one
+ * from the evening before the first day does, and one from the last evening may not.
+ */
+export function withinDays(
+  entries: readonly Measurement[],
+  kind: MetricKind,
+  { start, end }: Range,
+): Measurement[] {
+  if (kind !== "sleep") return entries.filter(({ at }) => at >= start && at < end);
+  const [first, after] = [diaryDay(start), diaryDay(end)];
+  const days = sleepDays(entries);
+  return entries.filter((entry) => {
+    const day = days.get(entry) as string;
+    return day >= first && day < after;
+  });
+}
 export async function loadMetric(
   store: HealthStore,
   kind: MetricKind,
@@ -223,16 +240,18 @@ export async function loadMetric(
   /** Readings in the range whose unit Health can't convert. */
   const leftOut: string[] = [];
   const foreign = (iri: string, at: Date) => {
-    if (at >= range.start) leftOut.push(iri);
+    if (at >= range.start && at < range.end) leftOut.push(iri);
   };
   if (kind !== "sleep")
     return { ...summarizeMetric(await store.metric(kind, range, foreign), kind, period), leftOut };
-  // The first night began the evening before the range does.
-  const entries = await store.metric(kind, { ...range, start: shift(range.start, -1) }, foreign);
-  const first = diaryDay(range.start);
-  const days = sleepDays(entries);
-  const own = entries.filter((entry) => (days.get(entry) as string) >= first);
-  return { ...summarizeMetric(own, kind, period), leftOut };
+  // The first night began the evening before the range does, and only the rest of the last evening's
+  // night shows that it belongs to the day after.
+  const entries = await store.metric(
+    kind,
+    { start: shift(range.start, -1), end: shift(range.end, 1) },
+    foreign,
+  );
+  return { ...summarizeMetric(withinDays(entries, kind, range), kind, period), leftOut };
 }
 export async function readShard(store: HealthStore, path: string) {
   try {

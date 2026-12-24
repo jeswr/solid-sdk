@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { diaryDay, diaryMonday, shift } from "../diary-time";
 import { type GpxTrackPoint, haversineMetres, type WorkoutSummary } from "../model";
+import { kindOf, SOMETHING_ELSE } from "./own-workouts";
 
 const KILOMETRE = 1000;
 /** Too short a distance says nothing about pace. */
@@ -88,6 +89,65 @@ export function splits(segments: readonly (readonly GpxTrackPoint[])[]): Split[]
   if (current.metres >= SHORTEST) result.push(current);
   return result.length ? result : null;
 }
+/** Between the start somebody remembers and the one a watch recorded, in milliseconds. */
+const SAME_START = 5 * 60_000;
+/** A length typed from memory, or with the breaks left out, is about this much out. */
+const SAME_LENGTH = 0.2;
+const kindName = (workout: WorkoutSummary) => {
+  const { kind, name } = kindOf(workout);
+  // "Other" is no kind, so its name or another app's own word for it says what it was.
+  return kind === SOMETHING_ELSE
+    ? (name || workout.activity || "").trim().toLowerCase()
+    : kind.label.toLowerCase();
+};
+type Timed = WorkoutSummary & { start: Date; end: Date };
+const timed = (workout: WorkoutSummary): workout is Timed => secondsOf(workout) !== null;
+const lengthOf = ({ start, end }: Timed) => end.getTime() - start.getTime();
+/** Whether two workouts were going on at once for most of the shorter one. */
+const together = (a: Timed, b: Timed) =>
+  Math.min(a.end.getTime(), b.end.getTime()) - Math.max(a.start.getTime(), b.start.getTime()) >
+  Math.min(lengthOf(a), lengthOf(b)) / 2;
+/** Whether they are one workout recorded twice: the same kind, start and length, near enough. */
+const alike = (a: Timed, b: Timed) =>
+  together(a, b) &&
+  Math.abs(a.start.getTime() - b.start.getTime()) <= SAME_START &&
+  Math.abs(lengthOf(a) - lengthOf(b)) <= Math.max(lengthOf(a), lengthOf(b)) * SAME_LENGTH &&
+  kindName(a) === kindName(b);
+export interface Twin {
+  other: WorkoutSummary;
+  /** Whether totals count the two once. They don't when these may be different workouts. */
+  once: boolean;
+}
+/** By address, the workout that was going on at the same time as it. */
+export function twins(workouts: readonly WorkoutSummary[]): Map<string, Twin> {
+  const found = new Map<string, Twin>();
+  const pair = (one: Timed, other: Timed, once: boolean) => {
+    if (!found.get(one.iri)?.once) found.set(one.iri, { other, once });
+  };
+  const inOrder = workouts.filter(timed).sort((a, b) => a.start.getTime() - b.start.getTime());
+  for (const [index, one] of inOrder.entries())
+    for (const other of inOrder.slice(index + 1)) {
+      if (other.start >= one.end) break;
+      if (!together(one, other)) continue;
+      const once = alike(one, other);
+      pair(one, other, once);
+      pair(other, one, once);
+    }
+  return found;
+}
+/**
+ * The workouts that totals count. One recorded twice is counted once, by the record that says most:
+ * one with a distance, and of those the one that was measured.
+ */
+export function countedWorkouts(workouts: readonly WorkoutSummary[]): WorkoutSummary[] {
+  const says = (workout: WorkoutSummary) =>
+    (metresOf(workout) === null ? 0 : 2) + (workout.gpx === undefined ? 0 : 1);
+  const counted: WorkoutSummary[] = [];
+  for (const workout of [...workouts].sort((a, b) => says(b) - says(a)))
+    if (!(timed(workout) && counted.some((other) => timed(other) && alike(workout, other))))
+      counted.push(workout);
+  return counted;
+}
 export interface WeekTotal {
   /** The week's Monday, YYYY-MM-DD. */
   week: string;
@@ -102,10 +162,14 @@ export function weeklyTotals(
   weeks = 6,
 ): WeekTotal[] {
   const monday = diaryMonday(now);
+  const [first, after] = [shift(monday, (1 - weeks) * 7), shift(monday, 7)];
+  const recent = countedWorkouts(
+    workouts.filter(({ start }) => start && start >= first && start < after),
+  );
   return Array.from({ length: weeks }, (_, index) => {
     const start = shift(monday, (index - weeks + 1) * 7);
     const end = shift(start, 7);
-    const own = workouts.filter(
+    const own = recent.filter(
       (workout) => workout.start && workout.start >= start && workout.start < end,
     );
     return {

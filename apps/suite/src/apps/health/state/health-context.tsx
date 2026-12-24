@@ -25,6 +25,7 @@ import {
   loadMetric,
   metricRange,
   summarizeMetric,
+  withinDays,
 } from "../lib/data/metrics";
 import {
   type ClinicalKind,
@@ -385,16 +386,19 @@ export function useMetric(kind: MetricKind | null, range: "7d" | "30d" | "1y", b
   if (state.status === "loading" || state.status === "error") return state;
   if (state.data.signature !== signature) return { status: "loading" as const };
   const entries = new Map(state.data.entries.map((entry) => [entry.iri, entry]));
-  for (const entry of pending)
-    if (entry.kind === kind && entry.at >= bounds.start && entry.at < bounds.end)
-      entries.set(entry.iri, entry);
+  for (const entry of pending) if (entry.kind === kind) entries.set(entry.iri, entry);
   showEdits(
     entries,
     readingEdits.filter(({ generation }) => generation > state.data.generation),
-    (entry) => entry.kind === kind && entry.at >= bounds.start && entry.at < bounds.end,
+    (entry) => entry.kind === kind,
   );
+  const measured = kind ?? "weight";
   const data = {
-    ...summarizeMetric([...entries.values()], kind ?? "weight", range === "1y" ? "week" : "day"),
+    ...summarizeMetric(
+      withinDays([...entries.values()], measured, bounds),
+      measured,
+      range === "1y" ? "week" : "day",
+    ),
     leftOut: state.data.leftOut,
   };
   return { status: data.entries.length ? ("ready" as const) : ("empty" as const), data };

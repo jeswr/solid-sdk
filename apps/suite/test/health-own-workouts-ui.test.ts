@@ -242,3 +242,112 @@ it("finds a workout without reading its route", async () => {
   expect(read.filter((url) => url.endsWith(".gpx"))).toEqual([]);
   await page.unmount();
 });
+
+// Saving any change wrote the end again from whole minutes.
+it("keeps the seconds of a length that wasn't changed", async () => {
+  const { pod, store, session, show } = await healthUi("https://own-seconds.test/");
+  const { addWorkout, WORKOUT_KINDS } = await import("../src/apps/health/lib/data/own-workouts");
+  const [run] = WORKOUT_KINDS;
+  if (!run) throw new Error("No kinds");
+  const start = new Date("2026-10-30T12:00:10");
+  await addWorkout(store, session.webId, "mine", {
+    kind: run,
+    name: "",
+    start,
+    seconds: 1840,
+    metres: 5000,
+    note: "",
+  });
+  const [saved] = (await store.loadWorkouts()) as [WorkoutSummary];
+  const page = await show(h(WorkoutView, { reference: encodeRef(saved.iri) }));
+  await eventually(() => control("Edit"));
+  await click(control("Edit"));
+  expect(input("Minutes").value).toBe("31");
+  await fill(field("Note (optional)"), "Windy");
+  await save();
+  await closed();
+  expect(await store.loadWorkouts()).toMatchObject([
+    { note: "Windy", start, end: new Date("2026-10-30T12:30:50") },
+  ]);
+  await eventually(() => control("Edit"));
+  await click(control("Edit"));
+  await fill(input("Minutes"), "32");
+  await save();
+  await closed();
+  expect(await store.loadWorkouts()).toMatchObject([{ end: new Date("2026-10-30T12:32:10") }]);
+  expect(pod.has(saved.iri.replace("#it", ""))).toBe(true);
+  await page.unmount();
+});
+
+// A run typed in and imported counted twice in the week, and nothing said so.
+it("says that a workout is there twice, counts it once, and deletes either", async () => {
+  const { store, session, show } = await healthUi("https://own-twice.test/");
+  const { addWorkout, WORKOUT_KINDS } = await import("../src/apps/health/lib/data/own-workouts");
+  const { sampleGpx } = await import("../src/apps/health/demo/sample");
+  await importGpx(store, "run", sampleGpx(new Date("2026-10-28T09:00:00Z")));
+  const [file] = (await store.loadWorkouts()) as [WorkoutSummary];
+  const seconds = ((file.end?.getTime() ?? 0) - (file.start?.getTime() ?? 0)) / 1000;
+  const add = () =>
+    addWorkout(store, session.webId, "mine", {
+      kind: WORKOUT_KINDS[0] as (typeof WORKOUT_KINDS)[number],
+      name: "Typed run",
+      start: file.start as Date,
+      seconds,
+      metres: 5000,
+      note: "",
+    });
+  await add();
+  const list = await show(h(WorkoutsView));
+  await says(list.host, "Also imported from a file at the same time.");
+  await says(list.host, "Also added by hand at the same time.");
+  expect(list.host.textContent).toContain("1 workout,");
+  await list.unmount();
+  const mine = file.iri.replace("run/index.ttl", "mine.ttl");
+  const page = await show(h(WorkoutView, { reference: encodeRef(mine) }));
+  await says(page.host, "Also imported from a file at the same time. Your totals count it once.");
+  expect(control("Riverside run").getAttribute("href")).toBe(`/health/w/${encodeRef(file.iri)}`);
+  await click(control("Delete the imported one"));
+  await said("Deleted “Riverside run”");
+  // The page that is open stays.
+  expect(replace).not.toHaveBeenCalled();
+  await eventually(() => expect(page.host.textContent).not.toContain("Recorded twice"));
+  toasts.find(({ undo }) => undo)?.undo?.();
+  await said("“Riverside run” is back");
+  await page.unmount();
+  const other = await show(h(WorkoutView, { reference: encodeRef(file.iri) }));
+  await says(other.host, "Also added by hand at the same time. Your totals count it once.");
+  await click(control("Delete the one added by hand"));
+  await said("Deleted “Typed run”");
+  expect((await store.loadWorkouts()).map(({ iri }) => iri)).toEqual([file.iri]);
+  await other.unmount();
+});
+
+it("offers to keep a workout when nobody can tell whether it was deleted", async () => {
+  let lost = false;
+  const { store, show } = await healthUi("https://own-lost.test/", (fetch) => async (url, init) => {
+    if (init?.method === "DELETE") {
+      await fetch(url, init);
+      lost = true;
+    }
+    if (lost) throw new TypeError("Failed to fetch");
+    return fetch(url, init);
+  });
+  const list = await show(h(WorkoutsView));
+  await eventually(() => control("Add workout"));
+  await click(control("Add workout"));
+  await fill(input("Minutes"), "20");
+  await save();
+  await closed();
+  await list.unmount();
+  const [run] = (await store.loadWorkouts()) as [WorkoutSummary];
+  const page = await show(h(WorkoutView, { reference: encodeRef(run.iri) }));
+  await eventually(() => control("Delete"));
+  await click(control("Delete"));
+  await said("Couldn't tell whether the workout was deleted.");
+  lost = false;
+  expect(await store.loadWorkouts()).toEqual([]);
+  toasts.find(({ undo }) => undo)?.undo?.();
+  await said("“Run” is back");
+  expect(await store.loadWorkouts()).toHaveLength(1);
+  await page.unmount();
+});
