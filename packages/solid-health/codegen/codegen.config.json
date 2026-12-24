@@ -76,6 +76,33 @@
       "subject": {
         "convention": "self"
       }
+    },
+    {
+      "name": "Dose",
+      "kind": "composite",
+      "root": "dose",
+      "nodes": {
+        "dose": {
+          "targetClass": "https://schema.org/ConsumeAction",
+          "fragment": "it",
+          "fields": {
+            "statement": {},
+            "medication": {},
+            "status": {},
+            "scheduledTime": {},
+            "startTime": {},
+            "created": {}
+          },
+          "links": {
+            "patient": "patient"
+          }
+        },
+        "patient": {
+          "targetClass": "https://jeswr.org/ns/sectors/health#Patient",
+          "fragment": "subject",
+          "fields": {}
+        }
+      }
     }
   ]
 }

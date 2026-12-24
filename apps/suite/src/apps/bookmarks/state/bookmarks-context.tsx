@@ -1,7 +1,9 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { verifyPrivateDemoAccess } from "@jeswr/pod-access/roles";
+import { parseBookmark } from "@jeswr/solid-bookmark";
 import { BookmarkPrivacyError, createBookmarkRepository } from "@jeswr/solid-bookmark/pod";
 import { createMemoryCache } from "@jeswr/storage-capabilities/cache";
 import { createPodClient, StorageError } from "@jeswr/storage-client";
@@ -11,16 +13,22 @@ import {
   type ReactNode,
   useContext,
   useEffect,
+  useRef,
   useState,
   useSyncExternalStore,
 } from "react";
+import { UNSAVED_BOOKMARK } from "@/lib/session/app-draft-cleanup";
 import type { PodSession } from "@/lib/session/pod-session";
+import { useOptionalAccounts } from "@/shell/session/accounts-context";
+import type { AccountsContextValue } from "@/shell/session/accounts-provider";
 import { ensureSample } from "../demo/sample";
-import { createLibraryStore, type LibraryStore } from "./library-store";
+import { createLibraryStore, type LibraryStore, type Unsaved } from "./library-store";
 
 const Context = createContext<LibraryStore | null>(null);
 const DISCOVERY_TIMEOUT_MS = 30_000;
-function saveFailureMessage(error: unknown): string {
+/** The same bound as the bookmark package's own reads. */
+const BOOKMARK_MAX_BYTES = 1_048_576;
+function failureReason(error: unknown): string {
   if (error instanceof BookmarkPrivacyError) return error.message;
   if (error instanceof StorageError) {
     switch (error.code) {
@@ -30,9 +38,16 @@ function saveFailureMessage(error: unknown): string {
         return "Your pod denied the change. Check your permissions before retrying.";
       case "rate-limited":
         return "Your pod is receiving too many requests. Wait before retrying.";
+      case "precondition-failed":
+        return "This changed somewhere else first, so your change wasn't saved. The latest version is shown.";
     }
   }
-  return "Couldn't save your bookmark. The failed change was rolled back. Refresh before trying again.";
+  return "Couldn't save your change. Try again.";
+}
+function saveFailureMessage(error: unknown, { left, total }: Unsaved): string {
+  const reason = failureReason(error);
+  // The rest did change: "nothing happened" would be wrong, and doing it again finishes the job.
+  return total > 1 ? `${reason} ${left} of ${total} bookmarks were left as they were.` : reason;
 }
 export function BookmarksProvider({
   session,
@@ -44,9 +59,19 @@ export function BookmarksProvider({
   const [store, setStore] = useState<LibraryStore | null>(null);
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const accounts = useRef<AccountsContextValue | null>(null);
+  accounts.current = useOptionalAccounts();
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt explicitly retries storage discovery.
   useEffect(() => {
     let live = true;
+    const opening = accounts.current;
+    /** Whether this account is still the one chosen, even while its session has expired: that is
+     * when saves fail. The session's own `active` ends with the app, so ask the shell. */
+    const current = () => {
+      if (!opening?.active) return true;
+      const { webId, storageUrl } = opening.getActiveAccount?.() ?? {};
+      return webId === session.webId && storageUrl === session.storageUrl;
+    };
     const controller = new AbortController();
     let opened: LibraryStore | undefined;
     let off: (() => void) | undefined;
@@ -85,7 +110,54 @@ export function BookmarksProvider({
         });
         await ensureSample(session, repository);
         if (!live) return;
-        opened = createLibraryStore(repository, (error) => toast.error(saveFailureMessage(error)));
+        opened = createLibraryStore(
+          repository,
+          (error, unsaved) => {
+            const message = saveFailureMessage(error, unsaved);
+            if (!unsaved.closed) return toast.error(message);
+            // The person moved to another app. After a switch of account it is not theirs to see.
+            if (!current()) return;
+            const { text } = unsaved.closed;
+            // Signing out takes it away (`AppDraftCleanup`).
+            const id = `${UNSAVED_BOOKMARK}${session.webId}:${crypto.randomUUID()}`;
+            const copy = async (typed: string) => {
+              try {
+                if (current()) await navigator.clipboard.writeText(typed);
+                toast.dismiss(id);
+              } catch {
+                toast.error("Couldn't copy. Allow this site to use the clipboard, then try again.");
+              }
+            };
+            toast.error(`Bookmarks: ${message}`, {
+              id,
+              duration: Number.POSITIVE_INFINITY,
+              ...(text && {
+                description: "What you typed wasn't saved.",
+                action: {
+                  label: "Copy it",
+                  onClick: (event) => {
+                    // This message is the only copy, so it stays until the text is copied.
+                    event.preventDefault();
+                    void copy(text);
+                  },
+                },
+              }),
+            });
+          },
+          async (url) => {
+            try {
+              const { dataset, etag } = await storage.readRdf(url, {
+                maxBytes: BOOKMARK_MAX_BYTES,
+                revalidate: true,
+              });
+              const data = parseBookmark(url, dataset);
+              return data && { url, etag, data };
+            } catch (error) {
+              if (error instanceof StorageError && error.code === "not-found") return undefined;
+              throw error;
+            }
+          },
+        );
         setStore(opened);
         void opened.load();
         off = session.subscribe(() => {

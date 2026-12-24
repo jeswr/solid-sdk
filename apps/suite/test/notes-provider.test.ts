@@ -162,9 +162,10 @@ it("keeps acknowledged text and ETags while the provider's list refresh is defer
   await act(() => draft.flush());
   expect(getPendingDrafts(s.value.session.webId).get(original.url)).toBeUndefined();
   expect(s.value.active.loading).toBe(true);
-  expect(s.value.notes[0]?.etag).toBe(original.etag);
   expect(draft.draft).toEqual({ title: "Acknowledged", body: "New body", labels: [] });
   const acknowledged = await save.mock.results[0]?.value;
+  // The list takes the acknowledged version at once, while its own refresh is still held up.
+  expect(s.value.notes[0]).toMatchObject({ title: "Acknowledged", etag: acknowledged.etag });
   await act(() => draft.change({ body: "Next edit during refresh" }));
   await act(() => draft.flush());
   expect(save.mock.calls[1]?.[2]).toBe(acknowledged.etag);

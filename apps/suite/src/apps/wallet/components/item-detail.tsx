@@ -53,7 +53,7 @@ export function ItemDetail({
   const fields = [
     ["Valid from", item.validFrom && longDate(item.validFrom)],
     [type.dated ? "Date" : "Expires", item.expires && longDate(item.expires)],
-    ["Tags", ownTags(type, item.tags).join(", ")],
+    ["Tags", ownTags(item).join(", ")],
     ["Notes", item.notes],
   ].filter((field): field is [string, string] => !!field[1]);
   return (

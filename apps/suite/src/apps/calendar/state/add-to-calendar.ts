@@ -1,0 +1,172 @@
+// AUTHORED-BY Claude Opus 5.6
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
+import { encodeRef } from "../../../lib/refs";
+import { type CalendarEvent, calendarIO, exportICal } from "../lib/model";
+import type { CalendarAccount } from "./repository";
+import { addDays, type CalendarInfo, dateKey, localDate } from "./view";
+
+/** A dated thing in another app (a flight, a public event) offered to the person's calendar. */
+export interface CalendarEntry {
+  /** Stable IRI of the thing the entry is about. Adding it again updates that entry instead of making a second. */
+  source: string;
+  name: string;
+  /** A Date for a timed entry, "YYYY-MM-DD" for all day. An all-day `end` is the last day, inclusive. */
+  start: Date | string;
+  end?: Date | string | undefined;
+  location?: string | undefined;
+  description?: string | undefined;
+}
+
+/** The document an entry lives in, whichever calendar it is in: derived from its source alone. */
+export function entryDocumentName(source: string): string {
+  return `from-${bytesToHex(sha256(utf8ToBytes(source))).slice(0, 40)}.ttl`;
+}
+export function isEntryDocument(url: string): boolean {
+  return /\/from-[0-9a-f]{40}\.ttl$/.test(url);
+}
+
+/** The calendar event for an entry. The model's end is exclusive and must follow the start. */
+export function entryEvent(entry: CalendarEntry): CalendarEvent {
+  const text = (value: string | undefined) => value?.trim() || undefined;
+  const shared = {
+    name: entry.name.trim() || "Untitled event",
+    location: text(entry.location),
+    description: text(entry.description),
+    uid: entry.source,
+  };
+  if (typeof entry.start === "string") {
+    const last = entry.end === undefined ? entry.start : dateKey(entry.end);
+    return {
+      ...shared,
+      start: entry.start,
+      end: addDays(last < entry.start ? entry.start : last, 1),
+    };
+  }
+  // Calendar files hold whole seconds.
+  const whole = (date: Date) => new Date(Math.floor(+date / 1000) * 1000);
+  const start = whole(entry.start);
+  const end =
+    typeof entry.end === "string"
+      ? localDate(addDays(entry.end, 1))
+      : entry.end && whole(entry.end);
+  return { ...shared, start, end: end && +end > +start ? end : new Date(+start + 3600000) };
+}
+
+export interface AddedEntry {
+  url: string;
+  outcome: "added" | "updated" | "unchanged";
+  calendar: CalendarInfo;
+  start: CalendarEvent["start"];
+}
+const COMPARED = ["name", "start", "end", "location", "description"] as const;
+const same = (a: CalendarEvent, b: CalendarEvent) =>
+  COMPARED.every((key) => (a[key] ? String(a[key]) : "") === (b[key] ? String(b[key]) : ""));
+
+/** Every entry document already in the person's calendars, by its file name. */
+async function entryDocuments(
+  io: ReturnType<typeof calendarIO>,
+  calendars: readonly CalendarInfo[],
+): Promise<Map<string, { url: string; calendar: CalendarInfo }>> {
+  const lists = await Promise.all(
+    calendars.map(async (calendar) => {
+      try {
+        return (await io.listResources(calendar.container)).map((url) => ({ url, calendar }));
+      } catch (error) {
+        // A calendar without an events folder yet has nothing in it.
+        if ((error as { status?: number }).status === 404) return [];
+        throw error;
+      }
+    }),
+  );
+  return new Map(
+    lists
+      .flat()
+      .filter(({ url }) => isEntryDocument(url))
+      .map((found) => [new URL(found.url).pathname.split("/").at(-1) as string, found]),
+  );
+}
+
+export interface AddResult {
+  entries: AddedEntry[];
+  /** Names of the entries that could not be saved; adding again retries them. */
+  failed: string[];
+}
+/**
+ * Adds each entry to `target`, or brings the event made for it earlier up to date in whichever
+ * calendar it now is. The person's own reminders, time zone and calendar are kept. Entries go
+ * one at a time, and one that fails does not stop the rest.
+ */
+export async function addEntries(
+  account: CalendarAccount,
+  calendars: readonly CalendarInfo[],
+  target: CalendarInfo,
+  entries: readonly CalendarEntry[],
+): Promise<AddResult> {
+  const io = calendarIO(account.fetch, account.storageUrl);
+  const existing = await entryDocuments(io, calendars);
+  async function add(entry: CalendarEntry): Promise<AddedEntry> {
+    const event = entryEvent(entry);
+    const name = entryDocumentName(entry.source);
+    const found = existing.get(name);
+    if (!found) {
+      const url = new URL(name, target.container).href;
+      await io.saveEvent(url, { ...event, inCalendar: `${target.url}#it` }, { create: true });
+      return { url, outcome: "added", calendar: target, start: event.start };
+    }
+    const item = await io.loadEvent(found.url);
+    if (!item) throw new TypeError("The earlier entry is not a readable event");
+    const placed = { ...found, start: event.start };
+    if (same(item.data, event)) return { ...placed, outcome: "unchanged" };
+    await io.saveEvent(found.url, { ...item.data, ...event }, { etag: item.etag as string });
+    return { ...placed, outcome: "updated" };
+  }
+  const result: AddResult = { entries: [], failed: [] };
+  for (const entry of entries)
+    try {
+      result.entries.push(await add(entry));
+    } catch {
+      result.failed.push(entry.name);
+    }
+  return result;
+}
+
+/** Takes back only what this call added, and only the version that is there now. */
+export async function removeAdded(
+  account: CalendarAccount,
+  entries: readonly AddedEntry[],
+): Promise<void> {
+  const io = calendarIO(account.fetch, account.storageUrl);
+  for (const { url, outcome } of entries) {
+    if (outcome !== "added") continue;
+    try {
+      const item = await io.loadEvent(url);
+      if (item) await io.removeEvent(url, item.etag as string);
+    } catch (error) {
+      // Already gone, as after a first try that stopped half way.
+      if ((error as { status?: number }).status !== 404) throw error;
+    }
+  }
+}
+
+export function resultMessage({ entries }: AddResult): string {
+  const { length } = entries;
+  const things = length === 1 ? "" : `${length} events `;
+  const titles = [...new Set(entries.map((entry) => entry.calendar.title))].join(" and ");
+  if (entries.every((entry) => entry.outcome === "unchanged"))
+    return `${things ? `${things}already` : "Already"} in ${titles}`;
+  if (entries.some((entry) => entry.outcome === "added"))
+    return `${things ? `${things}added` : "Added"} to ${titles}`;
+  return `${things ? `${things}updated` : "Updated"} in ${titles}`;
+}
+
+/** The earliest entry, opened in the week it starts. */
+export function addedHref(entries: readonly AddedEntry[]): string {
+  const [first] = [...entries].sort((a, b) => (dateKey(a.start) < dateKey(b.start) ? -1 : 1));
+  if (!first) return "/calendar";
+  return `/calendar/week?${new URLSearchParams({ d: dateKey(first.start), event: encodeRef(first.url) })}`;
+}
+
+export function entriesICal(entries: readonly CalendarEntry[], now = new Date()): string {
+  return exportICal({ events: entries.map(entryEvent), now });
+}

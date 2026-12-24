@@ -28,6 +28,11 @@ app-owned pointer previews only. Validate the combined scene once at commit usin
 to every changed element. `duplicateElements` can receive a separate destination scene
 for paste; enforce the destination element cap before editing React state.
 
+Text in a shape is a separate element that names it in `containerId`. Change it with `setLabel`,
+call `fitLabels` and then `followArrows` after resizing a shape, and use `withoutLabels` to turn
+a hit on a label into its shape. Pictures come only from `imageSource`, which accepts raster data
+held in the scene and nothing else.
+
 Build with the package build script; typecheck includes tests. Run the package lint,
 typecheck and coverage-enabled test scripts after changes. See [README](./README.md) for
 format limits and rendering omissions.

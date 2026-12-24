@@ -2268,3 +2268,22 @@ it("keeps directly registered trackers without a .ttl suffix in a scoped family 
   const family = await tasks.listProjects(undefined, { strict: true, collection: projects });
   expect(family.map((project) => project.url).sort()).toEqual([importedUrl, inbox.url].sort());
 });
+
+// Browsers refuse a keepalive request once 64 KiB of them are being sent.
+it("lets a save outlive the page unless it is too large for the browser to keep", async () => {
+  const pod = new Pod();
+  const tasks = store(pod);
+  const project = await tasks.createProject("Home");
+  const small = await tasks.createTask(project, { title: "Pay rent", state: "open" });
+  const saves = () =>
+    pod.requests.filter((request) => request.method === "PUT" && request.url === small.url);
+  expect(saves().at(-1)?.keepalive).toBe(true);
+  const large = await tasks.updateTask(small, (task) => {
+    task.description = "a".repeat(61 * 1024);
+  });
+  expect(saves().at(-1)?.keepalive).toBeFalsy();
+  await tasks.updateTask(large, (task) => {
+    task.description = "Short again";
+  });
+  expect(saves().at(-1)?.keepalive).toBe(true);
+});

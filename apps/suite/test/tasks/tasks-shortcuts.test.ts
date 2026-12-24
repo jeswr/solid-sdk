@@ -13,7 +13,8 @@ describe("Tasks shortcuts", () => {
     ["Enter", { type: "open" }],
     [" ", { type: "select" }],
     ["x", { type: "select" }],
-    ["e", { type: "edit" }],
+    ["e", { type: "complete" }],
+    ["F2", { type: "edit" }],
     ["Escape", { type: "clear" }],
     ["d", { type: "due" }],
     ["l", { type: "labels" }],
@@ -23,7 +24,7 @@ describe("Tasks shortcuts", () => {
     ["v", { type: "project" }],
     ["Delete", { type: "delete" }],
     ["Backspace", { type: "delete" }],
-    ["t", { type: "reschedule", days: 0 }],
+    ["t", { type: "due" }],
     ["m", { type: "reschedule", days: 1 }],
     ["w", { type: "reschedule", days: 7 }],
     ...[1, 2, 3, 4].map((level): [string, { type: string; level: number }] => [
@@ -31,8 +32,7 @@ describe("Tasks shortcuts", () => {
       { type: "priority", level },
     ]),
   ])("maps %s", (key, expected) => expect(tasksCommand({ key: key as string })).toEqual(expected));
-  it("completes a nonempty selection; ignores composing/editable/modifier keys and unrelated shortcuts", () => {
-    expect(tasksCommand({ key: "e" }, true)).toEqual({ type: "complete" });
+  it("ignores composing/editable/modifier keys and unrelated shortcuts", () => {
     for (const input of [
       { key: "e", editable: true },
       { key: "e", isComposing: true },

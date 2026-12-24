@@ -69,7 +69,7 @@ async function fixture(html = "<p>Body</p>") {
     session: { fetch: fetchImpl, storageUrl: POD, webId: `${POD}#me` },
     store,
     refresh,
-    prefs: { pinned: [], colours: {} },
+    prefs: { pinned: [], colours: {}, view: "grid", order: [], showTicked: false },
     pin: vi.fn(),
     colour: vi.fn(),
     closeNote: vi.fn(),
@@ -305,14 +305,7 @@ it.each([
   expect(mocks.editor?.getHTML()).toContain('alt="Updated bird"');
   await act(() => mocks.editor?.commands.setNodeSelection(imagePosition));
 
-  await act(() =>
-    button("More").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })),
-  );
-  const remove = Array.from(document.querySelectorAll('[role="menuitem"]')).find(
-    (item) => item.textContent === "Remove image",
-  );
-  expect(remove).toBeDefined();
-  await click(remove as Element);
+  await click(button("Remove image"));
   expect(mocks.editor?.getHTML()).not.toContain("<img");
   await ui.unmount();
 });

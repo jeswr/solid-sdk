@@ -25,10 +25,10 @@
   },
   "release": {
     "ontology": "https://jeswr.org/ns/wallet",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "sha256": {
-      "ontology.ttl": "c12bd97c216e8861ca6e7b0f7aa471cda7f73ffa88955f116f045a994d35e8ef",
-      "ontology.shacl.ttl": "c5f23f64cc62d9368bd33cbbe762af3397f963489eb62587e30e3eb15dd91801"
+      "ontology.ttl": "fd74e9b90b1f6f3f0a63398586b71006fb3f198c8e27a41b485537d7cf55a4d6",
+      "ontology.shacl.ttl": "9bd9b575117b322ea5db00397c71d95ab93efd2bc8770ed950aaad19e3d74fc7"
     }
   }
 }

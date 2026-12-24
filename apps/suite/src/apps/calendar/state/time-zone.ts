@@ -92,7 +92,7 @@ function differenceText(minutes: number): string {
   return `${amount} ${minutes > 0 ? "ahead" : "behind"}`;
 }
 
-const wallFormat = new Intl.DateTimeFormat("en-GB", {
+const wallFormat = new Intl.DateTimeFormat(undefined, {
   timeZone: "UTC",
   weekday: "short",
   day: "numeric",
@@ -100,7 +100,7 @@ const wallFormat = new Intl.DateTimeFormat("en-GB", {
   hour: "2-digit",
   minute: "2-digit",
 });
-const timeFormat = new Intl.DateTimeFormat("en-GB", {
+const timeFormat = new Intl.DateTimeFormat(undefined, {
   timeZone: "UTC",
   hour: "2-digit",
   minute: "2-digit",

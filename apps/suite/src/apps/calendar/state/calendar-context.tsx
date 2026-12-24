@@ -33,10 +33,11 @@ import {
   eventMutations,
   loadRange,
 } from "./repository";
+import { selectionHref } from "./selection";
 import {
+  browserWeekStart,
   type CalendarInfo,
   type CalendarView,
-  defaultWeekStart,
   loadWindow,
   localDate,
   type Occurrence,
@@ -46,6 +47,7 @@ import {
   rangeKey,
   readPreferences,
   reconcileOccurrence,
+  storedPreferences,
 } from "./view";
 
 type CalendarsState =
@@ -84,9 +86,22 @@ interface CalendarContextValue {
   selected: Occurrence | undefined;
   focusRequest: { current: { view: CalendarView; date: string; slot: number } | undefined };
   openEvent: (event: Occurrence, trigger: HTMLElement, day?: HTMLElement) => void;
+  /** Follow the address: open or close an event without changing the address or the focus. */
+  showEvent: (event: Occurrence | undefined) => void;
   closeEvent: () => void;
   eventTrigger: RefObject<HTMLElement | null>;
   reconcile: (events: Occurrence[], from: string, to: string, failedCalendars: string[]) => void;
+}
+/** How long "Saved" stays on screen after the last change reached the pod. */
+const SAVED_FOR = 3000;
+/** Next's router follows the History API, so Back, reload and shared links keep the open event. */
+function writeSelection(occurrence: Occurrence | undefined) {
+  const { location, history } = window;
+  const next = selectionHref(location.href, occurrence);
+  if (next === `${location.pathname}${location.search}${location.hash}`) return;
+  // Opening is a step to go Back from; moving on to another event, or closing, is not.
+  const opened = new URLSearchParams(location.search).has("event");
+  history[occurrence && !opened ? "pushState" : "replaceState"](null, "", next);
 }
 const Context = createContext<CalendarContextValue | undefined>(undefined);
 function SessionCalendarProvider({
@@ -134,6 +149,17 @@ function SessionCalendarProvider({
     return () => setPreviews((current) => current.filter((item) => item !== write));
   }, []);
   const [syncStatus, setSyncStatus] = useState("");
+  const savedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(savedTimer.current), []);
+  // Nothing is said until there is something to save; "Saved" then stays only for a moment.
+  const reportSaving = useCallback((waiting: number, offline: boolean) => {
+    clearTimeout(savedTimer.current);
+    setSyncStatus((current) => {
+      if (waiting) return offline ? "Saved on this device, will sync" : "Saving…";
+      return current && "Saved";
+    });
+    if (!waiting) savedTimer.current = setTimeout(() => setSyncStatus(""), SAVED_FOR);
+  }, []);
   const calendarRef = useRef(calendars);
   calendarRef.current = calendars;
   const [selected, setSelected] = useState<Occurrence>();
@@ -155,21 +181,20 @@ function SessionCalendarProvider({
     setRevision((n) => n + 1);
   }, [cache]);
   useEffect(() => {
-    const locale = new Intl.Locale(navigator.language);
     let raw: string | null = null;
     try {
       raw = localStorage.getItem(preferencesKey(session.webId));
     } catch {
       /* Private browsing can disable preferences. */
     }
-    updatePrefs(readPreferences(raw, defaultWeekStart(locale)));
+    updatePrefs(readPreferences(raw, browserWeekStart(navigator.languages)));
   }, [session.webId]);
   const setPrefs = useCallback(
     (update: (value: Preferences) => Preferences) => {
       updatePrefs((current) => {
         const next = update(current);
         try {
-          localStorage.setItem(preferencesKey(session.webId), JSON.stringify(next));
+          localStorage.setItem(preferencesKey(session.webId), storedPreferences(next));
         } catch {
           /* In-memory preferences remain usable. */
         }
@@ -247,9 +272,7 @@ function SessionCalendarProvider({
         mutate,
         (entries, offline) => {
           setQueuedWrites(entries);
-          setSyncStatus(
-            entries.length ? (offline ? "Saved on this device, will sync" : "Saving…") : "Saved",
-          );
+          reportSaving(entries.length, offline);
         },
         (write) => {
           const current = calendarRef.current;
@@ -263,7 +286,7 @@ function SessionCalendarProvider({
           notice: (message) => toast(message),
         },
       ),
-    [session, mutate],
+    [session, mutate, reportSaving],
   );
   const ready = calendars.status === "ready";
   useEffect(() => {
@@ -306,14 +329,18 @@ function SessionCalendarProvider({
       trigger.current = element;
       returnDay.current = day ?? element.closest<HTMLElement>("[data-day]");
       select(event);
+      writeSelection(event);
     },
     [select],
   );
   useEffect(() => {
-    if (selected && prefs.hidden.includes(selected.calendar.url)) select(undefined);
+    if (!selected || !prefs.hidden.includes(selected.calendar.url)) return;
+    select(undefined);
+    writeSelection(undefined);
   }, [selected, prefs.hidden, select]);
   const closeEvent = useCallback(() => {
     select(undefined);
+    writeSelection(undefined);
     requestAnimationFrame(() => {
       const day = returnDay.current;
       const fallback = day?.isConnected
@@ -360,6 +387,7 @@ function SessionCalendarProvider({
         selected,
         focusRequest,
         openEvent,
+        showEvent: select,
         closeEvent,
         eventTrigger: trigger,
         reconcile,

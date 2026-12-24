@@ -60,9 +60,25 @@ export interface RecipeStore {
   /** Settles, never rejects, once `registrationError` is final. */
   registration?: Promise<void>;
   list(): Promise<RecipeListing>;
-  create(data: RecipeData, name?: string): Promise<RecipeRecord>;
+  /** `original` puts a deleted recipe back as it was, if the pod gives it its old address. */
+  create(data: RecipeData, name?: string, original?: DeletedRecipe): Promise<RecipeRecord>;
   update(record: RecipeRecord, data: RecipeData): Promise<RecipeRecord>;
   savePlan(data: MealPlanData, previous?: PlanRecord): Promise<PlanRecord>;
+  /** Delete the version that was read. A recipe that is already gone counts as deleted. */
+  remove(record: RecipeRecord): Promise<DeletedRecipe | undefined>;
+  /** Whether a recipe's picture is in this pod, so that showing it contacts nobody else. */
+  ownsPicture(url: string): boolean;
+  /** Store a picture privately beside the recipes and return its address. */
+  addPicture(picture: Blob): Promise<string>;
+  readPicture(url: string): Promise<Blob>;
+  /** Delete a picture that this store added. Any other address is left alone. */
+  removePicture(url: string): Promise<void>;
+}
+
+/** A deleted recipe's document, which can hold more than this package understands. */
+export interface DeletedRecipe {
+  url: string;
+  body: string;
 }
 
 export class RecipePrivacyError extends Error {
@@ -85,6 +101,16 @@ function boundedDocument(body: string): string {
     throw new RangeError("Recipe or meal plan exceeds the 1 MiB limit");
   return body;
 }
+const MAX_PICTURE_BYTES = 10 * 1_048_576;
+/** Formats that every browser decodes as an image and none treats as a document. */
+const PICTURE_TYPES = new Map([
+  ["image/webp", "webp"],
+  ["image/jpeg", "jpg"],
+  ["image/png", "png"],
+  ["image/gif", "gif"],
+  ["image/avif", "avif"],
+]);
+const PICTURES = "https://jeswr.org/ns/recipe#PictureCollection";
 const MAX_LIST_BYTES = 4_000_000;
 const READ_TIMEOUT_MS = 10_000;
 const READ_CONCURRENCY = 8;
@@ -282,6 +308,46 @@ export function recipeStore(
     await requirePrivate(storage, parent, ownerWebId);
     await requirePrivate(storage, url, ownerWebId);
   }
+  let pictures: string | undefined;
+  /** The folder that holds the pictures, inside the recipes folder so that it shares its access. */
+  async function pictureContainer(create: boolean): Promise<string | undefined> {
+    if (pictures) return pictures;
+    const conventional = new URL("pictures/", container).href;
+    const verified = async (url: string) => {
+      const head = await storage.head(url, { revalidate: true });
+      if (head.url !== url || head.kind !== "container" || head.parent !== container)
+        throw new StorageError("scope", { method: "PUT", url });
+      return url;
+    };
+    if (storage.protocol === "solid") {
+      try {
+        pictures = await verified(conventional);
+        return pictures;
+      } catch (error) {
+        if (!missing(error)) throw error;
+      }
+    } else {
+      for await (const entry of storage.listAll(container, { maxBytes: MAX_LIST_BYTES }))
+        if (entry.kind === "container" && entry.types.includes(PICTURES)) {
+          pictures = await verified(entry.url);
+          return pictures;
+        }
+    }
+    if (!create) return undefined;
+    try {
+      const made = await storage.create(container, null, {
+        name: "pictures",
+        kind: "container",
+        links: [{ rel: "type", target: PICTURES }],
+      });
+      pictures = made.url;
+    } catch (error) {
+      // Another tab made it first.
+      if (storage.protocol !== "solid" || !conflict(error)) throw error;
+      pictures = await verified(conventional);
+    }
+    return pictures;
+  }
   function rememberRecipe(url: string) {
     recipeVersion++;
     knownRecipes.add(recipeSubject(url));
@@ -326,7 +392,7 @@ export function recipeStore(
         knownRecipes = new Set(recipes.map((recipe) => recipeSubject(recipe.url)));
       return { recipes, plans, skipped };
     },
-    async create(data, name) {
+    async create(data, name, original) {
       validateRecipe(data);
       const key = JSON.stringify([
         name,
@@ -364,7 +430,9 @@ export function recipeStore(
       const ifMatch = validator(current.etag);
       if (reservation.etag !== null && reservation.etag !== ifMatch) throw stale(url);
       reservation.etag = ifMatch;
-      const body = boundedDocument(await serializeRecipe(url, data));
+      const body = boundedDocument(
+        original?.url === url ? original.body : await serializeRecipe(url, data),
+      );
       const parsed = await parseRecipe(url, body);
       if (!parsed) throw new Error("Couldn't prepare the recipe");
       reservation.attemptedBody = body;
@@ -396,6 +464,78 @@ export function recipeStore(
       const written = await storage.write(url, body, { ifMatch, contentType: "text/turtle" });
       rememberRecipe(url);
       return { url, etag: receipt(written), data: parsed };
+    },
+    async remove({ url, etag }) {
+      const ifMatch = validator(etag);
+      let deleted: DeletedRecipe | undefined;
+      try {
+        await checkResource(storage, url, [container]);
+        const current = await read(url);
+        await storage.delete(url, { ifMatch });
+        if (current.etag === ifMatch && /^text\/turtle\b/i.test(current.contentType))
+          deleted = { url, body: current.body };
+      } catch (error) {
+        if (!missing(error)) throw error;
+      }
+      recipeVersion++;
+      knownRecipes.delete(recipeSubject(url));
+      return deleted;
+    },
+    ownsPicture: (url) => URL.canParse(url) && storage.isWithinStorage(url),
+    async addPicture(picture) {
+      const extension = PICTURE_TYPES.get(picture.type);
+      if (!extension) throw new TypeError("Choose a JPEG, PNG, WebP, GIF or AVIF picture");
+      if (picture.size > MAX_PICTURE_BYTES) throw new RangeError("Choose a picture under 10 MB");
+      await requirePrivate(storage, container, ownerWebId);
+      const folder = (await pictureContainer(true)) as string;
+      await requirePrivate(storage, folder, ownerWebId);
+      // The empty file is proved private before the picture itself is sent.
+      const { url } = await storage.create(folder, null, {
+        name: `${crypto.randomUUID()}.${extension}`,
+        contentType: picture.type,
+      });
+      try {
+        await checkWrite(url, [folder]);
+        const head = await storage.head(url, { revalidate: true });
+        await storage.write(url, picture, {
+          contentType: picture.type,
+          ifMatch: validator(head.etag),
+        });
+      } catch (error) {
+        await storage
+          .head(url, { revalidate: true })
+          .then(({ etag }) => storage.delete(url, { ifMatch: validator(etag) }))
+          .catch(() => {});
+        throw error;
+      }
+      return url;
+    },
+    async readPicture(url) {
+      if (!URL.canParse(url) || !safeDocument(storage, url))
+        throw new StorageError("scope", { method: "GET", url });
+      const result = await storage.read(url, {
+        accept: "image/*",
+        maxBytes: MAX_PICTURE_BYTES,
+        signal: AbortSignal.timeout(READ_TIMEOUT_MS),
+      });
+      const type = (result.contentType ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+      if (!PICTURE_TYPES.has(type)) {
+        await result.body?.cancel();
+        throw new StorageError("unsupported", { method: "GET", url });
+      }
+      return new Blob([await result.blob()], { type });
+    },
+    async removePicture(url) {
+      const folder = URL.canParse(url) && (await pictureContainer(false));
+      if (!folder) return;
+      try {
+        const { etag } = await storage.head(url, { revalidate: true });
+        await checkResource(storage, url, [folder]);
+        await storage.delete(url, { ifMatch: validator(etag) });
+      } catch (error) {
+        const elsewhere = error instanceof StorageError && error.code === "scope";
+        if (!missing(error) && !elsewhere) throw error;
+      }
     },
     async savePlan(data, previous) {
       // Check dates before reserving a pod resource and use the canonical week as the key.

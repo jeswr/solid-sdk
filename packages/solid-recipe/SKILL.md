@@ -1,9 +1,10 @@
 ---
 name: solid-recipe
-description: Use when reading or writing Solid recipes and weekly meal plans through @jeswr/solid-recipe, changing its generated profile, importing schema.org JSON-LD, scaling ingredients or formatting cooking durations.
+description: Use when reading or writing Solid recipes and weekly meal plans through @jeswr/solid-recipe, changing its generated profile, importing schema.org JSON-LD, storing recipe pictures, scaling or converting ingredients, building shopping lists, finding timers in method steps or formatting cooking durations.
 ---
 <!-- AUTHORED-BY Codex (GPT-6.1 Sol) -->
 <!-- AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY Claude Opus 5.6 -->
 
 # Solid recipe model
 
@@ -42,8 +43,18 @@ network-free. Keep the input and traversal bounds. `durationMinutes` accepts
 nonnegative fixed cooking durations in XSD lexical form; only seconds may be
 fractional. `durationFromMinutes` normalises numeric form input into whole hours,
 minutes and decimal seconds at microsecond precision. `normalizeDuration` omits
-invalid, unsupported or unsafe-size optional imports. `scaleIngredient` affects
-only an initial quantity or range.
+invalid, unsupported or unsafe-size optional imports.
+
+`formatIngredient` scales and converts the amounts in a line, `shoppingList` adds them
+up across recipes, `findTimers` finds waits and `ingredientsInStep` matches a step to its
+ingredients. They read stored text and store nothing. Never convert between weight and
+volume.
+
+Pictures live in `recipes/pictures/` through `addPicture`, `readPicture` and
+`removePicture`. Keep the order in `addPicture`: an empty file, proof that it is
+owner-only, then the content. Check `ownsPicture(url)` before showing an `image` without
+asking: any other address belongs to another website. `remove(record)` needs a strong ETag
+and leaves plans and pictures to the caller.
 
 `openRecipeStore` uses fixed container names and optional private Type Index
 registration on Solid. `deferRegistration: true` opens without waiting for that;
