@@ -111,6 +111,8 @@ export function appItemPage(iri: string, storageUrl: string): AppItemPage | unde
     case "trips":
       if (direct) return page(tripHref(url));
       return section === "reservations" && item ? page(bookingHref(url)) : page();
+    case "wallet":
+      return direct ? page(query("/wallet", "card", section)) : page();
     case "whiteboard":
       return direct ? page(boardHref(url)) : page();
     default:

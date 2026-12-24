@@ -190,3 +190,68 @@ it("tells a link from chance the same way for one pair as among many", () => {
   expect(beyondChance(rough, coefficient as number, 1)).toBe(true);
   expect(beyondChance(rough, coefficient as number, 1e6)).toBe(false);
 });
+
+describe("things that changed together only once", () => {
+  /** Days that go their own way, the same ones for each seed. */
+  const noise = (seed: number) => {
+    let state = seed;
+    const next = () => {
+      // Mulberry32: two seeds give two series that have nothing to do with each other.
+      state = (state + 0x6d2b79f5) | 0;
+      let mixed = Math.imul(state ^ (state >>> 15), 1 | state);
+      mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
+      return (((mixed ^ (mixed >>> 14)) >>> 0) + 0.5) / 4294967296;
+    };
+    return () => Math.sqrt(-2 * Math.log(next())) * Math.cos(2 * Math.PI * next());
+  };
+  const Runs = 100;
+  /** How many of a hundred unrelated pairs are called linked when both also have `extra`. */
+  const claimed = (length: number, extra: (i: number, side: "x" | "y") => number) => {
+    let count = 0;
+    for (let run = 0; run < Runs; run++) {
+      const [a, b] = [noise(run * 7919 + 1), noise(run * 104729 + 2)];
+      const pairs = Array.from({ length }, (_, i) => ({
+        day: shiftDay("2026-01-01", i),
+        x: a() + extra(i, "x"),
+        y: b() + extra(i, "y"),
+      }));
+      const { coefficient } = pearson(
+        pairs.map((p) => p.x),
+        pairs.map((p) => p.y),
+      );
+      if (Math.abs(coefficient as number) >= 0.3 && beyondChance(pairs, coefficient as number, 108))
+        count++;
+    }
+    return count;
+  };
+  it.each([60, 120])("rarely links two that stepped up once, over %i days", (length) => {
+    for (const size of [4, 8, 10])
+      for (const apart of [0, 1, 2]) {
+        const at = Math.floor(length * 0.45);
+        const step = claimed(length, (i, side) =>
+          i >= at + (side === "y" ? apart : 0) ? size : 0,
+        );
+        expect(step, `${size} up, ${apart} days apart`).toBeLessThanOrEqual(5);
+      }
+  });
+  it("rarely links two that were both unusual for one spell", () => {
+    for (const days of [5, 14])
+      expect(
+        claimed(90, (i) => (i >= 30 && i < 30 + days ? 5 : 0)),
+        `${days} days`,
+      ).toBeLessThan(10);
+  });
+  it("still finds what goes together day by day, also across a step", () => {
+    let found = 0;
+    for (let run = 0; run < Runs; run++) {
+      const [a, b] = [noise(run * 7919 + 1), noise(run * 104729 + 2)];
+      const pairs = Array.from({ length: 90 }, (_, i) => {
+        const x = a();
+        const step = i >= 40 ? 3 : 0;
+        return { day: shiftDay("2026-01-01", i), x: x + step, y: x + 0.7 * b() + step };
+      });
+      if (beyondChance(pairs, 0.8, 108)) found++;
+    }
+    expect(found).toBeGreaterThan(95);
+  });
+});
