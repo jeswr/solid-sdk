@@ -141,7 +141,8 @@ test("a reading with a date alone shows no time, and is exported with none", asy
   await ready(page, "/health/m/weight", "Weight");
   const entry = page.locator(".hlt-entry").filter({ hasText: "70.3 kg" });
   await expect(entry).toContainText("Time not recorded");
-  await expect(entry).toContainText("30 Oct");
+  // The day is written the reader's way: "Fri 30 Oct" or "Fri, Oct 30".
+  await expect(entry).toContainText(/Fri,? (?:30 Oct|Oct 30)/);
   await expect(entry).not.toContainText("12:00");
   await ready(page, "/health/export", "Export");
   const downloading = page.waitForEvent("download");
