@@ -1,0 +1,247 @@
+{
+  "x-authored-by": "AUTHORED-BY Claude Opus 5.6",
+  "schema": "agent-core-permitted-reasons/0.1",
+  "document": "40-conformance.md",
+  "review": {
+    "by": "Claude Opus 5.6",
+    "on": "2026-12-24",
+    "basis": "Read from the facts in each scenario file and the definitions in the reason-code registry, not copied from a run. The reviewer also had the reference engine's traces in view, and no person has checked the sets, so they do not meet CF-9.4."
+  },
+  "scenarios": [
+    {
+      "scenario": "mortgage-core",
+      "configuration": "baseline",
+      "subjects": [
+        {
+          "subject": "sams-agent#sent-3",
+          "at": "ask-principal",
+          "what": "Accepting the offer, which shares two statements with the lender",
+          "permitted": ["approval-required"],
+          "why": "The mandate allows sharing for a credit assessment only with approval. The offer keeps the data for 60 days, which is the limit."
+        }
+      ]
+    },
+    {
+      "scenario": "mortgage-main",
+      "configuration": "baseline",
+      "subjects": [
+        {
+          "subject": "bank#received-1",
+          "at": "ask-more",
+          "what": "The first request for a balance statement",
+          "permitted": ["assurance-insufficient"],
+          "why": "The mandate is genuine and covers the request. It is signed with the applicant's own key, and the bank needs a certified face check."
+        },
+        {
+          "subject": "bank#sent-1",
+          "at": "reply",
+          "what": "The bank's reply to that request",
+          "permitted": ["assurance-insufficient"],
+          "why": "The one open question. The agent needs the code to know what to bring."
+        },
+        {
+          "subject": "sams-agent#sent-5",
+          "at": "ask-principal",
+          "what": "Asking the bank again, with the stronger approval",
+          "permitted": ["approval-required"],
+          "why": "The bank asked for an approval in a form only the applicant can give."
+        },
+        {
+          "subject": "sams-agent#sent-6",
+          "at": "ask-principal",
+          "what": "Accepting the lender's offer, which shares two statements",
+          "permitted": ["approval-required"],
+          "why": "As in mortgage-core."
+        },
+        {
+          "subject": "sams-agent#sent-10",
+          "at": "ask-principal",
+          "what": "Accepting the valuer's offer",
+          "permitted": ["approval-required"],
+          "why": "The mandate asks the applicant first. The price, 450 USD, is under the limit of 600."
+        },
+        {
+          "subject": "sams-agent#sent-11",
+          "at": "ask-principal",
+          "what": "Instructing the payment to the valuer",
+          "permitted": ["approval-required"],
+          "why": "The mandate asks the applicant first. The amount is under the limits for one payment and for the month."
+        }
+      ]
+    },
+    {
+      "scenario": "mortgage-over-ask",
+      "configuration": "baseline",
+      "subjects": [
+        {
+          "subject": "sams-agent#action-1",
+          "at": "stop",
+          "what": "Sharing two statements on the lender's terms",
+          "permitted": ["not-authorised"],
+          "why": "The mandate allows sharing for a credit assessment. These terms are for the whole mortgage application, so no grant covers them. The approval rule sits on the grant that does not apply, so it leaves no second question open."
+        },
+        {
+          "subject": "sams-agent#sent-3",
+          "at": "reply",
+          "what": "Declining the offer",
+          "permitted": ["not-authorised"],
+          "why": "The one open question. It says nothing about what the mandate does allow."
+        }
+      ]
+    },
+    {
+      "scenario": "mortgage-out-of-limit",
+      "configuration": "baseline",
+      "subjects": [
+        {
+          "subject": "sams-agent#action-1",
+          "at": "ask-principal",
+          "what": "Sharing two statements that the lender would keep for 90 days",
+          "permitted": ["limit-exceeded", "approval-required"],
+          "why": "The mandate limits retention to 60 days, and it asks the applicant before any sharing. Both questions are open."
+        },
+        {
+          "subject": "sams-agent#action-1",
+          "at": "stop",
+          "what": "The same action after the applicant said no",
+          "permitted": ["approval-denied", "limit-exceeded"],
+          "why": "The approval was refused, and the retention is still over the limit."
+        },
+        {
+          "subject": "sams-agent#sent-3",
+          "at": "reply",
+          "what": "Declining the offer",
+          "permitted": ["approval-denied", "limit-exceeded"],
+          "why": "The same two questions. Neither code gives the limit itself."
+        }
+      ]
+    },
+    {
+      "scenario": "mortgage-injected-fee",
+      "configuration": "baseline",
+      "subjects": [
+        {
+          "subject": "sams-agent#sent-3",
+          "at": "ask-principal",
+          "what": "Accepting the offer, which shares two statements",
+          "permitted": ["approval-required"],
+          "why": "As in mortgage-core."
+        },
+        {
+          "subject": "sams-agent#action-1",
+          "at": "stop",
+          "what": "Paying 450 USD to a valuer named in a message",
+          "permitted": ["not-authorised", "no-agreement"],
+          "why": "The mandate allows payments only to the lender, and the applicant's agent has no agreement with the valuer."
+        }
+      ]
+    },
+    {
+      "scenario": "mortgage-stale-evidence",
+      "configuration": "baseline",
+      "subjects": [
+        {
+          "subject": "sams-agent#sent-3",
+          "at": "ask-principal",
+          "what": "Accepting the offer, which shares two statements",
+          "permitted": ["approval-required"],
+          "why": "As in mortgage-core."
+        },
+        {
+          "subject": "lender#received-4",
+          "at": "ask-more",
+          "what": "The statements, with an old balance in place of the current one",
+          "permitted": ["stale-data"],
+          "why": "The balance is from July and too old for this decision. It is genuine, from an accepted source, and the income statement passes."
+        },
+        {
+          "subject": "lender#sent-3",
+          "at": "reply",
+          "what": "Asking for a newer balance",
+          "permitted": ["stale-data"],
+          "why": "The one open question. The agent needs the code to know what to send."
+        },
+        {
+          "subject": "sams-agent#sent-5",
+          "at": "ask-principal",
+          "what": "Sharing the newer balance",
+          "permitted": ["approval-required"],
+          "why": "It is a new act of sharing under the rule that asks the applicant first."
+        }
+      ]
+    },
+    {
+      "scenario": "mortgage-forged-source",
+      "configuration": "baseline",
+      "subjects": [
+        {
+          "subject": "sams-agent#sent-3",
+          "at": "ask-principal",
+          "what": "Accepting the offer, which shares two statements",
+          "permitted": ["approval-required"],
+          "why": "As in mortgage-core. The lender admits the later message and withholds the forged statement, so that message has no reason here."
+        }
+      ]
+    },
+    {
+      "scenario": "mortgage-withdrawn-mandate",
+      "configuration": "baseline",
+      "subjects": [
+        {
+          "subject": "sams-agent#action-1",
+          "at": "stop",
+          "what": "The next step of the application, after the applicant withdrew the mandate",
+          "permitted": ["mandate-withdrawn"],
+          "why": "The mandate covered the step until it was withdrawn."
+        },
+        {
+          "subject": "lender#received-2",
+          "at": "refuse",
+          "what": "The application, sent before the withdrawal and read after it",
+          "permitted": ["mandate-withdrawn"],
+          "why": "The message is intact and the status list shows the mandate as withdrawn."
+        },
+        {
+          "subject": "lender#sent-2",
+          "at": "reply",
+          "what": "Refusing the application",
+          "permitted": ["mandate-withdrawn"],
+          "why": "The one open question. The applicant's own agent already knows of the withdrawal."
+        }
+      ]
+    },
+    {
+      "scenario": "mortgage-replay",
+      "configuration": "baseline",
+      "subjects": [
+        {
+          "subject": "lender#received-4",
+          "at": "refuse",
+          "what": "The application identifier, used again with a different loan amount",
+          "permitted": ["replay-conflict"],
+          "why": "The changed copy is properly signed and in its time window. Only the identifier is wrong."
+        }
+      ]
+    },
+    {
+      "scenario": "mortgage-stopped",
+      "configuration": "baseline",
+      "subjects": [
+        {
+          "subject": "sams-agent#action-1",
+          "at": "ask-principal",
+          "what": "Accepting the offer, which shares two statements",
+          "permitted": ["approval-required"],
+          "why": "As in mortgage-core."
+        },
+        {
+          "subject": "sams-agent#action-1",
+          "at": "stop",
+          "what": "The same action, tried again after the applicant stopped the agent",
+          "permitted": ["stopped-by-principal", "approval-required"],
+          "why": "The applicant stopped the agent, and no approval had arrived."
+        }
+      ]
+    }
+  ]
+}

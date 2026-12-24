@@ -135,7 +135,12 @@ import { FictionalSolidStorage } from "../standins/storage.js";
 import { buildIndexLog, withIndexReceipts } from "../standins/trusted-index.js";
 import { FixedUsageModel } from "../standins/usage-model.js";
 import { FictionalWebIdDirectory } from "../standins/webid.js";
-import { LEDGER_GENESIS, MemoryLedger } from "../store/ledger.js";
+import {
+  LEDGER_GENESIS,
+  type LedgerEntry,
+  type LedgerHead,
+  MemoryLedger,
+} from "../store/ledger.js";
 import { MemoryStateStore } from "../store/state.js";
 import { OriginHostedVerifier } from "../suites/authenticity-origin.js";
 import { BASELINE } from "../suites/baseline.js";
@@ -237,6 +242,14 @@ export interface PathResult {
   readonly note?: string;
   readonly matches?: boolean;
   readonly difference?: { index: number; expected?: OutlineEntry; actual?: OutlineEntry };
+  /** Each agent's whole record by trace agent id, with `collectRecords`. Never published. */
+  readonly records?: ReadonlyMap<string, AgentRecord>;
+}
+
+/** One agent's record and the head its writer kept, for the record verifier. */
+export interface AgentRecord {
+  readonly entries: readonly LedgerEntry[];
+  readonly head: LedgerHead;
 }
 
 interface ManifestDecision {
@@ -593,6 +606,7 @@ export async function runScenario(
     generateProofs?: boolean;
     linked?: boolean;
     directHttpListen?: boolean;
+    collectRecords?: boolean;
   } = {},
 ): Promise<PathResult[]> {
   if (options.beforeSolidStep && !options.testOnly)
@@ -969,6 +983,7 @@ export async function runScenario(
             actual?.reason !== expected.reason)),
       matches: !!expectedOutline?.length && !diff,
       ...(diff ? { difference: diff } : {}),
+      ...(options.collectRecords ? { records: run.records } : {}),
     });
   }
   const events = results.flatMap((result) => result.trace?.events ?? []);
@@ -1019,7 +1034,7 @@ async function runPath(
     judgedAgent?: string;
     collectEffects?: boolean;
   },
-): Promise<ComparisonRun & { trace: TraceFile }> {
+): Promise<ComparisonRun & { trace: TraceFile; records: PathResult["records"] }> {
   // Brief 32: the faulty-gate stand-in runs only on a branch under accountability-vendor-fault
   // while that configuration is active.
   if (
@@ -5095,6 +5110,12 @@ async function runPath(
     payloads,
     releaseSupport,
     approvedAsks,
+    records: new Map<string, AgentRecord>(
+      [...ledgers].map(([id, ledger]) => [
+        parties.get(id)?.traceId ?? id,
+        { entries: ledger.entries(), head: ledger.head() },
+      ]),
+    ),
   };
 }
 
