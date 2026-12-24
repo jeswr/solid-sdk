@@ -461,6 +461,22 @@ In Drive, a workbook container appears as one Spreadsheet using its metadata tit
 and opens in Sheets. Drive keeps recursive trash/delete, but hides folder rename/move
 because those operations cannot safely preserve the workbook’s title and editor scope.
 
+## Screen readers and the keyboard
+
+Univer draws the cells on a canvas, so the grid says what is selected through one live region.
+`lib/engine/speech.ts` holds the wording, `speaker.ts` reads the selection from the engine and
+speaks once it has been still for 120 ms, and `keyboard.ts` handles the way in and out. The
+region is assertive, so each move replaces the last; a polite one would read out every cell
+passed. Someone else's edits are not spoken.
+
+Tab moves between cells. Escape, when no cell is being edited, hands the next Tab or Shift+Tab to
+the page: forward to the charts and sheet tabs, back to the name box and toolbar. The sheet's
+canvas is the grid's one place in the Tab order, and the engine passes focus on from it to the
+hidden element that takes the typing. The engine also takes focus back from its own buttons;
+`keyboard.ts` stops that when they were reached by keyboard. Ctrl+Alt+Shift+C and
+Ctrl+Alt+Shift+R read the heading of the active cell's column and row. `names.ts` names the
+controls that Univer leaves without a name.
+
 ## Import, export and offline copies
 
 CSV import (the editor's File → Import CSV, the sidebar's Import file and

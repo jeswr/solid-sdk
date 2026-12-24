@@ -28,6 +28,7 @@ import type { WorkbookCollaboration } from "./collaboration/persistence";
 import type { DraftAnchor } from "./comments/anchors";
 import type { CellAnchor } from "./comments/selector";
 import type { NumberFormat, SheetAction } from "./engine/commands";
+import type { Speech } from "./engine/speaker";
 import type { Snapshot } from "./model/snapshot";
 import type { StructuralEdit } from "./refs/model";
 
@@ -470,6 +471,8 @@ export interface MountEngineOptions {
   readonly compact: boolean;
   /** A link the user entered was refused: only web and email addresses are accepted. */
   readonly onLinkRefused?: () => void;
+  /** Where what a screen reader should say goes. Left out, the grid says nothing. */
+  readonly speech?: Speech;
 }
 
 export type MountEngine = (

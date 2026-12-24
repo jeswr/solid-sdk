@@ -6,7 +6,9 @@
 import { SHEET_PALETTE } from "@jeswr/solid-sheets";
 import {
   CanceledError,
+  FOCUSING_UNIVER_EDITOR,
   ICommandService,
+  IContextService,
   InterceptorEffectEnum,
   IUndoRedoService,
   Rectangle,
@@ -16,6 +18,7 @@ import UniverPresetSheetsConditionalFormattingEnUS from "@univerjs/preset-sheets
 import {
   IEditorBridgeService,
   ILayoutService,
+  KeyCode,
   UniverSheetsCorePreset,
 } from "@univerjs/preset-sheets-core";
 import UniverPresetSheetsCoreEnUS from "@univerjs/preset-sheets-core/locales/en-US";
@@ -90,7 +93,9 @@ import { renameSheetReferences } from "../xlsx/sheet-refs";
 import { NUMBER_FORMATS, sheetCommand } from "./commands";
 import { followDateOrder } from "./date-order";
 import { SHEET_FUNCTIONS } from "./functions";
+import { gridKeyboard } from "./keyboard";
 import { viewOnlyMessages } from "./messages";
+import { CELL_EDITOR } from "./names";
 import {
   type HeadingCell,
   looksLikeHeader,
@@ -100,6 +105,7 @@ import {
   totalRows,
   unsettledFormulas,
 } from "./sort-plan";
+import { createSpeaker, sheetReader } from "./speaker";
 import { sheetsTheme } from "./theme";
 import { gridView } from "./view";
 
@@ -177,6 +183,19 @@ interface StructuralMutation {
 }
 
 export const mountUniver: MountEngine = async (container, options) => {
+  let speaker: ReturnType<typeof createSpeaker> | undefined;
+  let reader: ReturnType<typeof sheetReader>;
+  // Listens before the engine does, which takes every Tab for the cells.
+  const keyboard =
+    options.speech &&
+    gridKeyboard(container, {
+      editing: () => editing,
+      say: options.speech.say,
+      heading: (axis) => reader.heading(axis),
+      moved: () => speaker?.changed(),
+      typesInCells: (value) =>
+        injector.get(IContextService).setContextValue(FOCUSING_UNIVER_EDITOR, value),
+    });
   const { univer, univerAPI } = createUniver({
     locale: LocaleType.EN_US,
     locales: {
@@ -247,6 +266,7 @@ export const mountUniver: MountEngine = async (container, options) => {
     };
   };
   const selectionChanged = () => {
+    speaker?.changed();
     for (const listener of selections) listener(selectedCell());
   };
   const injector = univer.__getInjector();
@@ -390,6 +410,8 @@ export const mountUniver: MountEngine = async (container, options) => {
     queued = false;
     const origin = changedHere ? "here" : "elsewhere";
     changedHere = false;
+    if (origin === "here") speaker?.changed();
+    else speaker?.elsewhere();
     for (const listener of listeners) listener(origin);
     for (const listener of valueListeners) listener();
   };
@@ -511,6 +533,8 @@ export const mountUniver: MountEngine = async (container, options) => {
         /^univer\.command\.(undo|redo)$/.test(command.id))
     )
       throw new CanceledError();
+    // Undo comes back through the edit log, like someone else's edit, but it was asked for here.
+    if (/^univer\.command\.(undo|redo)$/.test(command.id)) speaker?.changed();
     // They sort the selection as it is, or take a header and totals along: ask in the app's dialog.
     const quick = QUICK_SORT.exec(command.id);
     if (quick) {
@@ -745,11 +769,17 @@ export const mountUniver: MountEngine = async (container, options) => {
     },
   });
   const calculation = univerAPI.getFormula().calculationResultApplied(() => {
-    if (!disposed && !loading) for (const listener of valueListeners) listener();
+    if (disposed || loading) return;
+    if (editedHere) speaker?.changed();
+    else speaker?.elsewhere();
+    for (const listener of valueListeners) listener();
   });
   const subscription = univerAPI.addEvent(univerAPI.Event.CommandExecuted, (event) => {
     if (event.id === SHOW_EDITOR) {
-      editing = (event.params as { visible: boolean }).visible;
+      const { visible, keycode } = event.params as { visible: boolean; keycode?: number };
+      if (visible && !editing) speaker?.opened(keycode === KeyCode.F2);
+      else if (!visible && editing) speaker?.closed();
+      editing = visible;
       // Backspace opens the editor on an emptied cell.
       setTyped(editing && !readOnly && injector.get(IEditorBridgeService).getEditorDirty());
     } else if (event.id === TYPED && editing && !readOnly) setTyped(true);
@@ -916,6 +946,24 @@ export const mountUniver: MountEngine = async (container, options) => {
       },
       metadata,
     );
+  }
+  if (options.speech) {
+    reader = sheetReader(
+      () => workbook,
+      injector.get(SheetsSelectionsService),
+      (sheetId, { startRow, startColumn }) =>
+        anchors.isMarked(sheetId, `${indexToColumn(startColumn + 1)}${startRow + 1}`),
+    );
+    speaker = createSpeaker({
+      reader,
+      speech: options.speech,
+      editing: () => editing,
+      inCells: () => document.activeElement?.id === CELL_EDITOR,
+      listening() {
+        const active = document.activeElement;
+        return container.contains(active) && !active?.closest(".sht-chart-layer");
+      },
+    });
   }
   return {
     async editLink() {
@@ -1398,6 +1446,8 @@ export const mountUniver: MountEngine = async (container, options) => {
     },
     dispose() {
       disposed = true;
+      keyboard?.dispose();
+      speaker?.dispose();
       stopDateOrder();
       view?.dispose();
       collaboration?.dispose();
