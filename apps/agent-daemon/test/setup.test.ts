@@ -359,6 +359,16 @@ it("tells the model the time, the owner's name and where things are", async () =
   expect(places).toContainEqual({ label: "notes", url: `${ROOT}my-notes/` });
   expect(places).toContainEqual({ label: "bookmarks", url: `${ROOT}bookmarks/` });
   expect(places.some(({ url }) => url.startsWith("https://other"))).toBe(false);
+  // Folders inside an app's own are looked for one by one, and only if the app is there.
+  await h.put("money/transactions/2026-07.ttl", "");
+  await h.put("mail/inbox/one.ttl", "");
+  const more = await appPlaces(h.workspace, INDEX);
+  expect(more).toContainEqual({
+    label: "spending and income, one file for each month",
+    url: `${ROOT}money/transactions/`,
+  });
+  expect(more).toContainEqual({ label: "email", url: `${ROOT}mail/` });
+  expect(more.some(({ label }) => ["budgets", "recipes"].includes(label))).toBe(false);
   const summer = conversationInstructions(settings, true, new Date("2026-07-03T22:30:00Z"));
   expect(summer).toContain("personal agent of Alice");
   expect(summer).toContain("Friday, 3 July 2026");
