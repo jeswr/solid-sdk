@@ -287,6 +287,26 @@ describe("Phone numbers as people type them", () => {
     expect(phoneRegion("GB")).toBe("GB");
     expect(phoneRegion("PT")).toBeUndefined();
   });
+  // US English is the default language of many browsers outside the US.
+  it.each([
+    ["US", "America/Chicago", "US"],
+    ["US", "Europe/Berlin", undefined],
+    ["GB", "Europe/London", "GB"],
+    ["GB", "UTC", "GB"],
+  ])("reads local numbers in %s with clocks in %s as %s", (country, zone, region) =>
+    expect(phoneRegion(country, zone)).toBe(region));
+  it("goes by the language where the browser can't list a country's time zones", () => {
+    const list = Object.getOwnPropertyDescriptor(Intl.Locale.prototype, "getTimeZones");
+    Object.defineProperty(Intl.Locale.prototype, "getTimeZones", {
+      configurable: true,
+      value: undefined,
+    });
+    try {
+      expect(phoneRegion("US", "Europe/Berlin")).toBe("US");
+    } finally {
+      Object.defineProperty(Intl.Locale.prototype, "getTimeZones", list as PropertyDescriptor);
+    }
+  });
   it("omits empty rows on request", () => {
     expect(contactFormDefaults({ name: "Mira" }, [], false)).toMatchObject({
       emails: [],

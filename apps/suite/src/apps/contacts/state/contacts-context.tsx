@@ -125,7 +125,8 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
     controller?.setOnline(connection !== "offline");
     const snapshot = controller?.getSnapshot();
     if (connection === "online" && snapshot?.offline) void controller?.refresh();
-    if (connection === "offline" && snapshot?.status === "error") void controller?.refresh();
+    if (connection === "offline" && (snapshot?.status === "error" || snapshot?.refreshError))
+      void controller?.refresh();
   }, [connection, controller]);
   // The shell's sync status counts the changes waiting in Contacts' own queue.
   useEffect(() => {
@@ -165,7 +166,9 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
     syncDismissed();
     void controller.refresh();
     let timer: ReturnType<typeof setTimeout>;
-    const unsubscribe = pod.subscribe(() => {
+    const unsubscribe = pod.subscribe((url) => {
+      // The controller reads what it writes itself.
+      if (controller.isWriting(url)) return;
       clearTimeout(timer);
       timer = setTimeout(() => {
         void controller.refresh();

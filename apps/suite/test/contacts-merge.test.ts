@@ -486,6 +486,16 @@ describe("merged-away contacts go to Trash", () => {
     expect([...pod.files.keys()].filter((url) => url.includes("/.trash/"))).toEqual([]);
   });
 
+  it("undoes a merge that kept no copies in Trash", async () => {
+    const { controller, pod } = await harness({ listed: true });
+    const token = await controller.merge(`${ALICE}#this`, [`${COPY}#this`], {});
+    if (!token) throw new Error("No undo");
+    // Recorded before merges used Trash.
+    const duplicates = token.duplicates.map(({ trash: _trash, ...duplicate }) => duplicate);
+    await controller.undoMerge({ ...token, duplicates });
+    expect(pod.files.has(COPY)).toBe(true);
+  });
+
   it("changes no contact when a copy can't be put in Trash", async () => {
     const { controller, pod } = await harness();
     const before = [ALICE, COPY, WORK, PEOPLE].map((url) => pod.files.get(url)?.body);
@@ -775,7 +785,10 @@ describe("journaled contact merge", () => {
     if (failure === "503") {
       expect(storage.length).toBe(1);
       expect(intents()[0]?.attempting).toBe(`delete:${COPY}`);
-      expect(controller.getSnapshot().status).toBe("error");
+      expect(controller.getSnapshot()).toMatchObject({
+        status: "ready",
+        unfinished: ["“Alice Smith”"],
+      });
     }
     pod.fail = undefined;
     const reopened = make();

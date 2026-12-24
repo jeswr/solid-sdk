@@ -151,3 +151,69 @@ describe("changing several contacts at once", () => {
     expect(controller.getSnapshot().queued).toBe(1);
   });
 });
+
+describe("adding several contacts at once", () => {
+  const people = ["Cleo", "Dov", "Edie"].map((name) => ({ name }));
+  it("adds them all with one reload, reporting progress", async () => {
+    const { controller, pod, names } = await harness();
+    pod.requests.length = 0;
+    const progress = vi.fn();
+    const result = await controller.createMany(people, { onProgress: progress });
+    expect(result.failed).toEqual([]);
+    expect(result.created).toHaveLength(3);
+    expect(names()).toEqual(["Alice", "Bob", "Cleo", "Dov", "Edie"]);
+    expect(result.created).toEqual(
+      controller
+        .getSnapshot()
+        .data.people.slice(2)
+        .map((person) => `${person.url}#this`),
+    );
+    expect(progress.mock.calls).toEqual([[1], [2], [3]]);
+    // Untouched contacts are read at most once however many were added.
+    expect(pod.requests.filter(({ url }) => url === BOB).length).toBeLessThanOrEqual(1);
+  });
+  it("leaves out one that isn't valid or is refused, and says why", async () => {
+    const { controller, pod, names } = await harness();
+    let refused = "";
+    pod.fail = (url, method) => {
+      if (method !== "PUT" || !url.includes("/people/")) return undefined;
+      refused ||= url;
+      return url === refused ? new Response(null, { status: 403 }) : undefined;
+    };
+    const progress = vi.fn();
+    const result = await controller.createMany([...people, { name: " " }], {
+      onProgress: progress,
+    });
+    expect(result.failed).toEqual([
+      { index: 0, reason: expect.any(String) },
+      { index: 3, reason: "A name is required." },
+    ]);
+    expect(result.created).toHaveLength(2);
+    expect(progress).toHaveBeenLastCalledWith(4);
+    pod.fail = undefined;
+    await controller.refresh();
+    expect(names()).toContain("Dov");
+  });
+  it("writes nothing when none is valid", async () => {
+    const { controller, pod } = await harness();
+    const writes = pod.writes.length;
+    const result = await controller.createMany([{ name: "" }]);
+    expect(result).toEqual({ created: [], failed: [{ index: 0, reason: "A name is required." }] });
+    expect(pod.writes).toHaveLength(writes);
+  });
+  it("queues them on this device while offline and saves them on reconnect", async () => {
+    const { controller, link, pod, names } = await harness();
+    link.offline = true;
+    controller.setOnline(false);
+    const progress = vi.fn();
+    const result = await controller.createMany(people, { onProgress: progress });
+    expect(result.created).toHaveLength(3);
+    expect(progress.mock.calls).toEqual([[3]]);
+    expect(controller.getSnapshot().queued).toBe(3);
+    link.offline = false;
+    controller.setOnline(true);
+    await vi.waitFor(() => expect(controller.getSnapshot().queued).toBeUndefined());
+    expect(names()).toEqual(["Alice", "Bob", "Cleo", "Dov", "Edie"]);
+    expect(pod.files.get(PEOPLE)?.body).toContain("Edie");
+  });
+});

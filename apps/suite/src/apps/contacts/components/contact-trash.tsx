@@ -23,7 +23,7 @@ import { projectContact } from "../state/data";
 import { ContactAvatar } from "./contacts-list";
 
 type Item = Snapshot<TrashData>;
-type Confirm = { kind: "one"; item: Item } | { kind: "all"; count: number };
+type Confirm = { kind: "one"; item: Item } | { kind: "all"; count: number; urls: string[] };
 const dateFormat = new Intl.DateTimeFormat("en", { dateStyle: "medium" });
 
 function displayName(item: Item) {
@@ -102,11 +102,11 @@ export function ContactTrash() {
     queued.current = `${name(item)} deleted for ever.`;
     void mutations.purge([item.url]).catch(failed(index));
   };
-  const empty = () => {
+  const empty = (urls: string[]) => {
     pendingFocus.current = 0;
     closing.current = true;
     queued.current = "Trash emptied.";
-    void mutations.emptyTrash().catch(failed(0));
+    void mutations.emptyTrash(urls).catch(failed(0));
   };
   const count = items.length;
   return (
@@ -120,7 +120,9 @@ export function ContactTrash() {
           <Button
             className="con-trash-empty-action"
             variant="destructive"
-            onClick={(event) => ask({ kind: "all", count }, event.currentTarget)}
+            onClick={(event) =>
+              ask({ kind: "all", count, urls: items.map(({ url }) => url) }, event.currentTarget)
+            }
           >
             <Trash2 size={16} aria-hidden="true" />
             Empty trash
@@ -248,7 +250,7 @@ export function ContactTrash() {
               variant="destructive"
               onClick={() => {
                 if (confirm?.kind === "one") deleteForever(confirm.item);
-                else empty();
+                else if (confirm) empty(confirm.urls);
               }}
             >
               {dialog?.kind === "one" ? "Delete for ever" : "Empty trash"}

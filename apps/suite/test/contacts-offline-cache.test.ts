@@ -408,8 +408,11 @@ describe("Contacts offline", () => {
     // The create is journaled, then its first write cannot reach the pod.
     link.writes = true;
     await expect(controller.create({ name: "Pending Pat" })).rejects.toThrow();
-    // Reads still reach the pod, so the unrecoverable change fails the load as before.
-    expect(controller.getSnapshot().status).toBe("error");
+    // Reads still reach the pod: the contacts are shown, with the change noted.
+    expect(controller.getSnapshot()).toMatchObject({
+      status: "ready",
+      unfinished: ["“Pending Pat”"],
+    });
     expect(intents.values.size).toBe(1);
 
     link.offline = true;
@@ -428,25 +431,33 @@ describe("Contacts offline", () => {
     expect(errors).toHaveBeenCalled();
   });
 
-  it("a recovery that cannot reach the pod fails a load that did not use the copy", async () => {
+  it("a recovery that cannot reach the pod is noted, and never hides the contacts", async () => {
     const { controller, link, intents } = await offlineSetup();
     link.device = true;
     link.writes = true;
     await expect(controller.create({ name: "Stuck Sam" })).rejects.toThrow();
     expect(intents.values.size).toBe(1);
     await controller.refresh();
-    expect(controller.getSnapshot().status).toBe("error");
+    expect(controller.getSnapshot()).toMatchObject({
+      status: "ready",
+      unfinished: ["“Stuck Sam”"],
+    });
+    expect(names(controller)).toContain("Alice");
     expect(controller.getSnapshot().offline).toBeUndefined();
   });
 
-  it("a recovery the pod refuses is an error even with a saved copy", async () => {
+  it("a recovery the pod refuses for now is noted, and never hides the contacts", async () => {
     const { controller, pod, intents } = await offlineSetup();
     pod.fail = (_url, method) =>
       method === "GET" ? undefined : new Response(null, { status: 500 });
     await expect(controller.create({ name: "Refused Rae" })).rejects.toThrow();
     expect(intents.values.size).toBe(1);
     await controller.refresh();
-    expect(controller.getSnapshot().status).toBe("error");
+    expect(controller.getSnapshot()).toMatchObject({
+      status: "ready",
+      unfinished: ["“Refused Rae”"],
+    });
+    expect(names(controller)).toContain("Alice");
   });
 });
 

@@ -416,7 +416,7 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     view.fetch.mockRejectedValue(new Error("Account session is unavailable"));
     await act(async () => env.refresh());
     expect(view.host.querySelector('[aria-label="Offline copy"]')).toBeNull();
-    expect(view.host.textContent).toContain("Contacts not updated");
+    expect(view.host.querySelector('[aria-label="Contacts not updated"]')).not.toBeNull();
     expect(findRow(view.host, "Ada Fern")).not.toBeNull();
     // A network failure the browser has not yet reported is an error too, until it does.
     view.fetch.mockRejectedValue(new TypeError("Failed to fetch"));

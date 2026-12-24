@@ -1,18 +1,24 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Claude Opus 5.5 -->
+<!-- AUTHORED-BY Claude Opus 5.6 -->
 
 # Contacts hooks
 
 `ContactsProvider` belongs below `PodSessionProvider`; the Contacts layout already supplies both.
 
 - `useAddressBook()` exposes `status`, `book`, `data`, `saving`, `retry()`, `createAddressBook()` and `discardQueued()`.
-  A ready state with `book === null` is first use; unreadable documents are errors.
+  A ready state with `book === null` is first use; unreadable documents are errors. Once contacts
+  have loaded, a refresh that fails keeps them and sets `refreshError`; `unfinished` names the
+  journaled changes that are still to be completed. `ContactNotices` shows both.
 - `useContacts()` adds projected `contacts`, alphabetical `sections` and `labels(contactId)`.
 - `useContact(ref)` adds the person's `contact` snapshot. Invalid or missing references yield no contact.
 - `useGroups()` returns group snapshots. Group IDs and contact IDs include `#this`.
 - `useContactMutations()` returns the controller. `create(data)` resolves to the new contact ID;
   `update(id, patch)` preserves omitted fields and clears optional fields explicitly set to
-  `undefined`. `delete(id)` moves the contact to the trash (below) and returns a serialized
+  `undefined`. With the values an editor opened with, `update(id, patch, base)` rejects with
+  `EditConflictError` (`fields`, `current`) when a field in the patch has since changed elsewhere,
+  and writes nothing. `createMany(contacts, { onProgress })` adds several as one change with one
+  reload, and resolves with the IDs `created` and what `failed` (`index`, `reason`). `delete(id)` moves the contact to the trash (below) and returns a serialized
   `DeleteToken` captured inside the write queue, after earlier edits settle. `undo(token)`
   restores it from the trash (or, for a token journaled before trash existed, re-creates that
   confirmed RDF and its memberships). `restore(snapshot, labelIds)` re-creates its original
@@ -48,14 +54,15 @@
 
 Mutation promises reject on failure. The controller already reports errors and reconciles the
 server's state, including partial writes and conflicts. Callers can catch a rejected promise
-without displaying a duplicate error. Shared-index writes are queued in intent order; the
+without displaying a duplicate error. After a change only the documents it touched are read again;
+Try again, and a change whose outcome is unknown, read everything. Shared-index writes are queued in intent order; the
 visible state applies every pending intention over the confirmed baseline.
 
 Contact creation, deletion, Undo, migration, merge and book creation use the same intent journal.
 Before writing, it stores an operation in localStorage under the WebID, normalized book document
 URL and operation ID. Each record retains its destinations, confirmed steps and any attempted
 step, full serialized person RDF and delete memberships, or original migration source and ETag.
-Every mount and refresh recovers pending operations before publishing ready. Web Locks serialize
+Every mount and refresh tries pending operations again before publishing ready. Web Locks serialize
 cooperating tabs, while conditional writes protect against other clients. Storage exceptions fall
 back to memory across provider remounts and display a persistent warning about reload durability.
 
@@ -66,7 +73,9 @@ removals if the person survives; confirmed absence offers Undo using the actual 
 Undo uses `If-None-Match: *`, preserving UID, extra properties and contact-point metadata.
 Pending migration records keep the destination and original source ETag across reloads, so
 retries create no duplicate and cannot delete a concurrently edited source. Records are removed
-only after completion or rollback; an unfinished recovery exposes the normal Retry error state.
+after completion or rollback, or when the storage definitely refuses an operation of which no step
+was done (the reason is reported). Any other unfinished operation stays pending and never fails the
+load: the contacts are shown with a notice that names it and offers Try again.
 
 A merge journals the merged primary RDF, the reviewed choices, and each duplicate's RDF, ETag and
 labels, and its trash copy. Replay puts every duplicate in Trash first (see Trash), so nothing changes
@@ -113,7 +122,7 @@ index (412) that already names the contact as the edit does has fully landed, an
 
 `ContactsProvider` gives the controller a `ContactsReadCache` (`offline-cache.ts`) under the
 pod-scope guard. Each load calls `begin()` and records every GET that reaches the pod while it runs
-(body, content type, ETag; bodies over the RDF byte limit are skipped, a 404 forgets the
+(body, content type, ETag; bodies over the index byte limit are skipped, a 404 forgets the
 document); a completed load that reached the pod saves its own record with `persist(load, …)` in
 localStorage (`suite.contacts.cache.v1.<WebID>\0<storage>`): a load with discovery replaces the
 copy, a reload after a change merges into it. A load that ends offline or fails saves nothing
@@ -127,7 +136,7 @@ error (a `TypeError`) while the device is known to be offline (the shell's conne
 "online", or `navigator.onLine` is false), the saved document stands in; a load that used any
 saved document publishes `offline: true`. HTTP errors, session errors (pod-auth's "Account session
 is unavailable") and any error while the device reports itself online are never replaced, so an
-expired session ends in the error state. If a load failed before the shell noticed the device went
+expired session shows an error, or a notice above contacts already loaded. If a load failed before the shell noticed the device went
 offline, Contacts loads again from the copy when it does. Settings > Offline ("Keep my recent items available offline") turns the copy
 off and deletes it; the shell removes an account's copies at sign-out like the Tasks cache.
 
@@ -137,7 +146,7 @@ a contact go to the offline outbox (below); every other mutation and `migrate()`
 and report `OFFLINE_MESSAGE`, and a refresh checks the connection again. Contacts shows a notice
 with Try again, and refreshes when the shell's connection returns. Journaled operations that
 cannot reach the pod stay pending while the copy is shown and resume on the next load that
-reaches it; a recovery failure on a load that reached the pod still fails that load, as before.
+reaches it.
 
 ### Offline outbox
 
@@ -199,7 +208,7 @@ is dropped as "your storage kept refusing it"). 401 is retried because the shell
 refresh the session; a lasting 401 ends in the sign-out flow, or the cap. Everything else drops
 the entry with an `OfflineChangeConflict` the person sees: 403 ("you can't change this address
 book any more"), 412 ("changed elsewhere"), an edit that with the pod's current details fails
-`validateContact` ("isn't a valid contact"), and any other error, including plain `Error`s
+`validateContact` ("isn't a valid contact"; values the pod already holds are not checked again), and any other error, including plain `Error`s
 ("your storage refused it"). So no entry can block the queue, and later changes made online
 reach the pod. Kept entries show no toast; the banner says the changes "couldn't be saved yet"
 while online (or "will be saved when you're back online" while offline), with Try again and a
@@ -233,7 +242,8 @@ copy while it is unchanged. A restore is a journaled `restore` intent whose `sou
 document: it re-creates the person at its original URL (`If-None-Match: *`; an occupied URL is a
 conflict and keeps the trash copy), relinks the index and the labels that still exist, then
 deletes the trash document (`If-Match`). Delete for ever and Empty trash are single conditional
-DELETEs, so they need no journal. Every load lists the container and purges items older than 30
+DELETEs, so they need no journal; Empty trash deletes the contacts the dialog counted, not ones
+that arrived since. Every load lists the container and purges items older than 30
 days; a failed purge keeps the item listed and retries next load. Trash read failures never block
 the address book. Trashed contacts are absent from the people index, so they never appear in the
 list, search, labels or duplicates.
@@ -244,6 +254,10 @@ through preferences using conditional writes; unreadable documents are never tre
 The list projection flattens control characters in display text and omits unsupported email/phone
 values. Supported phone extensions contribute their base number to list search; details keep the
 original values. Phone display uses the same formatter in the list and detail.
+
+A contact document may be 1 MB and 20,000 statements; the people and label indexes and label
+documents, which grow with the book, 8 MB and 100,000 (`lib/model/transport.ts`). An add that would
+take an index over its limit is refused before anything is recorded or written.
 
 Routes use `encodeContactRef(book.url, contactId)` and `decodeContactRef(book.url, ref)` from
 `data.ts`. These references contain only canonical document paths inside the book container.

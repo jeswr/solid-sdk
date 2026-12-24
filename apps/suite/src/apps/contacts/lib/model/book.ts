@@ -87,8 +87,17 @@ export class ContactsModel {
     );
   }
 
-  loadPeople(book: Snapshot<AddressBookData>) {
-    const url = book.data.nameEmailIndex ?? new URL("people.ttl", book.url).href;
+  /** The documents that list the book's people and labels. */
+  indexUrls(book: Snapshot<AddressBookData>) {
+    const { nameEmailIndex, groupIndex } = book.data;
+    return {
+      people: this.transport.url(nameEmailIndex ?? new URL("people.ttl", book.url).href),
+      groups: this.transport.url(groupIndex ?? new URL("groups.ttl", book.url).href),
+    };
+  }
+
+  async loadPeople(book: Snapshot<AddressBookData>) {
+    const url = this.indexUrls(book).people;
     return this.transport.read(
       url,
       (dataset) => readPeopleIndex(`${book.url}#this`, dataset),
@@ -97,8 +106,8 @@ export class ContactsModel {
     );
   }
 
-  loadGroups(book: Snapshot<AddressBookData>) {
-    const url = book.data.groupIndex ?? new URL("groups.ttl", book.url).href;
+  async loadGroups(book: Snapshot<AddressBookData>) {
+    const url = this.indexUrls(book).groups;
     return this.transport.read(
       url,
       (dataset) => readGroupsIndex(`${book.url}#this`, dataset),

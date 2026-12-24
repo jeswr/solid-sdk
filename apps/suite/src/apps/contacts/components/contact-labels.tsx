@@ -42,7 +42,11 @@ export function ContactLabels({
   useEffect(() => {
     if (creating) input.current?.focus();
   }, [creating]);
+  // Names the open form, so a label saved after it was closed leaves a later one alone.
+  const form = useRef({});
+  const saving = useRef(false);
   const close = () => {
+    form.current = {};
     setCreating(false);
     setDraft("");
     // The Add label button replaces the form on the next render.
@@ -79,18 +83,28 @@ export function ContactLabels({
             onSubmit={(event) => {
               event.preventDefault();
               const title = draft.trim();
-              if (!title) return;
+              if (!title || saving.current) return;
               const existing = groups.find(
                 (group) => group.data.name.toLocaleLowerCase() === title.toLocaleLowerCase(),
               );
               if (existing) {
                 if (!has(existing)) set(existing, true);
-              } else
-                void mutations
-                  .createLabel(title)
-                  .then((label) => mutations.setLabel(id, label, true))
-                  .catch(ignoreFailure);
-              close();
+                close();
+                return;
+              }
+              // The name stays in the field until the label is saved (it can't be while offline).
+              const opened = form.current;
+              saving.current = true;
+              void mutations
+                .createLabel(title)
+                .then((label) => {
+                  if (form.current === opened) close();
+                  return mutations.setLabel(id, label, true);
+                })
+                .catch(ignoreFailure)
+                .finally(() => {
+                  saving.current = false;
+                });
             }}
             onKeyDown={(event) => {
               if (event.key !== "Escape") return;
