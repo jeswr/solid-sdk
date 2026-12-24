@@ -4,7 +4,7 @@
 "use client";
 import { ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { decodeRef } from "@/lib/refs";
 import { usePageRouteParams } from "@/lib/route-params";
 import { AppHeading } from "@/shell/app-frame";
@@ -12,6 +12,8 @@ import { folderIriFromKey } from "../lib/client";
 import { useFolders, useMail, useMailSearch, useThreads } from "../state/mail-context";
 import { MailAsync, MailEmptyState, MissingFolder } from "./async";
 import { ComposeButton } from "./compose-button";
+import { LabelOptions } from "./label-options";
+import { SearchFilters, wordsOf } from "./search-filters";
 import { NoMail, ThreadList } from "./thread-list";
 import { ThreadView } from "./thread-view";
 
@@ -34,9 +36,12 @@ function FolderContent({ folderKey }: { folderKey: string }) {
         if (!folder) return <MissingFolder />;
         return (
           <div className="mail-page">
-            <AppHeading className="mail-page-title" tabIndex={-1}>
-              {folder.title}
-            </AppHeading>
+            <div className="mail-page-head">
+              <AppHeading className="mail-page-title" tabIndex={-1}>
+                {folder.title}
+              </AppHeading>
+              {!folder.system && <LabelOptions folder={folder} />}
+            </div>
             <div className="mail-split" data-reading={!!selected}>
               <div className="mail-list-panel">
                 <MailAsync state={threads}>
@@ -103,32 +108,54 @@ export function FolderPage({ folderKey }: { folderKey: string }) {
 }
 export function SearchPage() {
   const params = useSearchParams();
+  const router = useRouter();
   const query = params.get("q") ?? "";
   const state = useMailSearch(query);
   const selected = selectedThread(params.get("t"));
+  const asked = query.trim() !== "";
+  const words = wordsOf(query);
   return (
     <div className="mail-page">
       <AppHeading className="mail-page-title" tabIndex={-1}>
         Search mail
       </AppHeading>
       <p className="mail-muted">
-        Results for “{query}”. Searches the newest 5,000 messages in this account.
+        {words && `Results for “${words}”. `}Searches the newest 5,000 messages in this account.
+        Mail in Trash and Spam is left out unless you add in:trash or in:spam.
       </p>
+      <SearchFilters
+        query={query}
+        results={asked ? state.data?.length : 0}
+        onChange={(next) =>
+          router.replace(`/mail/search?q=${encodeURIComponent(next)}`, { scroll: false })
+        }
+      />
       <div className="mail-split" data-reading={!!selected}>
         <div className="mail-list-panel">
-          <MailAsync state={state}>
-            {(rows) =>
-              rows.length ? (
-                <ThreadList title="Search" rows={rows} refresh={state.retry} />
-              ) : (
-                <MailEmptyState
-                  title={`No results for ‘${query}’`}
-                  body="Try another search or clear your filters."
-                  primaryAction={<Link href="/mail/inbox">Go to Inbox</Link>}
-                />
-              )
-            }
-          </MailAsync>
+          {asked ? (
+            <MailAsync state={state}>
+              {(rows) =>
+                rows.length ? (
+                  <ThreadList title="Search" rows={rows} refresh={state.retry} />
+                ) : (
+                  <MailEmptyState
+                    title={words ? `No results for ‘${words}’` : "No mail fits these filters"}
+                    body={
+                      words === query
+                        ? "Try other words, or fewer of them."
+                        : "Try other words, or clear a filter."
+                    }
+                    primaryAction={<Link href="/mail/inbox">Go to Inbox</Link>}
+                  />
+                )
+              }
+            </MailAsync>
+          ) : (
+            <MailEmptyState
+              title="What are you looking for?"
+              body="Search for a word or a name, or choose a filter above."
+            />
+          )}
         </div>
         <div className="mail-reading-panel">
           {selected && (

@@ -17,7 +17,7 @@ import { act, click, deferred, h, key, mount } from "./drive-ui-dom";
 import { shellTestAccounts } from "./shell-test-accounts";
 
 const mocks = vi.hoisted(() => ({
-  router: { push: vi.fn() },
+  router: { push: vi.fn(), replace: vi.fn() },
   params: new URLSearchParams(),
   pathname: "/mail/inbox",
   account: "imported",
@@ -84,6 +84,7 @@ const summary: ImportResult = {
   attachments: 0,
   bytes: 10,
   failed: 0,
+  already: 0,
   failures: [],
   aborted: true,
   typeIndex: "missing",
@@ -123,6 +124,7 @@ beforeEach(() => {
         starred: false,
         draft: false,
         demoSent: false,
+        fromMe: false,
         labels: [],
         attachments: [],
       },
@@ -358,12 +360,12 @@ it("has a single hidden file picker, a named form and accepts a Takeout ZIP", as
   });
   await act(() => input.dispatchEvent(new Event("change", { bubbles: true })));
   expect(form.querySelector('[role="alert"]')?.textContent).toBe(
-    "Choose an .mbox, .mbx or Takeout .zip mailbox export.",
+    "Choose an .mbox, .mbx, .eml or Takeout .zip file.",
   );
   expect(button(view.host, "Import mailbox").disabled).toBe(true);
   await view.unmount();
 });
-it("accepts a mailbox drop and rejects multiple files without extra upload controls", async () => {
+it("accepts one or several dropped files without extra upload controls", async () => {
   const view = await mount(h(ImportWizard));
   const zone = view.host.querySelector(".mail-file-picker")!;
   for (const files of [
@@ -374,7 +376,7 @@ it("accepts a mailbox drop and rejects multiple files without extra upload contr
     Object.defineProperty(event, "dataTransfer", { value: { files } });
     await act(() => zone.dispatchEvent(event));
     expect(view.host.textContent).toContain(
-      files.length === 1 ? "inbox.mbox" : "Choose one mailbox file at a time.",
+      files.length === 1 ? "inbox.mbox" : "one.mbox, two.mbox",
     );
   }
   await view.unmount();

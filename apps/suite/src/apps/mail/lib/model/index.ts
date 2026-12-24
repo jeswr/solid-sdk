@@ -1,12 +1,15 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 export * from "./account.js";
 export * from "./attachment.js";
+export * from "./changes.js";
 export * from "./drafts.js";
 export * from "./filing.js";
 export * from "./folder.js";
 export * from "./helpers.js";
+export { folderNamed } from "./import-hints.js";
 export * from "./importer.js";
 export * from "./io.js";
+export * from "./kept.js";
 export * from "./mailbox.js";
 export * from "./message.js";
 export * from "./operations.js";

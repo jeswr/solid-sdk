@@ -243,6 +243,95 @@ describe("reply prefill", () => {
       "sam.alias@example.net",
     ]);
   });
+  // The composer took Reply-To, but nothing gave it the header, so answers went to the sender.
+  describe("Reply-To", () => {
+    const list = (header: string): Mail => ({
+      ...MAILS[0]!,
+      id: "list",
+      subject: `List\n${header}`,
+      body: "Reply-To: body@example.org\n\nHello",
+    });
+    async function answer(header: string, from = MAILS[0]!.from) {
+      const pod = createDemoPod({ root });
+      const client = new MailClient(pod.fetch, root);
+      await client.importMailbox(account, chunks(mbox([{ ...list(header), from }])));
+      const [row] = await client.search(account, "");
+      const { iri } = (await client.thread(row!.iri)).messages[0]!;
+      const fetched = vi.spyOn(client, "binaryFetch");
+      return {
+        client,
+        iri,
+        fetched,
+        to: async (mode: "reply" | "all" | "forward") => {
+          const { to, cc } = await replyPrefill(client, iri, mode);
+          return { to, cc };
+        },
+      };
+    }
+    it("answers the addresses the writer asked for, and leaves the reader's own out", async () => {
+      const { to } = await answer(
+        'Reply-To: "The Rota" <rota@example.org>,\n =?utf-8?q?Zo=C3=AB?= <zoe@example.org>, sam@example.net',
+      );
+      expect(await to("reply")).toEqual({ to: ["rota@example.org", "zoe@example.org"], cc: [] });
+      expect(await to("all")).toEqual({
+        to: ["rota@example.org", "zoe@example.org"],
+        cc: ["alex@example.org", "noel@example.org"],
+      });
+    });
+    it("answers a named group, and the sender when no address can be used", async () => {
+      const group = await answer("Reply-To: Rota: a@example.org, b@example.org;");
+      expect((await group.to("reply")).to).toEqual(["a@example.org", "b@example.org"]);
+      const none = await answer("Reply-To: undisclosed-recipients:;, nobody");
+      expect((await none.to("reply")).to).toEqual(["mira@example.org"]);
+    });
+    it("answers a message that doesn't say who wrote it, when it says where to answer", async () => {
+      const { to } = await answer("Reply-To: rota@example.org", "");
+      expect((await to("reply")).to).toEqual(["rota@example.org"]);
+    });
+    it("answers one's own message to the people it was for", async () => {
+      const { to, fetched } = await answer(
+        "Reply-To: other@example.net",
+        "Sam Owner <sam@example.net>",
+      );
+      // Known as the reader's own from Delivered-To.
+      expect((await to("reply")).to).not.toContain("sam@example.net");
+      expect(fetched).not.toHaveBeenCalled();
+    });
+    it("asks nothing for a forward, or of an original that isn't the message's own", async () => {
+      const { client, iri, to, fetched } = await answer("Reply-To: rota@example.org");
+      expect(await to("forward")).toEqual({ to: [], cc: [] });
+      await client.store.mutate(iri.replace("#it", ""), (box) => {
+        box.message(iri).encoding = "https://reply.demo.pod/mail/other.eml";
+      });
+      expect((await to("reply")).to).toEqual(["mira@example.org"]);
+      expect(fetched).not.toHaveBeenCalled();
+    });
+    it.each<[string, () => Response | Promise<Response>]>([
+      ["is gone", () => new Response(null, { status: 404 })],
+      ["is empty", () => new Response(null)],
+      ["can't be reached", () => Promise.reject(new MailError("http", 0))],
+      ["is not a message", () => new Response("x".repeat(300_000))],
+    ])("answers the sender when the original %s", async (_name, respond) => {
+      const { to, fetched } = await answer("Reply-To: rota@example.org");
+      fetched.mockImplementation(async () => respond());
+      expect((await to("reply")).to).toEqual(["mira@example.org"]);
+    });
+    it("reads no further than the headers", async () => {
+      const { to, fetched } = await answer("Subject: x");
+      const cancel = vi.fn();
+      const pull = vi.fn((controller: ReadableStreamDefaultController) =>
+        controller.enqueue(new TextEncoder().encode("Reply-To: rota@example.org\r\n\r\nHello")),
+      );
+      fetched.mockImplementation(
+        async () => new Response(new ReadableStream({ pull, cancel }, { highWaterMark: 0 })),
+      );
+      expect((await to("reply")).to).toEqual(["rota@example.org"]);
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(pull).toHaveBeenCalledOnce();
+      fetched.mockImplementation(async () => new Response("Reply-To: rota@example.org\r\n"));
+      expect((await to("reply")).to).toEqual(["rota@example.org"]);
+    });
+  });
   it("refuses a missing message", async () => {
     const { client, first } = await setup();
     await expect(

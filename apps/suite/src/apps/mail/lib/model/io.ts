@@ -3,10 +3,11 @@
 import { extractMediaType, fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, createPodScopedFetch } from "@jeswr/guarded-fetch";
 import { currentFolderIri, currentFolderNames } from "@jeswr/pod-connectors/mail";
-import type { DatasetCore } from "@rdfjs/types";
+import type { DatasetCore, Quad } from "@rdfjs/types";
 import { ContainerDataset } from "@solid/object";
 import { DataFactory, Store } from "n3";
 import { mapConcurrent } from "@/lib/parallel";
+import { type KeptDocument, KeptDocuments, type Listed } from "./kept.js";
 import { MailboxDataset } from "./mailbox.js";
 import { serialiseToTurtle } from "./serialise.js";
 import { TypeIndexDataset } from "./typeIndex.js";
@@ -78,6 +79,7 @@ export class MailStore {
   private readonly olderFolders = new Map<string, Map<string, { url: string; both: boolean }>>();
   /** What was last written to a document whose new version could not be learnt. */
   private readonly unconfirmed = new Map<string, DatasetCore>();
+  private kept: KeptDocuments | undefined;
   constructor(
     fetch: typeof globalThis.fetch,
     private readonly storage: string,
@@ -106,6 +108,60 @@ export class MailStore {
     this.writeFetch = reportingLostConnection(
       createPodScopedFetch(storage, { fetch, maxRedirects: 0 }),
     );
+  }
+  /**
+   * From now on `recall` answers from the documents already read. For a reader that passes on
+   * every change it hears of (`changed`) and says when it may have missed some (`doubt`).
+   */
+  keep(): void {
+    this.kept ??= new KeptDocuments((container) => this.describe(container));
+  }
+  /** This document was changed, by this tab or by another one. */
+  changed(url: string): void {
+    this.kept?.drop(url);
+  }
+  /** Documents may have changed without word of it, such as while the window was in the background. */
+  doubt(): void {
+    this.kept?.doubt();
+  }
+  /**
+   * `load` for showing a document, or for starting a conditional save: it may be a kept copy, in
+   * which case the pod refuses the save when that copy is outdated.
+   */
+  async recall(url: string, create = false): Promise<LoadedMail> {
+    if (!this.kept) return this.load(url, create);
+    const found = await this.recalled(url, create);
+    if (!Array.isArray(found)) return found;
+    const [document] = found;
+    const mailbox = new MailboxDataset(new Store([...document.quads]), DataFactory);
+    return { mailbox, url, etag: document.etag, exists: true };
+  }
+  /** The triples of a document, for joining many of them into one dataset. */
+  async quads(url: string): Promise<Iterable<Quad>> {
+    if (!this.kept) return (await this.load(url)).mailbox;
+    const found = await this.recalled(url, false);
+    return Array.isArray(found) ? found[0].quads : found.mailbox;
+  }
+  /** The kept document, or a fresh one that can't be kept: absent, or stored under another name. */
+  private async recalled(url: string, create: boolean): Promise<LoadedMail | [KeptDocument]> {
+    let loaded: LoadedMail | undefined;
+    const kept = await (this.kept as KeptDocuments).get(url, async () => {
+      loaded = await this.load(url, create);
+      if (!loaded.exists || loaded.older || loaded.url !== url) return undefined;
+      return { etag: loaded.etag, quads: [...loaded.mailbox] };
+    });
+    // Another caller's read of the same document has nothing to share when it can't be kept.
+    return kept ? [kept] : (loaded ?? this.load(url, create));
+  }
+  /** What a container's listing says about its documents. */
+  private async describe(url: string): Promise<Listed[]> {
+    const { dataset } = await fetchRdf(url, { fetch: this.fetch });
+    const container = new ContainerDataset(dataset, DataFactory).container;
+    return [...(container?.contains ?? [])].map((child) => ({
+      url: child.value,
+      modified: child.modified,
+      size: child.size,
+    }));
   }
   async load(url: string, create = false): Promise<LoadedMail> {
     const container = new URL(".", url).href;
@@ -200,14 +256,21 @@ export class MailStore {
     return response.headers.get("etag");
   }
   async save(loaded: LoadedMail, dataset: DatasetCore = loaded.mailbox): Promise<void> {
-    loaded.etag = await this.write(
-      loaded.url,
-      serialiseToTurtle(dataset),
-      "text/turtle",
-      loaded.etag,
-      loaded.exists,
-    );
+    try {
+      loaded.etag = await this.write(
+        loaded.url,
+        serialiseToTurtle(dataset),
+        "text/turtle",
+        loaded.etag,
+        loaded.exists,
+      );
+    } catch (error) {
+      // It is outdated, or the answer was lost and it may have been saved all the same.
+      this.kept?.drop(loaded.url);
+      throw error;
+    }
     loaded.exists = true;
+    this.kept?.saved(loaded.url, { etag: loaded.etag, quads: [...dataset] });
     if (loaded.older) {
       // Its mail is now saved under the current name; left behind, it would undo later removals.
       const { url, etag } = loaded.older;
@@ -259,8 +322,8 @@ export class MailStore {
   /** Load explicit document URLs into one read snapshot. Writes retain each document's validator. */
   async snapshot(urls: string[]): Promise<MailboxDataset> {
     const dataset = new Store();
-    for (const { mailbox } of await mapConcurrent([...new Set(urls)], (url) => this.load(url), 12))
-      dataset.addQuads([...mailbox]);
+    for (const quads of await mapConcurrent([...new Set(urls)], (url) => this.quads(url), 12))
+      dataset.addQuads([...quads]);
     return new MailboxDataset(dataset, DataFactory);
   }
   async mutate(url: string, change: (mailbox: MailboxDataset) => void): Promise<void> {
