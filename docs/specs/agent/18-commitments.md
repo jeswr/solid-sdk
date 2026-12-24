@@ -23,8 +23,8 @@ cannot be selected is a rule about the profile's status.
 Revised 24 December 2026: CM-15 and the receipt row of the terms table admit a receipt in two
 parts where the settlement profile says so. This is the change `x402-onchain` asked for. It
 does not apply to a settlement profile whose text does not name it. Version 0.2 of
-`signed-offer-acceptance` also says which purpose a message under an agreement may declare, and names a term for the
-agreement that a proposal replaces.
+`signed-offer-acceptance` also says which purpose a message under an agreement may declare, and
+names a term for the agreement that a proposal replaces.
 
 **Question: what was agreed, and is it binding?**
 
@@ -285,8 +285,8 @@ an agreement made by one of the profiles above, and it adds requirements of its 
   system's record does not say what a transfer was for. Until both are held and both agree with
   the order and with each other, the payment is not complete, and the agent MUST NOT treat it
   as complete or order it again (CM-13). It may order it again only when the profile says what
-  evidence shows that the transfer can no longer happen, and the agent holds that evidence. Parts that disagree give `receipt-mismatch`. Both parts are recorded beside
-  the agreement.
+  evidence shows that the transfer can no longer happen, and the agent holds that evidence.
+  Parts that disagree give `receipt-mismatch`. Both parts are recorded beside the agreement.
 
 Refunds, disputes and reversals follow the rules of the payment scheme used. The scheme's
 reference is recorded with the agreement so that the two can be tied together.

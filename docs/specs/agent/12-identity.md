@@ -19,8 +19,8 @@ says. The draft number is unchanged because the configurations and the layer ver
 published in the registry name it.
 
 Revised 24 December 2026: ID-1 gives the code for a form of name that is not accepted. The
-paragraph on approval pins lets the pin serve a reply to the sender it was approved for, which is version 0.2 of
-`pinned-key`.
+paragraph on approval pins lets the pin serve a reply to the sender it was approved for, which
+is version 0.2 of `pinned-key`.
 
 The [trust roots draft](21-trust-roots.md) proposes a revision to key discovery.
 

@@ -14,15 +14,14 @@ request carries its context in the document; the `describe` example is rewritten
 published message context. The draft number is unchanged, as for the other documents revised
 on those dates.
 
-Revised 24 December 2026: MW-1a lists the IRIs of clauses and rules, MW-13a gives the limits their numbers, MW-15a says when a proof may
-leave its payload out, and the section "Layout on the wire" (MW-23 to MW-26) says how a
-message holds its parts and its proofs. They write down what the reference implementation
-already does and what a second reader of its messages had to learn from its code. It differs
-in four places. Its inbound gate gives `malformed` for a document over a limit, it does not
-count unnamed nodes when it reads under `jws`, it lets a
+Revised 24 December 2026: MW-1a lists the IRIs of clauses and rules, MW-13a gives the limits
+their numbers, MW-15a says when a proof may leave its payload out, and the section "Layout on
+the wire" (MW-23 to MW-26) says how a message holds its parts and its proofs. They write down
+what the reference implementation already does and what a second reader of its messages had to
+learn from its code. It differs in four places. Its inbound gate gives `malformed` for a
+document over a limit, it does not count unnamed nodes when it reads under `jws`, it lets a
 deployment lower any limit, and it gives `malformed` for an attached value with too many
-statements. A
-configuration published before that date is not bound by them (CORE-L-15).
+statements. A configuration published before that date is not bound by them (CORE-L-15).
 
 **Question: what, exactly, is a message made of, and does every part of the agent read it
 the same way?**
@@ -228,13 +227,13 @@ agent needs to know which is in use.
   every name is defined, so the signed bytes have exactly one meaning. A verifier MUST
   check the proof over the bytes first and convert after. A document that has been written
   out again in another form no longer verifies under this profile.
-- **MW-15a. A proof without its payload.** Under version 0.2 of `jws`, the payload of the proof is the
-  canonical form of the document without its proof, so the message holds the same content
-  twice. A sender MAY leave the payload out, as appendix F of RFC 7515 describes: the middle
-  part of the compact form is empty. It MUST do so when the message would otherwise be over a
-  limit of MW-13a. A verifier MUST accept both forms. For the short one it puts the canonical
-  form in place of the empty part and verifies the result, and the limits on string and
-  message length apply to the message as received, not to that result. For the long one it
+- **MW-15a. A proof without its payload.** Under version 0.2 of `jws`, the payload of the proof
+  is the canonical form of the document without its proof, so the message holds the same
+  content twice. A sender MAY leave the payload out, as appendix F of RFC 7515 describes: the
+  middle part of the compact form is empty. It MUST do so when the message would otherwise be
+  over a limit of MW-13a. A verifier MUST accept both forms. For the short one it puts the
+  canonical form in place of the empty part and verifies the result, and the limits on string
+  and message length apply to the message as received, not to that result. For the long one it
   MUST also check that the payload is the canonical form, octet for octet. A difference is
   `bad-signature`. Only the proof of a message may leave its payload out.
 - **MW-16. Signed graph** (`data-integrity`). The canonical form is RDF Dataset
@@ -292,11 +291,12 @@ agent needs to know which is in use.
   implementation builds the node from the signed form by a fixed rule, identifiers included,
   and compares the two exactly. That rule is not written down yet. This clause covers a
   statement whose signed form is one compact JWS. The layout of other formats is an open question.
-- **MW-25. Proofs name a key and a type.** Under version 0.2 of `jws`, the header of a compact JWS has exactly three
-  members: `alg`, `kid`, which is the thumbprint of the key (RFC 7638), and `typ`. In a Data
-  Integrity proof, `verificationMethod` is `urn:awp:key:` followed by the same thumbprint. The
-  `typ` says what was signed, and a verifier MUST refuse a value other than the one it
-  expects, so that a signature made for one kind of thing is never accepted for another.
+- **MW-25. Proofs name a key and a type.** Under version 0.2 of `jws`, the header of a compact
+  JWS has exactly three members: `alg`, `kid`, which is the thumbprint of the key (RFC 7638),
+  and `typ`. In a Data Integrity proof, `verificationMethod` is `urn:awp:key:` followed by the
+  same thumbprint. The `typ` says what was signed, and a verifier MUST refuse a value other
+  than the one it expects, so that a signature made for one kind of thing is never accepted for
+  another.
 
   | What is signed | `typ` |
   |---|---|

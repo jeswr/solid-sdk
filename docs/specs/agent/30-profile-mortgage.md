@@ -137,14 +137,13 @@ outside them (SM-8, CORE-L-16).
   `mandate-signed`, `signed-offer-acceptance`, `local-ledger` and
   `jws`. The mortgage flow relies on
   the rules version 0.2 of each adds: how terms are evaluated, the cap on a register lookup,
-  the status of a mandate, the state of an agreement, the record policy, and the short form of a proof. Version
-  0.1 of each is unchanged and stays as published (CORE-L-15), and the
-  document of each layer says what version 0.2 changes. Nothing else
-  differs. Each is a configuration in its own right, with its own description in RDF and
-  its own identifier in the message header (CORE-L-7, CORE-L-16, CORE-L-17). A
-  configuration without a published description cannot be named in a message or in a
-  claim. On 15 December 2026 neither description is published, and neither are the
-  descriptions of the profile versions 0.2.
+  the status of a mandate, the state of an agreement, the record policy, and the short form of
+  a proof. Version 0.1 of each is unchanged and stays as published (CORE-L-15), and the
+  document of each layer says what version 0.2 changes. Nothing else differs. Each is a
+  configuration in its own right, with its own description in RDF and its own identifier in the
+  message header (CORE-L-7, CORE-L-16, CORE-L-17). A configuration without a published
+  description cannot be named in a message or in a claim. On 15 December 2026 neither
+  description is published, and neither are the descriptions of the profile versions 0.2.
 - **MG-5. Which exchanges use them.** A message that carries a mortgage purpose, in a
   mandate, in terms or in a request, MUST name a configuration that lists a version of
   the mortgage scheme. The exchanges with the lender, the banks and the payroll provider

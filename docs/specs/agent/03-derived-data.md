@@ -169,9 +169,10 @@ rely on besides the sources and the rule.
   counts. A party that only computes, or attests no inputs, does not, whatever role the
   roster gives it. Some methods cannot prove that a party committed at least one input. For
   those, this rule applies instead: the receiver and every contributor count the parties that
-  the method does not prove to be empty-handed. If that count is below the minimum, the receiver refuses the result and a
-  contributor refuses before it contributes. The record MUST say that the count is an upper
-  bound. A profile MAY refuse such a method for any rule that sets a minimum.
+  the method does not prove to be empty-handed. If that count is below the minimum, the
+  receiver refuses the result and a contributor refuses before it contributes. The record MUST
+  say that the count is an upper bound. A profile MAY refuse such a method for any rule that
+  sets a minimum.
 - **DER-14c. Quality comes from the attestations.** For a `joint` derivation the record's
   inputs are the attested inputs: one per holder, with the holder as issuer, the item as
   the kind of claim, the attested method and observation time, and the commitment as the

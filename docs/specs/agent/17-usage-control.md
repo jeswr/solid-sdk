@@ -425,8 +425,8 @@ The mapping is closed:
 A permission gives Read only while every constraint on it is met. A permission with a
 constraint that is not met now, or that the pod cannot enforce, such as a count, gives none.
 Two constraints are treated in their own way. The end of a period is enforced by
-withdrawing the rule, as `by-reference-solid` says. The purpose is checked at the gate against the purpose of the
-exchange, and it travels in the terms.
+withdrawing the rule, as `by-reference-solid` says. The purpose is checked at the gate against
+the purpose of the exchange, and it travels in the terms.
 
 Nothing gives a mode that adds to, changes or deletes a resource, or that changes who may
 use it. A matching prohibition gives no rule. Where several policies govern the item, a rule
@@ -434,15 +434,16 @@ is given only when each of them allows it, and it ends at the earliest end any o
 states.
 
 - An access rule, or a mode in one, that no named permission yields is prohibited. It is
-  never left not decided, and an approval cannot add it, because prohibited gives stop (UC-4b). The gate works out for
-  itself what the terms and the mandate allow, and compares each translated rule with that.
+  never left not decided, and an approval cannot add it, because prohibited gives stop (UC-4b).
+  The gate works out for itself what the terms and the mandate allow, and compares each
+  translated rule with that.
 - This profile MUST be configured together with a by-reference data access profile. An item
   sent by value is outside what a pod can enforce.
 
-Enforcement is then at the pod, which refuses a read that the rules do not allow, as well as at the agent's
-gate. Access rules express less than ODRL: they can say who may read, and they cannot say
-what the reader may do next. The purpose, the duties and every other permission still travel
-as terms, in the signed pointer.
+Enforcement is then at the pod, which refuses a read that the rules do not allow, as well as at
+the agent's gate. Access rules express less than ODRL: they can say who may read, and they
+cannot say what the reader may do next. The purpose, the duties and every other permission
+still travel as terms, in the signed pointer.
 
 ## Open questions
 

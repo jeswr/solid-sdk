@@ -120,9 +120,9 @@ Under this draft the same fact is an entry in the continuity record.
   (CORE-OUT-7). The question MUST say that the key of a known party changed and that nothing
   signed explains it, and MUST show both fingerprints and when the earlier one was last
   verified. After a yes, the new method enters the continuity record when the renewed evaluation
-  passes, and not before. Where nobody may decide, the check gives `fail` with `source-unknown`. A profile
-  MUST say how long the continuity record is kept. When it no longer holds a party, the party is
-  a first contact again.
+  passes, and not before. Where nobody may decide, the check gives `fail` with
+  `source-unknown`. A profile MUST say how long the continuity record is kept. When it no
+  longer holds a party, the party is a first contact again.
 - **TA-19. Fetching for a sender who is not yet verified.** Until integrity passes, an address
   taken from a message was chosen by someone unknown. The limits of CORE-IN-18 MUST be applied
   before anything is fetched. The gate MUST fetch over HTTPS, and only from public addresses. It
@@ -181,12 +181,13 @@ Under this draft the same fact is an entry in the continuity record.
   handle conflicting answers. A route that cannot be reached is not a route that does not
   exist. When a route cannot be reached, the gate MUST NOT accept a party, a key or a scope on
   the answer of a route that comes after it in that order. A denial, a block or a withdrawal
-  from a later route still counts (TA-8). Otherwise the check gives `indeterminate` with `lookup-failed`, unless
-  TA-8 allows the gate to reuse a current entry from the route that is down. If conflicting authenticated answers remain unresolved under those
-  rules, the check MUST give `indeterminate` with `indeterminate-policy`. When required resolution
-  fails or is indeterminate, the gate MUST withhold the affected content from the core and memory
-  and prevent admission or release that depends on it. Inbound integrity must pass for later
-  checks to run (CORE-C-1 in Decision Semantics).
+  from a later route still counts (TA-8). Otherwise the check gives `indeterminate` with
+  `lookup-failed`, unless TA-8 allows the gate to reuse a current entry from the route that is
+  down. If conflicting authenticated answers remain unresolved under those rules, the check
+  MUST give `indeterminate` with `indeterminate-policy`. When required resolution fails or is
+  indeterminate, the gate MUST withhold the affected content from the core and memory and
+  prevent admission or release that depends on it. Inbound integrity must pass for later checks
+  to run (CORE-C-1 in Decision Semantics).
 
 The TF-7 matrix entry in `conformance/16-trust-framework.json` records an unreachable register
 as failed integrity followed by refusal. Under this draft, a required lookup with a cold or stale
@@ -215,9 +216,9 @@ reason codes cover these cases.
   identifier, the verified fingerprint, the expiry, and the scope the principal is asked to
   accept. The question MUST say in plain words that a yes accepts whoever controls that
   identifier, for that scope and until that expiry, and that a later change of key which
-  nothing signed explains is asked about again (TA-18). Where the scope or any description of the sender comes from the held message, the
-  question shows it as what the sender says (CORE-C-7). The record MUST name
-  `source-unknown` and the question put to the principal.
+  nothing signed explains is asked about again (TA-18). Where the scope or any description of
+  the sender comes from the held message, the question shows it as what the sender says
+  (CORE-C-7). The record MUST name `source-unknown` and the question put to the principal.
 
   The gate MUST authenticate the approval as coming from the receiving principal. The approval
   MUST bind that principal, the sender's actor and party, the held message digest, the verified

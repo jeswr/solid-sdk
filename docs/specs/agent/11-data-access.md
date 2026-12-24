@@ -92,8 +92,8 @@ simplest form and the one that discloses most, which is why the other profiles e
 
 *Versions.* DA-17 and the text added with it on 14 December 2026, and the rules on the pod's
 word, the end of the period and the principal's own pod, added on 24 December 2026, are version
-0.2 of `by-reference-solid`. Version 0.1 is the text its registry entry pins (`ans:definedAt`), and
-it is unchanged (CORE-L-15): a configuration that selects version 0.1 is not bound by them.
+0.2 of `by-reference-solid`. Version 0.1 is the text its registry entry pins (`ans:definedAt`),
+and it is unchanged (CORE-L-15): a configuration that selects version 0.1 is not bound by them.
 Version 0.2 has no description in the registry on 24 December 2026, so it cannot yet be
 selected.
 
@@ -376,10 +376,11 @@ output before it leaves (DER-21).
 ### `aggregate-mpc`
 
 *Versions.* The completeness kind in the question, the input kinds in the holder's policy, the
-limit stated in DA-8 and the size limit of an attestation, added on 24 December 2026, are version 0.2 of
-`aggregate-mpc`. Version 0.1 is the text its registry entry pins (`ans:definedAt`), and it is
-unchanged (CORE-L-15): a configuration that selects version 0.1 is not bound by them. Version
-0.2 has no description in the registry on 24 December 2026, so it cannot yet be selected.
+limit stated in DA-8 and the size limit of an attestation, added on 24 December 2026, are
+version 0.2 of `aggregate-mpc`. Version 0.1 is the text its registry entry pins
+(`ans:definedAt`), and it is unchanged (CORE-L-15): a configuration that selects version 0.1 is
+not bound by them. Version 0.2 has no description in the registry on 24 December 2026, so it
+cannot yet be selected.
 
 Several holders work out one answer together, such as a total across accounts. This is a
 derivation assured `joint`: the rule is the sum, and no party sees another's input. Each holder
@@ -428,12 +429,12 @@ partial sums and gets the total. No share and no partial sum says anything on it
   holder makes one (DER-25); the terms the output must carry on account of this input
   (DER-22); and a digest of the holder's signed commitment in the computation. It does not
   state the value. The attestation as sent MUST NOT be larger than 4,096 bytes, and a party
-  that receives a larger one MUST treat it as failed (DA-10). A party that only computes signs no attestation. The holder MUST NOT
-  commit a statement past its expiry or observed before the question's `notBefore`, and
-  MUST refer only to a statement of completeness that is fit under its reliance rules
-  for that kind, within the same floor and not past its expiry. The weakest method is
-  read from the holder's reliance rules for the item, where unlisted methods rank below
-  listed ones; if two different methods cannot be ranked against each other, the holder
+  that receives a larger one MUST treat it as failed (DA-10). A party that only computes signs
+  no attestation. The holder MUST NOT commit a statement past its expiry or observed before the
+  question's `notBefore`, and MUST refer only to a statement of completeness that is fit under
+  its reliance rules for that kind, within the same floor and not past its expiry. The weakest
+  method is read from the holder's reliance rules for the item, where unlisted methods rank
+  below listed ones; if two different methods cannot be ranked against each other, the holder
   MUST refuse to attest rather than choose one.
 - **DA-10. Attestations reach the receiver.** Each holder sends its attestation with its
   commitment to every computing party. A computing party MUST NOT release a partial

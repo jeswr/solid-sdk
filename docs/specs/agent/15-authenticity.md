@@ -86,8 +86,8 @@ A message is a JSON object. Its signed parts are put in canonical form (JCS), an
 is a compact JWS over them with EdDSA (Ed25519) or ES256, as the configuration says. The key
 is named by its thumbprint. Header fields that would let the message supply its own key are
 refused. The proof of a message may leave its payload out (MW-15a), and the `typ` of a proof
-says what was signed (MW-25). Digests are SHA-256 over the canonical form. A statement carried as evidence is
-itself a JWS, and the content item it supports names it by digest.
+says what was signed (MW-25). Digests are SHA-256 over the canonical form. A statement carried
+as evidence is itself a JWS, and the content item it supports names it by digest.
 
 In the words of the Verifiable Credentials specifications this is an enveloping proof, and a
 verifiable message under this profile can be read as a verifiable presentation made by the

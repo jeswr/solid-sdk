@@ -221,9 +221,9 @@ treats them.
 - **CORE-M-12.** A `refuse`, `unsupported` or `indeterminate` MUST name in `ref` a message
   the recipient sent in the same conversation. That message can be the recipient's own
   `describe`: a `refuse` that names it is valid. If it passes the inbound checks, the
-  recipient MUST accept it, and it closes the conversation. An offeror's signed `refuse` carrying the
-  matching terms digest may instead name its own offer as permitted by CM-7. If the
-  reference fails this check, the recipient MUST reject the notice as `protocol-violation`
+  recipient MUST accept it, and it closes the conversation. An offeror's signed `refuse`
+  carrying the matching terms digest may instead name its own offer as permitted by CM-7. If
+  the reference fails this check, the recipient MUST reject the notice as `protocol-violation`
   and leave the conversation unchanged.
 - **CORE-M-13. A public request.** A configuration MAY name kinds of request that may be
   sent without a proof. A message of such a kind, sent without a proof under such a
@@ -338,9 +338,9 @@ tool, changing who can read something, making a payment, accepting an offer.
   statements the one that shows the fewest parties the least (DER-21). An action that needs
   exact-action approval is taken only after that approval. An action the mandate prohibits
   is not taken, whatever else allows it. No action is taken after the principal has stopped
-  the agent, except to end access as CORE-E-11 allows. The decision to take an action MUST be written to the record before the action
-  is taken, and the result after. If the record cannot be written, the action MUST NOT be
-  taken.
+  the agent, except to end access as CORE-E-11 allows. The decision to take an action MUST be
+  written to the record before the action is taken, and the result after. If the record cannot
+  be written, the action MUST NOT be taken.
 - **CORE-E-13.** A grant in a mandate covers an action only as far as it names it: the kind
   of action, its object, its counterparty, its amount and the data it carries. Whatever a
   grant leaves unnamed is not granted by it. A permission for a general action grants the
@@ -357,12 +357,12 @@ tool, changing who can read something, making a payment, accepting an offer.
   itself, when that grant has reached its end, when the action it was made for did not
   complete, or when the principal asks for it to end. The code
   that checks actions decides this, from the record of the grant and the rules in force, and
-  never because a message from another party or the part of the agent that proposes actions asks for it. The
-  action MUST only take access away. It goes only to the place that holds the grant, and it
-  carries nothing of the principal's beyond what names the grant. The mandate the grant was made
-  under is authority enough to end it, even when that mandate has expired or been withdrawn.
-  The rest of CORE-E-4 applies: the decision is written to the record before, and the result
-  after.
+  never because a message from another party or the part of the agent that proposes actions
+  asks for it. The action MUST only take access away. It goes only to the place that holds the
+  grant, and it carries nothing of the principal's beyond what names the grant. The mandate the
+  grant was made under is authority enough to end it, even when that mandate has expired or
+  been withdrawn. The rest of CORE-E-4 applies: the decision is written to the record before,
+  and the result after.
 - **CORE-E-5.** CORE-E-4 applies to every action, whichever part of the agent proposed it,
   and to the action as it would be carried out, not as it was described. Sending a message
   is an action, whether or not the message asks for anything. A read that contacts another
@@ -386,11 +386,12 @@ tool, changing who can read something, making a payment, accepting an offer.
   receiver needs to check it.
   Content that the agent holds only because another party's agent delivered it MAY be passed
   on under the purpose that party declared for it, or one narrower than it. Any other purpose
-  has to come from the principal or the mandate. The declared purpose counts only once the message that declared it has been admitted. The agent keeps with the content
-  that the purpose is the other party's word and not the principal's, and the record of the
-  release says so. This adds a limit and takes none away: the terms on the content and
-  CORE-E-4 apply as before. An agent's policy MAY be stricter and require a purpose that the
-  principal or the mandate gave.
+  has to come from the principal or the mandate. The declared purpose counts only once the
+  message that declared it has been admitted. The agent keeps with the content that the purpose
+  is the other party's word and not the principal's, and the record of the release says so.
+  This adds a limit and takes none away: the terms on the content and CORE-E-4 apply as before.
+  An agent's policy MAY be stricter and require a purpose that the principal or the mandate
+  gave.
 - **CORE-E-7.** An approval counts for CORE-E-4 only when it comes from the approver the
   mandate authorizes for that action, is bound to the exact action by digest, has not
   expired and has not been used before. The approver can be the principal, a person the
@@ -501,9 +502,9 @@ Semantics writes one entry for each verdict a check gives, and that meets CORE-R
 check that gives several verdicts in one evaluation has several entries.
 
 - **CORE-R-1.** Except as CORE-R-2 allows under a flood, the agent MUST write one entry for
-  every question it takes up about a message or an action (section 5), whether the result is established, not established or
-  not decided, and one for every outcome, every request to its principal and the reply,
-  every action taken and every result observed.
+  every question it takes up about a message or an action (section 5), whether the result is
+  established, not established or not decided, and one for every outcome, every request to its
+  principal and the reply, every action taken and every result observed.
 - **CORE-R-2.** Each entry MUST state the time, the message or action it concerns by
   identifier and digest, the question, its result, the reason code, the rule
   applied, and the configuration in force.

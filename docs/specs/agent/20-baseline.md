@@ -17,9 +17,10 @@ draft number is unchanged, as for the other documents revised on those dates.
 
 Revised 24 December 2026: BL-1 says which configuration its scenarios are run under, and what a
 configuration made from the baseline for one domain is. BL-9 has a representation verified
-before the capacity of the configuration memory is checked, and gives the code for a step down. The changes to BL-9 bind
-a configuration published after them, and `baseline/0.1` as published is unchanged (CORE-L-15).
-BL-1 is a rule about claims, and applies to every claim to the baseline made from this date.
+before the capacity of the configuration memory is checked, and gives the code for a step down.
+The changes to BL-9 bind a configuration published after them, and `baseline/0.1` as published
+is unchanged (CORE-L-15). BL-1 is a rule about claims, and applies to every claim to the
+baseline made from this date.
 
 ## Why there is a baseline
 
