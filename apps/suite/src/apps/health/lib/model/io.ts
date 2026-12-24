@@ -301,7 +301,11 @@ export function createHealthStore(fetch: typeof globalThis.fetch, storage: strin
   async function initialize() {
     if (await foldersReady()) return;
     await createContainer(base);
-    for (const path of HEALTH_FOLDERS.slice(0, 6)) await createContainer(path);
+    // Each is made, sealed and checked on its own below a folder that is already sealed.
+    const made = await Promise.allSettled(
+      HEALTH_FOLDERS.slice(0, 6).map((path) => createContainer(path)),
+    );
+    for (const result of made) if (result.status === "rejected") throw result.reason;
   }
   /**
    * Why the Health folder failed its owner-only check, read fail closed. Only the Health folder's
