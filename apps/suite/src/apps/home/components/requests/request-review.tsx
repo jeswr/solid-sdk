@@ -109,6 +109,7 @@ export interface RequestReviewProps {
 
 function CardItem({
   card,
+  choose,
   checked,
   disabled,
   onChange,
@@ -116,6 +117,8 @@ function CardItem({
   sources,
 }: {
   card: RequestCard;
+  /** False when the card only says what was asked for: nothing can be shared. */
+  choose: boolean;
   checked: boolean;
   disabled: boolean;
   onChange: (checked: boolean) => void;
@@ -126,16 +129,20 @@ function CardItem({
   const shareable = isShareable(card);
   return (
     <li className="hm-request-card" data-shareable={shareable || undefined}>
-      <div className="hm-request-check">
-        <Checkbox
-          id={id}
-          checked={shareable && checked}
-          disabled={disabled || !shareable}
-          aria-describedby={`${id}-about`}
-          onCheckedChange={(value) => onChange(value === true)}
-        />
-        <label htmlFor={id}>{card.label}</label>
-      </div>
+      {choose ? (
+        <div className="hm-request-check">
+          <Checkbox
+            id={id}
+            checked={shareable && checked}
+            disabled={disabled || !shareable}
+            aria-describedby={`${id}-about`}
+            onCheckedChange={(value) => onChange(value === true)}
+          />
+          <label htmlFor={id}>{card.label}</label>
+        </div>
+      ) : (
+        <p className="hm-request-item-name">{card.label}</p>
+      )}
       <div className="hm-request-card-about" id={`${id}-about`}>
         {card.classIri && <p className="hm-request-iri">{card.classIri}</p>}
         <p>{card.description}</p>
@@ -169,6 +176,7 @@ function AskedItemPanel({
   label,
   most,
   role,
+  choose,
   disabled,
   onRole,
 }: {
@@ -177,6 +185,8 @@ function AskedItemPanel({
   /** The most the request asks for: never more is offered. */
   most: AskedRole;
   role: AskedRole;
+  /** False once nothing can be shared: there is no role to pick. */
+  choose: boolean;
   disabled: boolean;
   onRole: (role: AskedRole) => void;
 }) {
@@ -206,7 +216,7 @@ function AskedItemPanel({
       </div>
       {folder && thing !== "spreadsheet" && <p className="hm-request-warning">{FOLDER_WARNING}</p>}
       {thing === "spreadsheet" && <p className="hm-request-muted">{WORKBOOK_NOTE}</p>}
-      {most === "editor" && (
+      {choose && most === "editor" && (
         <fieldset className="hm-request-roles" disabled={disabled}>
           <legend>Share as</legend>
           {ROLES.map((option) => (
@@ -349,6 +359,7 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
           category: "unknown",
           message: MIXED_REQUEST,
           retry: false,
+          deny: true,
           attempt: "share",
         }
       : undefined,
@@ -573,10 +584,10 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
                 ? denyRefused
                   ? RECORDED_ONLY_TEXT
                   : RECORDED_TEXT
-                : asked
-                  ? "You can stop sharing at any time."
-                  : denyOnly
-                    ? "Everything this request asks for is listed here."
+                : denyOnly
+                  ? "Nothing has been shared."
+                  : asked
+                    ? "You can stop sharing at any time."
                     : "Choose what to share. You can revoke access at any time."}
           </DialogDescription>
           <p className="hm-request-id">Request from {requesterId(entry)}</p>
@@ -594,7 +605,8 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
               label={item as string}
               most={most}
               role={role}
-              disabled={locked || unknownChoices || denyOnly}
+              choose={!denyOnly}
+              disabled={locked || unknownChoices}
               onRole={setRole}
             />
           </>
@@ -620,8 +632,9 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
                 <CardItem
                   key={card.id}
                   card={card}
-                  checked={!denyOnly && selected.includes(card.id)}
-                  disabled={locked || denyOnly}
+                  choose={!denyOnly}
+                  checked={selected.includes(card.id)}
+                  disabled={locked}
                   count={summaries[card.id]?.count}
                   sources={summaries[card.id]?.sources ?? []}
                   onChange={(checked) =>
@@ -657,7 +670,13 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
             asked={asked?.url}
           />
         )}
-        {error && (
+        {/* A request that can only be denied didn't go wrong: say why, not that something failed. */}
+        {error && denyOnly && error.deny && (
+          <p role="alert" className="hm-request-warning">
+            {error.message}
+          </p>
+        )}
+        {error && !(denyOnly && error.deny) && (
           <ErrorState
             key={error.message}
             error={error.category}

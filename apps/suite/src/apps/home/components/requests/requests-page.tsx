@@ -344,7 +344,9 @@ export function RequestsPage() {
         </TabsList>
         <TabsContent value="pending">
           {requests.status === "ready" && requests.truncated && (
-            <p className="hm-request-note">{truncatedText(requests.truncated)}</p>
+            <div className="hm-request-note">
+              <p>{truncatedText(requests.truncated)}</p>
+            </div>
           )}
           {list(requests.pending, true)}
           {requests.status === "ready" && requests.unreadable.length > 0 && (

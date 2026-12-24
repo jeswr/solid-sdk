@@ -8,7 +8,7 @@
 //   SUITE_TEST_CAPS='{"accessRequests":false}'                    scenario 10
 
 import AxeBuilder from "@axe-core/playwright";
-import { request } from "@jeswr/pod-access/requests-solid";
+import { request, requestTurtle } from "@jeswr/pod-access/requests-solid";
 import { serialize } from "@jeswr/rdf-serialize";
 import { buildDocument } from "@jeswr/solid-docs/document";
 import { expect, type Locator, type Page, test } from "@playwright/test";
@@ -227,7 +227,7 @@ async function reviewed(page: Page, pod: Pod) {
   await page.goto("/permissions/requests");
   const row = page.getByRole("listitem", { name: "Request from Bob Rowe" });
   await row.getByRole("button", { name: "Review" }).click();
-  return { row, sheet: page.getByRole("dialog", { name: /^Bob Rowe/ }) };
+  return { sheet: page.getByRole("dialog", { name: /^Bob Rowe/ }) };
 }
 async function fits(sheet: Locator) {
   await expect
@@ -250,9 +250,19 @@ test.describe("requests that ask for more than they seem to", () => {
     page,
   }, info) => {
     const pod = await answered(page);
-    await asks(pod, [`${ROOT}docs/launch.ttl`, "https://schema.org/Event"], ["read", "write"]);
-    const { row, sheet } = await reviewed(page, pod);
-    await expect(row).not.toContainText("would like to");
+    // The suite's own sender makes no such request, so it is put in the inbox as another one would.
+    const body = requestTurtle(
+      {
+        requester: BOB,
+        requesterName: "Bob Rowe",
+        targets: [`${ROOT}docs/launch.ttl`, "https://schema.org/Event"],
+        modes: ["read", "write"],
+      },
+      new Date(),
+    );
+    await put(pod, "inbox/mixed.ttl", await body);
+    const { sheet } = await reviewed(page, pod);
+    await expect(sheet).toHaveAccessibleName("Bob Rowe requests access to:");
     const cards = sheet.getByRole("list", { name: "Data requested" }).getByRole("listitem");
     await expect(cards).toHaveCount(2);
     await expect(sheet).toContainText("it can't be approved. You can only deny it.");

@@ -258,10 +258,9 @@ it("lists everything in a request for a file and a kind of data, and lets it onl
   expect(cards).toHaveLength(2);
   expect(cards[0]?.textContent).toContain("a1.ttl");
   expect(cards[1]?.textContent).toContain("Can change");
-  for (const box of dialog().querySelectorAll('[role="checkbox"]')) {
-    expect(box.getAttribute("data-state")).toBe("unchecked");
-    expect(box.hasAttribute("disabled")).toBe(true);
-  }
+  // There is nothing to tick, and nothing went wrong.
+  expect(dialog().querySelector('[role="checkbox"]')).toBeNull();
+  expect(dialog().textContent).not.toContain("Something went wrong");
   expect(dialog().textContent).toContain("can't be approved");
   expect(mocks.preview).not.toHaveBeenCalled();
   for (const name of ["Approve", "Share", "Try again"])

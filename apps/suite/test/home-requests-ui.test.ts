@@ -432,7 +432,6 @@ it("keeps the sheet open with plain copy, and closes on a lost race", async () =
   const first = await review();
   await click(button(dialog(), "Share"));
   const alert = dialog().querySelector('[role="alert"]');
-  expect(alert?.textContent).toContain("Not available on this storage");
   expect(alert?.textContent).toContain(NOT_APPROVABLE);
   expect(first.onDone).not.toHaveBeenCalled();
   // Trying the same approval again can't help here: only denying is left.
