@@ -11,6 +11,7 @@ import {
 import { loadHistory } from "../src/apps/music/lib/data/history";
 import {
   createDocument,
+  type Library,
   loadLibrary,
   type MusicTrack,
   musicRoot,
@@ -228,6 +229,74 @@ describe("correcting the library", () => {
       artist: "Somebody New",
       year: 1999,
     });
+  });
+
+  /** Two albums of the same name in documents of their own, with a song each. */
+  async function twins() {
+    const { pod, load } = await open();
+    const album = (name: string, title: string) =>
+      put(pod, `albums/${name}`, (dataset, url) => {
+        new Album(`${url}#it`, dataset).stampType().title = title;
+      }).then((url) => `${url}#it`);
+    const from = await album("a", "Tapes A");
+    const to = await album("b", "Tapes B");
+    const one = await addSong(pod, "one", from);
+    await addSong(pod, "two", to);
+    const join = (fetch: typeof globalThis.fetch, library: Library) =>
+      editAlbum(fetch, root, library, from, {
+        title: "Tapes B",
+        artist: "Unknown artist",
+        year: undefined,
+      });
+    return { pod, load, join, from, to, one };
+  }
+
+  // The old album used to go first, so its songs were left without one when a later save failed.
+  it("keeps an album until its songs have moved to the one that it joins", async () => {
+    const { pod, load, join, from, to, one } = await twins();
+    const writes: string[] = [];
+    let busy = true;
+    const watched: typeof fetch = async (input, init) => {
+      const method = init?.method ?? "GET";
+      if (method !== "GET") writes.push(`${method} ${String(input)}`);
+      return busy && method === "PUT" && String(input) === one
+        ? new Response(null, { status: 503 })
+        : pod.fetch(input, init);
+    };
+    await expect(join(watched, await load())).rejects.toMatchObject({ status: 503 });
+    const after = await load();
+    expect(after.albums.find(({ id }) => id === from)?.tracks).toHaveLength(1);
+    expect(after.albums.find(({ id }) => id === to)?.tracks).toHaveLength(1);
+    busy = false;
+    writes.length = 0;
+    expect(await join(watched, after)).toBe(to);
+    expect(writes.at(-1)).toBe(`DELETE ${from.split("#")[0]}`);
+    expect((await load()).albums.find(({ id }) => id === to)?.tracks).toHaveLength(2);
+  });
+
+  it("takes along a song that another device has added to the album since", async () => {
+    const { pod, load, join, from, to } = await twins();
+    const shown = await load();
+    await addSong(pod, "three", from);
+    await join(pod.fetch, shown);
+    const joined = (await load()).albums.find(({ id }) => id === to);
+    expect(joined?.tracks.map(({ title }) => title).toSorted()).toEqual(["one", "three", "two"]);
+  });
+
+  it("joins nothing while a song that may be on the album can't be read", async () => {
+    const { pod, load, join, from, one } = await twins();
+    const shown = await load();
+    const partly: typeof fetch = async (input, init) =>
+      String(input) === one ? new Response(null, { status: 500 }) : pod.fetch(input, init);
+    await expect(join(partly, shown)).rejects.toThrow(
+      "Nothing was changed, because the song “one” couldn’t be read and may be on this album.",
+    );
+    const none: typeof fetch = async (input, init) =>
+      String(input) === musicRoot(root)
+        ? new Response(null, { status: 500 })
+        : pod.fetch(input, init);
+    await expect(join(none, shown)).rejects.toThrow("couldn’t be read, so nothing was changed");
+    expect((await load()).albums.find(({ id }) => id === from)?.tracks).toHaveLength(1);
   });
 
   it("names the playlist, song, album or file that keeps songs from being deleted", async () => {

@@ -53,8 +53,11 @@ function workspace(fetch: typeof globalThis.fetch, storage: string) {
       }
       return doc;
     },
-    async save() {
-      for (const doc of open.values()) {
+    /** `last` waits until everything else is saved, because the rest still points to it. */
+    async save(last?: string) {
+      const docs = [...open.values()];
+      if (last) docs.sort((a, b) => Number(a.url === last) - Number(b.url === last));
+      for (const doc of docs) {
         const ifMatch = requireEtag(doc.etag);
         if (doc.dataset.size) await saveMusic(fetch, storage, doc.url, doc.dataset, { ifMatch });
         else {
@@ -185,12 +188,15 @@ async function changeAlbum(
   const other = albumBy(library, title, artist);
   if (known && other && other.value !== id) {
     const target = new Album(other.value, (await files.document(other.value)).dataset);
+    // The songs come from the pod, where another device may have added one to this album.
+    const now = await readWhole(fetch, storage, library, "changed", "may be on this album");
+    const songs = now.albums.flatMap((album) => (album.id === id ? album.tracks : []));
     if ((coverUrl || !target.imageUrl) && album.imageUrl) target.imageUrl = album.imageUrl;
     if (!target.year && details.year) target.year = details.year;
-    for (const { id: song } of known.tracks)
+    for (const { id: song } of songs)
       new Track(song, (await files.document(song)).dataset).setAlbum(other.value);
     remove(id, doc.dataset);
-    await files.save();
+    await files.save(doc.url);
     return other.value;
   }
   if (title !== album.title) album.title = title;
@@ -223,7 +229,7 @@ function remove(id: string, dataset: Store): void {
 }
 
 /** Names what could not be read, so that a person knows which playlist or file to look at. */
-function unreadable(storage: string, urls: readonly string[], shown: Library | undefined): string {
+function unreadable(storage: string, urls: readonly string[], shown?: Library): string {
   const names = [...new Set(urls)].map((url) => {
     const doc = shown?.documents.get(url);
     const inside = (nodes: readonly { value: string; title: string }[]) =>
@@ -240,8 +246,27 @@ function unreadable(storage: string, urls: readonly string[], shown: Library | u
     return `${url.endsWith("/") ? "the folder" : "the file"} ${place(storage, url)}`;
   });
   const more = names.length - 2;
-  const list = more > 0 ? `${names.slice(0, 2).join(", ")} and ${more} more` : names.join(" and ");
-  return `Nothing was deleted, because ${list} couldn’t be read and may still need these files. Try again in a moment.`;
+  return more > 0 ? `${names.slice(0, 2).join(", ")} and ${more} more` : names.join(" and ");
+}
+/** The library as it is in the pod now. A part that can't be read stops the change, by name. */
+async function readWhole(
+  fetch: typeof globalThis.fetch,
+  storage: string,
+  shown: Library | undefined,
+  done: "changed" | "deleted",
+  why: string,
+): Promise<Library> {
+  const unread: string[] = [];
+  const library = await loadLibrary(fetch, storage, ({ url }) => unread.push(url)).catch(() => {
+    throw new ShownError(
+      `Your music library couldn’t be read, so nothing was ${done}. Try again in a moment.`,
+    );
+  });
+  if (unread.length)
+    throw new ShownError(
+      `Nothing was ${done}, because ${unreadable(storage, unread, shown)} couldn’t be read and ${why}. Try again in a moment.`,
+    );
+  return library;
 }
 /** Where a document is, as Drive shows it. */
 const place = (storage: string, url: string) =>
@@ -262,13 +287,7 @@ export async function removeTracks(
   shown?: Library,
 ): Promise<void> {
   const files = workspace(fetch, storage);
-  const unread: string[] = [];
-  const library = await loadLibrary(fetch, storage, ({ url }) => unread.push(url)).catch(() => {
-    throw new ShownError(
-      "Your music library couldn’t be read, so nothing was deleted. Try again in a moment.",
-    );
-  });
-  if (unread.length) throw new ShownError(unreadable(storage, unread, shown));
+  const library = await readWhole(fetch, storage, shown, "deleted", "may still need these files");
   const removed = library.models.tracks.filter((track) => ids.has(track.value));
   const albums = library.albums.filter(
     (album) => album.tracks.length > 0 && album.tracks.every((track) => ids.has(track.id)),
