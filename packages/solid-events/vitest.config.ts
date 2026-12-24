@@ -8,7 +8,7 @@ export default defineConfig({
     coverage: {
       enabled: true,
       provider: "v8",
-      include: ["src/access.ts", "src/guest-list.ts", "src/repository.ts"],
+      include: ["src/access.ts", "src/guest-list.ts", "src/picture.ts", "src/repository.ts"],
       reporter: ["text"],
       thresholds: { perFile: true, statements: 100, branches: 100, functions: 100, lines: 100 },
     },

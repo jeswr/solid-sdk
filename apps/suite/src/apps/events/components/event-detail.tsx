@@ -41,6 +41,7 @@ import {
   CopyPlus,
   ExternalLink,
   Mail,
+  MailPlus,
   MoreHorizontal,
   Pencil,
   RefreshCw,
@@ -66,7 +67,13 @@ import { GuestListSwitch } from "./guest-list";
 import { GuestsDialog, guestName } from "./guests-dialog";
 import { RepliesPanel } from "./replies-panel";
 import { RsvpPanel } from "./rsvp-panel";
-import { afterCancelling, copyInviteLink, sendInvitations } from "./send-invitations";
+import {
+  afterCancelling,
+  copyInviteLink,
+  emailGuests,
+  offerToTell,
+  sendInvitations,
+} from "./send-invitations";
 
 /** A phone or tablet that can hand the link to another app. */
 function useShareSheet(): boolean {
@@ -187,6 +194,12 @@ export function OrganiserDetail({
       return undefined;
     }
     if (changes.added.length || changes.removed.length) reread();
+    offerToTell(
+      session,
+      opened,
+      saved,
+      guests.filter(({ webId }) => !webId || !changes.removed.includes(webId)),
+    );
     if (!changes.send || saved.publication !== "published") return saved;
     // Publishing tells everyone on the list; an edit tells only the people it added.
     void (
@@ -378,6 +391,18 @@ export function OrganiserDetail({
                         <ExternalLink aria-hidden="true" />
                         See what guests see
                       </a>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onSelect={() =>
+                        void emailGuests(
+                          session,
+                          event,
+                          guests.filter(({ webId }) => webId !== session.webId),
+                        )
+                      }
+                    >
+                      <MailPlus aria-hidden="true" />
+                      Write to guests
                     </DropdownMenuItem>
                     <DropdownMenuSeparator />
                   </>

@@ -30,6 +30,18 @@ export function validateHttpUrl(value: string): URL {
   return url;
 }
 
+/** The most a picture kept inside an event may take: every reader of the event downloads it. */
+export const MAX_PICTURE_BYTES = 60 * 1024;
+const PICTURE = /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
+
+/**
+ * Whether an event's image is a picture kept in the event itself (see `picture.ts`), given as a
+ * small `data:` URL. Only raster formats count, up to `MAX_PICTURE_BYTES`.
+ */
+export function isEventPicture(image: string): boolean {
+  return image.length <= Math.ceil(MAX_PICTURE_BYTES / 3) * 4 + 32 && PICTURE.test(image);
+}
+
 /** Retain document identity while removing the generated entity fragment. */
 export function eventDocumentUrl(value: string): string {
   const url = validateHttpUrl(value);
@@ -78,8 +90,9 @@ export function validateEvent(data: EventData): void {
     (!Number.isSafeInteger(data.capacity) || data.capacity < 0 || data.capacity > 1000000)
   )
     throw new TypeError("Capacity must be a whole number between 0 and 1000000");
-  for (const value of [data.organizer, data.onlineUrl, data.image])
+  for (const value of [data.organizer, data.onlineUrl])
     if (value !== undefined) validateHttpUrl(value);
+  if (data.image !== undefined && !isEventPicture(data.image)) validateHttpUrl(data.image);
 }
 
 export function validateRsvp(reply: RsvpData): void {

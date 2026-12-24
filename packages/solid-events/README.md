@@ -191,6 +191,12 @@ Foreign URLs are read only in the browser. Node consumers must inject a DNS-pinn
 guarded-fetch's contract. Remote descriptions are plain text. Validated HTTP(S) cover images load only on the organiser
 detail and invite page, with lazy loading and no referrer.
 
+An event can also keep a small picture itself. `EventData.image` is then a base64 `data:` URL of a JPEG, PNG or WebP
+of at most `MAX_PICTURE_BYTES` (60 KiB), which `isEventPicture` recognises; other `data:` URLs are refused. In the
+document, `schema:image` names a `schema:ImageObject` at `#picture` whose `schema:contentUrl` holds the picture. It has
+the event's own audience, is withdrawn and deleted with it, and can be shown to a guest at once, because showing it
+contacts nobody. Every reader of the event downloads it, hence the limit. Writing one needs the `factory` option.
+
 ## Guest list for link holders
 
 `guestListVisible` on a link invitation means that the organiser shows who is coming to everyone with the

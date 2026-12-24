@@ -67,6 +67,7 @@ import {
   validateInvitee,
   validateRsvp,
 } from "./model.js";
+import { buildEvent, parseEvent } from "./picture.js";
 import type { Reply } from "./summary.js";
 
 const INVITATION_BYTES = 2 * 1024 * 1024;
@@ -78,8 +79,8 @@ function boundedBody(body: string, maxBytes: number) {
     throw new RangeError(`Document exceeds the ${maxBytes / 1024} KiB limit`);
   return body;
 }
-async function prepareInvitation(url: string, data: EventData) {
-  const graph = entities.Event.build(url, data);
+async function prepareInvitation(url: string, data: EventData, factory: DataFactory | undefined) {
+  const graph = buildEvent(url, data, factory);
   const body = boundedBody(await entities.Event.storeToTurtle(graph), INVITATION_BYTES);
   return { graph, body };
 }
@@ -112,7 +113,7 @@ async function publishedSnapshot(storage: StorageClient, url: string, publicatio
     etag = stored.etag;
   }
   // The caller may still be editing its input. Restore from the graph we actually sent.
-  return { etag, event: entities.Event.parse(url, publication.graph) };
+  return { etag, event: parseEvent(url, publication.graph) };
 }
 
 export interface Invitation extends EventData {
@@ -282,7 +283,8 @@ export interface EventsRepositoryOptions {
   storage?: StorageClient;
   /** From trusted deployment configuration only. Events supports CSS ACP. */
   acpDialect?: AcpDialect;
-  /** Makes the terms of a guest list that link holders can see. Without it there are none. */
+  /** Makes the terms of a guest list that link holders can see, and of a picture kept in an event.
+   * Without it an event can have neither. */
   factory?: DataFactory;
   /** Explicit non-enforcing in-browser fixture; never enable for real storage. */
   demo?: boolean;
@@ -300,7 +302,7 @@ export async function readInvitation(
 ): Promise<Invitation> {
   const document = eventDocumentUrl(url);
   const result = await fetchRdf(document, { fetch });
-  const event = entities.Event.parse(document, result.dataset);
+  const event = parseEvent(document, result.dataset);
   if (!event) throw new TypeError("This isn't a supported invitation");
   validateEvent(event);
   return { ...event, url: document, etag: result.etag };
@@ -488,7 +490,7 @@ function notOn(list: readonly InviteeData[], guests: readonly InviteeData[]) {
 /** Whether two versions of an invitation say the same, wherever they are stored. */
 export function sameEvent(a: EventData, b: EventData): boolean {
   const build = (event: EventData) => entities.Event.build("https://same.invalid/event", event);
-  return build(a).equals(build(b));
+  return a.image === b.image && build(a).equals(build(b));
 }
 const guestKey = (guest: InviteeData) => guest.webId ?? `name:${guest.displayName}`;
 const isMissing = (error: unknown) => error instanceof StorageError && error.code === "not-found";
@@ -553,6 +555,7 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
     webId: owner,
     mode: "solid",
   };
+  const prepared = (url: string, data: EventData) => prepareInvitation(url, data, options.factory);
   // Never a copy the browser HTTP cache kept: a stale `published` body must not widen a draft,
   // nor a stale guest list give access back to someone who was removed.
   const fresh: typeof globalThis.fetch = (input, init) =>
@@ -730,7 +733,7 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
         try {
           const snapshot = await publishedSnapshot(storage, url, publication);
           if (snapshot?.event) {
-            const { body } = await prepareInvitation(url, {
+            const { body } = await prepared(url, {
               ...snapshot.event,
               publication: "draft",
             });
@@ -918,7 +921,7 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
         throw new AddressTakenError();
     }
     if (dataset?.size) {
-      const event = entities.Event.parse(url, dataset);
+      const event = parseEvent(url, dataset);
       if (!event) throw new AddressTakenError();
       return { ...event, url, etag: stored.etag };
     }
@@ -1042,7 +1045,7 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
     // Reject a stale edit before applying any access side effects.
     const current = await storage.head(existing.url);
     if (current.etag !== existing.etag) throw changed(existing.url);
-    const { body, graph } = await prepareInvitation(existing.url, data);
+    const { body, graph } = await prepared(existing.url, data);
     const publishing = existing.publication === "draft" && data.publication === "published";
     const invitees = publishing ? await readInvitees(existing.url, storage) : [];
     // Nobody keeps access to a draft, whether a failed publication gave it to them or somebody
@@ -1105,7 +1108,7 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
     { url, etag, ...data }: Invitation,
     guestListVisible: boolean,
   ): Promise<Invitation> {
-    const { body } = await prepareInvitation(url, {
+    const { body } = await prepared(url, {
       ...data,
       guestListVisible,
       modified: new Date(),
@@ -1212,7 +1215,7 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
         storage,
         folder,
         "index.ttl",
-        async (url) => (await prepareInvitation(url, draft)).body,
+        async (url) => (await prepared(url, draft)).body,
       );
       if (storage.features.accessControl.detail.model === "wac")
         await sealNewResource(storage, session, created.url, { created: true });
@@ -1240,7 +1243,7 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
         // Commit the published state first; widen access only afterwards, and revoke on failure.
         const current = created.etag ? created : await storage.head(created.url);
         if (!current.etag) throw new Error("A version is required to publish");
-        const { body, graph } = await prepareInvitation(created.url, data);
+        const { body, graph } = await prepared(created.url, data);
         const published = await storage.write(created.url, body, {
           contentType: "text/turtle",
           ifMatch: current.etag,
@@ -1406,7 +1409,7 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
       } catch (cause) {
         throw new UnshareError(false, cause);
       }
-      const { body } = await prepareInvitation(url, { ...data, publication: "draft" });
+      const { body } = await prepared(url, { ...data, publication: "draft" });
       try {
         await storage.write(url, body, { contentType: "text/turtle", ifMatch: etag as string });
       } catch (cause) {
