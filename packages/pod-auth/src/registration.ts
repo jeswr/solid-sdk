@@ -235,6 +235,30 @@ export function createRegistration(options: RegistrationOptions): Registration {
       own !== undefined && (await probe(own.pod, signal).catch(() => "available")) !== "available"
     );
   };
+  /**
+   * An attempt that enrolled this email and then got no pod (the name was taken, the connection
+   * dropped) left an account behind, so the email reads as taken ever after. The provider's own
+   * login says whether it is this person's: with the same password, and while the account has no
+   * pod, registration goes on from there. Any other answer leaves the email taken.
+   */
+  const resume = async (
+    login: string,
+    credentials: { email: string; password: string },
+    signal: AbortSignal | undefined,
+  ) => {
+    try {
+      const token = authorization(await json(login, "", signal, credentials));
+      const document = await json(api!.href, token, signal);
+      const pod = control(document, "account", "pod");
+      const webId = control(document, "account", "webId");
+      const { pods } = await json(pod, token, signal);
+      const none = typeof pods === "object" && pods !== null && Object.keys(pods).length === 0;
+      return none ? { token, pod, webId } : undefined;
+    } catch {
+      signal?.throwIfAborted();
+      return undefined;
+    }
+  };
   const checkUsername: Registration["checkUsername"] = async (name, opts) =>
     validUsername(name) ? probe(previewUrls(name).pod, opts?.signal) : "invalid";
   return {
@@ -300,22 +324,35 @@ export function createRegistration(options: RegistrationOptions): Registration {
         document = await json(api.href, token, opts.signal);
         // Validate every needed scoped control before sending the password or creating a pod.
         const passwordCreate = control(document, "password", "create");
-        const podCreate = control(document, "account", "pod");
-        const webIdControl = control(document, "account", "webId");
+        let podCreate = control(document, "account", "pod");
+        let webIdControl = control(document, "account", "webId");
         enter("password");
-        await json(
-          passwordCreate,
-          token,
-          opts.signal,
-          { email: created.loginId, password },
-          () => {
-            created.password = true;
-          },
-          email === undefined ? "username-taken" : "email-taken",
-        );
-        token = authorization(
-          await json(login, token, opts.signal, { email: created.loginId, password }),
-        );
+        try {
+          await json(
+            passwordCreate,
+            token,
+            opts.signal,
+            { email: created.loginId, password },
+            () => {
+              created.password = true;
+            },
+            email === undefined ? "username-taken" : "email-taken",
+          );
+          token = authorization(
+            await json(login, token, opts.signal, { email: created.loginId, password }),
+          );
+        } catch (error) {
+          if (
+            email === undefined ||
+            !(error instanceof RegistrationError) ||
+            error.code !== "email-taken"
+          )
+            throw error;
+          const earlier = await resume(login, { email, password }, opts.signal);
+          if (!earlier) throw error;
+          ({ token, pod: podCreate, webId: webIdControl } = earlier);
+          created.password = true;
+        }
         password = "";
         enter("pod");
         const result = await json(podCreate, token, opts.signal, {

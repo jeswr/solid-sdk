@@ -479,9 +479,11 @@ hostname (`https://<name>.<podHost host>/`, CSS `subdomain.json`) and refuses an
 
 CSS requires an email-shaped password login ID. Pass the person's own address as `email`: it is what
 they sign in with at the provider and where the provider can send a password reset. It goes only to
-the provider's password control, and `created.loginId` in progress and errors repeats it. An address
-that already has an account there fails with `email-taken`; one that is not a single address fails
-with `invalid-email` before any request. Without `email` the login ID is
+the provider's password controls, and `created.loginId` in progress and errors repeats it. One that
+is not a single address fails with `invalid-email` before any request. One that already has an
+account there fails with `email-taken`, except when the same password opens that account and it has
+no pod: an earlier attempt then stopped half way, and calling `register` again, with another
+username if need be, goes on from there. Without `email` the login ID is
 `<username>@registration.invalid`, a reserved identifier that receives no mail. Show `loginId` when
 the user needs to sign in through CSS's password form. The address is not verified here.
 Passwords require at least eight characters and no leading/trailing whitespace (CSS trims them).

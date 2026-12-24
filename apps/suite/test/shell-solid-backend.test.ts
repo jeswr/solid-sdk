@@ -2367,7 +2367,7 @@ describe("Solid shell over the account manager", () => {
         limit.abort(new DOMException("Too slow", "TimeoutError"));
         throw limit.signal.reason;
       });
-      expect((await h.backend.restoreAll())[0]?.name).toBe(alice.webId);
+      expect((await h.backend.restoreAll())[0]?.name).toBe("alice");
       expect(h.publicFetch).toHaveBeenCalledOnce();
     } finally {
       timeout.mockRestore();
@@ -2386,11 +2386,27 @@ describe("Solid shell over the account manager", () => {
     expect(h.publicFetch).toHaveBeenCalledOnce();
   });
 
-  it("keeps verified roots and a WebID fallback when profile display reads fail", async () => {
+  it.each([
+    ["", "alice"],
+    ['<http://www.w3.org/2006/vcard/ns#fn> " ".', "alice"],
+    ['<http://www.w3.org/2006/vcard/ns#fn> "Alice Wood".', "Alice Wood"],
+    ['<http://xmlns.com/foaf/0.1/name> "Alice W".', "Alice W"],
+  ])("names an account from its profile (%j), never by the end of its WebID", async (body, name) => {
+    const h = harness();
+    // A new pod's profile has no name; the account was then called "profile" or "card".
+    h.publicFetch.mockResolvedValue(
+      new Response(body && `<${alice.webId}> ${body}`, {
+        headers: { "content-type": "text/turtle" },
+      }),
+    );
+    expect((await h.backend.signIn({ issuer: alice.issuer })).name).toBe(name);
+  });
+
+  it("keeps verified roots and names the account from its address when profile display reads fail", async () => {
     const h = harness();
     h.publicFetch.mockRejectedValue(new Error("offline"));
     const account = await h.backend.signIn({ issuer: alice.issuer });
-    expect(account.name).toBe(alice.webId);
+    expect(account.name).toBe("alice");
     expect(account.storageUrl).toBe(alice.storages[0]);
     expect(account.photoUrl).toBeUndefined();
   });

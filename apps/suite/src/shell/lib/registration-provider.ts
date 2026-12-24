@@ -296,8 +296,8 @@ export function providerFailure(input: {
   }
   if (created.password)
     return fail(
-      `Your account was created at ${host}, but your pod wasn't. Sign in at ${host} with ${created.loginId} to finish, or change your details and use another username.`,
-      "provider",
+      `Your account at ${host} is ready, but your pod couldn't be made. Try again to finish, or change your details and use another username.`,
+      "retry",
       "change-details",
     );
   if (code === "registration-failed")

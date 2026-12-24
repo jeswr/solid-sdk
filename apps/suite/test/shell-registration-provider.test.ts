@@ -13,6 +13,7 @@ import {
   SIGN_IN_FAILURES,
   shellStepFor,
   signInPrompt,
+  signUpChoices,
 } from "../src/shell/lib/registration-provider";
 import {
   displayNameProblem,
@@ -130,6 +131,49 @@ describe("hand-off", () => {
   });
 });
 
+describe("providers to choose from", () => {
+  const directory = [
+    {
+      issuer: "https://a.example/",
+      name: "A",
+      description: "Free",
+      signUpUrl: "https://a.example/join",
+    },
+    { issuer: "https://b.example/", name: "B", signUpUrl: "https://start.b.example/" },
+    { issuer: "https://none.example/", name: "None" },
+  ];
+  it("lists each known provider that has a sign-up page, once, in the deployment's order", () => {
+    expect(
+      signUpChoices(
+        [
+          "https://b.example",
+          "https://none.example/",
+          "https://unknown.example/",
+          "http://insecure.example/",
+          "https://a.example/",
+          "https://b.example/",
+        ],
+        directory,
+      ),
+    ).toEqual([
+      {
+        issuer: "https://b.example/",
+        host: "b.example",
+        name: "B",
+        signUpUrl: "https://start.b.example/",
+      },
+      {
+        issuer: "https://a.example/",
+        host: "a.example",
+        name: "A",
+        description: "Free",
+        signUpUrl: "https://a.example/join",
+      },
+    ]);
+    expect(signUpChoices([], directory)).toEqual([]);
+  });
+});
+
 describe("progress mapping", () => {
   it("groups the provider's steps into the shell's three", () => {
     expect(
@@ -208,10 +252,18 @@ describe("failure messages", () => {
       "couldn't sign you in",
     );
   });
-  it("never offers a blind retry once a login exists without a pod", () => {
+  it("tries again for the pod once the account exists: the provider goes on from there", () => {
     const result = failure("registration-failed", { password: true, loginId: "sam@x" }, "pod");
-    expect(result.recovery).toEqual(["provider", "change-details"]);
-    expect(result.message).toContain("sam@x");
+    expect(result.recovery).toEqual(["retry", "change-details"]);
+    expect(result.message).toContain("Your account at pods.example is ready");
+  });
+  it("says what to do about an email address", () => {
+    expect(failure("email-taken", {}, "password")).toMatchObject({
+      step: "pod",
+      message: expect.stringContaining("Sign in with it instead"),
+      recovery: ["change-details"],
+    });
+    expect(failure("invalid-email").recovery).toEqual(["change-details"]);
   });
   it("retries when nothing durable was created", () => {
     expect(failure("registration-failed")).toMatchObject({ recovery: ["retry"] });
@@ -233,8 +285,8 @@ describe("form rules for real providers", () => {
     expect(passwordProblem(" twelve chars long ")).toBe("Remove the spaces at the start or end.");
     expect(passwordProblem("correct horse battery")).toBeNull();
   });
-  it("checks the display name", () => {
-    expect(displayNameProblem("  ")).toBe("Enter a display name.");
+  it("checks the name", () => {
+    expect(displayNameProblem("  ")).toBe("Enter your name.");
     expect(displayNameProblem("Sam\u0007")).toContain("letters");
     expect(displayNameProblem("Sam River")).toBeNull();
   });
@@ -284,8 +336,18 @@ function cssFixture() {
   });
   const signIn = vi.fn<ProviderRunDeps["signIn"]>(async () => account);
   const fetchFor = vi.fn(() => profileFetch);
-  const deps: ProviderRunDeps = { provider, allowLoopbackHttp: false, fetch, signIn, fetchFor };
-  return { responses, calls, fetch, profileWrites, signIn, fetchFor, deps };
+  const showName = vi.fn<NonNullable<ProviderRunDeps["showName"]>>();
+  const saveName = vi.fn<NonNullable<ProviderRunDeps["saveName"]>>(async () => {});
+  const deps: ProviderRunDeps = {
+    provider,
+    allowLoopbackHttp: false,
+    fetch,
+    signIn,
+    fetchFor,
+    showName,
+    saveName,
+  };
+  return { responses, calls, fetch, profileWrites, signIn, fetchFor, showName, saveName, deps };
 }
 
 const request = {
@@ -293,6 +355,7 @@ const request = {
   displayName: "Sam River",
   method: "password" as const,
   password: "correct horse battery",
+  email: "sam@mail.example",
 };
 
 async function until(run: ProviderRegistration, phase: string) {
@@ -345,7 +408,7 @@ describe("provider registration run", () => {
     expect(run.getSnapshot()).toMatchObject({
       step: "profile",
       webId,
-      loginId: "sam@registration.invalid",
+      loginId: "sam@mail.example",
     });
     expect(f.signIn).not.toHaveBeenCalled();
     run.start(request); // ignored while a run is under way
@@ -357,6 +420,9 @@ describe("provider registration run", () => {
     expect(f.profileWrites).toHaveLength(1);
     expect(f.profileWrites[0]?.method).toBe("PATCH");
     expect(await f.profileWrites[0]?.text()).toContain('"Sam River"');
+    // The session read the profile before the name was in it: the account shows it at once.
+    expect(f.showName).toHaveBeenCalledExactlyOnceWith(account, "Sam River");
+    expect(f.saveName).not.toHaveBeenCalled();
     expect(phases).toContain("awaiting-sign-in");
     for (const call of f.calls) {
       expect(call.url).not.toContain(request.password);
@@ -383,14 +449,14 @@ describe("provider registration run", () => {
     expect(run.getSnapshot().phase).toBe("idle");
   });
 
-  it("offers the provider's site when the pod fails after the login exists", async () => {
+  it("offers to try again when the pod fails after the login exists", async () => {
     const f = cssFixture();
     f.responses.set("/pod", () => new Response(null, { status: 500 }));
     const run = new ProviderRegistration(f.deps);
     run.start(request);
     await until(run, "failed");
-    expect(run.getSnapshot().failure?.recovery).toEqual(["provider", "change-details"]);
-    expect(run.getSnapshot().loginId).toBe("sam@registration.invalid");
+    expect(run.getSnapshot().failure?.recovery).toEqual(["retry", "change-details"]);
+    expect(run.getSnapshot().loginId).toBe("sam@mail.example");
   });
 
   it("explains a blocked sign-in window and signs in again from Retry", async () => {
@@ -409,6 +475,23 @@ describe("provider registration run", () => {
     await run.retrySignIn();
     expect(run.getSnapshot().phase).toBe("done");
     expect(f.signIn).toHaveBeenLastCalledWith({ webId });
+    // The run stopped before it wrote the name.
+    expect(f.saveName).toHaveBeenCalledExactlyOnceWith(account, "Sam River");
+    expect(f.showName).toHaveBeenCalledExactlyOnceWith(account, "Sam River");
+  });
+
+  it("lets the person in when their name can't be saved after a second sign-in", async () => {
+    const f = cssFixture();
+    f.signIn.mockRejectedValueOnce(new Error("cancelled"));
+    f.saveName.mockRejectedValueOnce(new Error("stale"));
+    const run = new ProviderRegistration(f.deps);
+    run.start(request);
+    await until(run, "awaiting-sign-in");
+    run.continueSignIn();
+    await until(run, "failed");
+    await run.retrySignIn();
+    expect(run.getSnapshot().phase).toBe("done");
+    expect(f.showName).not.toHaveBeenCalled();
   });
 
   it("reports a second sign-in failure or a different account", async () => {
