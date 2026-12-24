@@ -122,6 +122,7 @@ describe("domain discovery", () => {
       [501, "board.excalidraw", 0],
       [406, "board.excalidraw", 0],
       [501, "film.ttl", 1],
+      [501, "film", 1],
     ] as const) {
       const refused = await discoverDomainItems("media", {
         storage: STORAGE,

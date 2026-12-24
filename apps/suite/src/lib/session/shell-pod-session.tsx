@@ -22,8 +22,9 @@ import { useDateRefresh } from "../use-date-format";
 import { accountFetch } from "./account-fetch";
 import { coalesceReads } from "./coalesce-reads";
 import { ABSENT, useSolidExtension } from "./extension-session";
-import { openNativePodCache, savedOnlyUntilConfirmed } from "./native-pod-cache";
+import { openNativePodCache } from "./native-pod-cache";
 import type { PodSession, SessionState } from "./types";
+import { useSavedOnly } from "./use-saved-only";
 
 export const SessionContext = createContext<SessionState>({
   status: "loading",
@@ -75,14 +76,15 @@ export function ShellPodSessionProvider({
     },
     [],
   );
-  const binding = useRef({ account, version: 0 });
   const nativeCache = useRef<ReturnType<typeof openNativePodCache> | undefined>(undefined);
   const nativeListeners = useRef(new Set<(url: string) => void>());
-  /** On the phone: the app was opened without a network, and there has been none since. */
-  const openedOffline = useRef(typeof navigator !== "undefined" && !navigator.onLine);
-  if (binding.current.account !== account)
-    binding.current = { account, version: binding.current.version + 1 };
+  const savedOnly = useSavedOnly(accounts);
+  const binding = useRef({ account, savedOnly, version: 0 });
+  // What was learnt from saved answers ends with their session, as at a new sign-in.
+  if (binding.current.account !== account || binding.current.savedOnly !== savedOnly)
+    binding.current = { account, savedOnly, version: binding.current.version + 1 };
   const canGrant = accounts.grantResource !== undefined;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a session made on saved answers ends with them
   const session = useMemo<PodSession | undefined>(() => {
     if (!account) return undefined;
     const version = binding.current.version;
@@ -208,7 +210,7 @@ export function ShellPodSessionProvider({
       publicFetch,
       ...(grantResource && { grantResource }),
     };
-  }, [account, accounts.sessionVersion, canGrant]);
+  }, [account, accounts.sessionVersion, canGrant, savedOnly]);
   useLayoutEffect(() => {
     if (
       process.env.NEXT_PUBLIC_SUITE_TARGET !== "native" ||
@@ -229,7 +231,8 @@ export function ShellPodSessionProvider({
       storageRoot: account.storageUrl,
       usable,
       fetch: accountFetch(latest, account),
-      savedOnly: savedOnlyUntilConfirmed(openedOffline, () => latest.current, account.id),
+      // What was read here before is all there is: show it, and send nothing.
+      savedOnly: () => savedOnly,
       onEvent: (event) => {
         if (event.event === "updated" && usable())
           for (const listener of nativeListeners.current) listener(event.url);
@@ -239,22 +242,14 @@ export function ShellPodSessionProvider({
     const start = () => {
       if (usable()) void opened.cache.start().catch(() => {});
     };
-    const onOnline = () => {
-      const wasOffline = openedOffline.current;
-      start();
-      // The apps show saved copies: have them read again.
-      if (navigator.onLine) openedOffline.current = false;
-      if (wasOffline && !openedOffline.current && usable())
-        for (const listener of nativeListeners.current) listener(account.storageUrl);
-    };
     start();
-    window.addEventListener("online", onOnline);
+    window.addEventListener("online", start);
     return () => {
-      window.removeEventListener("online", onOnline);
+      window.removeEventListener("online", start);
       opened.close();
       if (nativeCache.current === opened) nativeCache.current = undefined;
     };
-  }, [account, accounts.status, accounts.sessionVersion]);
+  }, [account, accounts.status, accounts.sessionVersion, savedOnly]);
   const state: SessionState = {
     ...(accounts.status === "loading"
       ? { status: "loading" as const }

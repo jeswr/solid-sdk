@@ -15,7 +15,7 @@ test.use({
 test("signs in, stays signed in, and opens without a network on what was read before", async ({
   browser,
 }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(120_000);
   const pod = await startPod();
   const phone = await openPhone(browser, { account: pod.account });
   const { page } = phone;
@@ -72,11 +72,21 @@ test("signs in, stays signed in, and opens without a network on what was read be
     await phone.open("/notes/");
     await expect(note).toBeVisible();
 
+    // Started without a network, finished with one.
+    await page.getByRole("textbox", { name: "Take a note", exact: true }).click();
+    const title = page.getByRole("textbox", { name: "Note title", exact: true });
+    await title.fill("Buy twine");
     await phone.network(true);
     // The storage answers again, so the account goes on with no new sign-in.
     await expect(page.getByText("You're offline", { exact: true })).toHaveCount(0);
     await expect(note).toBeVisible();
     await expect(page.getByRole("alertdialog")).toHaveCount(0);
+    await phone.settled(pod.account.pod);
+    await expect(title).toHaveValue("Buy twine");
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+    await phone.settled(pod.account.pod);
+    await phone.open("/notes/");
+    await expect(page.getByRole("main").getByText("Buy twine")).toBeVisible();
     expect(
       phone.calls.filter((call: { method: string }) => call.method === "authenticate"),
     ).toHaveLength(1);

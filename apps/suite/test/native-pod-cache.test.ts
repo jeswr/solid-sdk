@@ -3,13 +3,9 @@
 import { createPageCache, purgeForWebId } from "@jeswr/suite-sdk/offline";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import {
-  nativePodFetch,
-  openNativePodCache,
-  purgeNativePodCache,
-} from "../src/lib/session/native-pod-cache";
+import { openNativePodCache, purgeNativePodCache } from "../src/lib/session/native-pod-cache";
 import { ShellPodSessionProvider, usePodSessionState } from "../src/lib/session/shell-pod-session";
-import { useShellPodCache } from "../src/lib/session/use-shell-pod-cache";
+import { shellPodFetch, useShellPodCache } from "../src/lib/session/use-shell-pod-cache";
 import {
   type AccountsContextValue,
   AccountsProvider,
@@ -180,21 +176,27 @@ it("opens without a network on what was read before, sends no change, and reads 
   await act(async () => {
     window.dispatchEvent(new Event("online"));
   });
-  // The same session goes on, so an app keeps what was being typed.
-  expect(session()).toBe(pod);
-  expect(listener).toHaveBeenCalledWith(alice.storageUrl);
-  expect(await (await pod.fetch(url, check)).text()).toBe("new body");
-  expect((await pod.fetch(url, { method: "PUT", body: "new" })).ok).toBe(true);
+  // A new session: an app remembers for a while that its folder is private, by its session's
+  // fetch. Learnt from a saved answer, that must not let a later save through.
+  const live = session();
+  expect(live.fetch).not.toBe(pod.fetch);
+  await expect(pod.fetch(url, { method: "PUT", body: "new" })).rejects.toThrow("Sign in");
+  expect(value.fetch).not.toHaveBeenCalled();
+  expect(await (await live.fetch(url, check)).text()).toBe("new body");
+  expect((await live.fetch(url, { method: "PUT", body: "new" })).ok).toBe(true);
 
   // Losing the network later never brings the old answers back: a change could rest on them.
   online.mockReturnValue(false);
+  await act(async () => {
+    window.dispatchEvent(new Event("offline"));
+  });
   vi.mocked(value.fetch).mockRejectedValue(new TypeError("Offline"));
-  await expect(pod.fetch(url, check)).rejects.toThrow("Offline");
-  listener.mockClear();
+  await expect(live.fetch(url, check)).rejects.toThrow("Offline");
   online.mockReturnValue(true);
   await act(async () => {
     window.dispatchEvent(new Event("online"));
   });
+  expect(session()).toBe(live);
   expect(listener).not.toHaveBeenCalled();
   stop();
 });
@@ -207,17 +209,25 @@ it("shows only saved reads for an account whose sign-in could not be checked yet
   let signedIn = false;
   value.isSignedInAccount = () => signedIn;
   vi.mocked(value.fetch).mockClear();
-  await mount(tree(value));
-  expect(await (await session().fetch(url, { cache: "no-store" })).text()).toBe("private body");
-  await expect(session().fetch(url, { method: "DELETE" })).rejects.toThrow(TypeError);
-  expect(value.fetch).not.toHaveBeenCalled();
+  const mounted = await mount(tree(value));
+  const unchecked = session();
+  expect(await (await unchecked.fetch(url, { cache: "no-store" })).text()).toBe("private body");
+  await expect(unchecked.fetch(url, { method: "DELETE" })).rejects.toThrow(TypeError);
+  // Still so until the accounts say otherwise, and then with a session of its own.
   signedIn = true;
-  await session().fetch(url, { method: "DELETE" });
+  await expect(unchecked.fetch(url, { method: "DELETE" })).rejects.toThrow(TypeError);
+  expect(value.fetch).not.toHaveBeenCalled();
+  await mounted.render(tree({ ...value }));
+  await expect(unchecked.fetch(url, { method: "DELETE" })).rejects.toThrow("Sign in");
+  const live = session();
+  await live.fetch(url, { method: "DELETE" });
   expect(value.fetch).toHaveBeenCalledOnce();
   // A sign-in that ends later is the account's to report: old answers do not hide it.
   signedIn = false;
+  await mounted.render(tree({ ...value }));
+  expect(session()).toBe(live);
   vi.mocked(value.fetch).mockRejectedValue(new Error("Session ended"));
-  await expect(session().fetch(url, { cache: "no-store" })).rejects.toThrow("Session ended");
+  await expect(live.fetch(url, { cache: "no-store" })).rejects.toThrow("Session ended");
 });
 
 it.each([
@@ -398,41 +408,47 @@ it.each([
   Reflect.deleteProperty(navigator, "serviceWorker");
 });
 
-it("lets the shell's own pages read what was saved, through the open app when there is one", async () => {
+it("lets the shell's own pages read what was saved, whichever app is open", async () => {
+  let savedOnly: boolean | undefined;
   const Shell = ({ value, children }: { value: AccountsContextValue; children?: ReactNode }) => {
-    useShellPodCache(value);
+    savedOnly = useShellPodCache(value);
     return children;
   };
   const value = accounts();
   const shell = (current: AccountsContextValue, app = false) =>
     h(Shell, { value: current }, app ? tree(current) : null);
   const mounted = await mount(shell(value));
-  const own = nativePodFetch(alice);
-  expect(await (await own?.(url))?.text()).toBe("private body");
-  expect(nativePodFetch({ ...alice, storageUrl: "https://pod.example/other/" })).toBeUndefined();
+  expect(savedOnly).toBe(false);
+  expect(await (await shellPodFetch(alice)?.(url))?.text()).toBe("private body");
+  expect(shellPodFetch({ ...alice, storageUrl: "https://pod.example/other/" })).toBeUndefined();
   // Opened again without a network, with no app open: what was read before.
   await mounted.unmount();
-  expect(nativePodFetch(alice)).toBeUndefined();
-  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  expect(shellPodFetch(alice)).toBeUndefined();
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
   vi.mocked(value.fetch).mockClear();
   const again = await mount(shell(value));
-  expect(await (await nativePodFetch(alice)?.(url, { cache: "no-store" }))?.text()).toBe(
-    "private body",
-  );
+  expect(savedOnly).toBe(true);
+  const saved = shellPodFetch(alice);
+  expect(await (await saved?.(url, { cache: "no-store" }))?.text()).toBe("private body");
   expect(value.fetch).not.toHaveBeenCalled();
-  // An app's cache is the one that hears of changes, so it answers while it is open.
-  const alone = nativePodFetch(alice);
+  // An app that opens or closes does not take the shell's reads with it.
   await again.render(shell(value, true));
-  expect(nativePodFetch(alice)).not.toBe(alone);
   await again.render(shell(value));
-  expect(nativePodFetch(alice)).toBe(alone);
+  expect(shellPodFetch(alice)).toBe(saved);
+  online.mockReturnValue(true);
+  await act(async () => {
+    window.dispatchEvent(new Event("online"));
+  });
+  expect(savedOnly).toBe(false);
+  expect((await shellPodFetch(alice)?.(url, { cache: "no-store" }))?.ok).toBe(true);
+  expect(value.fetch).toHaveBeenCalledOnce();
   // Another account, a sign-out and the web have nothing of this one's to read.
   await again.render(shell(accounts(bob)));
-  expect(nativePodFetch(alice)).toBeUndefined();
-  await expect(alone?.(url)).rejects.toThrow("Sign in");
+  expect(shellPodFetch(alice)).toBeUndefined();
+  await expect(saved?.(url)).rejects.toThrow("Sign in");
   await again.render(shell(accounts(null)));
-  expect(nativePodFetch(bob)).toBeUndefined();
+  expect(shellPodFetch(bob)).toBeUndefined();
   vi.stubEnv("NEXT_PUBLIC_SUITE_TARGET", "web");
   await again.render(shell(accounts()));
-  expect(nativePodFetch(alice)).toBeUndefined();
+  expect(shellPodFetch(alice)).toBeUndefined();
 });

@@ -139,7 +139,10 @@ network; the cache does not restore or bypass authentication.
 Opened without a network, the app is read-only: `ShellPodSessionProvider` passes `savedOnly`,
 so every read (access checks included) is answered with what was last read on this phone, and
 every change is refused as a lost connection before it is sent. That ends for good when the
-network is first seen: the apps read again, and what someone was typing stays. An app opened
+network is first seen and the sign-in is confirmed (`use-saved-only.ts`). The apps then get a new
+session, as after signing in again: they read again, what someone was typing stays, and nothing
+they learnt from a saved access check lets a save through. Search and notifications read through
+a cache of the shell's own (`use-shell-pod-cache.ts`), so they work with no app open. An app opened
 with a network that is lost later keeps the ordinary rules: explicit freshness reads fail.
 
 The native `ShellPodSessionProvider` wraps its existing authenticated fetch with

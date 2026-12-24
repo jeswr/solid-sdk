@@ -70,7 +70,15 @@ function phone() {
     store.close();
     return all;
   };
+  const shared = async () => {
+    const store = await MetadataStore.open(webId, idb);
+    const all = await store.getAll();
+    store.close();
+    return all;
+  };
   return {
+    idb,
+    shared,
     pod,
     fetch,
     open,
@@ -358,7 +366,14 @@ it('keeps what a person named like a sign-in address, and never a sign-in addres
   const h = phone();
   const own = [`${root}wallet/credentials/`, `${root}notes/authors`, `${root}notes/login`];
   for (const address of own) h.pod.set(address, { body: address });
-  const never = [`${root}login`, `${root}%6Cogin/x`, `${root}.account/x`, `${root}notes/%ZZ`];
+  const never = [
+    `${root}idp/token`,
+    `${root}api/auth/session`,
+    `${root}login`,
+    `${root}%6Cogin/x`,
+    `${root}.account/x`,
+    `${root}notes/%ZZ`,
+  ];
   for (const address of never) h.pod.set(address, { body: address });
   h.pod.set(`${root}notes/one?token=x`, { body: 'token' });
   const cache = h.open();
@@ -404,4 +419,191 @@ it('knows what the server allows, which an app asks before anything else', async
   expect(await (await away.fetch(url)).text()).toBe('note');
   expect((await away.fetch(url, { method: 'HEAD' })).status).toBe(200);
   expect(h.fetch).not.toHaveBeenCalled();
+});
+
+it('drops the shared copy too once anything about it is refused', async () => {
+  const refusals: [string, RequestInit][] = [
+    ['a fresh read', fresh],
+    ['a check', { method: 'HEAD' }],
+    ['another format', { headers: { accept: 'application/ld+json' } }],
+  ];
+  for (const [name, init] of refusals) {
+    const h = phone();
+    h.pod.set(url, { body: 'secret' });
+    const cache = h.open();
+    await cache.fetch(url);
+    h.pod.set(url, { body: 'no', status: 403, headers: { 'cache-control': 'no-store' } });
+    expect((await cache.fetch(url, init)).status, name).toBe(403);
+    await vi.waitFor(async () =>
+      expect((await h.shared()).map(({ status }) => status)).toEqual([]),
+    );
+    await expect(h.away().fetch(url), name).rejects.toThrow('Load failed');
+  }
+});
+
+it('does not let a slow answer bring back what was refused or changed meanwhile', async () => {
+  const h = phone();
+  /** A read whose answer is there, but whose body is still on its way. */
+  const slow = (cache: PageCache, text: string) => {
+    let end = () => {};
+    h.fetch.mockResolvedValueOnce(
+      new Response(
+        new ReadableStream({
+          start(body) {
+            end = () => {
+              body.enqueue(new TextEncoder().encode(text));
+              body.close();
+            };
+          },
+        }),
+        { headers: { etag: '"slow"', 'content-type': 'text/turtle' } },
+      ),
+    );
+    return cache.fetch(url, fresh).then(() => () => end());
+  };
+  const cache = h.open();
+  let finish = await slow(cache, 'secret');
+  h.pod.set(url, { body: 'no', status: 403 });
+  await cache.fetch(url, fresh);
+  await h.kept(1);
+  finish();
+  await cache.fetch(`${root}other`, fresh);
+  await h.kept(2);
+  expect((await h.rows()).find((row) => row.url === url)?.status).toBe(403);
+  // The other way round: an old refusal does not remove what was allowed after it.
+  let refuse!: (response: Response) => void;
+  h.fetch.mockReturnValueOnce(
+    new Promise((resolve) => {
+      refuse = resolve;
+    }),
+  );
+  const late = cache.fetch(url, fresh);
+  await vi.waitFor(() => expect(h.fetch.mock.calls.length).toBeGreaterThan(3));
+  h.pod.set(url, { body: 'allowed again' });
+  await cache.fetch(url, fresh);
+  await vi.waitFor(async () =>
+    expect((await h.rows()).find((row) => row.url === url)?.status).toBe(200),
+  );
+  refuse(new Response('no', { status: 403 }));
+  await late;
+  expect((await h.rows()).find((row) => row.url === url)?.status).toBe(200);
+  // Changed while its body was arriving: kept, but read back.
+  finish = await slow(cache, 'before the change');
+  await cache.fetch(url, { method: 'PUT', body: 'after' });
+  finish();
+  await vi.waitFor(async () => {
+    await vi.advanceTimersByTimeAsync(READ_BACK_MS);
+    const row = (await h.rows()).find((one) => one.url === url);
+    expect([new TextDecoder().decode(row?.body), row?.due]).toEqual(['after', undefined]);
+  });
+});
+
+it('shows its own edits and deletions later, without any change notice', async () => {
+  const h = phone();
+  h.pod.set(url, { body: 'old' });
+  h.pod.set(`${root}notes/`, { body: 'one' });
+  const cache = h.open();
+  await cache.fetch(url);
+  await cache.fetch(`${root}notes/`);
+  await cache.fetch(url, { method: 'PUT', body: 'new' });
+  await vi.waitFor(async () =>
+    expect((await h.shared()).every(({ fetchedAt }) => fetchedAt === 0)).toBe(true),
+  );
+  await vi.waitFor(async () => {
+    await vi.advanceTimersByTimeAsync(READ_BACK_MS);
+    expect((await h.shared()).some(({ fetchedAt }) => fetchedAt === 0)).toBe(false);
+  });
+  expect(await (await h.away().fetch(url)).text()).toBe('new');
+  h.state.savedOnly = false;
+  h.state.online = true;
+  h.pod.set(`${root}notes/`, { body: 'none' });
+  await cache.fetch(url, { method: 'DELETE' });
+  await vi.waitFor(async () => {
+    await vi.advanceTimersByTimeAsync(READ_BACK_MS);
+    expect((await h.shared()).map((row) => [row.url, row.fetchedAt > 0])).toEqual([
+      [`${root}notes/`, true],
+    ]);
+  });
+  const away = h.away();
+  await expect(away.fetch(url)).rejects.toThrow('Load failed');
+  expect(await (await away.fetch(`${root}notes/`)).text()).toBe('none');
+});
+
+it.each([
+  ['its answer was lost', new TypeError('Load failed')],
+  ['the server failed', new Response(null, { status: 502 })],
+])('reads a change back when %s, and after the network returns', async (_, outcome) => {
+  const h = phone();
+  h.pod.set(url, { body: 'before' });
+  const cache = h.open();
+  await cache.fetch(url, fresh);
+  await h.kept(1);
+  void cache.start();
+  if (outcome instanceof Error) h.fetch.mockRejectedValueOnce(outcome);
+  else h.fetch.mockResolvedValueOnce(outcome);
+  await cache.fetch(url, { method: 'PUT', body: 'after' }).catch(() => {});
+  h.pod.set(url, { body: 'after' });
+  await vi.waitFor(async () => expect((await h.rows())[0]?.due).toBe(true));
+  h.state.online = false;
+  await vi.advanceTimersByTimeAsync(READ_BACK_MS);
+  h.state.online = true;
+  void cache.start();
+  await vi.waitFor(async () => {
+    await vi.advanceTimersByTimeAsync(READ_BACK_MS);
+    expect((await h.rows())[0]?.due).toBeUndefined();
+  });
+  expect(new TextDecoder().decode((await h.rows())[0]?.body)).toBe('after');
+});
+
+it('drops what it kept when it hears of a deletion, and refuses a change that was refused', async () => {
+  const h = phone();
+  h.pod.set(url, { body: 'note' });
+  const cache = h.open();
+  await cache.fetch(url, { method: 'HEAD' });
+  await h.kept(1);
+  h.fetch.mockResolvedValueOnce(new Response(null, { status: 412 }));
+  await cache.fetch(url, { method: 'PUT', body: 'x' });
+  expect((await h.rows())[0]?.due).toBeUndefined();
+  await cache.notify({ type: 'Delete', object: url });
+  await h.kept(0);
+  await cache.notify({ type: 'Update', object: 'https://other.example/x' });
+});
+
+it('keeps nothing beside the shared cache unless it may open without a network', async () => {
+  const h = phone();
+  h.pod.set(url, { body: 'x', headers: { 'cache-control': 'private' } });
+  const cache = createPageCache({
+    webId,
+    storageRoot: root,
+    fetch: h.fetch,
+    usable: () => true,
+    isOnline: () => true,
+    indexedDB: h.idb,
+  });
+  caches.push(cache);
+  await cache.fetch(url);
+  await cache.fetch(url, { method: 'HEAD' });
+  await cache.fetch(url, { method: 'PUT', body: 'y' });
+  await cache.notify({ type: 'Delete', object: url });
+  await cache.start();
+  expect(await h.rows()).toEqual([]);
+});
+
+it('lets go of old reads, and of the oldest beyond a size', async () => {
+  const h = phone();
+  const cache = h.open();
+  for (const name of ['a', 'b', 'c']) {
+    h.pod.set(`${root}${name}`, { body: name.repeat(10) });
+    await cache.fetch(`${root}${name}`, fresh);
+  }
+  await h.kept(3);
+  const store = await MetadataStore.open(webId, h.idb);
+  const [first] = await store.getReads(`${root}a`);
+  await store.updateReads(`${root}c`, (row) => ({ ...row, due: true }));
+  expect(await store.pruneReads(0, 20)).toEqual([`${root}c`]);
+  expect((await store.getReads()).map((row) => row.url)).toEqual([`${root}b`, `${root}c`]);
+  expect(await store.pruneReads(Number.MAX_SAFE_INTEGER, 20)).toEqual([]);
+  expect(await store.getReads()).toEqual([]);
+  expect(first).toBeDefined();
+  store.close();
 });

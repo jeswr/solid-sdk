@@ -66,7 +66,7 @@ export function createPageCache(options: PageCacheOptions): PageCache {
   const beforeChange = (url: string) => {
     const revision = revisions.get(url);
     if (revision) revision.value++;
-    saved.changed(url);
+    saved?.changed(url);
   };
   let opening: Promise<MetadataStore> | undefined;
   let subscription: Subscription | undefined;
@@ -140,14 +140,19 @@ export function createPageCache(options: PageCacheOptions): PageCache {
     check();
     return store;
   };
-  const saved = createSavedReads({
-    storageRoot: options.storageRoot,
-    isWithinStorage: boundary.isWithinStorage,
-    open: async () => (await meta()).withFence(check),
-    transport,
-    isOnline,
-    now,
-  });
+  const saved =
+    options.savedOnly &&
+    createSavedReads({
+      storageRoot: options.storageRoot,
+      isWithinStorage: boundary.isWithinStorage,
+      open: async () => (await meta()).withFence(check),
+      transport,
+      refresh: async (url) => {
+        await resyncSweep(await invalidationDeps(), new Set([url]));
+      },
+      isOnline,
+      now,
+    });
   const broadcast = {
     postMessage: (event: OfflineEvent) => {
       if (!closed && options.usable()) {
@@ -177,12 +182,18 @@ export function createPageCache(options: PageCacheOptions): PageCache {
     check();
     return { cache: store.bytes, meta: store, storage: client, broadcast, now, beforeChange };
   };
-  /** Check what is kept and was not confirmed lately. */
-  const checkOlder = async () => {
-    const before = now() - CHECKED_MS;
-    const rows = await (await meta()).getAll();
-    const older = rows.filter((row) => row.fetchedAt <= before).map((row) => row.url);
-    if (older.length) await resyncSweep(await invalidationDeps(), new Set(older));
+  let checking: Promise<void> | undefined;
+  /** Check what is kept and was not confirmed lately. Starting and connecting both ask for it. */
+  const checkOlder = () => {
+    checking ??= (async () => {
+      const before = now() - CHECKED_MS;
+      const rows = await (await meta()).getAll();
+      const older = rows.filter((row) => row.fetchedAt <= before).map((row) => row.url);
+      if (older.length) await resyncSweep(await invalidationDeps(), new Set(older));
+    })().finally(() => {
+      checking = undefined;
+    });
+    return checking;
   };
   const readThrough = async (request: Request): Promise<Response> => {
     const revision = revisions.get(request.url) ?? { value: 0, readers: 0 };
@@ -271,7 +282,7 @@ export function createPageCache(options: PageCacheOptions): PageCache {
       const request = new Request(input, init);
       request.signal.throwIfAborted();
       const reads = ['GET', 'HEAD', 'OPTIONS'].includes(request.method);
-      if (options.savedOnly?.()) {
+      if (saved && options.savedOnly?.()) {
         if (!reads) {
           // "Make this folder unless it exists" is how some apps open. It exists.
           if (request.headers.get('if-none-match') === '*') {
@@ -290,17 +301,30 @@ export function createPageCache(options: PageCacheOptions): PageCache {
         return answer ?? transport(request);
       }
       if (!reads) {
-        const response = await transport(request);
-        if (response.ok) saved.wrote(request.url);
+        let response: Response;
+        try {
+          response = await transport(request);
+        } catch (error) {
+          // The answer is lost, but the change may have been made.
+          saved?.wrote(request.url);
+          throw error;
+        }
+        if (response.ok) saved?.wrote(request.url, request.method === 'DELETE');
+        else if (response.status >= 500) saved?.wrote(request.url);
         return response;
       }
+      const ticket = saved?.sending() ?? 0;
       const response =
         request.method === 'OPTIONS' ? await transport(request) : await readLive(request);
-      saved.remember(request, response);
+      saved?.remember(request, response, ticket);
       return response;
     },
     notify: async (frame) => {
       check();
+      if (boundary.isWithinStorage(frame.object)) {
+        if (frame.type === 'Delete') saved?.deleted(frame.object);
+        else saved?.changed(frame.object);
+      }
       // Local Delete eviction must work without discovery or a network.
       const store = (await meta()).withFence(check);
       let discovered: ReturnType<typeof storage> | undefined;
@@ -335,9 +359,10 @@ export function createPageCache(options: PageCacheOptions): PageCache {
     start: () => {
       check();
       if (!isOnline()) return Promise.resolve();
+      // Again on each start: a page that was without a network has reads left to finish.
+      void saved?.start().catch(() => {});
       if (starting) return starting;
       starting = (async () => {
-        void saved.start().catch(() => {});
         const client =
           options.notificationsClient ??
           createNotifications({
@@ -367,7 +392,7 @@ export function createPageCache(options: PageCacheOptions): PageCache {
     close: () => {
       if (closed) return;
       closed = true;
-      saved.close();
+      saved?.close();
       controller.abort();
       void subscription?.close().catch(() => {});
       for (const resource of resources) void resource.close().catch(() => {});

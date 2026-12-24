@@ -6,8 +6,8 @@
  * OPTIONS, reads that insist on a fresh answer (who can open this folder?), and the storage's own
  * description. Without those an app cannot open at all. This keeps the last answer to each of
  * them, and hands them out only while `savedOnly()` holds: then every read is answered from the
- * device and nothing is sent, so no change can be decided on an old answer. While the network is
- * there, a read that insists on a fresh answer always gets one.
+ * device and no change is sent. The session ends with it, because apps remember what they learnt
+ * from an answer. While the network is there, a read that insists on a fresh answer always gets one.
  */
 import { IGNORE_VARY, resLike, storedHeaders } from './cache-coherence.js';
 import {
@@ -17,6 +17,7 @@ import {
   requestCacheDirective,
   withCacheProvenance,
 } from './cache-policy.js';
+import { purge } from './invalidation.js';
 import { type MetadataStore, responseBytes, type SavedRead } from './metadata-store.js';
 import { lookupRecord, withOfflineStale } from './swr.js';
 
@@ -25,6 +26,8 @@ export interface SavedReadsOptions {
   isWithinStorage(url: string): boolean;
   /** The account's store, already fenced to the live session. */
   open(): Promise<MetadataStore>;
+  /** Ask the server about the shared cache's own copy of this address. */
+  refresh(url: string): Promise<void>;
   transport: typeof fetch;
   isOnline(): boolean;
   now(): number;
@@ -33,11 +36,15 @@ export interface SavedReadsOptions {
 /** A burst of changes to one resource is read back once, after it ends. */
 export const READ_BACK_MS = 2_000;
 
+/** What an app has not read for this long is not kept any more, nor the oldest beyond the size. */
+const KEPT_MS = 90 * 24 * 60 * 60_000;
+const KEPT_BYTES = 100 * 1024 * 1024;
+
 const keyOf = (method: string, url: string, accept: string) => `${method} ${url} ${accept}`;
 const parentOf = (url: string) => new URL(url.endsWith('/') ? '..' : '.', url).href;
 /** What a storage at the root of its server shares that root with. */
 const ENDPOINT =
-  /^(?:\.|(?:oidc|token|authorize|auth|login|logout|register|credentials|subscription|notifications)(?:\/|$))/i;
+  /^(?:\.|(?:oidc|token|authorize|auth|login|logout|register|credentials|subscription|notifications)(?:\/|$)|(?:idp|oauth2?|connect|api|realms)\/(?:.*\/)?(?:token|introspect|authorize|auth|login|logout|register|session|userinfo)(?:\/|$))/i;
 /** Statuses that say something lasting about a resource. Others are failures of the moment. */
 const lasting = (status: number) =>
   (status >= 200 && status < 300 && status !== 206) || [403, 404, 410].includes(status);
@@ -45,6 +52,15 @@ const lasting = (status: number) =>
 export function createSavedReads(options: SavedReadsOptions) {
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
   let closed = false;
+  // Answers are applied in the order their requests were sent, whenever their bodies arrive: a
+  // slow answer from before a refusal must not bring back what the refusal removed.
+  let sent = 0;
+  const applied = new Map<string, number>();
+  const refused = new Map<string, number>();
+  /** The last change known of, by address. An answer asked for before it is still to be read back. */
+  const changedAt = new Map<string, number>();
+  const overtaken = (key: string, url: string, ticket: number) =>
+    ticket < (applied.get(key) ?? 0) || ticket < (refused.get(url) ?? 0);
   /** Found from the storage by clients, and public by design: no credentials pass through it. */
   const isDescription = (url: string) => {
     const { origin, pathname } = new URL(url);
@@ -84,38 +100,61 @@ export function createSavedReads(options: SavedReadsOptions) {
       (reason === 'error-status' && response.status === 410)
     );
   };
-  const save = async (request: Request, response: Response) => {
+  const save = async (request: Request, response: Response, ticket: number) => {
     const method = request.method as SavedRead['method'];
     const accept = canonicalAccept(request.headers.get('accept'));
-    const key = keyOf(method, request.url, accept);
+    const { url } = request;
+    const key = keyOf(method, url, accept);
+    if (overtaken(key, url, ticket)) return;
+    applied.set(key, ticket);
     const store = await options.open();
     if (!keepable(request, response)) {
       // The server withdrew its permission to keep it.
-      await store.updateReads(request.url, (row) => (row.key === key ? undefined : row));
+      await store.updateReads(url, (row) => (row.key === key ? undefined : row));
       return;
     }
     const savedAt = options.now();
     const body = await responseBytes(response);
+    if (overtaken(key, url, ticket)) return;
+    const due = ticket < (changedAt.get(url) ?? 0);
     await store.putRead({
       key,
       method,
-      url: request.url,
+      url,
       accept,
       status: response.status,
       headers: [...storedHeaders(response.headers)],
       body,
       savedAt,
+      ...(due && { due }),
     });
+    if (due) schedule(url);
+  };
+  /** Refused or gone: nothing read before may be shown again, whoever kept it. */
+  const forget = async (url: string, ticket: number) => {
+    // A newer answer already says otherwise.
+    for (const [key, at] of applied) if (at > ticket && key.split(' ')[1] === url) return;
+    refused.set(url, Math.max(ticket, refused.get(url) ?? 0));
+    const store = await options.open();
+    await store.updateReads(url, (row) => (row.status < 400 ? undefined : row));
+    const records = (await store.getByUrl(url)).filter(({ status }) => status < 400);
+    if (records.length)
+      await purge(url, records, { cache: store.bytes, meta: store, storage: options });
   };
   const readBack = async (url: string) => {
     timers.delete(url);
     if (closed || !options.isOnline()) return;
-    for (const { method, accept } of await (await options.open()).getReads(url)) {
+    const store = await options.open();
+    for (const { method, accept } of await store.getReads(url)) {
       const request = new Request(url, { method, headers: { accept }, cache: 'no-store' });
+      const ticket = ++sent;
       const response = await options.transport(request);
-      if (lasting(response.status)) await save(request, response);
+      if (lasting(response.status)) await save(request, response, ticket);
       else void response.body?.cancel().catch(() => {});
     }
+    // A change notice usually brought the shared copy up to date already.
+    if ((await store.getByUrl(url)).some(({ fetchedAt }) => fetchedAt === 0))
+      await options.refresh(url);
   };
   const schedule = (url: string) => {
     clearTimeout(timers.get(url));
@@ -124,21 +163,27 @@ export function createSavedReads(options: SavedReadsOptions) {
       setTimeout(() => void readBack(url).catch(() => {}), READ_BACK_MS),
     );
   };
-  const markDue = async (url: string) => {
+  /** `own`: this account made the change, so the shared copy is known to be old as well. */
+  const markDue = async (url: string, own: boolean) => {
+    changedAt.set(url, ++sent);
     const store = await options.open();
-    if ((await store.updateReads(url, (row) => ({ ...row, due: true }))) && !closed) schedule(url);
-  };
-  /** Refused or gone: nothing read before may be shown again. */
-  const forget = async (url: string) => {
-    const store = await options.open();
-    await store.updateReads(url, (row) => (row.status < 400 ? undefined : row));
+    let kept = await store.updateReads(url, (row) => ({ ...row, due: true }));
+    if (own)
+      for (const record of await store.getByUrl(url))
+        if (record.status < 400) {
+          kept++;
+          await store.put({ ...record, fetchedAt: 0 });
+        }
+    if (kept) schedule(url);
   };
   return {
+    /** Call when a read is sent, for `remember`. */
+    sending: () => ++sent,
     /** Keep a live answer that the shared cache does not. Never delays or fails the read. */
-    remember(request: Request, response: Response): void {
+    remember(request: Request, response: Response, ticket: number): void {
       if (!eligible(request) || response.redirected || !lasting(response.status)) return;
       if (response.status >= 400 && request.method !== 'OPTIONS')
-        void forget(request.url).catch(() => {});
+        void forget(request.url, ticket).catch(() => {});
       const fresh = request.cache === 'no-store' || requestCacheDirective(request) === 'no-store';
       if (
         request.method === 'GET' &&
@@ -149,21 +194,27 @@ export function createSavedReads(options: SavedReadsOptions) {
         )
       )
         return;
-      void save(request, response.clone()).catch(() => {});
+      void save(request, response.clone(), ticket).catch(() => {});
     },
     /** `url` changed: read back what is kept about it. */
     changed(url: string): void {
-      if (!closed) void markDue(url).catch(() => {});
+      if (!closed) void markDue(url, false).catch(() => {});
     },
-    /** This account changed `url` itself, which its folder shows too. */
-    wrote(url: string): void {
-      this.changed(url);
-      if (url !== options.storageRoot) this.changed(parentOf(url));
+    /** `url` was deleted: drop what is kept about it. */
+    deleted(url: string): void {
+      if (!closed) void forget(url, ++sent).catch(() => {});
     },
-    /** Read back what an earlier page left unfinished. */
+    /** This account changed `url` itself, or may have, which its folder shows too. */
+    wrote(url: string, deleted = false): void {
+      if (closed) return;
+      if (deleted) this.deleted(url);
+      else void markDue(url, true).catch(() => {});
+      if (url !== options.storageRoot) void markDue(parentOf(url), true).catch(() => {});
+    },
+    /** Read back what an earlier page, or one without a network, left unfinished. */
     async start(): Promise<void> {
-      for (const row of await (await options.open()).getReads())
-        if (row.due && !closed) schedule(row.url);
+      const store = await options.open();
+      for (const url of await store.pruneReads(options.now() - KEPT_MS, KEPT_BYTES)) schedule(url);
     },
     /** The newest thing known about this read, or undefined when it was never read here. */
     async answer(request: Request): Promise<Response | undefined> {

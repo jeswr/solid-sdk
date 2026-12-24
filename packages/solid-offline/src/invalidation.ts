@@ -131,10 +131,12 @@ async function invalidateResource(
 }
 
 /** Drop bytes + metadata for a deleted/forbidden resource; the caller broadcasts. */
-async function purge(
+export async function purge(
   url: string,
   records: CacheMetadata[],
-  deps: InvalidateDeps,
+  deps: Pick<InvalidateDeps, 'cache' | 'meta'> & {
+    storage: Pick<StorageClient, 'isWithinStorage'>;
+  },
 ): Promise<InvalidateOutcome> {
   // Retain the old pagination links until every associated cursor is evicted.
   await evictListingPages(url, records, deps, (next) => deps.storage.isWithinStorage(next));

@@ -144,6 +144,7 @@ export function createPushChannel(
       return connect();
     }, delay);
   };
+  let unsupported = false;
   const fail = (delay?: number) => {
     disconnect();
     interrupted = true;
@@ -467,7 +468,12 @@ export function createPushChannel(
     } catch (error) {
       if (current()) {
         if (error instanceof PushUnavailable && options.onUnavailable) options.onUnavailable();
-        else fail(error instanceof SubscriptionUnsupported ? UNSUPPORTED_RETRY_MS : undefined);
+        else {
+          // Once may be a server that is starting. Twice in a row is its answer.
+          const again = unsupported;
+          unsupported = error instanceof SubscriptionUnsupported;
+          fail(unsupported && again ? UNSUPPORTED_RETRY_MS : undefined);
+        }
       }
     }
   };

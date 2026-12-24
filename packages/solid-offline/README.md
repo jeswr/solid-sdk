@@ -136,19 +136,26 @@ because something changed.
 
 An app cannot open on ordinary reads alone: it also asks who can open a folder, whether a
 file exists and where the storage's settings are, with HEAD, OPTIONS and `no-store` reads that the
-shared cache never keeps. The page cache keeps the last answer to each of those too (GET, HEAD
+shared cache never keeps. Given `savedOnly`, the page cache keeps the last answer to each of those too (GET, HEAD
 and OPTIONS within the storage, `private` answers, and `/.well-known/solid`), in the same per-account
 database, so `logout()` removes them. Answers the server marks `no-store` are never kept, and a
-403, 404 or 410 drops what was read before it.
+403, 404 or 410 (to any read of it) or a `Delete` notice drops what was read before it, in the
+shared cache as well. Answers count in the order their requests were sent, so a slow one cannot
+undo a refusal. `start()` drops reads older than 90 days, and the oldest beyond 100 MiB.
 
 They are handed out only while the optional `savedOnly()` holds. Then every GET, HEAD and OPTIONS is
 answered from the device, the newest copy first, whatever freshness it asks for, and marked
 `stale`; every other method is refused with a `TypeError`, as a lost connection would, before
 anything is sent (except that a create with `If-None-Match: *` of something known to exist gets the
-412 the server would give); and a read that was never made here goes to the network. Pass a function that
-holds for a session opened without a network, until the network is first seen, and never again
-for that session: otherwise a change could rest on an old access check. A changed resource's kept
-answers are read back about two seconds after the last change, or on the next `start()`.
+412 the server would give); and a read that was never made here goes to the network. Pass a
+function that holds for a session opened without a network, and end that session, with a new page
+cache and a new `fetch` for the apps, once the network is there. Do not let the same session go on:
+apps remember for some minutes that a folder is private, and learnt from a saved answer that would
+let a later change through unchecked.
+
+What is kept about a changed resource, the shared cache's copy after this account's own change
+included, is read back about two seconds after the last change, or on the next `start()`. Until then
+the phone still has what was there before the change.
 
 `usable()` is mandatory: pass the session's live account/generation fence, including
 changes React has not committed. It is checked around network and disk awaits and before

@@ -217,6 +217,39 @@ export class MetadataStore {
     return rows.length;
   }
 
+  /**
+   * Drop saved reads older than `oldest`, then the oldest ones beyond `maxBytes` of bodies.
+   * Resolves to the addresses that are still to be read back. One body is in memory at a time.
+   */
+  async pruneReads(oldest: number, maxBytes: number): Promise<string[]> {
+    const tx = this.transaction(READS, 'readwrite');
+    const done = txDone(tx);
+    const store = tx.objectStore(READS);
+    const rows: { key: string; url: string; savedAt: number; size: number; due: boolean }[] = [];
+    const walked = new Promise<void>((resolve) => {
+      const request = store.openCursor();
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor) return resolve();
+        const { key, url, savedAt, body, due } = cursor.value as SavedRead;
+        rows.push({ key, url, savedAt, size: body.byteLength, due: due === true });
+        cursor.continue();
+      };
+    });
+    // A walk that fails ends the transaction, which rejects.
+    await Promise.race([walked, done]);
+    rows.sort((a, b) => b.savedAt - a.savedAt);
+    let total = 0;
+    const due = new Set<string>();
+    for (const row of rows) {
+      total += row.size;
+      if (row.savedAt < oldest || total > maxBytes) store.delete(row.key);
+      else if (row.due) due.add(row.url);
+    }
+    await done;
+    return [...due];
+  }
+
   /** Every saved read, or those of one address. */
   async getReads(url?: string): Promise<SavedRead[]> {
     const store = this.transaction(READS, 'readonly').objectStore(READS);
