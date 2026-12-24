@@ -73,12 +73,19 @@ export type RestoredRecord = {
 }[RecordKind];
 const DERIVED_NAME = /^[0-9a-f]{64}\.ttl$/;
 const time = (value: Date) => value.getTime();
-/** Whether a stored record is the same imported item as `next`, by the fields its timeline import
- * key is built from. Used only for records a server stored under a name of its own choosing. */
+/** Starts the identifier of an imported place that came without one. A Google place ID never does. */
+const IMPORTED = "import:";
+const SOLID = "http://www.w3.org/ns/solid/terms#";
+const PREFERENCES = "http://www.w3.org/ns/pim/space#preferencesFile";
+/** Whether a stored record is the same imported item as `next`: a place by the identifier it was
+ * imported with, and otherwise by the fields its timeline import key is built from. Used only for
+ * records a server stored under a name of its own choosing. */
 export function sameImportedRecord(kind: RecordKind, stored: AnyRecord, next: AnyRecord): boolean {
   if (kind === "Place") {
     const [a, b] = [stored as PlaceData, next as PlaceData];
-    if (a.externalId || b.externalId) return a.externalId === b.externalId;
+    if (a.externalId && b.externalId) return a.externalId === b.externalId;
+    // A place that was imported before its import was noted on it is known by its fields.
+    if (!(a.externalId ?? b.externalId ?? IMPORTED).startsWith(IMPORTED)) return false;
     return (
       a.latitude.toFixed(5) === b.latitude.toFixed(5) &&
       a.longitude.toFixed(5) === b.longitude.toFixed(5) &&
@@ -529,7 +536,30 @@ export function createPlacesRepository(
       }).register(PLACE_CLASS, { container: collection }, { index: "private" });
       return undefined;
     } catch {
+      // Places never makes an index. An account without one has nothing to be told about.
+      if (!(await listsPrivateIndex(indexStorage))) return undefined;
       return "Places is open, but it couldn't be added to your private Type Index, so other apps may not find it.";
+    }
+  }
+  /** Whether the profile, or its preferences, name a private Type Index. Unknown counts as yes. */
+  async function listsPrivateIndex(from: StorageClient): Promise<boolean> {
+    const named = async (url: string, predicate: string) => {
+      const { dataset } = await from.readRdf(url.replace(/#.*$/s, ""));
+      return [...dataset].flatMap(({ subject, predicate: { value }, object }) =>
+        subject.value === owner && value === predicate ? [object.value] : [],
+      );
+    };
+    try {
+      if ((await named(owner, `${SOLID}privateTypeIndex`)).length) return true;
+      for (const preferences of await named(owner, PREFERENCES))
+        if (
+          (await head(preferences)) &&
+          (await named(preferences, `${SOLID}privateTypeIndex`)).length
+        )
+          return true;
+      return false;
+    } catch {
+      return true;
     }
   }
   function ready() {
@@ -802,9 +832,11 @@ export function createPlacesRepository(
       signal?.throwIfAborted();
     };
     for (const place of input.places) {
+      // A new name or position must not hide that this place came from here.
+      const externalId = place.data.externalId ?? `${IMPORTED}${await importId(place.id)}`;
       placeUrls.set(
         place.id,
-        await createRecord(collection, place.id, "Place", place.data, signal),
+        await createRecord(collection, place.id, "Place", { ...place.data, externalId }, signal),
       );
       await checkpoint();
     }
