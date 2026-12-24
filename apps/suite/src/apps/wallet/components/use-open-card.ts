@@ -21,9 +21,12 @@ export const cardRef = (item: Card): string => item.url.split("/").at(-1) as str
 export function useOpenCard() {
   const pathname = usePathname();
   const query = useSearchParams();
+  // What the header's search asked for, kept while a card lies over what it found.
+  const words = query.get("q")?.trim() ?? "";
+  const list = words ? `${pathname}?${new URLSearchParams({ q: words })}` : pathname;
   const open = useCallback(
     (layer: WalletLayer) => {
-      const next = new URLSearchParams();
+      const next = new URLSearchParams(words ? { q: words } : {});
       if ("card" in layer) next.set("card", cardRef(layer.card));
       if (layer.view !== "card") next.set("view", layer.view);
       if (layer.view === "new" && layer.type) next.set("type", layer.type);
@@ -31,12 +34,24 @@ export function useOpenCard() {
       // entries, and would not tell `useSearchParams` about the change.
       window.history.pushState({ [OURS]: true }, "", `${pathname}?${next}`);
     },
-    [pathname],
+    [pathname, words],
   );
   const close = useCallback(() => {
     if (window.history.state?.[OURS]) window.history.back();
     // Arrived by a link: there is nothing of ours to go back to.
-    else window.history.replaceState(null, "", pathname);
-  }, [pathname]);
-  return { ref: query.get("card"), view: query.get("view"), type: query.get("type"), open, close };
+    else window.history.replaceState(null, "", list);
+  }, [list]);
+  const clearSearch = useCallback(
+    () => window.history.replaceState(null, "", pathname),
+    [pathname],
+  );
+  return {
+    ref: query.get("card"),
+    view: query.get("view"),
+    type: query.get("type"),
+    words,
+    open,
+    close,
+    clearSearch,
+  };
 }

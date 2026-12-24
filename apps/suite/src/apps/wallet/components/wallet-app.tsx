@@ -11,7 +11,11 @@ import { WalletHome } from "./wallet-home";
 function SessionWallet() {
   const account = usePodSessionState();
   return (
-    <AppFrame app="wallet" sidebar={null}>
+    <AppFrame
+      app="wallet"
+      sidebar={null}
+      search={{ placeholder: "Search your cards", action: "/wallet", scopeLabel: "in Wallet" }}
+    >
       <div className="wallet-page">
         {account.status === "loading" ? (
           <LoadingSkeleton preset="grid" label="Opening Wallet" />
