@@ -733,6 +733,13 @@ renamed. A code listed in two groups is one concept with two broader groups.
 | Pass | `intact`, `source-accepted`, `authority-valid`, `terms-acceptable`, `fit-for-use`, `within-mandate`, `recipient-established`, `minimal-disclosure`, `terms-allow`, `within-limits`, `approval-given`, `evidence-complete`, `established-earlier` |
 | Not applicable | `no-action`, `no-claims`, `no-principal`, `no-data`, `no-personal-data` |
 
+A check that fails because something it depends on was refused, or could not be established,
+reports the reason of that earlier failure. A mandate check that needs a registered role gives
+`source-unknown` when no accepted source establishes the role. An action that needs a refused
+statement stops with the reason for which the statement was refused. This changes neither the
+reason that a reply gives when a needed kind of claim is not covered (CORE-E-10) nor what may be
+sent (CORE-X-1).
+
 Two checks can give `assurance-insufficient`: the inbound mandate, when an approval is weaker
 than the receiver needs, and reliance, when a derived statement is assured in a weaker way
 than the receiver accepts (DER-13a). The code's published definition covers both. The next
@@ -886,7 +893,8 @@ Proposed. Each needs the maintainer's decision before it is in force.
 
 - CORE-E-11 lets a stopped agent end access that it gave itself, and nothing else. CORE-E-4
   points to it.
-- Section 9 says that reliance can give `assurance-insufficient` (DER-13a).
+- Section 9 says that reliance can give `assurance-insufficient` (DER-13a), and that a check
+  which fails because of an earlier failure reports the earlier reason.
 - CORE-R-2 lets messages refused under a flood share one entry in the record. CORE-R-1 asked
   for one entry each, which gives a flood a way to fill the record.
 - CORE-M-12 says that an agent can decline to describe itself, and what follows.
