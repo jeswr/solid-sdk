@@ -73,11 +73,15 @@ export class WorkbookCommentAnchors {
   private drafts = new Map<string, CellAnchor>();
   private publishedDrafts = new Map<string, string>();
   private revision = 0;
+  private marks = new Set<string>();
+  /** The cells the marked comments are on now; undefined until asked for again. */
+  private marked: Set<string> | undefined;
   constructor(snapshot: Snapshot) {
     this.load(snapshot);
   }
   load(snapshot: Snapshot) {
     ++this.revision;
+    this.marked = undefined;
     this.publishedDrafts.clear();
     this.anchors =
       snapshot.commentAnchors === undefined
@@ -103,7 +107,25 @@ export class WorkbookCommentAnchors {
       drafts: Object.fromEntries([...this.drafts].filter(([, anchor]) => !anchor.deleted)),
     };
   }
+  /** Choose the comments whose cells carry a mark. */
+  mark(ids: readonly string[]) {
+    this.marks = new Set(ids);
+    this.marked = undefined;
+  }
+  hasMarks() {
+    return this.marks.size > 0;
+  }
+  isMarked(sheetId: string, cell: string): boolean {
+    this.marked ??= new Set(
+      [...this.marks].flatMap((id) => {
+        const anchor = Object.hasOwn(this.anchors, id) ? this.anchors[id] : undefined;
+        return anchor && anchor !== "deleted" ? [`${anchor.cell} ${anchor.sheetId}`] : [];
+      }),
+    );
+    return this.marked.has(`${cell} ${sheetId}`);
+  }
   register(anchors: Record<string, CellAnchor>) {
+    this.marked = undefined;
     let changed = false;
     for (const [id, anchor] of Object.entries(anchors)) {
       if (Object.hasOwn(this.anchors, id)) continue;
@@ -131,6 +153,7 @@ export class WorkbookCommentAnchors {
     };
   }
   shift(edit: StructuralEdit): AnchorDeletions {
+    this.marked = undefined;
     const deleted: AnchorDeletions = { revision: this.revision, anchors: {}, drafts: {} };
     for (const [id, anchor] of Object.entries(this.anchors)) {
       if (anchor === "deleted") continue;
@@ -147,6 +170,7 @@ export class WorkbookCommentAnchors {
   }
   revive(deleted: AnchorDeletions) {
     if (deleted.revision !== this.revision) return;
+    this.marked = undefined;
     for (const [id, anchor] of Object.entries(deleted.anchors)) {
       if (this.anchors[id] === "deleted") this.anchors[id] = anchor;
     }

@@ -1,14 +1,20 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import { createAutosave } from "./autosave";
+import type { MergedSnapshot } from "./collaboration/merge";
 import {
   type OpenedWorkbook,
   type Snapshot,
   type SnapshotSaved,
   WorkbookConflictError,
+  WorkbookNotFoundError,
   WorkbookPartialSaveError,
   type WorkbookService,
 } from "./contract";
+
+/** How many other people's saves one save merges before it asks the person. */
+const MAX_REBASES = 5;
 
 /** Application-lifetime writers. Browser events and I/O enter through injected seams. */
 export function createPendingSaves() {
@@ -35,11 +41,30 @@ export function createPendingSaves() {
     let snapshotCurrent = false;
     let restoring = false;
     let restorePublished = false;
+    // `opened.snapshot` is what the pod holds. `seen` is what this screen showed when the two
+    // last agreed: they differ once a save has merged somebody else's changes.
+    let seen = initial.snapshot;
+    let behind = false;
     let local = initial.snapshot;
     let read = () => local;
+    const capture = () => {
+      try {
+        local = read();
+      } catch {
+        // The grid closed meanwhile: the last snapshot it gave stands.
+      }
+      return local;
+    };
     const savedListeners = new Set<SnapshotSaved>();
     const acknowledge = (snapshot: Snapshot, revision: string) => {
       for (const listener of savedListeners) listener(snapshot, revision);
+    };
+    /** Take what the pod holds now, without touching unsaved edits or a rename made here. */
+    const adopt = (next: OpenedWorkbook) => {
+      const renamed = title !== storedTitle;
+      opened = { ...next, ...(opened.account ? { account: true } : {}) };
+      storedTitle = next.metadata.title;
+      if (!renamed) title = storedTitle;
     };
     const listeners = new Set<() => void>();
     const publish = () => {
@@ -51,44 +76,94 @@ export function createPendingSaves() {
         prune();
       }
     };
+    /**
+     * Someone else saved meanwhile. Merge their save with this screen and try again; undefined
+     * leaves the choice to the person (a restored workbook, or cells written without the log).
+     */
+    const rebase = async (): Promise<
+      { snapshot: Snapshot; merged: MergedSnapshot } | undefined
+    > => {
+      if (!service.latest || !service.merge) return undefined;
+      const theirs = await service.latest(initial.container);
+      if (dropped) return undefined;
+      // Their cells reached this screen with the log, so read it again before merging.
+      const snapshot = capture();
+      const merged = service.merge(initial.container, seen, snapshot, theirs.snapshot);
+      if (!merged) return undefined;
+      adopt(theirs);
+      return { snapshot, merged };
+    };
+    async function saveMerged(first: Snapshot, force: boolean) {
+      let snapshot = first;
+      let merged: MergedSnapshot | undefined;
+      if (!force && !restoring && seen !== opened.snapshot)
+        merged = service.merge?.(initial.container, seen, snapshot, opened.snapshot);
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await publishOnce(snapshot, merged, force);
+          return;
+        } catch (error) {
+          if (!(error instanceof WorkbookConflictError) || force || restoring || dropped)
+            throw error;
+          const next = attempt < MAX_REBASES ? await rebase() : undefined;
+          if (!next) throw error;
+          ({ snapshot, merged } = next);
+          if (opened.readOnly) throw new Error("This spreadsheet is now view only");
+        }
+      }
+    }
+    async function publishOnce(
+      shown: Snapshot,
+      merged: MergedSnapshot | undefined,
+      force: boolean,
+    ) {
+      const snapshot = merged?.snapshot ?? shown;
+      const savingTitle = title;
+      const verifying = opened.version.pendingVerification;
+      try {
+        const result = await service.save(initial.container, snapshot, opened.version, {
+          force,
+          ...(snapshotCurrent ? { snapshotCurrent: true } : {}),
+          ...(savingTitle === storedTitle ? {} : { title: savingTitle }),
+        });
+        // The pod now holds the restored workbook, whatever the queue reports next
+        // (going offline, a lost response): the caller must remount onto it.
+        if (restoring) restorePublished = true;
+        if (dropped) return;
+        snapshotCurrent = false;
+        opened = { ...opened, ...result, snapshot };
+        seen = shown;
+        behind = merged?.adopted === true;
+        acknowledge(shown, result.version.snapshotEtag);
+        storedTitle = result.metadata.title;
+        if (title === savingTitle) title = storedTitle;
+      } catch (error) {
+        if (dropped) return;
+        for (let cause = error; cause instanceof Error; cause = cause.cause) {
+          if ("status" in cause && cause.status === 403) opened = { ...opened, readOnly: true };
+        }
+        if (error instanceof WorkbookPartialSaveError) {
+          if (restoring) restorePublished = true;
+          opened = { ...opened, version: error.version };
+          // Verification failures can carry a previous write's ETag. Only a
+          // confirmed snapshot write in this attempt acknowledges this value.
+          if (!verifying && !error.version.pendingVerification?.snapshot) {
+            opened = { ...opened, snapshot };
+            seen = shown;
+            behind = merged?.adopted === true;
+            acknowledge(shown, error.version.snapshotEtag);
+          }
+        }
+        throw error;
+      }
+    }
     const queue = createAutosave<Snapshot>({
       online,
       onStatus: publish,
       isConflict: (error) => error instanceof WorkbookConflictError,
       async save(snapshot, force) {
         if (dropped) return;
-        const savingTitle = title;
-        const verifying = opened.version.pendingVerification;
-        try {
-          const result = await service.save(initial.container, snapshot, opened.version, {
-            force,
-            ...(snapshotCurrent ? { snapshotCurrent: true } : {}),
-            ...(savingTitle === storedTitle ? {} : { title: savingTitle }),
-          });
-          // The pod now holds the restored workbook, whatever the queue reports next
-          // (going offline, a lost response): the caller must remount onto it.
-          if (restoring) restorePublished = true;
-          if (dropped) return;
-          snapshotCurrent = false;
-          opened = { ...opened, ...result, snapshot };
-          acknowledge(snapshot, result.version.snapshotEtag);
-          storedTitle = result.metadata.title;
-          if (title === savingTitle) title = storedTitle;
-        } catch (error) {
-          if (dropped) return;
-          for (let cause = error; cause instanceof Error; cause = cause.cause) {
-            if ("status" in cause && cause.status === 403) opened = { ...opened, readOnly: true };
-          }
-          if (error instanceof WorkbookPartialSaveError) {
-            if (restoring) restorePublished = true;
-            opened = { ...opened, version: error.version };
-            // Verification failures can carry a previous write's ETag. Only a
-            // confirmed snapshot write in this attempt acknowledges this value.
-            if (!verifying && !error.version.pendingVerification?.snapshot)
-              acknowledge(snapshot, error.version.snapshotEtag);
-          }
-          throw error;
-        }
+        await saveMerged(snapshot, force);
       },
     });
     const flush = () => (opened.readOnly ? Promise.resolve() : queue.flush()).then(releaseIdle);
@@ -113,6 +188,49 @@ export function createPendingSaves() {
       get status() {
         return queue.status;
       },
+      /** The pod holds changes from someone else that this screen does not show yet. */
+      get behind() {
+        return behind;
+      },
+      /** Show them: `show` puts the merged workbook on screen and returns what it then reads. */
+      catchUp(show: (snapshot: Snapshot, revision: string) => Snapshot) {
+        if (!behind || queue.dirty) return;
+        behind = false;
+        const merged = service.merge?.(initial.container, seen, capture(), opened.snapshot);
+        if (merged?.adopted) {
+          local = show(merged.snapshot, opened.version.snapshotEtag);
+          seen = local;
+        }
+        publish();
+      },
+      /**
+       * Someone else saved the workbook, or its sharing changed: take the new version, title and
+       * access. With edits waiting here, the next save does this instead.
+       */
+      async refresh(revision?: string) {
+        if (revision === opened.version.snapshotEtag || queue.dirty || !service.latest) return;
+        const before = opened;
+        let theirs: OpenedWorkbook;
+        try {
+          theirs = await service.latest(initial.container);
+        } catch (error) {
+          if (error instanceof WorkbookNotFoundError && !queue.dirty) {
+            opened = { ...opened, readOnly: true };
+            publish();
+          }
+          return;
+        }
+        if (dropped || queue.dirty || opened !== before) return;
+        const merged = service.merge?.(initial.container, seen, capture(), theirs.snapshot);
+        // Restored elsewhere, or not mergeable: the log's own notice or the next save decides.
+        if (!merged) return;
+        const wasReadOnly = opened.readOnly === true;
+        adopt(theirs);
+        behind = merged.adopted;
+        if (wasReadOnly !== (opened.readOnly === true))
+          queue.setOnline(opened.readOnly ? false : online);
+        publish();
+      },
       get dirty() {
         return queue.dirty;
       },
@@ -125,11 +243,16 @@ export function createPendingSaves() {
         return () => {
           // Capture now, while the engine still exists. The writer outlives its subscriber.
           listeners.delete(listener);
+          capture();
           void flush();
           read = () => local;
         };
       },
       schedule,
+      /** What the screen shows can change without an edit here: read it from now on. */
+      follow(next: () => Snapshot) {
+        if (!queue.dirty) read = next;
+      },
       async restore(snapshot: Snapshot) {
         await flush();
         if (opened.readOnly || queue.status !== "saved")
@@ -164,6 +287,7 @@ export function createPendingSaves() {
         // Restored Write resumes with the registry's current connectivity.
         queue.setOnline(readOnly ? false : online);
         if (readOnly) void queue.flush();
+        publish();
       },
       rename(next: string) {
         if (opened.readOnly) return;
@@ -176,6 +300,8 @@ export function createPendingSaves() {
       reset(next: OpenedWorkbook) {
         snapshotCurrent = false;
         opened = next;
+        seen = next.snapshot;
+        behind = false;
         title = next.metadata.title;
         storedTitle = title;
         local = next.snapshot;

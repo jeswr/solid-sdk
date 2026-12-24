@@ -13,6 +13,7 @@ import {
   versionDiffMarks,
 } from "../src/apps/docs/lib/editor/version-diff";
 import { groupVersions } from "../src/apps/docs/lib/editor/version-groups";
+import { formatDay } from "../src/lib/dates";
 
 const editors: Editor[] = [];
 function doc(content: string | JSONContent) {
@@ -172,7 +173,7 @@ it("groups named versions first and the rest by local day", () => {
       ["Named versions", [2]],
       ["Today", [1, 4]],
       ["Yesterday", [3]],
-      [new Date(2026, 10, 3).toLocaleDateString(undefined, { dateStyle: "long" }), [5]],
+      [formatDay("2026-11-03"), [5]],
       ["Unknown date", [6]],
     ],
   );

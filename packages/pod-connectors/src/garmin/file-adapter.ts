@@ -116,6 +116,7 @@ export function createGarminFileAdapter(
           category: "health",
           forClass: CLASSES.ExerciseAction,
           dataset: exercises,
+          writeMode: "merge",
         });
       }
       if (journeys.size > 0) {
@@ -124,6 +125,7 @@ export function createGarminFileAdapter(
           category: "mobility",
           forClass: CLASSES.TravelAction,
           dataset: journeys,
+          writeMode: "merge",
         });
       }
       ctx.progress({ label: "Done", done: 2, total: 2 });

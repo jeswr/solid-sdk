@@ -53,6 +53,11 @@ async function flush() {
   });
 }
 
+async function showCharts() {
+  await waitForUi(() => expect(document.querySelector('[aria-label="Show charts"]')).toBeTruthy());
+  await click(document.querySelector('[aria-label="Show charts"]') as Element);
+}
+
 it("autosaves chart insert, source edits and deletion through SheetEditor, then reloads from the pod", async () => {
   vi.stubGlobal("matchMedia", window.matchMedia);
   const harn = await harness();
@@ -105,6 +110,7 @@ it("autosaves chart insert, source edits and deletion through SheetEditor, then 
       : undefined,
   );
   let ui = await mount(h(SheetEditor, { container: book.container }));
+  await showCharts();
   await waitForUi(() => expect(button("Insert chart").disabled).toBe(true));
   await act(() => {
     releaseComments();
@@ -158,6 +164,7 @@ it("autosaves chart insert, source edits and deletion through SheetEditor, then 
   });
   await ui.unmount();
   expect(listeners.size).toBe(0);
+  // A workbook that has charts opens with them beside the grid.
   ui = await mount(h(SheetEditor, { container: book.container }));
   await waitForUi(() =>
     expect(document.querySelector("svg title")?.textContent).toBe("Monthly revenue"),
@@ -171,6 +178,7 @@ it("autosaves chart insert, source edits and deletion through SheetEditor, then 
   );
   await ui.unmount();
   ui = await mount(h(SheetEditor, { container: book.container }));
+  await showCharts();
   await waitForUi(() => expect(button("Insert chart").disabled).toBe(false));
   expect(document.querySelector('svg[role="img"]')).toBeNull();
   await ui.unmount();

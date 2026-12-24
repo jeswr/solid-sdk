@@ -92,3 +92,69 @@ describe("whatsapp file import", () => {
     ).rejects.toThrow(/No importable records/);
   });
 });
+
+describe("the order of a chat's dates", () => {
+  const line = (date: string, text: string) => `${date}, 09:30 - Alice: ${text}`;
+  const add = async (
+    pod: Awaited<ReturnType<typeof fileImport>>["pod"] | undefined,
+    ...lines: string[]
+  ) => {
+    const done = await fileImport(
+      whatsappFileAdapter,
+      memoryFile("_chat.txt", lines.join("\n")),
+      pod && { pod },
+    );
+    const dates = things(done.pod.dataset(DOC), CLASSES.Message, Message)
+      .map((m) => `${m.text} ${m.dateCreated?.toISOString().slice(0, 16)}`)
+      .sort();
+    return { pod: done.pod, warnings: done.report.warnings, dates };
+  };
+
+  it("is one for the whole chat, whichever message shows it", async () => {
+    // Each message used to decide alone, so a chat from March had one from April at its start.
+    const { dates, warnings } = await add(undefined, line("3/4/26", "a"), line("3/13/26", "b"));
+    expect(dates).toEqual(["a 2026-03-04T09:30", "b 2026-03-13T09:30"]);
+    expect(warnings).toBeUndefined();
+    expect(
+      parseWhatsappChat(`${line("3/4/26", "a")}\n${line("3/13/26", "b")}`).map((m) =>
+        m.when?.toISOString().slice(0, 10),
+      ),
+    ).toEqual(["2026-03-04", "2026-03-13"]);
+  });
+
+  it("is day first, and said so, when nothing settles it", async () => {
+    const { dates, warnings } = await add(undefined, line("3/4/26", "a"));
+    expect(dates).toEqual(["a 2026-04-03T09:30"]);
+    expect(warnings).toEqual([expect.stringContaining("We read 3/4/26 as 3 April 2026.")]);
+  });
+
+  it("follows what an earlier export settled", async () => {
+    const first = await add(undefined, line("3/4/26", "a"), line("3/13/26", "b"));
+    const next = await add(first.pod, line("3/4/26", "a"), line("4/5/26", "c"));
+    expect(next.dates).toEqual(["a 2026-03-04T09:30", "b 2026-03-13T09:30", "c 2026-04-05T09:30"]);
+    expect(next.warnings).toBeUndefined();
+  });
+
+  it("puts right what an earlier, shorter export was read as, without doubling it", async () => {
+    const first = await add(undefined, line("3/4/26", "a"), line("3/5/26", "b"));
+    expect((await add(first.pod, line("3/4/26", "a"))).warnings).toBeUndefined();
+    const longer = await add(
+      first.pod,
+      line("3/4/26", "a"),
+      line("3/5/26", "b"),
+      line("3/13/26", "c"),
+    );
+    expect(longer.dates).toEqual([
+      "a 2026-03-04T09:30",
+      "b 2026-03-05T09:30",
+      "c 2026-03-13T09:30",
+    ]);
+  });
+
+  it("reads a long line of spaces after a time in time that grows with its length only", () => {
+    const from = performance.now();
+    for (const start of ["[14/02/2026, 09:30]", "14/02/2026, 09:30 -"])
+      expect(parseWhatsappChat(`${start}${" ".repeat(200_000)}`)).toEqual([]);
+    expect(performance.now() - from).toBeLessThan(2_000);
+  });
+});

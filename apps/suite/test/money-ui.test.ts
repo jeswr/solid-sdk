@@ -719,10 +719,18 @@ it.each([
   await screen(f, h(ImportScreen));
   const old = deferred<string>();
   const oldFile = new File(["old"], "old.csv");
-  Object.defineProperty(oldFile, "text", { value: () => old.promise });
+  // Read as bytes, because banks write other encodings than UTF-8.
+  const stream = () =>
+    new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        controller.enqueue(new TextEncoder().encode(await old.promise));
+        controller.close();
+      },
+    });
+  Object.defineProperty(oldFile, "stream", { value: stream });
   await pickFile(f.app.host, oldFile);
-  const text = `Date,Payee,Amount\n${money.today},Reviewed purchase,-7`;
-  await pickFile(f.app.host, new File([text], "reviewed.csv"));
+  const text = `Date,Payee,Amount\n${money.today},Reviewed café,-7`;
+  await pickFile(f.app.host, new File([Buffer.from(text, "latin1")], "reviewed.csv"));
   await waitForText(f.app.host, "reviewed.csv · CSV ready");
   await click(button("Continue", f.app.host));
   await click(button("Preview transactions", f.app.host));
@@ -737,7 +745,7 @@ it.each([
   await click(button("Import 1 transactions", f.app.host));
   await waitForText(f.app.host, "1 transactions added to Daily spending");
   expect(money.transactions.filter((r) => r.derivedFrom).map((r) => r.description)).toEqual([
-    "Reviewed purchase",
+    "Reviewed café",
   ]);
 });
 

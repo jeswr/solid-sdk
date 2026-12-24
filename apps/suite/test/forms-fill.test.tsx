@@ -1,0 +1,148 @@
+// AUTHORED-BY Claude Opus 5.6
+// @vitest-environment jsdom
+
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "../../../packages/suite-ui/node_modules/@testing-library/react";
+import { FillView } from "../src/apps/forms/components/fill-view";
+import { FillError, openForm, sendAnswer } from "../src/apps/forms/lib/data/fill";
+import { openForms } from "../src/apps/forms/lib/data/open-store";
+import { buildForm } from "../src/apps/forms/lib/templates";
+
+const SHAPE = "https://alice.example/forms/tea.ttl#form";
+const BOB = "https://bob.example/profile/card#me";
+const state = vi.hoisted(() => ({ session: undefined as unknown }));
+vi.mock("next/navigation", () => ({
+  useSearchParams: () => new URLSearchParams({ form: "https://alice.example/forms/tea.ttl#form" }),
+}));
+vi.mock("@/lib/session/pod-session", () => ({
+  usePodSessionState: () =>
+    state.session ? { status: "ready", session: state.session } : { status: "signed-out" },
+}));
+vi.mock("../src/apps/forms/lib/data/fill", async (original) => ({
+  ...(await original<typeof import("../src/apps/forms/lib/data/fill")>()),
+  openForm: vi.fn(),
+  sendAnswer: vi.fn(),
+}));
+vi.mock("../src/apps/forms/lib/data/open-store", () => ({ openForms: vi.fn() }));
+const opening = vi.mocked(openForm);
+const sending = vi.mocked(sendAnswer);
+const form = buildForm(SHAPE, { label: "Tea" }, [["text", "Your name", { minCount: 1 }]]);
+const signedIn = () => ({ webId: BOB, storageUrl: "https://bob.example/" });
+
+beforeEach(() => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  localStorage.clear();
+  state.session = undefined;
+  opening.mockReset().mockResolvedValue({ model: form, route: "visitor" });
+  sending.mockReset().mockResolvedValue(undefined);
+  vi.mocked(openForms).mockReset();
+});
+afterEach(cleanup);
+
+const send = () => screen.getByRole("button", { name: "Send answers" });
+async function answer(name = "Robin") {
+  render(<FillView />);
+  fireEvent.change(await screen.findByRole("textbox"), { target: { value: name } });
+}
+const sent = () => screen.findByRole("heading", { name: "Your answers were sent" });
+
+it("sends once however often Send is pressed", async () => {
+  let finish = () => {};
+  sending.mockReturnValue(new Promise((resolve) => (finish = () => resolve(undefined))));
+  await answer();
+  const button = send();
+  fireEvent.click(button);
+  fireEvent.click(button);
+  finish();
+  await sent();
+  expect(sending).toHaveBeenCalledTimes(1);
+  // The next answer is another one, with an address of its own.
+  fireEvent.click(screen.getByRole("button", { name: "Send another answer" }));
+  const box = screen.getByRole("textbox") as HTMLInputElement;
+  expect(box.value).toBe("");
+  fireEvent.change(box, { target: { value: "Sam" } });
+  fireEvent.click(send());
+  await sent();
+  expect(sending.mock.calls[1]?.[2].id).not.toBe(sending.mock.calls[0]?.[2].id);
+});
+
+it("keeps the words and sends the same answer again when it can't tell if one arrived", async () => {
+  sending.mockRejectedValueOnce(new FillError("uncertain"));
+  await answer();
+  fireEvent.click(send());
+  await screen.findByText(/couldn't tell whether your answers arrived/);
+  expect((screen.getByRole("textbox") as HTMLInputElement).value).toBe("Robin");
+  fireEvent.click(send());
+  await sent();
+  const [first, second] = sending.mock.calls;
+  expect(second?.[1]).toEqual(first?.[1]);
+  expect(second?.[2].id).toBe(first?.[2].id);
+});
+
+it("keeps unsent words on the device, through a refusal and a new visit", async () => {
+  sending.mockRejectedValue(new FillError("not-allowed", 403));
+  await answer();
+  fireEvent.click(send());
+  await screen.findByText(/isn't taking answers any more. Your answers were not sent/);
+  cleanup();
+  render(<FillView />);
+  expect(((await screen.findByRole("textbox")) as HTMLInputElement).value).toBe("Robin");
+  fireEvent.click(screen.getByRole("button", { name: "Start again" }));
+  expect((screen.getByRole("textbox") as HTMLInputElement).value).toBe("");
+});
+
+it("does not say who answered, or keep a copy, unless asked to", async () => {
+  state.session = signedIn();
+  await answer();
+  fireEvent.click(send());
+  await sent();
+  expect(sending.mock.calls[0]?.[2]).not.toHaveProperty("sender");
+  expect(openForms).not.toHaveBeenCalled();
+});
+
+it("says so when the copy could not be kept, and tries again without sending twice", async () => {
+  state.session = signedIn();
+  const keepCopy = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(undefined);
+  vi.mocked(openForms).mockResolvedValue({ store: { keepCopy } } as never);
+  await answer();
+  fireEvent.click(screen.getByRole("checkbox", { name: /copy/i }));
+  fireEvent.click(send());
+  await sent();
+  fireEvent.click(await screen.findByRole("button", { name: "Try the copy again" }));
+  await waitFor(() => expect(screen.queryByText(/couldn't keep a copy/)).toBeNull());
+  expect(keepCopy).toHaveBeenCalledTimes(2);
+  expect(sending).toHaveBeenCalledTimes(1);
+});
+
+it("uses the person's account at another storage only after they agree", async () => {
+  const grantResource = vi.fn(async () => ({ revoke: vi.fn() }));
+  state.session = { ...signedIn(), mode: "solid", grantResource };
+  opening.mockImplementation(async (_shape, _session, account) => {
+    if (!account) throw new FillError("needs-account", 401);
+    return { model: form, route: "account" };
+  });
+  render(<FillView />);
+  await screen.findByRole("heading", { name: "This form isn't open to everyone" });
+  expect(grantResource).not.toHaveBeenCalled();
+  expect(opening.mock.calls.every(([, , account]) => !account)).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: /account/i }));
+  await screen.findByRole("textbox");
+  // The form and the place its answers go, and nothing else there.
+  expect(grantResource.mock.calls).toEqual([
+    ["https://alice.example/forms/tea.ttl"],
+    ["https://alice.example/forms/tea-answers/"],
+  ]);
+});

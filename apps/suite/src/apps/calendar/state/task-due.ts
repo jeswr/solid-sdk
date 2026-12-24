@@ -8,18 +8,12 @@ import type { StoredProject, StoredTask } from "../../tasks/lib/model/store";
 import { TaskStore } from "../../tasks/lib/model/store";
 import type { CalendarDate } from "../lib/model";
 import { useCalendarState } from "./calendar-context";
+import type { DueTask } from "./due-task";
 import { useStoredSetting } from "./stored-setting";
 import { dateKey, localDate } from "./view";
 
-/** An open task with a due date, shown read-only on the calendar. */
-export interface DueTask {
-  url: string;
-  title: string;
-  projectTitle: string;
-  /** "YYYY-MM-DD" for an all-day due date, otherwise the due instant. */
-  due: CalendarDate;
-  href: string;
-}
+export type { DueTask } from "./due-task";
+
 /** The read side of the Tasks store that the calendar needs. */
 export interface DueTaskSource {
   listProjects(onError: (url: string, error: unknown) => void): Promise<StoredProject[]>;

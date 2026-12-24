@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import type { DeckRepository } from "@jeswr/solid-slides";
 import { toast } from "@jeswr/suite-ui";
@@ -17,16 +18,28 @@ import { warnRegistrationFailed } from "@/lib/registration-notice";
 import { deviceWritesEnded } from "@/lib/session/device-storage";
 import { registerOpenCopy } from "@/lib/session/open-copies";
 import type { PodSession } from "@/lib/session/pod-session";
-import { SlideSessionContext } from "../components/slide-canvas";
+import { onBeforeSignOut } from "@/shell/session/sign-out-cleanup";
+import { SlideSessionContext } from "../components/slide-picture";
 import { seedSlides } from "../demo/sample";
 import { connectSlides } from "../lib/data/connect";
 import { createDraftStorage, type DraftStorage } from "./draft-storage";
 import { SlidesStore } from "./slides-store";
-export const SlidesContext = createContext<{
+
+interface Connection {
   store: SlidesStore;
   repository: DeckRepository;
   session: PodSession;
-} | null>(null);
+  /** Where this device lists the presentations opened from other people (`shared-decks.ts`). */
+  sharedKey: string;
+  /** This device's storage. Throws once the account has signed out, so nothing is written back. */
+  device: () => Storage;
+}
+/** Slides is not ready yet, or couldn't be opened. */
+export interface SlidesOpening {
+  error: boolean;
+  retry: () => void;
+}
+export const SlidesContext = createContext<Connection | null>(null);
 export function useSlides() {
   const value = useContext(SlidesContext);
   if (!value) throw new Error("Slides needs its provider");
@@ -37,28 +50,47 @@ export function useSlides() {
   );
   return { ...value, ...snapshot };
 }
+/**
+ * Opens the account's presentations. The children stay mounted while that happens (`opening` is
+ * set until they can call `useSlides`), so the page around them keeps its header and what was
+ * typed there.
+ */
 export function SlidesProvider({
   session,
   children,
-  fallback,
 }: {
-  session: PodSession;
-  children: ReactNode;
-  fallback: (error: boolean, retry: () => void) => ReactNode;
+  session: PodSession | null;
+  children: (opening: SlidesOpening | undefined) => ReactNode;
 }) {
   const [attempt, setAttempt] = useState(0);
-  const [connection, setConnection] = useState<{
-    store: SlidesStore;
-    repository: DeckRepository;
-    session: PodSession;
-  } | null>(null);
+  const [opened, setConnection] = useState<Connection | null>(null);
+  const connection = opened?.session === session ? opened : null;
   const [error, setError] = useState(false);
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt is the explicit retry signal.
   useEffect(() => {
+    if (!session) return;
     let active = true;
+    let signedOut = false;
     let store: SlidesStore | undefined;
     let drafts: DraftStorage | undefined;
-    const key = `solid-slides:drafts:${session.mode}:${session.webId}:${session.storageUrl}`;
+    const account = `${session.mode}:${session.webId}:${session.storageUrl}`;
+    const key = `solid-slides:drafts:${account}`;
+    const sharedKey = `solid-slides:shared:${account}`;
+    const device = () => {
+      if (signedOut) throw new Error("Signed out");
+      return localStorage;
+    };
+    const stopListening = onBeforeSignOut(async ({ kind, webId, storageUrl }) => {
+      if (kind !== session.mode || webId !== session.webId || storageUrl !== session.storageUrl)
+        return;
+      signedOut = true;
+      try {
+        // Opening one since the shell cleared the list may have put it back.
+        localStorage.removeItem(sharedKey);
+      } catch {
+        /* Browser storage may be blocked. */
+      }
+    });
     setError(false);
     void (async () => {
       const opened = await connectSlides(session);
@@ -93,7 +125,7 @@ export function SlidesProvider({
         listing.broken,
       );
       for (const value of saved) store.restore(value);
-      setConnection({ store, repository: opened, session });
+      setConnection({ store, repository: opened, session, sharedKey, device });
     })().catch(() => {
       if (active) setError(true);
     });
@@ -101,8 +133,10 @@ export function SlidesProvider({
       active = false;
       // The draft lock is held until the last save settles, so a reopened Slides cannot adopt a
       // draft that is still being saved and create its presentation twice.
-      if (store) void store.dispose().finally(() => drafts?.dispose());
-      else drafts?.dispose();
+      void Promise.resolve(store?.dispose()).finally(() => {
+        drafts?.dispose();
+        stopListening();
+      });
     };
   }, [session, attempt]);
   useEffect(() => {
@@ -140,11 +174,13 @@ export function SlidesProvider({
       document.removeEventListener("visibilitychange", hidden);
     };
   }, [connection]);
-  return connection ? (
+  return (
     <SlidesContext value={connection}>
-      <SlideSessionContext value={session}>{children}</SlideSessionContext>
+      <SlideSessionContext value={session}>
+        {children(
+          connection ? undefined : { error, retry: () => setAttempt((value) => value + 1) },
+        )}
+      </SlideSessionContext>
     </SlidesContext>
-  ) : (
-    fallback(error, () => setAttempt((value) => value + 1))
   );
 }

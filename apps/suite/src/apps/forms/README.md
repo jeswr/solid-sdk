@@ -1,97 +1,92 @@
 <!-- AUTHORED-BY Codex (GPT-6.1 Sol) -->
 <!-- AUTHORED-BY Codex GPT-6 -->
-# Forms from SHACL
+<!-- AUTHORED-BY Claude Opus 5.6 -->
+# Forms
 
-Forms replaces the `/forms` placeholder with a designer, live preview, fill route
-(`/forms/f?form=<encoded shape IRI>`), response table and detail, CSV export and share-link dialog.
-The app remains registered as `backlog`.
+Write a form at `/forms`, choose who can answer, send a link (`/forms/f?form=<form address>`), and
+read the answers. The address bar names the open form and what is showing
+(`?form=<file>&view=preview|answers&show=each|table`).
 
-`lib/runtime.ts` is the API from the sst-ild.4.4 runtime brief. Its graph type parameters
-allow the demo double to operate on plain JSON without claiming to implement RDF.
-There is no new domain model or generated package in this change: the parallel
-`@jeswr/shacl-forms` package owns runtime interpretation of `sh:NodeShape`,
-`sh:PropertyShape`, `sh:PropertyGroup`, their constraints and response RDF.
+Forms and answers are read and written by `@jeswr/shacl-forms`; nothing here builds or parses RDF
+itself, apart from the two envelope accessors in `lib/data/envelope.ts`. Every form is a SHACL
+shape that other tools can use. Each question has a stable predicate
+(`https://jeswr.org/ns/forms/answer/<id>`), so rewording it never loses answers.
 
-Designer questions have stable predicate IRIs under
-`https://jeswr.org/ns/forms/answer/<id>` (each authored question is a new property).
-The initial response class is `https://schema.org/Answer`. Built-in datatypes use
-`http://www.w3.org/2001/XMLSchema#`. Editing a question's label never changes its predicate.
+## Where things are kept
 
-The runtime is injected into `createPodFormsStore` as a `FormRuntime` object.
-It alone compiles shapes, validates answers, builds and parses responses, and
-serialises RDF. The store accepts a prepared `StorageClient`, author forms and
-respondent responses containers, the respondent's WebID and an explicit shapes reader. It uses
-`storage.listAll` for pagination and `storage.readRdf` for response reads, preserves
-verified server-assigned identifiers, and uses conditional writes. Existing form edits require a
-resource in the forms container and the ETag from the draft's source read. Access-control and
-auxiliary resources are excluded. Form URLs use `#form`
-and responses use `#response`. Solid creates full documents with named conditional
-creates (`If-None-Match: *`). LWS reserves empty documents so server-assigned identifiers
-are known. A zero-byte cap and a ten-second deadline bound the reservation read. Reservations are
-recorded immediately and reused on failure. Interrupted
-LWS allocations can leave empty documents; no unconditional cleanup is attempted.
-After a lost Solid form-create reply, a collision on the retained URL is accepted only if readback
-confirms the intended graph. Before writing answers, the store checks the container policy and the
-actual response destination with the shared owner-only verifier. A refusal keeps the draft open.
-LWS response writes require owner-only verification support in the shared SDK. Every response
-readback compares the graph, including the response subject, with the intended graph. A mismatch
-keeps the answers available and warns that the response may already be saved.
-Listing skips unreadable or unadmitted resources, returns their URLs in `skipped`,
-and shows a quiet notice without hiding valid forms.
-Failed refreshes retain the confirmed forms and previous skipped list, with a
-visible refresh notice and retry action; a successful refresh replaces both.
+| What | Where | Who can open it |
+|---|---|---|
+| A form | `forms/<name>.ttl#form` | its owner, and its audience (Read) while it is open |
+| Its answers | `forms/<name>-answers/` | its owner. The audience can add (Append) while it is open, and nothing else |
+| Copies a person keeps of answers they sent | `forms/responses/` in their own storage | that person |
 
-Both the fill view and stores require absolute HTTPS form URLs without userinfo,
-at most 4096 characters; development also permits HTTP localhost/127.0.0.1.
-The pod adapter's `readShapes` callback is restricted to the user's storage scope
-and must refuse redirects. Shapes outside that scope use the separately injected pristine
-`publicFetch` through `@jeswr/guarded-fetch` with credentials omitted and redirects
-refused. The fill view identifies the foreign hosting origin before any answers
-are entered, using the store's `isForeign` decision against `storage.root`.
-The host must never supply an authentication wrapper as `publicFetch`.
+**How a sender finds the answers folder.** `answersFolder` in `lib/form-url.ts` works it out from
+the form's own address, and nothing else. A form is written by a stranger, so an address inside it
+could send answers anywhere; a fixed place beside the form cannot. It also means that no stored
+shape had to change: closed admission refuses an `ldp:inbox` on a shape, and a sender cannot
+read the folder to discover one. A form whose address is not `<name>.ttl` (a storage that chooses
+its own names, say) has no answers folder and cannot be opened.
 
-`lib/data/open-store.ts` opens the store for the signed-in account: the demo pod gets the demo
-store, and every other pod gets `@jeswr/shacl-forms` over private `forms/` and
-`forms/responses/` folders, created on first use. The JSON fake is never a fallback for them.
+## Opening and closing (`lib/data/access.ts`)
 
-In demo mode `demo/sample.ts` supplies two fictional forms and three fictional
-received responses. `lib/data/demo-store.ts` seeds and conditionally updates
-`forms/demo.json` in the existing browser demo pod, using the in-memory store and
-JSON-only runtime double. This snapshot is a simulation, clearly labelled in the
-UI; it is not SHACL or a production response representation. Reopening restores
-saved changes. A competing tab reloads the snapshot in place. The designer keeps the draft open
-and offers the latest saved form for review before retrying. Seed
-creation retries competing 412 responses at most three times.
+Only Web Access Control can let people add without reading, so other storages are refused with an
+explanation. Opening a form:
 
-The response flow is **respondent saves in their own pod under `forms/responses/`,
-then the author receives a notification containing its link**. This first cut
-implements the save through the store. `@jeswr/pod-notifications` currently offers
-subscriptions, not an LDN send helper, so sending, receiving and authenticating
-inbox links are deferred. A real pod's response list holds the
-answers saved in that same pod, found by the form each one links to with `dcterms:conformsTo`. Response read permission is also
-required before the author can read a linked answer. The UI never claims delivery
-or changes permissions when copying a link.
+1. makes the answers folder, then seals it and the form so that only the owner has access;
+2. gives the audience Append on the folder itself (never on what is inside it), then Read on the form;
+3. reads the rules back, then asks the storage as a visitor: the folder must not list, a stand-in
+   answer must be accepted and must not be readable;
+4. closes the form again if any of that is not so.
 
-Form saves update the list optimistically and persist serially. Failed saves
-restore the confirmed list without discarding the open designer draft; subsequent
-edits stay available for retry. Late list reads merge underneath pending and saved
-edits, retaining other forms. Responses show pending confirmation immediately,
-and failed writes keep the filled answers. Offline views preserve mounted drafts
-and explain that saving requires a connection; there is no private app outbox.
+A form or folder that was shared some other way is never changed until its owner makes it private.
 
-CSV exports use CRLF records, quote every field, double embedded quotes and prefix
-an apostrophe for formula-leading cells (including after whitespace), for headers
-as well as answers. The guard covers `= + - @ |` and full-width `＝ ＋ － ＠`.
-CSV and feedback ZIP downloads share `lib/native/save-file.ts`'s `saveBlob` helper,
-which uses the native save sheet or a browser download with object-URL cleanup.
+A demo session has no visitor to ask as, so step 3 stops at the rules. The demo's storage keeps the
+rules but does not enforce them, so the answer page also checks that the form is open.
 
-Deferred for the lead's tracker:
-- Register the forms folder for shared container discovery.
-- Integrate public form read permissions and respondent-controlled response sharing.
-- Send and verify LDN inbox links, then load received responses for authors.
-- Add shared durable offline drafts/outbox support; keep current drafts mounted offline.
-- Add nested/repeated answer controls; this first cut explicitly refuses them.
+## Answering (`lib/data/fill.ts`)
 
-No generator or model-runtime changes were made, and no generator admission gaps
-were encountered. No code was copied from another app. The shell/session APIs and
-existing demo pod are reused directly.
+- The answer page stands outside the sign-in guard and the app's navigation. An open form is read
+  and answered without credentials even when the person is signed in.
+- A form that is not public asks before using their account, for the form and its answers folder
+  only (`OpenSharedLink`).
+- No redirect is followed. A form is capped at 1 MB, an answer at 128 KB.
+- An answer has an id from its first keystroke. It is kept on the device with that id until it is
+  sent (`lib/device-draft.ts`, removed at sign-out), so sending it again after a lost reply sends the
+  same answer.
+- `dcterms:conformsTo` names the form. `dcterms:creator` is added only when the person ticks the box.
+
+## Reading answers
+
+Anyone can write to an open form's folder. `FormsStore.answers` lists all of it, sorts it newest
+first, and reads one page at a time. Documents too large to be answers are set aside unread, so they
+take no answer's place. It keeps only the form's own questions and counts what it cannot read. A
+folder too large to list is an error of its own (`TooManyAnswersError`), never a partial list.
+
+A sender's address is shown as something the sender said, with the name it has in the reader's own
+contacts, if any. Nothing that an answer mentions is ever fetched: reading the profile at that
+address would tell its owner when the answer is read. The time is the storage's own. Copies of one answer count once, when both their name and their content
+match. Answers stay readable after a question's choices or limits change (`readingModel`).
+
+## Editing
+
+`state/autosave.ts` saves a moment after the last key, one save at a time, and on leaving the page.
+The draft of a form outlives its page (`openDraft`), so going back to the list and in again carries
+on from words that are still being saved. A change made elsewhere is never written over: the person chooses which version to keep. Unfinished
+parts (an empty choice, say) are left out of what is stored and stop a form from being opened.
+
+## Deleting (`lib/data/remove.ts`)
+
+A form is closed before it is deleted, unless it is known to be closed. One with no answers goes at
+once and Undo writes it again at the same address, open to the same people. One with answers asks
+first: when each answer arrived is known only to the storage, so they can't be put back.
+
+## Demo
+
+`demo/sample.ts` writes two sample forms with fictional answers through the same store.
+`forms/demo.json` marks a demo that is still being filled; earlier demos kept their forms in it, and
+forms that a visitor made there are carried over.
+
+## Tests
+
+`test/forms-library.test.ts` runs the store, access and sending against `test/forms-pod.ts`, a
+storage that enforces access rules. `e2e/live/forms.spec.ts` runs the whole journey on a real server.

@@ -22,11 +22,21 @@ const GAPS: { on: (at: typeof server) => boolean; reason: string; titles: string
   },
   {
     on: ({ acp }) => acp,
-    reason: "Notes, Sheets and Tasks share with WAC only",
+    reason: "Notes, Sheets, Slides and Tasks share with WAC only",
     titles: [
+      "a presentation shared to view opens and presents for that person",
+      "a presentation shared to edit carries the other person's change back",
       "a shared note opens for the other person",
-      "a shared spreadsheet opens for the other person",
+      "a shared spreadsheet takes edits from both people, and none from a viewer",
       "a shared Tasks project takes tasks from both people",
+    ],
+  },
+  {
+    on: ({ acp }) => acp,
+    reason: "Forms can take answers without showing them to others with WAC only, and says so",
+    titles: [
+      "a form open to anyone takes answers that only its author can read, until it closes",
+      "a form for one person asks before using their account, and refuses everyone else",
     ],
   },
   {
@@ -42,7 +52,7 @@ const GAPS: { on: (at: typeof server) => boolean; reason: string; titles: string
   {
     on: ({ subdomain, acp }) => subdomain && !acp,
     reason: "Sheets opens shared workbooks from the reader's own server only",
-    titles: ["a shared spreadsheet opens for the other person"],
+    titles: ["a shared spreadsheet takes edits from both people, and none from a viewer"],
   },
 ];
 

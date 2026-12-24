@@ -1,16 +1,40 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
-import { Marked } from "marked";
+// AUTHORED-BY Claude Opus 5.6
+import { Marked, type Tokens } from "marked";
 import sanitizeHtml from "sanitize-html";
 import type { PageData, SiteData } from "./model.js";
 import { assertSlug } from "./slugs.js";
+import { INITIAL_COLOURS, themeStyle } from "./themes.js";
 
 // A private parser: extensions registered on marked's shared one must not change this output.
-const marked = new Marked();
+const marked = new Marked({
+  renderer: {
+    // A picture on a line of its own is a figure, and its Markdown title is the caption.
+    paragraph(token: Tokens.Paragraph) {
+      const parts = token.tokens.filter((part) => part.type !== "text" || part.raw.trim());
+      if (!parts.length || parts.some((part) => part.type !== "image")) return false;
+      return (parts as Tokens.Image[])
+        .map(
+          (image) =>
+            `<figure>${this.parser.parseInline([{ ...image, title: null }])}${image.title ? `<figcaption>${escapeHtml(image.title)}</figcaption>` : ""}</figure>\n`,
+        )
+        .join("");
+    },
+    // Form controls are never published, so a checklist keeps its state as text.
+    checkbox: ({ checked }) => (checked ? "\u2611 " : "\u2610 "),
+  },
+});
 
 export type RenderSite = SiteData & { publicUrl: string };
-export const CSP =
-  "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src https:; base-uri 'none'; form-action 'none'; object-src 'none'; frame-src 'none'";
+/**
+ * No scripts, frames, forms or fonts. Pictures come from the site itself (`data:` is the tab
+ * icon); any other website is allowed only when this very page shows a picture from it.
+ */
+function policy(pictures: readonly string[] = []): string {
+  return `default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src ${["'self'", "data:", ...pictures].join(" ")}; base-uri 'none'; form-action 'none'; object-src 'none'; frame-src 'none'`;
+}
+export const CSP = policy();
 
 export function escapeHtml(value: string): string {
   return value.replace(
@@ -66,6 +90,19 @@ export function pageUrl(site: RenderSite, page: Pick<PageData, "slug">): string 
   assertSlug(page.slug);
   return new URL(`${page.slug}/index.html`, baseUrl(site)).href;
 }
+/** A picture's address: HTTPS anywhere, or whatever protocol the site itself is served over. */
+function pictureUrl(value: string | undefined, publicUrl: string): string | undefined {
+  if (value === undefined || /[\s\p{Cc}\\]/u.test(value) || value.startsWith("//"))
+    return undefined;
+  const own = new URL(publicUrl).origin;
+  try {
+    const url = new URL(value, publicUrl);
+    if (!value || url.username || url.password) return undefined;
+    return url.origin === own || url.protocol === "https:" ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
 export function renderMarkdown(markdown: string, publicUrl: string): string {
   return sanitizeHtml(marked.parse(markdown, { async: false, gfm: true }), {
     allowedTags: [
@@ -96,6 +133,8 @@ export function renderMarkdown(markdown: string, publicUrl: string): string {
       "th",
       "td",
       "caption",
+      "figure",
+      "figcaption",
     ],
     allowedAttributes: {
       a: ["href", "title", "rel"],
@@ -104,7 +143,7 @@ export function renderMarkdown(markdown: string, publicUrl: string): string {
       ol: ["start"],
     },
     allowedSchemes: ["https", "http", "mailto"],
-    allowedSchemesByTag: { img: ["https"] },
+    allowedSchemesByTag: { img: ["https", "http"] },
     allowProtocolRelative: false,
     transformTags: {
       h1: "h2",
@@ -121,9 +160,7 @@ export function renderMarkdown(markdown: string, publicUrl: string): string {
         };
       },
       img: (_tag, attributes) => {
-        const candidate = safeContentUrl(attributes.src ?? "", true);
-        const src =
-          candidate && new URL(candidate, publicUrl).protocol === "https:" ? candidate : undefined;
+        const src = pictureUrl(attributes.src, publicUrl);
         return {
           tagName: "img",
           attribs: { ...(src ? { src } : {}), alt: attributes.alt ?? "", loading: "lazy" },
@@ -132,34 +169,127 @@ export function renderMarkdown(markdown: string, publicUrl: string): string {
     },
   });
 }
-const STYLE = `:root{color-scheme:light dark;--paper:#fffdf8;--ink:#252a29;--link:#205c59;--line:#b9c6c3}*{box-sizing:border-box}body{margin:0;overflow-wrap:anywhere;background:var(--paper);color:var(--ink);font:1.1rem/1.75 system-ui,sans-serif}header,main,footer{max-width:48rem;margin:auto;padding:1.5rem}header{border-bottom:1px solid var(--line)}a{color:var(--link);text-underline-offset:.2em}a:focus-visible{outline:3px solid var(--link);outline-offset:4px}.skip{position:absolute;top:-8rem;left:1rem;padding:1rem;background:var(--paper)}.skip:focus{top:0}nav ul{display:flex;gap:1.2rem;flex-wrap:wrap;padding:0;list-style:none}h1,h2,h3{line-height:1.25;overflow-wrap:anywhere}h1{font-size:clamp(2rem,6vw,3rem)}img{max-width:100%;height:auto}pre{overflow:auto;padding:1rem;border:1px solid var(--line)}blockquote{margin-left:0;padding-left:1rem;border-left:3px solid var(--line)}table{display:block;overflow:auto;border-collapse:collapse}td,th{padding:.5rem;border:1px solid var(--line)}article+article{margin-top:3rem;padding-top:2rem;border-top:1px solid var(--line)}footer{border-top:1px solid var(--line)}.journal{font-family:Georgia,serif}.garden{--paper:#f4faf3;--ink:#233529;--link:#285c36}@media(prefers-color-scheme:dark){:root,.garden{--paper:#192321;--ink:#e7efec;--link:#a1d5c7;--line:#68867c}}`;
+/** The words of a page without their formatting, for a page that has no summary. */
+export function excerpt(markdown: string, length = 160): string {
+  const words = sanitizeHtml(marked.parse(markdown, { async: false, gfm: true }), {
+    allowedTags: [],
+    allowedAttributes: {},
+  })
+    .replace(/&(lt|gt|amp);/g, (_match, name: "lt" | "gt" | "amp") => ENTITY[name])
+    .replace(/\s+/g, " ")
+    .trim();
+  if (words.length <= length) return words;
+  const cut = words.slice(0, length);
+  const space = cut.lastIndexOf(" ");
+  return `${cut.slice(0, space > length / 2 ? space : length)}…`;
+}
+const ENTITY = { lt: "<", gt: ">", amp: "&" } as const;
+/** Published pages in menu order. */
 function publishedPages(pages: readonly PageData[]): PageData[] {
   return pages
     .filter((p) => p.status === "published")
     .slice()
     .sort((a, b) => a.position - b.position || a.slug.localeCompare(b.slug));
 }
-function document(
-  site: RenderSite,
-  title: string,
-  description: string,
-  url: string,
-  content: string,
-  pages: readonly PageData[],
-  image?: string,
-): string {
+/** Published posts, newest first. */
+function publishedPosts(pages: readonly PageData[]): PageData[] {
+  return publishedPages(pages)
+    .filter((p) => p.kind === "post")
+    .sort((a, b) => (b.published?.getTime() ?? 0) - (a.published?.getTime() ?? 0));
+}
+function dateLine(site: RenderSite, date: Date): string {
+  const options = { dateStyle: "long", timeZone: "UTC" } as const;
+  let words: string;
+  try {
+    words = new Intl.DateTimeFormat(site.inLanguage, options).format(date);
+  } catch {
+    words = new Intl.DateTimeFormat("en-GB", options).format(date);
+  }
+  return `<time datetime="${escapeHtml(date.toISOString())}">${escapeHtml(words)}</time>`;
+}
+/** Every tag of the published posts, with its posts; readers get a list once there are two. */
+function topics(posts: readonly PageData[]): Map<string, { label: string; posts: PageData[] }> {
+  const found = new Map<string, { label: string; posts: PageData[] }>();
+  for (const post of posts)
+    for (const label of post.keywords ?? []) {
+      const entry = found.get(topicId(label)) ?? { label, posts: [] };
+      entry.posts.push(post);
+      found.set(topicId(label), entry);
+    }
+  return found.size > 1 ? found : new Map();
+}
+const topicId = (label: string) =>
+  `topic-${encodeURIComponent(label.toLowerCase().replace(/\p{Cs}/gu, ""))}`;
+function meta(site: RenderSite, post: PageData, known: ReturnType<typeof topics>): string {
+  const index = new URL("index.html", baseUrl(site)).href;
+  const tags = (post.keywords ?? [])
+    .map((label) =>
+      known.has(topicId(label))
+        ? `<li><a href="${escapeHtml(`${index}#${topicId(label)}`)}">${escapeHtml(label)}</a></li>`
+        : `<li>${escapeHtml(label)}</li>`,
+    )
+    .join("");
+  const date = post.published ? dateLine(site, post.published) : "";
+  if (!date && !tags) return "";
+  return `<div class="meta">${date}${tags ? `<ul class="tags" aria-label="Topics">${tags}</ul>` : ""}</div>`;
+}
+interface Shell {
+  title: string;
+  description: string;
+  url: string;
+  content: string;
+  pages: readonly PageData[];
+  image?: string | undefined;
+  /** The front page: its site name is the page's heading, and it has no title of its own. */
+  front?: { fingerprint?: string | undefined };
+  article?: PageData;
+}
+function document(site: RenderSite, shell: Shell): string {
   const e = escapeHtml;
   const base = baseUrl(site);
-  const navigation = publishedPages(pages)
+  const { title, description, url, content, front, article } = shell;
+  const home = e(new URL("index.html", base).href);
+  const feed = e(new URL("feed.xml", base).href);
+  const item = (href: string, label: string, here: boolean) =>
+    `<li><a href="${href}"${here ? ' aria-current="page"' : ""}>${e(label)}</a></li>`;
+  const navigation = publishedPages(shell.pages)
     .filter((p) => p.kind === "page")
-    .map((p) => `<li><a href="${e(pageUrl(site, p))}">${e(p.title)}</a></li>`)
+    .map((p) => item(e(pageUrl(site, p)), p.title, pageUrl(site, p) === url))
     .join("");
-  const candidateImage = image && safeContentUrl(image, true);
-  const safeImage =
-    candidateImage && new URL(candidateImage, url).protocol === "https:"
-      ? candidateImage
-      : undefined;
-  return `<!doctype html><html lang="${e(site.inLanguage)}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${e(CSP)}"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${e(title)} · ${e(site.name)}</title><meta name="description" content="${e(description)}"><meta property="og:title" content="${e(title)}"><meta property="og:description" content="${e(description)}"><meta property="og:type" content="website"><meta property="og:url" content="${e(url)}"><meta property="og:site_name" content="${e(site.name)}">${safeImage ? `<meta property="og:image" content="${e(new URL(safeImage, url).href)}">` : ""}<link rel="canonical" href="${e(url)}"><link rel="alternate" type="application/rss+xml" title="${e(site.name)}" href="${e(new URL("feed.xml", base).href)}"><style>${STYLE}</style></head><body class="${site.theme === "journal" ? "journal" : site.theme === "garden" ? "garden" : "paper"}"><a class="skip" href="#content">Skip to content</a><header><a href="${e(new URL("index.html", base).href)}">${e(site.name)}</a><p>${e(site.description)}</p><nav aria-label="Site navigation"><ul><li><a href="${e(new URL("index.html", base).href)}">Home</a></li>${navigation}</ul></nav></header><main id="content" tabindex="-1">${content}</main><footer><p>Written by ${e(site.author)}</p><a href="${e(new URL("feed.xml", base).href)}">RSS feed</a></footer></body></html>`;
+  const picture = pictureUrl(shell.image, url);
+  const [back, ink] = INITIAL_COLOURS[site.theme];
+  const initial = [...site.name.trim()][0] as string;
+  const icon = `data:image/svg+xml,${encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="${back}"/><text x="32" y="45" font-family="Georgia,serif" font-size="38" text-anchor="middle" fill="${ink}">${escapeXml(initial.toUpperCase())}</text></svg>`,
+  )}`;
+  const name = `<a href="${home}">${e(site.name)}</a>`;
+  const properties: [string, string][] = [
+    ["og:title", title],
+    ["og:description", description],
+    ["og:type", article ? "article" : "website"],
+    ["og:url", url],
+    ["og:site_name", site.name],
+    ["og:locale", site.inLanguage.replace("-", "_")],
+  ];
+  if (article?.published)
+    properties.push(["article:published_time", article.published.toISOString()]);
+  for (const label of article?.keywords ?? []) properties.push(["article:tag", label]);
+  if (picture) properties.push(["og:image", new URL(picture, url).href]);
+  // Only the websites this page really shows pictures from may be contacted by it.
+  const own = new URL(url).origin;
+  const elsewhere = new Set<string>();
+  for (const [, source] of content.matchAll(/<img\b[^>]*? src="([^"]*)"/g)) {
+    const { origin } = new URL((source as string).replaceAll("&amp;", "&"), url);
+    // A host may legally hold ";", which would end the directive; such a picture is not shown.
+    if (origin !== own && /^https:\/\/[\w.:[\]-]+$/.test(origin)) elsewhere.add(origin);
+  }
+  return `<!doctype html><html lang="${e(site.inLanguage)}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${e(policy([...elsewhere]))}"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${e(front ? site.name : `${title} · ${site.name}`)}</title><meta name="description" content="${e(description)}"><meta name="author" content="${e(site.author)}">${properties.map(([property, value]) => `<meta property="${property}" content="${e(value)}">`).join("")}<meta name="twitter:card" content="${picture ? "summary_large_image" : "summary"}">${front?.fingerprint ? `<meta name="${FINGERPRINT}" content="${e(front.fingerprint)}">` : ""}<link rel="canonical" href="${e(url)}"><link rel="icon" href="${e(icon)}"><link rel="alternate" type="application/rss+xml" title="${e(site.name)}" href="${feed}"><style>${themeStyle(site.theme)}</style></head><body class="${site.theme}"><a class="skip" href="#content">Skip to content</a><header>${front ? `<h1>${name}</h1>` : `<p class="name">${name}</p>`}${site.description ? `<p>${e(site.description)}</p>` : ""}<nav aria-label="Site navigation"><ul>${item(home, "Home", Boolean(front))}${navigation}</ul></nav></header><main id="content" tabindex="-1">${content}</main><footer><p>Written by ${e(site.author)}</p><a href="${feed}">RSS feed</a></footer></body></html>`;
+}
+function pictureTag(site: RenderSite, page: PageData, name: "cover" | "thumb"): string {
+  const src = pictureUrl(page.image, pageUrl(site, page));
+  return src
+    ? `<img class="${name}" src="${escapeHtml(src)}" alt=""${name === "thumb" ? ' loading="lazy"' : ""}>`
+    : "";
 }
 export function renderPage(
   site: RenderSite,
@@ -167,51 +297,119 @@ export function renderPage(
   pages: readonly PageData[] = [],
 ): string {
   const url = pageUrl(site, page);
-  const date = page.published
-    ? `<p><time datetime="${escapeHtml(page.published.toISOString())}">${escapeHtml(page.published.toISOString().slice(0, 10))}</time></p>`
-    : "";
-  const content = `<article><h1>${escapeHtml(page.title)}</h1>${page.kind === "post" ? date : ""}${renderMarkdown(page.body, url)}</article>`;
-  return document(
-    site,
-    page.title,
-    page.summary || site.description,
+  const posts = publishedPosts(pages);
+  const post = page.kind === "post";
+  let more = "";
+  if (post) {
+    const at = posts.findIndex((p) => p.slug === page.slug);
+    const link = (other: PageData | undefined, rel: "prev" | "next", label: string) =>
+      other
+        ? `<a rel="${rel}" href="${escapeHtml(pageUrl(site, other))}"><span>${label}</span>${escapeHtml(other.title)}</a>`
+        : "";
+    // Posts are newest first, so the older neighbour is the one after.
+    const links =
+      at < 0 ? "" : link(posts[at + 1], "prev", "Older") + link(posts[at - 1], "next", "Newer");
+    if (links) more = `<nav class="more" aria-label="More posts">${links}</nav>`;
+  }
+  const body = renderMarkdown(page.body, url);
+  // A cover chosen from the pictures in the text is not shown twice on the page.
+  const shown = page.image !== undefined && page.body.includes(page.image);
+  return document(site, {
+    title: page.title,
+    description: page.summary || excerpt(page.body) || site.description,
     url,
-    content,
+    content: `<article class="post"><h1>${escapeHtml(page.title)}</h1>${post ? meta(site, page, topics(posts)) : ""}${shown ? "" : pictureTag(site, page, "cover")}<div class="body">${body}</div></article>${more}`,
     pages,
-    page.image,
-  );
+    image: page.image,
+    ...(post ? { article: page } : {}),
+  });
 }
 export function renderIndex(
   site: RenderSite,
-  posts: readonly PageData[],
+  pages: readonly PageData[],
   navigation: readonly PageData[] = [],
+  fingerprint?: string,
 ): string {
-  const content = publishedPages(posts)
-    .filter((p) => p.kind === "post")
-    .sort((a, b) => (b.published?.getTime() ?? 0) - (a.published?.getTime() ?? 0))
+  const posts = publishedPosts(pages);
+  const known = topics(posts);
+  const link = (p: PageData) =>
+    `<a href="${escapeHtml(pageUrl(site, p))}">${escapeHtml(p.title)}</a>`;
+  const entries = posts
+    .map((p) => {
+      const words = p.summary || excerpt(p.body);
+      return `<article class="entry"><div>${pictureTag(site, p, "thumb")}<h2>${link(p)}</h2>${words ? `<p>${escapeHtml(words)}</p>` : ""}</div>${meta(site, p, known)}</article>`;
+    })
+    .join("");
+  const list = [...known]
+    .sort(([a], [b]) => a.localeCompare(b))
     .map(
-      (p) =>
-        `<article><h2><a href="${escapeHtml(pageUrl(site, p))}">${escapeHtml(p.title)}</a></h2><p>${escapeHtml(p.summary)}</p>${p.published ? `<time datetime="${escapeHtml(p.published.toISOString())}">${escapeHtml(p.published.toISOString().slice(0, 10))}</time>` : ""}</article>`,
+      ([id, topic]) =>
+        `<dt id="${escapeHtml(id)}">${escapeHtml(topic.label)}</dt><dd>${topic.posts.map(link).join(", ")}</dd>`,
     )
     .join("");
-  return document(
-    site,
-    site.name,
-    site.description,
-    new URL("index.html", baseUrl(site)).href,
-    `<h1>${escapeHtml(site.name)}</h1>${content || "<p>There are no posts to read yet.</p>"}`,
-    navigation,
-  );
+  return document(site, {
+    title: site.name,
+    description: site.description,
+    url: new URL("index.html", baseUrl(site)).href,
+    content: `${entries ? `<div class="entries">${entries}</div>` : '<p class="empty">There are no posts to read yet.</p>'}${list ? `<section class="topics" aria-labelledby="topics"><h2 id="topics">Topics</h2><dl>${list}</dl></section>` : ""}`,
+    pages: navigation,
+    image: posts.find((p) => p.image)?.image,
+    front: { fingerprint },
+  });
 }
-export function renderFeed(site: RenderSite, posts: readonly PageData[]): string {
+export function renderFeed(site: RenderSite, pages: readonly PageData[]): string {
   const x = escapeXml;
-  const items = publishedPages(posts)
-    .filter((p) => p.kind === "post")
-    .sort((a, b) => (b.published?.getTime() ?? 0) - (a.published?.getTime() ?? 0))
-    .map(
-      (p) =>
-        `<item><title>${x(p.title)}</title><link>${x(pageUrl(site, p))}</link><guid isPermaLink="true">${x(pageUrl(site, p))}</guid><description>${x(p.summary)}</description>${p.published ? `<pubDate>${x(p.published.toUTCString())}</pubDate>` : ""}${(p.keywords ?? []).map((keyword) => `<category>${x(keyword)}</category>`).join("")}</item>`,
-    )
+  const self = x(new URL("feed.xml", baseUrl(site)).href);
+  const items = publishedPosts(pages)
+    .map((p) => {
+      const url = pageUrl(site, p);
+      return `<item><title>${x(p.title)}</title><link>${x(url)}</link><guid isPermaLink="true">${x(url)}</guid><description>${x(p.summary || excerpt(p.body))}</description>${p.published ? `<pubDate>${x(p.published.toUTCString())}</pubDate>` : ""}${(p.keywords ?? []).map((keyword) => `<category>${x(keyword)}</category>`).join("")}<content:encoded>${x(renderMarkdown(p.body, url))}</content:encoded></item>`;
+    })
     .join("");
-  return `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>${x(site.name)}</title><link>${x(new URL("index.html", baseUrl(site)).href)}</link><description>${x(site.description)}</description><language>${x(site.inLanguage)}</language>${items}</channel></rss>`;
+  return `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><title>${x(site.name)}</title><link>${x(new URL("index.html", baseUrl(site)).href)}</link><atom:link href="${self}" rel="self" type="application/rss+xml"/><description>${x(site.description)}</description><language>${x(site.inLanguage)}</language>${items}</channel></rss>`;
+}
+const FINGERPRINT = "publish-version";
+/** Raised whenever the published HTML changes, so that existing sites are brought up to date. */
+const RENDER_VERSION = 4;
+/**
+ * Names everything the public files are made from: the site's settings, its published pages and
+ * this renderer. The front page carries it and is written last, so a public copy whose
+ * fingerprint differs was made from something else, or was only partly written.
+ */
+export async function publicationFingerprint(
+  site: RenderSite,
+  pages: readonly PageData[],
+): Promise<string> {
+  const { name, description, author, theme, inLanguage, publicUrl } = site;
+  const source = JSON.stringify([
+    RENDER_VERSION,
+    [name, description, author, theme, inLanguage, publicUrl],
+    // Menu order counts, but not the numbers behind it; posts are ordered by date.
+    [...publishedPosts(pages), ...publishedPages(pages).filter((p) => p.kind === "page")].map(
+      (p) => [
+        p.slug,
+        p.title,
+        p.body,
+        p.summary,
+        p.kind,
+        p.image ?? null,
+        p.published?.toISOString() ?? null,
+        (p.keywords ?? []).toSorted(),
+      ],
+    ),
+  ]);
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(source));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+/**
+ * Stands in for the fingerprint while a page is being unpublished, naming that page's private
+ * source and nothing readers knew it by. It matches no fingerprint, so an unpublish that stopped
+ * is noticed, and can be told from an update.
+ */
+export const leavingMark = (id: string) => `leaving ${id}`;
+export function readLeaving(html: string): string | undefined {
+  return new RegExp(`<meta name="${FINGERPRINT}" content="leaving ([0-9a-z-]+)">`).exec(html)?.[1];
+}
+export function readFingerprint(html: string): string | undefined {
+  return new RegExp(`<meta name="${FINGERPRINT}" content="([0-9a-f]+)">`).exec(html)?.[1];
 }

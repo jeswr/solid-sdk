@@ -122,6 +122,14 @@ export function mockCss({ chatAcl = true, personalClient } = {}) {
       }
       return new Response(body, { headers: { "content-type": "text/turtle" } });
     }
+    // The Suite's own folders do not exist yet, as on a new pod.
+    if (
+      request.method === "GET" &&
+      /^(?:bookmarks|calendar|contacts|docs|pod-docs|notes|tasks)\//.test(
+        request.url.slice(POD.length),
+      )
+    )
+      return new Response(null, { status: 404 });
     if (personalClient && request.method === "GET") {
       const policy = `${POD}private/pkg/mcp-policy.ttl`;
       const turtle = (body) => new Response(body, { headers: { "content-type": "text/turtle" } });

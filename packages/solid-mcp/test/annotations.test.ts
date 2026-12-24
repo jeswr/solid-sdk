@@ -22,8 +22,29 @@ const AUDITED = {
   idempotentHint: false,
   openWorldHint: true,
 };
+/** Create-only: an existing item is never changed. */
+const ADD = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  idempotentHint: false,
+  openWorldHint: true,
+};
+const ADD_ONCE = { ...ADD, idempotentHint: true };
+const UPDATE = { ...ADD, destructiveHint: true, idempotentHint: true };
 /** The advertised contract for every tool (sst-69sz). Adding a tool must extend this table. */
 const EXPECTED: Record<string, object> = {
+  day_overview: READ,
+  calendar_list: READ,
+  calendar_add: ADD,
+  tasks_list: READ,
+  tasks_add: ADD,
+  tasks_update: UPDATE,
+  contacts_find: READ,
+  notes_search: READ,
+  notes_read: READ,
+  notes_add: ADD,
+  bookmarks_list: READ,
+  bookmarks_add: ADD_ONCE,
   search: READ,
   fetch: READ,
   pod_list: READ,

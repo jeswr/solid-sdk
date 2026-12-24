@@ -2,15 +2,20 @@
 import { createTypeIndex } from "@jeswr/pod-type-index";
 import { parseWacAllow } from "@jeswr/storage-capabilities";
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
-import { canonicalize } from "@jeswr/suite-vocab";
+import { canonicalize, NS } from "@jeswr/suite-vocab";
 import type { DatasetCore } from "@rdfjs/types";
 import { DataFactory as df, Store } from "n3";
 import { SHARED_CONTEXT_PATH } from "./agent-layout.js";
 import { podScopedUrlOrUndefined, requirePodScopedUrl } from "./auth.js";
 import { parseBoundedRdf, serializeBoundedTurtle } from "./bounded-rdf.js";
-import { MAX_CONTENT_BYTES } from "./content.js";
+import { MAX_CONTENT_BYTES, mediaType } from "./content.js";
 import { verifyContextAcl } from "./context-access.js";
 import { MemoryNode, status } from "./memory-context.js";
+import {
+  connectorHealthArea,
+  requireGenericPodAccess,
+  type WithheldPlaces,
+} from "./personal-data.js";
 import { withPodDataAccess } from "./pod-operation.js";
 import type { PodPort, PodReadResult } from "./pod-port.js";
 
@@ -20,6 +25,7 @@ const SOLID = "http://www.w3.org/ns/solid/terms#";
 const PREFS = "http://www.w3.org/ns/pim/space#preferencesFile";
 const TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 const PRIVATE = `${SOLID}privateTypeIndex`;
+const PUBLIC = `${SOLID}publicTypeIndex`;
 const encoder = new TextEncoder();
 
 export type ContextDiscoveryReason =
@@ -342,6 +348,9 @@ export function contextTypeIndex(
   };
 }
 
+/** Nothing is registered, or nothing can be known without an owner. */
+export const NONE_REGISTERED: WithheldPlaces = { contexts: [], health: [], healthIndexes: [] };
+
 let registrationWrites = 0;
 /**
  * Count a write this process made that could change what the owner's private Type Index
@@ -363,20 +372,33 @@ export class ProfileUnavailableError extends Error {
   }
 }
 
+// AUTHORED-BY Claude Opus 5.6
+/** Classes whose registered places hold health data: the Suite's own, and those health_query knows. */
+const HEALTH_NAMESPACES = [NS.HEALTH, NS.HEALTH_DIET, NS.POD_HEALTH, "http://hl7.org/fhir/"];
+function isHealthClass(iri: string): boolean {
+  const known = canonicalize(iri);
+  return (
+    known === `${NS.SCHEMA}MedicalCondition` || HEALTH_NAMESPACES.some((ns) => known.startsWith(ns))
+  );
+}
+
 /**
- * Every document the owner's private Type Index could select as the shared context, read
+ * Every place the owner's Type Indexes register that generic tools withhold: what the private
+ * index could select as the shared context, and what any index registers for health data. Read
  * permissively (sst-ofi follow-up). Strict discovery refuses ambiguous, container, malformed,
  * outside-pod and ACL-untrusted registrations; generic reads still have to withhold what such a
  * registration names. This view follows every preferences and private-index pointer the profile
  * and preferences carry inside the pod (off-pod pointers are skipped, as search seeding skips
  * them), through the pod-scoped redirects search seeding follows, and returns
  * each `solid:instance` and `solid:instanceContainer` of any registration `forClass`
- * SharedContext (canonical or a legacy alias). A missing pointer document (404/410) registers
+ * SharedContext (canonical or a legacy alias) or a health class, and the health folder of any
+ * connector (whatever class it registers: a Fitbit reading is a schema:PropertyValue). A public index is read for health
+ * only: a shared context registered there is never selected. A missing pointer document (404/410) registers
  * nothing. A profile that cannot be read throws ProfileUnavailableError; any other read or parse
  * failure throws, because what that document registers cannot be known. The result only ever
  * widens what generic reads refuse; it never selects a context for `context_read`.
  */
-export async function registeredContextCandidates(pod: PodPort): Promise<string[]> {
+export async function registeredCandidates(pod: PodPort): Promise<WithheldPlaces> {
   const read = async (url: string): Promise<Store | undefined> => {
     let raw: PodReadResult;
     try {
@@ -390,7 +412,7 @@ export async function registeredContextCandidates(pod: PodPort): Promise<string[
     if (raw.body.byteLength > MAX_CONTENT_BYTES) throw new Error("context candidates too large");
     return parseBoundedRdf(
       new TextDecoder("utf-8", { fatal: true }).decode(raw.body),
-      raw.contentType || "text/turtle",
+      mediaType(raw.contentType || "text/turtle"),
       raw.url ?? url,
     );
   };
@@ -410,7 +432,7 @@ export async function registeredContextCandidates(pod: PodPort): Promise<string[
   } catch {
     throw new ProfileUnavailableError();
   }
-  if (!profile) return [];
+  if (!profile) return NONE_REGISTERED;
   const owner = new MemoryNode(pod.webId, profile, df);
   // Pointers outside the pod (normal for an off-pod WebID whose preferences or index live on the
   // WebID host) are skipped, as search seeding skips them: pod.read refuses them, and neither
@@ -419,30 +441,55 @@ export async function registeredContextCandidates(pod: PodPort): Promise<string[
   const inPod = (urls: string[]) =>
     urls.flatMap((url) => podScopedUrlOrUndefined({ podRoot: pod.root }, url) ?? []);
   const indexes = new Set(inPod(named(owner, PRIVATE)));
+  // Search seeding skips a public pointer into a protected area too: nothing there is an index.
+  const publicOnes = (node: MemoryNode) =>
+    inPod(named(node, PUBLIC)).filter((url) => {
+      try {
+        requireGenericPodAccess(pod, url, false, true);
+        return true;
+      } catch {
+        return false;
+      }
+    });
+  const publicIndexes = new Set(publicOnes(owner));
   for (const preferences of new Set(inPod(named(owner, PREFS)))) {
     const dataset = await read(preferences);
-    if (dataset)
-      for (const index of inPod(named(new MemoryNode(pod.webId, dataset, df), PRIVATE)))
-        indexes.add(index);
+    if (!dataset) continue;
+    const node = new MemoryNode(pod.webId, dataset, df);
+    for (const index of inPod(named(node, PRIVATE))) indexes.add(index);
+    for (const index of publicOnes(node)) publicIndexes.add(index);
   }
-  const candidates = new Set<string>();
-  for (const index of indexes) {
+  const contexts = new Set<string>();
+  const health = new Set<string>();
+  const healthIndexes = new Set<string>();
+  for (const index of new Set([...indexes, ...publicIndexes])) {
     const dataset = await read(index);
     if (!dataset) continue;
     for (const subject of dataset.getSubjects(null, null, null)) {
       const reg = new MemoryNode(subject, dataset, df);
-      const classes = [...reg.terms(`${SOLID}forClass`)];
-      if (!classes.some((term) => canonicalize(term.value) === SHARED_CONTEXT_CLASS)) continue;
+      const classes = [...reg.terms(`${SOLID}forClass`)].map((term) => term.value);
+      const kinds: Set<string>[] = [];
+      if (indexes.has(index) && classes.some((iri) => canonicalize(iri) === SHARED_CONTEXT_CLASS))
+        kinds.push(contexts);
+      if (classes.some(isHealthClass)) {
+        kinds.push(health);
+        healthIndexes.add(index);
+      }
       // Any value, named or literal, that resolves to a URL is withheld: over-withholding is safe.
       for (const predicate of [`${SOLID}instance`, `${SOLID}instanceContainer`])
         for (const term of reg.terms(predicate)) {
           try {
-            candidates.add(new URL(term.value, index).href);
+            const place = new URL(term.value, index).href;
+            for (const kind of kinds) kind.add(place);
+            // Its path is refused whatever its class. Naming the folder here also protects the
+            // access rules that govern it, wherever the server keeps them.
+            const area = connectorHealthArea(pod, place);
+            if (area) health.add(area);
           } catch {
-            // Not a URL: it cannot name a pod document.
+            // Not a usable URL: it cannot name a pod document.
           }
         }
     }
   }
-  return [...candidates];
+  return { contexts: [...contexts], health: [...health], healthIndexes: [...healthIndexes] };
 }

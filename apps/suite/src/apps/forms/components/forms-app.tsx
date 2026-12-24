@@ -1,72 +1,100 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.6
 "use client";
-import { EmptyState, ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
+import { Button, EmptyState, ErrorState, LoadingSkeleton, Toaster } from "@jeswr/suite-ui";
+import { Plus } from "lucide-react";
 import Link from "next/link";
-import { Fragment, type ReactNode, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { type ReactNode, Suspense } from "react";
 import { useRoutePathname } from "@/lib/route-params";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
-import { mayLeave } from "@/shell/lib/leave-warning";
 import { useConnectionState } from "@/shell/sync/offline-provider";
-import { FormsProvider } from "../state/forms-context";
+import { formHref, formParam } from "../lib/form-url";
+import { FormsProvider, useForms } from "./forms-context";
+import { useMakeForm } from "./use-make-form";
 
-function SessionGate({ children }: { children: ReactNode }) {
+function Sidebar() {
+  const { entries, library } = useForms();
+  const params = useSearchParams();
+  const open = params.get("form");
+  const { make, making } = useMakeForm();
+  const folder = library?.store.formsFolder ?? "";
+  return (
+    <div className="fm-sidebar">
+      <Button disabled={!library || !!making} onClick={() => void make()}>
+        <Plus size={16} aria-hidden="true" /> New form
+      </Button>
+      <nav aria-label="Forms">
+        <Link href="/forms" aria-current={open ? undefined : "page"}>
+          All forms
+        </Link>
+        {entries.length > 0 && (
+          <ul>
+            {entries.slice(0, 12).map(({ url, model }) => (
+              <li key={url}>
+                <Link
+                  href={formHref(url, folder)}
+                  aria-current={open === formParam(url, folder) ? "page" : undefined}
+                >
+                  {model.label ?? "Untitled form"}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+      </nav>
+    </div>
+  );
+}
+
+function OwnForms({ children }: { children: ReactNode }) {
   const state = usePodSessionState();
   const connection = useConnectionState();
-  const onList = useRoutePathname() === "/forms";
-  // The designer and the responses open over the list at the same address, so the link has to
-  // start the list again rather than navigate.
-  const [visit, setVisit] = useState(0);
-  if (state.status === "loading") return <LoadingSkeleton label="Opening your pod…" />;
+  if (state.status === "loading") return <LoadingSkeleton label="Opening your forms…" />;
   if (state.status === "error") return <ErrorState error="unknown" />;
   if (state.status === "signed-out")
     return (
-      <EmptyState title="Sign in to open Forms" body="Your forms and answers stay in your pod." />
+      <EmptyState title="Sign in to open Forms" body="Your forms are kept in your own storage." />
     );
+  const { session } = state;
   return (
-    <AppFrame
-      app="forms"
-      sidebar={
-        <div className="fm-sidebar">
-          <nav aria-label="Forms">
-            <Link
-              href="/forms"
-              aria-current={onList ? "page" : undefined}
-              onNavigate={(event) => {
-                if (!mayLeave()) event.preventDefault();
-                else if (onList) setVisit((value) => value + 1);
-              }}
-            >
-              All forms
-            </Link>
-          </nav>
+    <FormsProvider key={`${session.mode}:${session.webId}:${session.storageUrl}`} session={session}>
+      <AppFrame app="forms" sidebar={<Sidebar />}>
+        <div className="fm-page">
+          {connection !== "online" && (
+            <p role="status" className="fm-notice">
+              You're offline. Keep this page open: changes are saved when you're back.
+            </p>
+          )}
+          {children}
         </div>
-      }
-    >
-      <div className="fm-page">
-        {connection !== "online" && (
-          <p role="status" className="fm-notice">
-            You're offline. Keep this page open to preserve your draft; saving needs a connection.
-          </p>
-        )}
-        {state.session.mode === "demo" && (
-          <p className="fm-notice">Demo · Fictional forms and responses.</p>
-        )}
-        <FormsProvider
-          key={`${state.session.mode}:${state.session.webId}:${state.session.storageUrl}`}
-          session={state.session}
-        >
-          <Fragment key={visit}>{children}</Fragment>
-        </FormsProvider>
-      </div>
-    </AppFrame>
+      </AppFrame>
+      <Toaster fallback position="bottom-center" />
+    </FormsProvider>
   );
 }
+
+/**
+ * Answering someone's form needs no account, so that one page stands outside the sign-in guard and
+ * the app's own navigation. Everything else is the person's own forms.
+ */
 export function FormsApp({ children }: { children: ReactNode }) {
+  const answering = useRoutePathname() === "/forms/f";
+  if (answering)
+    return (
+      <PodSessionProvider>
+        <main id="main-content" className="fm-page fm-fill">
+          <Suspense fallback={<LoadingSkeleton label="Opening form…" />}>{children}</Suspense>
+        </main>
+      </PodSessionProvider>
+    );
   return (
     <AppSessionGuard>
       <PodSessionProvider>
-        <SessionGate>{children}</SessionGate>
+        <Suspense fallback={<LoadingSkeleton label="Opening your forms…" />}>
+          <OwnForms>{children}</OwnForms>
+        </Suspense>
       </PodSessionProvider>
     </AppSessionGuard>
   );

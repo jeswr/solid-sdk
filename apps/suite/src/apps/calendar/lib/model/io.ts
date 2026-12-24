@@ -4,23 +4,23 @@
 // AUTHORED-BY Claude Opus 5.6
 import { fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, createPodScopedFetch } from "@jeswr/guarded-fetch";
-import { canonicalize, NS } from "@jeswr/suite-vocab";
-import type { DatasetCore } from "@rdfjs/types";
-import { ContainerDataset } from "@solid/object";
-import { DataFactory } from "n3";
-import { createConcurrentMapper } from "@/lib/parallel";
+import type { Calendar, CalendarEvent, StoredItem } from "@jeswr/solid-scheduling/events";
 import {
   buildCalendar,
   buildEvent,
   CALENDAR_CLASS,
   EVENT_CLASS,
+  expandEvent,
   ModelNode,
   parseCalendar,
   parseEvent,
   serializeDataset,
-} from "./rdf";
-import { expandEvent } from "./recurrence";
-import type { Calendar, CalendarEvent, StoredItem } from "./types";
+} from "@jeswr/solid-scheduling/events";
+import { canonicalize, NS } from "@jeswr/suite-vocab";
+import type { DatasetCore } from "@rdfjs/types";
+import { ContainerDataset } from "@solid/object";
+import { DataFactory } from "n3";
+import { createConcurrentMapper } from "@/lib/parallel";
 
 export class CalendarHttpError extends Error {
   constructor(

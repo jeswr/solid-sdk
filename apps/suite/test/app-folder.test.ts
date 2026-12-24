@@ -2,6 +2,7 @@
 // @vitest-environment jsdom
 import { emptyScene } from "@jeswr/excalidraw-scene";
 import { createTypeIndex } from "@jeswr/pod-type-index";
+import { newDeck } from "@jeswr/solid-slides";
 import { createPodClient } from "@jeswr/storage-client";
 import { toast } from "@jeswr/suite-ui";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -181,6 +182,43 @@ describe("an app's first save in a pod whose new folders are public", () => {
     const pod = await publicPod(false);
     await expect(SAVE[app](pod.session)).rejects.toThrow(/could not confirm that your .* private/);
     expect((await pod.saved()).urls).toEqual([]);
+  });
+  // A presentation in someone else's pod is theirs: the person's own folder has no say in it.
+  it("Slides saves to another person's presentation without looking at the own folder", async () => {
+    const pod = await publicPod();
+    await pod.folder("slides/");
+    const own = await connectSlides(pod.session);
+    await own.initialise();
+    const mine = await own.create(newDeck("Shared plan"));
+    let body = await (await pod.session.fetch(mine.url)).text();
+    warning.mockClear();
+    const theirs = mine.url.replace(ROOT, "https://bob.example/");
+    body = body.replaceAll(mine.url, theirs);
+    const requests: string[] = [];
+    let version = 1;
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      const method = init?.method ?? "GET";
+      requests.push(`${method} ${url}`);
+      if (!url.startsWith("https://bob.example/")) return pod.session.fetch(input, init);
+      if (method === "PUT") {
+        body = String(init?.body);
+        version += 1;
+      }
+      return new Response(method === "GET" ? body : null, {
+        headers: { "content-type": "text/turtle", etag: `"${version}"` },
+      });
+    };
+    const decks = await connectSlides({ ...pod.session, fetch });
+    const shared = await decks.read(theirs);
+    requests.length = 0;
+    await decks.save(shared, { ...shared.deck, name: "Bob's plan" });
+    expect(requests).toContain(`PUT ${theirs}`);
+    expect(requests.filter((request) => request.includes(ROOT))).toEqual([]);
+    expect(warning).not.toHaveBeenCalled();
+    // The person's own next save does look, and says that the folder is shared.
+    await decks.save(await decks.read(mine.url), newDeck("Mine"));
+    await vi.waitFor(() => expect(warning).toHaveBeenCalled());
   });
   it("Notes saves a note in a new folder that can't be confirmed as private, and says so", async () => {
     const pod = await publicPod(false);

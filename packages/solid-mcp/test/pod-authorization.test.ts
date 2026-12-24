@@ -3,7 +3,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fetchDocument } from "../src/fetch.js";
-import { PERSONAL_DATA_DENIED } from "../src/personal-data.js";
+import { TYPE_INDEX_UNREADABLE } from "../src/personal-data.js";
 import { readRdf, readResource, search } from "../src/pod.js";
 import { createFetchPodPort, type PodPort } from "../src/pod-port.js";
 import { createSolidMcpServer } from "../src/server.js";
@@ -325,7 +325,7 @@ describe("injected fetch PodPort authorization boundary", () => {
       if (stage === "index") {
         // An unreadable private index may register the shared context, so search refuses.
         expect(result.isError).toBe(true);
-        expect(JSON.stringify(result.content)).toContain(PERSONAL_DATA_DENIED);
+        expect(JSON.stringify(result.content)).toContain(TYPE_INDEX_UNREADABLE);
         expect(JSON.stringify(result.content)).not.toContain("sensitive diagnosis");
         continue;
       }

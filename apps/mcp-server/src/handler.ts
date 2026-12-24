@@ -4,7 +4,6 @@ import { createNodeGuardedFetch, refuseRedirects } from "@jeswr/guarded-fetch/no
 import {
   type AuthorizationServerOptions,
   type ConsentContext,
-  consentDisplay,
   createAuthorizationServer,
   createPodSessionProvider,
   type PodSession,
@@ -15,6 +14,7 @@ import {
 import { createSolidMcpServer, createStoragePodPort } from "@jeswr/solid-mcp";
 import { createMcpHttpHandler, TemporarilyUnavailable } from "@jeswr/solid-mcp/http";
 import { createConnectionGate, provenanceId } from "./connections.js";
+import { consentContent, consentDetails } from "./consent.js";
 import { createVaultOAuthStores, decode, digest, encode, vaultSigningKey } from "./persistence.js";
 import { podLoginFor, podRootFor, withCssCompatibility } from "./pod.js";
 import { equalSecret, escapeHtml, form, page, publicOrigin, secureResponse } from "./security.js";
@@ -82,6 +82,14 @@ export async function createApp(
   const flowKey = (id: string) => `browser:${digest(issuer)}:${digest(id)}`;
   const csrfInput = (flow: BrowserFlow) =>
     `<input type="hidden" name="csrf" value="${escapeHtml(flow.csrf)}">`;
+  /** With `refused`, the address that didn't work. The message never says why: that would let
+   * anyone use this page to find out what other servers answer. */
+  const loginPage = (flow: BrowserFlow, refused?: string) =>
+    page(
+      "Connect your pod",
+      `<p>First, sign in to your pod. You'll then see what the assistant is asking for, and can say no.</p><form method="post" action="/auth/login">${csrfInput(flow)}<label for="webid">Your account ID</label>${refused === undefined ? "" : `<p id="webid-error" role="alert">That address didn't work. Check it for mistakes, or copy it again. If it's right, try again in a few minutes.</p>`}<input id="webid" name="webid" type="url" required autocomplete="url" ${refused === undefined ? `aria-describedby="webid-help"` : `aria-invalid="true" aria-describedby="webid-error webid-help" autofocus value="${escapeHtml(refused)}"`} placeholder="https://"><p id="webid-help">Copy it from your suite, under Settings › Assistants. The address of the service you sign in with works too.</p><button type="submit">Continue</button></form>`,
+      refused === undefined ? 200 : 400,
+    );
   const connections = createConnectionGate({
     resource,
     origin: origin.origin,
@@ -216,7 +224,7 @@ export async function createApp(
             {
               "@context": ["https://www.w3.org/ns/solid/oidc-context.jsonld"],
               client_id: clientId,
-              client_name: "Solid MCP",
+              client_name: "Pod assistant connection",
               client_uri: `${origin.origin}/`,
               redirect_uris: [callback],
               scope: "openid webid offline_access",
@@ -274,10 +282,7 @@ export async function createApp(
       };
       const id = opaque();
       await transition(flowKey(id), undefined, flow);
-      const response = page(
-        "Connect your Solid pod",
-        `<form method="post" action="/auth/login">${csrfInput(flow)}<label>WebID or issuer <input name="webid" type="url" required autocomplete="url"></label><button type="submit">Log in</button></form>`,
-      );
+      const response = loginPage(flow);
       response.headers.set("set-cookie", cookie(id));
       return response;
     }
@@ -290,24 +295,38 @@ export async function createApp(
       const { key, bytes, flow } = await load(request);
       if (!equalSecret(fields.get("csrf") ?? "", flow.csrf)) return failure(403);
       if (url.pathname === "/auth/login") {
-        if (flow.phase !== "login" || !fields.get("webid")) return failure();
+        if (flow.phase !== "login") return failure();
+        const address = fields.get("webid") ?? "";
+        if (!URL.canParse(address) || new URL(address).protocol !== "https:")
+          return loginPage(flow, address);
         const starting = { ...flow, phase: "starting" as const };
         await transition(key, bytes, starting);
         let state: string | undefined;
         let expectedWebId: string | undefined;
+        let refused = false;
         const provider: PodSessionProvider = {
           ...sessions,
           async begin(webid, redirect) {
-            const login = await podLoginFor(webid, options.upstreamFetch);
-            expectedWebId = login.expectedWebId;
-            const result = await sessions.begin(login.issuer, redirect);
-            state = result.state;
-            return result;
+            try {
+              const login = await podLoginFor(webid, options.upstreamFetch);
+              expectedWebId = login.expectedWebId;
+              const result = await sessions.begin(login.issuer, redirect);
+              state = result.state;
+              return result;
+            } catch (error) {
+              refused = true;
+              throw error;
+            }
           },
         };
         const login = new URL(flow.authorizationUrl);
-        login.searchParams.set("webid", fields.get("webid") as string);
+        login.searchParams.set("webid", address);
         const response = await as(async () => false, provider).handle(new Request(login));
+        if (refused) {
+          // Nothing was started, so the same flow, with its original deadline, takes another try.
+          await transition(key, encode(starting), flow);
+          return loginPage(flow, address);
+        }
         if (!state || response.status !== 302) {
           await vault.delete(key, Math.max(1, flow.expiresAt - now()));
           return response;
@@ -392,8 +411,8 @@ export async function createApp(
         throw new Error("Consent persistence failed");
       }
       return page(
-        "Allow pod access?",
-        `${consentDisplay(validated)}<p>Access: ${options.readOnly !== false ? "read only" : "read and write"}. Personal data remains subject to your pod policy.</p><p>You can disconnect it any time in your suite under Settings › Assistants.</p><form method="post" action="/auth/consent">${csrfInput(consent)}<button name="decision" value="allow">Allow</button><button name="decision" value="deny">Deny</button></form>`,
+        "Allow this assistant to use your pod?",
+        `${consentContent(validated, options.readOnly !== false)}<form method="post" action="/auth/consent">${csrfInput(consent)}<button name="decision" value="allow">Allow</button><button name="decision" value="deny">Don't allow</button></form>${consentDetails(validated)}`,
       );
     }
     if (
@@ -416,8 +435,8 @@ export async function createApp(
         if (!destination) throw new Error("Missing trusted redirect");
         const label =
           new URL(request.url).pathname === "/auth/login"
-            ? "Continue to your Solid identity provider"
-            : "Return to the MCP client";
+            ? "Continue to sign in"
+            : "Return to your assistant";
         const navigation = page(
           label,
           `<p><a href="${escapeHtml(destination)}" rel="noopener noreferrer">${label}</a></p>`,

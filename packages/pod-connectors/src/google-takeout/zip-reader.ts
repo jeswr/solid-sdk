@@ -121,6 +121,24 @@ async function bytesAt(file: ImportFile, start: number, length: number): Promise
   return bytes;
 }
 
+/** The upper half of code page 437, which the ZIP format gives names that are not UTF-8. */
+const CP437 =
+  "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■\u00a0";
+/**
+ * A member's name. One that is not UTF-8 costs its accents at worst, never the archive. No byte
+ * above 127 becomes a separator, a dot or a control character, and equal bytes give equal names,
+ * so the path, duplicate and overlap checks see what they saw before.
+ */
+function entryName(bytes: Uint8Array): string {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return Array.from(bytes, (byte) =>
+      byte < 128 ? String.fromCharCode(byte) : CP437.charAt(byte - 128),
+    ).join("");
+  }
+}
+
 /** Validate original and once-decoded ZIP paths before any adapter dispatch.
  * Names stay lexically unchanged; decoding is validation only.
  */
@@ -225,7 +243,7 @@ export async function zipDirectory(
       const variable = await take(nameLength + extraLength + commentLength);
       consumed += 46 + variable.length;
       const entry: ZipEntry = {
-        name: new TextDecoder("utf-8", { fatal: true }).decode(variable.subarray(0, nameLength)),
+        name: entryName(variable.subarray(0, nameLength)),
         flags: u16(fixed, 8),
         method: u16(fixed, 10),
         crc: u32(fixed, 16),

@@ -10,7 +10,8 @@ export class SearchBudget {
   private readonly deadline: number;
 
   constructor(
-    private readonly maxResources: number,
+    /** The most resources that may be claimed. */
+    readonly most: number,
     maxTimeMs: number,
   ) {
     this.deadline = Date.now() + maxTimeMs;
@@ -18,6 +19,11 @@ export class SearchBudget {
 
   get active(): boolean {
     return !this.stopped && Date.now() < this.deadline;
+  }
+
+  /** A resource was refused because the most allowed had been claimed. */
+  get full(): boolean {
+    return this.capped;
   }
 
   /** The deadline passed, the search stopped, or a resource was refused at the cap. */
@@ -32,7 +38,7 @@ export class SearchBudget {
     documentUrl.hash = "";
     const key = documentUrl.toString();
     if (this.claimed.has(key)) return true;
-    if (this.claimed.size >= this.maxResources) {
+    if (this.claimed.size >= this.most) {
       this.capped = true;
       return false;
     }

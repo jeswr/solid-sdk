@@ -3,7 +3,7 @@ import {
   clickClosingControl,
   completeOidcLogin,
   grantOrigin,
-  signInAccountId,
+  signInAddress,
   TEST_WEBID,
 } from './helpers';
 
@@ -16,7 +16,7 @@ test('default popup login (dynamic registration) authenticates a private fetch',
 }) => {
   const popupPage = await context.newPage();
   await popupPage.goto(`chrome-extension://${extensionId}/popup/popup.html`);
-  await signInAccountId(popupPage).fill(TEST_WEBID);
+  await signInAddress(popupPage).fill(TEST_WEBID);
 
   const loginPagePromise = context.waitForEvent('page');
   await popupPage.getByRole('button', { name: 'Sign in', exact: true }).click();

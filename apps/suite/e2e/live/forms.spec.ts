@@ -1,0 +1,196 @@
+// AUTHORED-BY Claude Opus 5.6
+// Forms on a real server: who can answer, who can read the answers, and what closing a form stops.
+
+import { type Page, test } from "@playwright/test";
+import { markKnownGap } from "./known-gaps";
+import { expect, newContext, pageErrors, type SignedIn, settled, signedIn } from "./people";
+
+/** No page in a journey may throw. Refusals are not failures here: they are what is tested. */
+test.beforeEach(() => markKnownGap(test.info()));
+test.afterEach(() => expect(pageErrors.splice(0)).toEqual([]));
+
+const TITLE = "Swap day";
+const QUESTION = "What will you bring?";
+const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+
+/** Alice writes a form with one question that needs an answer, and comes back to it. */
+async function writeForm(alice: SignedIn) {
+  const page = await alice.context.newPage();
+  await page.goto("/forms");
+  await page.getByRole("button", { name: /^Blank form/ }).click();
+  await page.getByLabel("Form title", { exact: true }).fill(TITLE);
+  await page.getByRole("button", { name: /^Edit question 1/ }).click();
+  await page.getByLabel("Question", { exact: true }).fill(QUESTION);
+  await page.getByRole("switch", { name: "Needs an answer" }).click();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await settled(page);
+  await page.reload();
+  await expect(button(page, `Edit question 1: ${QUESTION}`)).toBeVisible();
+  return page;
+}
+/** Choose who can answer, open the form, and hand over the link and the addresses behind it. */
+async function openTo(page: Page, audience: RegExp, name?: string) {
+  await button(page, "Share").click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("radio", { name: audience }).click();
+  if (name) {
+    await dialog.getByRole("combobox").fill(name);
+    await dialog.getByRole("combobox").press("Enter");
+  }
+  await dialog.getByRole("button", { name: "Open for answers", exact: true }).click();
+  const link = await dialog.getByLabel("Link to send people", { exact: true }).inputValue();
+  await page.keyboard.press("Escape");
+  const form = (new URL(link).searchParams.get("form") as string).split("#")[0] as string;
+  return { link, form, folder: form.replace(/\.ttl$/, "-answers/") };
+}
+async function answer(page: Page, words: string) {
+  await page.getByRole("textbox", { name: QUESTION }).fill(words);
+  await button(page, "Send answers").click();
+}
+const sent = (page: Page) =>
+  expect(page.getByRole("heading", { name: "Your answers were sent" })).toBeVisible();
+/** Ask the server directly, as this page's visitor and without the suite's own rules. */
+const status = (page: Page, url: string, method = "GET") =>
+  page.evaluate(
+    async ([url, method]) =>
+      (
+        await fetch(url, {
+          method,
+          credentials: "omit",
+          cache: "no-store",
+          ...(method === "PUT" || method === "POST"
+            ? { body: "", headers: { "content-type": "text/turtle" } }
+            : {}),
+        })
+      ).status,
+    [url, method] as const,
+  );
+
+test("a form open to anyone takes answers that only its author can read, until it closes", async ({
+  browser,
+}) => {
+  const [alice, bob] = await Promise.all([signedIn(browser, "Alice"), signedIn(browser, "Bob")]);
+  const page = await writeForm(alice);
+  const { link, form, folder } = await openTo(page, /^Anyone with the link/);
+
+  const visitorContext = await newContext(browser);
+  const visitor = await visitorContext.newPage();
+  await test.step("a visitor with no account answers", async () => {
+    await visitor.goto(link);
+    await expect(visitor.getByRole("heading", { level: 1, name: TITLE })).toBeVisible();
+    await expect(visitor.getByText("Other people who answer can't see them.")).toBeVisible();
+    await button(visitor, "Send answers").click();
+    await expect(visitor.getByText("Please answer this question.")).toBeVisible();
+    await visitor.getByRole("textbox", { name: QUESTION }).fill("Garlic");
+    // Answers survive a closed tab until they are sent.
+    await visitor.reload();
+    await expect(visitor.getByRole("textbox", { name: QUESTION })).toHaveValue("Garlic");
+    await button(visitor, "Send answers").click();
+    await sent(visitor);
+  });
+  const theirs = await bob.context.newPage();
+  await test.step("Bob answers while signed in, and says who he is", async () => {
+    const credentials: string[] = [];
+    theirs.on("request", (request) => {
+      if (request.url().startsWith(alice.person.storage) && request.headers().authorization)
+        credentials.push(request.url());
+    });
+    await theirs.goto(link);
+    await theirs.getByRole("checkbox", { name: /Tell them who I am/ }).click();
+    await answer(theirs, "Leeks");
+    await sent(theirs);
+    // An open form needs no account, so his is never sent to Alice's storage.
+    expect(credentials).toEqual([]);
+  });
+  const names: string[] = [];
+  await test.step("Alice reads both", async () => {
+    page.on("request", (request) => {
+      if (request.url().startsWith(folder) && request.url() !== folder) names.push(request.url());
+    });
+    const answers = page.getByRole("tab", { name: /^Answers/ });
+    await answers.click();
+    await expect(answers).toHaveAttribute("aria-selected", "true");
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "2 answers", exact: true })).toBeVisible();
+    await page.getByRole("tab", { name: "Table", exact: true }).click();
+    const table = page.getByRole("table");
+    await expect(table).toContainText("Garlic");
+    await expect(table).toContainText("Leeks");
+    // The newest is Bob's. Who he said he is comes with the address he gave, unchecked.
+    await page.getByRole("tab", { name: "One by one", exact: true }).click();
+    await expect(page.getByRole("article")).toContainText(bob.person.webId);
+    await expect(page.getByRole("article")).toContainText("This hasn't been checked.");
+    expect(names.length).toBeGreaterThan(1);
+  });
+  await test.step("nobody else can list, read, change or delete them", async () => {
+    const stored = names.find((name) => name.endsWith(".ttl")) as string;
+    expect(await status(visitor, form)).toBe(200);
+    for (const [url, method] of [
+      [folder, "GET"],
+      [folder, "HEAD"],
+      [folder, "DELETE"],
+      [stored, "GET"],
+      [stored, "HEAD"],
+      [stored, "PUT"],
+      [stored, "DELETE"],
+      [`${folder}.acl`, "GET"],
+      [`${folder}mine.ttl`, "PUT"],
+      [form, "PUT"],
+      [`${form}.acl`, "GET"],
+      [new URL(".", form).href, "GET"],
+    ] as const)
+      expect(await status(visitor, url, method), `${method} ${url}`).toBe(401);
+  });
+  await test.step("closing the form refuses new answers and keeps the old ones", async () => {
+    await button(visitor, "Send another answer").click();
+    await visitor.getByRole("textbox", { name: QUESTION }).fill("Too late");
+    await button(page, "Share").click();
+    await button(page, "Stop taking answers").click();
+    await expect(page.getByText("Nobody else can see this form.")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await button(visitor, "Send answers").click();
+    await expect(visitor.getByText("This form isn't taking answers any more.")).toBeVisible();
+    await expect(visitor.getByRole("textbox", { name: QUESTION })).toHaveValue("Too late");
+    expect(await status(visitor, folder, "POST")).toBe(401);
+    expect(await status(visitor, form)).toBe(401);
+    await visitor.reload();
+    await expect(
+      visitor.getByRole("heading", { name: "This form isn't open to everyone" }),
+    ).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "2 answers", exact: true })).toBeVisible();
+  });
+  await Promise.all([alice.context, bob.context, visitorContext].map((context) => context.close()));
+});
+
+test("a form for one person asks before using their account, and refuses everyone else", async ({
+  browser,
+}) => {
+  const [alice, bob] = await Promise.all([signedIn(browser, "Alice"), signedIn(browser, "Bob")]);
+  const page = await writeForm(alice);
+  const { link, folder } = await openTo(page, /^Only people I name/, bob.person.webId);
+
+  const visitorContext = await newContext(browser);
+  const visitor = await visitorContext.newPage();
+  await visitor.goto(link);
+  await expect(visitor.getByRole("link", { name: "Sign in", exact: true })).toBeVisible();
+  expect(await status(visitor, folder, "POST")).toBe(401);
+
+  const theirs = await bob.context.newPage();
+  const credentials: string[] = [];
+  theirs.on("request", (request) => {
+    if (request.url().startsWith(alice.person.storage) && request.headers().authorization)
+      credentials.push(request.url());
+  });
+  await theirs.goto(link);
+  const agree = button(theirs, "Open with your account");
+  await expect(agree).toBeVisible();
+  expect(credentials).toEqual([]);
+  await agree.click();
+  await answer(theirs, "Quinces");
+  await sent(theirs);
+
+  await page.getByRole("tab", { name: /^Answers/ }).click();
+  await expect(page.getByText("Quinces").first()).toBeVisible();
+  await Promise.all([alice.context, bob.context, visitorContext].map((context) => context.close()));
+});

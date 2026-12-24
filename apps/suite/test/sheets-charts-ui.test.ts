@@ -404,3 +404,45 @@ it("keeps the chart when an engine closes while the editor is open", async () =>
   await submit();
   expect(readCharts(f.engine.snapshot()).charts).toEqual([spec]);
 });
+
+it("refuses to insert a chart of cells with no numbers, and says why", async () => {
+  const f = fixture();
+  const ui = await mount(h(ChartWorkspace, { engine: f.engine, snapshot: source() }));
+  await click(button("Insert chart"));
+  await fill("Data range (A1)", "A1:A3");
+  await submit();
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+    "Those cells have no numbers. Choose a range with numbers.",
+  );
+  expect(f.engine.setCharts).not.toHaveBeenCalled();
+  await fill("Data range (A1)", "A1:B3");
+  await submit();
+  expect(readCharts(f.engine.snapshot()).charts).toHaveLength(1);
+  await ui.unmount();
+});
+
+it("opens as a side panel on request, starts a chart from the menu, and reports how many there are", async () => {
+  const f = fixture();
+  const onClose = vi.fn();
+  const onCount = vi.fn();
+  const actions = { current: null as { start(): void } | null };
+  const props = { engine: f.engine, snapshot: source(), onClose, onCount, actions };
+  const ui = await mount(h(ChartWorkspace, { ...props, open: false }));
+  expect(document.querySelector('[aria-label="Charts"]')).toBeNull();
+  expect(onCount).toHaveBeenLastCalledWith(0);
+  await ui.render(h(ChartWorkspace, { ...props, open: true }));
+  expect(document.body.textContent).toContain("Select the cells to plot");
+  await act(() => actions.current?.start());
+  expect(document.activeElement).toBe(field("Chart title"));
+  await fill("Chart title", "From the menu");
+  await submit();
+  expect(onCount).toHaveBeenLastCalledWith(1);
+  await click(document.querySelector('[aria-label="Close charts"]') as HTMLButtonElement);
+  expect(onClose).toHaveBeenCalledOnce();
+  await ui.unmount();
+  const reader = await mount(
+    h(ChartWorkspace, { engine: null, snapshot: source(), readOnly: true }),
+  );
+  expect(document.body.textContent).toContain("This spreadsheet has no charts.");
+  await reader.unmount();
+});

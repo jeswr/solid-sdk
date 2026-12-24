@@ -23,8 +23,11 @@ export interface IdTokenExpectations {
   readonly clientId: string;
   /** The one-time value sent with this sign-in. */
   readonly nonce: string;
-  /** The account the sign-in was started for. */
-  readonly webId: string;
+  /**
+   * The account the sign-in was started for. Without one, the caller must check the returned
+   * account's own profile before trusting it: here only the provider vouches for it.
+   */
+  readonly webId?: string;
 }
 
 const withoutSlash = (value: string): string => value.replace(/\/$/, '');
@@ -85,6 +88,11 @@ export async function verifyIdToken(
     throw new Error('The ID token does not belong to this sign-in.');
   // Solid-OIDC puts the account in `webid`; older providers put it in `sub`.
   const account = claims.webid ?? claims.sub;
+  if (expected.webId === undefined) {
+    if (typeof account !== 'string' || !URL.canParse(account))
+      throw new Error('The ID token names no account.');
+    return account;
+  }
   if (typeof account !== 'string' || !sameUrl(account, expected.webId))
     throw new Error(`The provider signed in a different account from ${expected.webId}.`);
   return expected.webId;

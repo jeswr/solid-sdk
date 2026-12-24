@@ -1,8 +1,12 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
+/** @jsxImportSource react */
+// Named because a browser spec renders ChartSvg itself, and Playwright has a JSX of its own.
 "use client";
-import { Button } from "@jeswr/suite-ui";
-import { useEffect, useId, useRef, useState } from "react";
+import { Button, IconButton } from "@jeswr/suite-ui";
+import { BarChart3, X } from "lucide-react";
+import { type Ref, useEffect, useId, useImperativeHandle, useRef, useState } from "react";
 import { chartModel } from "../lib/charts/model";
 import { chartSheet, chartSource, chartValues } from "../lib/charts/range";
 import {
@@ -114,14 +118,30 @@ function ChartCard({
   );
 }
 
+/** What the editor's Insert menu can ask of the panel. */
+export interface ChartActions {
+  /** Start a chart from the selected cells. */
+  start(): void;
+}
+
+/** The workbook's charts and their editor, in the panel beside the grid. */
 export function ChartWorkspace({
   engine,
   snapshot,
   readOnly = false,
+  open = true,
+  onClose,
+  onCount,
+  actions,
 }: {
   engine: SheetEngine | null;
   snapshot: Snapshot;
   readOnly?: boolean;
+  open?: boolean;
+  onClose?: () => void;
+  /** How many charts there are, so the editor can offer them when a workbook opens. */
+  onCount?: (count: number) => void;
+  actions?: Ref<ChartActions>;
 }) {
   const [current, setCurrent] = useState(snapshot);
   const [draft, setDraft] = useState<ChartSpec>();
@@ -145,6 +165,8 @@ export function ChartWorkspace({
     if (draftId) title.current?.focus();
   }, [draftId]);
   const charts = readCharts(current).charts;
+  const count = charts.length;
+  useEffect(() => onCount?.(count), [count, onCount]);
   const close = () => {
     setDraft(undefined);
     setError("");
@@ -176,9 +198,14 @@ export function ChartWorkspace({
       series: "columns",
     });
   };
+  const startLatest = useRef(start);
+  startLatest.current = start;
+  useImperativeHandle(actions, () => ({ start: () => startLatest.current() }), []);
+  if (!open) return null;
   return (
-    <section className="sht-chart-workspace" aria-label="Charts">
-      <div className="sht-chart-toolbar">
+    <section className="sht-panel sht-chart-workspace" aria-label="Charts">
+      <div className="sht-panel-heading">
+        <h2>Charts</h2>
         <Button
           ref={insert}
           variant="outline"
@@ -188,6 +215,11 @@ export function ChartWorkspace({
         >
           Insert chart
         </Button>
+        {onClose && (
+          <IconButton label="Close charts" variant="ghost" onClick={onClose}>
+            <X />
+          </IconButton>
+        )}
       </div>
       {error && (
         <p id={`${id}-error`} role="alert">
@@ -195,23 +227,15 @@ export function ChartWorkspace({
         </p>
       )}
       <div className="sht-chart-layout">
-        {charts.length > 0 && (
-          <section className="sht-chart-strip" aria-label="Workbook charts">
-            {charts.map((spec) => (
-              <ChartCard
-                key={spec.id}
-                spec={spec}
-                snapshot={current}
-                readOnly={readOnly}
-                onEdit={() => {
-                  openedSource.current = spec;
-                  setDraft(spec);
-                  setInserting(false);
-                  setError("");
-                }}
-              />
-            ))}
-          </section>
+        {count === 0 && !draft && (
+          <div className="sht-panel-empty">
+            <BarChart3 aria-hidden="true" />
+            <p>
+              {readOnly
+                ? "This spreadsheet has no charts."
+                : "Select the cells to plot, then insert a chart. It updates as the cells change."}
+            </p>
+          </div>
         )}
         {draft && !readOnly && (
           <aside className="sht-chart-editor" aria-label="Chart editor">
@@ -242,6 +266,14 @@ export function ChartWorkspace({
                       parsed.data.sheetId,
                       parsed.data.range,
                     ).range.a1;
+                  if (
+                    inserting &&
+                    chartModel(
+                      parsed.data,
+                      chartValues(latest, parsed.data.sheetId, parsed.data.range),
+                    ).empty
+                  )
+                    throw new Error("Those cells have no numbers. Choose a range with numbers.");
                 } catch (failure) {
                   setError((failure as Error).message);
                   return;
@@ -323,6 +355,24 @@ export function ChartWorkspace({
               </div>
             </form>
           </aside>
+        )}
+        {count > 0 && (
+          <section className="sht-chart-strip" aria-label="Workbook charts">
+            {charts.map((spec) => (
+              <ChartCard
+                key={spec.id}
+                spec={spec}
+                snapshot={current}
+                readOnly={readOnly}
+                onEdit={() => {
+                  openedSource.current = spec;
+                  setDraft(spec);
+                  setInserting(false);
+                  setError("");
+                }}
+              />
+            ))}
+          </section>
         )}
       </div>
     </section>

@@ -4,8 +4,11 @@
 import { type ChipKind, chipIri, chipKinds } from "@jeswr/suite-sdk/chips";
 import { DocumentOutlineError, type NodePath } from "./types";
 
-/** Limits include metadata; the character budget measures input UTF-16 code units. */
-export const DOCUMENT_LIMITS = { depth: 128, values: 100_000, characters: 1_000_000 } as const;
+/**
+ * Limits include metadata; the character budget measures input UTF-16 code units. Saving counts
+ * words through this validator, so they must sit well above any document a person writes.
+ */
+export const DOCUMENT_LIMITS = { depth: 128, values: 1_000_000, characters: 10_000_000 } as const;
 
 export interface DocumentNode {
   readonly type: string;
@@ -60,6 +63,8 @@ const marks = new Set([
   "code",
   "link",
   "comment",
+  "suggestionInsert",
+  "suggestionDelete",
 ]);
 
 function record(value: unknown): value is Record<string, unknown> {

@@ -61,7 +61,7 @@ export class DocumentVersionStore {
   }
 
   async create(
-    doc: Doc,
+    doc: Doc | Uint8Array,
     options: { kind: DocumentVersion["kind"]; name?: string; creator?: string; now?: Date },
   ): Promise<DocumentVersion> {
     const created = (options.now ?? new Date()).toISOString();
@@ -75,7 +75,7 @@ export class DocumentVersionStore {
         creator: options.creator,
         name: options.name,
       },
-      encodeStateAsUpdate(doc),
+      doc instanceof Uint8Array ? doc : encodeStateAsUpdate(doc),
     );
   }
 

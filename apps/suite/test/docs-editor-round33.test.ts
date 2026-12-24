@@ -3,6 +3,7 @@
 
 import { File as NodeFile } from "node:buffer";
 import { TooltipProvider } from "@jeswr/suite-ui";
+import type { Editor } from "@tiptap/react";
 import { getSchema, type JSONContent } from "@tiptap/react";
 import { prosemirrorJSONToYDoc } from "@tiptap/y-tiptap";
 import { act, createElement, type ReactNode } from "react";
@@ -19,7 +20,12 @@ const mocks = vi.hoisted(() => ({
   router: { push: vi.fn(), replace: vi.fn() },
   remove: vi.fn(),
   restore: vi.fn(),
-  toast: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }),
+  toast: Object.assign(vi.fn(), {
+    error: vi.fn(),
+    success: vi.fn(),
+    loading: vi.fn(),
+    dismiss: vi.fn(),
+  }),
 }));
 vi.mock("@jeswr/suite-ui", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@jeswr/suite-ui")>()),
@@ -476,7 +482,7 @@ it("round45 view-only document bodies are keyboard focusable for outline navigat
       ),
     );
     expect(document.querySelector('[aria-label="Link"]')).toBeNull();
-    // View only has no toolbar toggle: hiding the outline lands in the document.
+    // Hiding the outline lands on the button that brings it back, in view only too.
     const hide = view.host.querySelector<HTMLButtonElement>(
       '.docs-outline [aria-label="Hide outline"]',
     );
@@ -485,13 +491,15 @@ it("round45 view-only document bodies are keyboard focusable for outline navigat
       hide?.click();
     });
     expect(view.host.querySelector('[aria-label="Document outline"]')).toBeNull();
-    await vi.waitFor(() => expect(document.activeElement).toBe(view.body));
+    await vi.waitFor(() =>
+      expect(document.activeElement?.getAttribute("aria-label")).toBe("Show outline"),
+    );
   } finally {
     await view.close();
   }
 });
 
-it("moves focus to the toolbar's outline toggle when the outline pane is hidden", async () => {
+it("moves focus to the button that shows the outline when the outline pane is hidden", async () => {
   const view = await mountEditor({
     type: "doc",
     content: [{ type: "heading", attrs: { level: 1 }, content: [{ type: "text", text: "Plan" }] }],
@@ -506,7 +514,8 @@ it("moves focus to the toolbar's outline toggle when the outline pane is hidden"
     });
     expect(view.host.querySelector('[aria-label="Document outline"]')).toBeNull();
     expect(document.activeElement?.getAttribute("aria-label")).toBe("Show outline");
-    expect(document.activeElement?.closest('[role="toolbar"]')).not.toBeNull();
+    await act(async () => (document.activeElement as HTMLElement).click());
+    expect(view.host.querySelector('[aria-label="Document outline"]')).not.toBeNull();
   } finally {
     await view.close();
   }
@@ -543,7 +552,7 @@ it("round39 leaving a document cancels all pending File menu prints before anoth
         download?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
       });
       const item = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find(
-        (item) => item.textContent === "Print / Save as PDF",
+        (item) => item.textContent === "PDF document (.pdf)",
       );
       expect(item).toBeDefined();
       await act(async () => item?.click());
@@ -714,18 +723,22 @@ async function menuItem(trigger: HTMLElement, label: string) {
   });
 }
 
-it("round36 toolbar Find keeps typing focus and never edits the document", async () => {
+const menu = (view: { host: HTMLElement }, name: string) =>
+  Array.from(view.host.querySelectorAll<HTMLElement>("[data-docs-menu-trigger]")).find(
+    (trigger) => trigger.textContent === name,
+  ) as HTMLElement;
+
+it("round36 menu Find keeps typing focus and never edits the document", async () => {
   const view = await mountEditor();
   try {
-    await menuItem(
-      view.host.querySelector('[aria-label="More formatting"]') as HTMLElement,
-      "Find and replace",
-    );
+    await menuItem(menu(view, "Edit"), "Find and replace");
     await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).toBeNull());
-    const input = view.host.querySelector<HTMLInputElement>(
-      ".docs-find-bar input",
-    ) as HTMLInputElement;
-    await vi.waitFor(() => expect(document.activeElement).toBe(input));
+    const input = await vi.waitFor(() => {
+      const field = view.host.querySelector<HTMLInputElement>(".docs-find-bar input");
+      expect(field).not.toBeNull();
+      expect(document.activeElement).toBe(field);
+      return field as HTMLInputElement;
+    });
     await act(async () => {
       const focused = document.activeElement as HTMLInputElement;
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
@@ -743,13 +756,16 @@ it("round36 toolbar Find keeps typing focus and never edits the document", async
 });
 
 it.each([
-  "Link",
-  "Insert image",
-  "Word count",
-])("round36 toolbar %s opens its control after the menu closes", async (label) => {
+  ["More formatting", "Link"],
+  ["More formatting", "Insert image"],
+  ["Tools", "Word count"],
+])("round36 %s: %s opens its control after the menu closes", async (from, label) => {
   const view = await mountEditor();
   try {
-    await menuItem(view.host.querySelector('[aria-label="More formatting"]') as HTMLElement, label);
+    await menuItem(
+      view.host.querySelector<HTMLElement>(`[aria-label="${from}"]`) ?? menu(view, from),
+      label,
+    );
     await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).toBeNull());
     if (label === "Insert image") {
       const input = view.host.querySelector('input[type="file"]') as HTMLInputElement;
@@ -876,20 +892,7 @@ it("round37 editor Undo opens the restored document instead of a reused original
     failed: [],
   });
   try {
-    await menuItem(
-      view.host.querySelector("[data-docs-menu-trigger]") as HTMLElement,
-      "Move to trash",
-    );
-    // The confirmation opens once the menu has closed and returned focus, which can take
-    // more than one frame on a loaded runner.
-    const confirm = await vi.waitFor(() => {
-      const button = Array.from(
-        document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button'),
-      ).find((candidate) => candidate.textContent === "Move to trash");
-      expect(button).toBeDefined();
-      return button as HTMLButtonElement;
-    });
-    await act(async () => confirm.click());
+    await menuItem(view.host.querySelector("[data-docs-menu-trigger]") as HTMLElement, "Delete");
     await vi.waitFor(() => expect(mocks.toast).toHaveBeenCalled());
     await act(async () => mocks.toast.mock.calls.at(-1)?.[1].action.onClick());
     const { encodeRef } = await import("../src/lib/refs");
@@ -942,6 +945,35 @@ it.each([
       expect(document.activeElement).toBe(checkbox);
     }
     expect(mocks.runtime?.change).not.toHaveBeenCalled();
+  } finally {
+    await view.close();
+  }
+});
+
+// Each redraw of the editor used to make the selection menu dispatch a transaction, and with
+// text selected each transaction redrew the editor: the page never came to rest.
+it("comes to rest while text is selected", async () => {
+  const view = await mountEditor({
+    type: "doc",
+    content: [{ type: "paragraph", content: [{ type: "text", text: "Select these words" }] }],
+  });
+  try {
+    const { editor } = view.body as unknown as { editor: Editor };
+    let transactions = 0;
+    editor.on("transaction", () => {
+      transactions++;
+    });
+    await act(async () => {
+      editor.commands.setTextSelection({ from: 1, to: 7 });
+    });
+    const before = transactions;
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 300)));
+    expect(transactions - before).toBeLessThan(3);
+    // A second selection of the same kind settles too.
+    await act(async () => {
+      editor.commands.setTextSelection({ from: 8, to: 13 });
+    });
+    expect(transactions - before).toBeLessThan(8);
   } finally {
     await view.close();
   }

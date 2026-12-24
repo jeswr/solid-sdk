@@ -2,6 +2,7 @@
 import { toast } from "@jeswr/suite-ui";
 import { DOMSerializer } from "@tiptap/pm/model";
 import type { Editor } from "@tiptap/react";
+import { pasteMarkdown } from "./paste-text";
 
 /** Clipboard APIs retain rich content; browser permission failures leave the selection intact. */
 export async function clipboardAction(editor: Editor, action: "cut" | "copy" | "paste") {
@@ -33,7 +34,18 @@ export async function clipboardAction(editor: Editor, action: "cut" | "copy" | "
       });
       editor.commands.focus();
       if (html) editor.view.pasteHTML(html, event);
-      else editor.view.pasteText(text, event);
+      else {
+        const slice = pasteMarkdown(text, false, editor.view);
+        if (slice)
+          editor.view.dispatch(
+            editor.state.tr
+              .replaceSelection(slice)
+              .scrollIntoView()
+              .setMeta("paste", true)
+              .setMeta("uiEvent", "paste"),
+          );
+        else editor.view.pasteText(text, event);
+      }
       return;
     }
     const { from, to } = editor.state.selection;

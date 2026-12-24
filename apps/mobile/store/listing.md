@@ -81,6 +81,8 @@ The first release of Solid Suite for phones and tablets.
 ```text review max=4000
 Solid Suite reads and writes a person's own Solid pod, so it needs an account with a Solid provider. To look around without one, choose "Try it with a demo pod" on the first screen: it holds made-up data and stays on the phone. For a real account, sign in with the test account given above: choose the provider named there, then enter its email and password on the provider's page.
 
+In Chat, the menu of another person's message can report it or block its author. The demo pod shows both, but sending a report needs a real account.
+
 Accounts belong to the provider, not to this app. Settings > Account links to the provider's own page for deleting one.
 
 The camera and microphone are used only when you choose "Take Photo or Video" in the system file picker. Push notifications are off until you turn them on in Settings.

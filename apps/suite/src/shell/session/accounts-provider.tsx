@@ -18,6 +18,7 @@ import { canonicalStorage } from "@/apps/chat/state/outbox";
 import { discardQueuedContactChangesFor } from "@/apps/contacts/state/offline-cache";
 import { purgeDrivePins } from "@/apps/drive/state/pins";
 import { discardQueuedCapturesFor } from "@/apps/notes/lib/offline/keys";
+import { forgetOthersWorkbooks } from "@/apps/sheets/lib/collaboration/device-copies";
 import { clearTasksCachesFor } from "@/apps/tasks/state/offline-cache-key";
 import { clearReminderTray, retireReminderSurfaces } from "@/apps/tasks/state/reminder-surfaces";
 import { ownerOf, revokeDrafts } from "@/feedback/draft";
@@ -632,6 +633,12 @@ export function AccountsProvider({
             .failed
         )
           result.failed = true;
+        // The list of other people's spreadsheets keeps those that still hold unsent edits.
+        await Promise.all(
+          owners
+            .filter((account) => !back(account))
+            .map((account) => forgetOthersWorkbooks(account).catch(() => {})),
+        );
         // A page still open when it was cleaned may have written since.
         for (const account of accounts)
           if (!onDevice().some(({ id }) => id === account.id)) purgeDeviceKeys(account, onDevice());

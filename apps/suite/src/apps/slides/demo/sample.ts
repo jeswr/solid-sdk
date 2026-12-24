@@ -11,11 +11,13 @@ export function seedSlides(session: PodSession, repository: DeckRepository): Pro
   if (session.mode !== "demo") return Promise.resolve();
   const existing = seeding.get(session.fetch);
   if (existing) return existing;
+  const now = Date.now();
+  const daysAgo = (days: number) => new Date(now - days * 24 * 60 * 60 * 1000);
   const task = (async () => {
     const { decks, broken } = await repository.list();
     const samples = SAMPLES.map((name) => new URL(name, repository.container).href);
     if (decks.length && !broken.some((entry) => samples.includes(entry.url))) return;
-    const { launch, openDay } = storyDates(Date.now());
+    const { launch, openDay } = storyDates(now);
     const garden = deckFromMarkdown(
       `# A greener neighbourhood
 Little Lantern community garden · open day, ${longDay(openDay)}
@@ -37,6 +39,8 @@ Note: Pause for questions.
 Plant something small. Share what grows.`,
     );
     garden.theme = "warm";
+    garden.created = daysAgo(24);
+    garden.modified = daysAgo(9);
     const studio = deckFromMarkdown(
       `# Harbour Map
 Northbank Studio and Open Data Works
@@ -62,6 +66,8 @@ This is the skipper from the second round of interviews.
 What would you add to the map?`,
     );
     studio.theme = "dark";
+    studio.created = daysAgo(16);
+    studio.modified = daysAgo(2);
     // Idempotent: an interrupted seed leaves an empty or broken sample, which is replaced.
     await repository.ensure(garden, SAMPLES[0]);
     await repository.ensure(studio, SAMPLES[1]);

@@ -1,54 +1,328 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
-// AUTHORED-BY Codex GPT-6
-import type { FormModel, FormRuntime, FormValues } from "../runtime";
+// AUTHORED-BY Claude Opus 5.6
+import type { DatasetCore } from "@jeswr/fetch-rdf";
+import { build, compileForm, formToShapes, parse, serialize, validate } from "@jeswr/shacl-forms";
+import { isAuxiliaryResource, type StorageClient, StorageError } from "@jeswr/storage-client";
+import type { Store } from "n3";
+import { isomorphic } from "rdf-isomorphic";
+import { mapConcurrent } from "@/lib/parallel";
+import type { Answer } from "../answers";
+import { answersFolder } from "../form-url";
+import { atAddress, type FormModel, type FormValues, formFrom, storable } from "../questions";
+import { addEnvelope, readEnvelope } from "./envelope";
 
-export interface FormResponse {
-  subject: string;
-  form: string;
-  values: FormValues;
+export { validate };
+
+export interface StoredForm {
+  /** The document the form is kept in. */
+  url: string;
+  etag: string | null;
+  modified: Date | null;
+  model: FormModel;
 }
+export interface ReceivedAnswers {
+  answers: Answer[];
+  /** Documents that hold no answer to this form that can be read. */
+  unreadable: string[];
+  /** Which part of everything received this is, newest first, starting at 0. */
+  page: number;
+  pages: number;
+  /** How many answers there are on all pages, before any is read. */
+  total: number;
+}
+
+/** So much was sent to this form that its answers folder can't be listed. */
+export class TooManyAnswersError extends Error {
+  constructor(options?: ErrorOptions) {
+    super("Too much was sent to this form to list it.", options);
+    this.name = "TooManyAnswersError";
+  }
+}
+
+/** Another tab or app saved this form since it was read. `latest` is what it saved. */
+export class FormChangedError extends Error {
+  constructor(readonly latest: StoredForm) {
+    super("This form was changed somewhere else.");
+    this.name = "FormChangedError";
+  }
+}
+
+/** Anyone can write to an open form's answers folder, so everything read from it has a limit. */
+export const MAX_ANSWER_BYTES = 128 * 1024;
+export const ANSWERS_PER_PAGE = 500;
+const MAX_LISTED = 50_000;
+const MAX_LISTING_BYTES = 8 * 1024 * 1024;
+const MAX_FORM_BYTES = 1024 * 1024;
+/** Browsers refuse a request that outlives its page when its body is larger than this. */
+const MAX_KEEPALIVE_BYTES = 60 * 1024;
+
+const missing = (error: unknown) => error instanceof StorageError && error.code === "not-found";
+/** Delete a document, or a folder and everything in it. One that is already gone is fine. */
+export async function discard(storage: StorageClient, url: string, recursive = false) {
+  try {
+    const { etag } = await storage.head(url, { revalidate: true });
+    await storage.delete(url, { recursive, ...(etag ? { ifMatch: etag } : {}) });
+  } catch (error) {
+    if (!missing(error)) throw error;
+  }
+}
+/** A failure of the connection or the sign-in, not of the one document that was asked for. */
+const interrupted = (error: unknown) =>
+  error instanceof StorageError &&
+  ["network", "unauthenticated", "server", "rate-limited"].includes(error.code);
+
+/**
+ * The form as it reads answers. A choice reworded, or a limit tightened, after people answered must
+ * not make their answers disappear, so only each question's kind of value is held to.
+ */
+export function readingModel(form: FormModel): FormModel {
+  const loose = {
+    ...form,
+    fields: form.fields
+      .filter((field) => field.kind !== "node")
+      .map((field) => {
+        const {
+          options,
+          minInclusive: _low,
+          maxInclusive: _high,
+          minLength: _short,
+          maxCount: _most,
+          pattern: _pattern,
+          singleLine: _line,
+          ...kept
+        } = field;
+        const texts = field.kind === "choice" && options?.every((o) => o.termType === "Literal");
+        return field.kind !== "choice"
+          ? { ...kept, minCount: 0 }
+          : texts && field.datatype?.endsWith("#string")
+            ? { ...kept, minCount: 0, kind: "text" as const }
+            : { ...kept, minCount: 0, ...(options && { options }) };
+      }),
+  };
+  return compileForm(formToShapes(loose), form.shape);
+}
+
+/** Put one answer into words the author's app can read back, addressed to one form. */
+export async function writeAnswer(
+  form: FormModel,
+  subject: string,
+  values: FormValues,
+  sender?: string,
+): Promise<{ graph: Store; body: string }> {
+  const graph = build(form, subject, values);
+  addEnvelope(graph, subject, { form: form.shape, sender });
+  return { graph, body: await serialize(graph) };
+}
+
 export interface FormsStore {
-  readonly validate: FormRuntime["validate"];
-  /** Uses the same storage scope as loadForm's credential boundary. */
-  isForeign(url: string): boolean;
-  listForms(): Promise<{ forms: FormModel[]; skipped: string[] }>;
-  /** Only absolute HTTPS shape URLs (HTTP loopback in development), without
-   * userinfo, at most 4096 characters. Shapes outside storage MUST be read via
-   * a pristine unauthenticated fetch with credentials omitted and no redirects. */
-  loadForm(shape: string): Promise<FormModel>;
-  saveForm(form: FormModel): Promise<FormModel>;
-  listResponses(form: FormModel): Promise<FormResponse[]>;
-  submit(form: FormModel, values: FormValues): Promise<FormResponse>;
-}
-export class ResponsePrivacyError extends Error {
-  constructor() {
-    super(
-      "Couldn't verify that only you can access the response destination. Your answers are still here.",
-    );
-    this.name = "ResponsePrivacyError";
-  }
+  readonly formsFolder: string;
+  list(): Promise<{ forms: StoredForm[]; skipped: string[] }>;
+  read(url: string): Promise<StoredForm>;
+  create(draft: FormModel, name?: string): Promise<StoredForm>;
+  save(stored: StoredForm, model: FormModel, keepalive?: boolean): Promise<StoredForm>;
+  /** Deletes the form and every answer to it. Close it first. */
+  remove(stored: StoredForm): Promise<void>;
+  /** How many answers are in the folder, without reading them. */
+  count(form: FormModel): Promise<number>;
+  /** One page of answers, newest first. A page past the end gives the last one. */
+  answers(form: FormModel, page?: number): Promise<ReceivedAnswers>;
+  deleteAnswers(urls: readonly string[], form: FormModel): Promise<void>;
+  /** Keep the person's own copy of an answer they sent, in a folder only they can open. */
+  keepCopy(form: FormModel, values: FormValues): Promise<void>;
 }
 
-export class DemoSnapshotConflictError extends Error {
-  constructor(readonly latest: FormModel | undefined) {
-    super(
-      "Demo forms changed in another tab. The latest snapshot is loaded and your draft is still here.",
-    );
-    this.name = "DemoSnapshotConflictError";
-  }
-}
+export function createFormsStore(options: {
+  storage: StorageClient;
+  formsFolder: string;
+  /** Resolves with the person's own folder for copies once it is known to be theirs alone. */
+  copiesFolder: () => Promise<string>;
+}): FormsStore {
+  const { storage, formsFolder } = options;
+  /** The last thing this tab tried to save, to recognise its own save after a lost reply. */
+  const attempts = new Map<string, Store>();
+  /** What an answer said does not change, so refreshing reads only the new ones. */
+  const read = new Map<string, { dataset: DatasetCore; stamp: string }>();
+  const same = (graph: Store, dataset: DatasetCore) => isomorphic([...graph], [...dataset]);
 
-/** A response write may have committed, but its saved content cannot be confirmed. */
-export class ResponseSaveUncertainError extends Error {
-  constructor() {
-    super(
-      "Your response may already be saved. Your answers are still here; check your pod before trying again.",
-    );
-    this.name = "ResponseSaveUncertainError";
-  }
-}
-export interface DemoSnapshot {
-  version: 1;
-  forms: FormModel[];
-  responses: FormResponse[];
+  const readForm = async (url: string) => {
+    const result = await storage.readRdf(url, { maxBytes: MAX_FORM_BYTES, revalidate: true });
+    const model = formFrom(result.dataset, `${url}#form`);
+    return { stored: { url, etag: result.etag, modified: null, model }, dataset: result.dataset };
+  };
+  const put = async (url: string, etag: string | null, body: string, keepalive: boolean) => {
+    if (!etag) throw new Error("This form has no version to save over");
+    await storage.write(url, body, {
+      contentType: "text/turtle",
+      ifMatch: etag,
+      keepalive: keepalive && new TextEncoder().encode(body).byteLength <= MAX_KEEPALIVE_BYTES,
+    });
+  };
+  const listAnswers = async (form: FormModel) => {
+    const folder = answersFolder(form.shape);
+    const entries: { url: string; sent: Date | undefined; stamp: string; size: number }[] = [];
+    try {
+      for await (const entry of storage.listAll(folder, {
+        maxBytes: MAX_LISTING_BYTES,
+        revalidate: true,
+      })) {
+        // An answer is a document of its own, directly in the folder.
+        if (entry.kind !== "resource" || !entry.url.startsWith(folder)) continue;
+        entries.push({
+          url: entry.url,
+          sent: entry.modified ?? undefined,
+          stamp: `${entry.modified?.getTime()}:${entry.size}`,
+          size: entry.size ?? 0,
+        });
+        // Stopping part way would leave out some answers without saying which.
+        if (entries.length > MAX_LISTED) throw new TooManyAnswersError();
+      }
+    } catch (error) {
+      if (error instanceof StorageError && error.code === "payload-too-large")
+        throw new TooManyAnswersError({ cause: error });
+      // The folder is made when the form is first opened.
+      if (!missing(error)) throw error;
+    }
+    return entries.sort((a, b) => Number(b.sent ?? 0) - Number(a.sent ?? 0));
+  };
+
+  return {
+    formsFolder,
+    async list() {
+      const entries = [];
+      for await (const entry of storage.listAll(formsFolder, { revalidate: true }))
+        if (entry.kind === "resource" && !isAuxiliaryResource(entry.url)) entries.push(entry);
+      const skipped: string[] = [];
+      const forms = await mapConcurrent(entries, async ({ url, modified }) => {
+        try {
+          return { ...(await readForm(url)).stored, modified };
+        } catch (error) {
+          if (interrupted(error)) throw error;
+          skipped.push(url);
+          return undefined;
+        }
+      });
+      return { forms: forms.filter((form) => form !== undefined), skipped };
+    },
+    read: async (url) => (await readForm(url)).stored,
+    async create(draft, name = crypto.randomUUID()) {
+      let url = new URL(`${name}.ttl`, formsFolder).href;
+      const graphAt = (address: string) =>
+        formToShapes(storable(atAddress(draft, `${address}#form`)));
+      let graph = graphAt(url);
+      if (storage.protocol === "solid") {
+        try {
+          await storage.create(formsFolder, await serialize(graph), {
+            name: `${name}.ttl`,
+            contentType: "text/turtle",
+          });
+        } catch (error) {
+          // The reply may have been lost after the form was saved. The read below decides.
+          if (!interrupted(error)) throw error;
+        }
+      } else {
+        // This kind of storage chooses the address, which the form then has to name.
+        const reserved = await storage.create(formsFolder, null, { contentType: "text/turtle" });
+        url = reserved.url;
+        graph = graphAt(url);
+        await put(url, reserved.etag, await serialize(graph), false);
+      }
+      const { stored, dataset } = await readForm(url);
+      if (!same(graph, dataset)) throw new Error("The form was not saved as it was written");
+      return { ...stored, modified: new Date() };
+    },
+    async save(stored, model, keepalive = false) {
+      const { url } = stored;
+      const graph = formToShapes(storable(model));
+      const body = await serialize(graph);
+      const previous = attempts.get(url);
+      attempts.set(url, graph);
+      try {
+        await put(url, stored.etag, body, keepalive);
+      } catch (error) {
+        if (!(error instanceof StorageError && error.code === "precondition-failed")) throw error;
+        const latest = await readForm(url);
+        if (!same(graph, latest.dataset)) {
+          // Only this tab's own earlier save, whose reply was lost, may be written over.
+          if (!previous || !same(previous, latest.dataset))
+            throw new FormChangedError(latest.stored);
+          await put(url, latest.stored.etag, body, keepalive);
+        }
+      }
+      const { stored: saved, dataset } = await readForm(url);
+      if (!same(graph, dataset)) throw new FormChangedError(saved);
+      // This save is known to have arrived. A later clash is with somebody else.
+      attempts.delete(url);
+      return { ...saved, modified: new Date() };
+    },
+    async remove({ url, model }) {
+      let folder: string | undefined;
+      try {
+        folder = answersFolder(model.shape);
+      } catch {
+        // A form that could never be opened has no answers.
+      }
+      if (folder) await discard(storage, folder, true);
+      await discard(storage, url);
+    },
+    count: async (form) => (await listAnswers(form)).length,
+    async answers(form, asked = 0) {
+      const listed = await listAnswers(form);
+      const model = readingModel(form);
+      const tooLarge = ({ size }: { size: number }) => size > MAX_ANSWER_BYTES;
+      // Things too large to be answers are known without reading them, and take no answer's place.
+      const unreadable = listed.filter(tooLarge).map(({ url }) => url);
+      const possible = listed.filter((entry) => !tooLarge(entry));
+      const pages = Math.max(1, Math.ceil(possible.length / ANSWERS_PER_PAGE));
+      const page = Math.min(asked, pages - 1);
+      const found = new Map<string, Answer>();
+      const results = await mapConcurrent(
+        possible.slice(page * ANSWERS_PER_PAGE, (page + 1) * ANSWERS_PER_PAGE),
+        async ({ url, sent, stamp }) => {
+          try {
+            let dataset = read.get(url)?.stamp === stamp ? read.get(url)?.dataset : undefined;
+            if (!dataset) {
+              ({ dataset } = await storage.readRdf(url, { maxBytes: MAX_ANSWER_BYTES }));
+              read.set(url, { dataset, stamp });
+            }
+            const { subject, sender } = readEnvelope(dataset, form.shape);
+            const answer = { urls: [url], sent, sender, values: parse(model, subject, dataset) };
+            return { subject, answer };
+          } catch (error) {
+            // One document that makes the storage fail must not hide the other answers.
+            const server = error instanceof StorageError && error.code === "server";
+            if (interrupted(error) && !server) throw error;
+            // Deleted from another tab while the list was being read.
+            if (!missing(error)) unreadable.push(url);
+            return undefined;
+          }
+        },
+      );
+      for (const result of results) {
+        if (!result) continue;
+        // The same answer sent twice names itself the same way. Its content must match too, so
+        // nobody can hide an answer by naming theirs after it.
+        const { subject, answer } = result;
+        const id = JSON.stringify([subject, answer.sender, Object.entries(answer.values)]);
+        const twin = found.get(id);
+        if (twin) twin.urls.push(...answer.urls);
+        else found.set(id, answer);
+      }
+      return { answers: [...found.values()], unreadable, page, pages, total: possible.length };
+    },
+    async deleteAnswers(urls, form) {
+      const folder = answersFolder(form.shape);
+      if (!urls.every((url) => url.startsWith(folder)))
+        throw new Error("Not an answer to this form");
+      await mapConcurrent(urls, async (url) => {
+        await discard(storage, url);
+        read.delete(url);
+      });
+    },
+    async keepCopy(form, values) {
+      const folder = await options.copiesFolder();
+      const name = `${crypto.randomUUID()}.ttl`;
+      const { body } = await writeAnswer(form, `${folder}${name}#response`, values);
+      await storage.create(folder, body, { name, contentType: "text/turtle" });
+    },
+  };
 }

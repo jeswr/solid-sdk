@@ -27,7 +27,7 @@ export function GuestPicker({
   const contacts = useContacts(session, true);
   const [query, setQuery] = useState("");
   return (
-    <div className="ev-picker" onPointerDownCapture={keepPickerFocus}>
+    <div onPointerDownCapture={keepPickerFocus}>
       <PeoplePicker
         label={label}
         addLabel="Add"

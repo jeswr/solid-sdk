@@ -17,7 +17,13 @@ import type { RunLimits } from "../core/budget.js";
 import { IntegrationSyncError } from "../core/errors.js";
 import { getJson } from "../core/fixture-fetch.js";
 import { arr, optionalDate, optionalNumber, optionalText, SkipCounter } from "../core/safe.js";
-import type { ImportContext, ImportOutcome, IntegrationAdapter } from "../core/types.js";
+import { keepStored } from "../core/stored-records.js";
+import type {
+  ImportContext,
+  ImportOutcome,
+  IntegrationAdapter,
+  NormalisedDoc,
+} from "../core/types.js";
 import { CLASSES, ExerciseAction, TravelAction } from "../core/vocab.js";
 import { STRAVA_FIXTURES, type StravaActivity } from "./fixtures.js";
 import { vocabMap } from "./vocab-map.js";
@@ -25,6 +31,10 @@ import { vocabMap } from "./vocab-map.js";
 const ID = "strava";
 const API = "https://www.strava.com/api/v3";
 const SCOPES = ["read", "activity:read"] as const;
+
+/** The documents both the live import and the export-file import write. */
+export const WORKOUTS_SLUG = "fitness/activities.ttl";
+export const RIDES_SLUG = "travel/rides.ttl";
 
 const RIDE_TYPES = new Set(["Ride", "EBikeRide", "GravelRide", "MountainBikeRide", "Commute"]);
 
@@ -114,11 +124,8 @@ export function createStravaAdapter(limits?: RunLimits): IntegrationAdapter {
         }
       }
 
-      const workoutsDoc = ctx.resolve("fitness/activities.ttl");
-      const ridesDoc = ctx.resolve("travel/rides.ttl");
       // Let the framework replace incoming subjects, including removed optional fields.
-      const workouts = new Store();
-      const rides = new Store();
+      const collections = activityCollections(ctx);
 
       for (const a of list) {
         // An activity with no id has no stable fragment IRI — skip it.
@@ -127,35 +134,11 @@ export function createStravaAdapter(limits?: RunLimits): IntegrationAdapter {
           skipped.skip();
           continue;
         }
-        const sportType = optionalText(a.sport_type);
-        if (sportType !== undefined && RIDE_TYPES.has(sportType)) {
-          const ride = new TravelAction(`${ridesDoc}#activity-${a.id}`, rides, DataFactory).mark();
-          fill(ride, a);
-        } else {
-          const workout = new ExerciseAction(
-            `${workoutsDoc}#activity-${a.id}`,
-            workouts,
-            DataFactory,
-          ).mark();
-          fill(workout, a);
-          workout.exerciseType = sportType;
-        }
+        addActivity(collections, a);
       }
 
       ctx.progress({ label: "Saving workouts and rides…", done: 1, total: 2 });
-      await ctx.write({
-        slug: "fitness/activities.ttl",
-        category: "health",
-        forClass: CLASSES.ExerciseAction,
-        dataset: workouts,
-        writeMode: ctx.cursor ? "merge" : "replace",
-        sourceUrl: `${API}/athlete/activities`,
-      });
-      await ctx.write({
-        slug: "travel/rides.ttl",
-        category: "mobility",
-        forClass: CLASSES.TravelAction,
-        dataset: rides,
+      await saveActivities(ctx, collections, {
         writeMode: ctx.cursor ? "merge" : "replace",
         sourceUrl: `${API}/athlete/activities`,
       });
@@ -171,6 +154,81 @@ export const stravaAdapter: IntegrationAdapter = createStravaAdapter();
 function activityEpoch(activity: StravaActivity): number | undefined {
   const date = optionalDate(activity.start_date);
   return date ? Math.floor(date.getTime() / 1000) : undefined;
+}
+
+/** The two collections an import fills, with the documents their subjects live in. */
+export interface ActivityCollections {
+  workouts: Store;
+  rides: Store;
+  workoutsDoc: string;
+  ridesDoc: string;
+}
+
+export const activityCollections = (ctx: Pick<ImportContext, "resolve">): ActivityCollections => ({
+  workouts: new Store(),
+  rides: new Store(),
+  workoutsDoc: ctx.resolve(WORKOUTS_SLUG),
+  ridesDoc: ctx.resolve(RIDES_SLUG),
+});
+
+/**
+ * Write both collections. An activity that was a workout and is now a ride (or the other way
+ * round) leaves the document it was in, so it is never counted twice.
+ */
+export async function saveActivities(
+  ctx: Pick<ImportContext, "read" | "releaseRead" | "write">,
+  { workouts, rides, workoutsDoc, ridesDoc }: ActivityCollections,
+  options: Pick<NormalisedDoc, "writeMode" | "sourceUrl"> & {
+    /** Leave a collection unwritten when this run has nothing for it. */
+    readonly skipEmpty?: boolean;
+  },
+): Promise<void> {
+  const sides = [
+    {
+      ...{ slug: WORKOUTS_SLUG, category: "health", forClass: CLASSES.ExerciseAction },
+      ...{ dataset: workouts, doc: workoutsDoc, other: rides, otherDoc: ridesDoc },
+    },
+    {
+      ...{ slug: RIDES_SLUG, category: "mobility", forClass: CLASSES.TravelAction },
+      ...{ dataset: rides, doc: ridesDoc, other: workouts, otherDoc: workoutsDoc },
+    },
+  ];
+  for (const { slug, category, forClass, dataset, doc, other, otherDoc } of sides) {
+    const elsewhere = new Set(
+      [...other].map(({ subject }) => `${doc}${subject.value.slice(otherDoc.length)}`),
+    );
+    const stored = elsewhere.size ? await ctx.read(slug) : undefined;
+    const superseded = [...new Set([...(stored ?? [])].map(({ subject }) => subject.value))].filter(
+      (subject) => elsewhere.has(subject),
+    );
+    if (!dataset.size && !superseded.length && options.skipEmpty) {
+      ctx.releaseRead?.(slug);
+      continue;
+    }
+    const rewrite = stored && superseded.length > 0 && options.writeMode === "merge";
+    await ctx.write({
+      ...{ slug, category, forClass, sourceUrl: options.sourceUrl },
+      ...(superseded.length ? { superseded } : {}),
+      dataset: rewrite ? keepStored(stored, dataset, superseded) : dataset,
+      writeMode: rewrite ? "replace" : options.writeMode,
+    });
+  }
+}
+
+/** Add one activity: rides and commutes as journeys, everything else as exercise. */
+export function addActivity(into: ActivityCollections, a: StravaActivity): void {
+  const sportType = optionalText(a.sport_type);
+  if (sportType !== undefined && RIDE_TYPES.has(sportType)) {
+    fill(new TravelAction(`${into.ridesDoc}#activity-${a.id}`, into.rides, DataFactory).mark(), a);
+  } else {
+    const workout = new ExerciseAction(
+      `${into.workoutsDoc}#activity-${a.id}`,
+      into.workouts,
+      DataFactory,
+    ).mark();
+    fill(workout, a);
+    workout.exerciseType = sportType;
+  }
 }
 
 function fill(action: ExerciseAction | TravelAction, a: StravaActivity): void {

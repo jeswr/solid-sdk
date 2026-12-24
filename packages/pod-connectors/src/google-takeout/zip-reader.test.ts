@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { deflateSync, strToU8, Zip, ZipDeflate, ZipPassThrough, zipSync } from "fflate";
-import { expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ImportFile } from "../core/file-import.js";
 import {
   InflationBudget,
@@ -539,4 +539,32 @@ it("retains safe Unicode and percent-encoded filenames and directory entries", a
     undefined,
     undefined,
   ]);
+});
+
+describe("member names that are not UTF-8", () => {
+  /** A ZIP whose names are ASCII, with some letters replaced in both headers. */
+  function named(files: Record<string, string>, bytes: Readonly<Record<string, number>>) {
+    const zip = zipSync(
+      Object.fromEntries(Object.entries(files).map(([name, text]) => [name, strToU8(text)])),
+      { level: 0 },
+    );
+    return memory(zip.map((byte) => bytes[String.fromCharCode(byte)] ?? byte));
+  }
+  it("are read in the ZIP format's own code page instead of failing the archive", async () => {
+    const entries = await zipDirectory(named({ "uml~ut.csv": "a", "b.csv": "b" }, { "~": 0x84 }));
+    expect(entries.map(({ name, invalid }) => [name, invalid])).toEqual([
+      ["umläut.csv", undefined],
+      ["b.csv", undefined],
+    ]);
+  });
+  it("still go through every check of the path, and of names used twice", async () => {
+    const invalid = async (files: Record<string, string>, bytes: Record<string, number>) =>
+      (await zipDirectory(named(files, bytes))).map((entry) => entry.invalid);
+    expect(await invalid({ "../~.csv": "a" }, { "~": 0x84 })).toEqual(["unsafe-entry-path"]);
+    expect(await invalid({ "a/~/b.csv": "a" }, { "~": 0xff })).toEqual(["unsafe-entry-path"]);
+    expect(await invalid({ "~.csv": "a", "^.csv": "b" }, { "~": 0x84, "^": 0x84 })).toEqual([
+      "duplicate-entry",
+      "duplicate-entry",
+    ]);
+  });
 });

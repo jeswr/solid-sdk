@@ -1,8 +1,39 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
+
+import { readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { type Deck, newDeck, newSlide, serializeDeck } from "@jeswr/solid-slides";
+import { expect, type Page, test } from "@playwright/test";
+import { strFromU8, unzipSync } from "fflate";
 import { seedDemoSession } from "./demo-session";
+
+const PICTURE = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAoAAAAFCAIAAADzBuo/AAAAFklEQVR4nGNk+M+ABzDhkxxWuqzhPwAyBgIJ8o0QmgAAAABJRU5ErkJggg==",
+  "base64",
+);
+const title = (page: Page) => page.getByRole("textbox", { name: "Slide title", exact: true });
+const text = (page: Page) => page.getByRole("textbox", { name: "Slide text", exact: true });
+const subtitle = (page: Page) => page.getByRole("textbox", { name: "Subtitle", exact: true });
+const strip = (page: Page) => page.getByRole("navigation", { name: "Slides", exact: true });
+const saved = (page: Page) => expect(page.getByText("Saved", { exact: true })).toBeVisible();
+async function accessible(page: Page) {
+  const result = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
+    .analyze();
+  expect(result.violations).toEqual([]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+}
+async function choose(page: Page, menu: string, ...items: string[]) {
+  await page.getByRole("button", { name: menu, exact: true }).click();
+  for (const item of items) await page.getByRole("menuitem", { name: item }).click();
+}
+async function blank(page: Page) {
+  await page.goto("/slides");
+  await page.getByRole("button", { name: "Blank", exact: true }).click();
+  await expect(title(page)).toBeVisible();
+}
 
 test.beforeEach(async ({ page }) => {
   await seedDemoSession(page);
@@ -14,82 +45,241 @@ for (const width of [375, 768, 1280]) {
       await page.emulateMedia({ colorScheme: theme });
       await page.goto("/slides");
       await expect(
-        page.getByRole("button", { name: "Open A greener neighbourhood", exact: true }),
+        page.getByRole("button", { name: "A greener neighbourhood", exact: true }),
       ).toBeVisible();
-      await page
-        .getByRole("button", { name: "From Markdown", exact: true })
-        .filter({ visible: true })
-        .first()
-        .click();
-      const dialog = page.getByRole("dialog", { name: "Create from Markdown" });
+      await accessible(page);
+      await page.getByRole("button", { name: "Import", exact: true }).click();
+      const dialog = page.getByRole("dialog", { name: "Import from Markdown" });
       await dialog
-        .getByLabel("Markdown", { exact: true })
+        .getByLabel("Or paste Markdown", { exact: true })
         .fill(
           "# Lantern launch\nA fictional project\n???\nWelcome to our launch\n---\n# Our next step\nMake something small",
         );
-      await dialog.getByRole("button", { name: "Create presentation", exact: true }).click();
+      await dialog.getByRole("button", { name: "Import", exact: true }).click();
       await page.getByLabel("Presentation name", { exact: true }).fill("Lantern launch revised");
-      await page
-        .getByLabel("Slide body · Markdown", { exact: true })
-        .fill("**Ready** for a new idea");
+      await subtitle(page).click();
+      await page.keyboard.press("ControlOrMeta+a");
+      await page.keyboard.press("ControlOrMeta+b");
+      await page.keyboard.type("Ready");
+      await page.keyboard.press("ControlOrMeta+b");
+      await page.keyboard.type(" for a new idea");
       await page.getByLabel("Speaker notes", { exact: true }).fill("Remember to pause");
-      await page.getByRole("button", { name: "Add slide", exact: true }).click();
-      await page.getByLabel("Slide title", { exact: true }).fill("Thank you");
-      for (const [label, option] of [
-        ["Layout", "Section"],
-        ["Theme", "Warm"],
-        ["Aspect ratio", "4:3"],
-      ] as const) {
-        await page.getByRole("combobox", { name: label, exact: true }).click();
-        await page.getByRole("option", { name: option, exact: true }).click();
-      }
-      await page.getByRole("checkbox", { name: "Skip when presenting", exact: true }).click();
-      await page.getByRole("checkbox", { name: "Skip when presenting", exact: true }).click();
-      await page.getByRole("button", { name: "Move slide 2 down", exact: true }).click();
-      await expect(page.getByRole("list", { name: "Slide sorter" })).toContainText("3. Thank you");
-      await expect(page.getByText("All changes saved", { exact: true })).toBeVisible();
-      const result = await new AxeBuilder({ page })
-        .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
-        .analyze();
-      expect(result.violations).toEqual([]);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
-        true,
-      );
+      await page.getByRole("button", { name: "New slide", exact: true }).click();
+      await expect(title(page)).toBeFocused();
+      await page.keyboard.type("Thank you");
+      await expect(strip(page).getByRole("button")).toHaveCount(3);
+      await page.getByRole("button", { name: "Layout", exact: true }).click();
+      await page.getByRole("button", { name: "Section", exact: true }).click();
+      await page.getByRole("button", { name: "Theme", exact: true }).click();
+      await page.getByRole("button", { name: "Warm", exact: true }).click();
+      await page.getByRole("radio", { name: "Standard (4:3)", exact: true }).click();
+      await page.keyboard.press("Escape");
+      // Closing hands the focus back to the toolbar.
+      await expect(page.getByRole("button", { name: "Theme", exact: true })).toBeFocused();
+      // The new slide went in after the first; the keyboard takes it to the end.
+      await strip(page).getByRole("button", { name: "Slide 2: Thank you" }).focus();
+      await page.keyboard.press("Alt+ArrowDown");
+      await expect(strip(page).getByRole("button", { name: "Slide 3: Thank you" })).toBeFocused();
+      await saved(page);
+      await accessible(page);
       const download = page.waitForEvent("download");
-      await page.getByRole("button", { name: "Export Markdown", exact: true }).click();
-      expect((await download).suggestedFilename()).toBe("Lantern launch revised.md");
+      await choose(page, "File", "Download", "Markdown (.md)");
+      const file = await download;
+      expect(file.suggestedFilename()).toBe("Lantern launch revised.md");
+      expect(await readFile(await file.path(), "utf8")).toContain("**Ready** for a new idea");
+      await strip(page).getByRole("button", { name: "Slide 1: Lantern launch" }).click();
       await page.getByRole("button", { name: "Present", exact: true }).click();
       const presentation = page.getByRole("dialog", { name: "Presentation", exact: true });
-      await expect(presentation).toContainText("Slide 1 of 3");
+      const counter = presentation.getByRole("status");
+      await expect(counter).toContainText(/1.*3/);
       await page.keyboard.press("End");
-      await expect(presentation).toContainText("Slide 3 of 3");
+      await expect(counter).toContainText(/3.*3/);
       await page.keyboard.press("Home");
       await page.keyboard.press("Space");
-      await expect(presentation).toContainText("Slide 2 of 3");
+      await expect(counter).toContainText(/2.*3/);
       await page.keyboard.press("Escape");
       await expect(presentation).toBeHidden();
       await page.getByRole("button", { name: "All presentations", exact: true }).click();
       await page.reload();
-      await page.getByRole("button", { name: "Open Lantern launch revised", exact: true }).click();
-      await expect(page.getByLabel("Slide body · Markdown", { exact: true })).toHaveValue(
-        "**Ready** for a new idea",
+      await page.getByRole("button", { name: "Lantern launch revised", exact: true }).click();
+      await expect(subtitle(page)).toHaveText("Ready for a new idea");
+      await expect(subtitle(page).locator("strong")).toHaveText("Ready");
+      await expect(page.getByLabel("Speaker notes", { exact: true })).toHaveValue(
+        "Remember to pause",
       );
       await page.getByRole("button", { name: "All presentations", exact: true }).click();
-      await page
-        .getByRole("button", { name: "Delete Lantern launch revised", exact: true })
-        .click();
+      await choose(page, "Options for Lantern launch revised", "Delete");
+      await expect(
+        page.getByRole("button", { name: "Lantern launch revised", exact: true }),
+      ).toHaveCount(0);
       await page.getByRole("button", { name: "Undo", exact: true }).click();
       await expect(
-        page.getByRole("button", { name: "Open Lantern launch revised", exact: true }),
+        page.getByRole("button", { name: "Lantern launch revised", exact: true }),
       ).toBeVisible();
     });
   }
 }
+test("types, formats and undoes on the slide, and keeps it after a reload", async ({ page }) => {
+  await blank(page);
+  await expect(title(page)).toHaveAttribute("placeholder", "Click to add a title");
+  await title(page).click();
+  await page.keyboard.type("Harvest supper");
+  // An unnamed presentation takes the name of its first title.
+  await expect(page.getByLabel("Presentation name", { exact: true })).toHaveValue("Harvest supper");
+  await page.getByRole("button", { name: "New slide", exact: true }).click();
+  await page.keyboard.type("Who brings what");
+  await page.keyboard.press("Enter");
+  await expect(text(page)).toBeFocused();
+  await page.keyboard.type("- Bread");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Soup");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("Two kinds");
+  await expect(text(page).locator("ul ul li")).toHaveText("Two kinds");
+  // Undo reaches back across typing, a new slide and the slide before it, one step at a time.
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(text(page)).not.toContainText("Two kinds");
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect(text(page).locator("ul ul li")).toHaveText("Two kinds");
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("Delete");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(text(page).locator("ul ul li")).toHaveText("Two kinds");
+  await saved(page);
+  await page.reload();
+  // The address names the presentation, so a reload opens it again.
+  await strip(page).getByRole("button", { name: "Slide 2: Who brings what" }).click();
+  await expect(text(page).locator("ul ul li")).toHaveText("Two kinds");
+  await expect(title(page)).toHaveValue("Who brings what");
+});
+test("shrinks text that would run off the slide, the same when presenting", async ({ page }) => {
+  await blank(page);
+  await page.getByRole("button", { name: "New slide", exact: true }).click();
+  await page.keyboard.type("Everything at once");
+  await page.keyboard.press("Enter");
+  for (let line = 1; line <= 14; line++) {
+    if (line > 1) await page.keyboard.press("Enter");
+    await page.keyboard.type(`Point ${line}`);
+  }
+  const fitting = (scope: string) =>
+    page.evaluate((selector) => {
+      const region = document.querySelector(`${selector} .sld-body`) as HTMLElement;
+      const inner = region.querySelector(".sld-fit") as HTMLElement;
+      return {
+        inside: inner.offsetHeight <= region.offsetHeight + 1,
+        scale: Number(inner.style.getPropertyValue("--sld-fit")),
+      };
+    }, scope);
+  const editing = await fitting(".sld-stage");
+  expect(editing.inside).toBe(true);
+  expect(editing.scale).toBeLessThan(1);
+  await page.getByRole("button", { name: "Present", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Presentation", exact: true })).toBeVisible();
+  const presenting = await fitting(".sld-present");
+  expect(presenting.inside).toBe(true);
+  expect(Math.abs(presenting.scale - editing.scale)).toBeLessThan(0.12);
+});
+test("a picture is dropped or chosen, described, and still there after a reload", async ({
+  page,
+}) => {
+  await blank(page);
+  await page.getByRole("button", { name: "New slide", exact: true }).click();
+  await page.keyboard.type("Our plot");
+  const dropped = await page.evaluateHandle(
+    (bytes) => {
+      const data = new DataTransfer();
+      data.items.add(new File([new Uint8Array(bytes)], "plot.png", { type: "image/png" }));
+      return data;
+    },
+    [...PICTURE],
+  );
+  await page.locator(".sld-editing").dispatchEvent("dragover", { dataTransfer: dropped });
+  await page.locator(".sld-editing").dispatchEvent("drop", { dataTransfer: dropped });
+  const picture = page.locator(".sld-stage .sld-media img");
+  await expect(picture).toBeVisible();
+  await page.getByLabel("Picture description", { exact: true }).fill("Four raised beds");
+  await expect(page.getByRole("img", { name: "Four raised beds" })).toBeVisible();
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Replace", exact: true }).click();
+  await (await chooser).setFiles({ name: "new.png", mimeType: "image/png", buffer: PICTURE });
+  await expect(page.getByLabel("Picture description", { exact: true })).toHaveValue("");
+  await page.getByLabel("Picture description", { exact: true }).fill("Five raised beds");
+  await saved(page);
+  const download = page.waitForEvent("download");
+  await choose(page, "File", "Download", "PowerPoint (.pptx)");
+  const parts = unzipSync(await readFile(await (await download).path()));
+  expect(Object.keys(parts)).toContain("ppt/media/image1.png");
+  expect(strFromU8(parts["ppt/slides/slide2.xml"] as Uint8Array)).toContain("Five raised beds");
+  await page.reload();
+  await strip(page).getByRole("button", { name: "Slide 2: Our plot" }).click();
+  await expect(page.getByRole("img", { name: "Five raised beds" })).toBeVisible();
+});
+test("slides are dragged into order, duplicated, skipped and deleted from the strip", async ({
+  page,
+}) => {
+  await page.goto("/slides");
+  await page.getByRole("button", { name: "A greener neighbourhood", exact: true }).click();
+  const slides = strip(page).getByRole("button");
+  await expect(slides).toHaveCount(4);
+  const names = () =>
+    slides.evaluateAll((all) =>
+      all.map((slide) => slide.getAttribute("aria-label")?.replace(/^Slide \d+: /, "")),
+    );
+  const [first, second, ...rest] = await names();
+  const from = await slides.nth(0).boundingBox();
+  const to = await slides.nth(1).boundingBox();
+  if (!from || !to) throw new Error("The slide strip is not on screen.");
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2 + 4, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(names).toEqual([second, first, ...rest]);
+  await page.keyboard.press("ControlOrMeta+d");
+  await expect(slides).toHaveCount(5);
+  await page.keyboard.press("Delete");
+  await expect(slides).toHaveCount(4);
+  await page.getByRole("button", { name: /^Undo/ }).click();
+  await expect(slides).toHaveCount(5);
+  await page.keyboard.press("ControlOrMeta+z");
+  await slides.nth(0).focus();
+  await slides.nth(0).click({ button: "right" });
+  await page.getByRole("menuitemcheckbox", { name: "Skip when presenting" }).click();
+  await expect(slides.nth(0)).toHaveAttribute("aria-label", /skipped when presenting/);
+  await page.getByRole("button", { name: "Present", exact: true }).click();
+  await expect(
+    page.getByRole("dialog", { name: "Presentation", exact: true }).getByRole("status"),
+  ).toContainText(/1.*3/);
+});
+test("presenting advances by click, goes black, and returns to the slide shown", async ({
+  page,
+}) => {
+  await page.goto("/slides");
+  await page.getByRole("button", { name: "A greener neighbourhood", exact: true }).click();
+  await page.getByRole("button", { name: "Present", exact: true }).click();
+  const presentation = page.getByRole("dialog", { name: "Presentation", exact: true });
+  await presentation.click({ position: { x: 60, y: 200 } });
+  await expect(presentation.getByRole("status")).toContainText(/2.*4/);
+  await page.keyboard.press("b");
+  await expect(presentation.locator(".sld-slide")).toBeHidden();
+  await page.keyboard.press("b");
+  await expect(presentation.locator(".sld-slide")).toBeVisible();
+  await expect(presentation).toHaveAttribute("data-idle", "true", { timeout: 10_000 });
+  await page.mouse.move(100, 100);
+  await expect(presentation).not.toHaveAttribute("data-idle", "true");
+  await page.keyboard.press("Escape");
+  await expect(presentation).toBeHidden();
+  await expect(strip(page).getByRole("button", { name: /^Slide 2:/ })).toHaveAttribute(
+    "aria-current",
+    "true",
+  );
+  await expect(page.getByRole("button", { name: "Present", exact: true })).toBeFocused();
+});
 test("presenter view syncs notes and navigation between windows", async ({ page, context }) => {
   await page.goto("/slides");
-  await page.getByRole("button", { name: "Open A greener neighbourhood", exact: true }).click();
+  await page.getByRole("button", { name: "A greener neighbourhood", exact: true }).click();
   const popup = context.waitForEvent("page");
-  await page.getByRole("button", { name: "Presenter view", exact: true }).click();
+  await choose(page, "File", "Presenter view");
   const presenter = await popup;
   await expect(
     presenter.getByRole("heading", { name: "Presenter view", exact: true }),
@@ -100,22 +290,210 @@ test("presenter view syncs notes and navigation between windows", async ({ page,
     }),
   ).toBeVisible();
   await presenter.getByRole("button", { name: "Next", exact: true }).click();
-  await expect(page.getByRole("dialog", { name: "Presentation", exact: true })).toContainText(
-    "Slide 2 of 4",
-  );
+  await expect(
+    page.getByRole("dialog", { name: "Presentation", exact: true }).getByRole("status"),
+  ).toContainText(/2.*4/);
   await expect(presenter.getByRole("timer", { name: "Elapsed time" })).toBeVisible();
+  // The page's own headings once took the colour out of the slides' titles.
+  const colours = await presenter
+    .locator(".sld-title h2")
+    .evaluateAll((titles) =>
+      titles.map((title) => [
+        getComputedStyle(title).color,
+        getComputedStyle(title.closest(".sld-slide") as Element).color,
+      ]),
+    );
+  expect(colours).toHaveLength(2);
+  for (const [shown, slide] of colours) expect(shown).toBe(slide);
+  await accessible(presenter);
   await presenter.getByRole("button", { name: "End presentation", exact: true }).click();
   await expect(presenter.getByText("Presentation ended", { exact: true })).toBeVisible();
   await presenter.close();
 });
-
-test("New presentation actions stay in reach when the sidebar is closed", async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 900 });
+test("Back returns to the library, which sorts, finds, renames and copies", async ({ page }) => {
   await page.goto("/slides");
-  const markdown = page
-    .getByRole("button", { name: "From Markdown", exact: true })
-    .filter({ visible: true });
-  await expect(markdown).toHaveCount(1);
-  await page.getByRole("button", { name: "Toggle sidebar" }).click();
-  await expect(markdown).toHaveCount(1);
+  await page.getByRole("button", { name: "Project update", exact: true }).click();
+  await expect(page).toHaveURL(/\/slides\?deck=/);
+  await page.getByLabel("Presentation name", { exact: true }).fill("Zebra crossing");
+  await saved(page);
+  await page.goBack();
+  const cards = page.getByRole("article").getByRole("heading");
+  await expect(cards.first()).toHaveText("Zebra crossing");
+  await expect(page.getByRole("article").first()).toContainText(/Changed just now · \d slides/);
+  await page.getByRole("combobox", { name: "Sort by", exact: true }).click();
+  await page.getByRole("option", { name: "Name", exact: true }).click();
+  await expect(cards.last()).toHaveText("Zebra crossing");
+  await choose(page, "Options for Zebra crossing", "Rename");
+  const rename = page.getByRole("dialog", { name: "Rename presentation" });
+  await rename.getByLabel("Name", { exact: true }).fill("Alder road crossing");
+  await page.keyboard.press("Enter");
+  await expect(rename).toBeHidden();
+  await choose(page, "Options for Alder road crossing", "Make a copy");
+  await expect(cards).toContainText(["Alder road crossing (copy)"]);
+  await page.goForward();
+  await expect(page.getByLabel("Presentation name", { exact: true })).toHaveValue(
+    "Alder road crossing",
+  );
+  await page.goBack();
+  const search = page.getByRole("searchbox", { name: "Search presentations" });
+  await search.fill("alder road");
+  await search.press("Enter");
+  await expect(page.getByText("Presentations matching “alder road”")).toBeVisible();
+  await expect(cards).toHaveCount(2);
+  await page.getByRole("button", { name: "Clear search", exact: true }).click();
+  await expect(cards).not.toHaveCount(2);
+});
+test("a phone makes a presentation from the round button, with a one-row header", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 700 });
+  await page.goto("/slides");
+  await page.getByRole("button", { name: "New presentation", exact: true }).click();
+  await expect(title(page)).toBeVisible();
+  const tops = await page
+    .getByRole("button", { name: /^(Share|Present|File)$/ })
+    .evaluateAll((all) => all.map((button) => button.getBoundingClientRect().top));
+  expect(tops).toHaveLength(3);
+  expect(Math.max(...tops) - Math.min(...tops)).toBeLessThan(8);
+  await page.getByRole("button", { name: "New slide", exact: true }).click();
+  await expect(strip(page).getByRole("button", { name: /^Slide 2/ })).toBeInViewport({ ratio: 1 });
+  await expect(page.locator(".sld-stage .sld-slide")).toBeInViewport({ ratio: 1 });
+});
+
+/** A presentation in Bea's pod, on a server that knows nothing of the reader. */
+async function theirs(page: Page, allow: string | undefined, patch: Partial<Deck> = {}) {
+  const url = "https://bea.example/slides/open-day.ttl";
+  const pod = {
+    url,
+    writes: [] as string[],
+    headers: [] as Record<string, string>[],
+    version: 1,
+    refuse: false,
+    body: await serializeDeck(url, {
+      ...newDeck("Open day", new Date("2026-12-01T09:00:00Z")),
+      slides: [
+        { ...newSlide("one"), layout: "title", title: "Open day", body: "Come and *dig*" },
+        { ...newSlide("two"), position: 1, title: "Where", body: "By the gate", notes: "Point" },
+      ],
+      ...patch,
+    }),
+  };
+  const cors = {
+    "access-control-allow-origin": "*",
+    "access-control-allow-methods": "GET, HEAD, PUT, OPTIONS",
+    "access-control-allow-headers": "accept, content-type, if-match, if-none-match, link",
+    "access-control-expose-headers": "etag, wac-allow, link",
+  };
+  await page.context().route("https://bea.example/**", async (route) => {
+    const request = route.request();
+    pod.headers.push(await request.allHeaders());
+    if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
+    if (request.url() !== url) return route.fulfill({ status: 404, headers: cors });
+    const etag = () => `"${pod.version}"`;
+    if (request.method() === "PUT") {
+      if (pod.refuse) return route.fulfill({ status: 403, headers: cors });
+      if (request.headers()["if-match"] !== etag())
+        return route.fulfill({ status: 412, headers: cors });
+      pod.body = request.postData() ?? "";
+      pod.writes.push(pod.body);
+      pod.version++;
+      return route.fulfill({ status: 205, headers: { ...cors, etag: etag() } });
+    }
+    return route.fulfill({
+      status: 200,
+      body: pod.body,
+      headers: {
+        ...cors,
+        etag: etag(),
+        "content-type": "text/turtle",
+        link: '<http://www.w3.org/ns/ldp#Resource>; rel="type"',
+        ...(allow ? { "wac-allow": allow } : {}),
+      },
+    });
+  });
+  return pod;
+}
+test("someone else's presentation opens to view and present, and is easy to find again", async ({
+  page,
+}) => {
+  const pod = await theirs(page, 'user="read", public="read"');
+  await page.goto(`/slides?deck=${encodeURIComponent(pod.url)}`);
+  await expect(
+    page.getByText(/shared this presentation\. You can view and present it\./),
+  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Open day" }).first()).toBeVisible();
+  // Nothing on the page offers an edit that couldn't be kept.
+  await expect(title(page)).toHaveCount(0);
+  await expect(page.getByRole("toolbar")).toHaveCount(0);
+  await expect(page.getByLabel("Presentation name", { exact: true })).not.toBeEditable();
+  await strip(page).getByRole("button", { name: "Slide 2: Where" }).focus();
+  await page.keyboard.press("Delete");
+  await expect(strip(page).getByRole("button")).toHaveCount(2);
+  await accessible(page);
+  await page.getByRole("button", { name: "Present", exact: true }).click();
+  await expect(
+    page.getByRole("dialog", { name: "Presentation", exact: true }).getByRole("status"),
+  ).toContainText(/1.*2|2.*2/);
+  await page.keyboard.press("Escape");
+  expect(pod.writes).toEqual([]);
+  for (const headers of pod.headers) {
+    expect(headers).not.toHaveProperty("authorization");
+    expect(headers).not.toHaveProperty("dpop");
+    expect(headers).not.toHaveProperty("cookie");
+  }
+  await page.getByRole("button", { name: "All presentations", exact: true }).click();
+  await page.getByRole("tab", { name: "Shared with you", exact: true }).click();
+  await accessible(page);
+  await page.getByRole("button", { name: "Open day", exact: true }).click();
+  await expect(page.getByText(/You can view and present it/)).toBeVisible();
+  // A copy is the reader's own, and can be changed.
+  await choose(page, "File", "Make a copy");
+  await expect(page.getByLabel("Presentation name", { exact: true })).toHaveValue(
+    "Open day (copy)",
+  );
+  await expect(title(page)).toBeEditable();
+});
+test("an editor's change is saved to the owner's copy, and never over a newer one", async ({
+  page,
+}) => {
+  const pod = await theirs(page, 'user="read write", public="read write"');
+  await page.goto(`/slides?deck=${encodeURIComponent(pod.url)}`);
+  await expect(page.getByText(/Your changes are saved to their copy/)).toBeVisible();
+  await title(page).fill("Open day in June");
+  await expect.poll(() => pod.writes.length).toBeGreaterThan(0);
+  await saved(page);
+  await page.reload();
+  await expect(title(page)).toHaveValue("Open day in June");
+  // Bea saves meanwhile.
+  pod.version++;
+  const writes = pod.writes.length;
+  await title(page).fill("Open day in July");
+  const conflict = page.getByRole("dialog", { name: /was changed somewhere else/ });
+  await expect(conflict).toBeVisible();
+  expect(pod.writes).toHaveLength(writes);
+  await conflict.getByRole("button", { name: "Keep mine as a copy", exact: true }).click();
+  await expect(title(page)).toHaveValue("Open day in July");
+  await expect(page.getByText(/shared this presentation/)).toHaveCount(0);
+});
+test("a save the owner's pod refuses keeps the change, and offers it as a copy", async ({
+  page,
+}) => {
+  // What the pod said when the presentation opened no longer holds.
+  const pod = await theirs(page, 'user="read write", public="read write"');
+  pod.refuse = true;
+  await page.goto(`/slides?deck=${encodeURIComponent(pod.url)}`);
+  await title(page).fill("Not mine to change");
+  await expect(page.getByText(/Your changes can't be saved to it any more/)).toBeVisible();
+  await page.getByRole("button", { name: "Keep my changes as a copy", exact: true }).click();
+  await expect(title(page)).toHaveValue("Not mine to change");
+  await saved(page);
+  await page.reload();
+  await expect(title(page)).toHaveValue("Not mine to change");
+});
+test("a link that leads nowhere says so", async ({ page }) => {
+  await theirs(page, undefined);
+  await page.goto(`/slides?deck=${encodeURIComponent("https://bea.example/slides/gone.ttl")}`);
+  await expect(page.getByText("This presentation isn't here any more")).toBeVisible();
+  await page.getByRole("button", { name: "All presentations", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Presentations", exact: true })).toBeVisible();
 });

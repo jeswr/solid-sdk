@@ -1,12 +1,15 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
+import { Button } from "@jeswr/suite-ui";
+import Link from "next/link";
 import { type ReactNode, useEffect, useState } from "react";
 import { AppHeading } from "@/shell/app-frame";
+import { workbookHref } from "../../sheets/lib/routes";
 import { readWorkbook, type WorkbookTable } from "../lib/preview/workbook";
 import { useDrive } from "../state/drive-context";
 import { useRecordSharedOpen } from "../state/shared";
 
-/** A shared spreadsheet to read. `fallback` shows instead when the folder isn't a workbook. */
+/** A shared spreadsheet to look over; Sheets opens it to edit. `fallback` shows instead when the folder isn't a workbook. */
 export function ForeignWorkbook({ url, fallback }: { url: string; fallback: ReactNode }) {
   const { client } = useDrive();
   const recordOpen = useRecordSharedOpen();
@@ -44,7 +47,10 @@ export function ForeignWorkbook({ url, fallback }: { url: string; fallback: Reac
     <section className="drv-preview-page" data-drive-preview aria-label="Spreadsheet preview">
       <header className="drv-preview-header">
         <AppHeading className="drv-preview-title">{title}</AppHeading>
-        <span className="drv-preview-note">View only</span>
+        <span className="drv-preview-note">Preview</span>
+        <Button asChild size="sm" variant="outline">
+          <Link href={workbookHref(url)}>Open in Sheets</Link>
+        </Button>
       </header>
       <div className="drv-preview-body">
         <div className="drv-preview-scroll">

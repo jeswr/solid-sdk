@@ -26,21 +26,63 @@ import {
   IndentDecrease,
   IndentIncrease,
   ListFilter,
+  MessageSquarePlus,
   MoreHorizontal,
   Palette,
-  PanelLeft,
   Printer,
+  Table2,
 } from "lucide-react";
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { EditorAction } from "../editor/actions";
+import { focusDocument } from "../editor/focus";
 import { indentDocument } from "../editor/formatting";
 import { keyboardLabel } from "../lib/editor/logic";
 import { FONT_FAMILIES } from "../lib/editor/styles";
+import { DocsSelect } from "./docs-select";
 import { SpacingItems, ZOOMS } from "./editor-menubar";
 import { ColourPopover, FontSelect, FontSizeControl } from "./formatting-controls";
 import { tableCommands } from "./table-actions";
 
-const OVERFLOW_FIRST = new Set(["Print", "Zoom"]);
+// What stays on the bar when it is too narrow for everything, first to last.
+const PRIORITY = [
+  "Undo",
+  "Paragraph style",
+  "Table",
+  "Bold",
+  "Italic",
+  "Checklist",
+  "Bulleted list",
+  "Redo",
+  "Underline",
+  "Link",
+  "Add comment",
+  "Numbered list",
+  "Insert image",
+  "Font size",
+  "Font family",
+  "Text colour",
+  "Highlight colour",
+  "Text alignment",
+  "Line and paragraph spacing",
+  "Decrease indent",
+  "Increase indent",
+  "Clear formatting",
+  "Zoom",
+  "Print",
+];
+const DIVIDER = 13;
+/** Already offered by the style list or the menus, so More does not repeat them. */
+const ELSEWHERE = new Set([
+  "Normal text",
+  "Heading 1",
+  "Heading 2",
+  "Heading 3",
+  "Quote",
+  "Code block",
+  "Highlight",
+  "Find and replace",
+  "Word count",
+]);
 
 export function ToolButton({
   action,
@@ -81,35 +123,74 @@ export function ToolButton({
     </TooltipProvider>
   );
 }
-export function BlockSelect({ editor, label = "Block type" }: { editor: Editor; label?: string }) {
-  const value = editor.isActive("heading")
-    ? `h${editor.getAttributes("heading").level}`
-    : editor.isActive("blockquote")
-      ? "quote"
-      : editor.isActive("codeBlock")
-        ? "code"
-        : "paragraph";
+/** Stays focusable while it is unavailable, so the reason can be read out. */
+export function CommentButton({
+  label,
+  run,
+  reason,
+}: {
+  label: string;
+  run: () => void;
+  reason: string | undefined;
+}) {
+  const id = useId();
   return (
-    <select
-      aria-label={label}
-      className="docs-block-select"
-      value={value}
-      onChange={(event) => {
-        const c = editor.chain().focus();
-        const value = event.target.value;
+    <TooltipProvider>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={label}
+            aria-disabled={!!reason}
+            aria-describedby={reason ? id : undefined}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => {
+              if (!reason) run();
+            }}
+          >
+            <MessageSquarePlus aria-hidden="true" size={18} />
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent>{reason ? `${label}. ${reason}` : label}</TooltipContent>
+      </Tooltip>
+      {reason && (
+        <span id={id} className="su-sr-only">
+          {reason}
+        </span>
+      )}
+    </TooltipProvider>
+  );
+}
+const BLOCK_STYLES = [
+  { value: "paragraph", label: "Normal text" },
+  { value: "h1", label: "Heading 1", style: { fontSize: 22, fontWeight: 600 } },
+  { value: "h2", label: "Heading 2", style: { fontSize: 18, fontWeight: 600 } },
+  { value: "h3", label: "Heading 3", style: { fontSize: 15, fontWeight: 600 } },
+  { value: "quote", label: "Quote", style: { fontStyle: "italic" } },
+  { value: "code", label: "Code block", style: { fontFamily: "var(--font-mono)" } },
+];
+export function blockStyle(editor: Editor): string {
+  if (editor.isActive("heading")) return `h${editor.getAttributes("heading").level}`;
+  if (editor.isActive("blockquote")) return "quote";
+  return editor.isActive("codeBlock") ? "code" : "paragraph";
+}
+export function BlockSelect({ editor, label = "Block type" }: { editor: Editor; label?: string }) {
+  return (
+    <DocsSelect
+      label={label}
+      className="docs-style-select"
+      value={blockStyle(editor)}
+      options={BLOCK_STYLES}
+      change={(value) => {
+        const c = editor.chain();
         if (value === "paragraph") c.setParagraph().run();
         else if (value === "quote") c.toggleBlockquote().run();
         else if (value === "code") c.toggleCodeBlock().run();
         else c.toggleHeading({ level: Number(value.slice(1)) as 1 | 2 | 3 }).run();
       }}
-    >
-      <option value="paragraph">Normal text</option>
-      <option value="h1">Heading 1</option>
-      <option value="h2">Heading 2</option>
-      <option value="h3">Heading 3</option>
-      <option value="quote">Quote</option>
-      <option value="code">Code block</option>
-    </select>
+      done={() => focusDocument(editor)}
+    />
   );
 }
 export function EditorToolbar({
@@ -120,8 +201,7 @@ export function EditorToolbar({
   zoom = 100,
   setZoom = () => {},
   print = () => {},
-  outline = true,
-  toggleOutline = () => {},
+  comment,
   modeControl,
 }: {
   editor: Editor;
@@ -131,15 +211,19 @@ export function EditorToolbar({
   zoom?: number;
   setZoom?: (value: number) => void;
   print?: () => void;
-  outline?: boolean;
-  toggleOutline?: () => void;
+  comment?: { run: () => void; reason: string | undefined };
   modeControl?: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const active = useRef<HTMLElement | null>(null);
   const pending = useRef<(() => void) | null>(null);
   const [width, setWidth] = useState(0);
+  const compact = width < 600;
+  const [touch, setTouch] = useState(false);
+  useEffect(() => setTouch(!!window.matchMedia?.("(pointer: coarse)").matches), []);
   const [colour, setColour] = useState<"color" | "backgroundColor" | null>(null);
+  const colourAnchor = useRef<HTMLElement | null>(null);
+  const moreRef = useRef<HTMLButtonElement>(null);
   const choose = (run: () => void) => () => {
     pending.current = run;
   };
@@ -213,12 +297,20 @@ export function EditorToolbar({
   const align = actions.filter((action) =>
     ["Align left", "Align centre", "Align right", "Justify"].includes(action.label),
   );
-  const groups: { label: string; width: number; control: ReactNode; overflow: ReactNode }[] = [];
-  const addAction = (label: string) => {
+  const groups: {
+    label: string;
+    /** Controls in one section sit together; a line separates it from the next. */
+    section: string;
+    width: number;
+    control: ReactNode;
+    overflow: ReactNode;
+  }[] = [];
+  const addAction = (section: string, label: string) => {
     const action = actions.find((action) => action.label === label);
     if (action)
       groups.push({
         label,
+        section,
         width: 34,
         control: (
           <ToolButton action={action} mac={mac} disabled={!online && label === "Insert image"} />
@@ -226,10 +318,11 @@ export function EditorToolbar({
         overflow: menuAction(action),
       });
   };
-  addAction("Undo");
-  addAction("Redo");
+  addAction("history", "Undo");
+  addAction("history", "Redo");
   groups.push({
     label: "Print",
+    section: "history",
     width: 34,
     control: (
       <IconButton variant="ghost" size="icon-sm" label="Print" onClick={print}>
@@ -240,20 +333,17 @@ export function EditorToolbar({
   });
   groups.push({
     label: "Zoom",
-    width: 72,
+    section: "zoom",
+    width: 80,
     control: (
-      <select
-        aria-label="Zoom"
-        className="docs-block-select docs-zoom-select"
-        value={zoom}
-        onChange={(event) => setZoom(Number(event.target.value))}
-      >
-        {ZOOMS.map((value) => (
-          <option key={value} value={value}>
-            {value}%
-          </option>
-        ))}
-      </select>
+      <DocsSelect
+        label="Zoom"
+        className="docs-zoom-select"
+        value={String(zoom)}
+        options={ZOOMS.map((value) => ({ value: String(value), label: `${value}%` }))}
+        change={(value) => setZoom(Number(value))}
+        done={() => focusDocument(editor)}
+      />
     ),
     overflow: (
       <DropdownMenuSub>
@@ -270,7 +360,8 @@ export function EditorToolbar({
   });
   groups.push({
     label: "Paragraph style",
-    width: 116,
+    section: "style",
+    width: compact ? 78 : 126,
     control: <BlockSelect editor={editor} />,
     overflow: (
       <DropdownMenuSub>
@@ -294,7 +385,8 @@ export function EditorToolbar({
   });
   groups.push({
     label: "Font family",
-    width: 130,
+    section: "font",
+    width: 134,
     control: <FontSelect editor={editor} />,
     overflow: (
       <DropdownMenuSub>
@@ -316,6 +408,7 @@ export function EditorToolbar({
   });
   groups.push({
     label: "Font size",
+    section: "size",
     width: 100,
     control: <FontSizeControl editor={editor} />,
     overflow: (
@@ -339,13 +432,14 @@ export function EditorToolbar({
       </DropdownMenuSub>
     ),
   });
-  ["Bold", "Italic", "Underline"].forEach(addAction);
+  for (const label of ["Bold", "Italic", "Underline"]) addAction("text", label);
   for (const [kind, label, Icon] of [
     ["color", "Text colour", Palette],
     ["backgroundColor", "Highlight colour", Highlighter],
   ] as const)
     groups.push({
       label,
+      section: "text",
       width: 34,
       control: (
         <IconButton
@@ -354,19 +448,61 @@ export function EditorToolbar({
           label={label}
           aria-haspopup="dialog"
           aria-expanded={colour === kind}
-          onClick={() => setColour(kind)}
+          onClick={(event) => {
+            colourAnchor.current = event.currentTarget;
+            setColour(kind);
+          }}
         >
           <Icon aria-hidden="true" size={18} />
         </IconButton>
       ),
       overflow: (
-        <DropdownMenuItem onSelect={choose(() => setColour(kind))}>{label}</DropdownMenuItem>
+        <DropdownMenuItem
+          onSelect={choose(() => {
+            colourAnchor.current = moreRef.current;
+            setColour(kind);
+          })}
+        >
+          {label}
+        </DropdownMenuItem>
       ),
     });
-  addAction("Link");
-  addAction("Insert image");
+  if (editor.isActive("table")) {
+    const items = tableCommands(editor).map(([label, run]) => (
+      <DropdownMenuItem key={label} onSelect={choose(run)}>
+        {label}
+      </DropdownMenuItem>
+    ));
+    groups.push({
+      label: "Table",
+      section: "table",
+      width: 34,
+      control: dropdown("Table", Table2, items),
+      overflow: (
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger>Table</DropdownMenuSubTrigger>
+          <DropdownMenuSubContent>{items}</DropdownMenuSubContent>
+        </DropdownMenuSub>
+      ),
+    });
+  }
+  addAction("insert", "Link");
+  if (comment)
+    groups.push({
+      label: "Add comment",
+      section: "insert",
+      width: 34,
+      control: <CommentButton label="Add comment" {...comment} />,
+      overflow: (
+        <DropdownMenuItem disabled={!!comment.reason} onSelect={choose(comment.run)}>
+          Add comment
+        </DropdownMenuItem>
+      ),
+    });
+  addAction("insert", "Insert image");
   groups.push({
     label: "Text alignment",
+    section: "paragraph",
     width: 34,
     control: dropdown("Text alignment", AlignLeft, align.map(menuAction)),
     overflow: (
@@ -378,6 +514,7 @@ export function EditorToolbar({
   });
   groups.push({
     label: "Line and paragraph spacing",
+    section: "paragraph",
     width: 34,
     control: dropdown(
       "Line and paragraph spacing",
@@ -393,7 +530,7 @@ export function EditorToolbar({
       </DropdownMenuSub>
     ),
   });
-  ["Checklist", "Bulleted list", "Numbered list"].forEach(addAction);
+  for (const label of ["Checklist", "Bulleted list", "Numbered list"]) addAction("lists", label);
   for (const [label, direction, Icon] of [
     ["Decrease indent", -1, IndentDecrease],
     ["Increase indent", 1, IndentIncrease],
@@ -403,6 +540,7 @@ export function EditorToolbar({
     };
     groups.push({
       label,
+      section: "lists",
       width: 34,
       control: (
         <IconButton
@@ -418,19 +556,21 @@ export function EditorToolbar({
       overflow: <DropdownMenuItem onSelect={choose(run)}>{label}</DropdownMenuItem>,
     });
   }
-  addAction("Clear formatting");
-  // Controls keep their order but leave for More by priority: print and zoom go first
-  // (phones pinch to zoom), so the Block type control stays on the bar on a phone.
-  const ranked = [
-    ...groups.filter((group) => !OVERFLOW_FIRST.has(group.label)),
-    ...groups.filter((group) => OVERFLOW_FIRST.has(group.label)),
-  ];
-  let used = modeControl ? 206 : 76;
-  // At the smallest widths the primary undo buttons still fit beside the overflow trigger.
-  const shown = new Set(ranked.slice(0, 2).map((group) => group.label));
+  addAction("clear", "Clear formatting");
+  // Controls keep their order on the bar and leave for More from the end of PRIORITY.
+  const button = touch ? 40 : 34;
+  const size = (group: (typeof groups)[number]) => (group.width === 34 ? button : group.width);
+  const ranked = groups.toSorted((a, b) => PRIORITY.indexOf(a.label) - PRIORITY.indexOf(b.label));
+  const shown = new Set<string>();
+  let used = button + (modeControl ? (compact ? button : 134) : 0);
   for (const group of ranked) {
-    used += group.width;
-    if (used > width) break;
+    const divider =
+      compact || ranked.some((other) => shown.has(other.label) && other.section === group.section)
+        ? 0
+        : DIVIDER;
+    used += size(group) + divider;
+    // Undo and the paragraph style stay whatever the width.
+    if (used > width && shown.size >= 2) break;
     shown.add(group.label);
   }
   const visible = groups.filter((group) => shown.has(group.label));
@@ -472,24 +612,20 @@ export function EditorToolbar({
         }
       }}
     >
-      <IconButton
-        variant="ghost"
-        size="icon-sm"
-        label={outline ? "Hide outline" : "Show outline"}
-        aria-pressed={outline}
-        data-docs-outline-toggle=""
-        onClick={toggleOutline}
-      >
-        <PanelLeft aria-hidden="true" size={18} />
-      </IconButton>
-      {visible.map((group) => (
-        <div className="docs-toolbar-control" key={group.label}>
+      {visible.map((group, index) => (
+        <div
+          className="docs-toolbar-control"
+          data-section-start={
+            (index > 0 && visible[index - 1]?.section !== group.section) || undefined
+          }
+          key={group.label}
+        >
           {group.control}
         </div>
       ))}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <IconButton variant="ghost" size="icon-sm" label="More formatting">
+          <IconButton variant="ghost" size="icon-sm" label="More formatting" ref={moreRef}>
             <MoreHorizontal aria-hidden="true" />
           </IconButton>
         </DropdownMenuTrigger>
@@ -506,25 +642,11 @@ export function EditorToolbar({
           {actions
             .filter(
               (action) =>
-                !shown.has(action.label) && !groups.some((group) => group.label === action.label),
+                !ELSEWHERE.has(action.label) &&
+                !align.includes(action) &&
+                !groups.some((group) => group.label === action.label),
             )
             .map(menuAction)}
-          {editor.isActive("table") && (
-            <>
-              <DropdownMenuSeparator />
-              <DropdownMenuLabel>Table</DropdownMenuLabel>
-              {tableCommands(editor).map(([label, run]) => (
-                <DropdownMenuItem
-                  key={label}
-                  onSelect={choose(() => {
-                    run();
-                  })}
-                >
-                  {label}
-                </DropdownMenuItem>
-              ))}
-            </>
-          )}
           {editor.isActive("image") && (
             <>
               <DropdownMenuSeparator />
@@ -556,7 +678,14 @@ export function EditorToolbar({
         </DropdownMenuContent>
       </DropdownMenu>
       {modeControl}
-      {colour && <ColourPopover editor={editor} kind={colour} close={() => setColour(null)} />}
+      {colour && (
+        <ColourPopover
+          editor={editor}
+          kind={colour}
+          anchor={colourAnchor}
+          close={() => setColour(null)}
+        />
+      )}
     </div>
   );
 }

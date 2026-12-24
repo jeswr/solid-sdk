@@ -106,9 +106,20 @@ const config: NextConfig = {
       config.optimization.splitChunks.cacheGroups.phoneShared = {
         name: "phone-shared",
         chunks: "all",
-        minChunks: 40,
+        minChunks: 12,
         enforce: true,
         priority: 5,
+      };
+      // The same for small modules that fewer chunks share. Larger ones keep chunks of their own:
+      // every screen loads this file, so it must not collect what only some apps need.
+      config.optimization.splitChunks.cacheGroups.phoneSmall = {
+        name: "phone-small",
+        chunks: "all",
+        minChunks: 12,
+        enforce: true,
+        priority: 4,
+        type: /^javascript/,
+        test: (module: { size(): number }) => module.size() <= 8000,
       };
       config.plugins.push(
         new webpack.IgnorePlugin({

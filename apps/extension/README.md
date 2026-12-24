@@ -1,9 +1,11 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
+<!-- AUTHORED-BY Claude Opus 5.6 -->
 # Solid Browser Extension
 
-A Manifest V3 browser extension that brings **Solid sign-in to the browser itself**. It
+A Manifest V3 browser extension that **saves pages to your own pod** and brings **Solid
+sign-in to the browser itself**. [Saving](#saving-a-page) works on any page. For Solid apps it
 injects a `window.solid` consent stub into every page (`login`, `requestAccess`, and `disconnect`).
 Explicit origin consent adds DPoP-authenticated `fetch`, the bound profile's `webId`,
 and class-management APIs. The toolbar account menu shows the signed-in WebID's avatar. The UI is built with
@@ -16,6 +18,53 @@ and the rest of the [@jeswr Solid app suite](https://github.com/jeswr).
 > `resolveClass` are implemented. Class resolution merges SAI registrations and Solid Type
 > Indexes, then checks candidates with bounded SHACL member sampling. The built-in
 > `pim:Storage` class gives whole-pod access; offline write queues remain a follow-up.
+
+## Saving a page
+
+A signed-in person can save the page they are on from the toolbar popup, the side panel, the
+right-click menu (page, link or selected text) or **Alt+Shift+S**. Each opens a short form to
+check first; nothing is written until **Save** is pressed.
+
+| Saved as | When offered | Written by | Shown in the Suite |
+|---|---|---|---|
+| Bookmark | Always | `@jeswr/solid-bookmark` | Bookmarks |
+| Recipe | The page has a schema.org `Recipe` in JSON-LD | `@jeswr/solid-recipe` | Recipes |
+| Event | The page has a schema.org `Event` in JSON-LD | the Suite calendar's repository and model | Calendar |
+
+Events go to the Calendar, not to `@jeswr/solid-events`, because that package describes
+events a person hosts and invites others to. Folder, format, Type Index entry and the check that
+the folder is private are the packages' own. The form says when the page is already saved,
+which is best effort: it reads at most 2,000 entries, 8 seconds at a time and remembering what it
+has read, skips pods whose server chooses its own folder addresses, and never blocks a first save.
+**Undo** deletes the new resource with `If-Match`, so one that has changed since is left alone, and
+leads back to the same form with its edits.
+
+The form always says who can see the save. A calendar may be shared, so its readers are read from
+the pod (the calendar and its events folder) when the form opens and again at the save, which stops
+if more people can see it than the form said. Only a calendar nobody else can see is chosen for the
+person; otherwise they pick. "My calendar" is created only when the pod has no calendar, not when
+one could not be loaded.
+
+When a write leaves without a usable answer, or the worker stops, the form says that the save can't
+be confirmed and looks in the pod before offering to save again.
+
+How it stays safe (`src/background/save/`):
+
+- `extract.ts` reads the page once, in the isolated world, when the person asks. It takes the
+  description, the selection and at most 20 JSON-LD blocks (200 KB each, 500 KB together).
+  It changes nothing in the page and sends it nothing, so a page cannot start a save or
+  see one.
+- `details.ts` treats all of that as hostile text: bounded, stripped of control and
+  direction-override characters, never rendered as HTML, never fetched.
+- `address.ts` accepts only http(s) addresses without a user name or password. It drops
+  campaign parameters (`utm_*`, `gclid`, `fbclid` and similar) and `#:~:text=`, nothing else.
+- `worker.ts` accepts messages only from the popup, side panel and save window, in a top frame,
+  as attested by Chrome. `library.ts` checks every field again before writing, create-only.
+- `pod.ts` sends requests through `core/authenticated-fetch.ts`, to the account's own pod
+  origins plus the storage its profile lists, never the token endpoint or cleartext.
+
+Chrome hides its own pages, the web store and other extensions from extensions, so those cannot
+be saved. PDFs and pages that refuse the reader can still be saved as a bookmark.
 
 ## Architecture
 
@@ -120,6 +169,14 @@ patch leaves those bodies on native fetch.
 
 ## Auth + session
 
+- **Sign-in by provider:** the form (`src/popup/sign-in-form.ts`) offers the Suite's providers
+  (`@jeswr/pod-auth/directory`) or takes a provider or account address. With only a provider,
+  the ID token names the account. `verifyClaimedAccount` (`src/background/sign-in-address.ts`)
+  then reads that account's own profile and stops unless it lists the provider in
+  `solid:oidcIssuer`, before any session is stored. Otherwise any site could sign someone in
+  as an account it does not run. Providers, their endpoints and the account must use https,
+  except on this computer. `SOLID_SIGN_IN` is accepted only from extension contexts; a page's
+  `solid.login()` still names an account.
 - **Login:** Solid-OIDC **authorization-code + PKCE + DPoP**, driven by
   `chrome.identity.launchWebAuthFlow` (a service worker has no `window`). The WebID's
   `solid:oidcIssuer` is resolved by **proper RDF parsing** (N3.js, not regex). The extension's
@@ -160,26 +217,33 @@ The worker API accepts the following messages **only from browser-attested exten
 | Message | Fields |
 |---|---|
 | `SOLID_PROFILES_LIST` | none |
-| `SOLID_PROFILE_ADD` | `webId` (interactive login; keeps the existing default) |
+| `SOLID_PROFILE_ADD` | `address`, a provider or an account address (interactive login; keeps the existing default unless a website added it) |
 | `SOLID_PROFILE_RENAME` | `profileId`, `label` |
 | `SOLID_PROFILE_REMOVE` | `profileId` |
 | `SOLID_PROFILE_SET_DEFAULT` | `profileId` |
 
-A successful `SOLID_LOGIN` from the popup or side panel selects the logged-in profile as default.
-`window.solid.login()` from a page never changes an existing default: it needs a user action, is
-limited to three requests per site per minute, and first opens an extension window
-(`src/login/`) naming the site and the full account address. Nothing is fetched until the user
-continues, and the page gets the same message for every later failure. Account addresses and
-provider endpoints must use `https:` (or loopback `http:`). An account is stored only when the
-ID token is signed with a key published by the provider listed in the account's profile, is current,
-and names this client, this sign-in's nonce and the requested account.
+A `SOLID_LOGIN` or `SOLID_SIGN_IN` from the popup or side panel selects the logged-in profile as
+default. `window.solid.login()` from a page needs a user action, is limited to three requests per
+site per minute, and first opens an extension window (`src/login/`) naming the site and the full
+account address. Nothing is fetched until the user continues, and the page gets the same message
+for every later failure. It never changes an existing default the person chose: a new account is
+marked `addedByPage`, the save form never preselects it, and the person's next own account replaces
+it as the default. The mark goes when the person signs in to that account from the extension or
+sets it as the default.
+
+Account addresses and provider endpoints must use `https:` (or loopback `http:`). An account is
+stored only when the ID token is signed with the provider's published keys, is current, and names
+this client and this sign-in's nonce. When the sign-in started from an account, the token must name
+exactly that account and the provider comes from its profile. When it started from a provider, the
+profile of the account in the token is fetched and must list that provider.
+
 The provider's answer must also name that provider in `iss` (RFC 9207) before its code is sent to
 the token endpoint. An answer with another `iss` is always refused, and one without `iss` is refused
 unless the issuer is on the built-in list in `src/background/core/authorization-response.ts`. That
 list is empty: Community Solid Server, and Node Solid Server with `@solid/oidc-op` 0.12.1 or later,
 send `iss`; no provider has been confirmed to need an entry. Each sign-in request gets 15 seconds
 to finish, and sign-ins don't wait for each other. Re-login updates
-only the same WebID. Removing the default selects the oldest survivor; an empty store has no
+only the same WebID. Removing the default selects the oldest survivor the person added, if any; an empty store has no
 default. Per-origin bindings and the consent profile picker are implemented. `requestAccess`
 requires a click, opens extension-owned consent, and shows the selected profile's pinned class targets.
 Approved class grants nest under `{origin, profileId, scope: {pods, classes}, createdAt, expiresAt}`.
@@ -196,11 +260,15 @@ dynamic client registration without probing the hosted document. `document` uses
 published URL and fails sign-in if the document cannot be fetched or does not
 self-reference; it never silently registers a different client. Malformed settings fail
 closed. A page-declared Client ID Document keeps precedence in either mode.
+It is under **Advanced** on the settings page.
 
-The setting is changed on the extension's **settings page** (`src/options/`, the manifest's
+The settings page also holds what every save starts with (whether to offer recipes and events,
+and tags to add) and shows the keyboard shortcut, which Chrome lets people change. The client
+setting is changed on the extension's **settings page** (`src/options/`, the manifest's
 `options_ui`). Open it with the **Settings** button at the foot of the popup or side panel,
 or from the extension's entry on `chrome://extensions`. Only that page can change the mode:
-the worker accepts `SOLID_SETTINGS_GET` and `SOLID_SETTINGS_SET_CLIENT_ID_MODE` only when
+the worker accepts `SOLID_SETTINGS_GET`, `SOLID_SETTINGS_SET_CLIENT_ID_MODE` and
+`SOLID_SETTINGS_SET_SAVE_DEFAULTS` only when
 Chrome attests the settings document itself as the sender, so a web page, a content script,
 another extension, and the popup, side panel and consent window are all refused. A change
 applies to the next sign-in; accounts that are already signed in keep the client identity
@@ -215,9 +283,10 @@ identity. Until then keep the default, `dcr`.
 
 The `chrome.action` icon is rendered (off-DOM, `OffscreenCanvas`) to the signed-in WebID's
 **avatar** — the profile photo (circular crop) or coloured initials — with a green status
-badge. The **popup is the account UI**: `@jeswr/solid-elements`' `jeswr-account-menu` +
-`jeswr-theme-toggle`, a recent-accounts affordance, a pod shortcut, a "restoring" state, and
-a **first-run pin nudge** (extensions can't self-pin). Light/dark themes the popup chrome and
+badge. The **popup** leads with saving the current page, then the account
+(`@jeswr/solid-elements`' `jeswr-account-menu`), **Open my pod** (the Suite's file browser) and the
+folded account list. Signed out, it shows only the sign-in form. It also has
+`jeswr-theme-toggle`, a "restoring" state, and a **first-run pin nudge** (extensions can't self-pin). Light/dark themes the popup chrome and
 the web components in lockstep via the app-shell OKLCH tokens. A **Settings** button at the
 foot of the popup and the side panel opens the settings page (`chrome.runtime.openOptionsPage()`);
 it is available signed in or out.
@@ -226,10 +295,10 @@ it is available signed in or out.
 
 For users who want the account UI to **stay open** as they browse (vs the ephemeral popup),
 the extension also ships an MV3 **side panel** (`sidepanel/sidepanel.html`). It renders the
-**identical** signed-in/signed-out surface as the popup — the SAME `@jeswr/solid-elements`
-components driven by the SAME token-free `MessageBridgeLoginController` seam — via the shared
-`mountAccountSurface()` (`src/popup/account-surface.ts`), so there is exactly one copy of the
-view-switching + auth-bridge logic. Both surfaces also share the profile controls. **Open it** by right-clicking the
+same account surface as the popup through the shared `mountAccountSurface()`
+(`src/popup/account-surface.ts`) and the same save form (`src/save/save-form.ts`), which opens
+when **Save this page** is pressed because the page behind the panel can change. Both surfaces
+also share the profile controls. **Open it** by right-clicking the
 toolbar icon → **"Open Solid side panel"** (a left-click still opens the quick popup; Chrome
 ignores open-on-action-click while a `default_popup` is set, so both surfaces coexist via the
 context-menu entry).
