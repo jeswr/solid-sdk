@@ -53,6 +53,7 @@ import {
 } from "./pinned-transport.js";
 import {
   cancelBody,
+  isOpaqueRedirect,
   isRedirect,
   normalizeRequest,
   rewriteInitForRedirect,
@@ -484,6 +485,13 @@ class SsrfGuard {
         throw new SsrfError(`Fetch failed for ${sanitizeUrl(currentUrl)}: ${message(cause)}`);
       }
 
+      if (isOpaqueRedirect(res)) {
+        // It has no body or headers to check, and a status 0 response cannot be rebuilt.
+        if (redirectMode === "manual") return res;
+        throw new SsrfError(
+          `Redirect refused for ${sanitizeUrl(currentUrl)} (this runtime hides its target).`,
+        );
+      }
       if (!isRedirect(res.status) || redirectMode === "manual") {
         return await this.finalize(res, currentUrl, controller, dispatchInit.method);
       }

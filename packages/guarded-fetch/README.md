@@ -134,6 +134,9 @@ their body size and total deadline enforced. Compositions such as
 guard check every hop; `refuseRedirects(nodeGuardedFetch)` sees and refuses the first
 redirect. Underlying transports must honour `redirect: "manual"`.
 
+Browsers hide the target of a manual redirect, so there no hop can be checked: `follow` and
+`error` both reject with `SsrfError`/`PodScopeError`, and `manual` returns the opaque response.
+
 An absent or undefined init `redirect` inherits the captured Request's mode.
 Guard-generated transport and DNS errors keep sanitised message diagnostics and discard
 raw causes, which can contain credentials in their stacks or custom properties.
