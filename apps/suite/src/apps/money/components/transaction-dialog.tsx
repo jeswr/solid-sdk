@@ -172,6 +172,13 @@ export function TransactionDialog({
   const others = money.accounts.filter(
     (row) => row.id !== from?.id && row.currency === from?.currency,
   );
+  // A payment moves only between accounts in its own currency. A bank wrote an imported one down
+  // for its account, where the next statement would bring it back.
+  const accounts = !transaction
+    ? money.accounts
+    : transaction.derivedFrom || !money.accounts.some((row) => row.id === transaction.account)
+      ? []
+      : money.accounts.filter((row) => row.currency === transaction.currency);
   const describe = (name: string) => {
     setValue("description", name, { shouldValidate: Boolean(errors.description) });
     // A name used before brings its category, until the person picks one.
@@ -182,8 +189,11 @@ export function TransactionDialog({
     setValue("category", match?.category ?? "");
   };
   // Mounted afresh each time, so it holds both sides as they were when it was opened.
-  if (transaction && isTransfer(transaction))
-    return open ? <TransferDialog transaction={transaction} onOpenChange={onOpenChange} /> : null;
+  // It may have become a transfer since, such as by a save whose answer was lost.
+  const stored = transaction && money.transactions.find((row) => row.id === transaction.id);
+  const transfer = [transaction, stored].find((row) => row && isTransfer(row));
+  if (transfer)
+    return open ? <TransferDialog transaction={transfer} onOpenChange={onOpenChange} /> : null;
   if (transaction && money.unnamedTransfers?.includes(transaction.id))
     return open ? (
       <UnnamedTransferDialog transaction={transaction} onOpenChange={onOpenChange} />
@@ -194,7 +204,7 @@ export function TransactionDialog({
       message: `Deleted “${titleOf(row)}”`,
       write: async () => {
         const deleted = await deleteTransaction(money.session, row);
-        return deleted && [{ rows: [deleted.row], turtle: deleted.turtle }];
+        return deleted && [{ rows: [deleted.row], ...deleted }];
       },
       after: (rows) => others(rows),
       // The same record comes back, so a link to it works again.
@@ -204,8 +214,9 @@ export function TransactionDialog({
   };
   const submit = async (input: Entry) => {
     const chosen = money.accounts.find((row) => row.id === input.account);
-    // An edit stays in its own account and currency, also when that account can't be read.
-    const own = transaction ? { id: transaction.account, currency: transaction.currency } : chosen;
+    // An edit keeps its currency, and its account unless another was chosen, also when that
+    // account can't be read.
+    const own = transaction ? { id: input.account, currency: transaction.currency } : chosen;
     if (!own)
       return setError("account", {
         message: "Money can't read that account right now. Choose another one, or try again later.",
@@ -262,6 +273,8 @@ export function TransactionDialog({
     }
     if (!saved || request !== generation.current) return;
     if (transaction) {
+      // It may be gone from the list it was opened in.
+      if (own.id !== transaction.account && chosen) toast.success(`Moved to ${chosen.label}`);
       if (input.category) alwaysFile(transaction, input.category);
     } else {
       lastAccount.set(money.session, own.id);
@@ -294,7 +307,9 @@ export function TransactionDialog({
       discard={transaction ? "Discard your changes?" : "Discard this transaction?"}
       title={transaction ? "Edit transaction" : "Add transaction"}
       description={
-        transaction ? `In ${from?.label ?? "your account"}.` : "Money you spent, received or moved."
+        transaction
+          ? `In ${money.accounts.find((row) => row.id === transaction.account)?.label ?? "your account"}.`
+          : "Money you spent, received or moved."
       }
       initialFocus={transaction ? undefined : `${id}-amount`}
     >
@@ -374,12 +389,12 @@ export function TransactionDialog({
           </>
         )}
         <div className="mon-two-fields">
-          {!transaction && kind !== "transfer" && money.accounts.length > 1 && (
+          {kind !== "transfer" && accounts.length > 1 && (
             <MoneySelect
               label="Account"
               value={watch("account") ?? ""}
               onChange={(value) => setValue("account", value)}
-              options={money.accounts.map((row) => ({ value: row.id, label: row.label }))}
+              options={accounts.map((row) => ({ value: row.id, label: row.label }))}
             />
           )}
           <label htmlFor={`${id}-date`}>
@@ -391,6 +406,9 @@ export function TransactionDialog({
           Note (optional)
           <Input id={`${id}-note`} {...register("note")} />
         </label>
+        {transaction?.derivedFrom && (
+          <p className="mon-hint">This came from a statement, so its account can&apos;t change.</p>
+        )}
         <FormErrors errors={errors} id={errorId} />
         <div className="mon-entry-actions">
           <Button

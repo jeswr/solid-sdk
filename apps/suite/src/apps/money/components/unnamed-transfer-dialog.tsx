@@ -33,18 +33,14 @@ export function UnnamedTransferDialog({
   const other = others.find((row) => row.id === account);
   const found = other ? possibleSides(money.transactions, transaction, other.id) : [];
   const unread = Boolean(money.incomplete?.transactions);
-  // One that fits is the likely answer; between several, only the person can say.
-  const side =
-    chosen || (found.length === 1 ? (found[0] as Transaction).id : found.length ? "" : ADD);
+  // The payment that was chosen can change or go meanwhile. Adding one instead is a new question.
+  const gone = Boolean(chosen) && chosen !== ADD && !found.some((row) => row.id === chosen);
+  const side = gone ? "" : chosen || (found.length ? "" : ADD);
   const save = async () => {
     if (!other) return setProblem(out ? "Choose where it went" : "Choose where it came from");
     if (!side) return setProblem(`Choose which payment in ${other.label} belongs to it`);
-    const match = found.find((row) => row.id === side);
-    if (
-      await money.mutate(() =>
-        nameTransfer(money.session, transaction, other.id, match ?? key.current),
-      )
-    ) {
+    const match = found.find((row) => row.id === side) ?? key.current;
+    if (await money.mutate(() => nameTransfer(money.session, transaction, other.id, match))) {
       onOpenChange(false);
       toast.success("Saved as a transfer");
     }
@@ -80,7 +76,9 @@ export function UnnamedTransferDialog({
             value={account}
             onChange={(value) => {
               setAccount(value);
-              setChosen("");
+              // One that fits is the likely answer; between several, only the person can say.
+              const [first, ...more] = possibleSides(money.transactions, transaction, value);
+              setChosen(first && !more.length ? first.id : "");
               setProblem("");
             }}
             options={others.map((row) => ({ value: row.id, label: row.label }))}
@@ -91,7 +89,7 @@ export function UnnamedTransferDialog({
             {out ? "went" : "came from"}.
           </p>
         )}
-        {other && found.length > 0 && (
+        {other && (found.length > 0 || gone) && (
           <MoneySelect
             label={`Its other side in ${other.label}`}
             placeholder="Choose a payment"
@@ -121,7 +119,15 @@ export function UnnamedTransferDialog({
                 `The two become one transfer. No balance changes, and it stops counting as ${out ? "spending" : "money in"}.`}
           </p>
         )}
-        <div role="alert">{problem && <p>{problem}</p>}</div>
+        <div role="alert">
+          {gone && (
+            <p>
+              The payment you chose has changed or isn&apos;t there any more. Choose its other side
+              again.
+            </p>
+          )}
+          {problem && !gone && <p>{problem}</p>}
+        </div>
         <div className="mon-entry-actions">
           <Button type="submit" disabled={money.saving || unread || !others.length}>
             Save transfer

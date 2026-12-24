@@ -42,7 +42,12 @@ import { MonthBars } from "./charts";
 import { saveCsv } from "./download";
 import { monthTitle } from "./format";
 import { Amount, amountText, CategorySelect, Modal, MoneySelect } from "./money-forms";
-import { focusMoneyHeading, IncompleteNotice, WithheldBalance } from "./money-states";
+import {
+  focusMoneyHeading,
+  IncompleteNotice,
+  SkippedNotice,
+  WithheldBalance,
+} from "./money-states";
 import { readOnly, TransactionList, useCategorise } from "./transaction-list";
 import { useUndoable } from "./undoable";
 
@@ -297,8 +302,10 @@ export function LedgerScreen({ accountId }: { accountId: string }) {
 
 /** What a category cost in each month, or nothing when it can't be added up exactly. */
 function categoryMonths(rows: readonly Transaction[], currency: string, today: string) {
+  const skipped: string[] = [];
   try {
-    return monthlyTotals(reportRows(rows, [], currency), currency, today);
+    const months = monthlyTotals(reportRows(rows, [], currency, false, skipped), currency, today);
+    return { months, skipped: skipped.length };
   } catch {
     return undefined;
   }
@@ -329,6 +336,7 @@ function LedgerView({
   const [showFilters, setShowFilters] = useState(false);
   const [choosing, setChoosing] = useState(false);
   const [history, setHistory] = useState(false);
+  const [historyChoice, setHistoryChoice] = useState("");
   const undoable = useUndoable();
   const incomplete = useIncompleteFigures();
   const selection = useSelection();
@@ -345,7 +353,13 @@ function LedgerView({
     const date = row.postingTime.slice(0, 10);
     return date >= start && date <= end;
   };
-  const rows: (Transaction & { runningBalance?: string })[] = account
+  /** Both sides of a transfer are stored; across accounts the list shows it once. */
+  const isSecondSide = (row: Transaction) =>
+    !account &&
+    owner === "all" &&
+    row.account === row.creditAccount &&
+    Boolean(row.debitAccount && known.has(row.debitAccount));
+  const matching: (Transaction & { runningBalance?: string })[] = account
     ? ledgerRows(account, money.transactions, ALWAYS, filters, money.categories)
         .filter(inPeriod)
         .reverse()
@@ -354,16 +368,10 @@ function LedgerView({
           (row) =>
             inPeriod(row) &&
             (owner === "all" || row.account === owner) &&
-            // Both sides of a transfer are listed; across accounts it is one event.
-            !(
-              owner === "all" &&
-              row.account === row.creditAccount &&
-              row.debitAccount &&
-              known.has(row.debitAccount)
-            ) &&
             matchesFilters(row, filters, money.categories),
         )
         .sort((a, b) => b.postingTime.localeCompare(a.postingTime) || b.id.localeCompare(a.id));
+  const rows = matching.filter((row) => !isSecondSide(row));
   const shown = rows.slice(0, limit);
   // The selection covers only rows in the current view.
   const visible = rows.map((row) => row.id).join("|");
@@ -390,23 +398,36 @@ function LedgerView({
         only && chosen.length === 1
           ? `Deleted “${titleOf(only)}”`
           : `Deleted ${items.length.toLocaleString()} transactions`,
+      count: chosen.length,
       write: () => deleteTransactions(money.session, items),
       after: others,
       undo: (deleted) => restoreRecords(money.session, deleted, SOME_RESTORED),
       before: (all) => [...others(all), ...gone],
     });
   };
-  const download = () =>
+  const download = () => {
+    // One row for each account, so that every account's rows add up and can be imported again.
+    const sides = new Set(
+      deletionItems(money.transactions, chosen)
+        .flat()
+        .map((row) => row.id),
+    );
+    const lines = chosen.length ? matching.filter((row) => sides.has(row.id)) : matching;
+    const listed = chosen.length || rows.length;
     void saveCsv(
       transactionsCsv(
-        chosen.length ? chosen : rows,
+        lines,
         money.accounts,
         money.categories,
         Boolean(account) && !incomplete.balances,
       ),
       csvFileName(account?.label ?? "transactions", today),
       incomplete.balances || Boolean(money.incomplete?.categories),
+      lines.length > listed
+        ? `Saved ${lines.length.toLocaleString()} rows for ${listed === 1 ? "1 transaction" : `${listed.toLocaleString()} transactions`}: a transfer has one for each of its accounts`
+        : undefined,
     );
+  };
   const unfiled = mine.filter((row) =>
     matchesFilters(row, { category: "uncategorised" }, money.categories),
   ).length;
@@ -447,8 +468,10 @@ function LedgerView({
           matchesFilters(row, { category }, money.categories),
       )
     : [];
-  const [historyCurrency] = reportCurrencies([], inCategory);
-  const months12 = historyCurrency ? categoryMonths(inCategory, historyCurrency, today) : undefined;
+  const historyCurrencies = reportCurrencies([], inCategory);
+  const historyCurrency =
+    historyCurrencies.find((currency) => currency === historyChoice) ?? historyCurrencies[0];
+  const past = historyCurrency ? categoryMonths(inCategory, historyCurrency, today) : undefined;
   return (
     <section className="mon-panel mon-ledger">
       <h2 className="sr-only">Transactions</h2>
@@ -554,7 +577,7 @@ function LedgerView({
               {unfiled} without a category
             </Button>
           )}
-          {months12 && (
+          {past && (
             <Button
               variant="ghost"
               size="sm"
@@ -592,12 +615,25 @@ function LedgerView({
           )}
         </div>
       </div>
-      {history && months12 && historyCurrency && (
+      {history && past && historyCurrency && (
         <div className="mon-ledger-history">
-          <MonthBars
-            months={months12}
+          {historyCurrencies.length > 1 && (
+            <MoneySelect
+              label="Currency"
+              value={historyCurrency}
+              onChange={setHistoryChoice}
+              options={historyCurrencies.map((currency) => ({ value: currency, label: currency }))}
+            />
+          )}
+          <SkippedNotice
+            count={past.skipped}
             currency={historyCurrency}
-            income={months12.some((row) => row.income.minor > 0)}
+            period="in this category"
+          />
+          <MonthBars
+            months={past.months}
+            currency={historyCurrency}
+            income={past.months.some((row) => row.income.minor > 0)}
             marked={(month) => month >= start.slice(0, 7) && month <= end.slice(0, 7)}
           />
         </div>

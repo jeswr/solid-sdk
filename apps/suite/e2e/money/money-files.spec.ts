@@ -50,7 +50,14 @@ test("the list downloads as a table, and goes back in as duplicates", async ({ p
   expect(file.name).toBe("money-transactions-2026-11-01.csv");
   const text = await readFile(file.path, "utf8");
   expect(text.startsWith("\uFEFFDate,Account,Payee,Category,Amount,Currency,")).toBe(true);
-  expect(text.trimEnd().split("\r\n").length).toBe(count + 1);
+  // A transfer is one line in the list and a row for each of its accounts in the file.
+  const lines = text.trimEnd().split("\r\n").length - 1;
+  expect(lines).toBeGreaterThan(count);
+  await expect(
+    page.getByText(
+      `Saved ${lines.toLocaleString("en-GB")} rows for ${count.toLocaleString("en-GB")} transactions`,
+    ),
+  ).toBeVisible();
   await page.goto("/money/import");
   await choose(page, "Import into account", "Current account · GBP");
   await page.getByLabel("Statement file").setInputFiles({
@@ -95,6 +102,44 @@ test("a payment is found by its amount, and a category shows its months", async 
     page.getByRole("list", { name: "Money by month", exact: true }).getByRole("button"),
   ).toHaveCount(6);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test("a card is compared by what is owed", async ({ page }) => {
+  await page.goto("/money/accounts");
+  await page
+    .getByRole("main")
+    .getByRole("link", { name: "Everyday card", exact: true })
+    .first()
+    .click();
+  await page.getByRole("button", { name: "Compare with your bank", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Compare with your bank", exact: true });
+  await dialog.getByRole("textbox", { name: /^What you owe/ }).fill("12.34");
+  await expect(dialog.getByRole("status")).toContainText("You owe £12.34.");
+  await dialog.getByRole("radio", { name: "In credit", exact: true }).check();
+  await expect(dialog.getByRole("status")).toContainText("You are £12.34 in credit.");
+  await dialog.getByRole("radio", { name: "I owe this", exact: true }).check();
+  await dialog.getByRole("button", { name: "Correct the opening balance", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText("Current balance -£12.34")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test("a payment is moved to another account", async ({ page }) => {
+  await page.goto("/money/transactions");
+  await page.getByRole("button", { name: "Add transaction", exact: true }).first().click();
+  const add = page.getByRole("dialog", { name: "Add transaction", exact: true });
+  await add.getByLabel(/^Amount/).fill("4.56");
+  await add.getByRole("combobox", { name: "Paid to", exact: true }).fill("Moved kiosk");
+  await add.getByRole("button", { name: "Add transaction", exact: true }).click();
+  await expect(add).toBeHidden();
+  const row = rows(page).filter({ hasText: "Moved kiosk" });
+  await row.locator(".mon-row-open").click();
+  const edit = page.getByRole("dialog", { name: "Edit transaction", exact: true });
+  await edit.getByRole("combobox", { name: "Account", exact: true }).click();
+  await page.getByRole("option", { name: "Savings", exact: true }).click();
+  await edit.getByRole("button", { name: "Save changes", exact: true }).click();
+  await expect(page.getByText("Moved to Savings", { exact: true })).toBeVisible();
+  await expect(row).toContainText("Savings");
 });
 
 test("an account is compared with the bank and its opening balance put right", async ({ page }) => {

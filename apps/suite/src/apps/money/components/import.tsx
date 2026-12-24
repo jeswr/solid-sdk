@@ -47,6 +47,7 @@ export function ImportScreen() {
   const params = useSearchParams();
   const [accountId, setAccountId] = useState(params.get("account") ?? money.accounts[0]?.id ?? "");
   const account = money.accounts.find((a) => a.id === accountId);
+  const names = accountNames(money.accounts);
   const [step, setStep] = useState<Step>("choose");
   const [add, setAdd] = useState(false);
   const [file, setFile] = useState<{ name: string; text: string; format: "csv" | "ofx" }>();
@@ -90,7 +91,7 @@ export function ImportScreen() {
     id: string,
   ): CsvOptions => {
     const { only: _only, ...rest } = next;
-    const name = accountNames(money.accounts).get(id);
+    const name = names.get(id);
     return from && name && from.fileAccounts.length > 1 && from.fileAccounts.includes(name)
       ? { ...rest, only: { column: from.accountColumn, value: name } }
       : rest;
@@ -182,6 +183,11 @@ export function ImportScreen() {
       if (request === generation.current) setBusy(false);
     }
   };
+  const mappedRows = (options.hasHeader === false ? mapping?.rows : mapping?.rows.slice(1))?.filter(
+    (row) => !options.only || cellText(row[options.only.column] ?? "") === options.only.value,
+  );
+  const transferColumn = options.hasHeader === false ? -1 : (mapping?.transferColumn ?? -1);
+  const transfers = mappedRows?.filter((row) => Boolean(row[transferColumn]?.trim())).length ?? 0;
   const active = ["choose", "map", "preview", "import", "done"].indexOf(step);
   const columnOptions = (optional: boolean) => [
     ...(optional ? [{ value: "none", label: "Not mapped" }] : []),
@@ -257,7 +263,8 @@ export function ImportScreen() {
                   onChange={chooseAccount}
                   options={money.accounts.map((a) => ({
                     value: a.id,
-                    label: `${a.label} · ${a.currency}`,
+                    // As in a file downloaded from here, so that two of one name can be told apart.
+                    label: `${names.get(a.id)} · ${a.currency}`,
                   }))}
                 />
                 <Button variant="outline" onClick={() => setAdd(true)}>
@@ -420,6 +427,15 @@ export function ImportScreen() {
                 </p>
               </>
             )}
+            {transfers > 0 && (
+              <p className="mon-hint">
+                {transfers === 1
+                  ? "1 row is one side"
+                  : `${transfers.toLocaleString()} rows are sides`}{" "}
+                of transfers between your accounts. They come in as ordinary payments, so they count
+                as spending or money in.
+              </p>
+            )}
             <h3>Sample preview</h3>
             {balanceColumn !== "none" && (
               <p className="mon-hint">
@@ -439,26 +455,19 @@ export function ImportScreen() {
                 </tr>
               </thead>
               <tbody>
-                {(options.hasHeader === false ? mapping.rows : mapping.rows.slice(1))
-                  .filter(
-                    (row) =>
-                      !options.only ||
-                      cellText(row[options.only.column] ?? "") === options.only.value,
-                  )
-                  .slice(0, 3)
-                  .map((row, index) => (
-                    <tr key={String(index)}>
-                      <td>{row[Number(options.columns.date)]}</td>
-                      <td>{row[Number(options.columns.description)]}</td>
-                      <td>{row[Number(options.columns.amount ?? options.columns.debit)]}</td>
-                      <td>
-                        {options.columns.credit === undefined
-                          ? "—"
-                          : row[Number(options.columns.credit)]}
-                      </td>
-                      {balanceColumn !== "none" && <td>{row[Number(balanceColumn)]}</td>}
-                    </tr>
-                  ))}
+                {mappedRows?.slice(0, 3).map((row, index) => (
+                  <tr key={String(index)}>
+                    <td>{row[Number(options.columns.date)]}</td>
+                    <td>{row[Number(options.columns.description)]}</td>
+                    <td>{row[Number(options.columns.amount ?? options.columns.debit)]}</td>
+                    <td>
+                      {options.columns.credit === undefined
+                        ? "—"
+                        : row[Number(options.columns.credit)]}
+                    </td>
+                    {balanceColumn !== "none" && <td>{row[Number(balanceColumn)]}</td>}
+                  </tr>
+                ))}
               </tbody>
             </table>
             <div className="mon-wizard-actions">
