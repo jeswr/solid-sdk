@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+import { strToU8, zipSync } from "fflate";
 import { beforeEach, expect, it, vi } from "vitest";
-import { NoteMoveBlockedError } from "../src/apps/notes/lib/model/errors";
 import type { StoredNote } from "../src/apps/notes/lib/model/store";
 import { act, click, deferred, h, key, mount } from "./drive-ui-dom";
 
@@ -60,7 +60,12 @@ type Prefs = { pinned: string[]; colours: Record<string, string> };
 let prefs: Prefs;
 const loadedList = () => ({ data: [], error: undefined });
 const create = () => (mocks.context.store as { create: ReturnType<typeof vi.fn> }).create;
-const archive = () => (mocks.context.store as { archive: ReturnType<typeof vi.fn> }).archive;
+const origin = (extra: object = {}) => ({
+  created: undefined,
+  updated: undefined,
+  archived: false,
+  ...extra,
+});
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -71,12 +76,10 @@ beforeEach(() => {
       { ...stored("Binned"), body: "<p>x</p>", location: "trashed" },
     ],
     store: {
-      create: vi.fn(async (input: { title: string }) => stored(input.title)),
-      archive: vi.fn(async (note: StoredNote) => ({
-        ...note,
-        url: note.url.replace("/notes/", "/notes/archive/"),
-        location: "archived",
-      })),
+      create: vi.fn(async (input: { title: string }, { archived }: { archived: boolean }) => {
+        const note = stored(input.title);
+        return archived ? { ...note, url: note.url.replace("/notes/", "/notes/archive/") } : note;
+      }),
     },
     updatePrefs: vi.fn((change: (value: Prefs) => Prefs) => {
       prefs = change(prefs);
@@ -109,6 +112,8 @@ it("opens from the sidebar and imports a Takeout folder with pins, colours and a
       listContent: [{ text: "Milk", isChecked: true }],
       isPinned: true,
       color: "YELLOW",
+      createdTimestampUsec: 1600000000000000,
+      userEditedTimestampUsec: 1620062400000000,
       labels: [{ name: "Home" }],
       attachments: [{ filePath: "a.jpg", mimetype: "image/jpeg" }],
     }),
@@ -134,17 +139,17 @@ it("opens from the sidebar and imports a Takeout folder with pins, colours and a
   expect(text()).toContain("Takeout/Keep/Old.json: Already in Notes");
   expect(text()).toContain("Takeout/Keep/Broken.json: Not a Google Keep note");
   await click(button("Import 2 notes"));
-  expect(create()).toHaveBeenNthCalledWith(1, {
-    title: "Shopping",
-    body: expect.stringContaining("Milk"),
-    labels: ["Home"],
-  });
-  expect(create()).toHaveBeenNthCalledWith(2, {
-    title: "Ideas",
-    body: "<p>Plant beans</p>",
-    labels: [],
-  });
-  expect(archive()).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ title: "Ideas" }));
+  expect(create()).toHaveBeenNthCalledWith(
+    1,
+    { title: "Shopping", body: expect.stringContaining("Milk"), labels: ["Home"] },
+    origin({ created: "2020-09-13T12:26:40.000Z", updated: "2021-05-03T17:20:00.000Z" }),
+  );
+  // An archived note goes straight to the Archive.
+  expect(create()).toHaveBeenNthCalledWith(
+    2,
+    { title: "Ideas", body: "<p>Plant beans</p>", labels: [] },
+    origin({ archived: true }),
+  );
   // Pins and colours follow each note to its final (archived) address.
   expect(prefs.pinned).toHaveLength(2);
   expect(prefs.pinned[1]).toContain("/notes/archive/");
@@ -162,7 +167,7 @@ it("waits for every note list before checking for duplicates", async () => {
   const ui = await mount(h(KeepImportDialog, { open: true, close: vi.fn() }));
   expect(text()).toContain("Loading the notes you already have…");
   expect(button("Choose Keep folder").disabled).toBe(true);
-  expect(button("Choose note files").disabled).toBe(true);
+  expect(button("Choose ZIP or note files").disabled).toBe(true);
   mocks.context.archived = { data: undefined, error: new Error("403") };
   await ui.render(h(KeepImportDialog, { open: true, close: vi.fn() }));
   expect(text()).toContain("Couldn't load all of your notes");
@@ -173,16 +178,15 @@ it("waits for every note list before checking for duplicates", async () => {
   await click(button("Try again"));
   mocks.context.archived = loadedList();
   await ui.render(h(KeepImportDialog, { open: true, close: vi.fn() }));
-  expect(button("Choose note files").disabled).toBe(false);
+  expect(button("Choose ZIP or note files").disabled).toBe(false);
   await ui.unmount();
 });
 
-it("reports failures, retries only notes not yet in the pod, and notes archive failures", async () => {
+it("reports failures, and retries only notes not yet in the pod", async () => {
   const close = vi.fn();
   create().mockRejectedValueOnce(new Error("offline")).mockRejectedValueOnce(new Error("offline"));
-  archive().mockRejectedValueOnce(new Error("412"));
   const ui = await mount(h(KeepImportDialog, { open: true, close }));
-  await choose("Keep note files", [
+  await choose("Takeout ZIP or note files", [
     keepFile("A.json", { title: "A", textContent: "a", isArchived: true, color: "MAUVE" }),
     keepFile("B.json", { title: "B", textContent: "b" }),
     keepFile("C.json", { title: "C", textContent: "c", isArchived: true }),
@@ -190,14 +194,16 @@ it("reports failures, retries only notes not yet in the pod, and notes archive f
   expect(text()).toContain("1 note had a colour or link Notes can't use; the rest of it");
   await click(button("Import 3 notes"));
   expect(text()).toContain("Imported 1 note.");
-  expect(text()).toContain("1 note couldn't be moved to the Archive and is in Notes instead.");
   expect(text()).toContain("2 notes couldn't be saved to your pod.");
   // B reached the pod after all; only A is retried.
   mocks.context.notes = [{ ...stored("B"), body: "<p>b</p>" }];
   await ui.render(h(KeepImportDialog, { open: true, close }));
   await click(button("Try again"));
   expect(create()).toHaveBeenCalledTimes(4);
-  expect(create()).toHaveBeenLastCalledWith({ title: "A", body: "<p>a</p>", labels: [] });
+  expect(create()).toHaveBeenLastCalledWith(
+    { title: "A", body: "<p>a</p>", labels: [] },
+    origin({ archived: true }),
+  );
   expect(text()).toContain("Imported 1 note.");
   await click(button("Done"));
   expect(close).toHaveBeenCalledOnce();
@@ -208,7 +214,7 @@ async function startTwo(close: () => void) {
   const first = deferred<StoredNote>();
   create().mockReturnValueOnce(first.promise);
   const ui = await mount(h(KeepImportDialog, { open: true, close }));
-  await choose("Keep note files", [
+  await choose("Takeout ZIP or note files", [
     keepFile("A.json", { title: "A", textContent: "a" }),
     keepFile("B.json", { title: "B", textContent: "b" }),
   ]);
@@ -220,14 +226,14 @@ async function startTwo(close: () => void) {
 it("stops between notes from the Stop button and offers to import the rest", async () => {
   const { ui, first } = await startTwo(vi.fn());
   await click(button("Stop"));
-  expect(text()).toContain("Stopping after this note…");
+  expect(text()).toContain("Stopping after the notes being saved…");
   expect(button("Stop").disabled).toBe(true);
   await act(() => first.resolve(stored("A")));
   expect(create()).toHaveBeenCalledTimes(1);
   expect(text()).toContain("Imported 1 note.");
   expect(text()).toContain("Stopped with 1 note still to import.");
   await click(button("Import the rest"));
-  expect(create()).toHaveBeenLastCalledWith({ title: "B", body: "<p>b</p>", labels: [] });
+  expect(create()).toHaveBeenLastCalledWith({ title: "B", body: "<p>b</p>", labels: [] }, origin());
   expect(text()).toContain("Imported 1 note.");
   await ui.unmount();
 });
@@ -241,7 +247,7 @@ it("stops instead of closing when the dialog is dismissed mid-import", async () 
     ),
   );
   expect(close).not.toHaveBeenCalled();
-  expect(text()).toContain("Stopping after this note…");
+  expect(text()).toContain("Stopping after the notes being saved…");
   await act(() => first.resolve(stored("A")));
   expect(create()).toHaveBeenCalledTimes(1);
   expect(text()).toContain("Stopped with 1 note still to import.");
@@ -250,47 +256,55 @@ it("stops instead of closing when the dialog is dismissed mid-import", async () 
 
 it("handles empty choices, nothing to import, unreadable files and choosing again", async () => {
   const ui = await mount(h(KeepImportDialog, { open: true, close: vi.fn() }));
-  await choose("Keep note files", []);
+  await choose("Takeout ZIP or note files", []);
   expect(text()).toContain("Choose Keep folder");
-  await choose("Keep note files", [keepFile("Old.json", { title: "Old", textContent: "Kept" })]);
+  await choose("Takeout ZIP or note files", [
+    keepFile("Old.json", { title: "Old", textContent: "Kept" }),
+  ]);
   expect(text()).toContain("No notes to import from these files.");
   expect(button("Import").disabled).toBe(true);
   await click(button("Choose other files"));
   const broken = new File(["{}"], "Bad.json");
   Object.defineProperty(broken, "text", { value: () => Promise.reject(new Error("gone")) });
-  await choose("Keep note files", [broken]);
+  await choose("Takeout ZIP or note files", [broken]);
   expect(mocks.toast.error).toHaveBeenCalledWith(
     "Couldn't read those files. Try choosing them again.",
   );
-  expect(text()).toContain("Choose note files");
+  expect(text()).toContain("Choose ZIP or note files");
   await ui.unmount();
 });
 
-it("continues Keep import after a sharing refusal and reports the note with a Share action", async () => {
-  archive().mockImplementationOnce(async (note: StoredNote) => {
-    throw new NoteMoveBlockedError(note.url);
+it("imports a Takeout ZIP as it was downloaded, with its pictures", async () => {
+  const uploadImage = vi.fn(async (_file: Blob) => "https://pod.example/notes/media/a.jpg");
+  Object.assign(mocks.context.store as object, { uploadImage });
+  const json = (value: object) => strToU8(JSON.stringify(value));
+  const zip = zipSync({
+    "Takeout/archive_browser.html": strToU8("<html></html>"),
+    "Takeout/Tasks/Tasks.json": json({ title: "Not a note", kind: "tasks#taskLists" }),
+    "Takeout/Keep/Garden.json": json({
+      title: "Garden",
+      textContent: "Roses",
+      attachments: [{ filePath: "17a.jpeg", mimetype: "image/jpeg" }],
+      sharees: [{ isOwner: true, type: "WRITER", email: "someone@example.org" }],
+    }),
+    "Takeout/Keep/17a.jpg": new Uint8Array([0xff, 0xd8, 0xff, 0xe0]),
+    "Takeout/Keep/Garden.html": strToU8("<html></html>"),
   });
   const ui = await mount(h(KeepImportDialog, { open: true, close: vi.fn() }));
-  await choose("Keep note files", [
-    keepFile("A.json", {
-      title: "A",
-      textContent: "a",
-      isArchived: true,
-      isPinned: true,
-      color: "YELLOW",
-    }),
-    keepFile("B.json", { title: "B", textContent: "b", isArchived: true }),
+  await choose("Takeout ZIP or note files", [
+    new File([zip], "takeout-20261224.zip", { type: "application/zip" }),
   ]);
-  await click(button("Import 2 notes"));
-  expect(create()).toHaveBeenCalledTimes(2);
-  expect(archive()).toHaveBeenCalledTimes(2);
-  expect(text()).toContain("Imported 2 notes.");
-  expect(text()).toContain("1 note couldn't be moved to the Archive and is in Notes instead.");
-  expect(text()).toContain("Stop sharing this note before archiving or deleting it.");
-  const source = archive().mock.calls[0]?.[0] as StoredNote;
-  expect(prefs.pinned).toContain(source.url);
-  expect(prefs.colours[source.url]).toBe("yellow");
-  await click(button("Share"));
-  expect(mocks.context.openShare).toHaveBeenCalledExactlyOnceWith(source.url);
+  await vi.waitFor(() => expect(text()).toContain("1 note ready to import."));
+  await click(button("Import 1 note"));
+  await vi.waitFor(() => expect(text()).toContain("Imported 1 note."));
+  expect(uploadImage.mock.calls[0]?.[0]).toMatchObject({ size: 4, type: "image/jpeg" });
+  expect(create()).toHaveBeenCalledExactlyOnceWith(
+    {
+      title: "Garden",
+      body: '<p>Roses</p><img src="https://pod.example/notes/media/a.jpg" alt="">',
+      labels: [],
+    },
+    origin(),
+  );
   await ui.unmount();
 });

@@ -23,7 +23,6 @@ const { SharedNoteEditor } = await import("../src/apps/notes/components/shared-n
 const { SharedNotes } = await import("../src/apps/notes/components/shared-notes");
 
 async function fixture() {
-  
   const pod = createDemoPod({ root: "https://bob.example/" });
   const bob = createNotesStore({
     fetch: pod.fetch,

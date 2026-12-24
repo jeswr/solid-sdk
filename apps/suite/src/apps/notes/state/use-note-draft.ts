@@ -118,7 +118,7 @@ export function useNoteDraft(
     });
     setStatus(pending.get(note.url)?.status ?? "saved");
     if (!baseline.current.readOnly && pending.get(note.url)?.status !== "read-only")
-      void pending.recover?.(baseline.current, async (input) => {
+      void pending.recover?.(baseline.current, async (input = {}) => {
         const recovered = await (recovery.current?.(input) ?? store.create(input));
         if (!recovery.current) void callback.current(recovered);
         return recovered;

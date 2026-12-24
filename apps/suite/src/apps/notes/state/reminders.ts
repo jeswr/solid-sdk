@@ -26,6 +26,7 @@ export function offerReminderPermission(account: string): void {
     // The page flag still prevents repeated prompts when storage is unavailable.
   }
   toast("Get a notification when reminders are due?", {
+    description: "They come while Notes is open in a tab, also behind other windows.",
     duration: 10_000,
     action: {
       label: "Allow notifications",
@@ -42,15 +43,35 @@ export function useNoteReminders(
   notes: readonly StoredNote[],
   open: (note: StoredNote) => void,
   store: NotesStore,
+  /** Shows the list of reminders. */
+  review: () => void,
 ): void {
-  const latest = useRef({ notes, open });
-  latest.current = { notes, open };
+  const latest = useRef({ notes, open, review });
+  latest.current = { notes, open, review };
   const check = useRef<() => void>(() => {});
   useEffect(() => {
     let active = true;
     const scheduler = createReminderScheduler({
       fired: createBrowserFiredStore(account),
       identify: (note) => store.identifyReminder(note as StoredNote),
+      notifyMissed: (missed) => {
+        if (!active) return;
+        const [first] = missed as [StoredNote];
+        const one = missed.length === 1;
+        toast(
+          one
+            ? `A reminder came due while Notes was closed: ${first.title || "Untitled note"}`
+            : `${missed.length} reminders came due while Notes was closed`,
+          {
+            duration: Number.POSITIVE_INFINITY,
+            closeButton: true,
+            action: {
+              label: one ? "Open" : "Show",
+              onClick: () => (one ? latest.current.open(first) : latest.current.review()),
+            },
+          },
+        );
+      },
       notify: (note) => {
         if (!active) return false;
         const title = note.title || "Untitled note";

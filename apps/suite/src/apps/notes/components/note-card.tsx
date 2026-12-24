@@ -13,6 +13,7 @@ import type { StoredNote } from "../lib/model/store";
 import { noteText } from "../lib/model/text";
 import { isQueuedNote } from "../lib/offline/capture-queue";
 import { hasQueuedChange, type NoteChange } from "../lib/offline/change-queue";
+import type { NoteRepeat } from "../lib/reminders/repeat";
 import { cardChecklist, checklistItems, textBesideChecklist } from "../lib/ui/checklist";
 import { getPendingDrafts } from "../state/draft-registry";
 import { useNotesContext } from "../state/notes-context";
@@ -49,6 +50,7 @@ interface CardTextProps {
   body: string;
   labels: readonly string[];
   reminder: string | undefined;
+  repeat: NoteRepeat | undefined;
   now: Date | undefined;
   shared: boolean;
   queued: boolean;
@@ -133,7 +135,11 @@ const CardText = memo(
               {props.unsaved === "failed" ? "Not saved to your pod yet" : "Open to review changes"}
             </span>
           )}
-          <ReminderChip value={props.reminder} {...(props.now ? { now: props.now } : {})} />
+          <ReminderChip
+            value={props.reminder}
+            repeat={props.repeat}
+            {...(props.now ? { now: props.now } : {})}
+          />
           <LabelChips labels={props.labels} />
           {props.shared && (
             <span className="notes-shared-indicator">
@@ -276,6 +282,7 @@ export function NoteCard({
         body={note.body}
         labels={note.labels}
         reminder={note.reminder}
+        repeat={note.repeat}
         now={note.reminder ? now : undefined}
         shared={sharedNotes?.[note.url] === true}
         queued={isQueuedNote(note)}
@@ -343,9 +350,14 @@ export function NoteCard({
               <ReminderPicker
                 disabled={busy || pending}
                 value={note.reminder}
-                onChange={(reminder) =>
+                repeat={note.repeat}
+                note={note}
+                onChange={(reminder, repeat) =>
                   run(async () => {
-                    await mutations.save(note, { reminder });
+                    await mutations.save(note, {
+                      reminder,
+                      ...(repeat ? { repeat } : {}),
+                    });
                     if (reminder) offerReminderPermission(session.webId);
                   })
                 }

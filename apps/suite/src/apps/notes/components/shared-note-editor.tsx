@@ -75,7 +75,10 @@ export function SharedNoteEditor({
   const editor = useEditor({
     immediatelyRender: false,
     extensions: [
-      ...notesExtensions(session.publicFetch ?? session.fetch, ownerRoot).map((extension) =>
+      ...notesExtensions(
+        "publicFetch" in session ? session.publicFetch : session.fetch,
+        ownerRoot,
+      ).map((extension) =>
         extension.name === "taskItem" ? NotesTaskItem.configure({ nested: true }) : extension,
       ),
       ChecklistTools.configure({
@@ -203,7 +206,7 @@ export function SharedNoteEditor({
       <div className="notes-editor">
         {editor ? <EditorContent editor={editor} /> : <p>Opening note…</p>}
         <div className="notes-dialog-meta">
-          <ReminderChip value={note.reminder} />
+          <ReminderChip value={note.reminder} repeat={note.repeat} />
         </div>
       </div>
       <p>

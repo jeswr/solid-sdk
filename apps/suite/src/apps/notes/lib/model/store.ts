@@ -35,6 +35,7 @@ import type { NoteCopies, NoteCopy } from "../offline/copies";
 import { markUnreachable } from "../offline/snapshot";
 import { deleteLabel, mergeLabels } from "../organise/labels";
 import { createBrowserFiredStore, type FiredReminderStore } from "../reminders/fired-store";
+import type { NoteRepeat } from "../reminders/repeat";
 import { reminderKey } from "../reminders/scheduler";
 import { type NoteAction, reduceNoteState } from "../state";
 import {
@@ -69,6 +70,14 @@ export interface NoteChanges {
   body?: string;
   labels?: readonly string[];
   reminder?: string | null;
+  /** How often the reminder comes round; with a new reminder, absent means once. */
+  repeat?: NoteRepeat | null;
+}
+/** What a note brought from another app already was there. */
+export interface NoteOrigin {
+  created?: string | undefined;
+  updated?: string | undefined;
+  archived?: boolean;
 }
 export interface NoteFailure {
   url: string;
@@ -320,10 +329,17 @@ export class NotesStore {
     }
   }
 
-  async create(input: NoteChanges = {}): Promise<StoredNote> {
+  async create(input: NoteChanges = {}, origin: NoteOrigin = {}): Promise<StoredNote> {
     await this.ensureContainers();
-    return this.allocate(this.containers.active, `${toSlug(input.title) || "note"}.ttl`, (url) =>
-      buildNote(url, { ...input, title: input.title ?? "", creator: this.webId, now: this.now() }),
+    const container = this.containers[origin.archived ? "archived" : "active"];
+    return this.allocate(container, `${toSlug(input.title) || "note"}.ttl`, (url) =>
+      buildNote(url, {
+        ...input,
+        title: input.title ?? "",
+        creator: this.webId,
+        created: origin.created,
+        now: origin.updated === undefined ? this.now() : new Date(origin.updated),
+      }),
     );
   }
 
@@ -425,8 +441,9 @@ export class NotesStore {
       // Two people set different reminders: neither can stand for the other.
       if (
         input.reminder !== undefined &&
-        latest.reminder !== note.reminder &&
-        latest.reminder !== (input.reminder ?? undefined)
+        (latest.reminder !== note.reminder || latest.repeat !== note.repeat) &&
+        (latest.reminder !== (input.reminder ?? undefined) ||
+          latest.repeat !== (input.repeat ?? undefined))
       )
         throw conflict;
       // An earlier save of these same words, whose answer was lost, is not someone else's change.
@@ -468,6 +485,7 @@ export class NotesStore {
     this.scope(note.url, note.location);
     const dataset = buildNote(note.url, {
       ...this.input(note),
+      ...(input.reminder === undefined ? {} : { repeat: undefined }),
       ...input,
       beforeRestore: input.preserveCurrent ? { title: note.title, body: note.body } : undefined,
     });

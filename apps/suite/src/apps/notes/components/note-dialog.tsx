@@ -26,7 +26,8 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ImageUpload } from "@/apps/docs/components/image-upload";
 import { imageTransfer, type RichImageTransfer } from "@/apps/docs/editor/image-transfer";
 import { validateImage } from "@/apps/docs/lib/editor/logic";
@@ -38,12 +39,17 @@ import { ChecklistTools, NotesTaskItem, showCaret } from "../editor/checklist";
 import { notesExtensions } from "../editor/extensions";
 import { syncBody } from "../editor/sync-body";
 import { notesMediaContainer } from "../lib/images";
+import { notesLinkingTo } from "../lib/links";
 import { NoteMoveBlockedError } from "../lib/model/errors";
 import type { NoteRevision } from "../lib/model/note";
 import type { StoredNote } from "../lib/model/store";
+import { noteText } from "../lib/model/text";
 import { queueErrorMessage } from "../lib/offline/change-queue";
 import { reminderInput } from "../lib/reminders/dates";
+import { noteHref } from "../lib/shared-note";
+import { captureTitle } from "../lib/ui/capture";
 import { checklistItems } from "../lib/ui/checklist";
+import { downloadFile } from "../lib/ui/download";
 import { getPendingDrafts } from "../state/draft-registry";
 import { useNotesContext } from "../state/notes-context";
 import { offerReminderPermission } from "../state/reminders";
@@ -65,6 +71,7 @@ const WEEK = 7 * 24 * 60;
 export function NoteDialog({ note }: { note: StoredNote }) {
   const {
     store,
+    notes = [],
     commit,
     create,
     session,
@@ -100,6 +107,9 @@ export function NoteDialog({ note }: { note: StoredNote }) {
   const [announcement, announce] = useState("");
   const [sendingTasks, setSendingTasks] = useState(false);
   const checklist = useMemo(() => checklistItems(draft.body), [draft.body]);
+  // Which notes link here can't change while this one is open, except from another tab.
+  const others = useDeferredValue(notes);
+  const backlinks = useMemo(() => notesLinkingTo(others, note.url), [others, note.url]);
   const [image, setImage] = useState<{ file: File | null; transfer?: RichImageTransfer }>();
   const imageInput = useRef<HTMLInputElement>(null);
   const transfers = useRef<(data: DataTransfer | null, position?: number) => boolean>(() => false);
@@ -478,9 +488,23 @@ export function NoteDialog({ note }: { note: StoredNote }) {
           <ChipEditorTools editor={editor} session={session} />
           {editor ? <EditorContent editor={editor} /> : <p>Opening note…</p>}
           <div className="notes-dialog-meta">
-            <ReminderChip value={note.reminder} now={new Date(now)} />
+            <ReminderChip value={note.reminder} repeat={note.repeat} now={new Date(now)} />
             <LabelChips links={false} labels={draft.labels} />
           </div>
+          {backlinks.length > 0 && (
+            <nav className="notes-backlinks" aria-label="Notes that link here">
+              <h2>Linked from</h2>
+              <ul>
+                {backlinks.map((from) => (
+                  <li key={from.url}>
+                    <Link href={noteHref(from.url)} scroll={false}>
+                      {from.title || captureTitle(noteText(from.body), 60) || "Untitled note"}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </nav>
+          )}
         </div>
         {status === "conflict" && !viewOnly && (
           <div role="alert" className="notes-conflict">
@@ -515,16 +539,9 @@ export function NoteDialog({ note }: { note: StoredNote }) {
             </Button>
             <Button
               variant="outline"
-              onClick={() => {
-                const url = URL.createObjectURL(
-                  new Blob([`${draft.title}\n${draft.body}`], { type: "text/plain" }),
-                );
-                const link = document.createElement("a");
-                link.href = url;
-                link.download = "note.txt";
-                link.click();
-                URL.revokeObjectURL(url);
-              }}
+              onClick={() =>
+                downloadFile("note.txt", "text/plain", `${draft.title}\n${draft.body}`)
+              }
             >
               Download local changes
             </Button>
@@ -572,9 +589,14 @@ export function NoteDialog({ note }: { note: StoredNote }) {
               <ReminderPicker
                 disabled={busy}
                 value={note.reminder}
-                onChange={(reminder) =>
+                repeat={note.repeat}
+                note={{ url: note.url, title: draft.title, reminderId: note.reminderId }}
+                onChange={(reminder, repeat) =>
                   void act(async (saved) => {
-                    const updated = await mutations.save(saved, { reminder });
+                    const updated = await mutations.save(saved, {
+                      reminder,
+                      ...(repeat ? { repeat } : {}),
+                    });
                     accept(updated);
                     if (reminder) offerReminderPermission(session.webId);
                     unlock();

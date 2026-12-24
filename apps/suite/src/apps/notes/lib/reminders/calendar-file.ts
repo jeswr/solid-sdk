@@ -1,11 +1,10 @@
 // AUTHORED-BY Claude Opus 5.6
 import { exportICal } from "@/apps/calendar/lib/ics";
+import { reminderInput } from "./dates";
 import type { NoteRepeat } from "./repeat";
 
 const QUARTER = 15 * 60_000;
-const stamp = (time: number) =>
-  new Date(time).toISOString().replace(/[-:]/g, "").replace(/\.\d+/, "");
-const pad = (value: number) => String(value).padStart(2, "0");
+const stamp = (time: number) => new Date(time).toISOString().replace(/\.\d+/, "");
 
 /**
  * A reminder as a calendar file with an alarm. The calendar of a phone or computer reminds with
@@ -18,10 +17,7 @@ export function reminderCalendarFile(
 ): string {
   const start = Date.parse(reminder);
   // A repeating one has the clock time without a zone, so it stays at that time all year.
-  const local = (time: number) => {
-    const date = new Date(time);
-    return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}T${pad(date.getHours())}${pad(date.getMinutes())}00`;
-  };
+  const local = (time: number) => `${reminderInput(new Date(time).toISOString())}:00`;
   const at = repeat ? local : stamp;
   const name = note.title || "Untitled note";
   return exportICal({

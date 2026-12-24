@@ -179,6 +179,69 @@ it("picks a local date and time and displays an overdue chip", async () => {
   await ui.unmount();
 });
 
+it("sets a repeating reminder, shows its next time and saves it for a calendar", async () => {
+  const original = note();
+  const ui = await mount(h(NoteCard, { note: original }));
+  await click(button("Remind me"));
+  expect(document.body.textContent).toContain(
+    "Reminders show while Notes is open in this browser.",
+  );
+  expect(document.body.textContent).not.toContain("Save for my calendar");
+  await click(button("Pick date & time"));
+  await fill("Reminder date and time", "2026-11-12T08:30");
+  const often = document.querySelector<HTMLSelectElement>(".notes-reminder-repeat select");
+  await act(() => {
+    Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, "value")?.set?.call(
+      often,
+      "weekly",
+    );
+    often?.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await click(button("Save"));
+  const { save } = mocks.context.mutations as { save: ReturnType<typeof vi.fn> };
+  expect(save).toHaveBeenCalledWith(original, {
+    reminder: "2026-11-12T08:30:00.000Z",
+    repeat: "weekly",
+  });
+  await ui.render(
+    h(NoteCard, {
+      note: { ...original, reminder: "2026-10-29T08:30:00.000Z", repeat: "weekly" },
+      now: NOW,
+    }),
+  );
+  const chip = document.querySelector(".notes-reminder-chip");
+  expect(chip?.getAttribute("data-overdue")).toBe("false");
+  expect(chip?.textContent).toContain("Every week");
+  expect(chip?.querySelector("time")?.getAttribute("datetime")).toBe("2026-11-12T08:30:00.000Z");
+  const file = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:reminder");
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  await click(button("Remind me"));
+  await click(button("Save for my calendar"));
+  const text = await (file.mock.lastCall as [Blob])[0].text();
+  expect(text).toContain("RRULE:FREQ=WEEKLY");
+  expect(text).toContain("BEGIN:VALARM");
+  await ui.unmount();
+});
+
+it("tells together what came due while Notes was closed, and shows the list", async () => {
+  const old = (days: number) =>
+    note({
+      title: `${days} days`,
+      reminder: new Date(NOW.getTime() - days * 86_400_000).toISOString(),
+    });
+  mocks.context.notes = [old(3), old(4)];
+  const ui = await mount(h(NotesApp, { children: h(RemindersPage) }));
+  await vi.waitFor(() =>
+    expect(mocks.toast).toHaveBeenCalledWith(
+      "2 reminders came due while Notes was closed",
+      expect.objectContaining({ duration: Number.POSITIVE_INFINITY }),
+    ),
+  );
+  mocks.toast.mock.calls[0]?.[1].action.onClick();
+  expect(mocks.push).toHaveBeenCalledWith("/notes/reminders");
+  await ui.unmount();
+});
+
 it("flushes text before a dialog reminder change and uses the new ETag for the next text edit", async () => {
   const pod = createDemoPod({ root: "https://pod.example/" });
   const store = createNotesStore({

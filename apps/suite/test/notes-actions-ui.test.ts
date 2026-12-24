@@ -382,6 +382,24 @@ it("closes without waiting for the save, and never holds a person in a note that
   expect(Object.values({ ...localStorage }).join()).toContain("Written in a shop");
 });
 
+it("lists the notes that link to the open one, to go back along the link", async () => {
+  const target = note();
+  const from = {
+    ...note(),
+    url: "https://pod.example/notes/plans.ttl",
+    title: "",
+    body: `<p>Plans for <a href="${target.url}">it</a></p>`,
+  };
+  mocks.context.notes = [target, from];
+  await mount(h(NoteDialog, { note: target }));
+  const links = document.querySelectorAll<HTMLAnchorElement>(
+    '[aria-label="Notes that link here"] a',
+  );
+  expect([...links].map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
+    ["Plans for it", `/notes/n/${encodeRef(from.url)}`],
+  ]);
+});
+
 it("confirms Move to Docs, holds the snapshot read-only during conversion, then trashes and navigates without Undo", async () => {
   const converting = deferred<{ url: string }>();
   mocks.createDoc.mockReturnValue(converting.promise);
