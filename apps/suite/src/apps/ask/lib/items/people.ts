@@ -2,6 +2,8 @@
 /** Contacts, chats and email: who the people are, and what each of them wrote. */
 import type { PodItem } from "@jeswr/pod-ask";
 import { Folder, Message } from "@jeswr/solid-mail";
+import { NS } from "@jeswr/suite-vocab";
+import type { DatasetCore } from "@rdfjs/types";
 import { DataFactory } from "n3";
 import {
   documentMember,
@@ -32,9 +34,13 @@ const schemeless = (iri: string) => {
 };
 export const mailbox = (iri: string) => schemeless(iri).trim().toLowerCase();
 
+/** Where Contacts keeps the people that the owner knows. */
+export const CONTACTS = ["contacts", "pod-contacts"];
+/** What a folder of contacts is registered as. */
+export const CONTACT_CLASSES = [`${NS.VCARD}Individual`, `${NS.VCARD}AddressBook`];
 /** Remember what the owner calls each person, before anything they wrote is read. */
 export function learnNames(source: PodSource): void {
-  for (const { url, dataset } of source.documents) {
+  for (const { url, dataset } of source.kept(CONTACTS, CONTACT_CLASSES)) {
     const person = dataset && parsePerson(url, dataset);
     if (!person) continue;
     if (person.webId) source.name(person.webId, person.name);
@@ -62,9 +68,9 @@ export const contact: ItemReader = ({ url, dataset, modified }, source) => {
   if (!person || url === documentOf(source.owner.webId)) return [];
   const emails = (person.emails ?? []).map(schemeless);
   const groups = source.once("contact groups", "", () =>
-    source.documents.flatMap(({ url, dataset }) => {
+    source.kept(CONTACTS, [...CONTACT_CLASSES, `${NS.VCARD}Group`]).flatMap(({ url, dataset }) => {
       const group = dataset && new ContactGroup(`${url}#this`, dataset, DataFactory);
-      return group?.isGroup && source.path(url).startsWith("contacts/")
+      return group?.isGroup
         ? [{ name: group.name, members: new Set([...group.members].map(documentOf)) }]
         : [];
     }),
@@ -98,10 +104,9 @@ export async function chats(source: PodSource): Promise<PodItem[]> {
   const nameOf = (webId: string | undefined) =>
     webId === undefined ? "Someone" : (source.person(webId) ?? personLabel(webId));
   const found: PodItem[] = [];
-  for (const index of source.documents) {
-    if (!index.dataset || !index.url.endsWith("/index.ttl")) continue;
+  for (const index of source.rooms()) {
     const room = roomContainer(new URL("./", index.url).href);
-    const layout = await readRoomLayout(room, index.dataset).catch(() => undefined);
+    const layout = await readRoomLayout(room, index.dataset as DatasetCore).catch(() => undefined);
     if (!layout) continue;
     const others = layout.members.filter((member) => member !== owner.webId).map(nameOf);
     const title = layout.name || others.join(", ") || "Chat";
@@ -112,6 +117,8 @@ export async function chats(source: PodSource): Promise<PodItem[]> {
       const member = containers && documentMember(containers, url);
       // In a room with a folder for each member, nobody can write in another person's name.
       if (containers && !member) continue;
+      // A room that all write in keeps its messages by day: `2026/12/20.ttl`.
+      if (!containers && !/^\d{4}\//u.test(url.slice(room.length))) continue;
       const messages = member
         ? readMessages(memberDocument(dataset, url, member.owner).dataset)
         : readMessages(dataset, { solidOs: layout.solidOs === true });
@@ -153,7 +160,7 @@ export const email: ItemReader = ({ url, dataset, modified }, source) => {
   const draft = folders.has("drafts");
   const sent = folders.has("sent");
   const nameOf = (iri: string) =>
-    source.person(mailbox(iri)) ?? mailAddressName(message, iri) ?? schemeless(iri);
+    source.person(mailbox(iri)) ?? correspondent(schemeless(iri), mailAddressName(message, iri));
   const { body } = mailBodyText(message.body, message.bodyHtml);
   const date = isoOf(message.dateSent ?? message.dateReceived);
   const thread = message.partOfThread;
@@ -180,13 +187,31 @@ export const email: ItemReader = ({ url, dataset, modified }, source) => {
           : message.sender === undefined
             ? "Someone"
             : nameOf(message.sender),
-      people: [...message.to, ...message.cc].map(nameOf).filter((name) => name !== owner.name),
+      people: [...message.to, ...message.cc]
+        .filter((iri) => mailAddressName(message, iri) !== owner.name)
+        .map(nameOf),
       group: names[0],
       facts: fact("status", draft ? "draft" : message.isRead || sent ? "" : "unread"),
       modified: modified ?? date,
     }),
   ];
 };
+const NAME = 36;
+const ADDRESS = 60;
+/**
+ * Somebody who is not in the owner's contacts, by the name in the email and always with the
+ * address: an email can give any name, so on its own it says nothing about who wrote it.
+ */
+function correspondent(address: string, name: string | undefined): string {
+  const said = (name ?? "")
+    .replace(/[()<>@]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  // The end of an address says whose it is.
+  const shown = address.length > ADDRESS ? `…${address.slice(-ADDRESS)}` : address;
+  if (!said || said === address.replace("@", " ")) return shown;
+  return `${said.length > NAME ? `${said.slice(0, NAME).trim()}…` : said} (${shown})`;
+}
 function ownWords(body: string): string {
   try {
     return splitQuotedText(body).visibleText;
