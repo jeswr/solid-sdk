@@ -782,7 +782,7 @@ export const mountUniver: MountEngine = async (container, options) => {
   const finishing = finishByTab({
     commands,
     shortcuts,
-    editor: () => injector.get(IEditorService).getFocusEditor(),
+    editor: () => injector.get(IEditorService).getFocusEditor() || null,
     search: injector.get(IDescriptionService),
   });
   const textNumbers = markNumbersAsText(injector, interceptors, () => {

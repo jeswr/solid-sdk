@@ -50,11 +50,15 @@ a chart offers Undo; Ctrl+Z on a chart takes back its last move or resize here, 
 from the cells' undo. A drag of a finger scrolls the cells (`lib/engine/touch.ts`), except from
 the selected cells, where it extends the selection.
 
-The toolbar puts number formats and the filter in front and leaves out what the menus say better
-(`lib/engine/toolbar.ts`). It offers no protection of cells: whoever may edit the file may edit all
-of it. Its currency button uses the money of the reader's region, and typing a formula suggests the
-commonest functions first. Phones have Undo and Redo in the header row and the totals of the
-selected cells under the sheet, as wide screens do.
+The menus and toolbar are the suite's own (`components/menu-bar.tsx`, `components/sheet-toolbar.tsx`),
+drawn from the engine's state (`lib/engine/bar.ts`). They offer no protection of cells: whoever may
+edit the file may edit all of it. The currency button uses the money of the reader's region.
+
+Typing a formula suggests the commonest functions first, and Tab takes the first of them
+(`lib/engine/suggestions.ts`), also for somebody who types faster than the engine draws its list.
+
+Phones have Undo and Redo in the header row and the totals of the selected cells under the sheet,
+as wide screens do.
 
 Univer holds what is typed in a cell until Enter or a press on another cell.
 `hooks/use-keep-typing.ts` puts it in the workbook, and starts saving it, as soon as a press or
