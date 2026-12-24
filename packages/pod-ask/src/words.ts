@@ -81,7 +81,6 @@ const PHRASES: readonly (readonly [RegExp, string])[] = [
   ],
   [/\bin date\b(?=\W*$)/gu, "still valid"],
   [/\bmusic by\b/gu, "songs by"],
-  [/^who (?:sings|sang|is singing) (?!the (?:most|best)\b)(.+?)(?=\W*$)/gu, "who is $1 by"],
   [/\bjobs(?= .*\bpriority\b)/gu, "tasks"],
   [
     /\bwhere (?:are|am) (?:we|i) (?:eating|having dinner) (?=tonight|this evening)/gu,

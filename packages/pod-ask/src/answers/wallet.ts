@@ -54,6 +54,15 @@ export const expiring: Answerer = (context) => {
   const range = period ? period.label : "in the next three months";
   const understood = `Cards and papers that ${expired ? "have expired" : "expire"}${expired ? during(period) : ` ${range}`}`;
   const old = !expired && gone.length ? ` Already past: ${listed(gone.map(said))}.` : "";
+  // "Which one first?" asks for one of them.
+  const [soonest] = ahead;
+  if (soonest && !expired && !period && /\b(?:first|next|soonest)\b/u.test(full))
+    return result(
+      "fact",
+      `${quote(titleOf(soonest.item), 80)} expires on ${longDay(expiry(soonest), today)}.${old}`,
+      [soonest, ...(old ? gone : [])],
+      "The next card or paper to expire",
+    );
   if (found.length)
     return result(
       "list",

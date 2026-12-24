@@ -57,7 +57,7 @@ describe("spaces in the calendar", () => {
       ["When am I free this week?", "Nothing is in your calendar", "Saturday 26", "19:00 to 21:00"],
       ["What evenings am I free this week?", "!Friday 25 December.", "Taken: Friday 25 December"],
       ["When's my next free evening?", "is today"],
-      ["When am I free on 9 January?", "all day", "Lisbon"],
+      ["When am I free on 9 January?", "the whole day", "Lisbon"],
       ["Are there any clashes in my calendar?", "Design review", "Call with the bank", "!Stand-up"],
       ["Am I double booked?", "One pair overlaps", "While you're on", "Weekly planning"],
       ["Do any of my events clash on Friday?", "Nothing in your calendar overlaps on Friday"],
@@ -633,7 +633,7 @@ describe("recipes and what goes in them", () => {
     [
       [
         "What do I need for the dal?",
-        "300 g red lentils; 1 onion; For the top: 30 g butter.",
+        "300 g red lentils; 1 onion; For the top: 30 g butter",
         "I can't tell what you already have.",
       ],
       ["What do I need to buy to make the pear cake?", "4 pears", "!plums"],

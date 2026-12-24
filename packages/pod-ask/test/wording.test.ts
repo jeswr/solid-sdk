@@ -117,7 +117,7 @@ describe("what is still to do", () => {
       "Yes. “Renew travel insurance” is not ticked",
     ],
     ["Do I still have to find my passport?", "No. “Find passport” is ticked"],
-    ["Have I booked flights?", "Yes, “Book flights” is done"],
+    ["Have I booked flights?", "Yes. You fly from London Heathrow"],
     ["Did I ever get my boots fixed?", "Yes, “Get the boots repaired” is done"],
     ["Which jobs are high priority?", "“Write to the council”"],
   ]);

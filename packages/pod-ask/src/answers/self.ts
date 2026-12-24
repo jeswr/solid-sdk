@@ -249,6 +249,8 @@ export const myself: Answerer = (context) => {
       [place],
       understood,
     );
+  // The calendar can show where the work is, though not who pays for it.
+  if (noun === "employer" && /^where\b/u.test(reading.text)) return undefined;
   return result("not-found", `Your profile doesn't say your ${noun}.`, own.slice(0, 1), understood);
 };
 
