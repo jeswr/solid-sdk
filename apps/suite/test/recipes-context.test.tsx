@@ -12,7 +12,12 @@ import { toast } from "@jeswr/suite-ui";
 import { expect, it, vi } from "vitest";
 import { ensureSample } from "../src/apps/recipes/demo/sample";
 import { deviceKey } from "../src/apps/recipes/state/device";
-import { RecipesProvider, useRecipes } from "../src/apps/recipes/state/recipes-context";
+import { PictureAccessError } from "../src/apps/recipes/state/recipe-state";
+import {
+  RecipesProvider,
+  useRecipeReader,
+  useRecipes,
+} from "../src/apps/recipes/state/recipes-context";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { beforeSignOut } from "../src/shell/session/sign-out-cleanup";
 import { act, h, mount } from "./drive-ui-dom";
@@ -129,6 +134,37 @@ it("asks before the page closes while a recipe is saved, also after leaving Reci
   expect(asks()).toBe(true);
   await act(async () => save());
   expect(asks()).toBe(false);
+});
+
+it("says when a picture's access couldn't follow its recipe", async () => {
+  const { session, store } = fixture();
+  vi.mocked(store.create).mockRejectedValueOnce(new PictureAccessError("hidden"));
+  vi.mocked(openRecipeStore).mockResolvedValueOnce(store);
+  let current: ReturnType<typeof useRecipes> | undefined;
+  function Consumer() {
+    current = useRecipes();
+    return null;
+  }
+  await mount(h(RecipesProvider, { session, children: h(Consumer) }));
+  await act(async () => {
+    current?.actions.save(data);
+  });
+  expect(toast.error).toHaveBeenLastCalledWith(new PictureAccessError("hidden").message);
+});
+
+it("gives a recipe on screen its reader, and refuses to guess one", async () => {
+  const { session, store } = fixture();
+  vi.mocked(openRecipeStore).mockResolvedValueOnce(store);
+  let reader: ReturnType<typeof useRecipeReader> | undefined;
+  function Page() {
+    reader = useRecipeReader();
+    return null;
+  }
+  await mount(h(RecipesProvider, { session, children: h(Page) }));
+  await act(async () => {
+    await vi.waitFor(() => expect(reader?.webId).toBe(session.webId));
+  });
+  await expect(mount(h(Page))).rejects.toThrow("RecipeReaderProvider is required");
 });
 
 it("explains privacy refusals and edit conflicts without exposing pod URLs", async () => {

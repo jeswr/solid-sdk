@@ -63,7 +63,7 @@ export function parseRoute(params: Pick<URLSearchParams, "get">): RecipesRoute {
   };
 }
 /** The address of a route within the app, leaving out everything at its usual value. */
-export function routeHref(route: RecipesRoute): string {
+export function routeHref(route: RecipesRoute, path = "/recipes"): string {
   const params = new URLSearchParams();
   const set = (key: string, value: string | undefined | false) => {
     if (value) params.set(key, value);
@@ -80,5 +80,5 @@ export function routeHref(route: RecipesRoute): string {
   set("tag", route.tag);
   set("favourites", route.favourites && "1");
   set("sort", route.sort !== HOME.sort && route.sort);
-  return `/recipes${params.size ? `?${params}` : ""}`;
+  return `${path}${params.size ? `?${params}` : ""}`;
 }

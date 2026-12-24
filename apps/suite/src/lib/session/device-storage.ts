@@ -199,7 +199,15 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
     atSignOut: "delete",
   },
   // Shopping ticks, cooking progress, timers and choices (`recipes/state/device.ts`).
-  { prefix: "recipes:device:", owns: byWebId, shared: true, atSignOut: "delete" },
+  {
+    prefix: "recipes:device:",
+    owns: byWebId,
+    shared: true,
+    signedOut: (rest) => rest.startsWith("anonymous:"),
+    atSignOut: "delete",
+  },
+  // Other people's recipes opened here (`lib/other-pods/opened-items.ts`).
+  { prefix: "recipes:opened:", owns: byWebId, shared: true, atSignOut: "delete" },
   // Other people's presentations opened here (`lib/other-pods/opened-items.ts`).
   { prefix: "solid-slides:shared:", owns: byKindAndWebId, shared: true, atSignOut: "delete" },
   // Text being typed in this tab, in its session storage.

@@ -598,6 +598,34 @@
   inset: -10px;
 }
 
+/* Someone else's recipe, without an account */
+.recipes-public {
+  min-height: 100dvh;
+  margin-inline: auto;
+  padding: var(--space-5) var(--space-6) var(--space-8);
+  color: var(--foreground);
+}
+.recipes-public > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-bottom: var(--space-5);
+}
+@media (max-width: 767px) {
+  .recipes-public {
+    padding: var(--space-4);
+  }
+}
+.recipes-others {
+  margin-top: var(--space-6);
+}
+.recipes-others h2 {
+  margin-bottom: var(--space-2);
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
 /* Stars */
 .recipes-stars,
 .recipes-star-input > span {

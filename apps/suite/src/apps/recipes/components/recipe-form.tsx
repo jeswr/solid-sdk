@@ -45,6 +45,7 @@ export function RecipeForm({
   unsaved = false,
   offline,
   saving,
+  shared = false,
   onClose,
   onSave,
 }: {
@@ -54,6 +55,8 @@ export function RecipeForm({
   unsaved?: boolean;
   offline: boolean;
   saving: boolean;
+  /** Other people can open the recipe, so a new picture is shared with it. */
+  shared?: boolean;
   onClose: () => void;
   onSave: (data: RecipeData, picture: Blob | undefined) => void;
 }) {
@@ -189,6 +192,11 @@ export function RecipeForm({
                     </Button>
                   )}
                 </div>
+                {shared && photo && (
+                  <p className="recipes-muted" role="status">
+                    You've shared this recipe, so the new photo is shared with it.
+                  </p>
+                )}
               </div>
             </div>
             <div className="recipes-fields">

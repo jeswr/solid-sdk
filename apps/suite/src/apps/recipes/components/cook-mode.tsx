@@ -23,7 +23,6 @@ import { ArrowLeft, ArrowRight, ListChecks, Sun, SunDim, Timer, X } from "lucide
 import { useEffect, useMemo, useRef, useState } from "react";
 import { clearProgress, goToStep, progressOf, startTimer, toggleIngredient } from "../lib/kitchen";
 import { methodSteps } from "../lib/method";
-import { useRecipes } from "../state/recipes-context";
 import { prepareSound } from "./alarm";
 import { StarInput } from "./bits";
 import { Timers, useKitchen } from "./timers";
@@ -37,16 +36,18 @@ export function CookMode({
   factor,
   units,
   disabled,
+  onRate,
   onClose,
 }: {
-  record: RecipeRecord;
+  record: Pick<RecipeRecord, "url" | "data">;
   factor: number;
   units: UnitSystem | undefined;
   disabled: boolean;
+  /** Absent for someone else's recipe. */
+  onRate?: ((rating: number | undefined) => void) | undefined;
   onClose: () => void;
 }) {
   const { url, data } = record;
-  const { actions } = useRecipes();
   const [kitchen, change] = useKitchen();
   const steps = useMemo(() => methodSteps(data.instructions), [data.instructions]);
   const progress = progressOf(kitchen, url);
@@ -238,12 +239,8 @@ export function CookMode({
                 <p ref={heading} tabIndex={-1} className="recipes-cook-text">
                   {steps.length ? "All done. Enjoy your meal." : "This recipe has no method yet."}
                 </p>
-                {steps.length > 0 && (
-                  <StarInput
-                    value={data.rating}
-                    disabled={disabled}
-                    onChange={(rating) => actions.rate(url, rating)}
-                  />
+                {steps.length > 0 && onRate && (
+                  <StarInput value={data.rating} disabled={disabled} onChange={onRate} />
                 )}
               </>
             )}

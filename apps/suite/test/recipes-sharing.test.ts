@@ -301,6 +301,25 @@ describe("a shared recipe stays its owner's to change", () => {
     expect(await at.readers(saved.image)).toEqual([]);
     expect((await at.session.fetch(saved.image as string)).ok).toBe(true);
   });
+  it("says so when it can't tell whether a replaced picture is still shared", async () => {
+    const { url, data: saved } = await soup();
+    await at.add(data("Soup (copy)", { image: saved.image }));
+    await (await at.share(url)).setPerson(url, BOB, "viewer");
+    let saves = 0;
+    const update = at.store.update;
+    vi.spyOn(at.store, "update").mockImplementation(async (...args) => {
+      const saved = await update(...args);
+      saves++;
+      return saved;
+    });
+    at.refuse((method, address) =>
+      method === "GET" && address === `${url}.acl` && saves > 0
+        ? new Response(null, { status: 503 })
+        : undefined,
+    );
+    await at.edit(url, {}, picture("two"));
+    expect(at.errors).toHaveBeenCalledWith(new PictureAccessError("exposed"));
+  });
   it("shares nothing when a private recipe gets a new picture", async () => {
     const { url } = await soup();
     const next = await at.edit(url, {}, picture("two"), true);
@@ -479,6 +498,22 @@ describe("deleting a shared recipe", () => {
       expect((await at.session.fetch(saved.image as string)).status).toBe(404),
     );
     expect(at.lost).not.toHaveBeenCalled();
+    expect(at.errors).not.toHaveBeenCalled();
+  });
+  it("shows no message about a picture once Recipes has closed", async () => {
+    const { url, data: saved } = await soup();
+    await at.add(data("Soup (copy)", { image: saved.image }));
+    await (await at.share(url)).setPerson(url, BOB, "viewer");
+    const refused = vi.fn();
+    at.refuse((method, address) => {
+      if (method !== "PUT" || !address.endsWith(".webp.acl")) return undefined;
+      refused();
+      return new Response(null, { status: 500 });
+    });
+    const edited = at.edit(url, {}, picture("two"));
+    at.state.dispose();
+    await vi.waitFor(() => expect(refused).toHaveBeenCalled());
+    await Promise.race([edited, new Promise((resolve) => setTimeout(resolve, 50))]);
     expect(at.errors).not.toHaveBeenCalled();
   });
 });

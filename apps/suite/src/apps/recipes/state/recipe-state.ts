@@ -555,9 +555,10 @@ export function createRecipeState(
             if (snapshot.status === "ready") void tidyPicture(image, confirmed.recipes);
           };
           restorable.set(forget, image);
+          const unknown = access === "unknown";
           const known = access === "unknown" ? undefined : access;
           const removed: RemovedRecipe = {
-            access: known ? (isShared(known) ? "shared" : "private") : (access ?? "private"),
+            access: unknown ? "unknown" : known && isShared(known) ? "shared" : "private",
             forget,
             restore(onSaved, onFailed) {
               // Until it is back the picture stays: a restore that seems to fail may have worked.

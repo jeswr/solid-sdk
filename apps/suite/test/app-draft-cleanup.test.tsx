@@ -37,6 +37,7 @@ const others = [
   `forms:answers:${account.webId}:https://host.example/forms/f.ttl#form`,
   "forms:answers:visitor:https://host.example/forms/f.ttl#form",
   "recipes:device:https://bob.example/#me:timers",
+  "recipes:device:anonymous:kitchen",
   `whiteboard.drafts.v1:${encodeURIComponent("https://bob.example/#me")}:${encodeURIComponent(account.storageUrl)}`,
   "unrelated",
 ];

@@ -20,13 +20,20 @@ import { act, click, h, key, mount } from "./drive-ui-dom";
 const frame: { search?: { onSubmit?: (query: string) => void } | undefined } = {};
 let currentState: RecipeState;
 let currentPictures: RecipePictures;
+// Sharing has its own tests, against a pod's own access rules.
+const currentSharing = {
+  check: async () => ({ access: undefined, picture: { hidden: false, exposed: false } }),
+};
 const session = { webId: "https://pod.example/profile#me", storageUrl: "https://pod.example/" };
 vi.mock("../src/apps/recipes/state/recipes-context", () => ({
   RecipesProvider: ({ children }: { children: ReactNode }) => children,
+  RecipeReaderProvider: ({ children }: { children: ReactNode }) => children,
+  useRecipeReader: () => ({ webId: session.webId, pictures: currentPictures }),
   useRecipes: () => ({
     ...useSyncExternalStore(currentState.subscribe, currentState.getSnapshot),
     actions: currentState,
     pictures: currentPictures,
+    sharing: currentSharing,
     session,
   }),
 }));

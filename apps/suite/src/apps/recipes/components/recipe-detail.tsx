@@ -1,58 +1,41 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import {
-  convertTemperatures,
-  formatDuration,
-  formatIngredient,
-  isHeading,
-  type RecipeRecord,
-  recipeSubject,
-  type UnitSystem,
-} from "@jeswr/solid-recipe";
+import { type RecipeRecord, recipeSubject } from "@jeswr/solid-recipe";
 import {
   Button,
-  Checkbox,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   IconButton,
-  Label,
   toast,
 } from "@jeswr/suite-ui";
 import {
   ArrowLeft,
   CalendarPlus,
-  ChefHat,
   Copy,
   Heart,
   ImageDown,
   MoreHorizontal,
   Pencil,
   Printer,
+  Share2,
   ShoppingBasket,
   Trash2,
 } from "lucide-react";
 import { useState } from "react";
-import { AppHeading } from "@/shell/app-frame";
 import type { RecipesRoute } from "../lib/address";
-import { progressOf, toggleIngredient } from "../lib/kitchen";
-import { methodSteps } from "../lib/method";
-import { listDays, plannedDays, totalTime } from "../lib/recipes";
-import { useDevice } from "../state/device";
+import { listDays, plannedDays } from "../lib/recipes";
+import { sharedSource } from "../lib/shared-recipe";
 import { useRecipes } from "../state/recipes-context";
-import { Servings, Stars } from "./bits";
-import { CookMode } from "./cook-mode";
+import { SourceLink, Stars } from "./bits";
 import { PlanDialog } from "./plan-dialog";
-import { RecipeImage } from "./recipe-image";
+import { RecipeView } from "./recipe-view";
+import { SharedWith, ShareRecipe } from "./share-recipe";
 import { shrinkPicture } from "./shrink-picture";
-import { useKitchen } from "./timers";
 import { type Go, RouteLink } from "./use-route";
-
-const parseUnits = (stored: unknown): UnitSystem | undefined =>
-  stored === "metric" || stored === "us" ? stored : undefined;
 
 export function RecipeDetail({
   record,
@@ -68,28 +51,23 @@ export function RecipeDetail({
   route: RecipesRoute;
   go: Go;
   disabled: boolean;
-  onEdit: () => void;
+  /** Hears whether other people can open the recipe. */
+  onEdit: (shared: boolean) => void;
   onDuplicate: () => void;
   onDelete: () => void;
   onLeaveCooking: () => void;
 }) {
   const { url, data: recipe } = record;
-  const { plans, actions, pictures, session } = useRecipes();
-  const { factor } = route;
-  const [units, setUnits] = useDevice(session.webId, "units", parseUnits);
-  const [kitchen, changeKitchen] = useKitchen();
+  const { plans, actions, pictures } = useRecipes();
   const [planning, setPlanning] = useState(false);
   const [copying, setCopying] = useState(false);
-  const { ticked } = progressOf(kitchen, url);
+  const [sharing, setSharing] = useState(false);
+  const [shared, setShared] = useState(false);
+  /** Counts changes made in the share dialog, after which access is read again. */
+  const [revision, setRevision] = useState(0);
   const planned = url.startsWith("local:") ? [] : plannedDays(plans, recipeSubject(url));
-  const steps = methodSteps(recipe.instructions);
   const webPicture = recipe.image && !pictures.owned(recipe.image) ? recipe.image : undefined;
-  const facts = [recipe.category, recipe.cuisine].filter(Boolean).join(" · ");
-  const times = [
-    ["Prep", formatDuration(recipe.prepTime)],
-    ["Cook", formatDuration(recipe.cookTime)],
-    ["Total", totalTime(recipe)],
-  ].filter(([, value]) => value);
+  const from = sharedSource(recipe.url);
   const copyPicture = async () => {
     if (!webPicture) return;
     setCopying(true);
@@ -133,7 +111,15 @@ export function RecipeDetail({
           >
             <Heart aria-hidden="true" fill={recipe.favourite ? "currentColor" : "none"} />
           </IconButton>
-          <Button variant="outline" onClick={onEdit} disabled={disabled}>
+          <IconButton
+            variant="ghost"
+            label="Share"
+            onClick={() => setSharing(true)}
+            disabled={disabled}
+          >
+            <Share2 aria-hidden="true" />
+          </IconButton>
+          <Button variant="outline" onClick={() => onEdit(shared)} disabled={disabled}>
             <Pencil aria-hidden="true" />
             Edit
           </Button>
@@ -144,6 +130,10 @@ export function RecipeDetail({
               </IconButton>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
+              <DropdownMenuItem disabled={disabled} onSelect={() => setSharing(true)}>
+                <Share2 aria-hidden="true" />
+                Share
+              </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => window.print()}>
                 <Printer aria-hidden="true" />
                 Print
@@ -170,31 +160,15 @@ export function RecipeDetail({
           </DropdownMenu>
         </span>
       </div>
-      <header className="recipes-hero">
-        <div>
-          {facts && <p className="recipes-muted">{facts}</p>}
-          <AppHeading>{recipe.name}</AppHeading>
-          {recipe.rating !== undefined && <Stars value={recipe.rating} />}
-          {recipe.description && <p className="recipes-description">{recipe.description}</p>}
-          <dl className="recipes-facts">
-            {times.map(([label, value]) => (
-              <div key={label}>
-                <dt>{label}</dt>
-                <dd>{value}</dd>
-              </div>
-            ))}
-            {recipe.calories && (
-              <div>
-                <dt>Per serving</dt>
-                <dd>{recipe.calories}</dd>
-              </div>
-            )}
-          </dl>
-          <div className="recipes-hero-actions">
-            <Button onClick={() => go({ cook: true })}>
-              <ChefHat aria-hidden="true" />
-              {kitchen.progress[url]?.step ? "Carry on cooking" : "Start cooking"}
-            </Button>
+      <RecipeView
+        record={record}
+        route={route}
+        go={go}
+        disabled={disabled}
+        hint="Choose Edit to add"
+        rating={recipe.rating !== undefined && <Stars value={recipe.rating} />}
+        actions={
+          <>
             <Button variant="outline" disabled={disabled} onClick={() => setPlanning(true)}>
               <CalendarPlus aria-hidden="true" />
               Plan
@@ -207,114 +181,62 @@ export function RecipeDetail({
               <ShoppingBasket aria-hidden="true" />
               Shopping list
             </Button>
-          </div>
-          {planned.length > 0 && (
-            <p className="recipes-muted recipes-no-print">In your meal plan: {listDays(planned)}</p>
-          )}
-        </div>
-        <RecipeImage recipe={recipe} />
-      </header>
-      <div className="recipes-columns">
-        <section aria-labelledby="recipe-ingredient-heading">
-          <h2 id="recipe-ingredient-heading">Ingredients</h2>
-          <div className="recipes-amounts">
-            <Servings
-              recipe={recipe}
-              factor={factor}
-              onChange={(next) => go({ factor: next }, { replace: true })}
-            />
-            <select
-              aria-label="Units"
-              value={units ?? ""}
-              onChange={(event) => {
-                const { value } = event.target;
-                setUnits(() => parseUnits(value));
-              }}
-            >
-              <option value="">Units as written</option>
-              <option value="metric">Metric units</option>
-              <option value="us">US units</option>
-            </select>
-          </div>
-          {recipe.ingredients.length === 0 && (
-            <p className="recipes-muted">No ingredients yet. Choose Edit to add them.</p>
-          )}
-          <ul className="recipes-checklist">
-            {recipe.ingredients.map((ingredient, index) =>
-              isHeading(ingredient) ? (
-                // biome-ignore lint/suspicious/noArrayIndexKey: positions tell repeated lines apart
-                <li key={index} className="recipes-part">
-                  {ingredient.trim().slice(0, -1)}
-                </li>
-              ) : (
-                // biome-ignore lint/suspicious/noArrayIndexKey: positions tell repeated lines apart
-                <li key={index}>
-                  <Checkbox
-                    id={`ingredient-${index}`}
-                    checked={ticked.includes(index)}
-                    onCheckedChange={() =>
-                      changeKitchen((current) => toggleIngredient(current, url, index))
-                    }
-                  />
-                  <Label htmlFor={`ingredient-${index}`}>
-                    {formatIngredient(ingredient, { factor, units })}
-                  </Label>
-                </li>
-              ),
+          </>
+        }
+        note={
+          <>
+            {planned.length > 0 && (
+              <p className="recipes-muted recipes-no-print">
+                In your meal plan: {listDays(planned)}
+              </p>
             )}
-          </ul>
-        </section>
-        <section aria-labelledby="recipe-method-heading">
-          <h2 id="recipe-method-heading">Method</h2>
-          {!steps.length && (
-            <p className="recipes-muted">No method yet. Choose Edit to add the steps.</p>
-          )}
-          <ol className="recipes-steps">
-            {steps.map((step, index) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: positions tell repeated steps apart
-              <li key={index}>
-                {step.heading && <h3>{step.heading}</h3>}
-                <p>{convertTemperatures(step.text, units)}</p>
-              </li>
-            ))}
-          </ol>
-        </section>
-      </div>
-      <footer className="recipes-source">
-        {!!recipe.keywords?.length && (
-          <p className="recipes-tags recipes-no-print">
-            {recipe.keywords.map((tag) => (
-              <RouteLink
-                key={tag}
-                route={route}
-                to={{ recipe: undefined, factor: 1, tag, query: "", category: "", cuisine: "" }}
-                go={go}
-              >
-                {tag}
+            <SharedWith
+              record={record}
+              revision={revision}
+              disabled={disabled}
+              onChecked={setShared}
+            />
+          </>
+        }
+        tags={
+          !!recipe.keywords?.length && (
+            <p className="recipes-tags recipes-no-print">
+              {recipe.keywords.map((tag) => (
+                <RouteLink
+                  key={tag}
+                  route={route}
+                  to={{ recipe: undefined, factor: 1, tag, query: "", category: "", cuisine: "" }}
+                  go={go}
+                >
+                  {tag}
+                </RouteLink>
+              ))}
+            </p>
+          )
+        }
+        source={
+          from ? (
+            <>
+              Copied from{" "}
+              <RouteLink route={route} to={{ recipe: from, cook: false, factor: 1 }} go={go}>
+                a recipe at {new URL(from).host}
               </RouteLink>
-            ))}
-          </p>
-        )}
-        <p className="recipes-muted">
-          {recipe.author && `Recipe by ${recipe.author}`}
-          {recipe.author && recipe.url && " · "}
-          {recipe.url && (
-            <a href={recipe.url} rel="noopener noreferrer" target="_blank">
-              {new URL(recipe.url).host.replace(/^www\./, "")}
-            </a>
-          )}
-        </p>
-      </footer>
-      {route.cook && (
-        <CookMode
+            </>
+          ) : (
+            recipe.url && <SourceLink url={recipe.url} />
+          )
+        }
+        onRate={(rating) => actions.rate(url, rating)}
+        onLeaveCooking={onLeaveCooking}
+      />
+      {planning && <PlanDialog record={record} onClose={() => setPlanning(false)} />}
+      {sharing && (
+        <ShareRecipe
           record={record}
-          factor={factor}
-          units={units}
-          disabled={disabled}
-          onClose={onLeaveCooking}
+          onChanged={() => setRevision((count) => count + 1)}
+          onClose={() => setSharing(false)}
         />
       )}
-      {planning && <PlanDialog record={record} onClose={() => setPlanning(false)} />}
     </article>
   );
 }
