@@ -76,7 +76,9 @@ export function ShellPodSessionProvider({
     },
     [],
   );
-  const nativeCache = useRef<ReturnType<typeof openNativePodCache> | undefined>(undefined);
+  const nativeCache = useRef<
+    (ReturnType<typeof openNativePodCache> & { version: number }) | undefined
+  >(undefined);
   const nativeListeners = useRef(new Set<(url: string) => void>());
   const savedOnly = useSavedOnly(accounts);
   const savedOnlyNow = useRef(savedOnly);
@@ -98,9 +100,9 @@ export function ShellPodSessionProvider({
     // version, ready status, the active account and the live isActiveAccount check at this
     // session version) still runs before and after every send, and credentials come from this
     // account's own fetch, so no request goes out as, or is accepted for, another account.
-    // Subscriptions, grants and `active` end with the app. The native cache stays for that
-    // time too, so the phone keeps what was saved last; after it, requests go straight to the
-    // network. Work that must not run after unmount fences itself (a stopped flag, say).
+    // Subscriptions, grants and `active` end with the app. The native cache stays for as long as
+    // this session may send, so the phone keeps what was saved last, and nothing is sent on the
+    // strength of a saved answer that no longer holds. Work that must not run after unmount fences itself (a stopped flag, say).
     //
     // A save that fails after unmount must not fail silently: nothing of the app is on screen to
     // say so. Its failure path calls `reportUnsaved` (@/shell/lib/unsaved) with what was not
@@ -224,20 +226,27 @@ export function ShellPodSessionProvider({
     )
       return;
     const version = binding.current.version;
-    // What the app was still saving as it closed goes through here too, so that this phone knows.
+    // Whether the app may still send is for its session to say, which decides it as a request
+    // starts. Here only the account counts, so that a slow save is not cut off by the clock.
     const usable = () =>
-      (mounted.current || Date.now() - closedAt.current < CLOSING_GRACE_MS) &&
       binding.current.version === version &&
       latest.current.status === "ready" &&
       latest.current.active === account &&
       latest.current.isActiveAccount(account.id, accounts.sessionVersion);
+    // The same session's cache from before a Suspense boundary hid this tree for a while.
+    const earlier = nativeCache.current?.version === version ? nativeCache.current : undefined;
     const opened = openNativePodCache({
       webId: account.webId,
       storageRoot: account.storageUrl,
       usable,
       fetch: accountFetch(latest, account),
       // What was read here before is all there is: show it, and send nothing.
-      savedOnly: () => savedOnlyNow.current,
+      savedOnly: () => {
+        // After the app closed nothing renders any more to say that the network is back.
+        if (!mounted.current && navigator.onLine) savedOnlyNow.current = false;
+        return savedOnlyNow.current;
+      },
+      ...(earlier && { after: earlier.cache }),
       onOutdated: () => {
         if (binding.current.version === version) setOutdated((count) => count + 1);
       },
@@ -246,7 +255,7 @@ export function ShellPodSessionProvider({
           for (const listener of nativeListeners.current) listener(event.url);
       },
     });
-    nativeCache.current = opened;
+    nativeCache.current = { ...opened, version };
     const start = () => {
       if (usable()) void opened.cache.start().catch(() => {});
     };
@@ -254,9 +263,7 @@ export function ShellPodSessionProvider({
     window.addEventListener("online", start);
     return () => {
       window.removeEventListener("online", start);
-      opened.retire(CLOSING_GRACE_MS, () => {
-        if (nativeCache.current === opened) nativeCache.current = undefined;
-      });
+      opened.retire(CLOSING_GRACE_MS);
     };
   }, [account, accounts.status, accounts.sessionVersion, outdated]);
   const wasSavedOnly = useRef(savedOnly);

@@ -152,13 +152,18 @@ function that holds for a session opened without a network, until the network is
 never again for that cache.
 
 Apps remember for some minutes that a folder is private. Learnt from a saved answer, that must not
-let a later change through unchecked. So when `savedOnly()` has ended, on `start()` and at the latest
-before the first change, the cache asks again for every access document that it answered from the
-device. If they are the same, the session goes on and nothing on screen is lost. If one differs, no
-change is sent any more and `onOutdated()` is called: start a new session, with a new `fetch`.
+let a later change through unchecked. So when `savedOnly()` has ended, on `start()` and at the
+latest before the first change, the cache asks again for every access document that it answered from
+the device, and for what the server said others may do (`WAC-Allow` on a HEAD). If they are the
+same, the session goes on and nothing on screen is lost. If one differs, no change is sent any more
+and `onOutdated()` is called: start a new session, with a new `fetch`.
 
-`retire(graceMs)` is for an app that closes while it may still be saving: subscriptions and events
-end at once, and the cache closes after that time, so it hears of the last saves.
+When the page replaces the cache of a session that goes on, pass the earlier one as `after`: what it
+handed out is compared too.
+
+`retire(graceMs, rested)` is for an app that closes while it may still be saving: subscriptions and
+events end at once. Requests go on, however long they take. After `graceMs` without one the cache
+lets go of its database and calls `rested`; a request after that ("Try again") opens it again.
 
 What is kept about a changed resource, the shared cache's copy after this account's own change
 included, is read back about two seconds after the last change, or on the next `start()`. Until then

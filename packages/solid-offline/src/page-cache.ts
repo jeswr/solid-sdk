@@ -36,6 +36,8 @@ export interface PageCacheOptions {
    * so this cache sends no change any more: start a new session, with a new cache.
    */
   onOutdated?(): void;
+  /** The same session's cache before this one, which may still have such answers to compare. */
+  after?: Pick<PageCache, 'compared'>;
   indexedDB?: IDBFactory;
   isOnline?(): boolean;
   now?(): number;
@@ -49,11 +51,14 @@ export interface PageCache {
   start(): Promise<void>;
   notify(frame: NotificationFrame): Promise<void>;
   resync(): Promise<void>;
+  /** Resolves once no saved answer is left to compare, and rejects while no change may be sent. */
+  compared(): Promise<void>;
   /**
-   * The app has closed but may still be saving: end the subscriptions and events now, and close
-   * after `graceMs`, so that what it saves is known here too.
+   * The app has closed but may still be saving, or be asked to try again: end the subscriptions
+   * and events now. Once nothing was asked for `graceMs`, let go of the database and call
+   * `rested`. A request after that opens it again, and rests again after it.
    */
-  retire(graceMs: number): void;
+  retire(graceMs: number, rested?: () => void): void;
   /** Fence retained handles and release resources, retaining durable reads. */
   close(): void;
   /** Fence immediately, close handles, then run the shared per-WebID purge. */
@@ -81,7 +86,22 @@ export function createPageCache(options: PageCacheOptions): PageCache {
     overtake(url);
     saved?.changed(url);
   };
-  let retiring: ReturnType<typeof setTimeout> | undefined;
+  let retired: { graceMs: number; rested?: (() => void) | undefined } | undefined;
+  let resting: ReturnType<typeof setTimeout> | undefined;
+  /** Requests under way, which nothing but the account's end may cut off. */
+  let busy = 0;
+  const rest = () => {
+    clearTimeout(resting);
+    if (!retired || busy || closed) return;
+    const { graceMs, rested } = retired;
+    resting = setTimeout(() => {
+      const store = opening;
+      opening = undefined;
+      void store?.then((each) => each.close()).catch(() => {});
+      rested?.();
+    }, graceMs);
+  };
+  let before = options.after;
   /** Whether what the device said while it was alone has been compared with the server. */
   let comparing: Promise<boolean> | undefined;
   let alone = false;
@@ -114,7 +134,7 @@ export function createPageCache(options: PageCacheOptions): PageCache {
     });
   };
   const watch = async (url: string) => {
-    if (!notificationClient || retiring || watched.has(url) || watched.size >= 49 || !isOnline())
+    if (!notificationClient || retired || watched.has(url) || watched.size >= 49 || !isOnline())
       return;
     if (UNWATCHED.test(new URL(url).pathname)) return;
     watched.add(url);
@@ -123,7 +143,7 @@ export function createPageCache(options: PageCacheOptions): PageCache {
         depth: 'resource',
         signal: watching.signal,
       });
-      if (closed || retiring || !options.usable()) {
+      if (closed || retired || !options.usable()) {
         await opened.close();
         return;
       }
@@ -178,7 +198,7 @@ export function createPageCache(options: PageCacheOptions): PageCache {
     });
   const broadcast = {
     postMessage: (event: OfflineEvent) => {
-      if (!closed && !retiring && options.usable()) {
+      if (!closed && !retired && options.usable()) {
         try {
           options.onEvent?.(event);
         } catch {
@@ -301,6 +321,10 @@ export function createPageCache(options: PageCacheOptions): PageCache {
   };
   /** Before a change is sent: is what the app learnt from saved answers still so? */
   const compared = async (): Promise<void> => {
+    if (before) {
+      await before.compared();
+      before = undefined;
+    }
     if (!saved || !alone) return;
     comparing ??= saved.stillTrue().then(
       (same) => {
@@ -315,52 +339,62 @@ export function createPageCache(options: PageCacheOptions): PageCache {
     if (!(await comparing)) throw new TypeError('Failed to fetch');
     check();
   };
+  const send: typeof fetch = async (input, init) => {
+    const request = new Request(input, init);
+    request.signal.throwIfAborted();
+    const reads = ['GET', 'HEAD', 'OPTIONS'].includes(request.method);
+    if (saved && options.savedOnly?.()) {
+      alone = true;
+      if (!reads) {
+        // "Make this folder unless it exists" is how some apps open. It exists.
+        if (request.headers.get('if-none-match') === '*') {
+          const known = await saved
+            .answer(new Request(request.url, { method: 'HEAD' }))
+            .catch(() => undefined);
+          check();
+          if (known?.ok) return new Response(null, { status: 412 });
+        }
+        // As fetch words it, so that apps treat it as the lost connection it is.
+        throw new TypeError('Failed to fetch');
+      }
+      const answer = await saved.answer(request).catch(() => undefined);
+      check();
+      request.signal.throwIfAborted();
+      if (options.savedOnly()) return answer ?? transport(request);
+      // The network came back meanwhile: ask it instead.
+    }
+    if (!reads) {
+      await compared();
+      let response: Response;
+      try {
+        response = await transport(request);
+      } catch (error) {
+        // The answer is lost, but the change may have been made.
+        saved?.wrote(request.url);
+        throw error;
+      }
+      if (response.ok) saved?.wrote(request.url, request.method === 'DELETE');
+      else if (response.status >= 500) saved?.wrote(request.url);
+      return response;
+    }
+    const ticket = saved?.sending() ?? 0;
+    const response =
+      request.method === 'OPTIONS' ? await transport(request) : await readLive(request);
+    saved?.remember(request, response, ticket);
+    return response;
+  };
   const adapter: PageCache = {
     fetch: async (input, init) => {
       check();
-      const request = new Request(input, init);
-      request.signal.throwIfAborted();
-      const reads = ['GET', 'HEAD', 'OPTIONS'].includes(request.method);
-      if (saved && options.savedOnly?.()) {
-        alone = true;
-        if (!reads) {
-          // "Make this folder unless it exists" is how some apps open. It exists.
-          if (request.headers.get('if-none-match') === '*') {
-            const known = await saved
-              .answer(new Request(request.url, { method: 'HEAD' }))
-              .catch(() => undefined);
-            check();
-            if (known?.ok) return new Response(null, { status: 412 });
-          }
-          // As fetch words it, so that apps treat it as the lost connection it is.
-          throw new TypeError('Failed to fetch');
-        }
-        const answer = await saved.answer(request).catch(() => undefined);
-        check();
-        request.signal.throwIfAborted();
-        if (options.savedOnly()) return answer ?? transport(request);
-        // The network came back meanwhile: ask it instead.
+      busy++;
+      try {
+        return await send(input, init);
+      } finally {
+        busy--;
+        rest();
       }
-      if (!reads) {
-        await compared();
-        let response: Response;
-        try {
-          response = await transport(request);
-        } catch (error) {
-          // The answer is lost, but the change may have been made.
-          saved?.wrote(request.url);
-          throw error;
-        }
-        if (response.ok) saved?.wrote(request.url, request.method === 'DELETE');
-        else if (response.status >= 500) saved?.wrote(request.url);
-        return response;
-      }
-      const ticket = saved?.sending() ?? 0;
-      const response =
-        request.method === 'OPTIONS' ? await transport(request) : await readLive(request);
-      saved?.remember(request, response, ticket);
-      return response;
     },
+    compared,
     notify: async (frame) => {
       check();
       if (boundary.isWithinStorage(frame.object)) {
@@ -400,7 +434,7 @@ export function createPageCache(options: PageCacheOptions): PageCache {
     },
     start: () => {
       check();
-      if (!isOnline() || retiring) return Promise.resolve();
+      if (!isOnline() || retired) return Promise.resolve();
       // Again on each start: a page that was without a network has reads left to finish.
       void saved?.start().catch(() => {});
       // Early, so that an app learns of it before someone saves.
@@ -422,7 +456,7 @@ export function createPageCache(options: PageCacheOptions): PageCache {
           depth: 'recursive',
           signal: watching.signal,
         });
-        if (closed || retiring || !options.usable()) {
+        if (closed || retired || !options.usable()) {
           await opened.close();
           return;
         }
@@ -436,9 +470,10 @@ export function createPageCache(options: PageCacheOptions): PageCache {
       });
       return starting;
     },
-    retire: (graceMs) => {
-      if (closed || retiring) return;
-      retiring = setTimeout(adapter.close, graceMs);
+    retire: (graceMs, rested) => {
+      if (closed || retired) return;
+      retired = { graceMs, rested };
+      rest();
       watching.abort();
       void subscription?.close().catch(() => {});
       for (const resource of resources) void resource.close().catch(() => {});
@@ -446,7 +481,7 @@ export function createPageCache(options: PageCacheOptions): PageCache {
     close: () => {
       if (closed) return;
       closed = true;
-      clearTimeout(retiring);
+      clearTimeout(resting);
       watching.abort();
       saved?.close();
       controller.abort();

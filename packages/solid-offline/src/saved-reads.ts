@@ -63,7 +63,11 @@ interface HandedOut {
   request: Request;
   status: number;
   etag: string | null;
+  /** What the server said this account and everyone else may do there, where it says so. */
+  allowed: string | null;
   body: ArrayBuffer;
+  /** An access document, which must be the same altogether. */
+  rules: boolean;
 }
 
 export function createSavedReads(options: SavedReadsOptions) {
@@ -91,11 +95,13 @@ export function createSavedReads(options: SavedReadsOptions) {
       if (/;\s*rel="?[^"]*(?:\bacl\b|acp#accessControl)/.test(parameters as string))
         accessDocuments.add(new URL(target as string, request.url).href);
     const body = await response.clone().arrayBuffer();
-    if (
+    const allowed = response.headers.get('wac-allow');
+    const rules =
       accessDocuments.has(request.url) ||
       ACCESS_ADDRESS.test(request.url) ||
-      ACCESS_TERMS.test(new TextDecoder().decode(body))
-    )
+      ACCESS_TERMS.test(new TextDecoder().decode(body));
+    // Apps also ask with a HEAD who may do what, without reading the rules.
+    if (rules || (allowed !== null && request.method === 'HEAD'))
       handedOut.set(`${request.method} ${request.url} ${request.headers.get('accept')}`, {
         request: new Request(request.url, {
           method: request.method,
@@ -104,7 +110,9 @@ export function createSavedReads(options: SavedReadsOptions) {
         }),
         status: response.status,
         etag: response.headers.get('etag'),
+        allowed,
         body,
+        rules,
       });
   };
   /** Found from the storage by clients, and public by design: no credentials pass through it. */
@@ -278,11 +286,15 @@ export function createSavedReads(options: SavedReadsOptions) {
       const next = async (): Promise<boolean> => {
         const entry = all.shift();
         if (!entry) return true;
-        const [key, { request, status, etag, body }] = entry;
+        const [key, { request, status, etag, allowed, body, rules }] = entry;
         const now = await options.transport(request.clone());
+        // A failure of the moment says nothing about access: ask again later.
+        if (!lasting(now.status)) throw new TypeError('Failed to fetch');
         const same =
           now.status === status &&
-          ((etag !== null && now.headers.get('etag') === etag) ||
+          (allowed === null || now.headers.get('wac-allow') === allowed) &&
+          (!rules ||
+            (etag !== null && now.headers.get('etag') === etag) ||
             (request.method === 'GET' && sameBytes(await now.arrayBuffer(), body)) ||
             status >= 400);
         if (same) handedOut.delete(key);

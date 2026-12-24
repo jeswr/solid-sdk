@@ -199,6 +199,54 @@ it("opens without a network on what was read before, sends no change, and reads 
   stop();
 });
 
+it("tries a save again after the app closed, once the network is back and access is unchanged", async () => {
+  const online = vi.spyOn(navigator, "onLine", "get");
+  const rules = `${url}.acl`;
+  let body = "<#o> <http://www.w3.org/ns/auth/acl#agent> <https://pod.example/alice/#me>.";
+  const value = accounts();
+  vi.mocked(value.fetch).mockImplementation(async () => new Response(body));
+  const first = await mount(tree(value));
+  await session().fetch(rules, { cache: "no-store" });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  await first.unmount();
+
+  online.mockReturnValue(false);
+  const away = await mount(tree(value));
+  const pod = session();
+  await pod.fetch(rules, { cache: "no-store" });
+  await expect(pod.fetch(url, { method: "PUT", body: "x" })).rejects.toThrow(TypeError);
+  await away.unmount();
+  vi.mocked(value.fetch).mockClear();
+  await expect(pod.fetch(url, { method: "PUT", body: "x" })).rejects.toThrow(TypeError);
+  expect(value.fetch).not.toHaveBeenCalled();
+
+  // Nothing of the app renders any more, so nothing told it that the network came back.
+  online.mockReturnValue(true);
+  const later = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+  await expect(pod.fetch(url, { method: "PUT", body: "x" })).rejects.toThrow("Sign in");
+  expect(pod.resume?.()).toBe(true);
+  expect((await pod.fetch(url, { method: "PUT", body: "x" })).ok).toBe(true);
+  const sent = () =>
+    vi.mocked(value.fetch).mock.calls.map(([input, init]) => {
+      const request = new Request(input, init);
+      return `${request.method} ${request.url}`;
+    });
+  expect(sent()).toEqual([`GET ${rules}`, `PUT ${url}`]);
+
+  // The same again, but someone else was let in meanwhile.
+  online.mockReturnValue(false);
+  const again = await mount(tree(value));
+  const other = session();
+  await other.fetch(rules, { cache: "no-store" });
+  await again.unmount();
+  online.mockReturnValue(true);
+  body = body.replace("alice", "bob");
+  vi.mocked(value.fetch).mockClear();
+  await expect(other.fetch(url, { method: "PUT", body: "x" })).rejects.toThrow(TypeError);
+  expect(sent()).toEqual([`GET ${rules}`]);
+  later.mockRestore();
+});
+
 it("shows only saved reads for an account whose sign-in could not be checked yet", async () => {
   const value = accounts();
   const first = await mount(tree(value));

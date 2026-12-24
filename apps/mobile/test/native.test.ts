@@ -409,9 +409,7 @@ describe("iOS project", () => {
     expect(scene).toContain(
       "connectionOptions.urlContexts.first?.url { controller.open(link: link) }",
     );
-    expect(scene).toContain(
-      "(window?.rootViewController as? MainViewController)?.open(link: link)",
-    );
+    expect(scene).toContain("URLContexts.first?.url { suite?.open(link: link) }");
     const controller = read("ios/App/App/MainViewController.swift");
     expect(controller).toContain(
       "guard let path = DeepLink.path(link.absoluteString) else { return false }",

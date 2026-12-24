@@ -52,6 +52,8 @@ ends for good when the network is first seen. Before the first write after that,
 documents that were answered from the device are asked for again: apps remember access checks, and
 an outdated one must not let a write through. If one changed, `onOutdated` fires and the cache
 refuses writes: replace the session and its `fetch`. Call `start()` when `savedOnly()` ends.
+A cache that replaces another within one session takes it as `after`. `retire()` when the app
+closes: requests still finish, and later ones still work.
 `start()` owns root and bounded hot-resource subscriptions; invoke again on reconnect
 if setup failed. `notify(frame)`/`resync()` also accept externally owned notifications.
 Relay `updated` events to session subscribers. `close()` fences permanently and retains

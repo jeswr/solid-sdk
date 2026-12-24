@@ -50,8 +50,9 @@ function phone() {
       headers: found.headers ?? { etag: `"${found.body}"`, 'content-type': 'text/turtle' },
     });
   });
-  const open = () => {
+  const open = (after?: PageCache) => {
     const cache = createPageCache({
+      ...(after && { after }),
       webId,
       storageRoot: root,
       fetch,
@@ -769,12 +770,13 @@ it('drops the shared copy when reading back finds a refusal', async () => {
   });
 });
 
-it('hears of what a closed app was still saving, then closes', async () => {
+it('hears of what a closed app was still saving, and rests until something is tried again', async () => {
   const h = phone();
   h.pod.set(url, { body: 'old' });
   const cache = h.open();
   await cache.fetch(url);
-  cache.retire(30_000);
+  const rested = vi.fn();
+  cache.retire(30_000, rested);
   cache.retire(1);
   await cache.start();
   await cache.fetch(url, { method: 'PUT', body: 'new' });
@@ -783,7 +785,78 @@ it('hears of what a closed app was still saving, then closes', async () => {
     expect((await h.shared())[0]?.etag).toBe('"new"');
   });
   await vi.advanceTimersByTimeAsync(30_000);
+  expect(rested).toHaveBeenCalledOnce();
+  await cache.fetch(url, { method: 'PUT', body: 'again' });
+  expect(await (await cache.fetch(url)).text()).toBe('again');
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(rested).toHaveBeenCalledTimes(2);
+  cache.close();
   await expect(cache.fetch(url)).rejects.toThrow('Sign in');
-  cache.retire(1);
-  expect(await (await h.away().fetch(url)).text()).toBe('new');
+  expect(await (await h.away().fetch(url)).text()).toBe('again');
+});
+
+it('never cuts off a save that is slower than the time a closed app gets', async () => {
+  const h = phone();
+  const cache = h.open();
+  let signal: AbortSignal | undefined;
+  let finish = (_: Response) => {};
+  h.fetch.mockImplementationOnce((input) => {
+    signal = (input as Request).signal;
+    return new Promise((resolve) => {
+      finish = resolve;
+    });
+  });
+  const rested = vi.fn();
+  const saving = cache.fetch(url, { method: 'PUT', body: 'photo' });
+  cache.retire(30_000, rested);
+  await vi.advanceTimersByTimeAsync(90_000);
+  expect(signal?.aborted).toBe(false);
+  expect(rested).not.toHaveBeenCalled();
+  finish(new Response(null, { status: 201 }));
+  expect((await saving).status).toBe(201);
+});
+
+it.each([
+  401, 429, 503,
+])('takes a %s for a failure of the moment, not for a change of access', async (status) => {
+  const h = await guarded();
+  h.back();
+  h.fetch.mockResolvedValueOnce(new Response(null, { status }));
+  await expect(h.away.fetch(url, { method: 'PUT', body: 'x' })).rejects.toThrow(TypeError);
+  expect(h.pod.has(url)).toBe(false);
+  expect(h.state.outdated).not.toHaveBeenCalled();
+  expect((await h.away.fetch(url, { method: 'PUT', body: 'x' })).ok).toBe(true);
+});
+
+it.each([
+  true,
+  false,
+])('compares what the server says others may do (changed: %s)', async (changed) => {
+  const h = phone();
+  const folder = `${root}notes/`;
+  const says = (who: string) => ({ body: '', headers: { 'wac-allow': who } });
+  h.pod.set(folder, says('user="read write"'));
+  await h.open().fetch(folder, { method: 'HEAD', ...fresh });
+  await h.kept(1);
+  const away = h.away();
+  await away.fetch(folder, { method: 'HEAD', ...fresh });
+  if (changed) h.pod.set(folder, says('user="read write",public="read"'));
+  h.back();
+  const saved = away.fetch(url, { method: 'PUT', body: 'x' });
+  if (changed) await expect(saved).rejects.toThrow(TypeError);
+  else expect((await saved).ok).toBe(true);
+  expect(h.state.outdated).toHaveBeenCalledTimes(changed ? 1 : 0);
+});
+
+it('compares what an earlier cache of the same session said, before the first change', async () => {
+  const h = await guarded();
+  h.away.retire(30_000);
+  h.pod.set(`${h.folder}.rules`, { body: rules('https://other.example/#me') });
+  h.back();
+  const next = h.open(h.away);
+  await expect(next.fetch(url, { method: 'PUT', body: 'x' })).rejects.toThrow(TypeError);
+  expect(h.pod.has(url)).toBe(false);
+  h.pod.set(`${h.folder}.rules`, { body: rules(webId) });
+  const same = h.open(h.open());
+  expect((await same.fetch(url, { method: 'PUT', body: 'x' })).ok).toBe(true);
 });
