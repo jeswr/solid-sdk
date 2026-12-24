@@ -548,13 +548,15 @@ export class SlidesStore {
     this.trash.set(url, deletion);
     this.publish({ decks: this.state.decks.filter((entry) => entry.url !== url) });
   }
-  undo(url: string) {
+  /** Whether the presentation is back; not if it was already deleted for good. */
+  undo(url: string): boolean {
     const removed = this.trash.get(url);
-    if (!removed) return;
+    if (!removed) return false;
     clearTimeout(removed.timer);
     this.trash.delete(url);
     this.publish({ decks: [removed.item, ...this.state.decks] });
     if (this.dirty.has(url)) this.schedule();
+    return true;
   }
   /**
    * Deletes the presentation file only. Its uploaded images stay: another window, device or

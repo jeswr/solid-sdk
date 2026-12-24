@@ -98,6 +98,23 @@ it("finds the pictures uploaded to one presentation, and no other's", async () =
   const elsewhere = await repo.uploadImage(png(), "x.png", `${root}work/garden.ttl`);
   expect(isUploadedTo(garden.url, elsewhere)).toBe(false);
 });
+it("takes back an upload to one presentation, and nothing else", async () => {
+  const { repo, storage } = setup();
+  await repo.initialise();
+  const png = new Blob(["image"], { type: "image/png" });
+  const garden = await repo.create(newDeck("Garden"), "garden.ttl");
+  const mine = await repo.uploadImage(png, "plot.png", garden.url);
+  const loose = await repo.uploadImage(png, "loose.png");
+  for (const [deck, picture] of [
+    [garden.url, loose],
+    [garden.url, garden.url],
+    [`${root}work/garden.ttl`, mine],
+  ] as const)
+    await expect(repo.discardImage(deck, picture)).rejects.toThrow(TypeError);
+  await repo.discardImage(garden.url, mine);
+  await expect(storage.head(mine)).rejects.toThrow();
+  await expect(storage.head(loose)).resolves.toBeTruthy();
+});
 it("does not swallow access errors or invalid records", async () => {
   const { repo, storage } = setup();
   vi.spyOn(storage, "head").mockRejectedValueOnce(new Error("offline"));

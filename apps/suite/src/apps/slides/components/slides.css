@@ -728,6 +728,11 @@
   gap: 0.4rem;
 }
 .sld-link-form,
+.sld-left-out {
+  margin: 0;
+  padding-inline-start: 1.25rem;
+  list-style: disc;
+}
 .sld-field,
 .sld-rename {
   display: flex;

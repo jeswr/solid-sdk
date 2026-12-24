@@ -191,8 +191,10 @@ it("writes every part with content types and relationships that resolve", () => 
       "ppt/notesMasters/_rels/notesMaster1.xml.rels",
       "ppt/notesMasters/notesMaster1.xml",
       "ppt/presentation.xml",
-      "ppt/slideLayouts/_rels/slideLayout1.xml.rels",
-      "ppt/slideLayouts/slideLayout1.xml",
+      ...[1, 2, 3, 4, 5].flatMap((n) => [
+        `ppt/slideLayouts/_rels/slideLayout${n}.xml.rels`,
+        `ppt/slideLayouts/slideLayout${n}.xml`,
+      ]),
       "ppt/slideMasters/_rels/slideMaster1.xml.rels",
       "ppt/slideMasters/slideMaster1.xml",
       ...[1, 2, 3].flatMap((n) => [

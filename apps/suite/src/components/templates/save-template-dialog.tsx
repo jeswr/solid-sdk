@@ -53,6 +53,7 @@ export function SaveTemplateDialog({
           Save a reusable copy in your pod. Give it a name and category.
         </DialogDescription>
         <form
+          className="su-template-form"
           onSubmit={(event) => {
             event.preventDefault();
             if (busy || !name.trim() || !category.trim()) return;
@@ -93,29 +94,35 @@ export function SaveTemplateDialog({
               .finally(() => setBusy(false));
           }}
         >
-          <label htmlFor={`${id}-name`}>Template name</label>
-          <Input
-            id={`${id}-name`}
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            maxLength={200}
-            required
-          />
-          <label htmlFor={`${id}-category`}>Template category</label>
-          <Input
-            id={`${id}-category`}
-            value={category}
-            onChange={(event) => setCategory(event.target.value)}
-            maxLength={100}
-            required
-          />
-          <label htmlFor={`${id}-description`}>Description</label>
-          <Input
-            id={`${id}-description`}
-            value={description}
-            onChange={(event) => setDescription(event.target.value)}
-            maxLength={500}
-          />
+          <div className="suite-field">
+            <label htmlFor={`${id}-name`}>Template name</label>
+            <Input
+              id={`${id}-name`}
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              maxLength={200}
+              required
+            />
+          </div>
+          <div className="suite-field">
+            <label htmlFor={`${id}-category`}>Template category</label>
+            <Input
+              id={`${id}-category`}
+              value={category}
+              onChange={(event) => setCategory(event.target.value)}
+              maxLength={100}
+              required
+            />
+          </div>
+          <div className="suite-field">
+            <label htmlFor={`${id}-description`}>Description</label>
+            <Input
+              id={`${id}-description`}
+              value={description}
+              onChange={(event) => setDescription(event.target.value)}
+              maxLength={500}
+            />
+          </div>
           {error && <p role="alert">{error}</p>}
           <DialogFooter>
             <Button

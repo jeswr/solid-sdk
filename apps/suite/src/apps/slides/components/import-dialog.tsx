@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { type Deck, deckFromMarkdown } from "@jeswr/solid-slides";
+import { deckFromMarkdown } from "@jeswr/solid-slides";
 import {
   Button,
   Dialog,
@@ -15,27 +15,109 @@ import {
   Textarea,
 } from "@jeswr/suite-ui";
 import { useId, useState } from "react";
+import {
+  ImportFileError,
+  importProblem,
+  isPresentationName,
+  skippedLines,
+} from "../lib/import/files";
+import { UNTITLED } from "../lib/templates";
+import { useSlides } from "../state/slides-context";
 
-const LIMIT = 2 * 1024 * 1024;
 export function ImportDialog({
-  onImport,
+  onOpen,
   onClose,
 }: {
-  onImport: (deck: Deck) => void;
+  onOpen: (url: string) => void;
   onClose: () => void;
 }) {
+  const { store, repository } = useSlides();
   const id = useId();
   const [markdown, setMarkdown] = useState("");
   const [name, setName] = useState<string>();
+  const [file, setFile] = useState<File>();
   const [error, setError] = useState<string>();
+  const [progress, setProgress] = useState<string>();
+  const [result, setResult] = useState<{ url: string; left: string[] }>();
+  const busy = progress !== undefined;
+  const choose = (chosen: File | undefined) => {
+    setFile(undefined);
+    setError(undefined);
+    if (!chosen) return;
+    const problem = importProblem(chosen);
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    if (isPresentationName(chosen.name)) {
+      setFile(chosen);
+      return;
+    }
+    setName(chosen.name.replace(/\.[^.]*$/, ""));
+    void chosen
+      .text()
+      .then(setMarkdown, () => setError("That file couldn't be read. Try another."));
+  };
+  const importFile = async (chosen: File) => {
+    setError(undefined);
+    setProgress("Reading the file…");
+    try {
+      // The reader is loaded only once someone has a file for it.
+      const { importPptx } = await import("../lib/import/import-pptx");
+      const { item, skipped } = await importPptx(chosen, repository, (done, total) =>
+        setProgress(`Adding pictures… ${done} of ${total}`),
+      );
+      store.adopt(item);
+      const left = skippedLines(skipped);
+      if (left.length) setResult({ url: item.url, left });
+      else onOpen(item.url);
+    } catch (cause) {
+      setError(
+        cause instanceof ImportFileError
+          ? cause.message
+          : "The file couldn't be imported. Check your connection and try again.",
+      );
+    } finally {
+      setProgress(undefined);
+    }
+  };
+  const importText = () => {
+    try {
+      const deck = deckFromMarkdown(markdown);
+      onOpen(store.add(deck.name === UNTITLED && name ? { ...deck, name } : deck));
+    } catch {
+      setError("This Markdown couldn't be turned into slides. Check it and try again.");
+    }
+  };
+  if (result)
+    return (
+      <Dialog open onOpenChange={(open) => !open && onOpen(result.url)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Some items weren't imported</DialogTitle>
+            <DialogDescription>
+              Your presentation is ready. Slides can't show these, so they were left out.
+            </DialogDescription>
+          </DialogHeader>
+          <ul className="sld-left-out">
+            {result.left.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+          <DialogFooter>
+            <Button onClick={() => onOpen(result.url)}>Open presentation</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    );
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
+    <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Import from Markdown</DialogTitle>
+          <DialogTitle>Import a presentation</DialogTitle>
           <DialogDescription>
-            Start each slide with a # heading, and put a line with only --- between slides. Anything
-            after a line that starts with Note: becomes speaker notes.
+            Choose a PowerPoint (.pptx), Markdown or text file. From Google Slides, Keynote or
+            LibreOffice, save it as PowerPoint first.
           </DialogDescription>
         </DialogHeader>
         <div className="sld-field">
@@ -43,47 +125,42 @@ export function ImportDialog({
           <Input
             id={`${id}-file`}
             type="file"
-            accept=".md,.markdown,.txt,text/markdown,text/plain"
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              if (!file) return;
-              if (file.size > LIMIT) {
-                setError("Choose a file smaller than 2 MB.");
-                return;
-              }
-              setError(undefined);
-              setName(file.name.replace(/\.[^.]*$/, ""));
-              void file
-                .text()
-                .then(setMarkdown, () => setError("That file couldn't be read. Try another."));
-            }}
+            accept=".pptx,.md,.markdown,.txt,text/markdown,text/plain"
+            disabled={busy}
+            onChange={(event) => choose(event.target.files?.[0])}
           />
         </div>
-        <div className="sld-field">
-          <Label htmlFor={`${id}-text`}>Or paste Markdown</Label>
-          <Textarea
-            id={`${id}-text`}
-            rows={9}
-            value={markdown}
-            onChange={(event) => setMarkdown(event.target.value)}
-            placeholder={"# Your title\nA line under it\n---\n# The next slide\n- A point"}
-          />
-        </div>
+        {file ? (
+          <p className="sld-muted">
+            Text, lists, speaker notes and one picture for each slide come in. Slides uses its own
+            colours, fonts and positions.
+          </p>
+        ) : (
+          <div className="sld-field">
+            <Label htmlFor={`${id}-text`}>Or paste Markdown</Label>
+            <Textarea
+              id={`${id}-text`}
+              rows={8}
+              value={markdown}
+              aria-describedby={`${id}-help`}
+              onChange={(event) => setMarkdown(event.target.value)}
+              placeholder={"# Your title\nA line under it\n---\n# The next slide\n- A point"}
+            />
+            <p id={`${id}-help`} className="sld-muted">
+              Start each slide with a # heading, and put a line with only --- between slides.
+              Anything after a line that starts with Note: becomes speaker notes.
+            </p>
+          </div>
+        )}
+        {progress && <p role="status">{progress}</p>}
         {error && <p role="alert">{error}</p>}
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" disabled={busy} onClick={onClose}>
             Cancel
           </Button>
           <Button
-            disabled={!markdown.trim()}
-            onClick={() => {
-              try {
-                const deck = deckFromMarkdown(markdown);
-                onImport(deck.name === "Untitled presentation" && name ? { ...deck, name } : deck);
-              } catch {
-                setError("This Markdown couldn't be turned into slides. Check it and try again.");
-              }
-            }}
+            disabled={busy || !(file || markdown.trim())}
+            onClick={() => (file ? void importFile(file) : importText())}
           >
             Import
           </Button>

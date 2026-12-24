@@ -197,8 +197,7 @@ export function TemplateGallery({
                   <span id={`${id}-description-${index}`}>
                     <span>{item.description}</span>
                     <small>
-                      {item.app} · {item.category} ·{" "}
-                      {item.source === "user" ? "My templates" : "Built-in"}
+                      {item.category} · {item.source === "user" ? "My template" : "Built-in"}
                     </small>
                   </span>
                 </button>

@@ -190,7 +190,12 @@ function DeckCard({
                 onSelect={() => {
                   store.remove(url);
                   toast.success(`Deleted “${name}”`, {
-                    action: { label: "Undo", onClick: () => store.undo(url) },
+                    action: {
+                      label: "Undo",
+                      onClick: () => {
+                        if (store.undo(url)) toast.success(`Restored “${name}”`);
+                      },
+                    },
                     duration: 6000,
                   });
                 }}
@@ -401,9 +406,9 @@ export function DeckLibrary({
       {importing && (
         <ImportDialog
           onClose={() => setImporting(false)}
-          onImport={(deck) => {
+          onOpen={(url) => {
             setImporting(false);
-            onOpen(store.add(deck));
+            onOpen(url);
           }}
         />
       )}

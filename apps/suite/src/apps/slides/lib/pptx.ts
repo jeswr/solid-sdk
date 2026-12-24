@@ -186,6 +186,20 @@ const block = (id: number, name: string, box: Box, shape = "rect") =>
 const TITLE_PLACEHOLDER = '<p:ph type="title"/>';
 const BODY_PLACEHOLDER = '<p:ph type="body" idx="1"/>';
 const TITLE_LINE_HEIGHT = 1.12;
+/** The layout part each slide names. PowerPoint offers these for new slides, and import reads them. */
+const LAYOUT_PARTS: { layout: Slide["layout"]; type: string; name: string }[] = [
+  { layout: "title-and-body", type: "obj", name: "Title and content" },
+  { layout: "title", type: "title", name: "Title slide" },
+  { layout: "section", type: "secHead", name: "Section" },
+  { layout: "two-column", type: "twoObj", name: "Two columns" },
+  { layout: "blank", type: "blank", name: "Blank" },
+];
+/** A picture slide uses the first layout: its picture is placed on the slide itself. */
+const layoutPart = (layout: Slide["layout"]) =>
+  Math.max(
+    0,
+    LAYOUT_PARTS.findIndex((part) => part.layout === layout),
+  ) + 1;
 
 /** `picture` is the size of the image to show; `link` and the picture's rId come from the caller. */
 function slideXml(
@@ -314,7 +328,7 @@ export function deckToPptx(
     const image = slide.layout === "image" && slide.image ? images.get(slide.image) : undefined;
     const size = image && imageSize(image);
     const rels: Relationship[] = [
-      ["slideLayout", "../slideLayouts/slideLayout1.xml"],
+      ["slideLayout", `../slideLayouts/slideLayout${layoutPart(slide.layout)}.xml`],
       ["notesSlide", `../notesSlides/notesSlide${number}.xml`],
     ];
     if (image && size) {
@@ -336,9 +350,8 @@ export function deckToPptx(
     });
     return { number, slide, rels, xml };
   });
-  // The master and its one layout declare the title and body placeholders the slides fill.
+  // The master and its layouts declare the title and body placeholders the slides fill.
   const emu = unit(deck);
-  const { title, body } = regions("title-and-body", deck.aspectRatio, { text: true, media: 0 });
   const placeholder = (
     id: number,
     name: string,
@@ -346,7 +359,8 @@ export function deckToPptx(
     box: Box | undefined,
     size: number,
   ) => {
-    const { x, y, w, h } = box as Box;
+    if (!box) return "";
+    const { x, y, w, h } = box;
     return textShape(id, name, type, { x: x * emu, y: y * emu, w: w * emu, h: h * emu }, [], {
       size,
     });
@@ -354,9 +368,13 @@ export function deckToPptx(
   const points = emu / EMU_PER_POINT;
   const titleSize = TITLE_SIZE.heading * points;
   const bodySize = BODY_SIZE.content * points;
-  const placeholders =
-    placeholder(2, "Title", TITLE_PLACEHOLDER, title, titleSize) +
-    placeholder(3, "Body", BODY_PLACEHOLDER, body, bodySize);
+  const placeholders = (layout: Slide["layout"]) => {
+    const { title, body } = regions(layout, deck.aspectRatio, { text: true, media: 0 });
+    return (
+      placeholder(2, "Title", TITLE_PLACEHOLDER, title, titleSize) +
+      placeholder(3, "Body", BODY_PLACEHOLDER, body, bodySize)
+    );
+  };
   put(
     "[Content_Types].xml",
     `${DECLARATION}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${[
@@ -365,7 +383,7 @@ export function deckToPptx(
       .map((extension) => `<Default Extension="${extension}" ContentType="image/${extension}"/>`)
       .join(
         "",
-      )}<Override PartName="/ppt/presentation.xml" ContentType="${PML}.presentation.main+xml"/><Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="${PML}.slideMaster+xml"/><Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="${PML}.slideLayout+xml"/><Override PartName="/ppt/notesMasters/notesMaster1.xml" ContentType="${PML}.notesMaster+xml"/><Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/><Override PartName="/ppt/theme/theme2.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>${slideParts
+      )}<Override PartName="/ppt/presentation.xml" ContentType="${PML}.presentation.main+xml"/><Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="${PML}.slideMaster+xml"/>${LAYOUT_PARTS.map((_, index) => `<Override PartName="/ppt/slideLayouts/slideLayout${index + 1}.xml" ContentType="${PML}.slideLayout+xml"/>`).join("")}<Override PartName="/ppt/notesMasters/notesMaster1.xml" ContentType="${PML}.notesMaster+xml"/><Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/><Override PartName="/ppt/theme/theme2.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>${slideParts
       .map(
         ({ number }) =>
           `<Override PartName="/ppt/slides/slide${number}.xml" ContentType="${PML}.slide+xml"/><Override PartName="/ppt/notesSlides/notesSlide${number}.xml" ContentType="${PML}.notesSlide+xml"/>`,
@@ -410,23 +428,27 @@ export function deckToPptx(
   put("ppt/theme/theme2.xml", themeXml("Suite notes", "light"));
   put(
     "ppt/slideMasters/slideMaster1.xml",
-    `${DECLARATION}<p:sldMaster ${NS}><p:cSld>${BACKGROUND}<p:spTree>${GROUP}${placeholders}</p:spTree></p:cSld>${COLOUR_MAP}<p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst><p:txStyles><p:titleStyle>${LEVEL_STYLE(titleSize * 100, "+mj-lt")}</p:titleStyle><p:bodyStyle>${LEVEL_STYLE(bodySize * 100)}</p:bodyStyle><p:otherStyle>${LEVEL_STYLE(1800)}</p:otherStyle></p:txStyles></p:sldMaster>`,
+    `${DECLARATION}<p:sldMaster ${NS}><p:cSld>${BACKGROUND}<p:spTree>${GROUP}${placeholders("title-and-body")}</p:spTree></p:cSld>${COLOUR_MAP}<p:sldLayoutIdLst>${LAYOUT_PARTS.map((_, index) => `<p:sldLayoutId id="${2147483649 + index}" r:id="rId${index + 1}"/>`).join("")}</p:sldLayoutIdLst><p:txStyles><p:titleStyle>${LEVEL_STYLE(titleSize * 100, "+mj-lt")}</p:titleStyle><p:bodyStyle>${LEVEL_STYLE(bodySize * 100)}</p:bodyStyle><p:otherStyle>${LEVEL_STYLE(1800)}</p:otherStyle></p:txStyles></p:sldMaster>`,
   );
   put(
     "ppt/slideMasters/_rels/slideMaster1.xml.rels",
     relationships([
-      ["slideLayout", "../slideLayouts/slideLayout1.xml"],
+      ...LAYOUT_PARTS.map(
+        (_, index): Relationship => ["slideLayout", `../slideLayouts/slideLayout${index + 1}.xml`],
+      ),
       ["theme", "../theme/theme1.xml"],
     ]),
   );
-  put(
-    "ppt/slideLayouts/slideLayout1.xml",
-    `${DECLARATION}<p:sldLayout ${NS} type="obj" preserve="1"><p:cSld name="Title and content"><p:spTree>${GROUP}${placeholders}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>`,
-  );
-  put(
-    "ppt/slideLayouts/_rels/slideLayout1.xml.rels",
-    relationships([["slideMaster", "../slideMasters/slideMaster1.xml"]]),
-  );
+  LAYOUT_PARTS.forEach(({ layout, type, name }, index) => {
+    put(
+      `ppt/slideLayouts/slideLayout${index + 1}.xml`,
+      `${DECLARATION}<p:sldLayout ${NS} type="${type}" preserve="1"><p:cSld name="${name}"><p:spTree>${GROUP}${placeholders(layout)}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>`,
+    );
+    put(
+      `ppt/slideLayouts/_rels/slideLayout${index + 1}.xml.rels`,
+      relationships([["slideMaster", "../slideMasters/slideMaster1.xml"]]),
+    );
+  });
   put(
     "ppt/notesMasters/notesMaster1.xml",
     `${DECLARATION}<p:notesMaster ${NS}><p:cSld><p:bg><p:bgRef idx="1001"><a:schemeClr val="bg1"/></p:bgRef></p:bg><p:spTree>${GROUP}</p:spTree></p:cSld>${COLOUR_MAP}<p:notesStyle>${LEVEL_STYLE(1200)}</p:notesStyle></p:notesMaster>`,

@@ -7,7 +7,9 @@ import AxeBuilder from "@axe-core/playwright";
 import { type Deck, newDeck, newSlide, serializeDeck } from "@jeswr/solid-slides";
 import { expect, type Page, test } from "@playwright/test";
 import { strFromU8, unzipSync } from "fflate";
+import { powerPointFile, zip } from "../test/slides/pptx-fixtures";
 import { seedDemoSession } from "./demo-session";
+import { searchFor } from "./header-search";
 
 const PICTURE = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAoAAAAFCAIAAADzBuo/AAAAFklEQVR4nGNk+M+ABzDhkxxWuqzhPwAyBgIJ8o0QmgAAAABJRU5ErkJggg==",
@@ -49,7 +51,7 @@ for (const width of [375, 768, 1280]) {
       ).toBeVisible();
       await accessible(page);
       await page.getByRole("button", { name: "Import", exact: true }).click();
-      const dialog = page.getByRole("dialog", { name: "Import from Markdown" });
+      const dialog = page.getByRole("dialog", { name: "Import a presentation" });
       await dialog
         .getByLabel("Or paste Markdown", { exact: true })
         .fill(
@@ -116,9 +118,66 @@ for (const width of [375, 768, 1280]) {
       await expect(
         page.getByRole("button", { name: "Lantern launch revised", exact: true }),
       ).toBeVisible();
+      // Once the presentation came back without a word.
+      await expect(page.getByText("Restored “Lantern launch revised”")).toBeVisible();
     });
   }
 }
+test("a PowerPoint file opens with its slides, notes and picture, and says what stayed behind", async ({
+  page,
+}) => {
+  const outside: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("example.org")) outside.push(request.url());
+  });
+  await page.goto("/slides");
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Import a presentation" });
+  const choose = (name: string, buffer: Uint8Array) =>
+    dialog
+      .getByLabel("Choose a file", { exact: true })
+      .setInputFiles({ name, mimeType: "", buffer: Buffer.from(buffer) });
+  const start = dialog.getByRole("button", { name: "Import", exact: true });
+  await choose("plan.key", new Uint8Array(1));
+  await expect(dialog.getByRole("alert")).toContainText("Choose a PowerPoint (.pptx)");
+  await expect(start).toBeDisabled();
+  await choose("Torn.pptx", zip(powerPointFile()).slice(0, 2000));
+  await start.click();
+  await expect(dialog.getByRole("alert")).toContainText("It may be damaged");
+  await choose("Harbour map.pptx", zip(powerPointFile()));
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await accessible(page);
+  await start.click();
+  const left = page.getByRole("dialog", { name: "Some items weren't imported" });
+  await expect(left.getByRole("listitem")).toHaveText([
+    "1 chart, on slide 2",
+    "1 table, on slide 2",
+    "Animations, on slide 2",
+    "Slide transitions, on slide 2",
+  ]);
+  await accessible(page);
+  await left.getByRole("button", { name: "Open presentation", exact: true }).click();
+  await expect(page.getByLabel("Presentation name", { exact: true })).toHaveValue("Harbour map");
+  await expect(title(page)).toHaveValue("Harbour map");
+  await expect(page.getByLabel("Speaker notes", { exact: true })).toHaveValue(
+    "Say hello\n\nThen begin",
+  );
+  // It is in the pod, not only on screen.
+  await page.reload();
+  await expect(strip(page).getByRole("button")).toHaveCount(3);
+  await strip(page)
+    .getByRole("button", { name: /^Slide 2: What we do/ })
+    .click();
+  await expect(text(page).locator("ul ul li")).toHaveText("On foot");
+  await expect(text(page).locator("ol li")).toHaveText(["First", "Second"]);
+  await strip(page).getByRole("button", { name: "Slide 3: The pier" }).click();
+  await expect(page.getByRole("img", { name: "A long pier" })).toBeVisible();
+  await page.getByRole("button", { name: "All presentations", exact: true }).click();
+  // The torn file left nothing behind.
+  await expect(page.getByRole("button", { name: "Harbour map", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Torn", exact: true })).toHaveCount(0);
+  expect(outside).toEqual([]);
+});
 test("types, formats and undoes on the slide, and keeps it after a reload", async ({ page }) => {
   await blank(page);
   await expect(title(page)).toHaveAttribute("placeholder", "Click to add a title");
@@ -335,9 +394,7 @@ test("Back returns to the library, which sorts, finds, renames and copies", asyn
     "Alder road crossing",
   );
   await page.goBack();
-  const search = page.getByRole("searchbox", { name: "Search presentations" });
-  await search.fill("alder road");
-  await search.press("Enter");
+  await searchFor(page, "Search presentations", "alder road");
   await expect(page.getByText("Presentations matching “alder road”")).toBeVisible();
   await expect(cards).toHaveCount(2);
   await page.getByRole("button", { name: "Clear search", exact: true }).click();
