@@ -103,7 +103,7 @@ export function createJournalDrafts(
   active: () => boolean = () => true,
   /** False once this browser no longer lists the person, as after signing out in another tab. */
   signedIn: () => boolean = () => true,
-  /** Whether another account signed in here uses this storage, so its drafts are not stranded. */
+  /** Whether this person is signed in to that storage here too, so its drafts are not stranded. */
   inUse: (storageUrl: string) => boolean = () => false,
 ) {
   const listeners = new Set<() => void>();

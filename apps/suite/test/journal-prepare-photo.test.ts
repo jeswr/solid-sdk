@@ -1,5 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
+
+import { PHOTO_MAX_BYTES } from "@jeswr/solid-journal";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { preparePhoto } from "../src/apps/journal/lib/prepare-photo";
 
@@ -65,4 +67,9 @@ it("refuses what can't be read, drawn or made small enough", async () => {
   expect(await preparePhoto(file("image/heic", MB))).toBeUndefined();
   vi.mocked(createImageBitmap).mockRejectedValueOnce(new Error("no"));
   expect(await preparePhoto(file("application/pdf", MB))).toBeUndefined();
+});
+
+it("refuses a GIF that is too large, rather than stop it moving", async () => {
+  const gif = new File([new Uint8Array(PHOTO_MAX_BYTES + 1)], "wave.gif", { type: "image/gif" });
+  expect(await preparePhoto(gif)).toBeUndefined();
 });

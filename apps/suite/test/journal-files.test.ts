@@ -48,7 +48,13 @@ it("reads a Day One export: words, dates, tags, place, weather and photos", asyn
         photos: [{ identifier: "p9" }],
       },
       { creationDate: "2024-03-04T13:00:00Z", text: "Abroad", location: { country: "Portugal" } },
+      // An entry of only a photo used to be left out.
       { creationDate: "2024-03-05T10:00:00Z", photos: [{ identifier: "P1", md5: "abc" }] },
+      {
+        creationDate: "2024-03-05T11:00:00Z",
+        photos: [{ identifier: "P2", md5: "def", type: "heic" }],
+      },
+      { creationDate: "2024-03-05T12:00:00Z", title: "Titled" },
       { creationDate: "nonsense", text: "No date" },
       "not an entry",
     ),
@@ -79,8 +85,11 @@ it("reads a Day One export: words, dates, tags, place, weather and photos", asyn
     expect.objectContaining({ text: "# Only a title" }),
     expect.objectContaining({ text: "Elsewhere", location: "Leeds" }),
     expect.objectContaining({ text: "Abroad", location: "Portugal" }),
+    expect.objectContaining({ text: "" }),
+    expect.objectContaining({ text: "", title: "Titled" }),
   ]);
-  expect(entries.map(({ missing }) => missing)).toEqual([2, 0, 0, 0, 0]);
+  expect(entries.map(({ missing }) => missing)).toEqual([2, 0, 0, 0, 0, 0, 0]);
+  expect(entries[5]?.photos()).toHaveLength(1);
   const [photo, ...others] = entries[0]?.photos() ?? [];
   expect(others).toEqual([]);
   expect(photo?.type).toBe("image/jpeg");

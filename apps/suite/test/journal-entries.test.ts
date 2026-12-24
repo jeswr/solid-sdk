@@ -29,6 +29,13 @@ it("names an entry by its title or its opening words", () => {
   expect(entryHeading({ text: "\n\n## **Rain** again\nMore" })).toBe("Rain again");
   expect(entryHeading({ title: " ", text: "---" })).toBe("Untitled entry");
 });
+it("names an entry without words by what it has", () => {
+  const photo = "https://pod.example/journal/a.jpg";
+  expect(entryHeading({ text: "", images: [photo] })).toBe("Photo");
+  expect(entryHeading({ text: "", images: [photo], photos: 2, mood: "good" })).toBe("3 photos");
+  expect(entryHeading({ text: "", mood: "great", location: "Leeds" })).toBe("Feeling great");
+  expect(entryHeading({ text: "", location: " Leeds " })).toBe("Leeds");
+});
 it("writes days and times as people say them", () => {
   expect(dayName("2026-12-23", "2026-12-24", "en-GB")).toBe("Wednesday 23 December");
   expect(dayName("2025-12-23", "2026-12-24", "en-GB")).toMatch(/^Tuesday,? 23 December 2025$/);
@@ -53,6 +60,10 @@ it("combines day, mood, tag and every searched word", () => {
   expect(find({ tag: "work" })).toEqual([work]);
   expect(find({ tag: "garden", mood: "bad" })).toEqual([]);
   expect(find({ search: "MEREWICK words" })).toEqual([garden]);
+  // Nobody should have to remember how they wrote "café" three years ago.
+  const cafe = entry("2023-05-01", { text: "Coffee at the Café Noël" });
+  expect(filterEntries([cafe], { search: "cafe NOEL" }, "UTC")).toEqual([cafe]);
+  expect(filterEntries([cafe], { search: "café" }, "UTC")).toEqual([cafe]);
   expect(find({ place: "Merewick" })).toEqual([garden]);
   // The start of a day names a month or a year.
   expect(find({ day: "2026-12" })).toEqual(all);

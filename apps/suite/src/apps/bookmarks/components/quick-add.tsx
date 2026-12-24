@@ -3,9 +3,10 @@
 import { Button, Input, Textarea, toast } from "@jeswr/suite-ui";
 import { Link2 } from "lucide-react";
 import { type FormEvent, type RefObject, useEffect, useRef, useState } from "react";
-import { formatDay } from "@/lib/dates";
+import { formatAge } from "@/lib/dates";
 import { useConnectionState } from "@/shell/sync/connection-state";
-import { type BookmarkItem, bookmarkTitle, cleanTags, localDay } from "../lib/library";
+import { takeHeldLink } from "../lib/held-link";
+import { type BookmarkItem, bookmarkTitle, cleanTags } from "../lib/library";
 import { findSaved, guessTitle, parseQuickAdd, sharedLink } from "../lib/links";
 import { useBookmarkSnapshot, useBookmarks } from "../state/bookmarks-context";
 
@@ -34,10 +35,12 @@ export function QuickAdd({
     const link = parseQuickAdd(raw);
     if (!link) {
       setError("That doesn't look like a link. Paste a web address, such as example.com.");
+      input.current?.focus();
       return;
     }
     const duplicate = again ? undefined : findSaved(snapshot.items, link.url);
     if (duplicate) {
+      setError("");
       setSaved({ item: duplicate, raw, given });
       return;
     }
@@ -73,13 +76,28 @@ export function QuickAdd({
       setDetails(given);
     });
   };
+  /** One press for a link copied elsewhere. Only a link is shown: anything else stays unseen. */
+  const pasteAndSave = async () => {
+    let problem = "What you copied isn't a link. Paste a web address, such as example.com.";
+    try {
+      const copied = sharedLink((await navigator.clipboard.readText()).trim());
+      if (parseQuickAdd(copied)) return add(copied);
+    } catch {
+      problem = "This browser didn't let us read what you copied. Paste the link into the box.";
+    }
+    setError(problem);
+    input.current?.focus();
+  };
   // A link handed over in the address (from a phone's share sheet or a browser button) waits
   // for Save: another site must not be able to add bookmarks by linking here.
   useEffect(() => {
     const take = () => {
       const params = new URLSearchParams(location.search);
+      const held = takeHeldLink();
       // After the `#` it never reaches a server, which is where the browser button puts it.
-      const given = params.has("add") ? params : new URLSearchParams(location.hash.slice(1));
+      const given = params.has("add")
+        ? params
+        : new URLSearchParams(location.hash.length > 1 ? location.hash.slice(1) : held);
       const shared = given.get("add");
       if (!shared) return;
       const title = given.get("title")?.trim();
@@ -128,7 +146,7 @@ export function QuickAdd({
         <Input
           ref={input}
           aria-label="Link to save"
-          aria-describedby="bkm-quick-help"
+          aria-describedby={error ? "bkm-quick-error bkm-quick-help" : "bkm-quick-help"}
           aria-invalid={error ? true : undefined}
           placeholder="Paste a link to save it"
           inputMode="url"
@@ -143,6 +161,18 @@ export function QuickAdd({
             setSaved(undefined);
           }}
         />
+        {ready && !text && typeof navigator.clipboard?.readText === "function" && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="bkm-paste"
+            aria-label="Paste and save the link you copied"
+            onClick={() => void pasteAndSave()}
+          >
+            Paste
+          </Button>
+        )}
       </div>
       <Button type="submit" disabled={!ready || !text.trim()}>
         Save
@@ -168,7 +198,7 @@ export function QuickAdd({
         Add tags after the link if you like: example.com #reading
       </p>
       {error && (
-        <p role="alert" className="bkm-error">
+        <p id="bkm-quick-error" role="alert" className="bkm-error">
           {error}
         </p>
       )}
@@ -176,7 +206,7 @@ export function QuickAdd({
         <div role="alert" className="bkm-notice bkm-duplicate">
           <span>
             You've already saved this link as “{bookmarkTitle(saved.item.data)}”
-            {saved.item.data.created && ` on ${formatDay(localDay(saved.item.data.created))}`}.
+            {saved.item.data.created && ` (${formatAge(saved.item.data.created)})`}.
           </span>
           <Button
             size="sm"

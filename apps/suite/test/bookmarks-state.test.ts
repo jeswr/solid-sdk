@@ -373,10 +373,12 @@ describe("optimistic bookmark library", () => {
         return { ...previous, data: { ...previous.data, ...patch } };
       });
       const seen: unknown[] = [];
+      const last = new Set<unknown>();
       let renders = 0;
       store.subscribe(() => {
         renders++;
-        const { progress } = store.getSnapshot();
+        const { items, progress } = store.getSnapshot();
+        if (items[29]) last.add(items[29]);
         if (progress) seen.push(progress);
       });
       const saving = store.tag(
@@ -389,6 +391,8 @@ describe("optimistic bookmark library", () => {
       expect(seen[0]).toEqual({ done: 7, total: 30 });
       // Not once for each bookmark, which made a long change slower the longer it was.
       expect(renders).toBeLessThan(10);
+      // The same object from the press to the end, so its row is drawn once and not at each step.
+      expect(last.size).toBe(1);
       expect(store.getSnapshot()).toMatchObject({ saving: 0, progress: null });
       expect(store.getSnapshot().items.every(({ data }) => data.tags?.includes("later"))).toBe(
         true,

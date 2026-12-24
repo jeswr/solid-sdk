@@ -43,9 +43,11 @@ function listedAccounts() {
 /** Whether this person is still signed in: the other tab that signed them out removed them. */
 const listed = ({ webId }: PodSession) =>
   listedAccounts()?.some((account) => account.webId === webId) ?? true;
-/** Whether another account signed in here keeps its journal in this storage. */
-const inUse = (storageUrl: string) =>
-  listedAccounts()?.some((account) => account.storageUrl === storageUrl) ?? false;
+/** Whether this person is signed in to that storage here too, where its drafts are offered. */
+const inUse = (webId: string, storageUrl: string) =>
+  listedAccounts()?.some(
+    (account) => account.webId === webId && account.storageUrl === storageUrl,
+  ) ?? false;
 const Context = createContext<JournalContextValue | null>(null);
 export function JournalProvider({
   session,
@@ -90,7 +92,7 @@ export function JournalProvider({
         session,
         () => session.active?.() !== false,
         () => listed(session),
-        inUse,
+        (storageUrl) => inUse(session.webId, storageUrl),
       );
       const photo = createPhotoCache((url) => journal.photo(url));
       setValue({ controller, store: journal, drafts, photo });

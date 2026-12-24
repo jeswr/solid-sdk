@@ -177,12 +177,15 @@ export function BookmarksProvider({
         const reloads = groupReloads(() => library.reload());
         const stop = session.subscribe((url) => {
           const { items, saving } = library.getSnapshot();
+          // Every write announces itself: working out the folders of thousands of bookmarks each
+          // time took a third of the time of a change to all of them.
+          if (saving) return;
           const folders = foldersOf(
             session.storageUrl,
             ["bookmarks/"],
             items.map(({ id }) => id),
           );
-          if (!saving && changeTouches(url, folders)) reloads.request();
+          if (changeTouches(url, folders)) reloads.request();
         });
         off = () => {
           stop();

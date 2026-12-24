@@ -511,3 +511,130 @@ test("the row of views fits across a phone", async ({ page }) => {
     expect(await button.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
   }
 });
+
+test("keeps an entry of only photos, and shows them one at a time over the whole screen", async ({
+  page,
+}) => {
+  await start(page);
+  await page.getByRole("button", { name: "New entry", exact: true }).click();
+  await editor(page)
+    .getByLabel("Attach photos")
+    .setInputFiles(
+      ["one", "two", "three"].map((name) => ({
+        name: `${name}.png`,
+        mimeType: "image/png",
+        buffer: Buffer.from(HILLS_PNG),
+      })),
+    );
+  await editor(page).getByRole("button", { name: "Save entry", exact: true }).click();
+  await expect(editor(page)).toBeHidden();
+  await saved(page);
+  await page.reload();
+  const entry = page.locator(".jn-entry").filter({ hasText: "3 photos" });
+  await expect(entry.locator("img")).toHaveCount(3);
+  // The text that the pod needs for it is never shown here.
+  await expect(entry).not.toContainText("No words");
+  await entry.getByRole("button", { name: "3 photos", exact: true }).click();
+  const reader = page.getByRole("dialog", { name: "3 photos", exact: true });
+  await expect(reader.getByRole("list", { name: "Photos" }).locator("img")).toHaveCount(3);
+  await accessible(page);
+  await reader.getByRole("button", { name: "Open photo 1" }).click();
+  const viewer = page.locator(".jn-viewer");
+  await expect(viewer.getByRole("heading")).toHaveText("Photo 1 of 3");
+  const size = page.viewportSize() ?? { width: 0, height: 0 };
+  const box = await viewer.locator("img").boundingBox();
+  expect(box?.width).toBe(size.width);
+  expect(box?.height).toBeGreaterThan(size.height * 0.85);
+  await accessible(page);
+  await viewer.getByRole("button", { name: "Next photo" }).click();
+  await page.keyboard.press("ArrowRight");
+  await expect(viewer.getByRole("heading")).toHaveText("Photo 3 of 3");
+  await expect(viewer.locator("img")).toBeVisible();
+  const download = page.waitForEvent("download");
+  await viewer.getByRole("button", { name: "Download photo" }).click();
+  expect((await download).suggestedFilename()).toBe("journal-2026-11-11-3.png");
+  // Back closes the photo and leaves the entry open, at the photo last seen.
+  await page.goBack();
+  await expect(viewer).toHaveCount(0);
+  await expect(reader).toBeVisible();
+  await expect(reader.getByRole("button", { name: "Open photo 3" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(viewer.getByRole("heading")).toHaveText("Photo 3 of 3");
+  await page.keyboard.press("Escape");
+  await expect(viewer).toHaveCount(0);
+  await expect(reader).toBeVisible();
+  // Words can still be added later.
+  await reader.getByRole("button", { name: "Edit entry", exact: true }).click();
+  const edit = page.getByRole("dialog", { name: "Edit entry", exact: true });
+  await expect(edit.getByLabel("Your words")).toHaveValue("");
+  await edit.getByLabel("Your words").fill("The café by the harbour.");
+  await edit.getByRole("button", { name: "Save entry", exact: true }).click();
+  await saved(page);
+  // Found without the accent, and marked with it.
+  await searchFor(page, "Search your journal", "cafe harbour");
+  await expect(page.locator(".jn-entry")).toHaveCount(1);
+  await expect(page.locator(".jn-entry mark").first()).toHaveText("café");
+});
+
+test("a long entry keeps Close and Edit in reach while it is read", async ({ page }) => {
+  await start(page);
+  await page.getByRole("button", { name: "New entry", exact: true }).click();
+  // The suggestion takes its button's place: the cursor goes on in the words.
+  await editor(page).getByRole("button", { name: "Suggest something to write about" }).click();
+  await expect(editor(page).getByRole("button", { name: "Use this", exact: true })).toBeVisible();
+  await expect(editor(page).getByLabel("Your words")).toBeFocused();
+  await editor(page).getByLabel("Title (optional)").fill("A long walk");
+  await editor(page)
+    .getByLabel("Your words")
+    .fill(
+      Array.from({ length: 60 }, (_, line) => `Mile ${line + 1} along the coast.`).join("\n\n"),
+    );
+  await editor(page)
+    .getByLabel("Attach photos")
+    .setInputFiles({ name: "coast.png", mimeType: "image/png", buffer: Buffer.from(HILLS_PNG) });
+  await editor(page).getByRole("button", { name: "Save entry", exact: true }).click();
+  await saved(page);
+  await page.getByRole("button", { name: "A long walk", exact: true }).click();
+  const reader = page.locator(".jn-reader");
+  // On a phone the words used to run over the photo.
+  const picture = await reader.locator("img").boundingBox();
+  const words = await reader.getByText("Mile 1 along the coast.", { exact: true }).boundingBox();
+  expect(words?.y).toBeGreaterThan((picture?.y ?? 0) + (picture?.height ?? 0));
+  await reader.getByText("Mile 60 along the coast.").scrollIntoViewIfNeeded();
+  await expect(reader.getByRole("button", { name: "Edit entry", exact: true })).toBeInViewport();
+  await reader.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(reader).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "A long walk", exact: true })).toBeFocused();
+});
+
+test("a swipe turns to the entry before or after, and a scroll does not", async ({ page }) => {
+  await start(page);
+  await page.getByRole("button", { name: "The map finally looks like a map", exact: true }).click();
+  const reader = page.locator(".jn-reader");
+  const title = reader.getByRole("heading", { level: 2 });
+  await expect(title).toHaveText("The map finally looks like a map");
+  const drag = (across: number, down: number) =>
+    reader.evaluate(
+      (element, [across, down]) => {
+        const at = (x: number, y: number) =>
+          new Touch({ identifier: 1, target: element, clientX: x, clientY: y });
+        const send = (type: string, touch: Touch, down: boolean) =>
+          element.dispatchEvent(
+            new TouchEvent(type, {
+              bubbles: true,
+              touches: down ? [touch] : [],
+              changedTouches: [touch],
+            }),
+          );
+        send("touchstart", at(200, 300), true);
+        send("touchend", at(200 + across, 300 + down), false);
+      },
+      [across, down] as const,
+    );
+  await drag(60, 200);
+  await expect(title).toHaveText("The map finally looks like a map");
+  await drag(-120, 10);
+  await expect(title).toHaveText("A little room to breathe");
+  await drag(120, 10);
+  await expect(title).toHaveText("The map finally looks like a map");
+});

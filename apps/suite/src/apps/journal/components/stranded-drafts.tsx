@@ -1,10 +1,11 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button } from "@jeswr/suite-ui";
-import { useState, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import type { StrandedDraft } from "../lib/drafts";
 import { entryHeading } from "../lib/entries";
 import { useJournal } from "../state/journal-context";
+import { DraftActions } from "./draft-actions";
 import { downloadMarkdown } from "./unsaved-changes";
 
 /**
@@ -14,7 +15,6 @@ import { downloadMarkdown } from "./unsaved-changes";
 export function StrandedDrafts({ resume }: { resume: (stranded: StrandedDraft) => void }) {
   const { drafts } = useJournal();
   const stranded = useSyncExternalStore(drafts.subscribe, drafts.getStranded, drafts.getStranded);
-  const [discarding, setDiscarding] = useState<string>();
   if (!stranded.length) return null;
   return (
     <section className="jn-notice" aria-label="Drafts from your earlier storage">
@@ -26,26 +26,25 @@ export function StrandedDrafts({ resume }: { resume: (stranded: StrandedDraft) =
       {stranded.map((item) => (
         <div key={item.key} className="jn-draft">
           <div>
-            <strong>“{entryHeading(item.draft)}”</strong>
-            <p className="jn-muted">Written for {new URL(item.storageUrl).host}</p>
+            <strong>
+              “
+              {entryHeading({
+                title: item.draft.title,
+                text: item.draft.text,
+                images: item.draft.images,
+              })}
+              ”
+            </strong>
+            <p className="jn-muted">
+              Written for {new URL(item.storageUrl).host}
+              {item.draft.images.length > 0 && ". Its photos stay in that storage."}
+            </p>
           </div>
-          {discarding === item.key ? (
-            <div className="jn-step">
-              <Button variant="outline" onClick={() => setDiscarding(undefined)}>
-                Keep draft
-              </Button>
-              <Button variant="destructive" onClick={() => drafts.dropStranded(item.key)}>
-                Discard for good
-              </Button>
-            </div>
-          ) : (
-            <div className="jn-step">
-              <Button onClick={() => resume(item)}>Continue as a new entry</Button>
-              <Button variant="ghost" onClick={() => setDiscarding(item.key)}>
-                Discard
-              </Button>
-            </div>
-          )}
+          <DraftActions
+            resumeLabel="Continue as a new entry"
+            resume={() => resume(item)}
+            discard={() => drafts.dropStranded(item.key)}
+          />
         </div>
       ))}
       <Button

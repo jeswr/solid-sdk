@@ -41,6 +41,7 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { type AppShortcut, AppShortcuts } from "@/apps/bookmarks/components/app-shortcuts";
 import { Highlight } from "@/apps/bookmarks/components/highlight";
 import { fromSidebar, SideLink } from "@/apps/bookmarks/components/side-link";
+import { useTopOnChange } from "@/apps/bookmarks/components/use-top-on-change";
 import { type AddressMode, useUrlQuery } from "@/apps/bookmarks/components/use-url-query";
 import { matchExcerpt, searchTerms } from "@/apps/bookmarks/lib/highlight";
 import { UNDO_MS, undoHovered } from "@/apps/bookmarks/state/undo-window";
@@ -66,6 +67,7 @@ import {
 import { useDrafts, useJournal } from "../state/journal-context";
 import type { FailedEdit } from "../state/journal-controller";
 import { JournalCalendar, MiniCalendar } from "./calendar";
+import { DraftActions } from "./draft-actions";
 import { Editor, type EditorStart, type Unfinished } from "./editor";
 import { ImportDialog } from "./import-dialog";
 import { MoodIcon, moodName } from "./mood";
@@ -137,11 +139,11 @@ export function JournalPage() {
   const reading = params.get("entry");
   /** Whether this page opened the reader, so closing it can step back rather than add a step. */
   const pushed = useRef(false);
+  const pushedPhoto = useRef(false);
   const [filters, setFilters] = useState(noFilters);
   const [limit, setLimit] = useState(PAGE);
   const [writings, setWritings] = useState<Writing[]>([]);
   const [openKey, setOpenKey] = useState<string>();
-  const [discarding, setDiscarding] = useState<string>();
   const [importOpen, setImportOpen] = useState(false);
   /** What is being printed, from the choice until the browser's print window closes. */
   const [printing, setPrinting] = useState<JournalEntry[]>();
@@ -171,6 +173,7 @@ export function JournalPage() {
     [entries, filters, timeZone],
   );
   const terms = useMemo(() => searchTerms(filters.search), [filters.search]);
+  useTopOnChange(JSON.stringify([view, filters]));
   const filtering = Boolean(
     filters.search || filters.mood || filters.tag || filters.place || filters.day,
   );
@@ -218,12 +221,18 @@ export function JournalPage() {
     return () => observer.disconnect();
   }, []);
 
-  const go = (next: { view?: View; entry?: string | null }, mode: AddressMode) => {
+  const go = (
+    next: { view?: View; entry?: string | null; photo?: number | null },
+    mode: AddressMode,
+  ) => {
     const query = new URLSearchParams(params);
     if (next.view === "timeline") query.delete("view");
     else if (next.view) query.set("view", next.view);
     if (next.entry) query.set("entry", next.entry);
     else if (next.entry === null) query.delete("entry");
+    // A photo belongs to the entry it was opened from.
+    if (next.photo) query.set("photo", String(next.photo));
+    else if (next.photo === null || next.entry !== undefined) query.delete("photo");
     setAddress(query.toString(), mode);
   };
   const filter = (patch: Partial<EntryFilters>) => {
@@ -255,6 +264,17 @@ export function JournalPage() {
     go({ entry: null }, pushed.current ? "back" : "replace");
     pushed.current = false;
   };
+  const viewing = Number(params.get("photo"));
+  /** Opens, turns to or closes a photo. Back closes it, as it closes the entry. */
+  const viewPhoto = (index: number | undefined) => {
+    if (index !== undefined) {
+      go({ photo: index + 1 }, viewing ? "replace" : "push");
+      if (!viewing) pushedPhoto.current = true;
+      return;
+    }
+    go({ photo: null }, pushedPhoto.current ? "back" : "replace");
+    pushedPhoto.current = false;
+  };
   /** Opens the editor that already holds this draft, or a new one. */
   const write = (next: Omit<Writing, "key">) => {
     // From the reader, focus goes back to the entry it was opened from.
@@ -266,10 +286,14 @@ export function JournalPage() {
   };
   const patchWriting = (key: string, patch: Partial<Writing>) =>
     setWritings((items) => items.map((item) => (item.key === key ? { ...item, ...patch } : item)));
+  /** Photos chosen before an editor was closed have been made ready since. */
+  const updateClosed = (key: string, unfinished?: Unfinished) =>
+    unfinished
+      ? patchWriting(key, { unfinished })
+      : setWritings((items) => items.filter((item) => item.key !== key));
   const closeWriting = (key: string, unfinished?: Unfinished) => {
     setOpenKey(undefined);
-    if (unfinished) patchWriting(key, { unfinished });
-    else setWritings((items) => items.filter((item) => item.key !== key));
+    updateClosed(key, unfinished);
   };
   const newEntry = (day?: string) => {
     // Reopen what was closed unsaved, unless a day was picked for a new entry.
@@ -376,7 +400,6 @@ export function JournalPage() {
   const discard = (id: string) => {
     drafts.remove(id);
     setWritings((items) => items.filter((item) => item.id !== id));
-    setDiscarding(undefined);
   };
   /** Everything unfinished: drafts this browser stored, and words that only this page has. */
   const unfinished = [
@@ -492,8 +515,6 @@ export function JournalPage() {
         <p className="jn-muted jn-totals">
           {entries.length} {entries.length === 1 ? "entry" : "entries"}, {words.toLocaleString()}{" "}
           words
-          {/* Only ever good news: a missed day is not mentioned. */}
-          {streak > 1 && <span>{streak} days in a row</span>}
         </p>
       )}
     </div>
@@ -529,6 +550,8 @@ export function JournalPage() {
             <p className="jn-private">
               <LockKeyhole size={14} aria-hidden="true" />
               Only you can see this
+              {/* Only ever good news: a missed day is not mentioned. */}
+              {streak > 1 && <span className="jn-streak">{streak} days in a row</span>}
             </p>
           </div>
           <div className="jn-step">
@@ -607,6 +630,7 @@ export function JournalPage() {
               </span>
             ) : (
               <>
+                {importing.privacyMessage && <p>{importing.privacyMessage}</p>}
                 <p>
                   {importing.failed.toLocaleString()} of {importing.total.toLocaleString()} entries
                   weren't imported. Import the same file again to finish: what is here already is
@@ -635,23 +659,11 @@ export function JournalPage() {
                     : `Last changed ${changedAt(new Date(draft.updated), timeZone, today)}. Kept in this browser until you sign out.${draft.photos ? " New photos are kept until you close this tab." : ""}`}
                 </p>
               </div>
-              {discarding === draft.id ? (
-                <div className="jn-step">
-                  <Button variant="outline" onClick={() => setDiscarding(undefined)}>
-                    Keep draft
-                  </Button>
-                  <Button variant="destructive" onClick={() => discard(draft.id)}>
-                    Discard for good
-                  </Button>
-                </div>
-              ) : (
-                <div className="jn-step">
-                  <Button onClick={draft.resume}>Continue writing</Button>
-                  <Button variant="ghost" onClick={() => setDiscarding(draft.id)}>
-                    Discard
-                  </Button>
-                </div>
-              )}
+              <DraftActions
+                resumeLabel="Continue writing"
+                resume={draft.resume}
+                discard={() => discard(draft.id)}
+              />
             </section>
           ))}
         {skipped > 0 && (
@@ -846,6 +858,7 @@ export function JournalPage() {
           stale={stale}
           open={openKey === key}
           close={(rest) => closeWriting(key, rest)}
+          updateClosed={(rest) => updateClosed(key, rest)}
           moved={(next) => patchWriting(key, { id: next })}
           returnFocus={() => focusReturn.current?.focus()}
         />
@@ -869,6 +882,8 @@ export function JournalPage() {
           earlier={order[place + 1]}
           later={order[place - 1]}
           linkTarget={linkTarget}
+          viewing={viewing > 0 ? viewing - 1 : undefined}
+          view={viewPhoto}
           go={(entry) => go({ entry: entryName(entry.url) }, "replace")}
           close={closeReader}
           edit={() => {
@@ -970,7 +985,7 @@ const EntryCard = memo(function EntryCard({
           </button>
         </h3>
         {/* Without a title the heading already is the opening words. */}
-        {(entry.title || words !== heading) && (
+        {words && (entry.title || words !== heading) && (
           <p className="jn-excerpt">
             <Highlight text={words} terms={terms} />
           </p>

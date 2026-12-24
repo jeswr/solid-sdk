@@ -20,6 +20,7 @@ import {
   Input,
   SafeMarkdown,
   Textarea,
+  toast,
 } from "@jeswr/suite-ui";
 import { rasterBlobUrl } from "@jeswr/suite-ui/blob-url";
 import {
@@ -104,6 +105,7 @@ export function Editor({
   stale = false,
   open,
   close,
+  updateClosed,
   moved,
   returnFocus,
 }: {
@@ -119,6 +121,8 @@ export function Editor({
   open: boolean;
   /** Called with nothing once nothing is unsaved here. */
   close: (unfinished?: Unfinished) => void;
+  /** What a closed editor holds has changed. */
+  updateClosed: (unfinished?: Unfinished) => void;
   /** Another tab carried on with this draft, so these words are now a draft of their own. */
   moved: (id: string) => void;
   returnFocus: () => void;
@@ -131,7 +135,7 @@ export function Editor({
     start ? fieldsOf(start, new Date(start.created)) : opening,
   );
   const [photos, setPhotos] = useState<File[]>(startPhotos);
-  /** Choices of photos still being made ready. */
+  /** How many chosen photos are still being made ready. */
   const [preparing, setPreparing] = useState(0);
   const [preview, setPreview] = useState(false);
   const [dating, setDating] = useState(false);
@@ -206,14 +210,19 @@ export function Editor({
     setFields(latest.current.fields);
     setKept(true);
   }, [open, drafts]);
-  const onlyHere = photos.length > 0 || kept === false;
+  const onlyHere = photos.length > 0 || preparing > 0 || kept === false;
   useEffect(() => (onlyHere ? warnBeforeLeaving() : undefined), [onlyHere]);
-  const leave = () =>
-    close(
-      kept === undefined && !photos.length
-        ? undefined
-        : { title: fields.title, text: fields.text, photos: photos.length },
-    );
+  const unfinished =
+    kept === undefined && !photos.length && !preparing
+      ? undefined
+      : { title: fields.title, text: fields.text, photos: photos.length + preparing };
+  const leave = () => close(unfinished);
+  const isOpen = useRef(open);
+  isOpen.current = open;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only photos change once it is closed
+  useEffect(() => {
+    if (!isOpen.current) updateClosed(unfinished);
+  }, [photos.length, preparing]);
   /** Changes the words where the cursor is, as typing would, so the browser can undo it. */
   const applyEdit = ({ from, to, insert, start, end }: TextEdit) => {
     const field = words.current;
@@ -236,27 +245,22 @@ export function Editor({
   const addPhotos = async (chosen: File[]) => {
     if (!chosen.length) return;
     setError("");
-    setPreparing((count) => count + 1);
+    setPreparing((count) => count + chosen.length);
     const refused: string[] = [];
-    try {
-      // One at a time: several large photos decoded together can exhaust a phone's memory.
-      for (const file of chosen) {
-        const ready = await preparePhoto(file);
-        if (!ready) {
-          refused.push(`“${file.name}”`);
-          continue;
-        }
+    // One at a time: several large photos decoded together can exhaust a phone's memory.
+    for (const file of chosen) {
+      const ready = await preparePhoto(file);
+      setPreparing((count) => count - 1);
+      if (ready)
         setPhotos((current) => [
           ...new Map([...current, ready].map((item) => [photoKey(item), item])).values(),
         ]);
-      }
-    } finally {
-      setPreparing((count) => count - 1);
+      else refused.push(`“${file.name}”`);
     }
-    if (refused.length)
-      setError(
-        `${new Intl.ListFormat("en").format(refused)} couldn't be added. This browser can't read ${refused.length === 1 ? "it as a photo" : "them as photos"}.`,
-      );
+    if (!refused.length) return;
+    const problem = `${new Intl.ListFormat("en").format(refused)} couldn't be added. Choose photos that this browser can open, and GIFs up to 10 MB.`;
+    setError(problem);
+    if (!isOpen.current) toast.error(problem);
   };
   const save = () => {
     if (preparing) return;
@@ -265,12 +269,15 @@ export function Editor({
     const { fields, photos } = latest.current;
     try {
       const { date, mood, ...rest } = fields;
-      const data = validateEntry({
-        ...rest,
-        created: date === opening.date && entry ? entry.created : new Date(date),
-        modified: new Date(),
-        ...(mood ? { mood } : {}),
-      });
+      const data = validateEntry(
+        {
+          ...rest,
+          created: date === opening.date && entry ? entry.created : new Date(date),
+          modified: new Date(),
+          ...(mood ? { mood } : {}),
+        },
+        photos.length,
+      );
       // The draft stays in this browser until the pod has the entry.
       const draft = draftId.current;
       const version = written.current;
@@ -284,7 +291,7 @@ export function Editor({
       });
       close();
     } catch {
-      setError("Write some words and choose a valid date before saving.");
+      setError("Add some words, a photo or a mood, and choose a valid date, before saving.");
     }
   };
   const when = new Date(fields.date);
@@ -471,7 +478,16 @@ export function Editor({
             {!fields.text && !preview ? (
               <div className="jn-prompt">
                 {prompt === undefined ? (
-                  <Button type="button" variant="ghost" size="sm" onClick={() => setPrompt(0)}>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      setPrompt(0);
+                      // This button goes away: carry on where the answer is written.
+                      words.current?.focus();
+                    }}
+                  >
                     <Lightbulb size={16} aria-hidden="true" />
                     Suggest something to write about
                   </Button>

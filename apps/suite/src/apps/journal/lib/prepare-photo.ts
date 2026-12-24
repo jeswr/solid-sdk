@@ -7,11 +7,13 @@ const SIDES = [4096, 3072, 2048];
 /**
  * A photo the journal can keep. One that already fits stays exactly as it is. A larger one, or a
  * kind that only this device can read (such as an iPhone's HEIC in Safari), is drawn again as a
- * JPEG. Undefined when this browser can't read it as a picture.
+ * JPEG. Undefined when this browser can't read it as a picture, or it is a GIF that is too large.
  */
 export async function preparePhoto(file: File): Promise<File | undefined> {
   if (!file.size) return undefined;
   if (PHOTO_TYPES.has(file.type) && file.size <= PHOTO_MAX_BYTES) return file;
+  // Drawn again it would stand still.
+  if (file.type === "image/gif") return undefined;
   let bitmap: ImageBitmap;
   try {
     bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });

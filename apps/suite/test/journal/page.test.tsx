@@ -32,7 +32,7 @@ vi.mock("@/shell/app-frame", () => ({
   AppHeading: ({ children }: { children: React.ReactNode }) => <h1>{children}</h1>,
 }));
 vi.mock("@/shell/sync/connection-state", () => ({ useConnectionState: () => "online" }));
-const toast = vi.hoisted(() => Object.assign(vi.fn(), { dismiss: vi.fn() }));
+const toast = vi.hoisted(() => Object.assign(vi.fn(), { dismiss: vi.fn(), error: vi.fn() }));
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<typeof import("@jeswr/suite-ui")>()),
   toast,
@@ -407,6 +407,106 @@ it("turns to the earlier and later entry while reading", async () => {
   expect(title()).toBe("A good day");
 });
 
+it("saves an entry of only a photo", async () => {
+  await render();
+  await click("New entry");
+  await click("Save entry");
+  expect(document.querySelector(".jn-error")?.textContent).toContain("a photo or a mood");
+  const photo = new File(["photo"], "only.png", { type: "image/png" });
+  const film = new File(["film"], "waves.mov", { type: "video/quicktime" });
+  const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+  await act(async () => {
+    Object.defineProperty(input, "files", { value: [film, photo] });
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  // One that can't be kept is named, and doesn't hold up the others.
+  expect(document.querySelector(".jn-error")?.textContent).toContain(
+    "“waves.mov” couldn't be added.",
+  );
+  await click("Save entry");
+  expect(state.controller.save).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ text: "" }),
+    undefined,
+    [photo],
+    expect.any(Function),
+    expect.anything(),
+  );
+  expect(document.querySelector(".jn-editor")).toBeNull();
+});
+
+it("goes on in the writing box after suggesting something to write about", async () => {
+  await render();
+  await click("New entry");
+  await click("Suggest something to write about");
+  expect(document.querySelector('.jn-prompt [role="status"]')?.textContent).toBeTruthy();
+  expect(document.activeElement).toBe(words());
+});
+
+it("shows one photo at a time over the whole screen, and goes back to the one last seen", async () => {
+  const images = ["a", "b", "c"].map((name) => `https://pod.example/journal/${name}.jpg`);
+  const photo = vi.fn(async (_url: string) => new Blob(["x"], { type: "image/jpeg" }));
+  Object.assign(state, { photo });
+  state.entries = [
+    { ...entry, images },
+    { ...entry, url: `${entry.url}2`, title: "The day before", created: new Date("2026-11-10") },
+  ];
+  await render();
+  await click("A good day");
+  await click("Open photo 1");
+  const title = () => document.querySelector(".jn-viewer-title")?.textContent;
+  const viewer = () => document.querySelector(".jn-viewer") as HTMLElement;
+  expect(title()).toBe("Photo 1 of 3");
+  expect(button("Previous photo").getAttribute("aria-disabled")).toBe("true");
+  // The next one is read before it is asked for.
+  expect(photo).toHaveBeenCalledWith(images[1]);
+  const key = (name: string) =>
+    act(async () => {
+      viewer().dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true }));
+    });
+  await key("ArrowRight");
+  expect(title()).toBe("Photo 2 of 3");
+  await key("ArrowLeft");
+  await key("ArrowLeft");
+  // The entry behind it has not been turned as well.
+  expect(title()).toBe("Photo 1 of 3");
+  expect(document.querySelector(".jn-reader-title")?.textContent).toBe("A good day");
+  const swipe = (from: [number, number], to: [number, number], fingers = 1) =>
+    act(async () => {
+      const touch = ([clientX, clientY]: [number, number]) => ({ clientX, clientY });
+      for (const [type, touches, changedTouches] of [
+        ["touchstart", Array.from({ length: fingers }, () => touch(from)), [touch(from)]],
+        ["touchend", [], [touch(to)]],
+      ] as const)
+        viewer().dispatchEvent(
+          Object.assign(new Event(type, { bubbles: true }), { touches, changedTouches }),
+        );
+    });
+  await swipe([300, 400], [100, 420]);
+  expect(title()).toBe("Photo 2 of 3");
+  await swipe([300, 400], [280, 400]);
+  await swipe([300, 100], [230, 400]);
+  await swipe([300, 400], [100, 400], 2);
+  expect(title()).toBe("Photo 2 of 3");
+  await swipe([100, 400], [300, 400]);
+  expect(title()).toBe("Photo 1 of 3");
+  await click("Next photo");
+  expect(location.search).toContain("photo=2");
+  history.replaceState(null, "", "/journal");
+  await act(async () => dispatchEvent(new PopStateEvent("popstate")));
+  expect(viewer()).toBeNull();
+});
+
+it("says so when a day in a row was written, where a phone shows it too", async () => {
+  const day = (ago: number): JournalEntry => ({
+    ...entry,
+    url: `${entry.url}${ago}`,
+    created: new Date(Date.now() - ago * 86_400_000),
+  });
+  state.entries = [day(0), day(1), day(2)];
+  await render();
+  expect(document.querySelector(".jn-header")?.textContent).toContain("3 days in a row");
+});
+
 it("offers to write about an empty day chosen in the calendar", async () => {
   await render();
   await click("Previous month");
@@ -729,10 +829,72 @@ it("keeps the photos it can read, names the ones it can't, and saves only when a
   expect((button("Save entry") as HTMLButtonElement).disabled).toBe(true);
   await act(async () => fail());
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
-    "“beach.dng” couldn't be added. This browser can't read it as a photo.",
+    "“beach.dng” couldn't be added. Choose photos that this browser can open",
   );
   await click("Save entry");
   expect(vi.mocked(state.controller.save).mock.calls[0]?.[2]).toMatchObject([{ name: "one.png" }]);
+});
+
+it("keeps a photo still being made ready when its entry is closed", async () => {
+  let made = (_: { width: number; height: number; close: () => void }) => {};
+  vi.stubGlobal("createImageBitmap", () => new Promise((resolve) => (made = resolve)));
+  const context = { fillRect: vi.fn(), drawImage: vi.fn() };
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context as never);
+  vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((done) =>
+    done(new Blob(["small"], { type: "image/jpeg" })),
+  );
+  await render();
+  await click("New entry");
+  await attach(new File(["raw"], "beach.heic", { type: "image/heic" }));
+  await click("Close");
+  const card = () => document.querySelector('section[aria-label="Unsaved draft"]');
+  expect(card()?.textContent).toContain("Photo");
+  await act(async () => made({ width: 40, height: 30, close: vi.fn() }));
+  await act(async () => new Promise((resolve) => setTimeout(resolve)));
+  await click("Continue writing");
+  await click("Save entry");
+  expect(vi.mocked(state.controller.save).mock.calls[0]?.[2]).toMatchObject([
+    { name: "beach.jpg" },
+  ]);
+  vi.restoreAllMocks();
+});
+
+it("says so when a photo turns out unusable after its entry was closed", async () => {
+  let fail = () => {};
+  vi.stubGlobal(
+    "createImageBitmap",
+    () =>
+      new Promise((_, reject) => {
+        fail = () => reject(new Error("Not a picture"));
+      }),
+  );
+  await render();
+  await click("New entry");
+  await attach(new File(["raw"], "beach.dng", { type: "image/x-adobe-dng" }));
+  await click("Close");
+  toast.error.mockClear();
+  await act(async () => fail());
+  expect(toast.error).toHaveBeenCalledWith(
+    expect.stringContaining("“beach.dng” couldn't be added."),
+  );
+  expect(document.querySelector('section[aria-label="Unsaved draft"]')).toBeNull();
+});
+
+it("pressing Discard twice keeps the draft", async () => {
+  await render();
+  await click("New entry");
+  await type(words(), "Do not lose this");
+  await click("Close");
+  await click("Discard");
+  // Where "Discard" was, and with its focus.
+  const pressed = document.activeElement as HTMLButtonElement;
+  expect(pressed.textContent).toBe("Keep draft");
+  await act(async () => pressed.click());
+  expect(state.drafts.getSnapshot()).toHaveLength(1);
+  expect(document.activeElement?.textContent).toBe("Discard");
+  await click("Discard");
+  await click("Discard for good");
+  expect(state.drafts.getSnapshot()).toEqual([]);
 });
 
 it("shows every photo by month, and opens the entry a photo belongs to", async () => {

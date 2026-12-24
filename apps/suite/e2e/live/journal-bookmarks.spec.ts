@@ -1,0 +1,211 @@
+// AUTHORED-BY Claude Opus 5.6
+// Journal and Bookmarks on a real server: photos that nobody else can read, and what comes in from
+// another app's file. The demo pod gives every write a version and answers at once; this does not.
+import { randomUUID } from "node:crypto";
+import type { Browser, Page } from "@playwright/test";
+import { strToU8, zipSync } from "fflate";
+import { podUrl } from "./origins";
+import { expect, logIn, newContext, register, settled, test } from "./people";
+
+const main = (page: Page) => page.getByRole("main");
+const button = (page: Page, name: string | RegExp) =>
+  page.getByRole("button", { name, exact: true }).first();
+
+/** A small picture of one colour, as a file. */
+async function picture(page: Page, colour: string): Promise<Buffer> {
+  const png = await page.evaluate((fill) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 64;
+    const context = canvas.getContext("2d") as CanvasRenderingContext2D;
+    context.fillStyle = fill;
+    context.fillRect(0, 0, 64, 64);
+    return canvas.toDataURL("image/png").split(",")[1] as string;
+  }, colour);
+  return Buffer.from(png, "base64");
+}
+/** The addresses of the photos this page asks its pod for. */
+function photosAsked(page: Page): Set<string> {
+  const urls = new Set<string>();
+  page.on("request", (request) => {
+    if (/\/journal\/[^/]+\.png$/.test(request.url())) urls.add(request.url());
+  });
+  return urls;
+}
+/** What the server answers someone who isn't signed in. */
+async function strangerGets(browser: Browser, url: string): Promise<number | undefined> {
+  const context = await newContext(browser);
+  try {
+    const page = await context.newPage();
+    return (await page.goto(url))?.status();
+  } finally {
+    await context.close();
+  }
+}
+
+test("Journal keeps an entry with a photo that nobody else can read", async ({ page, browser }) => {
+  test.setTimeout(240_000);
+  await page.goto("/journal");
+  await button(page, "New entry").click();
+  const editor = page.getByRole("dialog");
+  await editor.getByLabel("Title (optional)").fill("Harbour at dusk");
+  await editor.getByLabel("Your words").fill("Nobody else needs to see this.");
+  await editor.getByLabel("Attach photos").setInputFiles({
+    name: "dusk.png",
+    mimeType: "image/png",
+    buffer: await picture(page, "darkslateblue"),
+  });
+  await editor.getByRole("button", { name: "Save entry", exact: true }).click();
+  await expect(main(page).getByText("Harbour at dusk").first()).toBeVisible();
+  await settled(page);
+  await expect(page.locator(".jn-saving")).toHaveText("");
+
+  const asked = photosAsked(page);
+  await page.reload();
+  await button(page, "Harbour at dusk").click();
+  await button(page, "Open photo 1").click();
+  const shown = page.locator(".jn-viewer img");
+  await expect(shown).toBeVisible();
+  // The picture itself, not an empty frame.
+  expect(await shown.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(64);
+  await page.goBack();
+  await expect(page.locator(".jn-reader")).toBeVisible();
+
+  const [photo, ...others] = asked;
+  expect(photo).toBeTruthy();
+  expect(others).toEqual([]);
+  expect(await strangerGets(browser, photo as string)).toBe(401);
+  // Someone else with an account of their own is refused as well, though not their own profile.
+  const context = await newContext(browser);
+  try {
+    const slug = `mallory-${randomUUID().slice(0, 8)}`;
+    const webId = `${podUrl(slug)}profile/card#me`;
+    const account = await register(await context.newPage(), {
+      ...{ name: slug, email: `${slug}@example.com`, password: `live-${randomUUID()}` },
+      ...{ webId, storage: podUrl(slug) },
+    });
+    await account.pod({ name: slug, settings: { name: slug } });
+    expect(await account.refusedTo(webId, [webId.split("#", 1)[0] as string])).toEqual([]);
+    expect(await account.refusedTo(webId, [photo as string])).toEqual([`403 GET ${photo}`]);
+  } finally {
+    await context.close();
+  }
+});
+
+test("Journal brings in another app's file, photo and all", async ({ page }) => {
+  test.setTimeout(240_000);
+  await page.goto("/journal");
+  const document = {
+    metadata: { version: "1.0" },
+    entries: [
+      {
+        creationDate: "2023-08-14T09:30:00Z",
+        text: "# Swallows\n\nThey left this morning.",
+        tags: ["birds"],
+        photos: [{ identifier: "P1", md5: "swallow", type: "png" }],
+      },
+      { creationDate: "2023-08-15T09:30:00Z", text: "Only the wires are left." },
+      // Taken on a day without words.
+      {
+        creationDate: "2022-01-02T09:30:00Z",
+        photos: [{ identifier: "P2", md5: "snow", type: "png" }],
+      },
+    ],
+  };
+  const zip = {
+    name: "day-one.zip",
+    mimeType: "application/zip",
+    buffer: Buffer.from(
+      zipSync({
+        "Journal.json": strToU8(JSON.stringify(document)),
+        "photos/swallow.png": await picture(page, "steelblue"),
+        "photos/snow.png": await picture(page, "snow"),
+      }),
+    ),
+  };
+  const importing = async () => {
+    await button(page, "Journal options").click();
+    await page.getByRole("menuitem", { name: "Import entries" }).click();
+    await page.getByLabel("ZIP file").setInputFiles(zip);
+  };
+  await importing();
+  const dialog = page.getByRole("dialog", { name: "Import entries" });
+  await expect(dialog.getByRole("status")).toContainText("3 entries to import.");
+  await dialog.getByRole("button", { name: "Import", exact: true }).click();
+  await expect(main(page).getByText("Only the wires are left.").first()).toBeVisible({
+    timeout: 60_000,
+  });
+  await expect(main(page).getByText(/^Imported/)).toHaveCount(0, { timeout: 60_000 });
+  await settled(page);
+  await page.reload();
+  await button(page, "Swallows").click();
+  const reader = page.locator(".jn-reader");
+  await expect(reader).toContainText("They left this morning.");
+  await expect(reader).toContainText("August 14, 2023");
+  await expect(reader.getByRole("img")).toBeVisible();
+  await button(page, "Close").click();
+  const wordless = page.locator(".jn-entry").filter({ hasText: /^Photo/ });
+  await expect(wordless.getByRole("img")).toBeVisible();
+  await importing();
+  await expect(dialog.getByRole("status")).toContainText("Nothing new to import.");
+});
+
+test("Bookmarks brings in a file, tags it all at once and keeps it", async ({ page }) => {
+  test.setTimeout(240_000);
+  await page.goto("/bookmarks");
+  const names = Array.from({ length: 12 }, (_, index) => `Allotment tip ${index + 1}`);
+  const file = `<!DOCTYPE NETSCAPE-Bookmark-file-1>
+<TITLE>Bookmarks</TITLE><H1>Bookmarks</H1>
+<DL><p><DT><H3>Plot</H3><DL><p>
+${names.map((name, index) => `<DT><A HREF="https://tips.example/${index + 1}" ADD_DATE="1690000000">${name}</A>`).join("\n")}
+</DL><p></DL><p>`;
+  await button(page, "Bookmark options").click();
+  await page.getByRole("menuitem", { name: "Import", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await page
+    .getByLabel("HTML, CSV or ZIP file")
+    .setInputFiles({ name: "bookmarks.html", mimeType: "text/html", buffer: Buffer.from(file) });
+  await expect(dialog.getByRole("status")).toContainText("12 bookmarks to import.");
+  await dialog.getByRole("button", { name: "Import bookmarks", exact: true }).click();
+  const rows = page.locator(".bkm-item").filter({ hasText: /Allotment tip/ });
+  await expect(rows).toHaveCount(12);
+  const status = page.locator(".bkm-save-status");
+  await expect(status).toHaveText("", { timeout: 60_000 });
+
+  await rows.first().getByRole("button", { name: "tips.example", exact: true }).click();
+  await button(page, "Bookmark options").click();
+  await page.getByRole("menuitem", { name: "Select bookmarks" }).click();
+  await button(page, "Select all").click();
+  await button(page, "Add tags").click();
+  const tags = page.getByRole("dialog").getByRole("combobox", { name: "Tags" });
+  await tags.fill("spring");
+  await tags.press("Enter");
+  await page.getByRole("dialog").getByRole("button", { name: "Add tags", exact: true }).click();
+  const tagged = rows.filter({ hasText: "#spring" });
+  await expect(tagged).toHaveCount(12);
+  await expect(status).toHaveText("", { timeout: 60_000 });
+  await settled(page);
+  await page.reload();
+  await expect(tagged).toHaveCount(12);
+  // The folder it came from is still there beside the new tag.
+  await expect(rows.filter({ hasText: "#Plot" })).toHaveCount(12);
+});
+
+test("a link from the browser button waits through signing in", async ({ browser, me }) => {
+  const context = await newContext(browser);
+  try {
+    const page = await context.newPage();
+    await page.goto(`/bookmarks#${"add"}=https%3A%2F%2Ftips.example%2Fpruning&title=Pruning+pears`);
+    await expect(page).toHaveURL(/\/signin\?next=%2Fbookmarks$/);
+    const provider = page.getByRole("button", { name: "Test pods" }).first();
+    await expect(provider).toBeEnabled();
+    await logIn(page, () => provider.click(), me.person);
+    await expect(page).toHaveURL(/\/bookmarks$/, { timeout: 45_000 });
+    await expect(page.getByLabel("Link to save", { exact: true })).toHaveValue(
+      "https://tips.example/pruning",
+      { timeout: 20_000 },
+    );
+    await expect(page.getByLabel("Title", { exact: true })).toHaveValue("Pruning pears");
+  } finally {
+    await context.close();
+  }
+});

@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it, vi } from "vitest";
+import { holdLink, takeHeldLink } from "../src/apps/bookmarks/lib/held-link";
 import { highlightParts, matchExcerpt, searchTerms } from "../src/apps/bookmarks/lib/highlight";
 import {
   findSaved,
@@ -130,11 +131,35 @@ describe("highlighting", () => {
     ]);
     expect(highlightParts("Plain", [])).toEqual([{ text: "Plain", at: 0, hit: false }]);
   });
+  it("marks words whatever their accents, however the letters are stored", () => {
+    const marked = (text: string, search: string) =>
+      highlightParts(text, searchTerms(search))
+        .filter(({ hit }) => hit)
+        .map((part) => part.text);
+    expect(marked("The Café Noël", "cafe NOEL")).toEqual(["Café", "Noël"]);
+    expect(marked("The Cafe\u0301 again", "café")).toEqual(["Cafe\u0301"]);
+    expect(marked("Nowhere", "cafe")).toEqual([]);
+    expect(matchExcerpt(`${"word ".repeat(40)}Cafe\u0301`, ["cafe"], 60)).toMatch(/Cafe\u0301$/);
+  });
   it("cuts an excerpt around the first match", () => {
     const text = `${"word ".repeat(40)}harbour ${"later ".repeat(40)}`;
     expect(matchExcerpt(text, ["harbour"], 60)).toMatch(/^…word .*harbour.*…$/);
     expect(matchExcerpt("Short words", ["words"], 60)).toBe("Short words");
     expect(matchExcerpt("Short words", [], 5)).toBe("Short…");
+  });
+});
+
+describe("a link held through signing in", () => {
+  it("is given back once, and not for ever", () => {
+    holdLink("#view=x");
+    expect(takeHeldLink()).toBe("");
+    holdLink(`#${"add"}=https%3A%2F%2Fexample.org%2F&title=A`, 0);
+    // Coming back from signing in, without a link in the address, keeps the one that is held.
+    holdLink("", 1000);
+    expect(takeHeldLink(1000)).toBe("add=https%3A%2F%2Fexample.org%2F&title=A");
+    expect(takeHeldLink(1000)).toBe("");
+    holdLink(`#${"add"}=https%3A%2F%2Fexample.org%2F`, 0);
+    expect(takeHeldLink(31 * 60_000)).toBe("");
   });
 });
 

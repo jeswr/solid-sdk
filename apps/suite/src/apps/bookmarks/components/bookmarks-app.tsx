@@ -2,9 +2,10 @@
 // AUTHORED-BY Codex GPT-6
 "use client";
 import { ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
-import { Suspense } from "react";
+import { Suspense, useEffect } from "react";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppHeading, AppSessionGuard } from "@/shell/app-frame";
+import { holdLink } from "../lib/held-link";
 import { BookmarksProvider } from "../state/bookmarks-context";
 import { Library } from "./library";
 
@@ -43,6 +44,8 @@ function SessionGate() {
   );
 }
 export function BookmarksApp() {
+  // Outside the session guard, which sends a signed-out person to the sign-in page.
+  useEffect(() => holdLink(location.hash), []);
   return (
     <AppSessionGuard>
       <PodSessionProvider>

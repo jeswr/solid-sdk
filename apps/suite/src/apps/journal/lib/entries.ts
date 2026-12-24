@@ -8,13 +8,26 @@ import {
   type Mood,
   markdownToPlainText,
 } from "@jeswr/solid-journal";
-import { searchTerms } from "@/apps/bookmarks/lib/highlight";
+import { plain, searchTerms } from "@/apps/bookmarks/lib/highlight";
 import { dateLocale } from "@/lib/dates";
 
-/** The title, or the opening words of an entry without one. */
-export function entryHeading(entry: Pick<EntryData, "title" | "text">): string {
+/** The title, the opening words of an entry without one, or what an entry without words has. */
+export function entryHeading(
+  entry: Pick<EntryData, "title" | "text" | "images" | "mood" | "location"> & {
+    /** New photos that are not in the pod yet. */
+    photos?: number;
+  },
+): string {
+  const photos = (entry.images?.length ?? 0) + (entry.photos ?? 0);
+  const rest = photos
+    ? photos === 1
+      ? "Photo"
+      : `${photos} photos`
+    : entry.mood
+      ? `Feeling ${entry.mood}`
+      : entry.location?.trim();
   const first = entry.text.split("\n").find((line) => markdownToPlainText(line)) ?? "";
-  return entry.title?.trim() || excerpt(first, 60) || "Untitled entry";
+  return entry.title?.trim() || excerpt(first, 60) || rest || "Untitled entry";
 }
 const noon = (day: string) => new Date(`${day}T12:00:00Z`);
 /** "Wednesday 23 December" as the reader writes it, with the year once it is not this one. */
@@ -65,16 +78,16 @@ export function filterEntries<T extends EntryData>(
     if (tag && !entry.tags?.includes(tag)) return false;
     if (place && entry.location !== place) return false;
     if (!terms.length) return true;
-    const words = [
-      entry.title,
-      entry.text,
-      entry.mood,
-      entry.location,
-      entry.weather,
-      ...(entry.tags ?? []),
-    ]
-      .join(" ")
-      .toLocaleLowerCase("en-GB");
+    const words = plain(
+      [
+        entry.title,
+        entry.text,
+        entry.mood,
+        entry.location,
+        entry.weather,
+        ...(entry.tags ?? []),
+      ].join(" "),
+    );
     return terms.every((term) => words.includes(term));
   });
 }
