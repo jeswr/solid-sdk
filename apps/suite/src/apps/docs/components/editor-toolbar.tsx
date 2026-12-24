@@ -468,8 +468,8 @@ export function EditorToolbar({
       ),
     });
   if (editor.isActive("table")) {
-    const items = tableCommands(editor).map(([label, run]) => (
-      <DropdownMenuItem key={label} onSelect={choose(run)}>
+    const items = tableCommands(editor).map(([label, run, disabled]) => (
+      <DropdownMenuItem key={label} disabled={disabled} onSelect={choose(run)}>
         {label}
       </DropdownMenuItem>
     ));

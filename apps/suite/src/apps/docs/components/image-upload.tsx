@@ -148,7 +148,15 @@ export function ImageUpload({
       }}
     >
       <SelectionAnchor editor={editor} />
-      <EditorPopoverContent editor={editor} aria-label="Image alt text" className={className}>
+      <EditorPopoverContent
+        editor={editor}
+        aria-label="Image alt text"
+        className={className}
+        // A click elsewhere would throw away the picture that is waiting here.
+        onInteractOutside={(event) => {
+          if (file) event.preventDefault();
+        }}
+      >
         <form
           className="docs-form"
           onSubmit={(event) => {
