@@ -48,7 +48,11 @@ function node(given: PodSession | null = session) {
     session: given,
     children: (opening) =>
       opening
-        ? h("button", { onClick: opening.retry }, opening.error ? "Retry" : "Opening")
+        ? h(
+            "button",
+            { onClick: opening.retry },
+            opening.error ? `Retry ${opening.error}` : "Opening",
+          )
         : h(Reader),
   });
 }
@@ -186,6 +190,18 @@ it("waits without a session, and shows nothing of the last one when it changes",
   expect(view.host.textContent).toBe("Opening");
   expect(fixtures.connect).toHaveBeenCalledTimes(2);
   await view.unmount();
+});
+// A refusal used to read as a lost connection, so people were told to reconnect.
+it("tells being turned away from being offline", async () => {
+  for (const [failure, shown] of [
+    [Object.assign(new Error("no"), { code: "forbidden" }), "Retry forbidden"],
+    [new Error("offline"), "Retry unreachable"],
+  ] as const) {
+    fixtures.connect.mockRejectedValueOnce(failure);
+    const view = await mount(node());
+    expect(view.host.textContent).toBe(shown);
+    await view.unmount();
+  }
 });
 it("surfaces boot errors, retries and cleans up an opening session", async () => {
   fixtures.connect.mockRejectedValueOnce(new Error("offline")).mockResolvedValue(repository());

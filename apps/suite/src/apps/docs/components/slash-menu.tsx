@@ -22,8 +22,10 @@ import {
   type LucideIcon,
   Minus,
   Quote,
+  SeparatorHorizontal,
   SquareCode,
   Table2,
+  TableOfContents,
 } from "lucide-react";
 import { useState } from "react";
 import { runSlash } from "../editor/actions";
@@ -42,6 +44,8 @@ const ICONS: Record<SlashItem, LucideIcon> = {
   Table: Table2,
   Image: ImagePlus,
   "Horizontal rule": Minus,
+  "Page break": SeparatorHorizontal,
+  "Table of contents": TableOfContents,
   Date: CalendarDays,
 };
 export interface SlashPosition {

@@ -19,7 +19,7 @@ import {
 } from "@jeswr/suite-ui";
 import { ArrowLeft, MoreHorizontal } from "lucide-react";
 import Link from "next/link";
-import { usePathname, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   type ReactNode,
   Suspense,
@@ -33,10 +33,12 @@ import {
 import { proposalSentence } from "../lib/approval-details";
 import {
   asChange,
-  backInBox,
   chatWork,
+  dropChatWork,
+  focusNew,
   openChatWork,
   type PendingTurn,
+  takenBack,
   turnTime,
   withoutChange,
 } from "../lib/chat-work";
@@ -133,6 +135,7 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
   const { client, session } = useAgentWorkspace();
   const now = useAgentClock();
   const params = useSearchParams();
+  const router = useRouter();
   const device = useApprovalDevice();
   const status = useDaemonStatus();
   const invalidate = useAgentInvalidate();
@@ -298,7 +301,10 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
   const save = (turn: PendingTurn) =>
     work.queue(async () => {
       // One record of the attempts, so a retry knows what the earlier ones wrote.
-      const tried = { from: turn.from };
+      // An open conversation has messages. If it has none any more, it was deleted.
+      const existing = id !== undefined || work.get().saved.length > 0;
+      const tried = { from: turn.from, existing };
+      if (work.dropped) return;
       try {
         const slug = work.slug ?? (await newConversation(client));
         work.slug = slug;
@@ -319,7 +325,7 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
       } catch {
         work.set((current) => ({
           pending: current.pending.map((row) =>
-            row.key === turn.key ? { ...row, ...tried, failed: true } : row,
+            row.key === turn.key ? { ...row, from: tried.from, failed: true } : row,
           ),
         }));
         // It may have been saved although no answer came back.
@@ -426,6 +432,28 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
     };
   }, [proposals, progress, lookup, records.reload, outlook, accounts, deciding, decide, work]);
 
+  const takeBack = ({ text: words, about: request }: Pick<PendingTurn, "text" | "about">) => {
+    work.set((current) => takenBack(current, words, request));
+    composer.current?.focus();
+  };
+  // "Change: make it shorter" stays about the draft that it was about. When that can't be read,
+  // the words come back alone, so that they never change another draft.
+  const again = ({ text: words, refersToProposal: [ref] }: ConversationTurn) => {
+    const request = ref ? requests.find(ref)?.proposal : undefined;
+    takeBack({ text: ref && !request ? withoutChange(words) : words, about: request });
+  };
+  const discard = (turn: PendingTurn) => {
+    work.set((current) => ({
+      pending: current.pending.filter(({ key }) => key !== turn.key),
+    }));
+    takeBack(turn);
+  };
+  const recall = () => {
+    const last = unsent.at(-1);
+    if (last) return last.failed ? discard(last) : takeBack(last);
+    const sent = turns.findLast(({ role }) => role === "owner");
+    if (sent) again(sent);
+  };
   const waiting = latest?.role === "owner" && unsent.length === 0;
   const stopped = status.state === "stopped";
   const quiet = stopped || status.state === "paused";
@@ -445,9 +473,19 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
         />
       </div>
     );
-  const started = turns.length > 0 || unsent.length > 0;
-  const composing = id !== undefined || ["new", "q", "about"].some((name) => params.has(name));
-  const title = id ? conversationTitle(turns[0]?.text ?? unsent[0]?.text) : "New conversation";
+  // An address can outlive its conversation: in Back, a bookmark, or when it is deleted elsewhere.
+  const gone = id !== undefined && thread.status === "ready" && !thread.failed && !loaded?.length;
+  /** What was written here and is in no conversation. */
+  const left = [...unsent.map((turn) => turn.text), text].filter((words) => words.trim());
+  const started = !gone && (turns.length > 0 || unsent.length > 0);
+  const composing =
+    id !== undefined || question !== "" || ["new", "about"].some((name) => params.has(name));
+  const named =
+    conversations.status === "ready" &&
+    loadedRecords(conversations.data).find((row) => row.id === threadKey)?.title;
+  const title = id
+    ? named || conversationTitle(turns[0]?.text ?? unsent[0]?.text)
+    : "New conversation";
   const subtitle = {
     running: status.demo ? "Demo agent: fixed rules, not AI" : "Running",
     paused: "Paused",
@@ -458,7 +496,19 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
   return (
     <section className="agent-chat" data-view={composing ? "thread" : "list"}>
       <h1 className="sr-only">Chat</h1>
-      <ConversationList query={conversations} current={id} markers={markers} now={now} />
+      <ConversationList
+        query={conversations}
+        current={id}
+        markers={markers}
+        now={now}
+        deleted={(slug) => {
+          dropChatWork(session, slug);
+          // Another conversation may have been opened while this one was being deleted.
+          if (slug !== id || !mounted.current) return;
+          focusNew(session);
+          router.replace("/agent/chat");
+        }}
+      />
       <div className="agent-chat-main">
         <header className="agent-chat-header">
           <TooltipProvider>
@@ -518,6 +568,24 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
           <div className="agent-chat-scroller">
             <LoadingSkeleton label="Opening the conversation" />
           </div>
+        ) : gone ? (
+          <div className="agent-chat-scroller agent-chat-welcome">
+            <h3>There is nothing here</h3>
+            <p>This conversation has no messages. It may have been deleted.</p>
+            {left.length > 0 && <p>What you were writing is kept for a new conversation.</p>}
+            <Button
+              variant="outline"
+              onClick={() => {
+                const next = chatWork(session, undefined);
+                if (left.length)
+                  next.set({ text: left.concat(next.get().text).join("\n\n").trim() });
+                dropChatWork(session, id);
+                router.push("/agent/chat?new=1");
+              }}
+            >
+              Start a new conversation
+            </Button>
+          </div>
         ) : started ? (
           <Thread
             key={threadKey}
@@ -526,6 +594,7 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
             requests={{ ...requests, memories, busy: deciding || remember.busy }}
             session={session}
             now={now}
+            at={params.get("at") ?? undefined}
             waiting={waiting && status.state === "running"}
             notice={notice}
             retry={(turn) => {
@@ -536,14 +605,8 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
               }));
               void save(turn);
             }}
-            discard={(turn) => {
-              work.set((current) => ({
-                pending: current.pending.filter(({ key }) => key !== turn.key),
-                text: backInBox(turn.text, current.text),
-                about: current.about ?? turn.about,
-              }));
-              composer.current?.focus();
-            }}
+            discard={discard}
+            again={again}
           />
         ) : (
           <div className="agent-chat-scroller agent-chat-welcome">
@@ -564,18 +627,21 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
             {notice}
           </div>
         )}
-        <Composer
-          text={text}
-          setText={setText}
-          input={composer}
-          about={about && proposalSentence(about, requests.accounts).title}
-          clearAbout={() => {
-            work.set((current) => ({ about: undefined, text: withoutChange(current.text) }));
-            composer.current?.focus();
-          }}
-          send={() => send()}
-          stop={() => setStopRequest((count) => count + 1)}
-        />
+        {!gone && (
+          <Composer
+            text={text}
+            setText={setText}
+            input={composer}
+            about={about && proposalSentence(about, requests.accounts).title}
+            clearAbout={() => {
+              work.set((current) => ({ about: undefined, text: withoutChange(current.text) }));
+              composer.current?.focus();
+            }}
+            send={() => send()}
+            recall={recall}
+            stop={() => setStopRequest((count) => count + 1)}
+          />
+        )}
       </div>
     </section>
   );

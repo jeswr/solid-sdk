@@ -112,7 +112,9 @@ export function privateImage(
               ? alt
                 ? `Image unavailable: ${alt}`
                 : "Image unavailable"
-              : alt;
+              : current.attrs.alt == null
+                ? "Image without a description"
+                : alt;
           dom.style.width = current.attrs.width ? `${current.attrs.width}px` : "100%";
           for (const key of ["title", "height"]) {
             const value: unknown = current.attrs[key];

@@ -11,7 +11,7 @@ import { descriptions } from "@/welcome/apps";
 export function PlannedApp({ app }: { app: AppSlug }) {
   const { label, icon: Icon } = APP_ICONS[app];
   return (
-    <AppSessionGuard>
+    <AppSessionGuard sidebar={false}>
       <AppFrame app={app} sidebar={null}>
         <AppHeading className="suite-sr-only">{label}</AppHeading>
         <EmptyState

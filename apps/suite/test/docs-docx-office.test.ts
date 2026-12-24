@@ -373,3 +373,50 @@ it("gives mammoth one rule for runs that look alike, however many there are", as
   );
   expect(rules.filter((rule) => rule.startsWith("r.SuiteText"))).toHaveLength(1);
 });
+
+// A row or a paragraph deleted with Track Changes came in as an empty one.
+it("leaves out rows and paragraphs that were deleted with Track Changes on", async () => {
+  const row = (text: string, properties = "") =>
+    `<w:tr><w:trPr>${properties}</w:trPr><w:tc>${p(run(text))}</w:tc></w:tr>`;
+  const deleted = '<w:del w:id="1" w:author="A"/>';
+  const { html } = await read(
+    word(
+      `<w:tbl>${row("a")}${row("b", deleted)}${row("c")}</w:tbl>${p(run("One"))}` +
+        `<w:p><w:pPr><w:rPr>${deleted}</w:rPr></w:pPr><w:del w:id="2">${run("x")}</w:del></w:p>${p(run("Two"))}`,
+    ),
+  );
+  expect(html.match(/<tr>/g)).toHaveLength(2);
+  expect(html).toContain("<p>One</p><p>Two</p>");
+});
+
+it("leaves out what was deleted inside an equation", async () => {
+  const part = (text: string) => `<m:r><m:t>${text}</m:t></m:r>`;
+  const { html } = await read(
+    word(
+      p(
+        `<m:oMath><w:del w:id="1">${part("old")}</w:del><w:ins w:id="2">${part("new")}</w:ins></m:oMath>`,
+      ),
+    ),
+  );
+  expect(html).toBe("<p>new</p>");
+});
+
+// A picture used many times was unpacked and stored again for each use, until the tab ran out of memory.
+it("reads a picture that is used many times once, and uploads it once", async () => {
+  const { html, uploadImage } = await read(
+    word(Array.from({ length: 30 }, () => p(picture("logo"))).join(""), {
+      relationships: [["logo", "image", "media/logo.png"]],
+      files: { "word/media/logo.png": PNG },
+    }),
+  );
+  expect(uploadImage).toHaveBeenCalledOnce();
+  expect(html.match(/<img /g)).toHaveLength(30);
+});
+
+it.each([
+  "word/document.dat",
+  "word/document.png",
+])("refuses a document that would unpack to an enormous one as %s", async (document) => {
+  const files = { [document]: new Uint8Array(101 * 1024 * 1024) };
+  await expect(read(word("", { document, files }))).rejects.toThrow("too large");
+});

@@ -378,6 +378,15 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
       if (collaboration?.isRetired) throw new WorkbookConflictError(container);
       throw error;
     }
+    // Every cell it shows is in the log by now. Saying less would make them look written without it.
+    if (collaboration && snapshot.collaboration)
+      snapshot = {
+        ...snapshot,
+        collaboration: {
+          ...(snapshot.collaboration as object),
+          stateVector: collaboration.checkpoint().stateVector,
+        },
+      };
     snapshot = validateCommentSnapshot(snapshot);
     if (snapshot.charts !== undefined)
       snapshot = (await import("../charts/spec")).validateChartSnapshot(snapshot);
@@ -685,7 +694,8 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
         });
         return closed;
       };
-      if (typeof window !== "undefined") collaboration.watch(options.subscribe ?? (() => () => {}));
+      if (typeof window !== "undefined")
+        collaboration.watch((listener) => options.subscribe?.(listener, log) ?? (() => {}));
       return collaboration;
     },
     list,

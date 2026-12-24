@@ -29,3 +29,32 @@ export const SHEET_PALETTE = {
     900: "#10171c",
   },
 } as const;
+
+/**
+ * The colours a person can give to cells. They are kept in the workbook and in its Excel file, so
+ * they are fixed values that stay the same in every theme. Null leaves a cell with its own colour.
+ */
+export const CELL_FILLS = {
+  "No fill": null,
+  Yellow: "#fff2cc",
+  Green: "#d9ead3",
+  Blue: "#cfe2f3",
+  Purple: "#e0d7f0",
+  Pink: "#f9d5df",
+  Red: "#f4cccc",
+  Orange: "#fce5cd",
+  Grey: "#d9d9d9",
+  Black: "#1f1f1f",
+} as const;
+export const CELL_INKS = {
+  Automatic: null,
+  Black: "#000000",
+  Grey: "#666666",
+  Red: "#c00000",
+  Orange: "#b45f06",
+  Green: "#256d1b",
+  Blue: "#1155cc",
+  Purple: "#674ea7",
+  Pink: "#a61c5c",
+  White: "#ffffff",
+} as const;

@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   CSV_LIMITS,
   CSV_TOO_LARGE,
@@ -100,6 +100,24 @@ describe("delimited import", () => {
     expect(await read(0xff, 0xfe, 0xe9, 0x00)).toBe("é");
     expect(await read(0xfe, 0xff, 0x00, 0xe9)).toBe("é");
     expect(await read(0xc3, 0xa9)).toBe("é");
+  });
+
+  // One bad byte used to turn every accent of the file into two wrong letters.
+  it("reads a UTF-8 file with a bad byte in it as UTF-8", async () => {
+    const utf8 = (text: string) => [...new TextEncoder().encode(text)];
+    const read = (...bytes: number[]) => readDelimitedText(new Blob([new Uint8Array(bytes)]));
+    expect(await read(...utf8("Zoë,Kraków\nBob"), 0xff, ...utf8(",Łódź"))).toBe(
+      "Zoë,Kraków\nBob\ufffd,Łódź",
+    );
+    // Its first three bytes say that it is UTF-8.
+    expect(await read(0xef, 0xbb, 0xbf, 0x61, 0xe9)).toBe("a\ufffd");
+    expect(await read(...utf8("a\ufffdb"))).toBe("a\ufffdb");
+  });
+
+  it("refuses a file that is too large before it reads it", async () => {
+    const file = { size: 4 * CSV_IMPORT_LIMITS.text + 1, arrayBuffer: vi.fn() };
+    await expect(readDelimitedText(file as unknown as Blob)).rejects.toThrow(CSV_TOO_LARGE);
+    expect(file.arrayBuffer).not.toHaveBeenCalled();
   });
 
   it("types a first row that agrees with the rows below it and keeps blanks as text", () => {

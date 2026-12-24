@@ -163,8 +163,9 @@ describe("buildDocument", () => {
     save(0, `${text}first`, "Sent to the board");
     for (let hour = 1; hour <= 8; hour++) save(hour, `${text}${hour}`);
     expect(revisions.map(({ body }) => body.slice(900_000))).toEqual(["8", "7", "6", "5", "first"]);
+    // The one before the newest stays too: restoring an old version would lose what it replaced.
     save(9, "y".repeat(5_000_000));
-    expect(revisions.map(({ body }) => body.length)).toEqual([5_000_000, 900_005]);
+    expect(revisions.map(({ body }) => body.length)).toEqual([5_000_000, 900_001, 900_005]);
   });
 
   it("indexes the next revision past the highest existing one", () => {

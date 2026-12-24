@@ -6,6 +6,8 @@ import { chartSheet, chartSource, parseChartRange } from "./range";
 export const MIN_WIDTH = 160;
 export const MIN_HEIGHT = 120;
 export const MAX_SIZE = 4000;
+/** As many charts as one spreadsheet holds. */
+export const MAX_CHARTS = 100;
 export const chartTypes = ["column", "bar", "line", "pie", "scatter"] as const;
 /**
  * Where a chart lies on its sheet: the cell under its top left corner and how far into that cell,
@@ -39,13 +41,15 @@ export const chartSpecSchema = z.object({
   title: z.string().max(200),
   legend: z.boolean(),
   series: z.enum(["columns", "rows"]),
+  /** Columns or bars on top of one another instead of side by side. */
+  stacked: z.literal(true).exactOptional(),
   /** Absent until somebody puts the chart somewhere. */
   place: chartPlaceSchema.exactOptional(),
 });
 export type ChartSpec = z.infer<typeof chartSpecSchema>;
 export const chartCollectionSchema = z.object({
   version: z.literal(1),
-  entries: z.array(z.unknown()).max(100),
+  entries: z.array(z.unknown()).max(MAX_CHARTS),
 });
 
 /** Validate independently so one bad chart cannot hide the workbook or its other charts. */

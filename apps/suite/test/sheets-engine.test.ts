@@ -3,13 +3,16 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+import { CELL_INKS } from "@jeswr/solid-sheets";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { type ChartSpec, withCharts } from "../src/apps/sheets/lib/charts/spec";
 import type { Snapshot } from "../src/apps/sheets/lib/contract";
+import { setDateLocale } from "../src/lib/dates";
 
 const mock = vi.hoisted(() => {
   let data: Record<string, unknown>;
   let active = "data";
+  const formats: object[] = [];
   let handler: (event: {
     type: number;
     id: string;
@@ -34,7 +37,11 @@ const mock = vi.hoisted(() => {
     getActiveSheet: () => ({
       getSheetId: () => active,
       getSheetName: () => (data.sheets as Record<string, { name: string }>)[active]?.name,
-      getActiveRange: () => (selection === null ? null : { getA1Notation: () => selection }),
+      getActiveRange: () =>
+        selection === null
+          ? null
+          : { getA1Notation: () => selection, getCellStyleData: () => null },
+      getConditionalFormattingRules: () => formats,
     }),
     setEditable: vi.fn(),
     setActiveSheet: vi.fn((id: string) => {
@@ -79,6 +86,11 @@ const mock = vi.hoisted(() => {
     registerCommand: vi.fn(() => ({ dispose: vi.fn() })),
     beforeCommandExecuted: vi.fn(() => ({ dispose: vi.fn() })),
     syncExecuteCommand: vi.fn((_id: string, _params: object) => true),
+    executeCommand: vi.fn(async (_id: string, _params?: object) => true),
+  };
+  const clipboard = {
+    legacyPaste: vi.fn(async (_html?: string, _text?: string) => true),
+    paste: vi.fn(async () => true),
   };
   const bridge = {
     dirty: false,
@@ -96,22 +108,30 @@ const mock = vi.hoisted(() => {
           ? commandService
           : token === "editor-bridge"
             ? bridge
-            : token === "selections"
-              ? {
-                  // biome-ignore lint/style/useNamingConvention: Univer observable
-                  selectionChanged$: {
-                    subscribe: (callback: () => void) => {
-                      events.set("selection", callback);
-                      return selectionSubscription;
+            : token === "clipboard"
+              ? clipboard
+              : token === "selections"
+                ? {
+                    // biome-ignore lint/style/useNamingConvention: Univer observable
+                    selectionChanged$: {
+                      subscribe: (callback: () => void) => {
+                        events.set("selection", callback);
+                        return selectionSubscription;
+                      },
                     },
-                  },
-                }
-              : interceptor,
+                  }
+                : token === "functions"
+                  ? { getSearchListByName: () => [], getSearchListByNameFirstLetter: () => [] }
+                  : token === "formula-data"
+                    ? { getArrayFormulaCellData: () => ({}), getArrayFormulaRange: () => ({}) }
+                    : interceptor,
     }),
   };
   return {
     api,
     bridge,
+    clipboard,
+    formats,
     commandService,
     workbook,
     sheet,
@@ -140,7 +160,12 @@ vi.mock("@univerjs/preset-sheets-core", () => ({
   UniverSheetsCorePreset: mock.preset,
   ILayoutService: "layout",
   IEditorBridgeService: "editor-bridge",
+  ISheetClipboardService: "clipboard",
   BaseFunction: class {},
+  FormulaDataModel: "formula-data",
+  NumberValueObject: class {},
+  IDescriptionService: "functions",
+  functionDate: [[class {}, "DATEVALUE"]],
 }));
 vi.mock("@univerjs/preset-sheets-core/locales/en-US", () => ({ default: { core: "Core" } }));
 vi.mock("@univerjs/preset-sheets-data-validation", () => ({
@@ -204,6 +229,8 @@ const view = vi.hoisted(() => ({ dispose: vi.fn() }));
 vi.mock("../src/apps/sheets/lib/engine/view", () => ({
   gridView: vi.fn((_container, _api, _injector, current: () => unknown) => ({ ...view, current })),
 }));
+const completion = vi.hoisted(() => ({ dispose: vi.fn() }));
+vi.mock("../src/apps/sheets/lib/engine/complete", () => ({ completeFunctions: () => completion }));
 
 import { loadEngine } from "../src/apps/sheets/lib/engine";
 
@@ -247,6 +274,7 @@ describe("Univer engine adapter", () => {
       { find: "Find" },
       { hyperlink: "Link" },
       expect.objectContaining({ "sheets-ui": expect.anything() }),
+      {},
     );
     expect(mock.create).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -421,7 +449,7 @@ describe("Univer engine adapter", () => {
       header: true,
       toolbar: false,
       formulaBar: true,
-      footer: { statisticBar: false, menus: false, zoomSlider: false },
+      footer: { statisticBar: true, menus: false, zoomSlider: false },
     });
   });
 
@@ -520,8 +548,15 @@ it("lets charts be drawn over the live cells, without a copy of the workbook", a
   const first = engine.view?.() as unknown as { current(): unknown };
   expect(first.current()).toBe(mock.workbook);
   expect(engine.view?.()).toBe(first);
+  // A table that is pasted has its dates read in its own order, until the grid closes.
+  setDateLocale("en-GB");
+  const { legacyPaste } = mock.clipboard;
+  expect(await legacyPaste("", "1/2")).toBe(true);
+  setDateLocale(undefined);
   engine.dispose();
+  expect(mock.clipboard.legacyPaste).not.toBe(legacyPaste);
   expect(view.dispose).toHaveBeenCalledOnce();
+  expect(completion.dispose).toHaveBeenCalledOnce();
 });
 
 it("retains app chart specs on snapshots, CSV import and reload and exposes the current selection", async () => {
@@ -949,7 +984,7 @@ describe("importing delimited files and workbook sheets", () => {
         sheet4: { id: "sheet4" },
       },
     } as unknown as Snapshot;
-    expect(engine.importSheets?.(source)).toEqual({ status: "imported", sheets: 4 });
+    expect(engine.importSheets?.(source)).toEqual({ status: "imported", sheets: 4, leftOut: [] });
     const saved = engine.snapshot() as unknown as {
       sheetOrder: string[];
       sheets: Record<string, Record<string, unknown>>;
@@ -995,7 +1030,7 @@ describe("importing delimited files and workbook sheets", () => {
     expect(change).toHaveBeenCalledOnce();
     expect(
       engine.importSheets?.({ sheetOrder: ["gone"], sheets: {} } as unknown as Snapshot),
-    ).toEqual({ status: "imported", sheets: 0 });
+    ).toEqual({ status: "imported", sheets: 0, leftOut: [] });
     await Promise.resolve();
     expect(change).toHaveBeenCalledOnce();
     engine.dispose();
@@ -1041,7 +1076,7 @@ describe("importing delimited files and workbook sheets", () => {
         },
       },
     } as unknown as Snapshot;
-    expect(engine.importSheets?.(source)).toEqual({ status: "imported", sheets: 2 });
+    expect(engine.importSheets?.(source)).toEqual({ status: "imported", sheets: 2, leftOut: [] });
     const saved = engine.snapshot() as unknown as {
       sheetOrder: string[];
       sheets: Record<string, { name: string; cellData: Record<number, Record<number, object>> }>;
@@ -1095,12 +1130,14 @@ describe("importing delimited files and workbook sheets", () => {
     expect(engine.importSheets?.(sheets(LIMITS.sheets - 1))).toEqual({
       status: "imported",
       sheets: LIMITS.sheets - 1,
+      leftOut: [],
     });
     engine.dispose();
     const fresh = await mount();
     expect(fresh.importSheets?.(cells(LIMITS.cells - 2))).toEqual({
       status: "imported",
       sheets: 1,
+      leftOut: [],
     });
     fresh.dispose();
   });
@@ -1270,4 +1307,33 @@ describe("text still being typed in a cell", () => {
       vi.useRealTimers();
     }
   });
+});
+
+// It opened an empty panel, with a small + to find, on a sheet with no rules yet.
+it("goes straight to a new conditional format where a sheet has none to look through", async () => {
+  const engine = await mount();
+  const panel = "sheet.operation.open.conditional.formatting.panel";
+  await engine.run?.("conditionalFormatting");
+  expect(mock.commandService.executeCommand).toHaveBeenLastCalledWith(panel, { value: 3 });
+  mock.formats.push({});
+  await engine.run?.("conditionalFormatting");
+  expect(mock.commandService.executeCommand).toHaveBeenLastCalledWith(panel, { value: 2 });
+  mock.formats.length = 0;
+  // With no value of its own a ticked box became 100, which its own rule then refused.
+  await engine.run?.("tickBoxes");
+  const [, given] = mock.commandService.executeCommand.mock.lastCall ?? [];
+  expect(Object.keys((given as { rule: object }).rule)).toEqual([
+    "type",
+    "operator",
+    "formula1",
+    "formula2",
+  ]);
+  for (const [look, ...command] of [
+    [{ size: 18 }, "sheet.command.set-range-fontsize", { value: 18 }],
+    [{ text: CELL_INKS.Red }, "sheet.command.set-range-text-color", { value: CELL_INKS.Red }],
+    [{ text: null }, "sheet.command.reset-range-text-color"],
+  ] as const) {
+    await engine.setLook?.(look);
+    expect(mock.commandService.executeCommand).toHaveBeenLastCalledWith(...command);
+  }
 });

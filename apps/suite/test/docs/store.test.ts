@@ -355,6 +355,18 @@ describe("store creation and scope", () => {
       status: 507,
     });
   });
+  // Community Solid Server answers 409 for a folder that is there already. A 409 for anything
+  // else must not look like a name that is taken, or creating would try new names for ever.
+  it("reports a conflict that isn't a folder already there", async () => {
+    const s = await server();
+    const f: typeof fetch = async (url, init) =>
+      String(url).endsWith("/updates/")
+        ? new Response(null, { status: init?.method === "PUT" ? 409 : 404 })
+        : s.fetchImpl(url, init);
+    await expect(new DocsStore(POD, WEBID, f).create({ title: "Fail" })).rejects.toMatchObject({
+      status: 409,
+    });
+  });
   it("permits legacy reads but rejects writes and foreign resources before fetch", async () => {
     const s = await server();
     const legacy = `${POD}pod-docs/old.ttl`;
@@ -418,6 +430,28 @@ describe("listing", () => {
       ["Plan", false, false],
     ]);
     expect(s.calls.some((c) => c.url.includes("evil.example"))).toBe(false);
+  });
+  // The whole list failed on Community Solid Server, which writes the size of a file as text.
+  it.each([
+    "1236",
+    '"1236"',
+  ])("lists documents whose folder gives their size as %s, and reads one again when it changed", async (size) => {
+    const s = await server();
+    const folder = (bytes: string) =>
+      s.resources.set(`${POD}docs/`, {
+        body: `${listing([DOC])} <${DOC}> <http://www.w3.org/ns/posix/stat#size> ${bytes}; <http://purl.org/dc/terms/modified> "2026-10-25T12:00:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime>.`,
+        etag: '"c"',
+        contentType: "text/turtle",
+      });
+    const reads = () => s.calls.filter(({ url }) => url === DOC).length;
+    folder(size);
+    const listed = await s.store.list();
+    expect(listed.map(({ title }) => title)).toEqual(["Plan"]);
+    expect(await s.store.list(listed)).toEqual(listed);
+    expect(reads()).toBe(1);
+    folder("7");
+    await s.store.list(listed);
+    expect(reads()).toBe(2);
   });
   it("ignores unregistered legacy containers and absent canonical locations", async () => {
     for (const status of [404]) {
@@ -935,10 +969,12 @@ describe("makeCopy", () => {
       );
     expect(s.resources.has(`${POD}docs/plan-copy-2.ttl`)).toBe(false);
   });
+  // Without an ETag in the answer, the one read back names the reservation itself: the server
+  // refuses the last save if another writer has been there since.
   it.each([
-    'W/"reservation"',
-    null,
-  ])("refuses to finalize a copy with an unusable reservation validator (%j)", async (etag) => {
+    ['W/"reservation"', ConcurrencyValidatorError],
+    [null, ResourceWriteError],
+  ])("refuses to finalize a copy over another writer's (validator %j)", async (etag, refusal) => {
     const s = await server();
     const copyUrl = `${POD}docs/plan-copy.ttl`;
     const fetchImpl: typeof fetch = async (url, init) => {
@@ -962,12 +998,13 @@ describe("makeCopy", () => {
           s.resources.set(copyUrl, remote);
         },
       }),
-    ).rejects.toBeInstanceOf(ConcurrencyValidatorError);
+    ).rejects.toBeInstanceOf(refusal);
     expect(s.resources.get(copyUrl)).toEqual(remote);
     const writes = s.calls.filter((call) => call.url === copyUrl && call.method === "PUT");
-    expect(writes).toHaveLength(1);
+    expect(writes).toHaveLength(etag === null ? 2 : 1);
     expect(writes[0]?.headers["if-none-match"]).toBe("*");
     expect(writes[0]?.headers["if-match"]).toBeUndefined();
+    if (etag === null) expect(writes[1]?.headers["if-match"]).not.toBe(remote.etag);
   });
 
   it.each([

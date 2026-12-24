@@ -896,6 +896,45 @@ it("swaps a presentation's pictures for its own copies without adding an undo st
   expect(store.getSnapshot().pending).toBe(1);
   await store.dispose();
 });
+it("keeps to a presentation's own copies of pictures when an edit is undone or redone", async () => {
+  // Undo used to bring back the addresses that the copies were made from.
+  const theirs = "https://a.example/1.png";
+  const own = `${container}own.png`;
+  const deck = { ...newDeck("A"), slides: [{ ...newSlide("a"), image: theirs }] };
+  const { store } = setup([{ ...item(), deck }]);
+  const { url } = item();
+  const image = () => store.getSnapshot().decks[0]?.deck.slides[0]?.image;
+  store.edit(url, { ...deck, name: "B" });
+  store.edit(url, { ...deck, name: "C" });
+  store.undoEdit(url);
+  store.replacePictures(url, new Map([[theirs, own]]));
+  expect(image()).toBe(own);
+  store.undoEdit(url);
+  expect(image()).toBe(own);
+  store.redoEdit(url);
+  store.redoEdit(url);
+  expect(store.getSnapshot().decks[0]?.deck.name).toBe("C");
+  expect(image()).toBe(own);
+  await store.dispose();
+});
+it("undoing the deletion of a slide never takes back what someone else wrote on it since", async () => {
+  // The deleted slide used to come back as it was, over the other person's words.
+  const [a, b] = [newSlide("a"), newSlide("b")];
+  const deck = { ...newDeck("Plan", new Date(0)), slides: [a, b] };
+  const { store, repo } = setup([{ ...item(), deck }]);
+  const { url } = item();
+  const theirs = { ...deck, slides: [a, { ...b, position: 1, body: "Theirs" }] };
+  store.edit(url, { ...deck, slides: [a] });
+  vi.mocked(repo.save).mockRejectedValueOnce(
+    new DeckConflictError(deck, { url, etag: '"5"', deck: theirs }),
+  );
+  await store.flush();
+  const body = () => store.getSnapshot().decks[0]?.deck.slides[1]?.body;
+  expect(body()).toBe("Theirs");
+  store.undoEdit(url);
+  expect(body()).toBe("Theirs");
+  await store.dispose();
+});
 describe("edit history", () => {
   const url = item().url;
   const named = (store: SlidesStore) => store.getSnapshot().decks[0]?.deck.name;

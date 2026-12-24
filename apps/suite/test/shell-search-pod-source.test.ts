@@ -287,3 +287,16 @@ it("still finds a spreadsheet by name when its cells can't be read, and says so"
   source.changed(`${root}sheets/lisbon/workbook.json`);
   expect(await search("lisbon")).toMatchObject({ titles: ["Lisbon costs"], partial: true });
 });
+
+// Later searches skipped the document as already read, and then said that nothing matches.
+it("keeps saying that a very long document was searched in part", async () => {
+  await put("notes/long.ttl", "Log", `${"tide ".repeat(210_000)}zebra`);
+  expect(await search("zebra")).toMatchObject({ titles: [], partial: true });
+  later();
+  expect(await search("zebra")).toMatchObject({ titles: [], partial: true });
+  await put("notes/long.ttl", "Log zebra");
+  source.changed(`${root}notes/long.ttl`);
+  const found = await search("zebra");
+  expect(found.titles).toEqual(["Log zebra"]);
+  expect(found.partial).toBeUndefined();
+});

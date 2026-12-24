@@ -1,0 +1,21 @@
+# Made by @jeswr/concord-models from https://example.org/sheets 0.1.0 and concord.json. Do not edit.
+@prefix sh: <http://www.w3.org/ns/shacl#>.
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
+@prefix schema: <http://schema.org/>.
+
+<https://example.org/sheets/shapes#ColumnShape> a sh:NodeShape;
+    sh:targetClass <https://example.org/sheets#Column>;
+    sh:property [
+  sh:name "valueType";
+  sh:nodeKind sh:IRI;
+  sh:in (xsd:date xsd:decimal xsd:string);
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path <https://example.org/sheets#valueType>
+], [
+  sh:name "width";
+  sh:nodeKind sh:IRI;
+  sh:in (<https://example.org/sheets#narrow> <https://example.org/sheets#medium> <https://example.org/sheets#wide>);
+  sh:maxCount 1;
+  sh:path <https://example.org/sheets#width>
+].

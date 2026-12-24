@@ -136,6 +136,12 @@ export function createAgentClient(options: {
       if (!etag.trim()) throw new Error("A validator is required to replace a record");
       return write(url, body, contentType, { "if-match": etag });
     },
+    /** Delete what is only ever written once, or a container that has nothing left in it. */
+    async discard(url: string) {
+      const response = await scoped(check(url), { method: "DELETE" });
+      if (!response.ok && response.status !== 404 && response.status !== 410)
+        throw new Error(`Couldn't delete the record (${response.status})`);
+    },
     /** Delete exactly the version that was read. One that is already gone counts as deleted. */
     async remove(url: string, etag: string | null) {
       if (!etag?.trim()) throw new Error("A validator is required to delete a record");

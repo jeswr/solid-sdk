@@ -137,7 +137,7 @@ export const MARKDOWN_NODE_RULES: Record<string, MarkdownRule> = {
   taskItem: { tag: "li", attributes: ["checked"] },
   codeBlock: { tag: "pre", attributes: ["language"], omitted: ["suggestionBreaks"] },
   hardBreak: { tag: "br", attributes: [] },
-  horizontalRule: { tag: "hr", attributes: [] },
+  horizontalRule: { tag: "hr", attributes: ["kind"] },
   image: {
     tag: "img",
     attributes: ["src", "alt", "title", "width", "height", "link", "caption", "textAlign"],
@@ -402,6 +402,7 @@ function needsHtml(node: JSONContent): boolean {
   if (node.type === "text") return false;
   if (node.marks?.length || node.attrs?.textAlign != null) return true;
   if (node.type === "table") return !gfmTable(node);
+  if (node.type === "horizontalRule") return node.attrs?.kind != null;
   if (["paragraph", "heading"].includes(String(node.type)) && !node.content?.length) return true;
   if (
     ["paragraph", "heading"].includes(String(node.type)) &&

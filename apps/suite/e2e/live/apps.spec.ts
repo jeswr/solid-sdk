@@ -1,12 +1,12 @@
 // AUTHORED-BY Claude Opus 5.6
-// Every app that keeps something of yours (Home, Ask, Insights and Agent do not), starting from an empty pod on a real server: create something through the screens,
+// Every app that keeps something of yours (Ask and Agent are in assistant.spec.ts; Home and Insights do not), starting from an empty pod on a real server: create something through the screens,
 // reload, and find it again. The demo pod hides most of what a real server does differently, so
 // these are the tests that say an app works for a person with their own pod.
 
 import type { Page } from "@playwright/test";
 import { strToU8, zipSync } from "fflate";
 import { markKnownGap } from "./known-gaps";
-import { expect, settled, sheetCsv, test } from "./people";
+import { expect, onWrite, settled, sheetCsv, test } from "./people";
 
 test.beforeEach(() => markKnownGap(test.info()));
 
@@ -49,7 +49,9 @@ test("Docs keeps a document", async ({ page }) => {
   await page.getByRole("textbox", { name: "Document body" }).fill("Cedar posts, two metres apart");
   await expect(page.getByText(/^Saved/).first()).toBeVisible();
   await reload(page);
-  await expect(page.getByText("Cedar posts, two metres apart")).toBeVisible();
+  // Until its details are read, the page is headed by the document's first words.
+  const body = page.getByRole("textbox", { name: "Document body" });
+  await expect(body.getByText("Cedar posts, two metres apart")).toBeVisible();
   await page.goto("/docs");
   await expect(main(page).getByText("Trellis plan").first()).toBeVisible();
 });
@@ -61,7 +63,8 @@ test("Docs keeps two documents with the same name apart", async ({ page }) => {
     await page.getByRole("textbox", { name: "Document body" }).fill(words);
     await expect(page.getByText(/^Saved/).first()).toBeVisible();
     await reload(page);
-    await expect(page.getByText(words)).toBeVisible();
+    // The first line is the document's heading for screen readers too.
+    await expect(page.getByRole("textbox", { name: "Document body" })).toContainText(words);
   }
 });
 
@@ -442,11 +445,12 @@ test("Trips' changes that fail after moving to another app can be saved from the
   // The connection drops just as the change is sent, once the person is in another app.
   const left = Promise.withResolvers<void>();
   let refused = 0;
-  await page.route("**/trips/**", async (route) => {
-    if (route.request().method() !== "PUT") return route.fallback();
+  let connected = false;
+  await onWrite(page, async ({ method, url }) => {
+    if (connected || method !== "PUT" || !url.includes("/trips/")) return "send";
     await left.promise;
     refused++;
-    return route.abort("internetdisconnected");
+    return "refuse";
   });
   await button(page, "More actions for this trip").click();
   await page.getByRole("menuitem", { name: "Edit trip", exact: true }).click();
@@ -463,7 +467,7 @@ test("Trips' changes that fail after moving to another app can be saved from the
   await expect.poll(() => refused).toBeGreaterThan(before);
   await expect(page.getByText("Trying again to save your trip Seed fair")).toHaveCount(0);
   await expect(notice).toBeVisible();
-  await page.unroute("**/trips/**");
+  connected = true;
   await page.getByRole("button", { name: "Try again", exact: true }).click();
   await expect(page.getByText("Saved your trip Seed fair")).toBeVisible();
   await expect(notice).toHaveCount(0);

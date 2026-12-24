@@ -2,6 +2,7 @@
 "use client";
 import { Button, LoadingSkeleton } from "@jeswr/suite-ui";
 import { CircleCheck, Laptop, ShieldCheck, Sparkles } from "lucide-react";
+import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { type ReactNode, useEffect, useState } from "react";
 import type { AgentClient } from "../lib/client";
@@ -62,6 +63,10 @@ export function StartPage({ onSkip }: { onSkip(): void }) {
         <p>
           A helper that looks after your messages and small jobs. You decide what it may do, and it
           asks you about the rest.
+        </p>
+        <p>
+          To find something in your storage now, use <Link href="/ask">Ask</Link>. It needs no
+          setting up.
         </p>
       </header>
       <div className="agent-promises">

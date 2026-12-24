@@ -6,13 +6,13 @@ import { baseExtensions } from "../../editor/extensions";
 import { normaliseImageDestination } from "../editor/destination";
 import { imageAlignment } from "../editor/image-figure";
 import { indentLevel as blockIndent, INDENT_STEP_PT } from "../editor/styles";
-import { stripUnsupported } from "./docx-inspect";
+import { DocxImportError, stripUnsupported } from "./docx-inspect";
 import { type DocxBlockMetadata, identifyDocxBlocks } from "./docx-metadata";
 import { readNumbering } from "./docx-numbering";
-import { docxParts, openDocx, readable, readWordPart } from "./docx-parts";
+import { docxParts, openDocx, readable, readWordPart, TOO_LARGE } from "./docx-parts";
 import { embeddedDocument } from "./docx-payload";
 import { type QuoteAncestor, quotePaths, readQuoteStyle } from "./docx-quotes";
-import { pictureType, reportMessage, tidyDocx } from "./docx-tidy";
+import { PAGE_BREAK_CLASS, pictureType, reportMessage, tidyDocx } from "./docx-tidy";
 import { WORD } from "./docx-xml";
 import { MAX_IMPORT_BYTES } from "./import-file";
 import { sanitiseImport } from "./sanitise";
@@ -49,6 +49,7 @@ export const DOCX_STYLE_MAP = [
   "r[style-name='Task Marker'] =>",
   "r[style-name='Inline Code'] => code",
   "u => u",
+  `br[type='page'] => br.${PAGE_BREAK_CLASS}`,
   "highlight => mark",
   ...Array.from(paragraphStyles, ([name, path]) => `p[style-name='${name}'] => ${path}`),
 ];
@@ -157,11 +158,13 @@ function mapLists(
           (!paragraphPaths.has(styleName ?? "") && child.styleId !== "Code")) &&
         indentLevel >= 0 &&
         ancestors.length > 0;
+      const widths = identity?.type === "table" ? identity.widths : undefined;
+      const tablePath = widths ? `table[data-widths='${widths.join(",")}']:fresh` : "table:fresh";
       const paragraphCss = identity?.type === "paragraph" ? identity.css : "";
       let css = paragraphCss;
       const mappedStyle = (ancestors: string[]) => {
         let block = table
-          ? "table:fresh"
+          ? tablePath
           : child.styleId === "Code" ||
               child.styleId === "ListContinuationCode" ||
               (quoted && blockStyle === "code")
@@ -228,7 +231,8 @@ function mapLists(
             .filter(Boolean)
             .join("; ");
         // A Word edit may remove the list that introduced this continuation.
-        if (quoted || (child.type === "paragraph" && continuationStyle) || css) mappedStyle([]);
+        if (quoted || (child.type === "paragraph" && continuationStyle) || css || widths)
+          mappedStyle([]);
         container(child);
       }
     }
@@ -284,7 +288,7 @@ export async function importDocx(data: ArrayBuffer, options: DocxImportOptions) 
     archive.write(parts.styles, identified.styles);
     return { inspected, identified };
   });
-  const images: { data: ArrayBuffer; contentType: string; placeholder: string }[] = [];
+  const { images, take } = pictures();
   const styleMap = [...DOCX_STYLE_MAP];
   const result = await readable(async () =>
     mammoth.convertToHtml(
@@ -296,18 +300,14 @@ export async function importDocx(data: ArrayBuffer, options: DocxImportOptions) 
         includeEmbeddedStyleMap: false,
         externalFileAccess: false,
         ignoreEmptyParagraphs: false,
-        convertImage: mammoth.images.imgElement(async (image) => {
-          const placeholder = `https://docs.invalid/import-image/${images.length}/end`;
-          // Reserve the index before awaiting: mammoth may convert images concurrently.
-          const slot = { data: new ArrayBuffer(0), contentType: image.contentType, placeholder };
-          images.push(slot);
-          slot.data = await image.readAsArrayBuffer();
-          return { src: placeholder };
-        }),
+        convertImage: mammoth.images.imgElement(async (image) => ({
+          src: await take(image),
+        })),
       },
     ),
   );
   for (const message of result.messages) reportMessage(inspected.skipped, message);
+  if (images.tooLarge) throw new DocxImportError(TOO_LARGE);
   let html = result.value;
   options.progress({ completed: 0, total: images.length });
   for (const [index, image] of images.entries()) {
@@ -319,8 +319,10 @@ export async function importDocx(data: ArrayBuffer, options: DocxImportOptions) 
       html = html.replaceAll(image.placeholder, src);
     } else {
       // One Windows drawing must not stop the rest of the document from being imported.
-      html = html.replaceAll(new RegExp(`<img [^>]*${image.placeholder}[^>]*>`, "g"), "");
-      reportSkipped(inspected.skipped, "Pictures in a format browsers can't show");
+      html = html.replaceAll(new RegExp(`<img [^>]*${image.placeholder}[^>]*>`, "g"), () => {
+        reportSkipped(inspected.skipped, "Pictures in a format browsers can't show");
+        return "";
+      });
     }
     options.progress({ completed: index + 1, total: images.length });
   }
@@ -373,6 +375,49 @@ export function figures(html: string): string {
     host.replaceWith(figure);
   }
   return template.innerHTML;
+}
+
+interface Picture {
+  data: ArrayBuffer;
+  contentType: string;
+  placeholder: string;
+}
+/** What is unpacked for the pictures, each use counted: one small file can draw one a thousand times. */
+const MAX_PICTURE_BYTES = 512 * 1024 * 1024;
+
+/** Reads the pictures one after another, and keeps each once, however often it is drawn. */
+function pictures() {
+  const images: Picture[] & { tooLarge?: boolean } = [];
+  const known = new Map<string, Picture>();
+  let read = 0;
+  let last: Promise<unknown> = Promise.resolve();
+  const next = async (image: {
+    contentType: string;
+    readAsArrayBuffer(): Promise<ArrayBuffer>;
+  }) => {
+    if (read > MAX_PICTURE_BYTES) {
+      images.tooLarge = true;
+      throw new Error("Too many pictures");
+    }
+    const data = await image.readAsArrayBuffer();
+    read += data.byteLength;
+    const id = String(new Uint8Array(await crypto.subtle.digest("SHA-256", data)));
+    let picture = known.get(id);
+    if (!picture) {
+      const placeholder = `https://docs.invalid/import-image/${images.length}/end`;
+      picture = { data, contentType: image.contentType, placeholder };
+      known.set(id, picture);
+      images.push(picture);
+    }
+    return picture.placeholder;
+  };
+  const take = (image: Parameters<typeof next>[0]) => {
+    // Mammoth asks for all of them at once.
+    const taken = last.then(() => next(image));
+    last = taken.catch(() => {});
+    return taken;
+  };
+  return { images, take };
 }
 
 async function uploadImage(

@@ -354,10 +354,13 @@ export class SlidesStore {
     url = this.resolveUrl(url);
     const deck = this.state.decks.find((entry) => entry.url === url)?.deck;
     if (!deck || !copies.size) return;
-    this.apply(url, {
-      ...deck,
-      slides: deck.slides.map((slide) => movePictures(slide, copies)),
+    const moved = (from: Deck): Deck => ({
+      ...from,
+      slides: from.slides.map((slide) => movePictures(slide, copies)),
     });
+    // Undo and redo go back to the same copies, not to the pictures they were made from.
+    this.history.get(url)?.rebase(moved);
+    this.apply(url, moved(deck));
   }
   canUndoEdit(url: string): boolean {
     return this.history.get(this.resolveUrl(url))?.canUndo ?? false;
@@ -406,7 +409,8 @@ export class SlidesStore {
   /** Shows `deck`, which holds what the pod now has as `remote`, in place of `before`. */
   private takeOver(url: string, remote: StoredDeck, deck: Deck, before: Deck) {
     this.bases.set(url, remote);
-    this.history.get(url)?.rebase((step) => mergeDecks(before, step, deck));
+    // A step back over words that someone has written anew since would mix the two.
+    this.history.get(url)?.rebase((step) => mergeDecks(before, step, deck, true));
     this.publish({
       decks: this.state.decks.map((entry) => (entry.url === url ? { ...remote, deck } : entry)),
     });

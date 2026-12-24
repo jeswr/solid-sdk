@@ -40,7 +40,8 @@ interface Connection {
 }
 /** Slides is not ready yet, or couldn't be opened. */
 export interface SlidesOpening {
-  error: boolean;
+  /** Whether the pod turned the account away, or couldn't be reached. */
+  error: "forbidden" | "unreachable" | undefined;
   retry: () => void;
 }
 export const SlidesContext = createContext<Connection | null>(null);
@@ -69,7 +70,7 @@ export function SlidesProvider({
   const [attempt, setAttempt] = useState(0);
   const [opened, setConnection] = useState<Connection | null>(null);
   const connection = opened?.session === session ? opened : null;
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<SlidesOpening["error"]>();
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt is the explicit retry signal.
   useEffect(() => {
     if (!session) return;
@@ -95,7 +96,7 @@ export function SlidesProvider({
         /* Browser storage may be blocked. */
       }
     });
-    setError(false);
+    setError(undefined);
     void (async () => {
       const opened = await connectSlides(session);
       await opened.initialise({ deferRegistration: true });
@@ -131,8 +132,9 @@ export function SlidesProvider({
       );
       for (const value of saved) store.restore(value);
       setConnection({ store, repository: opened, versions, session, sharedKey, device });
-    })().catch(() => {
-      if (active) setError(true);
+    })().catch((failure: unknown) => {
+      const refused = failure instanceof Error && "code" in failure && failure.code === "forbidden";
+      if (active) setError(refused ? "forbidden" : "unreachable");
     });
     return () => {
       active = false;

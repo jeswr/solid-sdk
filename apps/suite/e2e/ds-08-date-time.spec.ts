@@ -191,15 +191,21 @@ test("DatePickerPopover: touch targets and narrow calendar", async ({ browser },
     await page.goto("/dev/components/date-picker-popover");
     await page.getByRole("button", { name: /Due date Choose/ }).click();
     await capture(page, info, "date-picker-touch-open");
-    await reflow(page);
+    // Measured before the accessibility check, which opens and closes a page of its own: after
+    // that, Chromium has at times taken this page for one with a mouse.
+    await page.setViewportSize({ width: 320, height: 900 });
     for (const control of await page.getByRole("dialog").locator("button, input").all()) {
-      const bounds = await control.boundingBox();
-      expect(bounds?.width).toBeGreaterThanOrEqual(44);
-      expect(bounds?.height).toBeGreaterThanOrEqual(44);
+      // The sizes for touch follow a media query, which a resized page applies a moment later.
+      await expect(async () => {
+        const bounds = await control.boundingBox();
+        expect(bounds?.width).toBeGreaterThanOrEqual(44);
+        expect(bounds?.height).toBeGreaterThanOrEqual(44);
+      }).toPass({ timeout: 10_000 });
     }
     const bounds = await page.getByRole("dialog").boundingBox();
     expect(bounds?.x).toBeGreaterThanOrEqual(0);
     expect((bounds?.x ?? 0) + (bounds?.width ?? 0)).toBeLessThanOrEqual(320);
+    await reflow(page);
   } finally {
     await context.close();
   }

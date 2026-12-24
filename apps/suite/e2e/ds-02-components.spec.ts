@@ -369,9 +369,12 @@ for (const density of ["comfortable", "compact"] as const) {
     const selected = page
       .getByRole("region", { name: `${density} fixtures`, exact: true })
       .locator('[data-selected-single="true"]');
-    await selected.focus();
-    await page.keyboard.press("ArrowRight");
-    await expect(selected).not.toBeFocused();
+    // A key pressed before the page has started does nothing.
+    await expect(async () => {
+      await selected.focus();
+      await page.keyboard.press("ArrowRight");
+      await expect(selected).not.toBeFocused({ timeout: 500 });
+    }).toPass();
     await capture(page, info, `calendar-${density}-keyboard`);
     await reflow(page);
   });

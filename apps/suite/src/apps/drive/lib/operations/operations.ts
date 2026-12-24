@@ -9,13 +9,14 @@
  * they return `{ done, failed }` so the UI can report partial results.
  */
 
-import { fetchRdf } from "@jeswr/fetch-rdf";
+import { fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { type PodDocument, parseDocument } from "@jeswr/solid-docs/document";
 import { docContainerUrls } from "@jeswr/solid-docs/layout";
 import type { QueueingStorageClient } from "@jeswr/suite-sdk/offline";
 import { Store } from "n3";
 import { mapConcurrent } from "../../../../lib/parallel";
 import { relocateDocument, writeRestoreSnapshot } from "../../../docs/editor/relocate";
+import { DOCUMENT_BUDGET } from "../../../docs/lib/model/rdf-io";
 import { discardVersion, ownsEmptyContainer } from "../client/cleanup";
 import {
   type DriveClient,
@@ -1405,11 +1406,16 @@ async function restoreEntriesUnlocked(
         const { body, etag, verifyHeaders } = await client.readVersion(source);
         try {
           const { dataset } = await fetchRdf(documentUrl, {
+            // A long document must be recognised too: restored as it is under another name, its
+            // text would still belong to the old address and it could never open again.
+            ...DOCUMENT_BUDGET,
             fetch: async () => new Response(body, { headers: { "content-type": "text/turtle" } }),
           });
           const data = parseDocument(documentUrl, dataset);
           return data ? { data, etag, ...discoveryOptions({ verifyHeaders }) } : undefined;
-        } catch {
+        } catch (error) {
+          // Too long to read says nothing about what it is; anything else isn't a document.
+          if (error instanceof RdfFetchError && error.code === "PARSE_LIMIT") throw error;
           return undefined;
         }
       })();
@@ -1669,42 +1675,89 @@ export async function deleteForever(
     entries.map((entry) => entry.url),
     (scoped) => deleteForeverUnlocked(scoped, driveRoot, entries),
   );
-  for (const { original } of result.done)
-    result.failed.push(...(await removePresentationParts(client, original)));
+  result.failed.push(
+    ...(await removePresentationParts(
+      client,
+      driveRoot,
+      result.done.map(({ original }) => original),
+    )),
+  );
   return result;
 }
 
 /**
  * The pictures uploaded to a presentation, its comments and its earlier versions lie beside it, and
- * are of no use once it is gone.
+ * are of no use once it is gone, unless another presentation shows the pictures too.
  */
 async function removePresentationParts(
   client: DriveClient,
-  original: string,
+  driveRoot: string,
+  originals: readonly string[],
 ): Promise<{ url: string; error: unknown }[]> {
   const folder = new URL("slides/", client.storageUrl).href;
-  if (!original.startsWith(folder)) return [];
+  const deleted = originals.filter((original) => original.startsWith(folder));
+  if (!deleted.length) return [];
   try {
-    const [{ isUploadedTo }, { commentsFolder }, { purgeHistory }] = await Promise.all([
-      import("@jeswr/solid-slides"),
-      import("../../../slides/lib/data/comment-access"),
-      import("../versions/lifecycle"),
-    ]);
-    if (await exists(client, original)) return [];
+    const { isUploadedTo } = await import("@jeswr/solid-slides");
+    const files = await client.list(folder);
+    const gone = deleted.filter((original) => !files.some(({ url }) => url === original));
+    const pictures = files.filter(({ url }) => gone.some((deck) => isUploadedTo(deck, url)));
+    const shown = pictures.length ? await shownPictures(client, driveRoot, files) : undefined;
     const failed: { url: string; error: unknown }[] = [];
-    for (const { url } of await client.list(folder))
-      if (isUploadedTo(original, url))
-        await removeTrashItem(client, url).catch((error: unknown) => failed.push({ url, error }));
-    const comments = commentsFolder(original);
-    await removeTrashItem(client, comments).catch((error: unknown) =>
-      failed.push({ url: comments, error }),
-    );
-    await purgeHistory(client, folder, original).catch((error: unknown) =>
-      failed.push({ url: original, error }),
-    );
+    if (shown)
+      for (const { url } of pictures)
+        if (!shown.has(url))
+          await removeTrashItem(client, url).catch((error: unknown) => failed.push({ url, error }));
+    // What people said about it and its earlier versions go with it.
+    const { commentsFolder } = await import("../../../slides/lib/data/comment-access");
+    const { purgeHistory } = await import("../versions/lifecycle");
+    for (const deck of gone) {
+      const comments = commentsFolder(deck);
+      await removeTrashItem(client, comments).catch((error: unknown) =>
+        failed.push({ url: comments, error }),
+      );
+      await purgeHistory(client, folder, deck).catch((error: unknown) =>
+        failed.push({ url: deck, error }),
+      );
+    }
     return failed;
   } catch (error) {
-    return [{ url: original, error }];
+    return deleted.map((url) => ({ url, error }));
+  }
+}
+
+/**
+ * Every picture that a presentation among `files` or in Trash shows, or undefined when one of them
+ * can't be read: then nothing is known to be unused.
+ */
+async function shownPictures(
+  client: DriveClient,
+  driveRoot: string,
+  files: readonly DriveItem[],
+): Promise<ReadonlySet<string> | undefined> {
+  const { parseDeck, slidePictures } = await import("@jeswr/solid-slides");
+  try {
+    const index = await client.readRdf(indexUrlOf(driveRoot));
+    const decks: { url: string; original?: string }[] = [
+      ...files.filter(
+        ({ url, contentType }) =>
+          url.endsWith(".ttl") || /^(text\/turtle|application\/ld\+json)\b/.test(contentType ?? ""),
+      ),
+      ...(index ? trashEntries(trashIndexFrom(index.dataset)) : []).filter(({ original }) =>
+        original.startsWith(new URL("slides/", client.storageUrl).href),
+      ),
+    ];
+    const shown = await mapConcurrent(decks, async ({ url, original }) => {
+      // One restored since the index was read is back at its own address.
+      const file = (await client.readRdf(url)) ?? (original && (await client.readRdf(original)));
+      if (!file && original) return [];
+      const deck = file && parseDeck(url, file.dataset);
+      if (!deck) throw new TypeError("Not a presentation");
+      return deck.slides.flatMap(slidePictures);
+    });
+    return new Set(shown.flat());
+  } catch {
+    return undefined;
   }
 }
 

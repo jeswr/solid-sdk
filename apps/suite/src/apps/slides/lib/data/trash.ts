@@ -2,6 +2,7 @@
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
 import type { DeckRepository, StoredDeck } from "@jeswr/solid-slides";
 import type { PodSession } from "@/lib/session/pod-session";
+import { UNTITLED } from "../templates";
 
 /** What others may still be able to open of a deleted presentation. */
 export interface LeftOpen {
@@ -66,7 +67,8 @@ export async function trashDeck(
   } catch (error) {
     // Already gone, such as when the page closed just after an earlier attempt.
     // What belongs to it may not have been closed yet.
-    if (error instanceof DriveError && error.kind === "not-found") return closeRest(deck.name);
+    if (error instanceof DriveError && error.kind === "not-found")
+      return closeRest(deck.name || UNTITLED);
     throw error;
   }
   const { done, failed } = await trashItems(

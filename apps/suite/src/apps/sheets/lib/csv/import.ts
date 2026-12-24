@@ -53,14 +53,23 @@ export function fileDelimiter(name: string, type = ""): CsvDelimiter | undefined
  * text" is UTF-16; read as UTF-8, their accents and currency signs would be lost.
  */
 export async function readDelimitedText(file: Blob): Promise<string> {
+  // No character takes more than four bytes, so a bigger file is too large before it is read.
+  if (file.size > 4 * DELIMITED_IMPORT_LIMITS.maxCodeUnits) throw new CsvLimitError(CSV_TOO_LARGE);
   const bytes = new Uint8Array(await file.arrayBuffer());
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes);
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes);
   try {
     return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   } catch {
-    return new TextDecoder("windows-1252").decode(bytes);
+    // Windows' own encoding, or UTF-8 with something wrong in it.
   }
+  const text = new TextDecoder().decode(bytes);
+  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) return text;
+  const broken = text.split("\ufffd").length - 1;
+  // One bad byte in a UTF-8 file costs that character alone. In Windows' encoding the accents
+  // themselves are what can't be read, and hardly any two of them make a UTF-8 character.
+  const read = (text.match(/[\u0080-\ufffc\ufffe\uffff]/g) ?? []).length;
+  return read > broken ? text : new TextDecoder("windows-1252").decode(bytes);
 }
 
 /** A file name without its delimited-text extension, for sheet and workbook titles. */

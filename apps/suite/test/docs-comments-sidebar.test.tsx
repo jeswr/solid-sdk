@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // @vitest-environment jsdom
+import { toast } from "@jeswr/suite-ui";
 import { Editor, EditorContent, getSchema } from "@tiptap/react";
 import { prosemirrorJSONToYDoc, yDocToProsemirrorJSON } from "@tiptap/y-tiptap";
 import { DataFactory, Store } from "n3";
@@ -124,6 +125,11 @@ beforeEach(() => {
       },
     ],
   };
+});
+const { watch, stopWatch } = vi.hoisted(() => ({ watch: vi.fn(), stopWatch: vi.fn() }));
+vi.mock("../src/lib/session/watch-live", () => ({ watchLive: watch }));
+beforeEach(() => {
+  watch.mockReset().mockReturnValue(stopWatch);
 });
 afterEach(() => {
   cleanup();
@@ -300,6 +306,24 @@ it("explains unsaved, offline and empty selection actions; reports permission an
   binding.mockRestore();
   expect(screen.getByRole("alert").textContent).toBe("anchor failed");
 });
+// Someone may comment without being allowed to read the others' comments.
+it("says that a comment was added when the list can't be read", async () => {
+  runtime.readOnly = false;
+  vi.spyOn(DocumentCommentStore.prototype, "list").mockRejectedValue(
+    new ResourceWriteError(resource, 403),
+  );
+  vi.spyOn(DocumentCommentStore.prototype, "create").mockResolvedValue(root);
+  vi.spyOn(commentAccess, "afterCommentPosted").mockResolvedValue(undefined);
+  const said = vi.spyOn(toast, "success");
+  render(<Harness />);
+  await act(async () => editor.commands.setTextSelection({ from: 8, to: 12 }));
+  fireEvent.click(button("Add comment"));
+  fireEvent.change(screen.getByRole("textbox", { name: "Add comment" }), {
+    target: { value: "Discuss" },
+  });
+  fireEvent.click(button("Comment"));
+  await waitFor(() => expect(said).toHaveBeenCalledWith("Comment added"));
+});
 it("checks a posted reply against the document and ignores warnings after sign-out", async () => {
   let active = true;
   runtime.session.active = () => active;
@@ -348,6 +372,63 @@ it("prevents new comments and quote updates on a legacy read-only document", asy
   expect(refresh).not.toHaveBeenCalled();
 });
 
+// The other person's comment appeared only once the list was opened or the page got the focus.
+it("shows others' comments as they are posted, with the list closed", async () => {
+  const list = vi.spyOn(DocumentCommentStore.prototype, "list").mockResolvedValue([]);
+  const view = render(<Harness />);
+  await waitFor(() => expect(list).toHaveBeenCalled());
+  const [, folder, posted] = watch.mock.calls.at(-1) as [unknown, string, () => void];
+  expect(folder).toMatch(/\/comments\/$/);
+  list.mockResolvedValue([thread]);
+  posted();
+  await waitFor(() => expect(button("Comments, 1 open")).toBeTruthy());
+  view.unmount();
+  expect(stopWatch).toHaveBeenCalled();
+});
+// Each hint threw away the reading under way, so a list that took longer than the time between
+// two hints was never shown.
+it("shows comments that take longer to read than the time between two changes", async () => {
+  const reads: PromiseWithResolvers<CommentThread[]>[] = [];
+  const list = vi.spyOn(DocumentCommentStore.prototype, "list").mockResolvedValue([]);
+  const view = render(<Harness />);
+  await waitFor(() => expect(list).toHaveBeenCalled());
+  list.mockReset().mockImplementation(() => {
+    const read = Promise.withResolvers<CommentThread[]>();
+    reads.push(read);
+    return read.promise;
+  });
+  const posted = watch.mock.calls.at(-1)?.[2] as () => void;
+  for (let hint = 0; hint < 5; hint++) posted();
+  expect(reads).toHaveLength(1);
+  await act(async () => reads[0]?.resolve([thread]));
+  expect(button("Comments, 1 open")).toBeTruthy();
+  // One more, for what came meanwhile.
+  expect(reads).toHaveLength(2);
+  // An answer that is older than what is shown never replaces it, nor does its failure.
+  fireEvent.click(button("Comments, 1 open"));
+  expect(reads).toHaveLength(3);
+  await act(async () =>
+    reads[2]?.resolve([thread, { root: { ...root, url: "two" }, replies: [] }]),
+  );
+  expect(button("Comments, 2 open")).toBeTruthy();
+  await act(async () => reads[1]?.resolve([]));
+  expect(button("Comments, 2 open")).toBeTruthy();
+  posted();
+  fireEvent.focus(window);
+  expect(reads).toHaveLength(5);
+  await act(async () => reads[4]?.resolve([thread]));
+  await act(async () => reads[3]?.reject(new Error("late")));
+  expect(button("Comments, 1 open")).toBeTruthy();
+  expect(screen.queryByText("late")).toBeNull();
+  // Nothing more is read once the document has closed.
+  posted();
+  posted();
+  expect(reads).toHaveLength(6);
+  view.unmount();
+  reads[5]?.resolve([]);
+  await new Promise((resolve) => setTimeout(resolve));
+  expect(reads).toHaveLength(6);
+});
 it("refreshes on open, focus and visible polling, retains rows on failures, and ignores late results", async () => {
   const list = vi.spyOn(DocumentCommentStore.prototype, "list").mockResolvedValue([thread]);
   const interval = vi.spyOn(window, "setInterval");

@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate.
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 /**
  * The shared federated **Contacts** model — typed read/write accessors over the
  * SolidOS `vcard:AddressBook` family (an address book, its people/groups index
@@ -47,7 +48,6 @@ import { isXsdDate, isXsdDateTime } from "@jeswr/model-runtime";
 import { escapeIri, isHttpIri as isRdfHttpIri } from "@jeswr/rdf-serialize";
 import type { BlankNode, DatasetCore, NamedNode, Term } from "@rdfjs/types";
 import {
-  BlankNodeFrom,
   LiteralAs,
   LiteralFrom,
   NamedNodeAs,
@@ -59,6 +59,23 @@ import {
   TermWrapper,
 } from "@rdfjs/wrapper";
 import { DataFactory, Store } from "n3";
+import {
+  addPoint,
+  type ContactPointTypes,
+  detachPoint,
+  editPoints,
+  isShared,
+  linkNode,
+  newBlankNode,
+  type Point,
+  phoneIri,
+  phoneKey,
+  readPoints,
+  readPointTypes,
+  readTypes,
+  removeNode,
+  valueQuads,
+} from "./contact-points.js";
 import { docOf, httpIriOrUndefined, isHttpIri } from "./iri.js";
 import { storeToTurtle } from "./task.js";
 import {
@@ -68,7 +85,6 @@ import {
   rdf,
   VCARD_ADDRESS_BOOK,
   VCARD_BDAY,
-  VCARD_CELL,
   VCARD_COUNTRY_NAME,
   VCARD_FN,
   VCARD_GROUP,
@@ -79,6 +95,7 @@ import {
   VCARD_HAS_PHOTO,
   VCARD_HAS_TELEPHONE,
   VCARD_HAS_UID,
+  VCARD_HAS_URL,
   VCARD_HOME,
   VCARD_IN_ADDRESS_BOOK,
   VCARD_INCLUDES_GROUP,
@@ -89,9 +106,10 @@ import {
   VCARD_ORGANIZATION_NAME,
   VCARD_POSTAL_CODE,
   VCARD_REGION,
+  VCARD_ROLE,
   VCARD_STREET_ADDRESS,
+  VCARD_TITLE,
   VCARD_URL,
-  VCARD_VALUE,
   VCARD_WEB_ID,
   VCARD_WORK,
   xsd,
@@ -121,8 +139,16 @@ function isTel(value: string): boolean {
   return /^tel:.+/.test(value);
 }
 
-/** Read a blank-node object's value as its raw label (the supported lambda mapping). */
-const blankNodeLabel = (term: TermWrapper): string => term.value;
+export {
+  type ContactPointKind,
+  type ContactPointType,
+  type ContactPointTypes,
+  contactPointKind,
+  type PhoneParts,
+  phoneIri,
+  phoneParts,
+  withContactPointKind,
+} from "./contact-points.js";
 
 // --- Plain data interfaces (the shape an app's UI works with) ---
 
@@ -157,6 +183,14 @@ export interface ContactData {
   emails?: string[];
   /** `vcard:hasTelephone` — the contact's phones, as canonical `tel:` IRIs. */
   phones?: string[];
+  /**
+   * The types of the emails, by `mailto:` address. When writing, an email without an entry keeps
+   * the types it has, and a new one is `vcard:Home`. {@link parsePerson} sets this only when a
+   * type differs from that default; {@link Contact.emailTypes} always has every type.
+   */
+  emailTypes?: ContactPointTypes;
+  /** The types of the phones, by `tel:` address, as {@link emailTypes}; the default is mobile. */
+  phoneTypes?: ContactPointTypes;
   /** `vcard:url` (`a vcard:WebId`) — the contact's WebID. */
   webId?: string;
   /** `vcard:note` — a free-text note. */
@@ -167,6 +201,12 @@ export interface ContactData {
    * it losslessly, instead of folding it into the free-text {@link note}.
    */
   organization?: string;
+  /** `vcard:title` — the contact's job title. */
+  jobTitle?: string;
+  /** `vcard:role` — the function the contact has. SolidOS shows and edits this, and not the title. */
+  role?: string;
+  /** `vcard:url` that isn't the WebID — the contact's websites, as http(s) addresses. */
+  websites?: string[];
   /**
    * `vcard:hasAddress` — the contact's postal addresses, each a structured node with
    * `vcard:street-address` / `locality` / `region` / `postal-code` / `country-name`
@@ -177,6 +217,8 @@ export interface ContactData {
   created?: Date;
   /** `vcard:bday` — the contact's birthday, as a calendar date `YYYY-MM-DD`. */
   birthday?: string;
+  /** `vcard:bday` without a year — `--MM-DD`. A contact has this or {@link birthday}. */
+  birthdayMonthDay?: string;
   /** `vcard:hasPhoto` — an image of the contact, as an http(s) IRI. */
   photo?: string;
 }
@@ -189,6 +231,16 @@ export interface ContactData {
 export function birthdayOrUndefined(value: string | undefined): string | undefined {
   if (!value || !/^\d{4}-/.test(value)) return undefined;
   return isXsdDate(value) || isXsdDateTime(value) ? value.slice(0, 10) : undefined;
+}
+
+/**
+ * A day of the year `--MM-DD` that exists (29 February does), or `undefined`. Also reads vCard's
+ * short form `--MMDD` and an `xsd:gMonthDay` with a timezone.
+ */
+export function birthdayMonthDayOrUndefined(value: string | undefined): string | undefined {
+  const [, month, day] = /^--(\d{2})-?(\d{2})(?:Z|[+-]\d{2}:\d{2})?$/.exec(value ?? "") ?? [];
+  // A leap year, so that 29 February is a day.
+  return month && isXsdDate(`2000-${month}-${day}`) ? `--${month}-${day}` : undefined;
 }
 
 // AUTHORED-BY Claude Opus 5.5
@@ -326,49 +378,9 @@ export class ContactBook extends TermWrapper {
   }
 }
 
-/**
- * Mints a fresh structured value node (`[ a <kind>; vcard:value <iri> ]`) under
- * `predicate` on `parent`, WITHOUT hand-building a quad: the parent→node link is
- * created through the `BlankNodeFrom` mapper (`SetFrom` add), then the child node's
- * `rdf:type` and `vcard:value` are set via the mappers on a child wrapper — the same
- * mint-then-populate-child pattern as `Tracker.setGroupMembers`.
- */
-function addStructuredValue(
-  parent: TermWrapper,
-  predicate: string,
-  kind: string,
-  iriValue: string,
-): void {
-  const bnode = parent.factory.blankNode();
-  // Link parent → blank node via the vetted BlankNodeFrom mapper (no hand-built quad).
-  SetFrom.subjectPredicate(parent, predicate, blankNodeLabel, BlankNodeFrom.string).add(
-    bnode.value,
-  );
-  // Populate the child node through its own wrapper.
-  const child = new TermWrapper(bnode, parent.dataset, parent.factory);
-  SetFrom.subjectPredicate(child, rdf("type"), NamedNodeAs.string, NamedNodeFrom.string).add(kind);
-  OptionalAs.object(child, VCARD_VALUE, iriValue, NamedNodeFrom.string);
-}
-
-/**
- * Read every value carried by `predicate` (e.g. `vcard:hasEmail`), accepting BOTH
- * forms: a direct IRI object (legacy `vcard:hasEmail <mailto:..>`) is returned as-is;
- * a blank-node / structured node is followed to its `vcard:value` IRI. Non-IRI /
- * value-less nodes are skipped. The result preserves canonical `mailto:`/`tel:` IRIs.
- */
-function readStructuredValues(parent: TermWrapper, predicate: string): string[] {
-  const values = new Set<string>();
-  const p = parent.factory.namedNode(predicate);
-  const value = parent.factory.namedNode(VCARD_VALUE);
-  for (const { object } of parent.dataset.match(parent as unknown as Term, p)) {
-    if (object.termType === "NamedNode") values.add(object.value);
-    if (object.termType === "BlankNode") {
-      for (const child of parent.dataset.match(object, value))
-        if (child.object.termType === "NamedNode") values.add(child.object.value);
-    }
-  }
-  return [...values];
-}
+const WEBSITE = [VCARD_URL, VCARD_HAS_URL];
+const isWebAddress = (value: string) =>
+  isRdfHttpIri(value) && httpIriOrUndefined(value) !== undefined;
 
 /**
  * Typed `@rdfjs/wrapper` view of a `vcard:Individual` subject (`<person>#this`).
@@ -451,20 +463,85 @@ export class Contact extends TermWrapper {
   /**
    * `vcard:bday` — the birthday as `YYYY-MM-DD`. Reads any literal whose value starts with a
    * real calendar date (an `xsd:date`, an `xsd:dateTime` or a plain string); anything else is
-   * not a birthday. Writes an `xsd:date` literal; a value that is not a real date throws.
+   * not a birthday. Writes an `xsd:date` literal; a value that is not a real date throws. Writing
+   * the value that is read changes nothing, and clearing it leaves a {@link birthdayMonthDay}.
    */
   get birthday(): string | undefined {
-    return birthdayOrUndefined(OptionalFrom.subjectPredicate(this, VCARD_BDAY, LiteralAs.string));
+    return this.firstBirthday(birthdayOrUndefined);
   }
   set birthday(value: string | undefined) {
     if (value !== undefined && birthdayOrUndefined(value) !== value)
       throw new TypeError("A birthday is a calendar date (YYYY-MM-DD).");
+    if (value === this.birthday) return;
     OptionalAs.object(
       this,
       VCARD_BDAY,
       value === undefined ? undefined : ([xsd("date"), value] as [string, string]),
       LiteralFrom.datatypeTuple,
     );
+  }
+
+  /**
+   * `vcard:bday` without a year, as `--MM-DD`; `undefined` when {@link birthday} has a full date.
+   * Reads any literal in that form and writes an `xsd:gMonthDay`. Clearing it leaves a full date.
+   */
+  get birthdayMonthDay(): string | undefined {
+    return this.birthday === undefined
+      ? this.firstBirthday(birthdayMonthDayOrUndefined)
+      : undefined;
+  }
+  set birthdayMonthDay(value: string | undefined) {
+    if (value !== undefined && birthdayMonthDayOrUndefined(value) !== value)
+      throw new TypeError("A birthday without a year is a day of the year (--MM-DD).");
+    if (value === this.birthdayMonthDay) return;
+    OptionalAs.object(
+      this,
+      VCARD_BDAY,
+      value === undefined ? undefined : ([xsd("gMonthDay"), value] as [string, string]),
+      LiteralFrom.datatypeTuple,
+    );
+  }
+
+  private firstBirthday(read: (value: string) => string | undefined): string | undefined {
+    for (const { object } of this.dataset.match(
+      this as unknown as Term,
+      this.factory.namedNode(VCARD_BDAY),
+    )) {
+      const value = object.termType === "Literal" ? read(object.value) : undefined;
+      if (value !== undefined) return value;
+    }
+    return undefined;
+  }
+
+  /** `vcard:title` — the contact's job title. */
+  get jobTitle(): string | undefined {
+    return this.text(VCARD_TITLE);
+  }
+  set jobTitle(value: string | undefined) {
+    this.setText(VCARD_TITLE, value);
+  }
+
+  /** `vcard:role` — the function the contact has. */
+  get role(): string | undefined {
+    return this.text(VCARD_ROLE);
+  }
+  set role(value: string | undefined) {
+    this.setText(VCARD_ROLE, value);
+  }
+
+  /** The first literal that isn't blank. */
+  private text(predicate: string): string | undefined {
+    for (const { object } of this.dataset.match(
+      this as unknown as Term,
+      this.factory.namedNode(predicate),
+    ))
+      if (object.termType === "Literal" && object.value.trim()) return object.value;
+    return undefined;
+  }
+  /** Writing the value that is read changes nothing, so a language tag or second value stays. */
+  private setText(predicate: string, value: string | undefined): void {
+    const text = value?.trim() ? value : undefined;
+    if (text !== this.text(predicate)) OptionalAs.object(this, predicate, text, LiteralFrom.string);
   }
 
   /**
@@ -487,57 +564,111 @@ export class Contact extends TermWrapper {
   }
 
   /**
-   * The contact's emails as canonical `mailto:` IRIs. Reads BOTH a direct
-   * `vcard:hasEmail <mailto:..>` and the structured `vcard:hasEmail [ vcard:value
-   * <mailto:..> ]` form (the crux behaviour). Only well-formed `mailto:` IRIs are
-   * returned: pod data is untrusted, so a `javascript:`/`http:`/literal value from a
-   * malicious or malformed contact is DROPPED rather than handed to UI as an email
-   * (the public contract is canonical `mailto:` values).
+   * The contact's emails as canonical `mailto:` IRIs. Reads a direct `vcard:hasEmail
+   * <mailto:..>` and the structured form, on a blank or named node with `vcard:value` or
+   * `vcard:hasValue`. Only well-formed `mailto:` IRIs are returned: pod data is untrusted, so a
+   * `javascript:`/`http:`/literal value from a malicious or malformed contact is DROPPED rather
+   * than handed to UI as an email (the public contract is canonical `mailto:` values).
    */
   get emails(): string[] {
-    return readStructuredValues(this, VCARD_HAS_EMAIL).filter(isMailto);
+    return this.pointValues(VCARD_HAS_EMAIL, isMailto);
+  }
+
+  /** The types of each email, by `mailto:` IRI. A direct link has none and is left out. */
+  get emailTypes(): ContactPointTypes {
+    return readPointTypes(this, VCARD_HAS_EMAIL, isMailto);
   }
 
   /**
-   * Replace the contact's emails. Clears any prior `vcard:hasEmail` (structured nodes
-   * and direct IRIs), then writes each as the STRUCTURED `[ a vcard:Home; vcard:value
-   * <mailto:..> ]` form SolidOS reads. Non-`mailto:` entries are dropped (untrusted
-   * input). Accepts either a bare address or a full `mailto:` IRI.
+   * Make these the contact's emails, as bare addresses or `mailto:` IRIs. One that is already
+   * there keeps its node, with its types and anything another app added; the others are removed,
+   * and new ones are written as the STRUCTURED `[ a vcard:Home; vcard:value <mailto:..> ]` form
+   * SolidOS reads. They are stored in the order given, except that a named node can't be moved.
+   * `types` gives other types, by address. Values that can't be read stay.
    */
-  setEmails(emails: string[]): void {
-    this.clearStructured(VCARD_HAS_EMAIL);
-    for (const raw of emails) {
-      const iri = raw.startsWith("mailto:") ? raw : `mailto:${raw}`;
-      // `mailto:` is an OPAQUE scheme, so `new URL().href` does NOT percent-encode a
-      // breakout `>`/space/`<` in the address — escape the Turtle IRIREF-forbidden
-      // chars with the shared escaper before they reach n3.Writer.
-      if (isMailto(iri)) addStructuredValue(this, VCARD_HAS_EMAIL, VCARD_HOME, escapeIri(iri));
-    }
+  setEmails(emails: readonly string[], types: ContactPointTypes = {}): void {
+    // `mailto:` is an OPAQUE scheme, so `new URL().href` does NOT percent-encode a
+    // breakout `>`/space/`<` in the address — escape the Turtle IRIREF-forbidden
+    // chars with the shared escaper before they reach n3.Writer.
+    const iri = (raw: string) => escapeIri(raw.startsWith("mailto:") ? raw : `mailto:${raw}`);
+    this.setPoints(VCARD_HAS_EMAIL, emails.map(iri).filter(isMailto), types, {
+      accept: isMailto,
+      iri,
+      key: (value) => value,
+      kind: "home",
+    });
   }
 
   /**
-   * The contact's phones as canonical `tel:` IRIs. Reads BOTH a direct
-   * `vcard:hasTelephone <tel:..>` and the structured `vcard:hasTelephone [ vcard:value
-   * <tel:..> ]` form. Only well-formed `tel:` IRIs are returned: an untrusted/malformed
-   * value (e.g. `javascript:`) is DROPPED rather than handed to UI as a phone link.
+   * The contact's phones as canonical `tel:` IRIs, read in the same forms as {@link emails}. Only
+   * well-formed `tel:` IRIs are returned: an untrusted/malformed value (e.g. `javascript:`) is
+   * DROPPED rather than handed to UI as a phone link.
    */
   get phones(): string[] {
-    return readStructuredValues(this, VCARD_HAS_TELEPHONE).filter(isTel);
+    return this.pointValues(VCARD_HAS_TELEPHONE, isTel);
+  }
+
+  /** The types of each phone, by `tel:` IRI. A direct link has none and is left out. */
+  get phoneTypes(): ContactPointTypes {
+    return readPointTypes(this, VCARD_HAS_TELEPHONE, isTel);
   }
 
   /**
-   * Replace the contact's phones. Clears any prior `vcard:hasTelephone`, then writes
-   * each as the STRUCTURED `[ a vcard:Cell; vcard:value <tel:..> ]` form. Non-`tel:`
-   * entries are dropped. Accepts either a bare number or a full `tel:` IRI.
+   * Make these the contact's phones, as bare numbers or `tel:` IRIs, in the way of
+   * {@link setEmails}; a new one is `vcard:Cell` unless `types` says otherwise. Numbers that
+   * differ only in separators are the same number, and keep the stored spelling. A bare number
+   * with spaces or an extension is written as {@link phoneIri} reads it.
    */
-  setPhones(phones: string[]): void {
-    this.clearStructured(VCARD_HAS_TELEPHONE);
-    for (const raw of phones) {
-      const iri = raw.startsWith("tel:") ? raw : `tel:${raw}`;
-      // `tel:` is an OPAQUE scheme (same rationale as `mailto:` above): percent-encode
-      // the Turtle IRIREF-forbidden chars so an untrusted number can't break out.
-      if (isTel(iri)) addStructuredValue(this, VCARD_HAS_TELEPHONE, VCARD_CELL, escapeIri(iri));
-    }
+  setPhones(phones: readonly string[], types: ContactPointTypes = {}): void {
+    const iri = (raw: string) => {
+      if (raw.startsWith("tel:")) return escapeIri(raw);
+      return (/^[\d+().-]*$/.test(raw) ? undefined : phoneIri(raw)) ?? escapeIri(`tel:${raw}`);
+    };
+    this.setPoints(VCARD_HAS_TELEPHONE, phones.map(iri).filter(isTel), types, {
+      accept: isTel,
+      iri,
+      key: phoneKey,
+      kind: "mobile",
+    });
+  }
+
+  private pointValues(predicate: string, accept: (value: string) => boolean): string[] {
+    return [
+      ...new Set(
+        readPoints(this, [predicate], accept).flatMap(({ values }) =>
+          values.map(({ object }) => object.value),
+        ),
+      ),
+    ];
+  }
+
+  private setPoints(
+    predicate: string,
+    values: readonly string[],
+    types: ContactPointTypes,
+    {
+      accept,
+      iri,
+      key,
+      kind,
+    }: {
+      accept: (value: string) => boolean;
+      iri: (raw: string) => string;
+      key: (value: string) => string;
+      kind: "home" | "mobile";
+    },
+  ): void {
+    const typesOf = new Map(Object.entries(types).map(([raw, list]) => [key(iri(raw)), list]));
+    editPoints(
+      this,
+      [predicate],
+      values.map((value) => ({ value, types: typesOf.get(key(value)) })),
+      {
+        accept,
+        key,
+        add: (edit) => addPoint(this, predicate, edit.types ?? [kind], edit.value),
+      },
+    );
   }
 
   /**
@@ -605,17 +736,14 @@ export class Contact extends TermWrapper {
     if (!edges.length) return;
     for (const edge of edges) this.dataset.delete(edge);
     if (node.termType !== "BlankNode" && node.termType !== "NamedNode") return;
-    if (node.equals(this as unknown as Term) || this.dataset.match(null, null, node).size) return;
-    for (const inner of [...this.dataset.match(node)]) this.dataset.delete(inner);
+    removeNode(this, node);
   }
 
   /** Add one address as a new blank node with its kind and trimmed, non-empty field literals. */
   addAddress(address: ContactAddress): void {
     if (!ADDRESS_FIELDS.some(([field]) => address[field]?.trim())) return;
-    const bnode = this.factory.blankNode();
-    SetFrom.subjectPredicate(this, VCARD_HAS_ADDRESS, blankNodeLabel, BlankNodeFrom.string).add(
-      bnode.value,
-    );
+    const bnode = newBlankNode(this);
+    linkNode(this, VCARD_HAS_ADDRESS, bnode);
     const child = new TermWrapper(bnode, this.dataset, this.factory);
     if (address.kind)
       SetFrom.subjectPredicate(child, rdf("type"), NamedNodeAs.string, NamedNodeFrom.string).add(
@@ -632,55 +760,120 @@ export class Contact extends TermWrapper {
    * vcard:value <webid> ]` form. Explicit WebId nodes take precedence over generic
    * URLs, including an empty node recording a cleared selection. Without explicit
    * nodes, accept legacy direct or structured URLs. Only canonical http(s) IRIs.
+   * SolidOS writes the address on its WebId nodes as text, so that is read too.
    */
   get webId(): string | undefined {
-    let explicit = false;
-    for (const edge of this.dataset.match(
-      this as unknown as Term,
-      this.factory.namedNode(VCARD_URL),
-    )) {
-      if (edge.object.termType !== "BlankNode") continue;
-      if (
-        this.dataset.match(
-          edge.object,
-          this.factory.namedNode(rdf("type")),
-          this.factory.namedNode(VCARD_WEB_ID),
-        ).size === 0
-      ) {
-        continue;
-      }
-      explicit = true;
-      const child = new TermWrapper(edge.object, this.dataset, this.factory);
-      const value = OptionalFrom.subjectPredicate(child, VCARD_VALUE, NamedNodeAs.string);
-      if (isRdfHttpIri(value) && isHttpIri(value)) return value;
-    }
-    return explicit ? undefined : readStructuredValues(this, VCARD_URL).find(isHttpIri);
+    const explicit = this.webIdPoints();
+    for (const { edge, node } of explicit)
+      for (const { object } of node ? valueQuads(this, node) : [edge])
+        if (
+          (object.termType === "NamedNode" || object.termType === "Literal") &&
+          isRdfHttpIri(object.value) &&
+          isHttpIri(object.value)
+        )
+          return object.value;
+    return explicit.length ? undefined : this.pointValues(VCARD_URL, isHttpIri)[0];
   }
 
   /**
-   * Replace the contact's WebID. Clears any prior `vcard:url`, then writes the
-   * structured `[ a vcard:WebId; vcard:value <webid> ]` form. A non-http(s) value is
-   * dropped (untrusted input).
+   * Replace the contact's WebID, written as the structured `[ a vcard:WebId; vcard:value
+   * <webid> ]` form. A non-http(s) value is dropped (untrusted input). The contact's
+   * {@link websites} stay; if there are any and no WebID, an empty `vcard:WebId` node says so,
+   * because a contact without one has its first `vcard:url` read as the WebID.
    */
   setWebId(webId: string | undefined): void {
-    this.clearStructured(VCARD_URL);
-    if (isHttpIri(webId)) addStructuredValue(this, VCARD_URL, VCARD_WEB_ID, webId);
+    const current = this.webId;
+    const wanted = isHttpIri(webId) ? webId : undefined;
+    const explicit = this.webIdPoints();
+    if (explicit.length && current === wanted) return;
+    const replaced = explicit.length
+      ? explicit
+      : readPoints(this, [VCARD_URL], isHttpIri).filter(({ values }) =>
+          values.some(({ object }) => object.value === current),
+        );
+    // A node that already holds the WebID only needs to be marked, and keeps the rest.
+    const [only] = replaced;
+    if (current === wanted && only?.node && only.values.length === 1 && !isShared(this, only)) {
+      const node = new TermWrapper(only.node, this.dataset, this.factory);
+      SetFrom.subjectPredicate(node, rdf("type"), NamedNodeAs.string, NamedNodeFrom.string).add(
+        VCARD_WEB_ID,
+      );
+      return;
+    }
+    for (const point of replaced) detachPoint(this, point);
+    if (wanted !== undefined || this.webId !== undefined)
+      addPoint(this, VCARD_URL, [VCARD_WEB_ID], wanted);
   }
 
   /**
-   * Remove every `predicate` edge AND any blank-node value node it pointed at, so a
-   * replace leaves no orphan structured node behind. Direct-IRI objects are removed by
-   * the edge deletion alone; blank nodes shared with other contacts keep their data.
+   * The links to a `vcard:WebId`. Without a `node`, the link leads to the WebID itself; a node of
+   * the contact's own document that has no value is one that records a cleared WebID.
    */
-  private clearStructured(predicate: string): void {
-    const p = this.factory.namedNode(predicate);
-    const edges = [...this.dataset.match(this as unknown as Term, p)];
-    for (const q of edges) {
-      this.dataset.delete(q);
-      if (q.object.termType === "BlankNode" && !this.dataset.match(null, null, q.object).size) {
-        for (const inner of [...this.dataset.match(q.object)]) this.dataset.delete(inner);
-      }
-    }
+  private webIdPoints(): Point[] {
+    return readPoints(this, [VCARD_URL], isWebAddress).flatMap((point) => {
+      const { object } = point.edge;
+      if (object.termType !== "BlankNode" && object.termType !== "NamedNode") return [];
+      if (!readTypes(this, object).includes(VCARD_WEB_ID)) return [];
+      const own = object.value.split("#")[0] === this.value.split("#")[0];
+      return [point.node || !own ? point : { ...point, node: object }];
+    });
+  }
+
+  /**
+   * The contact's websites: every http(s) `vcard:url` (or its equivalent `vcard:hasURL`) that
+   * isn't the WebID, as stored. A contact from an app that marks no WebID has its first address
+   * read as {@link webId}, since nothing says which of the two it is.
+   */
+  get websites(): string[] {
+    const webId = this.webId;
+    return [
+      ...new Set(
+        this.websitePoints(webId).flatMap(({ values }) => values.map(({ object }) => object.value)),
+      ),
+    ];
+  }
+
+  private websitePoints(webId: string | undefined) {
+    const explicit = new Set(this.webIdPoints().map(({ edge }) => edge.object.value));
+    return readPoints(this, WEBSITE, (value) => this.isWebsite(value, webId)).filter(
+      ({ edge }) => !explicit.has(edge.object.value),
+    );
+  }
+
+  /** Not the WebID, also when it is spelt another way (`https://a.example`). */
+  private isWebsite(value: string, webId: string | undefined): boolean {
+    return isWebAddress(value) && httpIriOrUndefined(value) !== webId;
+  }
+
+  /**
+   * Make these the contact's websites, each written as `vcard:url <https://..>`. Stored ones that
+   * stay are left as they are. A value that isn't an http(s) address, or is the WebID, is dropped.
+   */
+  setWebsites(websites: readonly string[]): void {
+    const webId = this.webId;
+    const explicit = this.webIdPoints();
+    const key = (value: string) => httpIriOrUndefined(value) ?? value;
+    editPoints(
+      this,
+      WEBSITE,
+      websites
+        .map(httpIriOrUndefined)
+        .filter((value) => value !== undefined && value !== webId)
+        .map((value) => ({ value: escapeIri(value as string) })),
+      {
+        accept: (value) => this.isWebsite(value, webId),
+        key,
+        add: ({ value }) =>
+          SetFrom.subjectPredicate(this, VCARD_URL, NamedNodeAs.string, NamedNodeFrom.string).add(
+            value,
+          ),
+        direct: true,
+        ignore: ({ edge }) => explicit.some((point) => point.edge.object.equals(edge.object)),
+      },
+    );
+    // Say which address is the WebID (or that none is), or a website would be read as it.
+    if (!explicit.length && this.websitePoints(webId).length)
+      addPoint(this, VCARD_URL, [VCARD_WEB_ID], webId);
   }
 }
 
@@ -840,15 +1033,29 @@ export function parsePerson(personDocUrl: string, dataset: DatasetCore): Contact
   if (person.inAddressBook !== undefined) data.inAddressBook = person.inAddressBook;
   if (emails.length > 0) data.emails = emails;
   if (phones.length > 0) data.phones = phones;
+  const emailTypes = person.emailTypes;
+  const phoneTypes = person.phoneTypes;
+  if (differs(emailTypes, "home")) data.emailTypes = emailTypes;
+  if (differs(phoneTypes, "mobile")) data.phoneTypes = phoneTypes;
   if (person.webId !== undefined) data.webId = person.webId;
   if (person.note !== undefined) data.note = person.note;
   if (person.organization !== undefined) data.organization = person.organization;
+  if (person.jobTitle !== undefined) data.jobTitle = person.jobTitle;
+  if (person.role !== undefined) data.role = person.role;
+  const websites = person.websites;
+  if (websites.length > 0) data.websites = websites;
   const addresses = person.addresses;
   if (addresses.length > 0) data.addresses = addresses;
   if (person.created !== undefined) data.created = person.created;
   if (person.birthday !== undefined) data.birthday = person.birthday;
+  if (person.birthdayMonthDay !== undefined) data.birthdayMonthDay = person.birthdayMonthDay;
   if (person.photo !== undefined) data.photo = person.photo;
   return data;
+}
+
+/** Whether any address has other types than the one that a plain string is written with. */
+function differs(types: ContactPointTypes, usual: string): boolean {
+  return Object.values(types).some((list) => list.length !== 1 || list[0] !== usual);
 }
 
 /**
@@ -859,7 +1066,9 @@ export function parsePerson(personDocUrl: string, dataset: DatasetCore): Contact
  * global — client-safe), `vcard:inAddressBook`, the STRUCTURED `vcard:hasEmail [ a
  * vcard:Home; vcard:value <mailto:..> ]` / `vcard:hasTelephone [ a vcard:Cell;
  * vcard:value <tel:..> ]` / `vcard:url [ a vcard:WebId; vcard:value <webid> ]` nodes,
- * `vcard:note`, `vcard:organization-name`, and `dct:created` (defaulting to now).
+ * `vcard:note`, `vcard:organization-name`, `vcard:title`, `vcard:role`, websites as further
+ * `vcard:url` links, and `dct:created` (defaulting to now). `phoneTypes` and `emailTypes` replace
+ * the default `vcard:Cell` and `vcard:Home`.
  * Malformed emails/phones and a non-http(s) WebID / inAddressBook are dropped
  * (untrusted input).
  */
@@ -869,14 +1078,19 @@ export function buildPerson(personDocUrl: string, data: ContactData): Store {
   person.name = data.name || undefined;
   person.uid = `urn:uuid:${crypto.randomUUID()}`;
   person.inAddressBook = httpIriOrUndefined(data.inAddressBook);
-  person.setEmails(data.emails ?? []);
-  person.setPhones(data.phones ?? []);
+  person.setEmails(data.emails ?? [], data.emailTypes);
+  person.setPhones(data.phones ?? [], data.phoneTypes);
   person.setWebId(data.webId);
+  person.setWebsites(data.websites ?? []);
   person.note = data.note || undefined;
   person.organization = data.organization || undefined;
+  person.jobTitle = data.jobTitle;
+  person.role = data.role;
   person.setAddresses(data.addresses ?? []);
   person.created = data.created ?? new Date();
   person.birthday = birthdayOrUndefined(data.birthday);
+  if (person.birthday === undefined)
+    person.birthdayMonthDay = birthdayMonthDayOrUndefined(data.birthdayMonthDay);
   person.photo = httpIriOrUndefined(data.photo);
   return store;
 }
