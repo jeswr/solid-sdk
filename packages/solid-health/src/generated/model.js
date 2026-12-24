@@ -92,6 +92,55 @@ const manifest = {
       ]
     },
     {
+      "name": "Schedule",
+      "typeIris": [
+        "https://schema.org/Schedule"
+      ],
+      "subject": {
+        "convention": "self"
+      },
+      "fields": [
+        {
+          "name": "modified",
+          "predicate": "http://purl.org/dc/terms/modified",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#dateTime",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "repeat",
+          "predicate": "https://schema.org/repeatFrequency",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "in": [
+            "P1D",
+            "P1W"
+          ],
+          "guards": {}
+        },
+        {
+          "name": "timeZone",
+          "predicate": "https://schema.org/scheduleTimezone",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "time",
+          "predicate": "https://schema.org/startTime",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {
+            "stringPattern": "time-of-day"
+          }
+        }
+      ]
+    },
+    {
       "name": "Observation",
       "kind": "composite",
       "root": "observation",

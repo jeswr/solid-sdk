@@ -463,7 +463,8 @@ const sharedWithGuests = (event: EventData) =>
   event.publication === "published" && event.visibility === "invitees";
 
 export function createEventsRepository(options: EventsRepositoryOptions) {
-  const { owner, acpDialect, storageRoot, demo } = options;
+  const { owner, storageRoot, demo } = options;
+  let { acpDialect } = options;
   eventDocumentUrl(owner);
   const fetch = createPodScopedFetch(storageRoot, { fetch: options.fetch });
   const base = assertWithinPodScope(storageRoot, new URL("events/", storageRoot).href);
@@ -501,6 +502,9 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
     }));
   async function getClient() {
     const { storage, features } = await discover();
+    // As the sharing roles do, take an ACP pod for a Community Solid Server; rules written
+    // another server's way refuse.
+    if (features.accessControl.detail.model === "acp") acpDialect ??= "css";
     const current = sharing(storage, acpDialect).model();
     model ??= current;
     if (current !== model) throw new Error("The invitation storage access model changed");

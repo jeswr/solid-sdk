@@ -81,6 +81,49 @@ A page fails its test on an uncaught error, or when its owner's own pod answers 
 `SUITE_E2E_CHROMIUM` names another Chromium. Run them with `--trace off`: a trace would hold the
 throwaway accounts' sign-in.
 
+`accounts.spec.ts` repeats signing in and saving over the ways an account can be set up: several
+storages on one WebID, a WebID away from its pod, a profile that does not name its storage, several
+identity providers, and type indexes made by another app.
+
+Three variables choose the server. Pull requests run every journey on the default and the account
+set-ups with ACP; the nightly gate runs every journey on all five combinations below.
+
+| Variable | Values |
+| --- | --- |
+| `SUITE_CSS_VERSION` | `7` (default) or `8`, the preview |
+| `SUITE_CSS_ACCESS` | WAC by default. `acp` with the server's root closed, as its operator has to; `acp-open` as it comes, where everyone can read every pod and the suite refuses to save |
+| `SUITE_CSS_PODS` | `subdomain` gives each pod its own hostname |
+
+Nightly: 7, 7 with ACP, 7 with subdomains, 8, and 8 with ACP. `e2e/live/known-gaps.ts` lists what is
+expected to fail where. Such a journey still runs, and fails the run once it passes, so remove its
+entry with the fix. Node Solid Server is not in the list: its `/authorize` refuses Client Identifier
+Documents, so no suite app can sign in there (`scripts/sign-in-live/README.md`).
+
+### Journeys on a hosted service
+
+`pnpm run test:e2e:hosted` runs the journeys that need no new account against a hosted service and a
+deployed suite (the service has to be able to read the suite's client ID document).
+`.github/workflows/pod-hosts.yml` runs it weekly, on `main` only, for each service in the repository
+variable `POD_HOSTS`, for example `["inrupt"]`. It does nothing until that is set.
+
+Each service needs two accounts used for nothing else: an owner, and a guest that things are shared
+with. Keep their details in the GitHub environment `pod-host-<service>`, limited to `main`.
+Set that limit before adding the secrets: without it any branch could read them.
+
+| Kind | Names |
+| --- | --- |
+| Variables | `ISSUER`, `PROVIDER_NAME` (its button on `/signin`), and `NAME`, `WEBID` and `STORAGE` with the prefixes `OWNER_` and `GUEST_` |
+| Secrets | `USERNAME`, `PASSWORD`, `CLIENT_ID` and `CLIENT_SECRET` with the same prefixes |
+
+The client ID and secret are the service's own client credentials for the account; they delete what
+the run made. A run makes about 60 small documents across the apps, one person at a time, and shares
+five things from the owner to the guest. It then deletes each document that the service reported as
+created. It leaves the folders, the profile, the type indexes and the suite's settings, and never
+deletes anything it did not make. No trace or screenshot is kept.
+
+To rehearse, start `node e2e/live/stack.mjs`, make two accounts on `https://pod.test` and set
+`SUITE_HOST_SUITE=https://suite.test`.
+
 ## Security headers
 
 The web build sends `WEB_HEADERS` (`next.config.ts`) with every page: no framing, no plugins, no

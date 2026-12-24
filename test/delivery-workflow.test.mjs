@@ -23,7 +23,12 @@ describe("delivery plan", () => {
     const relay = plan({ relay: true });
     expect(relay.map(({ name }) => name)).toEqual(["relay-redis", "relay-e2e"]);
     const suite = plan({ suite: true });
-    expect(suite.map(({ name }) => name)).toEqual(["suite-smoke", "suite-live", "tasks-css"]);
+    expect(suite.map(({ name }) => name)).toEqual([
+      "suite-smoke",
+      "suite-live",
+      "suite-live-acp",
+      "tasks-css",
+    ]);
     for (const file of [
       ".github/workflows/gate.yml",
       "scripts/gate-plan.mjs",
@@ -51,7 +56,7 @@ describe("delivery plan", () => {
   });
 
   it("keeps whole regression files, welcome, shell and real CSS in bounded PR runs", () => {
-    const [demo, live] = plan({ suite: true });
+    const [demo, live, acp] = plan({ suite: true });
     expect(demo.config).toBe("playwright.config.ts");
     expect(demo.project).toBe("1280-light");
     for (const file of [
@@ -70,6 +75,30 @@ describe("delivery plan", () => {
     // Every live journey runs: unfiltered, against its own production build.
     expect(live).toEqual({ name: "suite-live", config: "playwright.live.config.ts" });
     expect(plan({ full: true })).toContainEqual(live);
+    // The other access-control system runs the account set-ups only.
+    expect(acp).toMatchObject({ access: "acp", specs: "e2e/live/accounts.spec.ts" });
+    expect(existsSync(new URL(`../apps/suite/${acp.specs}`, import.meta.url))).toBe(true);
+  });
+
+  it("runs every live journey nightly on each kind of server", () => {
+    const rows = plan({ full: true }).filter(({ name }) => name.startsWith("suite-live"));
+    expect(
+      rows.map(({ css = "7", access = "wac", pods = "suffix" }) => [css, access, pods]),
+    ).toEqual([
+      ["7", "wac", "suffix"],
+      ["7", "acp", "suffix"],
+      ["7", "wac", "subdomain"],
+      ["8", "wac", "suffix"],
+      ["8", "acp", "suffix"],
+    ]);
+    for (const row of rows) expect(row.specs).toBeUndefined();
+    const browser = gate.jobs.delivery.steps.find(({ run }) => run?.includes("playwright test"));
+    for (const [variable, key] of [
+      ["SUITE_CSS_VERSION", "css"],
+      ["SUITE_CSS_ACCESS", "access"],
+      ["SUITE_CSS_PODS", "pods"],
+    ])
+      expect(browser.env[variable]).toBe(`\${{ matrix.${key} }}`);
   });
 
   it("runs unfiltered six-project coverage nightly and manually, plus both Home capability variants", () => {
@@ -100,6 +129,16 @@ describe("delivery plan", () => {
     expect(rows.map(({ name }) => name)).toEqual(
       expect.arrayContaining(["relay-redis", "relay-e2e", "tasks-css"]),
     );
+  });
+});
+
+describe("hosted services", () => {
+  it("keeps their sign-in details away from pull requests and from every artifact", () => {
+    const { on, jobs } = load(read(".github/workflows/pod-hosts.yml"));
+    expect(Object.keys(on).sort()).toEqual(["schedule", "workflow_dispatch"]);
+    expect(jobs.journeys.if).toContain("github.ref == 'refs/heads/main'");
+    expect(jobs.journeys.environment).toMatch(/^pod-host-/);
+    expect(jobs.journeys.steps.some(({ uses }) => uses?.includes("upload-artifact"))).toBe(false);
   });
 });
 

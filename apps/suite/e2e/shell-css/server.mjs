@@ -1,12 +1,16 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname } from "node:path";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 
 // Reuse storage-conformance's pinned CSS 7 dependency; do not add an app dependency or use npx.
-const requireCss = createRequire(
-  new URL("../../../../tools/storage-conformance/package.json", import.meta.url),
-);
+// SUITE_CSS_VERSION=8 takes the version 8 preview that the MCP server is tested with.
+const pinned =
+  process.env.SUITE_CSS_VERSION === "8" ? "apps/mcp-server" : "tools/storage-conformance";
+const requireCss = createRequire(new URL(`../../../../${pinned}/package.json`, import.meta.url));
 const cssPackage = requireCss.resolve("@solid/community-server/package.json");
 const cssPath = dirname(cssPackage);
 const { AppRunner } = requireCss("@solid/community-server");
@@ -54,8 +58,35 @@ const port = Number(process.env.SUITE_CSS_PORT);
 assert(Number.isInteger(port) && port > 0 && port <= 65535, "Invalid SUITE_CSS_PORT");
 // The live harness (e2e/live) publishes this server at an HTTPS address behind a TLS terminator.
 const origin = process.env.SUITE_CSS_ORIGIN ?? `http://localhost:${port}/`;
+
+/**
+ * The server's own default configuration, with its access control changed to ACP
+ * (SUITE_CSS_ACCESS=acp or acp-open) and each pod on its own hostname (SUITE_CSS_PODS=subdomain).
+ */
+const scratch = mkdtempSync(join(tmpdir(), "suite-css-"));
+process.once("exit", () => rmSync(scratch, { recursive: true, force: true }));
+function configuration() {
+  const swaps = {
+    ...(process.env.SUITE_CSS_ACCESS?.startsWith("acp") && {
+      "css:config/ldp/authorization/webacl.json": "css:config/ldp/authorization/acp.json",
+      "css:config/util/auxiliary/acl.json": "css:config/util/auxiliary/acr.json",
+    }),
+    ...(process.env.SUITE_CSS_PODS === "subdomain" && {
+      "css:config/util/identifiers/suffix.json": "css:config/util/identifiers/subdomain.json",
+    }),
+  };
+  if (Object.keys(swaps).length === 0) return "@css:config/default.json";
+  const config = JSON.parse(readFileSync(join(cssPath, "config/default.json"), "utf8"));
+  for (const from of Object.keys(swaps))
+    assert(config.import.includes(from), `CSS default.json no longer imports ${from}`);
+  config.import = config.import.map((path) => swaps[path] ?? path);
+  const file = join(scratch, "config.json");
+  writeFileSync(file, JSON.stringify(config));
+  return file;
+}
+
 const app = await new AppRunner().create({
-  config: "@css:config/default.json",
+  config: configuration(),
   loaderProperties: { logLevel: "error", moduleState: await moduleState() },
   shorthand: { port, baseUrl: origin, loggingLevel: "error" },
 });
@@ -106,8 +137,29 @@ async function seedAccount(name) {
   });
 }
 
+/**
+ * A stock CSS root with ACP gives everyone Read, Write and Control over every pod below it, and
+ * the suite refuses to keep anything private there. Close it as an operator has to: the root
+ * stays listed and passes nothing on. SUITE_CSS_ACCESS=acp-open leaves it as it comes.
+ */
+async function closeAcpRoot() {
+  const url = new URL(".acr", origin);
+  const stock = await (await fetch(url)).text();
+  const closed = stock
+    .replace(/;\s*acp:memberAccessControl <#publicReadAccess>/, "")
+    .replace("acl:Read, acl:Write, acl:Control", "acl:Read");
+  assert(!/member|Write|Control;/.test(closed.replace(/^#.*$|acp:\w+Control\w*/gm, "")));
+  const response = await fetch(url, {
+    method: "PUT",
+    headers: { "Content-Type": "text/turtle" },
+    body: closed,
+  });
+  assert(response.ok, `Closing the ACP root returned ${response.status}`);
+}
+
 try {
   await app.start();
+  if (process.env.SUITE_CSS_ACCESS === "acp") await closeAcpRoot();
   await seedAccount("alice");
   await seedAccount("bob");
   console.log("CSS ready: alice and bob have password logins and pods.");

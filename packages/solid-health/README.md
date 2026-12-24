@@ -3,7 +3,7 @@
 # @jeswr/solid-health
 
 Generated health-sector model for observations imported from devices and applications, and for
-doses of a medicine, taken or skipped. Experimental,
+doses of a medicine, taken or skipped, and the times it is due. Experimental,
 AI-authored. This package is not securityCritical. The generator and model-runtime own the
 accessors, RDF datatype guards, cardinalities and linked-node class checks.
 
@@ -44,7 +44,7 @@ For readings imported from devices and apps, it is stricter than
 - Only observations, their heart rate, step count and sleep kinds, codes, the person and the moment
   are included, with vital signs named only as the parent of heart rates. The sector's other shapes
   (records, clinical entries and acts, vital signs, conditions, medication and immunization) are left
-  out. A dose only links to a medication record.
+  out. Doses and schedules only belong to a medication record.
 - An observation still needs a code, a patient and a time, but exactly one of each, as a link to
   something in the same file that is checked too. The patient is a document-local `#subject` typed
   `core:Person`. Importing an account establishes no link to the pod owner's WebID.
@@ -139,6 +139,35 @@ app does when it opens a file.
 In the profile the patient of a dose is a `health:Patient`, the sector's class for a person in care, and
 not the `core:Person` of observations: the generator takes a class in one composite record only, and
 `health:patient`, a link followed in observations, has to be one in doses too.
+
+## Times a medicine is due
+
+```ts
+import { buildSchedule, parseSchedules } from '@jeswr/solid-health';
+const morning = buildSchedule('https://pod.example/health/medications/pill.ttl#it-schedule', {
+  time: '08:00',
+  repeat: 'P1D', // every day, or P1W for every week
+  timeZone: 'Europe/London',
+});
+const schedules = parseSchedules(morning);
+```
+
+A medicine due at several times a day has one `schema:Schedule` for each, linked from its
+`health:MedicationStatement` with `dcterms:hasPart`: `<record>-schedule`, `<record>-schedule-2` and so on.
+
+| Field | Property | |
+| --- | --- | --- |
+| `time` | `schema:startTime` | the time of day, `HH:MM` on a 24-hour clock |
+| `repeat` | `schema:repeatFrequency` | `P1D` or `P1W` |
+| `timeZone` | `schema:scheduleTimezone` | such as `Europe/London` |
+| `modified` | `dcterms:modified` | on the first one, when the schedule last changed, optional |
+
+A medicine with one time has no schedule, as its record says it all, or only a first one that has just
+`modified`. So every value is optional in the profile, and `src/schedule.ts` adds what the profile can't
+say: a time comes with its repeat and time zone, and a schedule without a time has only `modified`. A time
+zone's name is not checked, so a reader must expect one it does not know. The
+link from the record is not checked, as other apps keep other parts there. The Health app reads more
+forms than `parseSchedules`, so that a dose is never left out of the day.
 
 ## Garmin compatibility
 

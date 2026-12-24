@@ -273,7 +273,7 @@ describe("legacy fetch construction through the public factory", () => {
     });
   });
 
-  it("never sends headers to a foreign description and gracefully degrades watch", async () => {
+  it("never sends headers to a foreign description, and watches the container without it", async () => {
     const base = "https://unstorage-poisoned.example/kv/";
     const calls: string[] = [];
     const fetch: typeof globalThis.fetch = async (input) => {
@@ -293,8 +293,10 @@ describe("legacy fetch construction through the public factory", () => {
       onWatchDegrade,
     });
     const unwatch = await driver.watch?.(vi.fn());
-    expect(calls).toEqual([base]);
-    expect(onWatchDegrade).toHaveBeenCalledWith("notification setup failed");
+    // Taken as a storage without a description, which is watched by polling: only its own
+    // container is asked, never the link.
+    expect(new Set(calls)).toEqual(new Set([base]));
+    expect(onWatchDegrade).not.toHaveBeenCalled();
     unwatch?.();
   });
 });

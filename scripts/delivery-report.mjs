@@ -14,6 +14,7 @@ function collectBrowser(suites) {
         const title = `[${test.projectName}] ${spec.file}:${spec.line} ${spec.title}`;
         const result = test.results.at(-1);
         const skip = test.annotations?.find(({ type }) => type === "skip" || type === "fixme");
+        const gap = test.annotations?.find(({ type }) => type === "fail");
         if (test.status === "skipped" && !test.results.some((r) => r.status !== "skipped")) {
           cases.push({
             title,
@@ -26,6 +27,13 @@ function collectBrowser(suites) {
           result.status === "passed"
         ) {
           cases.push({ title, status: "passed" });
+        } else if (
+          // Playwright expects these to fail, and reports one that passes as unexpected.
+          test.status === "expected" &&
+          test.results.length === 1 &&
+          gap
+        ) {
+          cases.push({ title, status: "known gap", reason: gap.description });
         } else {
           cases.push({
             title,
@@ -79,15 +87,16 @@ try {
 
 const skipped = cases.filter(({ status }) => status === "skipped").length;
 const executed = cases.length - skipped;
-const failed = executed - cases.filter(({ status }) => status === "passed").length;
+const gaps = cases.filter(({ status }) => status === "known gap").length;
+const failed = executed - gaps - cases.filter(({ status }) => status === "passed").length;
 if (!executed) errors.push("No tests executed");
-if (skipped && /-(smoke|live)$/.test(name)) errors.push("These scenarios must all run");
+if (skipped && /-(smoke|live.*)$/.test(name)) errors.push("These scenarios must all run");
 const output = { name, executed, failed, skipped, errors, cases };
 mkdirSync("artifacts/delivery", { recursive: true });
 writeFileSync("artifacts/delivery/results.json", `${JSON.stringify(output, null, 2)}\n`);
 const summary = [
   `### ${name}`,
-  `${executed} executed, ${failed} failed, ${skipped} skipped`,
+  `${executed} executed, ${failed} failed, ${skipped} skipped${gaps ? `, ${gaps} known gaps` : ""}`,
   ...errors,
   "",
   ...cases

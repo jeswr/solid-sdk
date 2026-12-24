@@ -12,6 +12,13 @@ import { HEALTH, UNITS } from "./vocab.js";
 export { buildDose, type DoseData, HealthDose, type ParsedDose, parseDoses } from "./dose.js";
 export { code, loincCode, monthlyDocumentPath } from "./helpers.js";
 export { MAX_RECORD_QUADS as MAX_OBSERVATION_QUADS } from "./records.js";
+export {
+  buildSchedule,
+  HealthSchedule,
+  type ParsedSchedule,
+  parseSchedules,
+  type ScheduleData,
+} from "./schedule.js";
 export { CODE_SCHEMES, DOSE_STATUS, HEALTH, UNITS } from "./vocab.js";
 export const MAX_OBSERVATIONS = MAX_RECORDS;
 // These are generated constructors, never handwritten accessor subclasses.

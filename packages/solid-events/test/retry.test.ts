@@ -332,6 +332,33 @@ it.each([
   await pod.repository.addInvitees(draft, [guest(TAVI)]);
   await expectUsable(pod, named(), [CLEO, TAVI]);
 });
+it("skips a guest record that can't be checked only while it has no rules of its own", async () => {
+  const pod = await open("acp");
+  const draft = await pod.repository.create(named(), [guest(CLEO)], "supper");
+  const lostAt: string[] = [];
+  loseAnswer(pod.storage, "create", (at, _body, options) => {
+    if (!String(at).endsWith("invitees/")) return false;
+    lostAt.push(`${at}${(options as { name: string }).name}`);
+    return true;
+  });
+  await expect(pod.repository.addInvitees(draft, [guest(TAVI)])).rejects.toThrow("Couldn't invite");
+  const head = pod.storage.head;
+  /** Fails once, while the record's access is being checked. */
+  const unreachable = (match: (at: string) => boolean) => {
+    let failed = false;
+    pod.storage.head = async (at, ...rest) => {
+      if (!failed && match(at)) {
+        failed = true;
+        throw lost(at);
+      }
+      return head(at, ...rest);
+    };
+  };
+  unreachable((at) => lostAt.includes(at));
+  expect(await pod.list()).toEqual([CLEO]);
+  unreachable((at) => /invitees\/[^/]+\.ttl$/.test(at) && !lostAt.includes(at));
+  await expect(pod.list()).rejects.toThrow("owner-only");
+});
 it("can't tell who has access to a reply folder without rules, until the next edit adds them", async () => {
   const pod = await open("wac");
   const draft = await pod.repository.create(named(), [guest(CLEO)], "supper");

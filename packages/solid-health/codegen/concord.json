@@ -57,14 +57,20 @@
       "https://schema.org/startTime": "startTime",
       "http://purl.org/dc/terms/created": "created"
     },
-    "https://jeswr.org/ns/sectors/health#Patient": {}
+    "https://jeswr.org/ns/sectors/health#Patient": {},
+    "https://schema.org/Schedule": {
+      "https://schema.org/startTime": "time",
+      "https://schema.org/repeatFrequency": "repeat",
+      "https://schema.org/scheduleTimezone": "timeZone",
+      "http://purl.org/dc/terms/modified": "modified"
+    }
   },
   "release": {
     "ontology": "https://jeswr.org/ns/profiles/health",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "sha256": {
-      "ontology.ttl": "109fad61e0f102aa7abf71e27c07917d19a8fb5f52d7fd772c96fd08f8364e05",
-      "ontology.shacl.ttl": "01127f246aee29fb0275815597ddc0b9673eae8989ec30de74827a35a562d66d"
+      "ontology.ttl": "9d5c35b991d11e688192efa6f80b86db7529ef8818a4db915adbd39b7e23fe03",
+      "ontology.shacl.ttl": "8df6ffb4364b4400bb95d3bb4745355a28c75cd2ca23afec9b3b618d7142dd6d"
     }
   }
 }

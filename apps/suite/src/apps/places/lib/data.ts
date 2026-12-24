@@ -49,6 +49,8 @@ export async function openPlaces(
     storageUrl: session.storageUrl,
     owner: session.webId,
     storage,
+    // Used on an ACP pod only. Rules written another server's way refuse.
+    acpDialect: "css",
     opening: { onRegistrationWarning },
   });
 }
