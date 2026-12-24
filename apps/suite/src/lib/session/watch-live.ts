@@ -3,7 +3,30 @@ import { watchInvalidations } from "@jeswr/pod-notifications";
 import type { PodSession } from "./pod-session";
 
 /** How often to look when the pod can't tell us of changes by itself. */
-const LOOK_EVERY_MS = 10_000;
+export const LOOK_EVERY_MS = 3_000;
+/** How often once nothing has changed for a while, so that a page left open asks for little. */
+export const QUIET_EVERY_MS = 10_000;
+export const QUIET_AFTER_MS = 5 * 60_000;
+
+/** Nobody sees a page that is in the background: the next look waits until it is shown again. */
+function whileShown(lastChange: () => number) {
+  return {
+    setTimeout(look: () => void, delay: number): () => void {
+      if (delay >= LOOK_EVERY_MS && document.hidden) {
+        const shown = () => {
+          document.removeEventListener("visibilitychange", shown);
+          look();
+        };
+        document.addEventListener("visibilitychange", shown);
+        return () => document.removeEventListener("visibilitychange", shown);
+      }
+      const quiet = delay === LOOK_EVERY_MS && Date.now() - lastChange() > QUIET_AFTER_MS;
+      const timer = setTimeout(look, quiet ? QUIET_EVERY_MS : delay);
+      return () => clearTimeout(timer);
+    },
+    clearTimeout: (stop: unknown) => (stop as () => void)(),
+  };
+}
 
 /**
  * Hear of changes to something that is open, in this pod or another person's, as they are saved.
@@ -21,18 +44,41 @@ export function watchLive(
   });
   if (session.mode === "demo") return stop;
   const { origin } = new URL(topic);
-  const watch = watchInvalidations({
-    topics: [topic],
-    fetch: session.fetch,
-    // A pod names the addresses used from here on. The account goes to its own server only.
-    scope: (url) => new URL(url).origin === origin,
-    onInvalidate: ({ object }) => changed(object),
-    pollIntervalMs: LOOK_EVERY_MS,
-  });
-  // Without it the page is as good as before: it looks again when it gets the focus.
-  watch.ready.catch(() => {});
+  const watch = (push: boolean) => {
+    const next = watchInvalidations({
+      topics: [topic],
+      fetch: push ? asking : session.fetch,
+      // A pod names the addresses used from here on. The account goes to its own server only.
+      scope: (url) => new URL(url).origin === origin,
+      onInvalidate: ({ object }) => {
+        last = Date.now();
+        changed(object);
+      },
+      pollIntervalMs: LOOK_EVERY_MS,
+      ...(!push && { push, timers: whileShown(() => last) }),
+    });
+    // Without it the page is as good as before: it looks again when it gets the focus.
+    next.ready.catch(() => {});
+    return next;
+  };
+  // Some servers take subscriptions at an address outside the pod, where the account isn't sent.
+  // They refuse, and would each time: look for changes instead.
+  const asking: typeof fetch = async (input, init) => {
+    const response = await session.fetch(input, init);
+    if (init?.method === "POST" && response.status === 401 && !ended && !refused) {
+      refused = true;
+      void current.close().catch(() => {});
+      current = watch(false);
+    }
+    return response;
+  };
+  let last = Date.now();
+  let ended = false;
+  let refused = false;
+  let current = watch(true);
   return () => {
     stop();
-    void watch.close().catch(() => {});
+    ended = true;
+    void current.close().catch(() => {});
   };
 }
