@@ -3,7 +3,13 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { type PageData, pageUrl, type StoredPage, type StoredSite } from "@jeswr/solid-publish";
+import {
+  homePage,
+  type PageData,
+  pageUrl,
+  type StoredPage,
+  type StoredSite,
+} from "@jeswr/solid-publish";
 import {
   Button,
   DropdownMenu,
@@ -18,7 +24,7 @@ import {
 } from "@jeswr/suite-ui";
 import { ArrowDown, ArrowUp, Ellipsis, ExternalLink, Eye, Settings2 } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
-import { formatDay } from "@/lib/dates";
+import { formatAge, formatDateTime, formatDay } from "@/lib/dates";
 import { AppHeading } from "@/shell/app-frame";
 import { useNeedsConnection } from "@/shell/sync/requires-online";
 import { pageIdOf, siteKeyOf } from "../lib/address";
@@ -36,8 +42,6 @@ import { SiteDialog } from "./site-settings";
 export function startPage(siteUrl: string, kind: PageData["kind"]) {
   goTo({ site: siteKeyOf(siteUrl), page: crypto.randomUUID(), fresh: kind });
 }
-/** The day it was here. Swedish writes a date as `formatDay` takes it. */
-export const dayOf = (date: Date) => formatDay(date.toLocaleDateString("sv"));
 export const changed = (page: StoredPage) => working(page).modified;
 /** Whether readers can reach the site, or publishing it stopped part of the way. */
 export function siteStatus(site: StoredSite, pages: readonly StoredPage[]) {
@@ -105,6 +109,7 @@ export function SiteView({ site, pages }: { site: StoredSite; pages: StoredPage[
     .filter((page) => page.data.kind === "post")
     .sort((a, b) => Number(b.data.published) - Number(a.data.published));
   const menu = live.filter((page) => page.data.kind === "page");
+  const home = homePage(pages.map((page) => page.data));
 
   function move(url: string, step: number) {
     const ordered = pages.filter((page) => page.data.kind === "page").map((page) => page.url);
@@ -300,7 +305,7 @@ export function SiteView({ site, pages }: { site: StoredSite; pages: StoredPage[
                   page,
                   <>
                     {page.data.kind === "post" ? "Post" : "Page"}, last changed{" "}
-                    {dayOf(changed(page))}
+                    <When date={changed(page)} />
                   </>,
                 ),
               )}
@@ -321,7 +326,7 @@ export function SiteView({ site, pages }: { site: StoredSite; pages: StoredPage[
               {menu.map((page, index) =>
                 row(
                   page,
-                  "In the menu",
+                  page.data === home ? "Your front page, until you publish a post" : "In the menu",
                   menu.length > 1 && !find.trim() && (
                     <div className="pub-order">
                       <IconButton
@@ -367,6 +372,14 @@ export function SiteView({ site, pages }: { site: StoredSite; pages: StoredPage[
       />
       <Confirm question={question} close={() => setQuestion(undefined)} />
     </>
+  );
+}
+/** How long ago something changed here, with the moment itself a pointer away. */
+export function When({ date }: { date: Date }) {
+  return (
+    <time dateTime={date.toISOString()} title={formatDateTime(date)}>
+      {formatAge(date)}
+    </time>
   );
 }
 function PageGroup({

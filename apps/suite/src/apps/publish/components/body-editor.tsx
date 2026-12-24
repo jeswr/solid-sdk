@@ -30,6 +30,7 @@ import {
   ChevronDown,
   Code,
   CodeXml,
+  Columns2,
   ImagePlus,
   Italic,
   Link2,
@@ -38,6 +39,7 @@ import {
   Minus,
   Quote,
   Redo2,
+  Rows2,
   Star,
   Strikethrough,
   Trash2,
@@ -71,7 +73,26 @@ interface PictureTools {
 }
 const Tools = createContext<PictureTools | null>(null);
 
-function PictureView({ node, updateAttributes, deleteNode, selected }: NodeViewProps) {
+/** The picture before this one, if that is what stands before it, and whether one follows beside. */
+function neighbours(editor: Editor, getPos: NodeViewProps["getPos"]) {
+  const at = getPos();
+  if (at === undefined || at > editor.state.doc.content.size)
+    return { after: false, before: false };
+  const place = editor.state.doc.resolve(at);
+  const next = place.parent.maybeChild(place.index() + 1);
+  return {
+    after: place.nodeBefore?.type.name === "picture",
+    before: next?.type.name === "picture" && next.attrs.beside === true,
+  };
+}
+function PictureView({
+  editor,
+  getPos,
+  node,
+  updateAttributes,
+  deleteNode,
+  selected,
+}: NodeViewProps) {
   const { session } = usePublish();
   const { siteUrl, cover, setCover } = useContext(Tools) as PictureTools;
   const id = useId();
@@ -79,8 +100,14 @@ function PictureView({ node, updateAttributes, deleteNode, selected }: NodeViewP
   const own = isOwnPicture(src, siteUrl);
   const { loaded, failed } = usePictures(session, own ? [src] : []);
   const shown = own ? loaded.get(src) : src;
+  const near = useEditorState({ editor, selector: () => neighbours(editor, getPos) });
+  const beside = near.after && node.attrs.beside === true;
   return (
-    <NodeViewWrapper className="pub-picture" data-selected={selected || undefined}>
+    <NodeViewWrapper
+      className="pub-picture"
+      data-selected={selected || undefined}
+      data-row={beside || near.before || undefined}
+    >
       <div className="pub-picture-frame" contentEditable={false} data-drag-handle="">
         {shown ? (
           // biome-ignore lint/performance/noImgElement: private bytes read as their owner
@@ -98,6 +125,21 @@ function PictureView({ node, updateAttributes, deleteNode, selected }: NodeViewP
             <Star size={14} aria-hidden="true" fill={cover === src ? "currentColor" : "none"} />
             {cover === src ? "Cover picture" : "Use as cover"}
           </Button>
+          {near.after && (
+            <IconButton
+              variant="secondary"
+              size="icon-sm"
+              label="Next to the picture before"
+              aria-pressed={beside}
+              onClick={() => updateAttributes({ beside: !beside })}
+            >
+              {beside ? (
+                <Rows2 size={14} aria-hidden="true" />
+              ) : (
+                <Columns2 size={14} aria-hidden="true" />
+              )}
+            </IconButton>
+          )}
           <IconButton
             variant="secondary"
             size="icon-sm"

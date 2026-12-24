@@ -5,7 +5,7 @@ import type { NotificationSource, SuiteNotification } from "@/shell/lib/notifica
 import { formHref } from "../form-url";
 import { newest, newSince, readNotes } from "../new-answers";
 import { openStorage } from "./open-store";
-import { createFormsStore } from "./store";
+import { arrivals } from "./store";
 
 type Person = Pick<PodSession, "mode" | "webId" | "storageUrl" | "fetch">;
 
@@ -15,13 +15,7 @@ type Person = Pick<PodSession, "mode" | "webId" | "storageUrl" | "fetch">;
  */
 export function createAnswerNotices(person: Person): NotificationSource {
   const formsFolder = new URL("forms/", person.storageUrl).href;
-  let store: ReturnType<typeof open> | undefined;
-  const open = async () =>
-    createFormsStore({
-      storage: await openStorage(person),
-      formsFolder,
-      copiesFolder: () => Promise.reject(new Error("Nothing is kept from here")),
-    });
+  let storage: ReturnType<typeof openStorage> | undefined;
   return {
     id: "form-answers",
     optional: true,
@@ -30,9 +24,9 @@ export function createAnswerNotices(person: Person): NotificationSource {
         ([shape, { open }]) => open && shape.startsWith(formsFolder),
       );
       if (!forms.length) return [];
-      store ??= open();
-      const opened = await store.catch((error) => {
-        store = undefined;
+      storage ??= openStorage(person);
+      const opened = await storage.catch((error) => {
+        storage = undefined;
         throw error;
       });
       const notices = await mapConcurrent(
@@ -40,7 +34,7 @@ export function createAnswerNotices(person: Person): NotificationSource {
         async ([shape, { title, seen }]): Promise<SuiteNotification[]> => {
           signal.throwIfAborted();
           // One folder that can't be listed must not hide what arrived in the others.
-          const arrived = await opened.arrivals(shape).catch(() => []);
+          const arrived = await arrivals(opened, shape).catch(() => []);
           const count = newSince(seen, arrived);
           if (!count) return [];
           const latest = newest(arrived);

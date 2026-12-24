@@ -145,6 +145,37 @@ export interface FormsStore {
   keepCopy(form: FormModel, values: FormValues): Promise<void>;
 }
 
+const listAnswers = async (storage: StorageClient, shape: string) => {
+  const folder = answersFolder(shape);
+  const entries: { url: string; sent: Date | undefined; stamp: string; size: number }[] = [];
+  try {
+    for await (const entry of storage.listAll(folder, {
+      maxBytes: MAX_LISTING_BYTES,
+      revalidate: true,
+    })) {
+      // An answer is a document of its own, directly in the folder.
+      if (entry.kind !== "resource" || !entry.url.startsWith(folder)) continue;
+      entries.push({
+        url: entry.url,
+        sent: entry.modified ?? undefined,
+        stamp: `${entry.modified?.getTime()}:${entry.size}`,
+        size: entry.size ?? 0,
+      });
+      // Stopping part way would leave out some answers without saying which.
+      if (entries.length > MAX_LISTED) throw new TooManyAnswersError();
+    }
+  } catch (error) {
+    if (error instanceof StorageError && error.code === "payload-too-large")
+      throw new TooManyAnswersError({ cause: error });
+    // The folder is made when the form is first opened.
+    if (!missing(error)) throw error;
+  }
+  return entries.sort((a, b) => Number(b.sent ?? 0) - Number(a.sent ?? 0));
+};
+/** When each answer in a form's folder arrived, by the storage's clock, without reading them. */
+export const arrivals = async (storage: StorageClient, shape: string) =>
+  (await listAnswers(storage, shape)).map(({ sent }) => Number(sent ?? 0));
+
 export function createFormsStore(options: {
   storage: StorageClient;
   formsFolder: string;
@@ -171,34 +202,6 @@ export function createFormsStore(options: {
       keepalive: keepalive && new TextEncoder().encode(body).byteLength <= MAX_KEEPALIVE_BYTES,
     });
   };
-  const listAnswers = async (shape: string) => {
-    const folder = answersFolder(shape);
-    const entries: { url: string; sent: Date | undefined; stamp: string; size: number }[] = [];
-    try {
-      for await (const entry of storage.listAll(folder, {
-        maxBytes: MAX_LISTING_BYTES,
-        revalidate: true,
-      })) {
-        // An answer is a document of its own, directly in the folder.
-        if (entry.kind !== "resource" || !entry.url.startsWith(folder)) continue;
-        entries.push({
-          url: entry.url,
-          sent: entry.modified ?? undefined,
-          stamp: `${entry.modified?.getTime()}:${entry.size}`,
-          size: entry.size ?? 0,
-        });
-        // Stopping part way would leave out some answers without saying which.
-        if (entries.length > MAX_LISTED) throw new TooManyAnswersError();
-      }
-    } catch (error) {
-      if (error instanceof StorageError && error.code === "payload-too-large")
-        throw new TooManyAnswersError({ cause: error });
-      // The folder is made when the form is first opened.
-      if (!missing(error)) throw error;
-    }
-    return entries.sort((a, b) => Number(b.sent ?? 0) - Number(a.sent ?? 0));
-  };
-
   return {
     formsFolder,
     async list() {
@@ -278,10 +281,10 @@ export function createFormsStore(options: {
       if (folder) await discard(storage, folder, true);
       await discard(storage, url);
     },
-    count: async (form) => (await listAnswers(form.shape)).length,
-    arrivals: async (shape) => (await listAnswers(shape)).map(({ sent }) => Number(sent ?? 0)),
+    count: async (form) => (await listAnswers(storage, form.shape)).length,
+    arrivals: (shape) => arrivals(storage, shape),
     async answers(form, asked = 0) {
-      const listed = await listAnswers(form.shape);
+      const listed = await listAnswers(storage, form.shape);
       const model = readingModel(form);
       const tooLarge = ({ size }: { size: number }) => size > MAX_ANSWER_BYTES;
       // Things too large to be answers are known without reading them, and take no answer's place.

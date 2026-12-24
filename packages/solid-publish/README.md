@@ -44,8 +44,11 @@ shows. Markdown H1s become H2s below the page title.
 
 A picture's Markdown title becomes a visible caption (`<figure>`), task lists become ☐ and ☑,
 and a page without a summary uses its opening words (`excerpt`). Posts carry their date, tags,
-cover picture and links to the older and newer post. The front page lists posts newest first
-and, once two tags are in use, groups them by topic. The feed is RSS 2.0 with full content.
+cover picture and links to the older and newer post. Pictures in one paragraph stand side by
+side. A site with pages and no posts opens with the first page in its menu (`homePage`).
+Otherwise the front page lists posts newest first
+and, once two tags are in use, groups them by topic. The picture for link previews is the cover,
+or else the first picture in the text. The feed is RSS 2.0 with full content.
 `INITIAL_COLOURS` colours the favicon, an SVG of the site's initial. The three themes (`themes.ts`)
 share one base stylesheet, use fonts already on the reader's device, and follow the reader's
 light or dark setting.

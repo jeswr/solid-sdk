@@ -577,6 +577,20 @@ describe("drafts on this device", () => {
     expect(localStorage).toHaveLength(1);
     dropDraft(webId, SHAPE);
   });
+  it("keeps a visitor's draft for the visit only", () => {
+    const old = `forms:answers:visitor:${SHAPE}`;
+    // Earlier versions left these on a computer that others may use, for two weeks.
+    localStorage.setItem(old, '{"id":"a","at":1,"inputs":{"q":"x"}}');
+    localStorage.setItem("theme", "dark");
+    expect(loadDraft(undefined, SHAPE, 2)).toBeUndefined();
+    expect(Object.keys(localStorage)).toEqual(["theme"]);
+    keepDraft(undefined, SHAPE, draft);
+    expect(Object.keys(localStorage)).toEqual(["theme"]);
+    expect(loadDraft(undefined, SHAPE)).toEqual(draft);
+    dropDraft(undefined, SHAPE);
+    expect(sessionStorage).toHaveLength(0);
+    localStorage.clear();
+  });
   it("ignores anything it did not write, and a device that keeps nothing", () => {
     const at = `forms:answers:visitor:${SHAPE}`;
     for (const bad of [

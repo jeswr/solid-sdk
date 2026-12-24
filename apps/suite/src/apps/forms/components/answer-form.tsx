@@ -233,9 +233,9 @@ export function AnswerForm({
   const element = useRef<HTMLFormElement>(null);
   const [found, setFound] = useState<Record<string, string>>({});
   const idOf = (field: FieldDescriptor) => `${prefix}${field.key}`;
-  // One in a section that is no longer asked needs nothing.
-  const count = Object.keys(found).length;
   const shown = sectionsFor(form, inputs);
+  // One in a section that is no longer asked needs nothing.
+  const count = shown.flatMap(({ fields }) => fields).filter(({ key }) => found[key]).length;
   const required = shown.some(({ fields }) => fields.some((field) => field.minCount > 0));
   // Sections that follow from an answer come and go below it, which a screen reader can't see.
   const following = shown.filter(({ askedIf, fields }) => askedIf && fields.length);
