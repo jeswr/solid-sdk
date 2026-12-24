@@ -220,3 +220,20 @@ describe("how the storage describes itself", () => {
     ).rejects.toThrow("open the sample pod");
   });
 });
+
+it("never opens the folder of an app that the build leaves out", async () => {
+  folders[ROOT] = [folder("chat/"), folder("notes/")];
+  folders[`${ROOT}chat/`] = [file("chat/a.ttl")];
+  folders[`${ROOT}notes/`] = [file("notes/a.ttl")];
+  await read();
+  expect(opened()).toContain("chat/a.ttl");
+  vi.clearAllMocks();
+  vi.stubEnv("NEXT_PUBLIC_SUITE_WITHOUT", "chat");
+  try {
+    await read();
+    expect(opened()).toContain("notes/a.ttl");
+    expect(opened()).not.toContain("chat/a.ttl");
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 import type { AppSlug } from "@jeswr/suite-ui";
 import { plannedApps } from "../apps/planned/planned";
+import { hasApp } from "../lib/left-out-apps";
 import { appRegistry } from "../shell/registry";
 
 export const descriptions: Record<AppSlug, string> = {
@@ -77,7 +78,7 @@ export const companionApps: readonly CompanionApp[] = [
   companion("app-store", "App Store", "Discover apps that work with your pod.", true),
   companion("pod-drive", "Pod Drive", "A standalone file browser for your pod.", true),
   companion("pod-docs", "Pod Docs", "A standalone document editor.", true),
-  companion("pod-chat", "Pod Chat", "A standalone chat app.", true),
+  ...(hasApp("chat") ? [companion("pod-chat", "Pod Chat", "A standalone chat app.", true)] : []),
   companion("pod-mail", "Pod Mail", "A standalone email app.", true),
   companion("pod-photos", "Pod Photos", "A standalone photo library.", true),
   companion("pod-music", "Pod Music", "A standalone music player.", true),

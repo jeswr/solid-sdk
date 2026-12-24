@@ -32,6 +32,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { hasApp } from "@/lib/left-out-apps";
 import { usePodSessionState } from "@/lib/session/pod-session";
 import { useContact, useContactMutations, useStarred } from "../state/contacts-context";
 import {
@@ -92,6 +93,7 @@ export function ContactDetail({ contactRef, onClose }: { contactRef: string; onC
   const person = state.contact;
   const webId = safeHttpIri(person?.data.webId);
   const own = session.status === "ready" && session.session.webId === webId;
+  const canMessage = !!webId && !own && hasApp("chat");
   const starred = person !== undefined && stars.has(`${person.url}#this`);
   return (
     <section className="con-detail" aria-label="Contact details">
@@ -207,7 +209,7 @@ export function ContactDetail({ contactRef, onClose }: { contactRef: string; onC
                 )}
                 {person.data.organization && <p>{person.data.organization}</p>}
               </header>
-              {(emails[0] || phones[0] || (webId && !own)) && (
+              {(emails[0] || phones[0] || canMessage) && (
                 <div className="con-quick">
                   {emails[0] && (
                     <Button asChild>
@@ -222,7 +224,7 @@ export function ContactDetail({ contactRef, onClose }: { contactRef: string; onC
                       </Link>
                     </Button>
                   )}
-                  {webId && !own && (
+                  {canMessage && (
                     <Button variant="outline" asChild>
                       <Link
                         href={messageHref(webId)}

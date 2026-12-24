@@ -9,6 +9,7 @@ import {
   visibleNavigationApps,
 } from "@jeswr/suite-ui";
 import type { SidebarSection } from "@jeswr/suite-ui/shell";
+import { hasApp } from "../../lib/left-out-apps";
 
 export interface AppDefinition {
   slug: AppSlug;
@@ -47,7 +48,9 @@ export function defineApp(app: NavigationApp): AppDefinition {
   };
 }
 
-export const appRegistry: readonly AppDefinition[] = suiteApps.map(defineApp);
+export const appRegistry: readonly AppDefinition[] = suiteApps
+  .filter(({ slug }) => hasApp(slug))
+  .map(defineApp);
 
 export function appForPath(pathname: string, apps = appRegistry): AppDefinition | undefined {
   return apps
