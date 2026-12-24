@@ -5,7 +5,7 @@ import { Button, IconButton } from "@jeswr/suite-ui";
 import { Pause, Play, SkipForward, X } from "lucide-react";
 import Link from "next/link";
 import { useLayoutEffect, useSyncExternalStore } from "react";
-import { albumHref } from "../lib/navigation";
+import { songHref } from "../lib/navigation";
 import { atQueueEnd } from "../lib/queue";
 import { Cover } from "./cover";
 import type { Player } from "./player";
@@ -41,7 +41,7 @@ function PlayerBar({ player }: { player: Player }) {
   return (
     <section className="mus-bar" aria-label="Now playing">
       <Progress player={player} duration={audio.duration || current.durationSeconds || 0} />
-      <Link className="mus-bar-song" href={albumHref(current.albumId)}>
+      <Link className="mus-bar-song" href={songHref(current)}>
         <span className="mus-bar-cover" aria-hidden="true">
           <Cover
             key={current.albumId}

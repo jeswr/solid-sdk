@@ -28,6 +28,7 @@ import { smartId } from "../lib/smart/saved";
 import { counted, facts, playingTime, songs } from "../lib/words";
 import { type MusicSnapshot, useMusic } from "../state/music-context";
 import { usePlayer } from "../state/player-context";
+import { type ShareTarget, useShared, useSharing } from "../state/sharing-context";
 import { AddMusicFiles } from "./add-files";
 import { Artwork, PlaylistArtwork } from "./artwork";
 import {
@@ -45,6 +46,7 @@ import { MusicSurface } from "./music-states";
 import { PlayCollection } from "./player";
 import { AddSongs, AddToPlaylist, CreatePlaylist, EditPlaylistDetails } from "./playlist-dialogs";
 import { Segmented } from "./segmented";
+import { DeleteShared, SharingStatus } from "./sharing-status";
 import { SmartPlaylistDialog } from "./smart-playlist-dialog";
 import { EditAlbum, RemoveTracks, RenameArtist } from "./track-dialogs";
 import { PlaylistTracks, TrackList } from "./track-list";
@@ -426,9 +428,12 @@ function CollectionMenu({
   edit,
   remove,
   dialogs,
+  share,
 }: {
   name: string;
   tracks: readonly MusicTrack[];
+  /** What others can be given: an album or a playlist that a person made. */
+  share?: ShareTarget | undefined;
   edit?: string | undefined;
   /** Songs and their files can't be brought back, so deleting them asks first, in a dialog. */
   remove?: "ask" | (() => void) | undefined;
@@ -442,6 +447,8 @@ function CollectionMenu({
   ) => ReactNode;
 }) {
   const player = usePlayer();
+  const { snapshot } = useMusic();
+  const sharing = useSharing();
   const [open, setOpen] = useState<MenuDialog>();
   const trigger = useRef<HTMLButtonElement>(null);
   const choose = (dialog: MenuDialog) => () => setTimeout(() => setOpen(dialog), 0);
@@ -471,6 +478,14 @@ function CollectionMenu({
           <DropdownMenuItem disabled={!tracks.length} onSelect={choose("add")}>
             Add to playlist…
           </DropdownMenuItem>
+          {share && (
+            <DropdownMenuItem
+              disabled={!sharing.sharing || Boolean(snapshot?.offline)}
+              onSelect={() => setTimeout(() => sharing.share(share), 0)}
+            >
+              Share…
+            </DropdownMenuItem>
+          )}
           {(edit || remove) && <DropdownMenuSeparator />}
           {edit && <DropdownMenuItem onSelect={choose("edit")}>{edit}</DropdownMenuItem>}
           {remove && (
@@ -496,13 +511,16 @@ interface Detail {
   about?: ReactNode;
   line: string;
   actions: ReactNode;
+  share?: ShareTarget;
   content: ReactNode;
 }
 function albumDetail(snapshot: MusicSnapshot, album: LibraryAlbum): Detail {
   const tracks = album.tracks as MusicTrack[];
   const described = snapshot.library.models.albums.some((node) => node.value === album.id);
   const artist = snapshot.library.artists.find((artist) => artist.name === album.artist);
+  const share: ShareTarget = { id: album.id, name: album.title, kind: "album" };
   return {
+    share,
     title: album.title,
     picture: <Artwork identity={album.id} name={album.title} image={album.imageUrl} />,
     about: artist ? <Link href={artistHref(artist.id)}>{album.artist}</Link> : album.artist,
@@ -513,6 +531,7 @@ function albumDetail(snapshot: MusicSnapshot, album: LibraryAlbum): Detail {
         <CollectionMenu
           name={album.title}
           tracks={tracks}
+          share={share}
           edit={described ? "Edit album…" : undefined}
           remove={tracks.length ? "ask" : undefined}
           dialogs={(open, props) =>
@@ -540,8 +559,10 @@ function RemoveAlbum({
   ...props
 }: { album: LibraryAlbum } & Omit<Parameters<typeof RemoveTracks>[0], "tracks">) {
   const router = useRouter();
+  const { folder } = useShared(album.id);
   return (
     <RemoveTracks
+      note={folder ? "The people you shared it with can’t open it any more." : ""}
       tracks={album.tracks as MusicTrack[]}
       name={album.title}
       onRemoved={() => router.push("/music/albums")}
@@ -614,13 +635,31 @@ function PlaylistMenu({
   tracks: readonly MusicTrack[];
 }) {
   const remove = useDeletePlaylist();
+  const { keeper } = useSharing();
+  const share: ShareTarget = { id: playlist.id, name: playlist.name, kind: "playlist" };
+  const { folder } = useShared(playlist.id);
   return (
     <CollectionMenu
       name={playlist.name}
       tracks={tracks}
+      share={share}
       edit="Edit details…"
-      remove={() => void remove.playlist(playlist)}
-      dialogs={(_open, props) => <EditPlaylistDetails playlist={playlist} {...props} />}
+      remove={folder ? "ask" : () => void remove.playlist(playlist)}
+      dialogs={(open, props) =>
+        open === "remove" ? (
+          <DeleteShared
+            target={share}
+            remove={() =>
+              void remove.playlist(playlist).then((deleted) => {
+                if (deleted) return keeper.end(share.id);
+              })
+            }
+            {...props}
+          />
+        ) : (
+          <EditPlaylistDetails playlist={playlist} {...props} />
+        )
+      }
     />
   );
 }
@@ -654,6 +693,7 @@ function playlistDetail(snapshot: MusicSnapshot, playlist: MusicPlaylist): Detai
   const tracks = playlistSongs(snapshot, playlist.tracks);
   return {
     title: playlist.name,
+    share: { id: playlist.id, name: playlist.name, kind: "playlist" },
     picture: <PlaylistArtwork id={playlist.id} covers={coversOf(tracks)} />,
     about: playlist.description || undefined,
     line: facts("Playlist", songs(playlist.tracks.length), total(tracks)),
@@ -892,6 +932,7 @@ export function MusicScreen({
         area={view === "history" ? "history" : view === "home" ? "all" : "library"}
         hasData={hasData}
       >
+        {detail?.share && <SharingStatus target={detail.share} />}
         {detail ? detail.content : <Content view={view} query={query} />}
       </MusicSurface>
     </>

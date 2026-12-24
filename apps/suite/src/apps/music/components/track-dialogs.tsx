@@ -303,7 +303,7 @@ export function RenameArtist({
   );
 }
 
-function ConfirmRemoval({
+export function ConfirmRemoval({
   title,
   description,
   action,
@@ -349,10 +349,13 @@ function ConfirmRemoval({
 export function RemoveTracks({
   tracks,
   name,
+  note = "",
   onRemoved,
   ...dialog
 }: ControlledDialog & {
   tracks: readonly MusicTrack[];
+  /** What else happens. */
+  note?: string;
   /** What is being deleted, when it is not one song. */
   name?: string;
   onRemoved?: () => void;
@@ -362,7 +365,7 @@ export function RemoveTracks({
     <ConfirmRemoval
       {...dialog}
       title={`Delete ${name ?? tracks[0]?.title}?`}
-      description={`${tracks.length === 1 ? "This song" : `All ${tracks.length} songs`} will leave your library and playlists, and any files you added to Music will be deleted. Files in Drive stay where they are. You can’t undo this.`}
+      description={`${tracks.length === 1 ? "This song" : `All ${tracks.length} songs`} will leave your library and playlists, and any files you added to Music will be deleted. Files in Drive stay where they are.${note && ` ${note}`} You can’t undo this.`}
       action="Delete"
       remove={async () => {
         const removed = await music.removeTracks(tracks.map((track) => track.id));

@@ -3,13 +3,13 @@
 import { normalizePodBase } from "@jeswr/guarded-fetch";
 import { safeHttpIri } from "@jeswr/rdf-serialize";
 import { encodeRef } from "../../../../lib/refs";
-import { musicRoot } from "../data/library";
 
 /** The document that describes the list, inside its folder. */
 export const LIST_FILE = "list.ttl";
 const FOLDER = /^(\/(?:[^/]+\/)*)music\/shared\/[A-Za-z0-9-]{16,64}\/$/u;
 
-export const sharedRoot = (storage: string): string => new URL("shared/", musicRoot(storage)).href;
+export const sharedRoot = (storage: string): string =>
+  new URL("music/shared/", normalizePodBase(storage)).href;
 export const sharedFolder = (storage: string, id: string): string =>
   new URL(`${id}/`, sharedRoot(storage)).href;
 export const sharedHref = (folder: string): string => `/music/shared/${encodeRef(folder)}`;

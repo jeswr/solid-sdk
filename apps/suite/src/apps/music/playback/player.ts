@@ -28,6 +28,7 @@ import {
   reducePlayQueue,
   withoutEntries,
 } from "../lib/queue";
+import { sourceOf } from "../lib/shared/open";
 import {
   DEFAULT_VOLUME,
   onSignOutElsewhere,
@@ -88,7 +89,7 @@ export interface PlayerActions {
   restore(saved: SavedQueue, tracks: readonly MusicTrack[]): void;
 }
 export interface Player extends PlayerActions {
-  readonly session: Pick<PodSession, "webId" | "storageUrl" | "fetch">;
+  readonly session: Pick<PodSession, "webId" | "storageUrl" | "fetch" | "mode">;
   getState(): PlayerState;
   subscribe(listener: () => void): () => void;
   /** Seconds into the song, which changes too often to be part of the state. */
@@ -201,9 +202,15 @@ export function createPlayer({
   };
 
   const downloads = downloadStore(webId, storageUrl);
+  /** Someone else's shared songs are read as their list was opened, everything else as our own. */
+  const source = (url: string) => {
+    const { mode } = session();
+    return sourceOf({ webId, storageUrl, mode, fetch }, url);
+  };
+  const fetchSong: typeof fetch = (input, init) => source(String(input)).fetch(input, init);
   const engine: AudioEngine = createAudioEngine(
-    keptFirst(downloads, fetch, storageUrl),
-    storageUrl,
+    keptFirst(downloads, fetchSong, storageUrl),
+    (url) => source(url).storageUrl,
     (status) => {
       const { elapsed: at, listened, ...audio } = status;
       if (at !== elapsed) {
@@ -236,6 +243,8 @@ export function createPlayer({
       if (
         occurrence &&
         !occurrence.saved &&
+        // The history is about the person's own library.
+        !occurrence.track.shared &&
         shouldRecordPlay(listened, status.duration || occurrence.track.durationSeconds)
       ) {
         occurrence.saved = true;
@@ -377,7 +386,8 @@ export function createPlayer({
     const controller = new AbortController();
     const { signal } = controller;
     endLyrics = () => controller.abort();
-    void createPodScopedFetch(storageUrl, { fetch })(url, { signal })
+    const from = source(url);
+    void createPodScopedFetch(from.storageUrl, { fetch: from.fetch })(url, { signal })
       .then(async (response) => {
         if (!response.ok) throw new Error("Lyrics unavailable");
         const lyrics = parseLrc(await response.text());
@@ -410,7 +420,9 @@ export function createPlayer({
       end();
       end = mediaSession(track, actions, artwork);
     };
-    const local = track.imageUrl && podScopedUrl(storageUrl, track.imageUrl, { allowRoot: false });
+    const from = source(track.imageUrl ?? storageUrl);
+    const local =
+      track.imageUrl && podScopedUrl(from.storageUrl, track.imageUrl, { allowRoot: false });
     const { preferences } = state;
     tell(
       (!local && preferences && artworkUrl(track.imageUrl, preferences)) ||
@@ -427,7 +439,7 @@ export function createPlayer({
         },
         () => {},
       );
-    const cover = local ? acquireCoverUrl(fetch, storageUrl, local) : undefined;
+    const cover = local ? acquireCoverUrl(from.fetch, from.storageUrl, local) : undefined;
     cover?.promise.then(
       (url) => {
         if (live) tell(url);
@@ -466,7 +478,7 @@ export function createPlayer({
   const endSignOut = onSignOutElsewhere({ webId, storageUrl }, () => player.clear());
 
   const player: Player = {
-    session: { webId, storageUrl, fetch },
+    session: { webId, storageUrl, fetch, mode: session().mode },
     getState: () => state,
     subscribe(listener) {
       listeners.add(listener);
@@ -637,6 +649,8 @@ export function createPlayer({
       const gone = new Set<string>();
       let changed = false;
       const next = entries.map((entry) => {
+        // It never was in the library, so the library can't say that it is gone.
+        if (entry.track.shared) return entry;
         const fresh = known.has(entry.track.id)
           ? (placed.get(place(entry.track)) ?? known.get(entry.track.id))
           : undefined;

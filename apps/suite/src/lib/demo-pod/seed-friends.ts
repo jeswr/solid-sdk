@@ -42,7 +42,11 @@ export async function seedFriendsPod(now: number): Promise<DemoSeedFile[]> {
   const friend = `${root}profile/card#me`;
   const taskUrl = `${root}tasks/projects/weekend-plans.ttl`;
   const sheetUrl = `${root}sheets/trip-budget/`;
-  const file = (path: string, body: string, contentType = "text/turtle"): DemoSeedFile => ({
+  const file = (
+    path: string,
+    body: string | Uint8Array,
+    contentType = "text/turtle",
+  ): DemoSeedFile => ({
     path,
     body,
     contentType,
@@ -129,5 +133,7 @@ Borrow a packet in spring, bring one back in autumn
       await serializeDataset(buildCalendar(`${root}calendar/work.ttl`, { title: "Team calendar" })),
     ),
   );
+  const { friendsList } = await import("../../apps/music/demo/shared");
+  for (const { path, body, type } of await friendsList(root)) files.push(file(path, body, type));
   return files;
 }

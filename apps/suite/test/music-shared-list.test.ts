@@ -12,6 +12,8 @@ import {
 import {
   fingerprintOf,
   LIST_LIMITS,
+  label,
+  paragraph,
   readList,
   type SharedList,
   sharedTracks,
@@ -47,6 +49,13 @@ const stored = async (dataset: Store) =>
   readList(await parseMusic(await serializeMusic(dataset), `${folder}list.ttl`), folder);
 
 describe("a shared list's description", () => {
+  it("has a name for what has none, and no description where there is none", () => {
+    expect([label(undefined, "Untitled"), label(" \n ", "Untitled")]).toEqual([
+      "Untitled",
+      "Untitled",
+    ]);
+    expect(paragraph(undefined)).toBe("");
+  });
   it("reads back as it was written", async () => {
     expect(fingerprintOf(await stored(writeList(folder, list)))).toBe(fingerprintOf(list));
     const album: SharedList = {

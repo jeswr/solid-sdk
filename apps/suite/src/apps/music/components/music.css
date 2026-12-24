@@ -391,6 +391,51 @@
   margin-top: var(--space-4);
 }
 
+/* Sharing: what others can open, on the page of an album or playlist */
+.mus-sharing {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  margin-bottom: var(--space-4);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  font-size: var(--text-sm);
+}
+.mus-sharing > svg {
+  flex: none;
+}
+.mus-sharing-text {
+  flex: 1 1 240px;
+  min-width: 0;
+  display: grid;
+  gap: var(--space-1);
+}
+.mus-sharing-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.mus-share-notice {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding-inline-start: var(--space-4);
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+}
+.mus-shared-state {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-4);
+}
+.mus-content .mus-shared-waiting {
+  margin-bottom: var(--space-4);
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+}
 /* Lists of songs */
 .mus-track-list {
   margin-top: var(--space-4);
@@ -1324,6 +1369,14 @@ form.mus-new-list > div {
   min-height: 44px;
 }
 
+/* Someone else's songs have no heart. */
+.mus-shared-rows .mus-row {
+  grid-template-columns: 40px 40px minmax(0, 1.4fr) minmax(0, 1fr) 56px 36px;
+}
+.mus-shared-rows[data-variant="album"] .mus-row {
+  grid-template-columns: 40px minmax(0, 1fr) 56px 36px;
+}
+
 @media (max-width: 1100px) {
   .mus-home-columns {
     grid-template-columns: minmax(0, 1fr);
@@ -1643,5 +1696,12 @@ form.mus-new-list > div {
 @media (max-width: 639px) {
   .mus-choose-drop {
     display: none;
+  }
+  .mus-shared-rows.mus-shared-rows .mus-row.mus-row,
+  .mus-shared-rows.mus-shared-rows[data-variant="album"] .mus-row.mus-row {
+    grid-template-columns: 48px minmax(0, 1fr) 44px;
+  }
+  .mus-sharing-actions button {
+    min-height: 44px;
   }
 }

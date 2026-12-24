@@ -50,10 +50,12 @@ interface AddMusic {
   /** Open the dialog that adds music; closing it gives the focus back to `from`. */
   open(source: Source, from: HTMLElement | null): void;
   close(): void;
+  /** Add songs that were chosen somewhere else than in the dialog. */
+  bring(files: readonly MusicFile[]): void;
   readonly shown: boolean;
 }
 const Context = createContext<AddMusic | undefined>(undefined);
-function useAddMusic(): AddMusic {
+export function useAddMusic(): AddMusic {
   const value = useContext(Context);
   if (!value) throw new Error("AddMusicProvider is required");
   return value;
@@ -132,7 +134,7 @@ export function AddMusicProvider({ children }: { children: ReactNode }) {
   const from = useRef<HTMLElement | null>(null);
   const shown = useRef(source);
   shown.current = source;
-  const value = useMemo<Omit<AddMusic, "shown">>(
+  const value = useMemo<Pick<AddMusic, "open" | "close">>(
     () => ({
       open(next, element) {
         from.current = element;
@@ -141,10 +143,6 @@ export function AddMusicProvider({ children }: { children: ReactNode }) {
       close: () => setSource(undefined),
     }),
     [],
-  );
-  const context = useMemo<AddMusic>(
-    () => ({ ...value, shown: source !== undefined }),
-    [value, source],
   );
   useBackLayer(source !== undefined, value.close);
   async function add(chosen: ChosenMusic) {
@@ -156,15 +154,29 @@ export function AddMusicProvider({ children }: { children: ReactNode }) {
     if (result.failed.length || result.unsupported.length) toast.error(addedSummary(result), show);
     else toast.success(addedSummary(result));
   }
+  /** Files from elsewhere than the dialog, or why not now. */
+  const accepts = () => {
+    if (music.adding) toast.error("Wait until the songs before these have been added.");
+    else if (!music.snapshot) toast.error("Your library hasn’t opened yet. Try again soon.");
+    else return true;
+    return false;
+  };
+  const bring = useRef((_files: readonly MusicFile[]) => {});
+  bring.current = (files) => {
+    if (accepts()) void add({ files, unsupported: [] });
+  };
+  const context = useMemo<AddMusic>(
+    () => ({ ...value, bring: (files) => bring.current(files), shown: source !== undefined }),
+    [value, source],
+  );
   return (
     <Context value={context}>
       {children}
       <DropMusic
         onFiles={(files) => {
           const chosen = chosenMusic(files);
-          if (music.adding) toast.error("Wait until the songs before these have been added.");
-          else if (!music.snapshot) toast.error("Your library hasn’t opened yet. Try again soon.");
-          else if (!chosen.files.length && !chosen.unsupported.length)
+          if (!accepts()) return;
+          if (!chosen.files.length && !chosen.unsupported.length)
             toast.error("There are no songs in what you dropped.");
           else {
             value.open("files", null);

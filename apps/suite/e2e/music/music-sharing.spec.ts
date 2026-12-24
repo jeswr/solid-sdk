@@ -1,0 +1,231 @@
+// AUTHORED-BY Claude Opus 5.6
+// Sharing a playlist from start to end, and what the people it is shared with find.
+import AxeBuilder from "@axe-core/playwright";
+import { expect, type Locator, type Page, test } from "@playwright/test";
+import { serializeMusic } from "../../src/apps/music/lib/model";
+import { sharedFolder, sharedHref } from "../../src/apps/music/lib/shared/address";
+import { type SharedList, writeList } from "../../src/apps/music/lib/shared/list";
+import { DEMO_ROOT, FRIENDS_ROOT } from "../../src/lib/demo-pod/constants";
+import { seedDemoSession } from "../demo-session";
+
+test.use({ locale: "en" });
+test.beforeEach(async ({ page }) => {
+  await seedDemoSession(page);
+});
+const CAROL = "https://carol.demo.pod/profile/card#me";
+const isPhone = (page: Page) => (page.viewportSize()?.width ?? 0) < 640;
+const rows = (page: Page) => page.locator(".mus-row");
+const player = (page: Page) => page.getByRole("region", { name: "Music player", exact: true });
+const sharing = (page: Page) => page.getByRole("region", { name: "Sharing", exact: true });
+const heading = (page: Page, name: string) =>
+  page.getByRole("heading", { level: 1, name, exact: true });
+async function choose(page: Page, menu: string, entry: string) {
+  await page.getByRole("button", { name: `More actions for ${menu}`, exact: true }).click();
+  await page.getByRole("menuitem", { name: entry, exact: true }).click();
+}
+async function play(page: Page, row: Locator) {
+  if (isPhone(page)) await row.locator(".mus-track-name strong").click();
+  else await row.dblclick();
+  await expect(row).toHaveAttribute("data-state", "playing", { timeout: 30_000 });
+}
+async function accessible(page: Page) {
+  const result = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
+    .analyze();
+  expect(result.violations).toEqual([]);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+    ),
+  ).toBe(true);
+}
+/** What the demo pod answers, as a server would. */
+const status = (page: Page, url: string) =>
+  page.evaluate(async (url) => (await window.__suiteDemoPod?.fetch(url))?.status, url);
+async function sharedFolders(page: Page): Promise<string[]> {
+  const settings = await page.evaluate(async (url) => {
+    const response = await window.__suiteDemoPod?.fetch(url);
+    return response?.ok ? ((await response.json()) as unknown) : undefined;
+  }, `${DEMO_ROOT}music/sharing.json`);
+  const { lists } = (settings ?? { lists: {} }) as { lists: Record<string, { folder: string }> };
+  return Object.values(lists).map(({ folder }) => sharedFolder(DEMO_ROOT, folder));
+}
+
+test("a playlist is shared, follows its edits, and is closed again", async ({ page }) => {
+  // The demo's songs are composed in the browser, and here copied as well.
+  test.slow();
+  await page.goto("/music/tracks");
+  await expect(rows(page).first()).toBeVisible({ timeout: 30_000 });
+  await rows(page)
+    .nth(0)
+    .getByRole("button", { name: /^More actions for / })
+    .click();
+  await page.getByRole("menuitem", { name: "Add to playlist…", exact: true }).click();
+  const adding = page.getByRole("dialog", { name: "Add to playlist", exact: true });
+  await adding.getByRole("button", { name: "New playlist", exact: true }).click();
+  await adding.getByRole("textbox", { name: "New playlist" }).fill("Evening walk");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Added to Evening walk")).toBeVisible();
+  await page.goto("/music/playlists");
+  await page
+    .locator(".mus-content")
+    .getByRole("link", { name: /Evening walk/ })
+    .click();
+  await expect(heading(page, "Evening walk")).toBeVisible();
+  await expect(rows(page)).toHaveCount(1);
+
+  await choose(page, "Evening walk", "Share…");
+  const dialog = page.getByRole("dialog", { name: /^Share/ });
+  await expect(dialog.getByText(/^Sharing copies 1 song \(.+B\) within your pod/)).toBeVisible();
+  await dialog.getByRole("combobox", { name: "Add people", exact: true }).fill(CAROL);
+  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(
+    dialog.getByRole("listitem", { name: /^(Carol Wilder|https:\/\/carol\.demo\.pod\/)/ }),
+  ).toBeVisible();
+  await dialog.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(sharing(page)).toContainText("Shared with 1 person");
+  await accessible(page);
+  const [folder] = await sharedFolders(page);
+  if (!folder) throw new Error("Not shared");
+
+  // What Carol would open: the same list, from its own folder.
+  await expect(sharing(page)).not.toContainText("Copying", { timeout: 60_000 });
+  await expect(sharing(page).getByRole("alert")).toHaveCount(0);
+  await page.goto(sharedHref(folder));
+  await expect(heading(page, "Evening walk")).toBeVisible();
+  await expect(rows(page).getByRole("button", { name: /^Play / })).toHaveCount(1, {
+    timeout: 60_000,
+  });
+  await play(page, rows(page).first());
+  await page.getByRole("link", { name: "Go to your own playlist", exact: true }).click();
+  await expect(sharing(page)).toBeVisible();
+
+  await sharing(page).getByRole("button", { name: "Stop sharing", exact: true }).click();
+  const confirm = page.getByRole("dialog", { name: "Stop sharing Evening walk?", exact: true });
+  await expect(confirm).toContainText("the copies made for them are deleted");
+  await confirm.getByRole("button", { name: "Stop sharing", exact: true }).click();
+  await expect(page.getByText("“Evening walk” is no longer shared")).toBeVisible();
+  await expect(sharing(page)).toHaveCount(0);
+  expect(await status(page, folder)).toBe(404);
+  expect(await sharedFolders(page)).toEqual([]);
+  // The playlist itself is as it was.
+  await expect(rows(page)).toHaveCount(1);
+});
+
+test("closing the dialog without choosing anyone shares and copies nothing", async ({ page }) => {
+  await page.goto("/music/albums");
+  await page
+    .locator(".mus-content")
+    .getByRole("link", { name: /Soft Horizons/ })
+    .first()
+    .click();
+  await expect(heading(page, "Soft Horizons")).toBeVisible();
+  await choose(page, "Soft Horizons", "Share…");
+  const dialog = page.getByRole("dialog", { name: /^Share/ });
+  await expect(dialog.getByText(/^Sharing copies 5 songs/)).toBeVisible({ timeout: 30_000 });
+  // Back closes a dialog that fills a phone's screen, Escape one in the middle of a page.
+  if (isPhone(page)) await page.goBack();
+  else await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(heading(page, "Soft Horizons")).toBeVisible();
+  await expect(sharing(page)).toHaveCount(0);
+  for (const folder of await sharedFolders(page))
+    expect(await status(page, `${folder}list.ttl`)).toBe(404);
+});
+
+test("a friend's playlist is in the sidebar, plays, and gives a song to keep", async ({ page }) => {
+  test.slow();
+  await page.goto("/music");
+  await expect(page.locator(".mus-content").getByRole("heading").first()).toBeVisible({
+    timeout: 30_000,
+  });
+  const link = page
+    .getByRole("list", { name: "Shared with you", exact: true })
+    .getByRole("link", { name: "Songs for the road", exact: true });
+  const sidebar = page.getByRole("button", { name: "Toggle sidebar", exact: true });
+  if ((await sidebar.getAttribute("aria-expanded")) === "false") await sidebar.click();
+  await link.click();
+  await expect(heading(page, "Songs for the road")).toBeVisible();
+  await expect(page.locator(".mus-hero")).toContainText(/Shared by Maya/);
+  await expect(rows(page)).toHaveCount(4);
+  await accessible(page);
+  await play(page, rows(page).nth(1));
+  await expect(player(page)).toContainText("Two Lane Morning");
+  // Someone else's song has no heart: it isn't in this library.
+  await expect(page.getByRole("button", { name: /^(Like|Unlike) / })).toHaveCount(0);
+
+  await rows(page)
+    .nth(2)
+    .getByRole("button", { name: /^More actions for / })
+    .click();
+  await page.getByRole("menuitem", { name: "Add to my music", exact: true }).click();
+  await expect(page.getByText("Added 1 song.", { exact: true })).toBeVisible({ timeout: 60_000 });
+  await page.goto("/music/search?q=Rest%20Stop");
+  await expect(rows(page).filter({ hasText: "Rest Stop" })).toContainText("Echo Orchard");
+});
+
+test("a link from elsewhere asks first, then says what it found", async ({ page }) => {
+  const folder = (id: string) => `https://carol.example/music/shared/${id.padEnd(20, "0")}/`;
+  const list: SharedList = {
+    kind: "album",
+    name: "Porch recordings",
+    description: "",
+    order: ["one", "two"],
+    songs: [
+      { key: "one", title: "Crickets", artists: ["Carol"], album: "it", track: 1, audio: "a.mp3" },
+      { key: "two", title: "Rain on tin", artists: ["Carol"], album: "it", track: 2 },
+    ],
+    albums: [{ key: "it", title: "Porch recordings", artists: ["Carol"], year: 2025 }],
+  };
+  const body = await serializeMusic(writeList(folder("open"), list));
+  const asked: string[] = [];
+  const cors = { "access-control-allow-origin": "*", "access-control-expose-headers": "*" };
+  await page.route("https://carol.example/**", (route) => {
+    const url = route.request().url();
+    asked.push(url);
+    if (url === `${folder("open")}list.ttl`)
+      return route.fulfill({ contentType: "text/turtle", headers: cors, body });
+    if (url.startsWith(folder("down"))) return route.abort("connectionrefused");
+    return route.fulfill({ status: url.startsWith(folder("gone")) ? 404 : 403, headers: cors });
+  });
+  const open = async (id: string) => {
+    await page.goto(sharedHref(folder(id)));
+    await page.getByRole("button", { name: "Open", exact: true }).click();
+  };
+  await page.goto(sharedHref(folder("open")));
+  await expect(page.getByText(/carol\.example, which will see/)).toBeVisible();
+  expect(asked).toEqual([]);
+  await page.getByRole("button", { name: "Open", exact: true }).click();
+  await expect(heading(page, "Porch recordings")).toBeVisible();
+  await expect(page.locator(".mus-hero")).toContainText("Shared from carol.example");
+  await expect(page.getByText(/^1 song is still being copied/)).toBeVisible();
+  await expect(rows(page).nth(1)).toContainText("Still being copied");
+  expect(asked).toEqual([`${folder("open")}list.ttl`]);
+
+  // Kept in the sidebar until it is taken out.
+  await choose(page, "Porch recordings", "Keep in the sidebar");
+  await expect(page.getByText("“Porch recordings” is now in the sidebar")).toBeVisible();
+  await choose(page, "Porch recordings", "Remove from the sidebar");
+  await expect(page.getByText("Removed “Porch recordings” from the sidebar")).toBeVisible();
+
+  for (const [id, title] of [
+    ["private", "You can’t open this music"],
+    ["gone", "This music is no longer shared"],
+    ["down", "Couldn’t reach carol.example"],
+  ] as const) {
+    await open(id);
+    await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
+    await accessible(page);
+  }
+  await page.goto("/music/shared/not-an-address");
+  await expect(page.getByRole("heading", { name: "This link isn’t a shared list" })).toBeVisible();
+});
+
+test("a list that a friend stopped sharing says so", async ({ page }) => {
+  await page.goto(sharedHref(`${FRIENDS_ROOT}music/shared/this-one-was-ended/`));
+  await expect(page.getByRole("heading", { name: "This music is no longer shared" })).toBeVisible({
+    timeout: 30_000,
+  });
+  await page.getByRole("link", { name: "Go to your music", exact: true }).click();
+  await expect(page).toHaveURL(/\/music$/);
+});

@@ -460,6 +460,147 @@ describe("lists that are not there", () => {
   });
 });
 
+describe("details of copying", () => {
+  it("matches nothing before the folder says anything", async () => {
+    const pod = await library(1);
+    await share(pod, albumId);
+    const link = (await pod.links.load()).lists[albumId];
+    const wanted =
+      link && (await wantedList(await libraryOf(pod.http), storage, albumId, link.key));
+    if (!link || !wanted) throw new Error("Not shared");
+    expect(await matches(pod.http, storage, link, wanted.list)).toBe(false);
+  });
+  it("is complete when it is stopped after the last file, and not when one is missing", async () => {
+    for (const [ending, state] of [
+      ["the last", "complete"],
+      ["one of the last", "stopped"],
+    ] as const) {
+      const pod = await library(1);
+      await share(pod, albumId);
+      const stop = new AbortController();
+      const http: Http = async (input, init) => {
+        const file = method(init) === "PUT" && /-[0-9a-f]{32}\./u.test(String(input));
+        if (file && ending === "one of the last") {
+          stop.abort();
+          throw new TypeError("Failed to fetch");
+        }
+        const response = await pod.http(input, init);
+        // The description that names it is written without the signal.
+        if (method(init) === "PUT" && String(input).endsWith("list.ttl")) {
+          if ((await found(pod.http, await folderOf(pod, albumId))).playable) stop.abort();
+        }
+        return response;
+      };
+      expect((await run(http, albumId, { signal: stop.signal })).state, ending).toBe(state);
+    }
+  });
+  it("copies a file that the server gives no type by its name, and reports a refusal", async () => {
+    const pod = await library(1);
+    const folder = await share(pod, albumId);
+    let status = 503;
+    const http: Http = async (input, init) =>
+      String(input) === audioOf(1)
+        ? Object.defineProperty(
+            new Response(status === 200 ? new Blob(["x"]) : null, { status }),
+            "url",
+            {
+              value: audioOf(1),
+            },
+          )
+        : pod.http(input, init);
+    await expect(run(http, albumId)).rejects.toMatchObject({ status: 503 });
+    status = 200;
+    expect((await run(http, albumId)).state).toBe("complete");
+    expect((await found(pod.http, folder)).list?.songs[0]?.audio).toMatch(/\.mp3$/u);
+  });
+  it("leaves out a file that is no music, whatever its name says", async () => {
+    const pod = await library(1);
+    const odd = `${base}files/odd`;
+    await pod.put(odd, "?", "application/octet-stream");
+    const folder = await share(pod, albumId);
+    const http: Http = async (input, init) => {
+      const response = await pod.http(input, init);
+      if (!String(input).endsWith("owned.ttl") || !response.ok || method(init) !== "GET")
+        return response;
+      return new Response((await response.text()).replaceAll("private-name-1.mp3", "odd"), {
+        headers: response.headers,
+      });
+    };
+    expect(await run(http, albumId)).toMatchObject({ state: "complete", missing: 1 });
+    expect(await found(pod.http, folder)).toMatchObject({ playable: 0, broken: [], extra: [] });
+  });
+  it("finishes although cleaning up fails, and later deletes what it could not", async () => {
+    const pod = await library();
+    const id = pod.playlist.id;
+    const folder = await share(pod, id);
+    await run(pod.http, id);
+    const other = await share(pod, albumId);
+    await editPlaylist(pod.http, storage, pod.playlist, { kind: "remove", position: 1 });
+    const stuck: Http = async (input, init) =>
+      method(init) === "DELETE" ? new Response(null, { status: 500 }) : pod.http(input, init);
+    await expect(run(stuck, id)).rejects.toMatchObject({ status: 500 });
+    // Another list is none of its business.
+    expect((await run(pod.http, albumId)).state).toBe("complete");
+    expect((await found(pod.http, folder)).extra).toHaveLength(2);
+    expect((await run(pod.http, id)).state).toBe("complete");
+    expect((await found(pod.http, folder)).extra).toEqual([]);
+    expect(await found(pod.http, other)).toMatchObject({ playable: 4, broken: [], extra: [] });
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 2 * 60 * 60_000);
+    let reads = 0;
+    const flaky: Http = async (input, init) =>
+      String(input).endsWith("list.ttl") && ++reads === 2
+        ? new Response(null, { status: 500 })
+        : pod.http(input, init);
+    expect((await run(flaky, id)).state).toBe("complete");
+    expect(reads).toBe(2);
+  });
+  it("changes nothing when it is started or prepared for something that has just ended", async () => {
+    const pod = await library(1);
+    await share(pod, albumId);
+    const before = await pod.links.load();
+    expect(await startSharing(albumId, pod.links)).toEqual(before.lists[albumId]);
+    // Another device ends the sharing while this one makes the folder.
+    const id = pod.playlist.id;
+    let ended = false;
+    const http: Http = async (input, init) => {
+      const response = await pod.http(input, init);
+      if (!ended && method(init) !== "GET" && /shared\/[^/]{16,}\/$/u.test(String(input))) {
+        ended = true;
+        await pod.links.change(id, (link) => link && { ...link, ending: true });
+      }
+      return response;
+    };
+    await prepareSharing(id, place({ links: sharingStore(http, storage) }, http));
+    expect(ended).toBe(true);
+    expect((await pod.links.load()).lists[id]?.ready).toBeUndefined();
+  });
+  it("keeps an entry that another device made anew while this one ended or moved the old", async () => {
+    const pod = await library(1);
+    const folder = await share(pod, albumId);
+    const link = (await pod.links.load()).lists[albumId];
+    if (!link) throw new Error("Not shared");
+    const anew = { ...link, folder: "b".repeat(32) };
+    const http: Http = async (input, init) => {
+      const response = await pod.http(input, init);
+      if (method(init) === "DELETE" && String(input) === folder)
+        await pod.links.change(albumId, () => anew);
+      return response;
+    };
+    await endSharing(albumId, place(pod, http));
+    expect((await pod.links.load()).lists[albumId]?.folder).toBe(anew.folder);
+    const links = {
+      ...pod.links,
+      change: async (...args: Parameters<typeof pod.links.change>) => {
+        const changed = await pod.links.change(...args);
+        if (args[0] === "moved") await pod.links.change(albumId, () => link);
+        return changed;
+      },
+    };
+    await moveSharing(albumId, "moved", links);
+    expect((await pod.links.load()).lists[albumId]?.folder).toBe(link.folder);
+  });
+});
+
 describe("the settings file", () => {
   it("remembers opened lists, the latest first, and forgets them", async () => {
     const { links } = await library(1);
@@ -576,6 +717,47 @@ describe("what will be copied", () => {
     const wanted = await wantedList(bare, storage, albumId, "key-of-this-list");
     expect(wanted).toMatchObject({ unplayable: 2, list: { songs: [], name: "Fictional Skies" } });
     expect(await wantedList(bare, storage, `${base}none`, "key")).toBeUndefined();
+  });
+  it("names songs, albums and artists that the library only knows as text, or not at all", async () => {
+    const pod = await library(1);
+    const url = `${base}tracks/loose.ttl`;
+    const schema = "https://schema.org/";
+    await pod.put(
+      url,
+      `<#a> a <${schema}MusicRecording>; <${schema}name> "Loose";
+         <${schema}byArtist> "Somebody"; <${schema}inAlbum> "Tape";
+         <${schema}contentUrl> <${audioOf(1)}> .
+       <#b> a <${schema}MusicRecording>; <${schema}contentUrl> <${audioOf(1)}> .
+       <#c> a <${schema}MusicRecording>; <${schema}inAlbum> <#tape>;
+         <${schema}contentUrl> <${audioOf(1)}> .
+       <#tape> a <${schema}MusicAlbum>; <${schema}name> "Demo tape";
+         <${schema}byArtist> "Somebody" .`,
+      "text/turtle",
+    );
+    const list = await createPlaylist(pod.http, storage, "loose", "Loose ends", "", [
+      `${url}#a`,
+      `${url}#b`,
+      `${url}#c`,
+    ]);
+    const now = await libraryOf(pod.http);
+    const wanted = await wantedList(now, storage, list.id, "key-of-this-list");
+    expect(wanted?.list.songs.map(({ title }) => title)).toEqual([
+      "Loose",
+      expect.any(String),
+      expect.any(String),
+    ]);
+    expect(wanted?.list.albums).toContainEqual(
+      expect.objectContaining({ title: "Demo tape", artists: ["Somebody"] }),
+    );
+    for (const { year } of wanted?.list.albums ?? []) expect(year).toBeUndefined();
+    const inferred = now.albums.find(({ id }) => id.includes("inferred"));
+    const bare = {
+      ...now,
+      albums: now.albums.map((album) => ({ ...album, tracks: [] })),
+    };
+    const album = await wantedList(bare, storage, inferred?.id as string, "key-of-this-list");
+    expect(album).toMatchObject({ unplayable: 0, list: { kind: "album", songs: [], order: [] } });
+    expect(album?.list.albums).toHaveLength(1);
   });
   it("does not take a playlist's unknown songs or covers from elsewhere", async () => {
     const pod = await library(2);

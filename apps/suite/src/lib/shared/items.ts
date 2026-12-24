@@ -8,6 +8,7 @@ import {
   sharedItemName,
 } from "@jeswr/suite-sdk/shared";
 import type { DrivePreferences } from "@/apps/drive/state/prefs";
+import { sharedHref, sharedListPod } from "@/apps/music/lib/shared/address";
 import { encodeRef } from "@/lib/refs";
 import { isDemoAddress } from "../demo-pod/constants";
 import { ANNOUNCED_QUERY } from "./announced";
@@ -31,6 +32,9 @@ export function openedSharedItems(entries: DrivePreferences["openedShared"]): Sh
 }
 /** Use the apps' existing encoded resource reference routes. */
 export function sharedItemHref(item: SharedItem, storageUrl?: string): string {
+  // Music asks before it contacts another server, and its address says what it is.
+  if (sharedListPod(item.url) && !(storageUrl && isWithinPodScope(storageUrl, item.url)))
+    return sharedHref(item.url);
   const { href } = resolveSuiteResource(
     {
       url: item.url,

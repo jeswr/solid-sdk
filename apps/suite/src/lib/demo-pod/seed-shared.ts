@@ -40,6 +40,14 @@ export async function seedShared(now: number): Promise<DemoSeedFile[]> {
       "Viewer",
       5,
     ],
+    [
+      "music",
+      `${FRIENDS_ROOT}music/shared/songs-for-the-road/`,
+      "Songs for the road",
+      "maya",
+      "Viewer",
+      6,
+    ],
     ["calendar", `${FRIENDS_ROOT}calendar/work.ttl`, "Team calendar", "sam", "Viewer", 4],
   ] as const) {
     const path = `inbox/shared-${id}.ttl`;

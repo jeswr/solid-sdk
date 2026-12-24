@@ -4,6 +4,7 @@ import { createPodScopedFetch, podScopedUrl } from "@jeswr/guarded-fetch";
 import { mapConcurrent } from "@/lib/parallel";
 import { listContainer } from "../../../drive/lib/model/drive";
 import type { Library, MusicTrack } from "../data/library";
+import type { LibraryAlbum } from "../library";
 import { S } from "../model/vocab";
 import {
   albumOrder,
@@ -52,7 +53,7 @@ export async function wantedList(
   const byId = new Map(library.tracks.map((track) => [track.id, track]));
   const all = playlist
     ? playlist.tracks.flatMap((track) => byId.get(track) ?? [])
-    : ((album?.tracks ?? []) as readonly MusicTrack[]);
+    : ((album as LibraryAlbum).tracks as readonly MusicTrack[]);
   const own = (url: string | undefined) =>
     url === undefined ? undefined : podScopedUrl(storage, url, { allowRoot: false });
   const playable = all.filter(({ contentUrl }) => own(contentUrl)).slice(0, LIST_LIMITS.songs);

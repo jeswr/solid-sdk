@@ -7,6 +7,7 @@ import { createPodScopedFetch } from "@jeswr/guarded-fetch";
 import { mapConcurrent } from "@/lib/parallel";
 import { LyricsError, parseLrc } from "../lyrics";
 import { type SongDetails, songDetails } from "../metadata/details";
+import type { AudioMetadata } from "../metadata/metadata";
 import {
   type CoverImage,
   extractAudioCover,
@@ -33,6 +34,8 @@ export interface MusicFile {
   /** Where the file already is in the pod: it is linked, not copied. */
   readonly url?: string;
   read(): Promise<ArrayBuffer>;
+  /** What is known about the song without looking into the file, and comes before its tags. */
+  readonly tags?: Partial<AudioMetadata>;
   /** The .lrc file beside it. */
   readonly lyrics?: (() => Promise<string>) | undefined;
   /** The picture of its folder, for a file that holds none. */
@@ -111,7 +114,7 @@ async function readTags(file: MusicFile) {
   });
   // Every playable file has a length, except some recordings that a browser made itself.
   if (!metadata.duration && !/webm|ogg/u.test(file.type)) throw new UnreadableFileError();
-  return metadata;
+  return { ...metadata, ...file.tags };
 }
 
 /** A song whose files are in the pod, waiting for its place in the library. */

@@ -29,6 +29,7 @@ export function useDeletePlaylist() {
     router.push("/music/playlists");
     const undo = await deleting;
     if (undo) offer(`Deleted “${name}”`, undo);
+    return Boolean(undo);
   }
   return {
     playlist: (playlist: MusicPlaylist) => finish(playlist.name, music.remove(playlist)),

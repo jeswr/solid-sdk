@@ -31,7 +31,7 @@ import {
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { useRoutePathname } from "@/lib/route-params";
-import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
+import { type PodSession, PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
 import { DOWNLOADED } from "../lib/collections";
 import { playlistHref } from "../lib/navigation";
@@ -39,10 +39,13 @@ import { smartId } from "../lib/smart/saved";
 import { DownloadsProvider } from "../state/downloads-context";
 import { MusicProvider, useMusic } from "../state/music-context";
 import { PlayerProvider } from "../state/player-context";
+import { SharingProvider } from "../state/sharing-context";
 import { useMusicSearchItems } from "../state/use-search-items";
 import { AddingStatus, AddMenu, AddMusicProvider } from "./add-files";
 import { MusicPlayer } from "./player";
 import { CreatePlaylist } from "./playlist-dialogs";
+import { SharedWithYou } from "./shared-with-you";
+import { CopyingStatus } from "./sharing-status";
 
 const navigation = [
   ["Home", "/music", House],
@@ -53,7 +56,7 @@ const navigation = [
   ["Liked songs", "/music/liked", Heart],
   ["History", "/music/history", History],
 ] as const;
-function Sidebar() {
+function Sidebar({ session }: { session: PodSession }) {
   const pathname = useRoutePathname();
   const music = useMusic();
   const downloaded = music.snapshot?.downloaded?.size
@@ -109,6 +112,7 @@ function Sidebar() {
           </li>
         ))}
       </ul>
+      <SharedWithYou session={session} />
       <div className="mus-sidebar-foot">
         <Settings />
       </div>
@@ -152,7 +156,7 @@ function Settings() {
     </Dialog>
   );
 }
-function Chrome({ children }: { children: ReactNode }) {
+function Chrome({ session, children }: { session: PodSession; children: ReactNode }) {
   const pathname = useRoutePathname();
   const music = useMusic();
   useMusicSearchItems();
@@ -160,7 +164,7 @@ function Chrome({ children }: { children: ReactNode }) {
     <AppFrame
       app="music"
       flush
-      sidebar={<Sidebar />}
+      sidebar={<Sidebar session={session} />}
       search={{
         placeholder: "Search in Music",
         action: "/music/search",
@@ -171,6 +175,7 @@ function Chrome({ children }: { children: ReactNode }) {
       <div className="mus-frame-body">
         <div className="mus-content">
           <AddingStatus />
+          <CopyingStatus />
           {music.snapshot?.offline && (
             <p role="status" className="mus-offline">
               <CloudOff size={16} aria-hidden="true" />
@@ -225,9 +230,11 @@ function SessionGate({ children }: { children: ReactNode }) {
     >
       <MusicProvider session={state.session}>
         <PlayerProvider session={state.session}>
-          <AddMusicProvider>
-            <Chrome>{children}</Chrome>
-          </AddMusicProvider>
+          <SharingProvider session={state.session}>
+            <AddMusicProvider>
+              <Chrome session={state.session}>{children}</Chrome>
+            </AddMusicProvider>
+          </SharingProvider>
         </PlayerProvider>
       </MusicProvider>
     </DownloadsProvider>

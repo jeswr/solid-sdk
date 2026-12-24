@@ -56,6 +56,9 @@ import { type PreferencesSnapshot, preferencesStore } from "../lib/data/preferen
 import { type ScrobblePlan, saveScrobbles } from "../lib/data/scrobbles";
 import { ShownError } from "../lib/errors";
 import { type MusicDocument, MusicWriteError, type Playback } from "../lib/model";
+import { sharedRoot } from "../lib/shared/address";
+import { sharingStore } from "../lib/shared/links";
+import { moveSharing } from "../lib/shared/sharing";
 import { type SavedSmartPlaylist, type SmartSnapshot, smartStore } from "../lib/smart/saved";
 import { useDownloads } from "./downloads-context";
 
@@ -366,6 +369,9 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
       },
     );
     const unsubscribe = session.subscribe((url) => {
+      // Copies for other people are no news about the library.
+      if (url.startsWith(sharedRoot(session.storageUrl)) || url.endsWith("/music/sharing.json"))
+        return;
       if (
         url.startsWith(musicRoot(session.storageUrl)) ||
         url.startsWith(new URL("integrations/spotify/", session.storageUrl).href)
@@ -839,6 +845,12 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
         (snapshot) => snapshot,
         async ({ library }) => {
           now = await editAlbum(session.fetch, session.storageUrl, library, id, details);
+          // People who can open the album can open the one that it has become. If this fails, the
+          // sharing ends with the album that is gone.
+          if (now !== id)
+            await moveSharing(id, now, sharingStore(session.fetch, session.storageUrl)).catch(
+              () => {},
+            );
         },
         "Album details saved",
       );
