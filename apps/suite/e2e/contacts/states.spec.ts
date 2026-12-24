@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
-import { expect } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import {
   accessible,
   contactCount,
@@ -50,7 +50,8 @@ test("empty search can be cleared without losing the selected label", async ({ p
   await accessible(page);
 });
 
-test("unreachable pod shows an accessible error and Retry recovers the list", async ({ page }) => {
+/** Contacts, opened while the pod can't be reached and with nothing saved on this device. */
+async function openUnreachable(page: Page) {
   await openContacts(page);
   // The demo fetch checks navigator.onLine. Keep the app server reachable while
   // making its pod transport fail on a fresh load, without a production test hook.
@@ -75,6 +76,21 @@ test("unreachable pod shows an accessible error and Retry recovers the list", as
   const list = page.getByRole("region", { name: "All contacts", exact: true });
   const error = list.getByRole("alert");
   await expect(error.getByRole("heading", { name: "Can't reach your storage" })).toBeVisible();
+  return { list, error };
+}
+
+test("contacts load by themselves when the connection returns", async ({ page }) => {
+  const { error } = await openUnreachable(page);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "onLine", { configurable: true, get: () => true });
+    window.dispatchEvent(new Event("online"));
+  });
+  await expect(contactCount(page)).toHaveText("40 contacts");
+  await expect(error).toBeHidden();
+});
+
+test("unreachable pod shows an accessible error and Retry recovers the list", async ({ page }) => {
+  const { list, error } = await openUnreachable(page);
   await expect(error).toContainText(
     "We couldn't load your contacts. Check your connection and try again.",
   );
@@ -93,9 +109,9 @@ test("unreachable pod shows an accessible error and Retry recovers the list", as
   await expect(page.getByRole("status", { name: "Loading contacts" })).toBeHidden();
   await expect(error.getByRole("heading", { name: "Can't reach your storage" })).toBeVisible();
   await expect(retry).toBeVisible();
+  // Without the browser's "online" event, which would load the list before Retry is pressed.
   await page.evaluate(() => {
     Object.defineProperty(navigator, "onLine", { configurable: true, get: () => true });
-    window.dispatchEvent(new Event("online"));
   });
   await retry.press("Enter");
   await expect(contactCount(page)).toHaveText("40 contacts");
