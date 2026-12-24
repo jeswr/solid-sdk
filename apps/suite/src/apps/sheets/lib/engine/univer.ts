@@ -88,6 +88,7 @@ import { workbookToCsv } from "../univer-spike/workbook";
 import { LIMITS } from "../xlsx/common";
 import { renameSheetReferences } from "../xlsx/sheet-refs";
 import { NUMBER_FORMATS, sheetCommand } from "./commands";
+import { followDateOrder } from "./date-order";
 import { SHEET_FUNCTIONS } from "./functions";
 import { viewOnlyMessages } from "./messages";
 import {
@@ -518,6 +519,7 @@ export const mountUniver: MountEngine = async (container, options) => {
     }
   });
   const interceptors = injector.get(SheetInterceptorService);
+  const stopDateOrder = followDateOrder(interceptors);
   const formulasOf = (sheet: ReturnType<typeof workbook.getActiveSheet>) => {
     const found: SortFormula[] = [];
     const name = sheet.getSheetName();
@@ -1385,6 +1387,7 @@ export const mountUniver: MountEngine = async (container, options) => {
     },
     dispose() {
       disposed = true;
+      stopDateOrder();
       collaboration?.dispose();
       ++generation;
       subscription.dispose();

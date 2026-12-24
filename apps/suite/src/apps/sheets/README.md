@@ -23,6 +23,10 @@ focus lands outside the grid, and when the tab is hidden or the editor closes. A
 closed tab asks first while a save is outstanding. Escape still cancels. The header says "Not
 saved yet" while a cell holds such text.
 
+Dates typed or pasted as numbers are read in the order of the reader's language and region
+(`lib/engine/date-order.ts`): 12/01/2026 is 12 January in Britain and 1 December in the United
+States. A cell that already shows a date the other way round keeps its own order when edited.
+
 The Data menu sorts by a column, A–Z or Z–A, with an optional header row. The dialog starts on
 the whole table around the selection; "Only these cells" says that the cells beside them stay
 where they are. Rows at the bottom whose formulas add up the rows above stay there. Moved
