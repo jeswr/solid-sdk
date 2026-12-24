@@ -175,7 +175,11 @@ export function createPageCache(options: PageCacheOptions): PageCache {
   const boundary = createSolidBackend({ root: options.storageRoot, fetch: transport });
   const meta = async () => {
     check();
-    opening ??= MetadataStore.open(options.webId, options.indexedDB);
+    if (!opening) {
+      opening = MetadataStore.open(options.webId, options.indexedDB);
+      // Checks that outlast the app open it as well as requests do.
+      rest();
+    }
     const store = await opening;
     check();
     return store;

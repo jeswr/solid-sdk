@@ -311,6 +311,8 @@ jobs:
           SUITE_CSS_VERSION: ${{ matrix.css }}
           SUITE_CSS_ACCESS: ${{ matrix.access }}
           SUITE_CSS_PODS: ${{ matrix.pods }}
+          # The live journeys on a phone's screen, with touch.
+          SUITE_E2E_PHONE: ${{ matrix.phone }}
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/results.json
         run: |
           args=()

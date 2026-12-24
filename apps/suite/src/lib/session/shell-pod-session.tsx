@@ -77,7 +77,11 @@ export function ShellPodSessionProvider({
     [],
   );
   const nativeCache = useRef<
-    (ReturnType<typeof openNativePodCache> & { version: number }) | undefined
+    | (ReturnType<typeof openNativePodCache> & {
+        version: number;
+        sessionVersion: AccountsContextValue["sessionVersion"];
+      })
+    | undefined
   >(undefined);
   const nativeListeners = useRef(new Set<(url: string) => void>());
   const savedOnly = useSavedOnly(accounts);
@@ -131,9 +135,12 @@ export function ShellPodSessionProvider({
       if (!usable(sending)) throw new Error("Sign in to continue");
       return response;
     };
-    const send = coalesceReads((input, init) =>
-      (nativeCache.current?.cache.fetch ?? authenticatedFetch)(input, init),
-    );
+    const send = coalesceReads((input, init) => {
+      // The cache of an account left behind stays here until another replaces it, and the demo has
+      // none of its own.
+      const own = nativeCache.current?.version === version ? nativeCache.current : undefined;
+      return (own?.cache.fetch ?? authenticatedFetch)(input, init);
+    });
     const fetch: typeof globalThis.fetch = async (input, init) => {
       const sending = maySend(init);
       if (!usable(sending)) throw new Error("Sign in to continue");
@@ -234,7 +241,11 @@ export function ShellPodSessionProvider({
       latest.current.active === account &&
       latest.current.isActiveAccount(account.id, accounts.sessionVersion);
     // The same session's cache from before a Suspense boundary hid this tree for a while.
-    const earlier = nativeCache.current?.version === version ? nativeCache.current : undefined;
+    const last = nativeCache.current;
+    const earlier =
+      last?.version === version && last.sessionVersion === accounts.sessionVersion
+        ? last
+        : undefined;
     const opened = openNativePodCache({
       webId: account.webId,
       storageRoot: account.storageUrl,
@@ -255,7 +266,7 @@ export function ShellPodSessionProvider({
           for (const listener of nativeListeners.current) listener(event.url);
       },
     });
-    nativeCache.current = { ...opened, version };
+    nativeCache.current = { ...opened, version, sessionVersion: accounts.sessionVersion };
     const start = () => {
       if (usable()) void opened.cache.start().catch(() => {});
     };

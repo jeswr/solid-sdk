@@ -6,7 +6,7 @@
 import type { Page } from "@playwright/test";
 import { strToU8, zipSync } from "fflate";
 import { markKnownGap } from "./known-gaps";
-import { expect, settled, sheetCsv, test } from "./people";
+import { expect, PHONE, settled, sheetCsv, test } from "./people";
 
 test.beforeEach(() => markKnownGap(test.info()));
 
@@ -77,6 +77,7 @@ test("Sheets keeps a spreadsheet, and search finds its cells", async ({ page }) 
   await page.goto("/sheets");
   await expect(main(page).getByText("Untitled spreadsheet").first()).toBeVisible();
   // Search reads the cells from the server; the list knows only the name.
+  if (PHONE) await page.locator("button[data-global-search]").click();
   await page.locator("input[data-global-search]").fill("compost");
   const found = page.getByRole("option", { name: /Untitled spreadsheet/ }).first();
   await expect(found).toContainText("Compost", { timeout: 20_000 });
@@ -107,9 +108,10 @@ test("Whiteboard keeps a board", async ({ page }) => {
   const shapes = page.locator(".wb-svg > g > *:not(.wb-selection)");
   await expect(shapes).toHaveCount(0);
   const canvas = (await page.locator(".wb-svg").boundingBox()) as { x: number; y: number };
-  await page.mouse.move(canvas.x + 420, canvas.y + 200);
+  const left = canvas.x + (PHONE ? 100 : 420);
+  await page.mouse.move(left, canvas.y + 200);
   await page.mouse.down();
-  await page.mouse.move(canvas.x + 580, canvas.y + 300, { steps: 4 });
+  await page.mouse.move(left + 160, canvas.y + 300, { steps: 4 });
   await page.mouse.up();
   await expect(shapes).toHaveCount(1);
   await expect(page.getByText("Saved", { exact: true }).first()).toBeVisible();
@@ -158,7 +160,8 @@ test("Photos keeps an uploaded photo", async ({ page }) => {
 test("Calendar keeps an event", async ({ page }) => {
   await page.goto("/calendar/month?d=2027-01-01");
   await main(page).getByRole("link", { name: "New event", exact: true }).click();
-  const popover = page.getByRole("dialog");
+  // A phone opens the form as a page.
+  const popover = PHONE ? main(page) : page.getByRole("dialog");
   await popover.getByLabel("Title", { exact: true }).fill("Plant sale");
   await popover.getByRole("button", { name: "Create calendar", exact: true }).click();
   const create = page.getByRole("dialog", { name: "Create calendar", exact: true });
@@ -166,9 +169,11 @@ test("Calendar keeps an event", async ({ page }) => {
   await create.getByRole("button", { name: "Create", exact: true }).click();
   await expect(popover.getByRole("combobox", { name: "Calendar" })).toContainText("Garden");
   await popover.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(main(page).getByText("Plant sale").first()).toBeVisible();
+  // A phone's month shows dots; the chosen day lists what is on it.
+  const event = main(page).getByText("Plant sale").filter({ visible: true }).first();
+  await expect(event).toBeVisible();
   await reload(page);
-  await expect(main(page).getByText("Plant sale").first()).toBeVisible();
+  await expect(event).toBeVisible();
 });
 
 // The server describes its storage above each pod, and the check for a private folder used to
@@ -196,7 +201,12 @@ test("Connect puts a Google Takeout calendar where Calendar shows it", async ({ 
     timeout: 45_000,
   });
   await reload(page, "/calendar/month?d=2027-01-01");
-  await expect(page.getByRole("checkbox", { name: "Show Village hall calendar" })).toBeVisible();
+  if (PHONE)
+    await main(page)
+      .getByRole("button", { name: /January 15/ })
+      .click();
+  else
+    await expect(page.getByRole("checkbox", { name: "Show Village hall calendar" })).toBeVisible();
   await main(page)
     .getByRole("button", { name: /^Barn dance,/ })
     .first()

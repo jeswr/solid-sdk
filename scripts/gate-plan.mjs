@@ -100,7 +100,11 @@ export function deliveryJobs({ full, suite, relay, changed }) {
   const config = "playwright.config.ts";
   const css = "playwright.css.config.ts";
   const live = "playwright.live.config.ts";
-  const liveJourneys = { name: "suite-live", config: live };
+  const liveJourneys = [
+    { name: "suite-live", config: live },
+    // The same journeys on a phone's screen with touch, which many people use for everything.
+    { name: "suite-live-phone", config: live, phone: "1" },
+  ];
   if (full) {
     // A fresh server per project keeps CSS account state local to one viewport and theme.
     for (const width of [375, 768, 1280]) {
@@ -115,7 +119,7 @@ export function deliveryJobs({ full, suite, relay, changed }) {
     // The same journeys on the other servers people keep pods on (e2e/live/known-gaps.ts lists
     // what is expected to fail where).
     rows.push(
-      liveJourneys,
+      ...liveJourneys,
       { name: "suite-live-acp", config: live, access: "acp" },
       { name: "suite-live-subdomain", config: live, pods: "subdomain" },
       { name: "suite-live-css8", config: live, css: "8" },
@@ -155,7 +159,7 @@ export function deliveryJobs({ full, suite, relay, changed }) {
       },
       // Every app's journey, sign-up and sharing on a real server. The shell-css scenarios run
       // nightly: they need `next dev`, so they are slower and prove less about a deployment.
-      liveJourneys,
+      ...liveJourneys,
       // The other access-control system, over the ways an account can be set up.
       {
         name: "suite-live-acp",

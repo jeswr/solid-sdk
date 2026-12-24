@@ -65,7 +65,7 @@ it("records nested Playwright cases, fixmes and dynamic skips without raw login 
 });
 
 it("rejects a partially skipped PR smoke set", () => {
-  for (const name of ["suite-smoke", "suite-live", "suite-live-acp"])
+  for (const name of ["suite-smoke", "suite-live", "suite-live-phone", "suite-live-acp"])
     expect(report(name, browser(passed, skipped))).toMatchObject({
       status: 1,
       executed: 1,

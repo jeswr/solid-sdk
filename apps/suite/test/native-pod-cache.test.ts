@@ -199,6 +199,21 @@ it("opens without a network on what was read before, sends no change, and reads 
   stop();
 });
 
+// The demo keeps no cache, and once went through the one of the account before it, which refuses.
+it("reads and saves in the demo after switching to it from an account", async () => {
+  const mounted = await mount(tree(accounts()));
+  await session().fetch(url);
+  const demo: SuiteAccount = { ...bob, id: "demo", kind: "demo", name: "Demo" };
+  const value = accounts(demo);
+  await mounted.render(tree(value));
+  expect(session().mode).toBe("demo");
+  expect(await (await session().fetch(`${demo.storageUrl}doc`)).text()).toBe("private body");
+  expect((await session().fetch(`${demo.storageUrl}doc`, { method: "PUT", body: "x" })).ok).toBe(
+    true,
+  );
+  expect(value.fetch).toHaveBeenCalledTimes(2);
+});
+
 it("tries a save again after the app closed, once the network is back and access is unchanged", async () => {
   const online = vi.spyOn(navigator, "onLine", "get");
   const rules = `${url}.acl`;

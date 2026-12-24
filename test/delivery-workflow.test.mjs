@@ -26,6 +26,7 @@ describe("delivery plan", () => {
     expect(suite.map(({ name }) => name)).toEqual([
       "suite-smoke",
       "suite-live",
+      "suite-live-phone",
       "suite-live-acp",
       "tasks-css",
     ]);
@@ -56,7 +57,7 @@ describe("delivery plan", () => {
   });
 
   it("keeps whole regression files, welcome, shell and real CSS in bounded PR runs", () => {
-    const [demo, live, acp] = plan({ suite: true });
+    const [demo, live, phone, acp] = plan({ suite: true });
     expect(demo.config).toBe("playwright.config.ts");
     expect(demo.project).toBe("1280-light");
     for (const file of [
@@ -74,7 +75,8 @@ describe("delivery plan", () => {
       expect(existsSync(new URL(`../apps/suite/${spec}`, import.meta.url)), spec).toBe(true);
     // Every live journey runs: unfiltered, against its own production build.
     expect(live).toEqual({ name: "suite-live", config: "playwright.live.config.ts" });
-    expect(plan({ full: true })).toContainEqual(live);
+    expect(phone).toEqual({ ...live, name: "suite-live-phone", phone: "1" });
+    for (const row of [live, phone]) expect(plan({ full: true })).toContainEqual(row);
     // The other access-control system runs the account set-ups only.
     expect(acp).toMatchObject({ access: "acp", specs: "e2e/live/accounts.spec.ts" });
     expect(existsSync(new URL(`../apps/suite/${acp.specs}`, import.meta.url))).toBe(true);
@@ -83,7 +85,9 @@ describe("delivery plan", () => {
   it("runs every live journey nightly on each kind of server", () => {
     const rows = plan({ full: true }).filter(({ name }) => name.startsWith("suite-live"));
     expect(
-      rows.map(({ css = "7", access = "wac", pods = "suffix" }) => [css, access, pods]),
+      rows
+        .filter(({ phone }) => !phone)
+        .map(({ css = "7", access = "wac", pods = "suffix" }) => [css, access, pods]),
     ).toEqual([
       ["7", "wac", "suffix"],
       ["7", "acp", "suffix"],
@@ -97,6 +101,7 @@ describe("delivery plan", () => {
       ["SUITE_CSS_VERSION", "css"],
       ["SUITE_CSS_ACCESS", "access"],
       ["SUITE_CSS_PODS", "pods"],
+      ["SUITE_E2E_PHONE", "phone"],
     ])
       expect(browser.env[variable]).toBe(`\${{ matrix.${key} }}`);
   });

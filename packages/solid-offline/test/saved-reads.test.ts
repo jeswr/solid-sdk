@@ -795,6 +795,20 @@ it('hears of what a closed app was still saving, and rests until something is tr
   expect(await (await h.away().fetch(url)).text()).toBe('again');
 });
 
+it('lets go again after a check that outlasts a closed app', async () => {
+  const h = phone();
+  h.pod.set(url, { body: 'old' });
+  const cache = h.open();
+  await cache.fetch(url);
+  const rested = vi.fn();
+  cache.retire(30_000, rested);
+  await vi.advanceTimersByTimeAsync(30_000);
+  await cache.resync();
+  expect(rested).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(rested).toHaveBeenCalledTimes(2);
+});
+
 it('never cuts off a save that is slower than the time a closed app gets', async () => {
   const h = phone();
   const cache = h.open();
