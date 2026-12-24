@@ -97,14 +97,33 @@ function sampleCopy({ names }: ReplacementLoss, service: string) {
     remove: "Remove the examples",
   };
 }
-export function addedCopy(count: number, domain: string): string {
-  return `Added ${count} ${count === 1 ? "item" : "items"} to ${domain}`;
+const counted = (count: number) =>
+  `${count.toLocaleString("en-GB")} ${count === 1 ? "item" : "items"}`;
+/** What an import did with the items in a file. */
+export interface ItemCounts {
+  readonly added: number;
+  readonly updated: number;
+  readonly already: number;
+}
+/** The one thing to say first about a finished import. */
+export function resultCopy({ added, updated, already }: ItemCounts, place: string): string {
+  if (added) return `Added ${counted(added)} to ${place}`;
+  if (updated) return `Updated ${counted(updated)} in ${place}`;
+  return already ? "You already have all of this" : "There was nothing to add";
+}
+/** The rest of the count, for what the first sentence leaves out. */
+export function restCopy({ added, updated, already }: ItemCounts): string[] {
+  const rest = [];
+  if (added && updated)
+    rest.push(`${counted(updated)} you already had ${updated === 1 ? "was" : "were"} updated`);
+  if ((added || updated) && already)
+    rest.push(`${counted(already)} ${already === 1 ? "was" : "were"} already there`);
+  return rest;
 }
 export function skippedCopy(count: number): string {
-  if (!count) return "";
-  return count === 1
-    ? "1 item couldn't be read and was skipped"
-    : `${count} items couldn't be read and were skipped`;
+  return count
+    ? `${counted(count)} couldn't be read and ${count === 1 ? "was" : "were"} skipped`
+    : "";
 }
 export function progressCopy(count: number, total?: number, collection = "items"): string {
   return total === undefined

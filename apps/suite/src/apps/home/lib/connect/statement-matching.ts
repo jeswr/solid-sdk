@@ -192,7 +192,7 @@ async function sourceReferences(
   if (!response.ok) throw new Error(`The statement could not be read (${response.status}).`);
   const text = await response.text();
   try {
-    if (source.endsWith(".ofx")) 
+    if (source.endsWith(".ofx"))
       return importOfx(text).map(
         ({ externalId, accountId }) => externalId && { id: externalId, bankAccount: accountId },
       );

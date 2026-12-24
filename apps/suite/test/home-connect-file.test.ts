@@ -11,6 +11,7 @@ import {
 } from "../../../packages/pod-connectors/test/export-samples";
 import { demoResources } from "../src/apps/home/lib/connect/connection-state";
 import { takePendingFile } from "../src/apps/home/lib/connect/pending-file";
+import { statementAccounts } from "../src/apps/home/lib/connect/statement";
 import { createConnectorPreferences } from "../src/apps/home/state/connectors";
 import { saveCategories } from "../src/apps/money/lib/data/categories";
 import { allTransactions } from "../src/apps/money/lib/data/ledger";
@@ -220,7 +221,20 @@ describe("adding a bank statement", () => {
     await click(button(host, "Add 2 transactions"));
     await headingBecomes(host, "Added 2 items to Money");
     expect((await allTransactions(session)).length).toBe(before + 2);
-    expect(host.textContent).not.toContain("opens on this month");
+    // Money starts at this month, so the link opens the days that were added.
+    const link = host.querySelector<HTMLAnchorElement>(".hm-connect-actions a");
+    expect(link?.textContent).toBe("Open Money");
+    const [pathname, search] = String(link?.getAttribute("href")).split("?");
+    expect(pathname).toBe("/money/transactions");
+    const account = (await statementAccounts(session, "2026-12-24")).find(
+      ({ label }) => label === "Tea money",
+    );
+    expect(Object.fromEntries(new URLSearchParams(search))).toEqual({
+      period: "custom",
+      from: "2026-01-02",
+      to: "2026-01-03",
+      account: account?.id,
+    });
     // Chosen by mistake: one press takes it all back, and the file can be added again.
     await click(button(host, "Undo this import"));
     await headingBecomes(host, "Import undone");
@@ -393,7 +407,7 @@ describe("GitHub with an access key", () => {
     await click(button(host, "Sync again"));
     service.fetch = answers("example", [repo(5, "garden")]);
     await submit(host, Token);
-    await headingBecomes(host, /^Added/);
+    await headingBecomes(host, "You already have all of this");
     expect(await text()).toContain("secret-shed");
     const before = await text();
     await click(button(host, "Sync again"));

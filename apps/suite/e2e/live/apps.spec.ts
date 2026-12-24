@@ -227,7 +227,7 @@ tx-1,${today},12:00:00,Card payment,Seed merchant,,Shopping,-5.25,GBP,-5.25,GBP
   await dropped(page, "statement.csv", statement);
   await button(page, "Add 1 transaction").click();
   await expect(
-    page.getByRole("heading", { name: "You already have everything in this file" }),
+    page.getByRole("heading", { name: "You already have all of this" }),
   ).toBeVisible();
 });
 
