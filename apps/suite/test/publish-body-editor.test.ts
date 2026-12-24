@@ -2,7 +2,7 @@
 // AUTHORED-BY Claude Opus 5.6
 // The editor itself: what pasted HTML becomes, and what copying gives back.
 import { Editor } from "@tiptap/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { changeColumns, columnsHere, insertColumns } from "../src/apps/publish/lib/body/columns";
 import { insertPictures } from "../src/apps/publish/lib/body/insert";
 import { openBody } from "../src/apps/publish/lib/body/parse";
@@ -104,6 +104,45 @@ describe("the editor", () => {
     insertColumns(editor);
     editor.commands.insertContent("b");
     expect(markdown()).toMatch(/^!\[A gate\][^\n]*\n\n<div class="columns">[\s\S]*b[\s\S]*After$/);
+  });
+  // Backspace straight after Home once split the text beside columns into columns of its own.
+  it("deletes from where the caret is, before the browser has reported that it moved", () => {
+    const page = `<div class="columns">\n<div>\n\nLeft\n\n</div>\n<div>\n\nRight\n\n</div>\n</div>\n\nAfter`;
+    edit({ type: "doc", content: openBody(page).content });
+    document.body.append(editor.view.dom);
+    // jsdom has no layout to scroll in.
+    vi.spyOn(editor.view, "coordsAtPos").mockReturnValue(new DOMRect());
+    const press = (key: string) =>
+      editor.view.dom.dispatchEvent(
+        new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+      );
+    const line = editor.view.dom.querySelector(":scope > p")?.firstChild as Text;
+    const caret = (node: globalThis.Node, at: number) =>
+      document.getSelection()?.collapse(node, at);
+    const where = () => editor.state.selection.$from.parent.textContent;
+    const end = editor.state.doc.content.size - 1;
+    editor.commands.setTextSelection(end);
+    caret(line, 0);
+    press("ArrowLeft");
+    expect(editor.state.selection.from).toBe(end);
+    press("Backspace");
+    expect(where()).toBe("Right");
+    expect(markdown()).toBe(page);
+    // Where the caret has not moved, is elsewhere or marks a stretch of text, nothing changes.
+    editor.commands.setTextSelection(end - 5);
+    caret(line, 0);
+    press("Delete");
+    expect(editor.state.selection.from).toBe(end - 5);
+    caret(document.body, 0);
+    press("Delete");
+    expect(editor.state.selection.from).toBe(end - 5);
+    document.getSelection()?.removeAllRanges();
+    press("Delete");
+    expect(editor.state.selection.from).toBe(end - 5);
+    caret(editor.view.dom, 0);
+    press("Delete");
+    expect(editor.state.selection.from).toBe(end - 5);
+    editor.view.dom.remove();
   });
   it("never joins one column to the next with Backspace or Delete", () => {
     const press = (key: string) =>

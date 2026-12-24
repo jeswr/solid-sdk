@@ -425,6 +425,8 @@ describe("quizzes", () => {
     await expect(store.read(made.url)).rejects.toThrow(StorageError);
     const turned = { ...made.model, fields: [withRight(first(made.model), ["Grace"])] };
     await expect(store.save(made, turned)).rejects.toThrow(StorageError);
+    // The same on the way out of the page, where both are sent at once.
+    await expect(store.save(made, turned, true)).rejects.toThrow(StorageError);
     const { key: _key, ...unread } = made;
     await expect(store.save(unread, turned)).rejects.toThrow();
     // Refused for good: the form is still there, and what can't be read is never written over.

@@ -5,7 +5,7 @@
  */
 
 import { Table, TableCell, TableHeader, TableRow } from "@tiptap/extension-table";
-import { Plugin, Selection } from "@tiptap/pm/state";
+import { Plugin, Selection, TextSelection } from "@tiptap/pm/state";
 import {
   type AnyExtension,
   Node as Block,
@@ -182,6 +182,27 @@ function stops(editor: Editor, way: 1 | -1): boolean {
   editor.view.dispatch(tr.scrollIntoView());
   return true;
 }
+/**
+ * A browser reports a moved caret a moment later, so a key pressed straight after Home would be
+ * judged by where the caret was. The page itself always knows.
+ */
+const caretFirst = new Plugin({
+  props: {
+    handleDOMEvents: {
+      keydown(view, { key }) {
+        const caret = view.dom.ownerDocument.getSelection();
+        const { selection, doc, tr } = view.state;
+        if ((key !== "Backspace" && key !== "Delete") || !(selection instanceof TextSelection))
+          return false;
+        if (!caret?.isCollapsed || !view.dom.contains(caret.focusNode)) return false;
+        const at = doc.resolve(view.posAtDOM(caret.focusNode as Node, caret.focusOffset));
+        if (at.parent.isTextblock && !(selection.empty && at.pos === selection.head))
+          view.dispatch(tr.setSelection(TextSelection.create(doc, at.pos)));
+        return false;
+      },
+    },
+  },
+});
 /** The most columns that still leave room for words in each. */
 export const MAX_SIDE_BY_SIDE = 3;
 /**
@@ -195,6 +216,7 @@ const Columns = Block.create({
   isolating: true,
   parseHTML: () => [{ tag: "div[data-columns]" }],
   renderHTML: () => ["div", { "data-columns": "" }, 0],
+  addProseMirrorPlugins: () => [caretFirst],
   addKeyboardShortcuts() {
     const keys: Record<"Backspace" | "Delete", KeyboardShortcutCommand> = {
       // Columns with nothing in them go the way they came. Otherwise the start and the end of a
