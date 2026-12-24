@@ -233,7 +233,7 @@ it("finds a record by everyday words, and opens it from the result", async () =>
   await click(button("Close", dialog()));
   // A reload doesn't open it again.
   expect(route.replace).toHaveBeenCalledWith("/health/medications", { scroll: false });
-  expect(document.activeElement).toBe(button("Example pill", page.host));
+  await eventually(() => expect(document.activeElement).toBe(button("Example pill", page.host)));
 });
 
 it("says in words how a measure went over a month and a year", async () => {
@@ -351,7 +351,9 @@ it("leaves out advice for before a diagnosis once coeliac disease is a condition
     expect(view.host.textContent).toContain("Coeliac disease is in your conditions");
     expect(view.host.textContent).not.toContain("Don't cut out gluten yet");
   });
-  expect(document.activeElement?.getAttribute("href")).toBe("/health/conditions");
+  await eventually(() =>
+    expect(document.activeElement?.getAttribute("href")).toBe("/health/conditions"),
+  );
   expect(await loadRecords(store, "conditions")).toMatchObject([{ name: "Coeliac disease" }]);
 });
 
