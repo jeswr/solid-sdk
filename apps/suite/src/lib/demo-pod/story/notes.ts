@@ -117,7 +117,7 @@ export async function seedNotes(story: StoryContext): Promise<void> {
       title: LINKS.packing.label,
       ago: 1,
       labels: ["Travel"],
-      reminder: new Date(`${dates.lisbon.start}T06:00:00Z`).toISOString(),
+      reminder: new Date(`${dates.lisbon.start}T08:00:00`).toISOString(),
       body: [
         text(
           "We leave on ",

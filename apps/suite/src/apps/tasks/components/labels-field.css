@@ -1,0 +1,121 @@
+/* AUTHORED-BY Claude Opus 5.6 */
+.tsk-labels-field {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 36px;
+  padding: 3px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+}
+.tsk-labels-field:hover {
+  border-color: var(--border);
+}
+.tsk-labels-field:focus-within {
+  border-color: var(--ring);
+}
+.tsk-label-tag {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  min-height: 28px;
+  padding-inline-start: 8px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  font-size: var(--text-sm);
+}
+.tsk-label-tag > .tsk-label-dot {
+  margin-inline-end: 6px;
+}
+.tsk-label-tag > span:nth-child(2) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tsk-label-tag > button {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  align-self: stretch;
+  width: 26px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--foreground-muted);
+  cursor: pointer;
+}
+.tsk-label-tag > button:hover {
+  color: var(--foreground);
+}
+.tsk-labels-field > input {
+  flex: 1 1 90px;
+  width: 90px;
+  min-width: 0;
+  min-height: 28px;
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  font-size: var(--text-sm);
+}
+.tsk-labels-field > input::placeholder {
+  color: var(--foreground-muted);
+}
+/* The field's border shows where typing goes. */
+.tsk-labels-field > input:focus-visible {
+  outline: none;
+}
+.tsk-labels-field > [role="listbox"] {
+  position: absolute;
+  z-index: 20;
+  inset: calc(100% + 4px) 0 auto;
+  max-height: 216px;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+}
+.dark .tsk-labels-field > [role="listbox"] {
+  background: var(--surface-2);
+}
+.tsk-labels-field [role="option"] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  color: var(--foreground);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.tsk-labels-field [role="option"]:hover {
+  background: var(--surface-3);
+}
+.tsk-labels-field [role="option"][aria-selected="true"] {
+  background: var(--primary-soft);
+}
+@media (pointer: coarse) {
+  .tsk-labels-field > input,
+  .tsk-labels-field [role="option"],
+  .tsk-label-tag {
+    min-height: 44px;
+  }
+  .tsk-label-tag > button {
+    width: 44px;
+    min-height: 44px;
+  }
+  /* 16px stops iOS zooming the page when the field takes focus. */
+  .tsk-labels-field > input {
+    font-size: 16px;
+  }
+}

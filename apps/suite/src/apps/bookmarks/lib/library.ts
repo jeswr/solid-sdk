@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { type BookmarkData, httpIriOrUndefined } from "@jeswr/solid-bookmark";
 import { parseNetscapeBookmarks } from "@jeswr/solid-bookmark/netscape";
 import type { BookmarkPatch } from "@jeswr/solid-bookmark/pod";
@@ -22,12 +23,15 @@ export interface BookmarkItem {
 export function bookmarkTitle(data: BookmarkData): string {
   return data.title?.trim() || new URL(data.url).host;
 }
-interface BookmarkDraft {
+export interface BookmarkDraft {
   url: string;
   title: string;
   description: string;
   notes: string;
-  tags: string;
+  tags: readonly string[];
+}
+export function cleanTags(tags: readonly string[]): string[] {
+  return [...new Set(tags.map((tag) => tag.trim()).filter(Boolean))].sort();
 }
 export function bookmarkDraft(draft: BookmarkDraft): BookmarkData {
   const url = httpIriOrUndefined(draft.url.trim());
@@ -37,14 +41,7 @@ export function bookmarkDraft(draft: BookmarkDraft): BookmarkData {
     title: draft.title.trim() || new URL(url).host,
     description: draft.description.trim(),
     notes: draft.notes.trim(),
-    tags: [
-      ...new Set(
-        draft.tags
-          .split(/[,\n]/)
-          .map((tag) => tag.trim())
-          .filter(Boolean),
-      ),
-    ].sort(),
+    tags: cleanTags(draft.tags),
   };
 }
 export function bookmarkEditorFields(data?: BookmarkData): BookmarkDraft {
@@ -53,7 +50,7 @@ export function bookmarkEditorFields(data?: BookmarkData): BookmarkDraft {
     title: data?.title ?? "",
     description: data?.description ?? "",
     notes: data?.notes ?? "",
-    tags: data?.tags?.join(", ") ?? "",
+    tags: data?.tags ?? [],
   };
 }
 export function bookmarkEditPatch(draft: BookmarkDraft, opening: BookmarkData): BookmarkPatch {
@@ -61,14 +58,35 @@ export function bookmarkEditPatch(draft: BookmarkDraft, opening: BookmarkData): 
   const value = bookmarkDraft(draft);
   const patch: BookmarkPatch = {};
   for (const key of ["url", "title", "description", "notes", "tags"] as const)
-    if (draft[key] !== original[key]) Object.assign(patch, { [key]: value[key] });
+    if (JSON.stringify(draft[key]) !== JSON.stringify(original[key]))
+      Object.assign(patch, { [key]: value[key] });
   return patch;
+}
+const fieldsEqual = (left: unknown, right: unknown) =>
+  JSON.stringify(left) === JSON.stringify(right);
+/** What was typed over `opening`, moved onto a newer version: untouched fields take its values. */
+export function rebaseDraft(
+  draft: BookmarkDraft,
+  opening: BookmarkData,
+  latest: BookmarkData,
+): BookmarkDraft {
+  const before = bookmarkEditorFields(opening);
+  const after = bookmarkEditorFields(latest);
+  const rebased = { ...draft };
+  for (const key of ["url", "title", "description", "notes", "tags"] as const)
+    if (fieldsEqual(draft[key], before[key])) Object.assign(rebased, { [key]: after[key] });
+  return rebased;
+}
+/** The reader's own calendar day of a moment, as `yyyy-mm-dd`. */
+export function localDay(date: Date): string {
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
 }
 export function visibleBookmarks(
   items: readonly BookmarkItem[],
   filters: {
     view: BookmarkView;
-    tag: string | null;
+    /** Every one of these must be on the bookmark. */
+    tags: readonly string[];
     search: string;
     sort: BookmarkSort;
   },
@@ -78,7 +96,7 @@ export function visibleBookmarks(
     .filter(({ data }) => {
       if (filters.view === "unread" && data.archived) return false;
       if (filters.view === "archived" && !data.archived) return false;
-      if (filters.tag && !data.tags?.includes(filters.tag)) return false;
+      if (!filters.tags.every((tag) => data.tags?.includes(tag))) return false;
       const haystack = [data.title, data.url, data.description, data.notes, ...(data.tags ?? [])]
         .join(" ")
         .toLocaleLowerCase("en-GB");

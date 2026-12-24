@@ -31,9 +31,9 @@ test.beforeEach(async ({ page }) => {
 });
 async function sidebar(page: Page) {
   if ((page.viewportSize()?.width ?? 1280) < 1024) {
-    await page.getByRole("button", { name: "Open navigation", exact: true }).click();
+    await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
     return page
-      .getByRole("dialog", { name: "Navigation", exact: true })
+      .getByRole("dialog", { name: "Tasks navigation", exact: true })
       .getByRole("navigation", { name: "Tasks", exact: true });
   }
   return page.getByRole("navigation", { name: "Tasks", exact: true });

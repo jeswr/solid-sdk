@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { EmptyState, LoadingSkeleton, renderAsync } from "@jeswr/suite-ui";
 import { ChartNoAxesColumn } from "lucide-react";
@@ -20,7 +21,7 @@ function Bars({
   return (
     <ul className="tsk-stat-bars">
       {rows.map((row) => (
-        <li key={row.key} className="tsk-stat-bar">
+        <li key={row.key} className="tsk-stat-bar" data-none={!row.count || undefined}>
           <span>{row.label}</span>
           <span className="tsk-stat-track" aria-hidden="true">
             <span
@@ -35,6 +36,18 @@ function Bars({
         </li>
       ))}
     </ul>
+  );
+}
+
+function Tile({ label, count, note }: { label: string; count: number; note?: string | undefined }) {
+  return (
+    <div className="tsk-stat-tile">
+      <dt>{label}</dt>
+      <dd>
+        {count ? count : <span className="tsk-stat-none">None</span>}
+        {note && <small>{note}</small>}
+      </dd>
+    </div>
   );
 }
 
@@ -57,43 +70,47 @@ export function ProductivityView() {
     <div className="tsk-content">
       <header className="tsk-view-header">
         <h1>Productivity</h1>
-        <p className="tsk-date-subtitle">Counted from the tasks you have completed.</p>
+        <p className="tsk-date-subtitle">What you have finished, and what is coming up.</p>
       </header>
       {renderAsync({
         loading: loading ? <LoadingSkeleton preset="list" count={4} /> : undefined,
         empty:
-          !stats.busiest && !stats.thisWeek && !stats.streak ? (
+          !stats.busiest && !stats.thisWeek && !stats.dueToday && !stats.dueNext ? (
             <EmptyState
               icon={<ChartNoAxesColumn size={24} strokeWidth={1.5} aria-hidden="true" />}
-              title="Nothing completed this week"
-              body="Complete a task and your progress will show up here"
+              title="Nothing to count yet"
+              body="Tasks you complete, and tasks with a due date, are counted here"
             />
           ) : undefined,
         children: (
           <>
             <dl className="tsk-stat-tiles">
-              <div className="tsk-stat-tile">
-                <dt>Completed today</dt>
-                <dd>{stats.today}</dd>
-              </div>
-              <div className="tsk-stat-tile">
-                <dt>This week</dt>
-                <dd>{stats.thisWeek}</dd>
-              </div>
-              <div className="tsk-stat-tile">
-                <dt>Day streak</dt>
-                <dd>{stats.streak}</dd>
-              </div>
+              <Tile label="Completed today" count={stats.today} />
+              <Tile
+                label="Completed this week"
+                count={stats.thisWeek}
+                note={
+                  stats.lastWeekByNow ? `${stats.lastWeekByNow} by this day last week` : undefined
+                }
+              />
+              {/* One day is not a run, and a missing one needs no comment. */}
+              {stats.streak > 1 && <Tile label="Days in a row" count={stats.streak} />}
+              <Tile label="Due today" count={stats.dueToday} />
+              <Tile label="Due in the next 6 days" count={stats.dueNext} />
             </dl>
-            <h2 className="tsk-stat-heading">Last 7 days</h2>
-            <Bars
-              rows={stats.days.map((day) => ({
-                key: day.dayKey,
-                label: day.label,
-                count: day.count,
-              }))}
-              max={stats.busiest}
-            />
+            {stats.busiest > 0 && (
+              <>
+                <h2 className="tsk-stat-heading">Last 7 days</h2>
+                <Bars
+                  rows={stats.days.map((day) => ({
+                    key: day.dayKey,
+                    label: day.label,
+                    count: day.count,
+                  }))}
+                  max={stats.busiest}
+                />
+              </>
+            )}
             {stats.projects.length > 0 && (
               <>
                 <h2 className="tsk-stat-heading">This week by project</h2>

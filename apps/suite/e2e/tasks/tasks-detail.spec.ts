@@ -75,24 +75,17 @@ test("sub-task progress, properties, exact RDF and focus return", async ({ page 
   await row.getByRole("link", { name: "Water plants", exact: true }).click();
   const detail = page.getByRole("region", { name: "Task details: Water plants", exact: true });
   await expect(detail.getByRole("textbox", { name: "Task title", exact: true })).toBeFocused();
-  // A desktop pane is narrower than a tablet sheet: layout follows the pane, not the viewport.
-  const stacked =
-    (page.viewportSize()?.width ?? 1280) < 768 || (page.viewportSize()?.width ?? 1280) >= 1024;
+  // Each property is one compact line: its name beside its control, at every width.
   await expect
     .poll(() =>
       detail.locator(".tsk-detail-property").evaluateAll(
-        (rows, stacked) =>
+        (rows) =>
           rows.length > 0 &&
           rows.every((row) => {
             const label = row.firstElementChild?.getBoundingClientRect();
             const control = row.lastElementChild?.getBoundingClientRect();
-            return Boolean(
-              label &&
-                control &&
-                (stacked ? control.top >= label.bottom : control.left >= label.right),
-            );
+            return Boolean(label && control && control.left >= label.right);
           }),
-        stacked,
       ),
     )
     .toBe(true);
@@ -113,8 +106,9 @@ test("sub-task progress, properties, exact RDF and focus return", async ({ page 
   const due = detail.getByRole("textbox", { name: "Due date", exact: true });
   await due.fill("3 November 2027 5pm");
   await due.press("Tab");
-  await detail.getByRole("textbox", { name: "New label name", exact: true }).fill("garden");
-  await detail.getByRole("button", { name: "Create label", exact: true }).click();
+  const labels = detail.getByRole("combobox", { name: "Labels", exact: true });
+  await labels.fill("garden");
+  await labels.press("Enter");
   await expect(detail.getByRole("button", { name: "Remove garden", exact: true })).toBeVisible();
   await detail.getByRole("button", { name: "Add reminder", exact: true }).click();
   await page.getByRole("button", { name: "1 hour before", exact: true }).click();
@@ -173,6 +167,28 @@ test("sub-task progress, properties, exact RDF and focus return", async ({ page 
   await expect(detail).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(row).toBeFocused();
+});
+
+// Words typed just before a reload used to be lost: only leaving the field saved them.
+test("a description still being typed survives a reload", async ({ page }) => {
+  const { row, url } = await addTask(page, "Water plants");
+  await row.getByRole("link", { name: "Water plants", exact: true }).click();
+  const detail = page.getByRole("region", { name: "Task details: Water plants", exact: true });
+  const description = detail.getByRole("textbox", { name: "Description", exact: true });
+  await description.fill("Twice a week");
+  // The app may ask before leaving while there are unsaved words.
+  page.on("dialog", (dialog) => void dialog.accept());
+  await page.reload();
+  await expect(description).toHaveValue("Twice a week");
+  await description.focus();
+  await description.press("Tab");
+  await expect
+    .poll(async () =>
+      (await taskData(page, url))
+        .getObjects(`${url}#it`, `${NS.DCT}description`, null)
+        .map((term) => term.value),
+    )
+    .toEqual(["Twice a week"]);
 });
 
 test("unknown/invalid refs, row Edit link, title commit, recurrence clearing and duplicate", async ({

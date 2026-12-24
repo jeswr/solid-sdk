@@ -10,7 +10,7 @@ import {
 import { checklistItems, toggleChecklistItem } from "../src/apps/notes/lib/ui/checklist";
 
 describe("quick capture HTML", () => {
-  it("caps derived titles at a grapheme and nearby word boundary, keeping the full line in the body", () => {
+  it("shortens titles at a grapheme and nearby word boundary, never losing text", () => {
     expect(captureTitle("a".repeat(200))).toBe("a".repeat(200));
     expect(captureTitle("a".repeat(201))).toBe(`${"a".repeat(199)}…`);
     expect(captureTitle(`${"a".repeat(180)} longword${"b".repeat(30)}`)).toBe(
@@ -24,7 +24,12 @@ describe("quick capture HTML", () => {
       expect(title.slice(0, -1).length % cluster.length).toBe(0);
     }
     const line = "a".repeat(201);
+    // Too long for a title: it is text, once.
     expect(captureToNote("", `${line}\nRest`)).toEqual({
+      title: "",
+      body: `<p>${line}</p><p>Rest</p>`,
+    });
+    expect(captureToNote(line, "Rest")).toEqual({
       title: `${"a".repeat(199)}…`,
       body: `<p>${line}</p><p>Rest</p>`,
     });
@@ -37,7 +42,7 @@ describe("quick capture HTML", () => {
     });
     expect(captureToNote("", "First line\nBody\n\nLast")).toEqual({
       title: "First line",
-      body: "<p>First line</p><p>Body</p><p>Last</p>",
+      body: "<p>Body</p><p>Last</p>",
     });
     expect(captureToNote("Title only", "")).toEqual({ title: "Title only", body: "" });
   });
@@ -82,7 +87,7 @@ describe("checklist projection and conditional edits", () => {
       ),
     ).toEqual([
       { text: "Parent & literal &lt;", checked: true },
-      { text: "Child", checked: false },
+      { text: "Child", checked: false, indent: 1 },
     ]);
     expect(checklistItems("")).toEqual([]);
     expect(checklistItems('<li data-type="taskItem"><p></p></li>')).toEqual([

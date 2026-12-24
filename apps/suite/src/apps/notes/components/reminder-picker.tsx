@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
   Button,
@@ -10,7 +11,12 @@ import {
 } from "@jeswr/suite-ui";
 import { Bell, BellPlus } from "lucide-react";
 import { useState } from "react";
-import { formatReminder, reminderInput, reminderPreset } from "../lib/reminders/dates";
+import {
+  formatReminder,
+  reminderChoices,
+  reminderInput,
+  reminderPreset,
+} from "../lib/reminders/dates";
 
 export function ReminderChip({
   value,
@@ -45,6 +51,9 @@ export function ReminderPicker({
   const [open, setOpen] = useState(false);
   const [picking, setPicking] = useState(false);
   const [input, setInput] = useState("");
+  const [now, setNow] = useState(() => new Date());
+  const time = Date.parse(input);
+  const past = Number.isFinite(time) && time <= now.getTime();
   const choose = (reminder: string | null) => {
     if (disabled) return;
     setOpen(false);
@@ -56,7 +65,10 @@ export function ReminderPicker({
       onOpenChange={(next) => {
         setOpen(next);
         setPicking(false);
-        setInput(value ? reminderInput(value) : "");
+        const opened = new Date();
+        setNow(opened);
+        // A date nobody chose yet starts at a time people are up, not at an empty field.
+        setInput(reminderInput(value ?? reminderPreset("tomorrow", opened).toISOString()));
       }}
     >
       <PopoverTrigger asChild>
@@ -69,20 +81,16 @@ export function ReminderPicker({
         </IconButton>
       </PopoverTrigger>
       <PopoverContent className="notes-popover notes-reminder-picker" aria-label="Note reminder">
-        {(
-          [
-            ["today", "Later today"],
-            ["tomorrow", "Tomorrow"],
-            ["week", "Next week"],
-          ] as const
-        ).map(([preset, label]) => (
+        {value && <p>Set for {formatReminder(value, now)}</p>}
+        {reminderChoices(now).map(({ label, time: at, at: date }) => (
           <Button
-            key={preset}
+            key={label}
             variant="ghost"
             disabled={disabled}
-            onClick={() => choose(reminderPreset(preset, new Date()).toISOString())}
+            onClick={() => choose(date.toISOString())}
           >
             {label}
+            <span className="notes-reminder-time">{at}</span>
           </Button>
         ))}
         <Button variant="ghost" disabled={disabled} onClick={() => setPicking(true)}>
@@ -92,7 +100,7 @@ export function ReminderPicker({
           <form
             onSubmit={(event) => {
               event.preventDefault();
-              if (Number.isFinite(Date.parse(input))) choose(new Date(input).toISOString());
+              if (Number.isFinite(time) && time > Date.now()) choose(new Date(time).toISOString());
             }}
           >
             <Input
@@ -101,9 +109,11 @@ export function ReminderPicker({
               value={input}
               disabled={disabled}
               onChange={(event) => setInput(event.target.value)}
+              aria-invalid={past || undefined}
               required
             />
-            <Button type="submit" disabled={disabled || !Number.isFinite(Date.parse(input))}>
+            {past && <p role="status">That time has passed. Pick a later one.</p>}
+            <Button type="submit" disabled={disabled || !Number.isFinite(time) || past}>
               Save
             </Button>
           </form>

@@ -1,61 +1,64 @@
 /* AUTHORED-BY Codex (GPT-6.1 Sol) */
+/* AUTHORED-BY Claude Opus 5.6 */
 .wb-root {
-  height: 100%;
-  min-height: 0;
   color: var(--foreground);
   background: var(--background);
 }
+.wb-root-editor {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.wb-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The list of boards */
 .wb-page {
-  padding: clamp(20px, 4vw, 48px);
+  padding: var(--space-6);
   max-width: 1500px;
   margin: 0 auto;
 }
-.wb-page-heading {
-  display: flex;
-  justify-content: space-between;
-  gap: 24px;
-  margin-bottom: 28px;
-}
-.wb-page h1,
-.wb-page h2 {
-  font-size: clamp(28px, 3vw, 40px);
+.wb-page h1 {
+  font-size: var(--text-xl);
+  line-height: var(--lh-xl);
   font-weight: 600;
-  letter-spacing: -0.04em;
-  margin: 8px 0;
-}
-.wb-eyebrow {
-  color: var(--app-whiteboard);
-  font-size: 11px;
-  letter-spacing: 0.14em;
-  font-weight: 650;
+  letter-spacing: var(--tracking-xl);
+  margin: 0 0 var(--space-4);
 }
 .wb-muted {
   color: var(--foreground-muted);
   font-size: 14px;
 }
-.wb-sidebar {
-  padding: 24px 16px;
-  display: grid;
-  gap: 20px;
-}
-.wb-sidebar strong {
-  font-size: 22px;
-  letter-spacing: -0.03em;
-}
-.wb-sidebar p {
-  color: var(--foreground-muted);
-  line-height: 1.6;
-}
 .wb-list-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
-  margin-bottom: 28px;
+  margin-bottom: 24px;
+}
+.wb-chip {
+  max-width: 100%;
+  border-radius: 999px;
+}
+.wb-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The phone's create button, above the tab bar. */
+.wb-fab {
+  display: none;
 }
 .wb-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
-  gap: 24px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr));
+  gap: 20px;
 }
 .wb-card {
   border: 1px solid var(--border);
@@ -72,9 +75,13 @@
   background: var(--surface-2);
   display: block;
   width: 100%;
-  height: 210px;
-  padding: 20px;
+  height: 180px;
+  padding: 14px;
   cursor: pointer;
+}
+.wb-preview:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -3px;
 }
 .wb-preview img {
   width: 100%;
@@ -82,23 +89,35 @@
   object-fit: contain;
 }
 .wb-card-foot {
-  padding: 16px;
+  padding: 12px 8px 12px 16px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  flex-wrap: wrap;
+}
+.wb-card-foot > div:first-child {
+  min-width: 0;
 }
 .wb-card h2 {
   font-size: 16px;
   font-weight: 600;
-  letter-spacing: normal;
-  margin: 0 0 4px;
-  overflow-wrap: anywhere;
+  margin: 0 0 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.wb-card-actions {
-  display: flex;
-  gap: 2px;
+.wb-card .wb-muted {
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wb-card-foot > button {
+  flex: none;
+}
+.wb-name-form {
+  display: grid;
+  gap: 12px;
 }
 .wb-offline {
   background: var(--warning);
@@ -106,97 +125,168 @@
   padding: 10px 20px;
   font-size: 14px;
 }
+
+/* The sidebar */
+.wb-sidebar {
+  display: grid;
+  gap: 12px;
+}
+.wb-sidebar nav {
+  display: grid;
+  gap: 2px;
+}
+.wb-sidebar h2 {
+  margin: 14px 10px 4px;
+  color: var(--foreground-muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+.wb-sidebar a {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 7px 10px;
+  border-radius: var(--radius-md);
+  font-size: 14px;
+}
+.wb-sidebar a > svg {
+  flex: none;
+}
+.wb-sidebar a > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wb-sidebar a:hover {
+  background: var(--surface-2);
+}
+.wb-sidebar a:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+/* The open board's name and menus, in the shell's top bar */
+.wb-head-slot {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+.wb-head {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  gap: 6px;
+  min-width: 0;
+}
+.wb-editor > .wb-head {
+  flex: none;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+.wb-title {
+  min-width: 0;
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+.wb-title button {
+  display: block;
+  max-width: 100%;
+  min-height: 0;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wb-title button:not(:disabled) {
+  cursor: text;
+}
+.wb-title button:not(:disabled):hover {
+  background: var(--surface-2);
+}
+.wb-title button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.wb-title-input {
+  max-width: 320px;
+  min-width: 80px;
+  font-weight: 600;
+}
+.wb-save {
+  flex: none;
+  color: var(--foreground-muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.wb-space {
+  flex: 1;
+}
+.wb-menu {
+  min-width: 250px;
+  max-height: min(560px, var(--radix-dropdown-menu-content-available-height));
+  overflow-y: auto;
+}
+
+/* The canvas and the controls that float over it. The drawing keeps its own light colours in
+   the dark theme, so what is drawn on it does too. */
+/* Its --wb- colours come from lib/palette.ts. */
 .wb-editor {
   display: flex;
   flex-direction: column;
-  min-height: 600px;
-  height: calc(100dvh - 110px);
+  flex: 1;
+  min-height: 0;
+  position: relative;
 }
-.wb-editor-head {
-  padding: 12px 20px;
-  display: flex;
-  justify-content: space-between;
-  gap: 10px;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface);
-  flex-wrap: wrap;
-}
-.wb-editor-title,
-.wb-exports {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.wb-editor-title h1 {
-  font-size: 17px;
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-.wb-save {
-  color: var(--foreground-muted);
-  font-size: 12px;
-}
-.wb-toolbar {
-  display: flex;
-  gap: 4px;
-  justify-content: center;
-  padding: 10px;
-  background: var(--surface);
-  border-bottom: 1px solid var(--border);
-  flex-wrap: wrap;
-}
-.wb-toolbar [aria-pressed="true"] {
-  color: var(--primary);
-  background: var(--primary-soft);
-}
-.wb-tool-divider {
-  border-left: 1px solid var(--border);
-  margin: 4px 6px;
-}
-.wb-properties {
-  display: flex;
-  align-items: center;
-  gap: 8px 10px;
-  padding: 8px 16px;
-  flex-wrap: wrap;
-  background: var(--surface);
-  border-bottom: 1px solid var(--border);
-}
-.wb-properties label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--foreground-muted);
-}
-.wb-properties select {
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--foreground);
-  border-radius: 6px;
-  height: 32px;
-  padding: 2px 6px;
-  max-width: 110px;
-}
-.wb-properties input[type="range"] {
-  width: 70px;
-  accent-color: var(--primary);
-}
-.wb-selection-actions {
-  display: flex;
-  margin-left: auto;
-}
-.wb-canvas {
+.wb-stage {
   position: relative;
   flex: 1;
-  min-height: 300px;
+  min-height: 0;
+  overflow: hidden;
+}
+.wb-canvas {
+  position: absolute;
+  inset: 0;
   overflow: hidden;
   touch-action: none;
-  background-color: var(--surface);
-  background-image: radial-gradient(var(--border-strong) 0.7px, transparent 0.7px);
-  background-size: 20px 20px;
   user-select: none;
+  -webkit-user-select: none;
+}
+.wb-canvas[data-grid] {
+  background-image: radial-gradient(
+    color-mix(in srgb, var(--wb-ink) 25%, transparent) 1px,
+    transparent 1px
+  );
+}
+.wb-canvas:focus-visible {
+  outline: 2px solid var(--wb-accent);
+  outline-offset: -2px;
+}
+.wb-canvas[data-tool="hand"] {
+  cursor: grab;
+}
+.wb-canvas[data-tool="hand"]:active {
+  cursor: grabbing;
+}
+.wb-canvas:is(
+  [data-tool="rectangle"],
+  [data-tool="ellipse"],
+  [data-tool="diamond"],
+  [data-tool="line"],
+  [data-tool="arrow"],
+  [data-tool="freedraw"],
+  [data-tool="note"],
+  [data-tool="eraser"]
+) {
+  cursor: crosshair;
+}
+.wb-canvas[data-tool="text"] {
+  cursor: text;
 }
 .wb-svg {
   display: block;
@@ -204,67 +294,255 @@
   inset: 0;
   overflow: visible;
 }
-.wb-canvas:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: -3px;
-}
-.wb-tool-hand {
-  cursor: grab;
-}
-.wb-tool-rectangle,
-.wb-tool-ellipse,
-.wb-tool-diamond,
-.wb-tool-line,
-.wb-tool-arrow,
-.wb-tool-freedraw {
-  cursor: crosshair;
-}
-.wb-tool-text {
-  cursor: text;
-}
 .wb-selection {
   pointer-events: none;
 }
-.wb-selection [data-resize] {
+.wb-canvas[data-tool="select"] .wb-selection :is([data-resize], [data-point], [data-rotate]) {
   pointer-events: all;
+}
+.wb-selection [data-resize] {
   cursor: nwse-resize;
 }
-.wb-selection [data-resize="ne"],
-.wb-selection [data-resize="sw"] {
+.wb-selection :is([data-resize="ne"], [data-resize="sw"]) {
   cursor: nesw-resize;
+}
+.wb-selection [data-point] {
+  cursor: move;
+}
+.wb-selection [data-rotate] {
+  cursor: grab;
+}
+.wb-guide {
+  stroke: var(--wb-guide);
 }
 .wb-canvas-hint {
   position: absolute;
-  top: 40%;
-  left: 10%;
-  right: 10%;
-  display: grid;
-  gap: 10px;
+  top: 45%;
+  left: 24px;
+  right: 24px;
+  margin: 0;
   text-align: center;
   pointer-events: none;
-  color: var(--foreground-muted);
+  color: color-mix(in srgb, var(--wb-ink) 72%, var(--wb-handle));
+  font-size: 15px;
 }
-.wb-canvas-hint strong {
-  color: var(--foreground);
-  font-size: 22px;
-  font-weight: 500;
+.wb-text-box {
+  position: absolute;
+  z-index: 1;
+  display: block;
+  min-width: 4px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  outline: 1px dashed var(--wb-accent);
+  outline-offset: 4px;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  resize: none;
+  user-select: text;
+  -webkit-user-select: text;
 }
-.wb-editor-foot {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
+.wb-toolbar,
+.wb-panel,
+.wb-view,
+.wb-quick {
+  position: absolute;
+  z-index: 2;
+  border: 1px solid var(--border);
+  border-radius: 12px;
   background: var(--surface);
-  border-top: 1px solid var(--border);
-  padding: 6px 16px;
+  box-shadow: var(--shadow-2);
 }
-.wb-editor-foot p {
-  color: var(--foreground-muted);
-  font-size: 12px;
+.wb-toolbar {
+  top: 12px;
+  left: 50%;
+  display: flex;
+  gap: 2px;
+  max-width: calc(100% - 24px);
+  padding: 5px;
+  transform: translateX(-50%);
+  overflow-x: auto;
+  scrollbar-width: none;
 }
-.wb-zoom {
+.wb-toolbar > * {
+  flex: none;
+}
+.wb-editor [aria-pressed="true"]:not(.wb-swatch) {
+  color: var(--primary);
+  background: var(--primary-soft);
+}
+.wb-divider {
+  align-self: stretch;
+  border-left: 1px solid var(--border);
+  margin: 5px 4px;
+}
+.wb-view {
+  right: 12px;
+  bottom: 12px;
   display: flex;
   align-items: center;
+  min-width: 0;
+  margin: 0;
+  padding: 3px;
+}
+.wb-view > button:nth-of-type(3) {
+  font-variant-numeric: tabular-nums;
+}
+.wb-panel {
+  top: 72px;
+  left: 12px;
+  display: grid;
+  gap: 12px;
+  width: 224px;
+  max-height: calc(100% - 84px);
+  padding: 12px;
+  overflow-y: auto;
+}
+.wb-field {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: 13px;
+}
+.wb-field > :is(legend, span) {
+  padding: 0;
+  margin-bottom: 5px;
+  color: var(--foreground-muted);
+}
+.wb-field > span {
+  margin: 0;
+}
+.wb-field input[type="range"] {
+  width: 100%;
+  min-height: 24px;
+  padding: 0;
+  accent-color: var(--primary);
+}
+.wb-swatches,
+.wb-choices,
+.wb-actions,
+.wb-measures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.wb-swatches {
+  gap: 5px;
+}
+.wb-actions {
+  gap: 1px;
+}
+.wb-swatch {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--foreground) 30%, transparent);
+  border-radius: 7px;
+  cursor: pointer;
+}
+.wb-swatch[aria-pressed="true"],
+.wb-swatch[data-chosen] {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.wb-swatch:focus-visible,
+.wb-swatch:focus-within {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.wb-swatch[data-none] {
+  background-image: linear-gradient(
+    to top right,
+    var(--card) calc(50% - 1px),
+    var(--destructive) calc(50% - 1px),
+    var(--destructive) calc(50% + 1px),
+    var(--card) calc(50% + 1px)
+  );
+}
+.wb-swatch-custom {
+  background: conic-gradient(
+    var(--app-mail),
+    var(--app-notes),
+    var(--app-tasks),
+    var(--app-drive),
+    var(--app-contacts),
+    var(--app-mail)
+  );
+}
+.wb-swatch-custom input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.wb-choices {
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+.wb-choices button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1 1 auto;
+  min-height: 30px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+}
+.wb-choices button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.wb-measures {
+  flex-wrap: nowrap;
+}
+.wb-measure {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  gap: 4px;
+  min-width: 0;
+  color: var(--foreground-muted);
+}
+.wb-measure input {
+  width: 100%;
+  min-width: 0;
+  padding: 5px 4px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--foreground);
+  -moz-appearance: textfield;
+}
+.wb-measure input::-webkit-inner-spin-button {
+  display: none;
+}
+.wb-import-note {
+  position: absolute;
+  z-index: 1;
+  bottom: 12px;
+  left: 12px;
+  max-width: calc(100% - 330px);
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  color: var(--foreground-muted);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 13px;
 }
 .wb-sr-only {
   position: absolute;
@@ -275,60 +553,188 @@
   white-space: nowrap;
 }
 .wb-sr-only:focus-within {
-  position: static;
-  width: auto;
+  z-index: 3;
+  right: 12px;
+  bottom: 64px;
+  width: min(320px, calc(100% - 24px));
   height: auto;
+  max-height: 50%;
+  overflow-y: auto;
   clip-path: none;
   padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
   white-space: normal;
 }
-.wb-root form {
-  display: grid;
-  gap: 12px;
+.wb-shortcuts {
+  max-width: 860px;
+  max-height: min(85dvh, 760px);
+  overflow-y: auto;
 }
+.wb-shortcut-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 8px 28px;
+  font-size: 13px;
+}
+.wb-shortcut-groups h2 {
+  margin: 0 0 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.wb-shortcut-groups dl > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 0;
+}
+.wb-shortcut-groups dd {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+  margin: 0;
+  white-space: nowrap;
+}
+
 @media (max-width: 767px) {
-  .wb-editor {
-    /* Fill main exactly: the phone top bar, main's block padding and the bottom tab-bar row
-       (56px plus the safe area) all sit outside it. */
-    --wb-phone-chrome: calc(var(--topbar-h-mobile) + 2 * var(--space-4) + 56px);
-    height: calc(100dvh - var(--wb-phone-chrome) - env(safe-area-inset-bottom));
-    min-height: 680px;
+  .wb-page {
+    padding: var(--space-4);
   }
-  .wb-editor-head {
-    padding: 8px 12px;
-  }
-  .wb-properties {
-    padding: 8px;
-    gap: 8px;
-  }
-  .wb-toolbar {
-    gap: 1px;
-    padding: 6px;
-  }
-  .wb-selection-actions {
-    margin-left: 0;
-  }
-  .wb-editor-foot p {
-    max-width: 180px;
-  }
-  .wb-tool-divider {
+  .wb-desktop-new[data-slot] {
     display: none;
   }
+  .wb-page {
+    padding-bottom: 88px;
+  }
+  .wb-fab {
+    position: fixed;
+    z-index: 12;
+    inset: auto 16px calc(56px + env(safe-area-inset-bottom, 0px) + 16px) auto;
+    display: grid;
+    place-items: center;
+    width: 56px;
+    height: 56px;
+    border: 0;
+    border-radius: var(--radius-full);
+    background: var(--primary);
+    box-shadow: var(--shadow-2);
+    color: var(--primary-foreground);
+    cursor: pointer;
+  }
+  .wb-fab:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 3px;
+  }
+  .wb-head {
+    gap: 0;
+  }
+  .wb-title {
+    font-size: 15px;
+  }
+  .wb-title button {
+    min-height: 44px;
+  }
+  .wb-title-input {
+    flex: 1;
+  }
+  /* The usual state needs no words in a narrow bar; it is still read out. */
+  .wb-save[data-state="saved"],
+  .wb-save[data-state="pending"],
+  .wb-save[data-state="saving"] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .wb-save {
+    min-width: 0;
+    flex: 0 1 auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  /* Tools sit within reach of a thumb, in one row that scrolls sideways. */
+  .wb-toolbar {
+    top: auto;
+    bottom: 8px;
+    left: 8px;
+    right: 8px;
+    max-width: none;
+    padding: 3px;
+    transform: none;
+  }
+  .wb-view {
+    top: 8px;
+    right: 8px;
+    bottom: auto;
+  }
+  .wb-editor :is(.wb-toolbar, .wb-view, .wb-quick) button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .wb-zoom-step,
+  .wb-view .wb-divider {
+    display: none;
+  }
+  .wb-quick {
+    left: 8px;
+    bottom: 68px;
+    display: flex;
+    align-items: center;
+    padding: 3px;
+  }
+  .wb-style-button {
+    min-height: 44px;
+    gap: 8px;
+  }
+  .wb-style-button .wb-swatch {
+    width: 20px;
+    height: 20px;
+    border-width: 3px;
+    border-radius: 6px;
+  }
+  .wb-sheet {
+    max-height: 65dvh;
+    padding: 16px 16px calc(16px + env(safe-area-inset-bottom));
+    border-radius: 16px 16px 0 0;
+  }
+  .wb-sheet-fields {
+    display: grid;
+    gap: 16px;
+    overflow-y: auto;
+    padding: 4px;
+  }
+  .wb-sheet .wb-swatches {
+    gap: 4px;
+  }
+  .wb-sheet .wb-swatch {
+    width: 44px;
+    height: 44px;
+  }
+  .wb-sheet .wb-choices button,
+  .wb-sheet .wb-measure input {
+    min-height: 44px;
+  }
+  .wb-import-note {
+    top: 64px;
+    bottom: auto;
+    max-width: calc(100% - 24px);
+  }
 }
-.wb-properties input[type="number"] {
-  width: 56px;
-  background: var(--surface);
-  color: var(--foreground);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 4px;
+@media (pointer: coarse) {
+  .wb-editor :is(.wb-toolbar, .wb-view, .wb-quick) button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .wb-sidebar a {
+    padding-block: 12px;
+  }
 }
-.wb-properties input[type="number"]:disabled {
-  opacity: 0.5;
-}
-.wb-import-note {
-  padding: 10px 16px;
-  color: var(--foreground-muted);
-  background: var(--surface-2);
-  font-size: 13px;
+@media (prefers-reduced-motion: reduce) {
+  .wb-card {
+    transition: none;
+  }
 }

@@ -19,6 +19,10 @@ export const notesPreferencesSchema = z.object({
   pinned: z.array(z.string()).default([]),
   view: z.enum(["grid", "list"]).default("grid"),
   colours: z.record(z.string(), NoteColour).default({}),
+  /** Addresses in the order the person arranged their cards; notes not listed come first. */
+  order: z.array(z.string()).default([]),
+  /** Whether ticked checklist items show in the editor, or fold into their count. */
+  showTicked: z.boolean().default(false),
 });
 export type NotesPreferences = z.infer<typeof notesPreferencesSchema>;
 
@@ -39,6 +43,7 @@ export function prunePreferences(
   return {
     ...prefs,
     pinned: prefs.pinned.filter((url) => existing.has(url)),
+    order: prefs.order.filter((url) => existing.has(url)),
     colours: Object.fromEntries(Object.entries(prefs.colours).filter(([url]) => existing.has(url))),
   };
 }
@@ -67,6 +72,7 @@ export function rekeyPreferences(
   return {
     ...prefs,
     pinned: [...new Set(prefs.pinned.map((url) => (url === from ? to : url)))],
+    order: [...new Set(prefs.order.map((url) => (url === from ? to : url)))],
     colours,
   };
 }
@@ -86,7 +92,11 @@ export function carryPreferences(
     prefs.pinned.includes(from) && !prefs.pinned.includes(to)
       ? [...prefs.pinned, to]
       : prefs.pinned;
-  return { ...prefs, pinned, colours };
+  const order =
+    prefs.order.includes(from) && !prefs.order.includes(to)
+      ? prefs.order.flatMap((url) => (url === from ? [from, to] : [url]))
+      : prefs.order;
+  return { ...prefs, pinned, colours, order };
 }
 
 /**
@@ -117,5 +127,10 @@ export function settlePreferences(
 export function forgetPreferences(prefs: NotesPreferences, url: string): NotesPreferences {
   const colours = { ...prefs.colours };
   delete colours[url];
-  return { ...prefs, pinned: prefs.pinned.filter((item) => item !== url), colours };
+  return {
+    ...prefs,
+    pinned: prefs.pinned.filter((item) => item !== url),
+    order: prefs.order.filter((item) => item !== url),
+    colours,
+  };
 }
