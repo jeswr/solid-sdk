@@ -22,8 +22,14 @@ read aliases come from `@jeswr/suite-vocab`. The original deployable is unchange
   `schema:ExerciseAction` connector documents. See root `QUESTIONS.md` for the vocabulary choice.
   A workout added by hand is one document, `workouts/<id>.ttl`, of the same shape without points
   (`../data/own-workouts.ts`). A kind that `ActivityType` lacks is "Other" with the kind as its name.
-- `importAppleHealth(chunks, iriFor)`: an async generator over extracted XML string chunks,
-  yielding canonical measurements. It normalizes Apple dates/units, skips unsupported types and
+  The name, kind and note of an imported workout can be changed (`labelImportedWorkout`), so a
+  deleted one comes back from its route together with the entry it had (`importGpx`'s `entry`).
+  Workouts from Apple Health share one document a year, `workouts/apple-<year>.ttl`, each at the
+  fragment `apple-<fingerprint>` (`../data/apple-workouts.ts`). A deleted one leaves the same mark
+  as a deleted reading. Their routes are not imported.
+- `importAppleHealth(chunks, iriFor, onWorkout?)`: an async generator over extracted XML string chunks,
+  yielding canonical measurements. `onWorkout` is told of each workout (`appleWorkout`), or
+  undefined for one without a usable time. It normalizes Apple dates/units, skips unsupported types and
   in-bed/awake sleep summaries, and throws for malformed supported measurements/XML. It does not
   retain/upload XML or write observations. Provide streaming text decoding before this function
   for byte streams. Consumers can add samples to month documents and persist each shard. Keep

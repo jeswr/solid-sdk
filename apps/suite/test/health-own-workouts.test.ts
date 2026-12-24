@@ -1,5 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { expect, it } from "vitest";
+import { sampleGpx } from "../src/apps/health/demo/sample";
+import { saveAppleWorkouts } from "../src/apps/health/lib/data/apple-workouts";
 import { toFhirRecords } from "../src/apps/health/lib/data/export";
 import { highlights } from "../src/apps/health/lib/data/highlights";
 import {
@@ -8,6 +10,7 @@ import {
   editWorkout,
   isTooFast,
   kindOf,
+  labelImportedWorkout,
   ownWorkoutId,
   SOMETHING_ELSE,
   UnansweredDeleteError,
@@ -24,6 +27,7 @@ import {
   weeklyTotals,
   workoutName,
 } from "../src/apps/health/lib/data/workout-stats";
+import { importGpx } from "../src/apps/health/lib/data/workouts";
 import type { WorkoutSummary } from "../src/apps/health/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 
@@ -281,6 +285,109 @@ it("leaves workouts from elsewhere alone", async () => {
     expect(ownWorkoutId(store, other)).toBeUndefined();
   const theirs = { ...own, source: "Watch" } as WorkoutSummary;
   await expect(editWorkout(store, theirs, draft())).rejects.toThrow("can't be changed here");
+});
+
+const INDEX = `${ROOT}health/workouts/run/index.ttl`;
+const words = { kind: kind("Hike"), name: " Up the hill ", note: " Muddy " };
+async function imported() {
+  const made = setup();
+  const xml = sampleGpx(new Date("2026-10-28T09:00:00Z"));
+  await importGpx(made.store, "run", xml);
+  return { ...made, xml, seen: await made.only() };
+}
+it("changes what an imported workout is called, and nothing that was measured", async () => {
+  const { pod, store, only, xml, seen } = await imported();
+  const points = async () =>
+    (await (await pod.fetch(INDEX)).text()).split("\n").filter((line) => line.includes("sequence"));
+  const before = await points();
+  expect(before.length).toBeGreaterThan(10);
+  await labelImportedWorkout(store, seen, words);
+  expect(await only()).toEqual({
+    ...seen,
+    activity: "Hike",
+    name: "Up the hill",
+    note: "Muddy",
+  });
+  expect(await points()).toEqual(before);
+  expect(await (await pod.fetch(seen.gpx as string)).text()).toBe(xml);
+  // A kind the model has no word for, and nothing said about it.
+  await labelImportedWorkout(store, await only(), { kind: kind("Dancing"), name: "x", note: "" });
+  const dance = await only();
+  expect(dance).toMatchObject({ activity: "Other", name: "Dancing", source: "GPX" });
+  expect(dance.note).toBeUndefined();
+  // The totals go by what it is now.
+  expect(kindOf(dance)).toEqual({ kind: kind("Dancing"), name: "" });
+});
+
+it("changes one workout of an Apple Health export, and no other of its year", async () => {
+  const { store } = setup();
+  const save = async () => {
+    let known = 0;
+    await saveAppleWorkouts(
+      store,
+      OWNER,
+      ["09", "12"].map((hour) => ({
+        identity: hour,
+        activity: "Run" as const,
+        name: undefined,
+        start: new Date(`2026-10-28T${hour}:00:00Z`),
+        end: new Date(`2026-10-28T${hour}:30:00Z`),
+        distance: 5000,
+        source: "Watch",
+      })),
+      async (identity) => identity,
+      (year) => {
+        known += year.known;
+      },
+    );
+    return known;
+  };
+  expect(await save()).toBe(0);
+  const [first, second] = (await store.loadWorkouts()) as [WorkoutSummary, WorkoutSummary];
+  await labelImportedWorkout(store, first, words);
+  // The same export again leaves what somebody said about it.
+  expect(await save()).toBe(2);
+  expect(await store.loadWorkouts()).toEqual([
+    { ...first, activity: "Hike", name: "Up the hill", note: "Muddy" },
+    second,
+  ]);
+});
+
+it("doesn't replace an imported workout that changed since it was opened", async () => {
+  const { store, only, seen } = await imported();
+  await labelImportedWorkout(store, seen, words);
+  await expect(labelImportedWorkout(store, seen, words)).rejects.toBeInstanceOf(
+    WorkoutChangedError,
+  );
+  const now = await only();
+  // Somebody else saves between the check and the save.
+  const racing = {
+    ...store,
+    write: async (...args: Parameters<typeof store.write>) => {
+      await labelImportedWorkout(store, now, { ...words, note: "From my phone" });
+      return store.write(...args);
+    },
+  };
+  await expect(labelImportedWorkout(racing, now, words)).rejects.toMatchObject({ status: 412 });
+  expect((await only()).note).toBe("From my phone");
+});
+
+it("refuses words that can't be kept, and workouts Health didn't import", async () => {
+  const { pod, store, seen } = await imported();
+  const before = await (await pod.fetch(INDEX)).text();
+  for (const change of [
+    { kind: SOMETHING_ELSE, name: " " },
+    { name: "x".repeat(201) },
+    { note: "x".repeat(2001) },
+  ])
+    await expect(labelImportedWorkout(store, seen, { ...words, ...change })).rejects.toThrow(
+      "Invalid workout",
+    );
+  await expect(
+    labelImportedWorkout(store, { ...seen, iri: `${ROOT}health/workouts.ttl#a` }, words),
+  ).rejects.toThrow("can't be changed here");
+  await expect(editWorkout(store, seen, draft())).rejects.toThrow("can't be changed here");
+  expect(await (await pod.fetch(INDEX)).text()).toBe(before);
 });
 
 // The delete had gone through, but Health said it hadn't and offered no way to undo it.

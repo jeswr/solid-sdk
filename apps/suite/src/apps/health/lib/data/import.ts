@@ -1,7 +1,9 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 import {
+  type AppleWorkout,
   addMeasurement,
+  appleIdentity,
   editReading,
   emptyHealthDocument,
   importAppleHealth,
@@ -10,8 +12,10 @@ import {
   monthKey,
   type Precondition,
   storedReading,
+  type WorkoutSummary,
 } from "../model";
 import { pause } from "../pause";
+import { saveAppleWorkouts } from "./apple-workouts";
 import {
   changeShard,
   type HealthStore,
@@ -35,14 +39,29 @@ export interface ImportProgress {
   counts: Record<string, number>;
   start: string | null;
   end: string | null;
+  workouts: WorkoutProgress;
 }
+export interface WorkoutProgress {
+  read: number;
+  /** Workouts whose time can't be read. */
+  unreadable: number;
+  start: string | null;
+  end: string | null;
+  written: number;
+  known: number;
+  leftOut: number;
+  tooMany: number;
+  /** Those this import saved, or may have saved when an answer was lost. Undo needs them. */
+  saved: readonly WorkoutSummary[];
+}
+const some = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
 export class PartialImportError extends Error {
   constructor(
     readonly progress: ImportProgress,
     readonly cause: unknown,
   ) {
     super(
-      `Import stopped. ${progress.samplesWritten} measurements saved. Saved measurements are kept. You can safely import the whole file again: nothing is saved twice.`,
+      `Import stopped. ${some(progress.samplesWritten, "measurement")}${progress.workouts.written ? ` and ${some(progress.workouts.written, "workout")}` : ""} saved. ${progress.workouts.written ? "What was saved is" : "Saved measurements are"} kept. You can safely import the whole file again: nothing is saved twice.`,
     );
   }
 }
@@ -219,6 +238,8 @@ export async function importHealth(
   chunks: AsyncIterable<string>,
   options: {
     preview: boolean;
+    /** Whether to save the workouts as well as the readings, which is what happens by default. */
+    workouts?: boolean;
     fingerprint: (sourceRecord: string) => Promise<string>;
     onProgress?: (progress: ImportProgress) => void;
   },
@@ -233,9 +254,66 @@ export async function importHealth(
     counts: {},
     start: null,
     end: null,
+    workouts: {
+      read: 0,
+      unreadable: 0,
+      start: null,
+      end: null,
+      written: 0,
+      known: 0,
+      leftOut: 0,
+      tooMany: 0,
+      saved: [],
+    },
+  };
+  // Unlike the readings these are kept until the end: they are few, and a year is written once.
+  const workouts = new Map<string, AppleWorkout>();
+  const count = progress.workouts;
+  const onWorkout = (workout: AppleWorkout | undefined) => {
+    if (!workout) {
+      count.unreadable++;
+      return;
+    }
+    // A file that says the same thing twice has one workout.
+    workouts.set(workout.identity, workout);
+    count.read = workouts.size;
+    const at = workout.start.toISOString();
+    if (count.start === null || at < count.start) count.start = at;
+    if (count.end === null || at > count.end) count.end = at;
+  };
+  const saveWorkouts = async () => {
+    let trying: readonly WorkoutSummary[] = [];
+    try {
+      await saveAppleWorkouts(
+        store,
+        owner,
+        [...workouts.values()],
+        options.fingerprint,
+        ({ added, known, leftOut, tooMany }) => {
+          count.saved = [...count.saved, ...added];
+          count.written = count.saved.length;
+          count.known += known;
+          count.leftOut += leftOut;
+          count.tooMany += tooMany;
+          trying = [];
+          report();
+        },
+        (added) => {
+          trying = added;
+        },
+      );
+    } catch (error) {
+      count.saved = [...count.saved, ...trying];
+      throw error;
+    }
   };
   let batch: Measurement[] = [];
-  const report = () => options.onProgress?.({ ...progress, counts: { ...progress.counts } });
+  const current = (): ImportProgress => ({
+    ...progress,
+    counts: { ...progress.counts },
+    workouts: { ...count },
+  });
+  const report = () => options.onProgress?.(current());
   const flush = async () => {
     await saveImported(
       store,
@@ -256,11 +334,12 @@ export async function importHealth(
   try {
     for await (const sample of importAppleHealth(
       chunks,
-      // Attribute order and export order are not source identity. Include all source
-      // attributes (including end/creation time and device) to distinguish readings
+      // Neither the order of the export nor the day it was made is source identity. All other
+      // attributes (including end/creation time and device) distinguish readings
       // with equal values. The temporary identity is never persisted as RDF.
       (_index, attributes) =>
-        `${store.base}observations/import#${encodeURIComponent(JSON.stringify(Object.entries(attributes).sort(([a], [b]) => a.localeCompare(b))))}`,
+        `${store.base}observations/import#${encodeURIComponent(appleIdentity(attributes))}`,
+      onWorkout,
     )) {
       progress.samplesRead++;
       progress.counts[sample.kind] = (progress.counts[sample.kind] ?? 0) + 1;
@@ -278,8 +357,9 @@ export async function importHealth(
       report();
     }
     if (batch.length) await flush();
+    if (!options.preview && options.workouts !== false) await saveWorkouts();
     return progress;
   } catch (error) {
-    throw new PartialImportError({ ...progress, counts: { ...progress.counts } }, error);
+    throw new PartialImportError(current(), error);
   }
 }

@@ -2,10 +2,10 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, EmptyState, ErrorState, LoadingSkeleton, toast } from "@jeswr/suite-ui";
-import { Dumbbell, Pencil, Plus, Trash2, Upload } from "lucide-react";
+import { Dumbbell, Pencil, Plus, Route, Trash2, Upload } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { dateLocale } from "@/lib/dates";
 import { decodeRef, encodeRef } from "@/lib/refs";
 import { deleteOwnWorkout, ownWorkoutId, UnansweredDeleteError } from "../lib/data/own-workouts";
@@ -45,6 +45,7 @@ import {
 } from "../lib/format";
 import type { WorkoutSummary } from "../lib/model";
 import { useHealth, useHealthResource } from "../state/health-context";
+import { useRouteMap, useShownWorkouts, WORKOUTS_AT_ONCE } from "../state/workout-list";
 import { useSvgWidth } from "./charts";
 import { UnitsButton } from "./units-button";
 import { WorkoutSheet } from "./workout-sheet";
@@ -130,13 +131,100 @@ function WeeklyDistance({ weeks, now }: { weeks: WeekTotal[]; now: Date }) {
     </section>
   );
 }
+function WorkoutRow({ item, twin }: { item: WorkoutSummary; twin: Twin | undefined }) {
+  const { store, clock } = useHealth();
+  const row = useRef<HTMLLIElement>(null);
+  const map = useRouteMap(item, row);
+  const speed = speedOf(item);
+  return (
+    <li ref={row} className="hlt-workout">
+      <span className="hlt-workout-route">
+        {map ? (
+          <RouteDrawing segments={map.segments} thumbnail />
+        ) : map === null ? (
+          <span className="hlt-workout-unread">The route couldn't be loaded.</span>
+        ) : item.gpx ? (
+          <Route size={20} aria-hidden="true" />
+        ) : (
+          <Dumbbell size={20} aria-hidden="true" />
+        )}
+      </span>
+      <div>
+        <h2>
+          <Link className="hlt-stretched" href={`/health/w/${encodeRef(item.iri)}`}>
+            {workoutName(item)}
+          </Link>
+        </h2>
+        <p className="hlt-muted hlt-small">
+          {[item.start ? momentLabel(item.start, clock) : "", item.name ? workoutKind(item) : ""]
+            .filter(Boolean)
+            .join(" · ")}
+        </p>
+        <p className="hlt-workout-figures">
+          {item.distance === undefined && secondsOf(item) !== null ? (
+            <strong>{duration(item)}</strong>
+          ) : (
+            <>
+              <strong>{distance(item)}</strong>
+              <span>{duration(item)}</span>
+            </>
+          )}
+          {speed && <span>{speed.text}</span>}
+          {/* The climb is in the route, so its place is kept until that arrives. */}
+          {item.gpx && (
+            <span className="hlt-workout-climb">
+              {map && map.climb !== null && `${climbText(map.climb)} climb`}
+            </span>
+          )}
+        </p>
+        {twin && <p className="hlt-muted hlt-small">{alsoText(twin.other, store.base)}</p>}
+      </div>
+    </li>
+  );
+}
+function WorkoutList({ workouts }: { workouts: WorkoutSummary[] }) {
+  const [shown, showMore] = useShownWorkouts();
+  const together = useMemo(() => twins(workouts), [workouts]);
+  const list = useRef<HTMLUListElement>(null);
+  const first = useRef<number | null>(null);
+  // The button moves down or goes away, so the keyboard carries on from the first new workout.
+  useEffect(() => {
+    if (first.current === null) return;
+    list.current?.children[first.current]?.querySelector("a")?.focus();
+    first.current = null;
+  });
+  const left = workouts.length - shown;
+  return (
+    <>
+      <ul className="hlt-workouts" aria-label="Workouts" ref={list}>
+        {workouts.slice(0, shown).map((item) => (
+          <WorkoutRow key={item.iri} item={item} twin={together.get(item.iri)} />
+        ))}
+      </ul>
+      {left > 0 && (
+        <div className="hlt-workouts-more">
+          <Button
+            variant="outline"
+            onClick={() => {
+              first.current = shown;
+              showMore();
+            }}
+          >
+            Show {Math.min(left, WORKOUTS_AT_ONCE)} more
+          </Button>
+          <p className="hlt-muted hlt-small">
+            Showing {shown.toLocaleString()} of {workouts.length.toLocaleString()} workouts
+          </p>
+        </div>
+      )}
+    </>
+  );
+}
 export function WorkoutsView() {
-  const { store, session, invalidate, clock } = useHealth();
-  const loader = useCallback(() => listWorkouts(store, session.fetch), [store, session]);
+  const { store, invalidate, clock } = useHealth();
+  const loader = useCallback(() => listWorkouts(store), [store]);
   const state = useHealthResource(loader, noWorkouts);
   const [adding, setAdding] = useState(false);
-  const loaded = state.status === "ready" ? state.data : null;
-  const together = useMemo(() => twins(loaded ?? []), [loaded]);
   return (
     <div className="hlt-page hlt-narrow">
       <header className="hlt-page-header">
@@ -173,56 +261,7 @@ export function WorkoutsView() {
       ) : (
         <>
           <WeeklyDistance weeks={weeklyTotals(state.data, clock)} now={clock} />
-          <ul className="hlt-workouts" aria-label="Workouts">
-            {state.data.map((item) => (
-              <li key={item.iri} className="hlt-workout">
-                <span className="hlt-workout-route">
-                  {item.segments ? (
-                    <RouteDrawing segments={item.segments} thumbnail />
-                  ) : (
-                    <Dumbbell size={20} aria-hidden="true" />
-                  )}
-                </span>
-                <div>
-                  <h2>
-                    <Link className="hlt-stretched" href={`/health/w/${encodeRef(item.iri)}`}>
-                      {workoutName(item)}
-                    </Link>
-                  </h2>
-                  <p className="hlt-muted hlt-small">
-                    {[
-                      item.start ? momentLabel(item.start, clock) : "",
-                      item.name ? workoutKind(item) : "",
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </p>
-                  <p className="hlt-workout-figures">
-                    {item.distance === undefined && secondsOf(item) !== null ? (
-                      <strong>{duration(item)}</strong>
-                    ) : (
-                      <>
-                        <strong>{distance(item)}</strong>
-                        <span>{duration(item)}</span>
-                      </>
-                    )}
-                    {speedOf(item) && <span>{speedOf(item)?.text}</span>}
-                    {item.elevationGain !== null && (
-                      <span>{climbText(item.elevationGain)} climb</span>
-                    )}
-                  </p>
-                  {together.has(item.iri) && (
-                    <p className="hlt-muted hlt-small">
-                      {alsoText((together.get(item.iri) as Twin).other, store.base)}
-                    </p>
-                  )}
-                  {item.routeError && (
-                    <p className="hlt-muted hlt-small">The route couldn't be loaded.</p>
-                  )}
-                </div>
-              </li>
-            ))}
-          </ul>
+          <WorkoutList workouts={state.data} />
         </>
       )}
     </div>
@@ -341,8 +380,8 @@ function DeleteWorkout({
     const gone = await mutate(async () => {
       try {
         if (own) return { restore: await deleteOwnWorkout(store, workout) };
-        const { id, xml } = await deleteWorkout(store, workout, session.fetch);
-        return { restore: xml === null ? null : () => restoreWorkout(store, id, xml) };
+        const { id, xml, index } = await deleteWorkout(store, workout, session.fetch);
+        return { restore: xml === null ? null : () => restoreWorkout(store, id, xml, index) };
       } catch (error) {
         // Health's own message would say that everything is as it was.
         if (error instanceof RouteRemovedError || error instanceof UnansweredDeleteError)
@@ -367,7 +406,7 @@ function DeleteWorkout({
         duration: Number.POSITIVE_INFINITY,
         action: {
           label: "Put the route back",
-          onClick: () => void bringBack(() => restoreWorkout(store, gone.id, gone.xml)),
+          onClick: () => void bringBack(() => restoreWorkout(store, gone.id, gone.xml, gone.index)),
         },
       });
       return;
@@ -400,6 +439,8 @@ export function WorkoutView({ reference }: { reference: string }) {
   const state = useHealthResource(loader, notEmpty);
   const loaded = state.status === "ready" || state.status === "empty" ? state.data : null;
   const own = loaded !== null && ownWorkoutId(store, loaded.workout) !== undefined;
+  // Another app's workouts are its to change.
+  const mine = own || (loaded !== null && importedId(store, loaded.workout) !== undefined);
   const speed = loaded && speedOf(loaded.workout);
   const climb = loaded?.route?.profile.some((point) => point.elevation !== null)
     ? climbText(loaded.route.elevationGain)
@@ -452,17 +493,15 @@ export function WorkoutView({ reference }: { reference: string }) {
               </p>
             </div>
             <div className="hlt-diary-actions">
-              {own && (
+              {mine && (
                 <Button variant="outline" onClick={() => setEditing(true)}>
                   <Pencil size={16} aria-hidden="true" />
                   Edit
                 </Button>
               )}
-              {(own || importedId(store, loaded.workout)) && (
-                <DeleteWorkout workout={loaded.workout} />
-              )}
+              {mine && <DeleteWorkout workout={loaded.workout} />}
             </div>
-            {own && editing && (
+            {mine && editing && (
               <WorkoutSheet editing={loaded.workout} onClose={() => setEditing(false)} />
             )}
           </header>

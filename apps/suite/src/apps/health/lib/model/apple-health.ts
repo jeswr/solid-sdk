@@ -3,6 +3,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { SaxesParser } from "saxes";
 import { convertUnit, type HealthUnit, type Measure } from "../units";
+import { type AppleAttributes, type AppleWorkout, appleWorkout } from "./apple-workouts.js";
 import type { Measurement, MetricKind } from "./metrics.js";
 import { METRICS, validateMeasurement } from "./metrics.js";
 
@@ -46,6 +47,23 @@ export function parseAppleDate(raw: string): Date {
   if (!Number.isFinite(date.getTime())) throw new TypeError("Invalid Apple Health date");
   return date;
 }
+/**
+ * What makes one reading of an export different from another: all that the export says of it, in
+ * the same words whenever it was exported. The phone writes every time in the zone it is in on the
+ * day of the export, and puts an address in its own memory into `device`.
+ */
+export function appleIdentity(attributes: Readonly<Record<string, string>>): string {
+  const lasting = Object.entries(attributes).map(([name, value]) => {
+    if (name === "device") return [name, value.replace(/^<<HKDevice: 0x[\da-f]+>, /i, "<")];
+    if (!name.endsWith("Date")) return [name, value];
+    try {
+      return [name, parseAppleDate(value).toISOString()];
+    } catch {
+      return [name, value];
+    }
+  }) as [string, string][];
+  return JSON.stringify(lasting.sort(([a], [b]) => a.localeCompare(b)));
+}
 function record(attributes: Record<string, string>, iri: string): Measurement | undefined {
   const kind = TYPES.get(attributes.type ?? "");
   if (kind === undefined) return undefined;
@@ -86,21 +104,29 @@ function record(attributes: Record<string, string>, iri: string): Measurement | 
   validateMeasurement(result);
   return result;
 }
+/** A workout is directly inside the root element. */
+const WORKOUT_DEPTH = 2;
 /**
  * Stream extracted export.xml with backpressure between chunks. Only the current
  * chunk's observations are retained; callers choose whether to persist or collect.
  * saxes never resolves external entities. Apple's standard internal DTD is accepted.
  * IDs are provided by the caller; no random clock/global/network dependencies.
+ * `onWorkout` is told of each workout, or undefined for one that can't be read: one bad workout is
+ * no reason to refuse years of readings.
  */
 export async function* importAppleHealth(
   chunks: AsyncIterable<string>,
   iriFor: (index: number, attributes: Readonly<Record<string, string>>) => string,
+  onWorkout?: (workout: AppleWorkout | undefined) => void,
 ): AsyncGenerator<Measurement> {
   const parser = new SaxesParser();
   let index = 0;
   let root: string | undefined;
   let pending: Measurement[] = [];
+  let depth = 0;
+  let workout: { attributes: AppleAttributes; statistics: AppleAttributes[] } | undefined;
   parser.on("opentag", (tag) => {
+    depth++;
     root ??= tag.name;
     if (root !== "HealthData") throw new TypeError("Expected Apple Health HealthData root");
     if (tag.name === "Record") {
@@ -110,7 +136,24 @@ export async function* importAppleHealth(
         pending.push(item);
         index++;
       }
+    } else if (onWorkout && depth === WORKOUT_DEPTH && tag.name === "Workout") {
+      workout = { attributes: tag.attributes as Record<string, string>, statistics: [] };
+    } else if (workout && depth === WORKOUT_DEPTH + 1 && tag.name === "WorkoutStatistics") {
+      // Deeper ones are of a part of the workout, which the whole counts already.
+      workout.statistics.push(tag.attributes as Record<string, string>);
     }
+  });
+  parser.on("closetag", () => {
+    if (depth-- !== WORKOUT_DEPTH || !workout) return;
+    const { attributes, statistics } = workout;
+    workout = undefined;
+    let read: AppleWorkout | undefined;
+    try {
+      read = appleWorkout(attributes, statistics);
+    } catch {
+      // Reported as one that can't be read.
+    }
+    onWorkout?.(read);
   });
   for await (const chunk of chunks) {
     parser.write(chunk);

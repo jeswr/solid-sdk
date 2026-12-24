@@ -453,7 +453,13 @@ export function createHealthStore(
   async function loadRecords(kind: RecordKind) {
     return (await loadRecordDocuments(kind)).flatMap((entry) => entry.records);
   }
-  async function importGpx(key: string, xml: string, onRouteSaved?: () => void) {
+  /** Saves a route and its entry, which is made from the route unless there is one to put back. */
+  async function importGpx(
+    key: string,
+    xml: string,
+    onRouteSaved?: () => void,
+    entry?: HealthDocument,
+  ) {
     const path = `workouts/${id(key)}/`;
     const iri = `${resolve(path)}index.ttl#it`;
     const { document, workout } = gpxToWorkout(xml, { workoutIri: iri, patient: owner });
@@ -473,7 +479,7 @@ export function createHealthStore(
       if ((await readBoundedText(route, MAX_HEALTH_BODY_BYTES)) !== xml) throw error;
     }
     onRouteSaved?.();
-    await write(`${path}index.ttl`, document, { create: true });
+    await write(`${path}index.ttl`, entry ?? document, { create: true });
     return workout;
   }
   async function loadWorkouts(

@@ -1303,6 +1303,27 @@ section > .hlt-records {
   width: 100%;
   height: 100%;
 }
+.hlt-workout-unread {
+  padding-inline: var(--space-1);
+  font-size: var(--text-xs);
+  line-height: 1.2;
+  text-align: center;
+}
+/* The climb arrives after the rest. Its place is as wide and high before that, so that the figures
+   break into the same lines and the row never changes size. */
+.hlt-workout-climb {
+  min-width: 7.5rem;
+}
+.hlt-workout-climb::before {
+  content: "\200b";
+}
+.hlt-workouts-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  margin-top: var(--space-4);
+}
 .hlt-workout-figures {
   display: flex;
   flex-wrap: wrap;
