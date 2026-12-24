@@ -5,12 +5,20 @@
 import {
   IntegrationError,
   IntegrationSyncError,
+  PrivateDestinationError,
   type ReplacementLoss,
 } from "@jeswr/pod-connectors";
 
 /** Refusals by Money and Bookmarks to save where other people could read, written for people. */
 const PRIVACY_REFUSALS: readonly string[] = ["PrivateContainerError", "BookmarkPrivacyError"];
-export function connectorErrorCopy(error: unknown, service: string): string {
+/** `dropped`: the connection was lost during the import, so a last check may not have been made. */
+export function connectorErrorCopy(error: unknown, service: string, dropped = false): string {
+  if (error instanceof PrivateDestinationError) {
+    if (error.phase === "before-write")
+      return "We stopped, because we couldn't make sure that only you would see this data. Open Permissions to check who can see your files, then try again.";
+    if (dropped && !error.removed)
+      return "The connection was lost while an item was being saved, so we couldn't make sure that only you can see it. It may be visible to other people. Add your data again to check it and to finish.";
+  }
   if (error instanceof Error && PRIVACY_REFUSALS.includes(error.name)) return error.message;
   // Only the service's own answers carry a status; a pod's refusal never does.
   if (error instanceof IntegrationSyncError && error.status === 401)
@@ -22,11 +30,26 @@ export function connectorErrorCopy(error: unknown, service: string): string {
     return error.message;
   return `Couldn't import your ${service} data. Please try again.`;
 }
+/** Codes that adapters use for what they left out, in words. */
+const LEFT_OUT: Readonly<Record<string, string>> = {
+  "row-cap":
+    "This file has more than we can add in one go, so it was left out. Export a shorter period.",
+  "invalid-activity-file": "A file couldn't be read. It may be damaged; get it again to add it.",
+  "no-activities-in-file": "There was no workout or route in one of the files.",
+  "activity-missing-start": "A workout without a start time was left out.",
+  "activity-time-out-of-range": "Times that can't be right were left out.",
+  "activity-duration-dropped": "Times that can't be right were left out.",
+  "retained-previous-activity": "The copy of a workout that you already had was kept.",
+};
 /** Adapters report limits as codes or as sentences; people only ever see sentences. */
 export function warningCopy(warning: string): string {
-  if (warning === "row-cap")
-    return "This file has more than we can add in one go, so it was left out. Export a shorter period.";
-  return warning.includes(" ") ? warning : "Some of this file was too large to add.";
+  if (warning.includes(" ")) return warning;
+  return (
+    LEFT_OUT[warning] ??
+    (warning.endsWith("cap-exceeded")
+      ? "Some of this file was too large to add."
+      : "Some of this file couldn't be added.")
+  );
 }
 export function sizeCopy(bytes: number): string {
   if (bytes < 1024) return `${bytes} ${bytes === 1 ? "byte" : "bytes"}`;

@@ -154,6 +154,8 @@ export function useImport(
   const [written, setWritten] = useState(0);
   const [outcome, setOutcome] = useState<ImportOutcome>();
   const [failure, setFailure] = useState<unknown>();
+  /** The import ended because the connection did. */
+  const [dropped, setDropped] = useState(false);
   const [blockedHref, setBlockedHref] = useState<string>();
   const [popupClosed, setPopupClosed] = useState(false);
   const [notice, setNotice] = useState("");
@@ -180,6 +182,7 @@ export function useImport(
     const { signal } = abort;
     const mode = modeOf(request);
     setFailure(undefined);
+    setDropped(false);
     setOutcome(undefined);
     setBlockedHref(undefined);
     setPopupClosed(false);
@@ -382,6 +385,7 @@ export function useImport(
         );
       } else {
         setFailure(error);
+        setDropped(offline);
         const privacyRefused =
           error instanceof PrivateDestinationError && error.phase === "after-write";
         setPhase(signal.aborted && !privacyRefused ? "cancelled" : "error");
@@ -408,6 +412,7 @@ export function useImport(
     written,
     outcome,
     failure,
+    dropped,
     blockedHref,
     popupClosed,
     notice,

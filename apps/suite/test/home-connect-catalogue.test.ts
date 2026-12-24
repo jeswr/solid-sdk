@@ -2,7 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2
 // AUTHORED-BY Claude Opus 5.6
-import { createRegistry, IntegrationError } from "@jeswr/pod-connectors";
+import { createRegistry, IntegrationError, PrivateDestinationError } from "@jeswr/pod-connectors";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -241,11 +241,26 @@ describe("plain connect copy", () => {
       "Your Money folder is not private.",
     );
   });
+  it("keeps a privacy refusal a warning, and says what to do", () => {
+    const written = (removed: boolean) =>
+      new PrivateDestinationError("netflix", { url: "https://pod.example/x", removed });
+    expect(connectorErrorCopy(new PrivateDestinationError("netflix"), "Netflix")).toMatch(
+      /^We stopped, because we couldn't make sure that only you would see this data\. Open Permissions/,
+    );
+    expect(connectorErrorCopy(written(false), "Netflix")).toContain("may be visible");
+    expect(connectorErrorCopy(written(false), "Netflix", true)).toMatch(
+      /^The connection was lost .+ It may be visible to other people\. Add your data again/,
+    );
+    // Already gone again: the connection has nothing to do with it.
+    expect(connectorErrorCopy(written(true), "Netflix", true)).toContain("The file was removed.");
+  });
   it("turns limits and sizes into words", () => {
     expect(warningCopy("row-cap")).toMatch(/more than we can add in one go/);
     expect(warningCopy("archive-byte-cap-exceeded")).toBe(
       "Some of this file was too large to add.",
     );
+    expect(warningCopy("invalid-activity-file")).toMatch(/^A file couldn't be read\./);
+    expect(warningCopy("some-new-code")).toBe("Some of this file couldn't be added.");
     expect(warningCopy("Only the first 5 records were added.")).toBe(
       "Only the first 5 records were added.",
     );

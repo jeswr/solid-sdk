@@ -188,6 +188,8 @@ export function pagedContext(
         );
       if (!at) for (const quad of doc.dataset) if (quad.subject.value === base) dataset.add(quad);
       if (!dataset.size && doc.writeMode === "merge") continue;
+      if (shares.length > 1)
+        ctx.progress({ label: "Saving to your pod…", done: at, total: shares.length });
       const result = await ctx.write({
         ...doc,
         slug: pageSlug(slug, at + 1),

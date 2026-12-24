@@ -72,7 +72,7 @@ function outcomeDetails(outcome: ImportOutcome): string[] {
     ...outcome.warnings.map(warningCopy),
     outcome.unsupported ? "Some parts of this file can't be added yet" : "",
   ]
-    .filter(Boolean)
+    .filter((text, at, all) => text && all.indexOf(text) === at)
     .map((text) => text.replace(/\.$/, ""));
 }
 
@@ -166,7 +166,7 @@ function ServiceFlow({ entry }: { entry: ConnectorEntry }) {
     phase === "error" &&
     failure instanceof PrivateDestinationError &&
     failure.phase === "after-write"
-      ? connectorErrorCopy(failure, entry.name)
+      ? connectorErrorCopy(failure, entry.name, run.dropped)
       : undefined;
   // One always-mounted live region; its text changes, so every outcome is announced.
   const announcement = !online
@@ -190,7 +190,7 @@ function ServiceFlow({ entry }: { entry: ConnectorEntry }) {
           : phase === "cancelled"
             ? "Last sync incomplete. Items already added are kept."
             : phase === "error"
-              ? `${failedHeading}. ${connectorErrorCopy(failure, entry.name)}`
+              ? `${failedHeading}. ${connectorErrorCopy(failure, entry.name, run.dropped)}`
               : notice;
   const samples = connection ? demoResources(connection) : [];
   const idle = phase === "idle" && !statement;
@@ -247,7 +247,7 @@ function ServiceFlow({ entry }: { entry: ConnectorEntry }) {
                     {failedHeading}
                   </h2>
                   <ErrorState error="unknown">
-                    <p>{connectorErrorCopy(failure, entry.name)}</p>
+                    <p>{connectorErrorCopy(failure, entry.name, run.dropped)}</p>
                     <button type="button" className="hm-connect-button" onClick={startOver}>
                       Try again
                     </button>

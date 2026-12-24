@@ -16,6 +16,7 @@ function pod() {
   const documents = new Map<string, Store>();
   const writes: NormalisedDoc[] = [];
   const ctx = {
+    progress: vi.fn((_: { done: number; total?: number }) => {}),
     resolve: (slug: string) => `${ROOT}${slug}`,
     read: vi.fn(async (slug: string) => {
       const stored = documents.get(slug);
@@ -73,10 +74,16 @@ const SMALL = 2600;
 
 describe("a list that outgrows one document", () => {
   it("fills pages in order, and reads as the one list it is", async () => {
-    const { ctx, documents } = pod();
+    const { ctx, documents, mocks } = pod();
     const paged = pagedContext(ctx, SMALL);
     const result = await paged.write(doc(list(messages(0, 5))));
     expect(result.url).toBe(url(1));
+    // Each page takes a moment, so say how far it is.
+    expect(mocks.progress.mock.calls.map(([{ done, total }]) => [done, total])).toEqual([
+      [0, 3],
+      [1, 3],
+      [2, 3],
+    ]);
     expect(ids(documents)).toEqual({
       "social/list.ttl": ["0", "1"],
       "social/list-page-2.ttl": ["2", "3"],
@@ -166,6 +173,7 @@ describe("a list that outgrows one document", () => {
     await paged.write(doc(list(messages(0, 4))));
     await paged.write(doc(list(messages(4, 5))));
     expect(mocks.read.mock.calls).toEqual([[SLUG, undefined]]);
+    expect(mocks.progress).not.toHaveBeenCalled();
     expect([...documents.keys()]).toEqual([SLUG]);
   });
 

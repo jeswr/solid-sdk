@@ -23,7 +23,7 @@
  * container under the user's pod root (the slug-escape guard below).
  */
 import { abortablePodWriter, unlessAborted } from "./abort.js";
-import { IntegrationSyncError, PrivateDestinationError } from "./errors.js";
+import { DamagedExportError, IntegrationSyncError, PrivateDestinationError } from "./errors.js";
 import type { ImportReport } from "./import-runner.js";
 import { createImportSession, type StoredRecordOptions } from "./import-session.js";
 import { pagedContext } from "./paged.js";
@@ -267,7 +267,14 @@ export async function runFileImport(opts: RunFileImportOptions): Promise<ImportR
     if (error instanceof PrivateDestinationError && error.phase === "after-write") throw error;
     opts.onState?.(session.state());
     // A cancel can surface as an adapter or write error; callers match the abort reason.
-    throw signal?.aborted ? signal.reason : error;
+    if (signal?.aborted) throw signal.reason;
+    if (error instanceof DamagedExportError)
+      throw new IntegrationSyncError(
+        id,
+        "This file is damaged, or it didn't finish downloading. Get it again, then add the new one.",
+        { cause: error },
+      );
+    throw error;
   }
 }
 

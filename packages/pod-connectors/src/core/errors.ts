@@ -127,3 +127,12 @@ export class RateLimitedError extends IntegrationSyncError {
     this.retryAfterSeconds = retryAfterSeconds;
   }
 }
+
+// AUTHORED-BY Claude Opus 5.6
+/** An export that stops part way or breaks its own format: a new copy is the only cure. */
+export class DamagedExportError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "DamagedExportError";
+  }
+}
