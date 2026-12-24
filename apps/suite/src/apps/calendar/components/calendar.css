@@ -116,8 +116,22 @@
   margin-top: 12px;
 }
 .cal-picker {
-  width: auto;
+  width: min(308px, calc(100vw - 24px));
   padding: 8px;
+}
+/* Undo can be pressed while the drawer, which holds the rest of the page still, is open. */
+[data-sonner-toast][data-visible="true"] {
+  pointer-events: auto;
+}
+.cal-jump {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 4px 8px;
+}
+.cal-jump input {
+  flex: 1;
+  min-width: 0;
 }
 .cal-screen {
   min-height: 0;
@@ -272,6 +286,10 @@
   display: block;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+.cal-chip-time {
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
 }
 .cal-month-chip .cal-event-time,
 .cal-month-bar .cal-event-time,
@@ -767,6 +785,17 @@
   .cal-details-actions button {
     min-height: 44px;
   }
+  /* Edit, Duplicate and Delete stay on one line. */
+  .cal-details-actions {
+    gap: 4px;
+  }
+  .cal-details-actions button {
+    padding-inline: 10px;
+  }
+  .cal-colour-options {
+    display: grid;
+    grid-template-columns: repeat(4, auto);
+  }
   .cal-month-agenda .cal-event {
     justify-content: center;
   }
@@ -1076,8 +1105,9 @@
   }
 }
 /* AUTHORED-BY Claude Opus 5.5 */
-/* Mouse/pen drag-and-drop starts only on event chips; touch keeps native scrolling. */
+/* Drag-and-drop starts only on event chips; a finger scrolls unless it rests on one first. */
 .cal-event[data-draggable] {
+  -webkit-touch-callout: none;
   user-select: none;
   -webkit-user-select: none;
 }

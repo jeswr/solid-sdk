@@ -5,10 +5,6 @@ import {
   Button,
   Calendar,
   Checkbox,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
   IconButton,
   Input,
   LoadingSkeleton,
@@ -51,7 +47,6 @@ import {
   useCalendarState,
   useCalendars,
 } from "../state/calendar-context";
-import { CalendarPrivacyError } from "../state/repository";
 import {
   isSelected,
   loadSelection,
@@ -68,7 +63,6 @@ import {
   dateKey,
   isView,
   localDate,
-  PALETTE,
   parseDate,
   rangeTitle,
   stepDate,
@@ -77,10 +71,11 @@ import {
 } from "../state/view";
 import { CalendarReminders, DesktopRemindersButton } from "./calendar-reminders";
 import { CalendarDropArea, CalendarMenu, CalendarTransferProvider } from "./calendar-transfer";
-import { ColourField } from "./colour-field";
 import { EventDetails } from "./event-details";
 import { CalendarEditingProvider } from "./event-editor";
+import { CalendarDialog } from "./manage-calendar";
 import { SharedCalendars, SharedCalendarsConsent } from "./shared-calendars";
+import { CalendarShortcutHelp } from "./shortcut-help";
 import { ShowTasksSetting } from "./task-chips";
 
 export function useCalendarNavigation() {
@@ -110,67 +105,39 @@ export function useCalendarNavigation() {
   );
   return { date, view, navigate, weekStart: prefs.weekStart };
 }
-export function CreateCalendar({ compact = false }: { compact?: boolean }) {
+/** Any day, typed: the small month only steps from one month to the next. */
+function JumpToDate({ date, jump }: { date: string; jump: (day: string) => void }) {
+  const [value, setValue] = useState(date);
+  const valid = /^[12]\d{3}-\d{2}-\d{2}$/.test(value);
+  return (
+    <form
+      className="cal-jump"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (valid) jump(value);
+      }}
+    >
+      <Input
+        type="date"
+        aria-label="Go to date"
+        value={value}
+        onChange={(event) => setValue(event.target.value)}
+      />
+      <Button type="submit" size="sm" variant="outline" disabled={!valid}>
+        Go
+      </Button>
+    </form>
+  );
+}
+function CreateCalendar() {
   const { create } = useCalendarState();
   const [open, setOpen] = useState(false);
-  const [name, setName] = useState("");
-  const [colour, setColour] = useState(PALETTE[0] as string);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
   return (
     <>
-      {compact ? (
-        <IconButton variant="ghost" label="Create calendar" onClick={() => setOpen(true)}>
-          <Plus size={16} aria-hidden="true" />
-        </IconButton>
-      ) : (
-        <Button variant="outline" onClick={() => setOpen(true)}>
-          <Plus size={16} aria-hidden="true" />
-          Create calendar
-        </Button>
-      )}
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="cal-create">
-          <DialogTitle>Create calendar</DialogTitle>
-          <DialogDescription>Choose a name and colour for your calendar.</DialogDescription>
-          <form
-            onSubmit={async (event) => {
-              event.preventDefault();
-              event.stopPropagation();
-              setSaving(true);
-              setError("");
-              try {
-                await create(name, colour);
-                setOpen(false);
-                setName("");
-              } catch (failure) {
-                // A privacy refusal names its real reason; another name would not help.
-                setError(
-                  failure instanceof CalendarPrivacyError
-                    ? failure.message
-                    : "Couldn't create this calendar. Try another name or retry.",
-                );
-              } finally {
-                setSaving(false);
-              }
-            }}
-          >
-            <label htmlFor="cal-name">Name</label>
-            <Input
-              id="cal-name"
-              required
-              maxLength={120}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-            />
-            <ColourField value={colour} onChange={setColour} />
-            {error && <p role="alert">{error}</p>}
-            <Button type="submit" disabled={saving || !name.trim()}>
-              {saving ? "Creating…" : "Create"}
-            </Button>
-          </form>
-        </DialogContent>
-      </Dialog>
+      <IconButton variant="ghost" label="Create calendar" onClick={() => setOpen(true)}>
+        <Plus size={16} aria-hidden="true" />
+      </IconButton>
+      {open && <CalendarDialog save={create} onClose={() => setOpen(false)} />}
     </>
   );
 }
@@ -225,7 +192,7 @@ function Sidebar({ onCreate }: { onCreate: () => void }) {
       />
       <div className="cal-sidebar-heading">
         <h3>My calendars</h3>
-        <CreateCalendar compact />
+        <CreateCalendar />
       </div>
       {calendars.status === "ready" &&
         calendars.calendars.map((calendar) => (
@@ -386,6 +353,7 @@ function CalendarChrome({ children }: { children: ReactNode }) {
       onDetailsClose={closeEvent}
       detailsReturnFocus={eventTrigger}
     >
+      <CalendarShortcutHelp />
       {search && <h1 className="cal-page-title">Search events</h1>}
       {!bare && (
         <div
@@ -419,11 +387,24 @@ function CalendarChrome({ children }: { children: ReactNode }) {
                   <CalendarDays size={20} aria-hidden="true" />
                 </IconButton>
               </PopoverTrigger>
-              <PopoverContent className="cal-picker">
+              <PopoverContent
+                className="cal-picker"
+                aria-label="Choose date"
+                role="dialog"
+                collisionPadding={8}
+              >
+                <JumpToDate
+                  date={date}
+                  jump={(day) => {
+                    navigate(day);
+                    setPicker(false);
+                  }}
+                />
                 <Calendar
                   mode="single"
                   selected={localDate(date)}
                   defaultMonth={localDate(date)}
+                  labels={{ labelNav: () => "Choose a month" }}
                   weekStartsOn={weekStart as 0 | 1 | 2 | 3 | 4 | 5 | 6}
                   onSelect={(day) => {
                     if (day) {

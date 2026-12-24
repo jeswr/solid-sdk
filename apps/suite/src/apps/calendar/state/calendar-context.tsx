@@ -22,8 +22,10 @@ import { useConnectionState } from "@/shell/sync/connection-state";
 import { type CalendarEvent, calendarIO, expandEvent, validateEvent } from "../lib/model";
 import { type AddedCalendar, addCalendar, removeAdded, updateAdded } from "./added";
 import { calendarHolding, eventDocument } from "./editing";
+import { FIRST_CALENDAR } from "./first-calendar";
 import { discoverImports } from "./imported";
 import { intentsKey } from "./intents";
+import { CalendarNotEmptyError, deleteCalendar, updateCalendar } from "./manage";
 import {
   CalendarReadCache,
   calendarCacheStorage,
@@ -31,6 +33,12 @@ import {
   unreachable,
 } from "./offline-cache";
 import { createEventOutbox } from "./outbox";
+import {
+  isSettingsDocument,
+  type SettingsPlace,
+  useSettingsSync,
+  withAccountPart,
+} from "./pod-settings";
 import {
   type CalendarAccount,
   CalendarPrivacyError,
@@ -50,6 +58,7 @@ import {
   browserWeekStart,
   type CalendarInfo,
   type CalendarView,
+  calendarColour,
   forgetCalendar,
   isReadOnly,
   loadWindow,
@@ -126,6 +135,14 @@ interface CalendarContextValue {
     requireConfirmation?: boolean,
   ) => Promise<string>;
   create: (title: string, colour: string) => Promise<void>;
+  /** Change the name and colour of one of the person's own calendars. */
+  editCalendar: (calendar: CalendarInfo, title: string, colour: string) => Promise<void>;
+  /** Delete one of the person's own calendars, with every event in it. */
+  deleteCalendar: (calendar: CalendarInfo) => Promise<void>;
+  /** The person's own calendar to save in when they have none yet: made now, and known at once. */
+  createFirst: () => Promise<CalendarInfo>;
+  /** Whether the account's Calendar settings are kept in the pod; unknown until it has answered. */
+  settingsPlace: SettingsPlace | undefined;
   selected: Occurrence | undefined;
   focusRequest: { current: { view: CalendarView; date: string; slot: number } | undefined };
   openEvent: (event: Occurrence, trigger: HTMLElement, day?: HTMLElement) => void;
@@ -242,6 +259,14 @@ function SessionCalendarProvider({
       /* Private browsing can disable preferences. */
     }
     updatePrefs(readPreferences(raw, browserWeekStart(navigator.languages)));
+    // What another tab hides stays hidden when this one next changes something.
+    const follow = (event: StorageEvent) => {
+      if (event.key !== preferencesKey(session.webId)) return;
+      const stored = readPreferences(event.newValue, browserWeekStart(navigator.languages));
+      updatePrefs(({ view }) => ({ ...stored, view }));
+    };
+    addEventListener("storage", follow);
+    return () => removeEventListener("storage", follow);
   }, [session.webId]);
   const setPrefs = useCallback(
     (update: (value: Preferences) => Preferences) => {
@@ -257,8 +282,21 @@ function SessionCalendarProvider({
     },
     [session.webId],
   );
+  const settingsPlace = useSettingsSync(session, connection, prefs, (settings) => {
+    const usual = browserWeekStart(navigator.languages);
+    const key = preferencesKey(session.webId);
+    // Stored before anything is drawn: the sync goes on from what this device now says.
+    const stored = withAccountPart(
+      readPreferences(localStorage.getItem(key), usual),
+      settings,
+      usual,
+    );
+    localStorage.setItem(key, storedPreferences(stored));
+    updatePrefs((current) => withAccountPart(current, settings, usual));
+  });
   useEffect(() => {
-    return session.subscribe(() => {
+    return session.subscribe((url) => {
+      if (isSettingsDocument(session, url)) return;
       clearTimeout(refreshTimer.current);
       refreshTimer.current = setTimeout(reload, 30);
     });
@@ -437,16 +475,90 @@ function SessionCalendarProvider({
         await createCalendar(session, title, colour);
         reload();
       } catch (error) {
-        toast.error(
-          error instanceof CalendarPrivacyError
-            ? error.message
-            : "Couldn't create the calendar. Please retry.",
-        );
-        throw error;
+        // A privacy refusal names its real reason; another name would not help.
+        throw error instanceof CalendarPrivacyError
+          ? error
+          : new Error("Couldn't create this calendar. Try another name or retry.");
       }
     },
     [session, reload],
   );
+  const waiting = useRef(writes);
+  waiting.current = [...writes, ...queuedWrites];
+  const editCalendar = useCallback(
+    async (calendar: CalendarInfo, title: string, colour: string) => {
+      try {
+        await updateCalendar(session, calendar, { title, colour });
+      } catch {
+        throw new Error("Couldn't save the calendar. Check your connection and try again.");
+      } finally {
+        reload();
+      }
+    },
+    [session, reload],
+  );
+  const removeCalendar = useCallback(
+    async (calendar: CalendarInfo) => {
+      if (
+        waiting.current.some(
+          ({ url, confirmation }) => !confirmation && url.startsWith(calendar.container),
+        )
+      )
+        throw new Error("Changes to this calendar are still being saved. Try again in a moment.");
+      try {
+        await deleteCalendar(session, calendar);
+      } catch (error) {
+        throw error instanceof CalendarNotEmptyError
+          ? error
+          : new Error("Couldn't delete the calendar. Check your connection and try again.");
+      } finally {
+        reload();
+      }
+      setPrefs((current) => forgetCalendar(current, calendar.url));
+    },
+    [session, reload, setPrefs],
+  );
+  const first = useRef<Promise<CalendarInfo>>(undefined);
+  const createFirst = useCallback(() => {
+    const make = async (): Promise<CalendarInfo> => {
+      const current = calendarRef.current;
+      if (current.status !== "ready")
+        throw new Error("Your calendars are still loading. Try again.");
+      const [own] = current.calendars;
+      if (own) return own;
+      if (!navigator.onLine) throw new Error("You're offline. Reconnect to save your first event.");
+      let url: string;
+      try {
+        url = await createCalendar(session, FIRST_CALENDAR.title, FIRST_CALENDAR.colour);
+      } catch (error) {
+        // Another device may have made it meanwhile: the next attempt then finds it.
+        reload();
+        throw error instanceof CalendarPrivacyError
+          ? error
+          : new Error("Couldn't make a calendar for your event. Please try again.");
+      }
+      const made: CalendarInfo = {
+        url,
+        title: FIRST_CALENDAR.title,
+        colour: calendarColour(url, FIRST_CALENDAR.colour),
+        etag: null,
+        container: eventContainer(url),
+      };
+      // The event is saved next, before the list has been read again.
+      const latest = calendarRef.current;
+      if (latest.status === "ready" && !latest.calendars.some((known) => known.url === url)) {
+        const next = { ...latest, calendars: [...latest.calendars, made] };
+        calendarRef.current = next;
+        setCalendars(next);
+      }
+      return made;
+    };
+    // A second press of Save waits for the same calendar.
+    first.current ??= make().finally(() => {
+      first.current = undefined;
+    });
+    return first.current;
+  }, [session, reload]);
   const sharedActions = useMemo(
     () => ({
       add: async (calendar: Parameters<typeof addCalendar>[1]) => {
@@ -523,11 +635,13 @@ function SessionCalendarProvider({
     },
     [closeEvent, select],
   );
-  // Previews go first so real writes for the same event take precedence once they exist.
-  const visibleWrites = useMemo(
-    () => [...previews, ...writes, ...queuedWrites, ...sharedWrites, ...sharedQueue],
-    [previews, writes, queuedWrites, sharedWrites, sharedQueue],
-  );
+  // Previews go first so real writes for the same event take precedence once they exist. An event
+  // that is being taken away stays hidden, whatever was saved to it before.
+  const visibleWrites = useMemo(() => {
+    const going = previews.filter(({ kind }) => kind === "delete");
+    const shown = previews.filter(({ kind }) => kind !== "delete");
+    return [...shown, ...writes, ...queuedWrites, ...sharedWrites, ...sharedQueue, ...going];
+  }, [previews, writes, queuedWrites, sharedWrites, sharedQueue]);
   return (
     <Context
       value={{
@@ -553,6 +667,10 @@ function SessionCalendarProvider({
         preview,
         resolveEventEtag: writer.resolve,
         create,
+        editCalendar,
+        deleteCalendar: removeCalendar,
+        createFirst,
+        settingsPlace,
         selected,
         focusRequest,
         openEvent,

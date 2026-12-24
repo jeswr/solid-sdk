@@ -2,7 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 import { instantToWallClock, wallClockToInstant } from "../tz/conversion";
 import { type CalendarTimeError, wallEpoch } from "../tz/validation";
-import { readClauses } from "./clauses";
+import { readClauses, weekdays as weekdayNames } from "./clauses";
 import { type EventDraft, type EventQuickAddContext, reject } from "./types";
 
 function addDays(date: string, days: number, input: string): string {
@@ -64,10 +64,22 @@ export function parseEventQuickAdd(input: string, context: EventQuickAddContext)
   if ((clauses.allDay && time) || (endTime && (!time || duration))) {
     reject("conflicting-fields", input);
   }
-  if (!clauses.date && !rrule) reject("missing-date", input);
-  let date = clauses.date ?? today;
+  const usual = time ? context.date : undefined;
+  if (!clauses.date && !rrule && !usual) reject("missing-date", input);
+  let date = clauses.date ?? (rrule ? today : (usual as string));
   if (date === "today") date = today;
   else if (date === "tomorrow") date = addDays(today, 1, input);
+  else if (weekdayNames.includes(date)) {
+    // The next one, which is today unless that time has gone.
+    const ahead = weekdayNames.indexOf(date) - new Date(`${today}T00:00:00Z`).getUTCDay();
+    date = addDays(today, (ahead + 7) % 7, input);
+    if (time && occurrenceIsPast(`${date}T${time}`, context, nowWallTime))
+      date = addDays(date, 7, input);
+  } else if (/^\d{2}-\d{2}$/.test(date)) {
+    // A day without its year is the next one.
+    const year = Number(today.slice(0, 4));
+    date = `${`${year}-${date}` < today ? year + 1 : year}-${date}`;
+  }
   try {
     wallEpoch(`${date}T00:00:00`);
   } catch {
@@ -81,7 +93,7 @@ export function parseEventQuickAdd(input: string, context: EventQuickAddContext)
   if (clauses.date && !matchesDay(date)) reject("conflicting-fields", input);
   const allDay = !time;
   if (duration && allDay !== duration.days) reject("invalid-duration", input);
-  if (!clauses.date) {
+  if (!clauses.date && rrule) {
     // At most a week: supported rules are daily or weekly with one or more days.
     while (!matchesDay(date)) date = addDays(date, 1, input);
     if (time && occurrenceIsPast(`${date}T${time}`, context, nowWallTime)) {

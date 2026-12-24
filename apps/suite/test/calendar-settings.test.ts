@@ -31,17 +31,28 @@ import { CalendarApp } from "../src/apps/calendar/components/calendar-app";
 import { CalendarSettings } from "../src/apps/calendar/components/calendar-settings";
 import { defaultReminderKey } from "../src/apps/calendar/state/default-reminder";
 import {
+  accountViewKey,
   calendarEntryHref,
   DEFAULT_VIEW_KEY,
+  openDefaultView,
   parseDefaultView,
 } from "../src/apps/calendar/state/default-view";
+import {
+  deviceSettings,
+  isSettingsDocument,
+  settingsKey,
+  withAccountPart,
+} from "../src/apps/calendar/state/pod-settings";
 import { secondZoneKey } from "../src/apps/calendar/state/second-zone";
 import { showTasksKey } from "../src/apps/calendar/state/task-due";
-import { preferencesKey } from "../src/apps/calendar/state/view";
+import { type Preferences, preferencesKey } from "../src/apps/calendar/state/view";
+import { settingsDocument } from "../src/lib/app-settings";
 
 const NOW = Date.UTC(2026, 10, 1, 12);
+const listeners = new Set<(url: string) => void>();
 beforeEach(async () => {
   localStorage.clear();
+  listeners.clear();
   Object.defineProperty(window.navigator, "language", { value: "en-GB", configurable: true });
   Object.defineProperty(window.navigator, "languages", {
     value: ["en-GB"],
@@ -54,7 +65,10 @@ beforeEach(async () => {
     displayName: "Alice",
     storageUrl: DEMO_ROOT,
     fetch: pod.fetch,
-    subscribe: () => () => {},
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
     reset: vi.fn(),
   };
   vi.stubGlobal("HTMLButtonElement", window.HTMLButtonElement);
@@ -113,4 +127,178 @@ it("saves default view, week start, default reminder and the tasks lane", async 
   await act(() => tasks.dispatchEvent(new MouseEvent("click", { bubbles: true })));
   expect(localStorage.getItem(showTasksKey(DEMO_WEBID))).toBe("off");
   await mounted.unmount();
+});
+
+const DOCUMENT = settingsDocument(DEMO_ROOT, "calendar");
+const podSettings = async () => {
+  const response = await (mocks.session as PodSession).fetch(DOCUMENT);
+  return response.ok ? ((await response.json()) as Record<string, unknown>) : undefined;
+};
+const storePodSettings = async (settings: Record<string, unknown>) => {
+  await (mocks.session as PodSession).fetch(DOCUMENT, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(settings),
+  });
+};
+const wait = (ms: number) =>
+  act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, ms));
+  });
+/** Waits for what a sync brings about, however busy the machine is. */
+const until = (check: () => unknown) =>
+  vi.waitFor(async () => {
+    await wait(20);
+    expect(await check()).toBeTruthy();
+  }, 8_000);
+const field = (label: string) =>
+  document.querySelector(`.cal-settings [aria-label="${label}"]`) as HTMLSelectElement;
+const page = () => h(CalendarApp, { children: h(CalendarSettings) });
+const hiddenHere = () =>
+  JSON.parse(localStorage.getItem(preferencesKey(DEMO_WEBID)) ?? "{}").hidden as string[];
+
+it("takes over the settings chosen on another device, and sends what is chosen here", async () => {
+  const work = `${DEMO_ROOT}calendar/work.ttl`;
+  await storePodSettings({
+    view: "day",
+    weekStart: 6,
+    reminder: "-P1D",
+    secondZone: "Asia/Tokyo",
+    tasks: false,
+    [`hidden:${work}`]: true,
+    newer: 1,
+  });
+  const mounted = await mount(page());
+  await until(() => field("Default view").value === "day");
+  expect(field("Week starts on").value).toBe("6");
+  expect(field("Default reminder").value).toBe("-P1D");
+  expect(field("Second time zone").value).toBe("Asia/Tokyo");
+  expect(localStorage.getItem(showTasksKey(DEMO_WEBID))).toBe("off");
+  expect(hiddenHere()).toEqual([work]);
+  expect(document.querySelector(".cal-settings")?.textContent).toContain("kept in your pod");
+  await change(field("Default view"), "month");
+  await change(field("Second time zone"), "");
+  await until(async () => (await podSettings())?.view === "month");
+  expect(await podSettings()).toEqual({
+    view: "month",
+    weekStart: 6,
+    reminder: "-P1D",
+    tasks: false,
+    [`hidden:${work}`]: true,
+    newer: 1,
+  });
+  await mounted.unmount();
+});
+
+it("follows a change made elsewhere while it is open, and sends one made while offline", async () => {
+  const mounted = await mount(page());
+  await wait(150);
+  // Nothing was chosen, so nothing is written.
+  expect(await podSettings()).toBeUndefined();
+  await storePodSettings({ view: "agenda" });
+  await act(() => {
+    // Another tab wrote the document; or the window came back, which names the whole storage.
+    for (const listener of listeners) {
+      listener(`${DEMO_ROOT}calendar/work.ttl`);
+      listener(DEMO_ROOT);
+    }
+  });
+  await until(() => field("Default view").value === "agenda");
+  const online = vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(false);
+  await act(() => window.dispatchEvent(new window.Event("offline")));
+  await change(field("Week starts on"), "0");
+  await wait(800);
+  expect(await podSettings()).toEqual({ view: "agenda" });
+  online.mockReturnValue(true);
+  await act(() => window.dispatchEvent(new window.Event("online")));
+  await until(async () => (await podSettings())?.weekStart === 0);
+  expect(await podSettings()).toEqual({ view: "agenda", weekStart: 0 });
+  await mounted.unmount();
+  online.mockRestore();
+});
+
+it("sends a choice made while another one is being sent", async () => {
+  const account = mocks.session as PodSession;
+  const original = account.fetch;
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let writes = 0;
+  (account as { fetch: typeof fetch }).fetch = async (input, init) => {
+    if (init?.method === "PUT" && String(input) === DOCUMENT && ++writes === 1) await held;
+    return original(input, init);
+  };
+  const mounted = await mount(page());
+  await wait(100);
+  await change(field("Default view"), "month");
+  await until(() => writes === 1);
+  await change(field("Week starts on"), "0");
+  await wait(700);
+  release();
+  await until(async () => (await podSettings())?.weekStart === 0);
+  expect(await podSettings()).toEqual({ view: "month", weekStart: 0 });
+  await mounted.unmount();
+});
+
+it("keeps the settings on the device, and says so, where the pod can't show they are private", async () => {
+  const account = mocks.session as PodSession;
+  const original = account.fetch;
+  (account as { fetch: typeof fetch }).fetch = async (input, init) =>
+    init?.method === "HEAD" && String(input).includes("/settings/suite/")
+      ? new Response(null, { status: 403 })
+      : original(input, init);
+  localStorage.setItem(accountViewKey(DEMO_WEBID), "month");
+  const mounted = await mount(page());
+  await until(() =>
+    document.querySelector(".cal-settings")?.textContent?.includes("kept on this device only"),
+  );
+  expect(await podSettings()).toBeUndefined();
+  expect(field("Default view").value).toBe("month");
+  await mounted.unmount();
+});
+
+it("works for the visit when the device keeps nothing", async () => {
+  const kept = localStorage;
+  vi.stubGlobal("localStorage", undefined);
+  const mounted = await mount(page());
+  await wait(100);
+  expect(document.querySelector("h1")?.textContent).toBe("Calendar settings");
+  await mounted.unmount();
+  vi.stubGlobal("localStorage", kept);
+});
+
+it("reads only valid settings, whatever the document says", () => {
+  const prefs: Preferences = { hidden: ["a"], view: "week", weekStart: 1, reminders: ["r"] };
+  expect(withAccountPart(prefs, { weekStart: 9, "hidden:b": "yes", "hidden:a": true }, 1)).toEqual(
+    prefs,
+  );
+  expect(withAccountPart(prefs, { "hidden:b": true, weekStart: 0 }, 1)).toEqual({
+    ...prefs,
+    hidden: ["b"],
+    weekStart: 0,
+    weekStartChosen: true,
+  });
+  let applied: unknown;
+  const device = deviceSettings(DEMO_WEBID, (settings) => {
+    applied = settings;
+  });
+  const odd = { view: 4, reminder: "soon", secondZone: "Moon/Base", tasks: "no" };
+  device.write(odd);
+  expect(applied).toBe(odd);
+  expect(device.read()).toEqual({});
+  expect(settingsKey("w")).toBe("suite:calendar:settings:w");
+  expect(isSettingsDocument({ storageUrl: DEMO_ROOT }, DOCUMENT)).toBe(true);
+  expect(isSettingsDocument({ storageUrl: DEMO_ROOT }, `${DEMO_ROOT}calendar/work.ttl`)).toBe(
+    false,
+  );
+});
+
+it("opens Calendar with the view of the account that is open", () => {
+  localStorage.setItem(DEFAULT_VIEW_KEY, "day");
+  openDefaultView(DEMO_WEBID);
+  expect(localStorage.getItem(DEFAULT_VIEW_KEY)).toBe("day");
+  localStorage.setItem(accountViewKey(DEMO_WEBID), "month");
+  openDefaultView(DEMO_WEBID);
+  expect(localStorage.getItem(DEFAULT_VIEW_KEY)).toBe("month");
 });
