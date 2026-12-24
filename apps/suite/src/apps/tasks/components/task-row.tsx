@@ -119,6 +119,7 @@ export function TaskRow({
   const params = useSearchParams();
   const router = useRouter();
   const [menuOpen, setMenuOpen] = useState(false);
+  const editFromMenu = useRef(false);
   const submenu = useRef<MoveSubmenu | undefined>(undefined);
   useEffect(() => {
     const which = submenu.current;
@@ -627,14 +628,24 @@ export function TaskRow({
               <DropdownMenuContent
                 onCloseAutoFocus={(event) => {
                   event.preventDefault();
+                  // Details opened over the closing menu kept the page's taps switched off.
+                  if (editFromMenu.current) {
+                    editFromMenu.current = false;
+                    router.push(href);
+                    return;
+                  }
                   if (confirmForever || rescheduleOpen || panel) return;
                   document
                     .querySelector<HTMLElement>(`[data-tsk-row="${CSS.escape(task.url)}"]`)
                     ?.focus();
                 }}
               >
-                <DropdownMenuItem asChild>
-                  <Link href={href}>Edit</Link>
+                <DropdownMenuItem
+                  onSelect={() => {
+                    editFromMenu.current = true;
+                  }}
+                >
+                  Edit
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   disabled={pending || completing}

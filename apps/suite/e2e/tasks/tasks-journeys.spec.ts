@@ -132,6 +132,9 @@ test.describe("signed in", () => {
     await page.waitForTimeout(1500);
     await expect(input).toHaveValue("Order topsoil and bark chippings");
     await input.press("Enter");
+    await expect(input).toHaveValue("");
+    // A phone's form covers the list, and stays for the next task.
+    await input.press("Escape");
     await expect(row(page, "Order topsoil and bark chippings")).toBeVisible();
     // The address is the project's own by now, so it can be reloaded.
     await page.reload();

@@ -17,7 +17,7 @@ import {
 } from "@jeswr/suite-ui";
 import { Ellipsis, GripVertical, Plus, Repeat2 } from "lucide-react";
 import Link from "next/link";
-import { usePathname, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { memo, useEffect, useId, useRef, useState } from "react";
 import { encodeRef } from "@/lib/refs";
 import { useConnectionState } from "../../../../shell/sync/connection-state";
@@ -70,6 +70,8 @@ const BoardCard = memo(function BoardCard({ task, project, sectionId, lane }: Bo
   const tasksNow = useTasksNow();
   const now = useNow();
   const pathname = usePathname();
+  const router = useRouter();
+  const editFromMenu = useRef(false);
   const params = useSearchParams();
   const { readOnly } = useIssueAccess(task);
   const { saved, completed, total } = useTaskData((tasks) => {
@@ -132,9 +134,21 @@ const BoardCard = memo(function BoardCard({ task, project, sectionId, lane }: Bo
               <Ellipsis size={18} aria-hidden="true" />
             </IconButton>
           </DropdownMenuTrigger>
-          <DropdownMenuContent>
-            <DropdownMenuItem asChild>
-              <Link href={href}>Edit</Link>
+          <DropdownMenuContent
+            onCloseAutoFocus={(event) => {
+              // Details opened over the closing menu kept the page's taps switched off.
+              if (!editFromMenu.current) return;
+              event.preventDefault();
+              editFromMenu.current = false;
+              router.push(href);
+            }}
+          >
+            <DropdownMenuItem
+              onSelect={() => {
+                editFromMenu.current = true;
+              }}
+            >
+              Edit
             </DropdownMenuItem>
             {task.state === "open" && (
               <DropdownMenuItem
