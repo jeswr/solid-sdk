@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import {
   CommandType,
   type ICellData,
@@ -33,14 +34,16 @@ import {
 
 /**
  * Grid and log cells match. A field cleared with null (a flattened link's `p`) is absent in
- * the grid, and a sanitised cell may list its top-level fields in another order.
+ * the grid, and a sanitised cell may list its top-level fields in another order. A formula's
+ * result is this grid's own to work out: the log may hold an older one, or none.
  */
 function sameCell(grid: ICellData | null | undefined, log: ICellData | null | undefined) {
+  const formula = log?.f || log?.si;
   const present = (cell: ICellData | null | undefined) =>
     cell &&
     JSON.stringify(
       Object.entries(cell)
-        .filter(([, value]) => value !== null)
+        .filter(([key, value]) => value !== null && !(formula && (key === "v" || key === "t")))
         .sort(([a], [b]) => (a < b ? -1 : 1)),
     );
   return present(grid) === present(log);
@@ -89,6 +92,9 @@ export class CollaborationBridge {
   private applying = false;
   private readonly previousHistory = new WeakMap<object, IUndoRedoItem | null | undefined>();
   private pending: (() => void)[] = [];
+  /** The command that made the pending changes, which commits them when it ends. */
+  private owner: string | undefined;
+  private leftover: ReturnType<typeof setTimeout> | undefined;
   private positions = new Map<string, Axes>();
   private readonly cleanup: (() => void)[] = [];
 
@@ -148,20 +154,26 @@ export class CollaborationBridge {
       if (this.applying || options?.fromCollab || !this.editable()) return;
       if (command.type === CommandType.MUTATION && !options?.fromFormula) {
         const params = command.params as MutationParams;
+        const before = this.pending.length;
         if (params?.unitId === unitId()) this.capture(command.id, params);
+        if (this.pending.length > before) this.owner = params.trigger;
       }
       if (command.type === CommandType.COMMAND) {
+        // A paste is one command of several mutations, and other commands (the formula bar's own)
+        // end between them. Only the paste's end commits, or its undo would cover half of it.
+        if (this.owner !== undefined && this.owner !== command.id) return this.later();
         const item = this.history.pitchTopUndoElement() || undefined;
         this.commit(item !== this.previousHistory.get(command) ? item : undefined);
-      } else if (
-        command.type === CommandType.MUTATION &&
-        !(command.params as MutationParams | undefined)?.trigger
-      )
-        this.commit();
+      } else if (command.type === CommandType.MUTATION) {
+        if ((command.params as MutationParams | undefined)?.trigger) return;
+        if (this.owner === undefined) this.commit();
+        else this.later();
+      }
     });
     this.cleanup.push(
       () => before.dispose(),
       () => after.dispose(),
+      () => clearTimeout(this.leftover),
     );
     const changed = (transaction: Y.Transaction) => {
       if (transaction.origin !== LOCAL_ORIGIN) this.reconcile();
@@ -336,9 +348,17 @@ export class CollaborationBridge {
     }
   }
 
+  /** Commit all the same if the command that made the changes failed and never says it ended. */
+  private later() {
+    clearTimeout(this.leftover);
+    this.leftover = setTimeout(() => this.commit(), 0);
+  }
+
   private commit(item?: IUndoRedoItem | null) {
     const pending = this.pending;
     this.pending = [];
+    this.owner = undefined;
+    clearTimeout(this.leftover);
     const snapshot = this.read();
     const sheets = (snapshot as unknown as IWorkbookData).sheetOrder;
     if (!pending.length && sheets.every((id) => sheetStates(this.doc).has(id))) {

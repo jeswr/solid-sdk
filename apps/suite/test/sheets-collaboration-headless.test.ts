@@ -1147,3 +1147,118 @@ it("marks the cells with open comments, follows them as rows move, and saves no 
   expect(marked()).toEqual([]);
   dispose();
 });
+
+it("undoes and redoes a whole paste, although another command ends in the middle of it", async () => {
+  const doc = new Y.Doc();
+  const snapshot = initial();
+  doc.transact(() => seedSheets(doc, snapshot));
+  const h = await mounted(doc, snapshot);
+  const at = { unitId: snapshot.id, subUnitId: "data" };
+  // As the engine pastes: values, then the formula bar shows them, then formulas, then one undo.
+  h.commands?.registerCommand({
+    id: "test.command.formula-bar",
+    type: headless.core.CommandType.COMMAND,
+    handler: () => true,
+  });
+  h.commands?.registerCommand({
+    id: "test.command.paste",
+    type: headless.core.CommandType.COMMAND,
+    handler: () => {
+      const set = (cell: ICellData) => ({
+        id: "sheet.mutation.set-range-values",
+        params: { ...at, cellValue: { 4: { 0: cell, 1: cell } } },
+      });
+      const redoMutations = [set({ v: 7, t: 2 }), set({ f: "=ROW()", v: null })];
+      const [values, formulas] = redoMutations as [
+        (typeof redoMutations)[0],
+        (typeof redoMutations)[0],
+      ];
+      h.commands?.syncExecuteCommand(values.id, values.params);
+      h.commands?.syncExecuteCommand("test.command.formula-bar");
+      h.commands?.syncExecuteCommand(formulas.id, formulas.params);
+      const empty = set({ v: null, f: null, t: null } as ICellData);
+      h.history?.pushUndoRedo({
+        unitID: snapshot.id as string,
+        undoMutations: [empty, empty],
+        redoMutations,
+      });
+      return true;
+    },
+  });
+  try {
+    await h.execute("test.command.paste");
+    expect(h.data()?.cellData?.[4]?.[1]?.f).toBe("=ROW()");
+    await h.undo();
+    expect(h.data()?.cellData?.[4]).toBeUndefined();
+    expect([...cells(sheetStates(doc).get("data") as never).keys()]).toHaveLength(2);
+    await h.redo();
+    expect(h.data()?.cellData?.[4]?.[0]?.f).toBe("=ROW()");
+    await h.undo();
+    expect(h.data()?.cellData?.[4]).toBeUndefined();
+  } finally {
+    h.engine.dispose();
+    doc.destroy();
+  }
+});
+
+it("shares what a failed command had already changed", async () => {
+  const doc = new Y.Doc();
+  const snapshot = initial();
+  doc.transact(() => seedSheets(doc, snapshot));
+  const h = await mounted(doc, snapshot);
+  h.commands?.registerCommand({
+    id: "test.command.other",
+    type: headless.core.CommandType.COMMAND,
+    handler: () => true,
+  });
+  h.commands?.registerCommand({
+    id: "test.command.fails",
+    type: headless.core.CommandType.COMMAND,
+    handler: () => {
+      h.commands?.syncExecuteCommand("sheet.mutation.set-range-values", {
+        unitId: snapshot.id,
+        subUnitId: "data",
+        cellValue: { 4: { 0: { v: "kept" } } },
+      });
+      h.commands?.syncExecuteCommand("test.command.other");
+      throw new Error("failed");
+    },
+  });
+  try {
+    await expect(h.commands?.executeCommand("test.command.fails")).rejects.toThrow("failed");
+    await vi.waitFor(() =>
+      expect(JSON.stringify([...cells(sheetStates(doc).get("data") as never).values()])).toContain(
+        "kept",
+      ),
+    );
+  } finally {
+    h.engine.dispose();
+    doc.destroy();
+  }
+});
+
+it("keeps formula results on screen while someone else's edit arrives", async () => {
+  // The log has only the formula, so every edit elsewhere used to blank its result for a moment,
+  // which a save could catch.
+  const snapshot = initial();
+  const { data } = snapshot.sheets as unknown as Record<string, { cellData: object }>;
+  Object.assign((data as { cellData: object }).cellData, { 3: { 0: { f: "=1+1" } } });
+  const p = await pair(snapshot);
+  try {
+    p.left.commands?.syncExecuteCommand(
+      "sheet.mutation.set-range-values",
+      {
+        unitId: snapshot.id,
+        subUnitId: "data",
+        cellValue: { 3: { 0: { f: "=1+1", v: 2, t: 2 } } },
+      },
+      { fromFormula: true },
+    );
+    await p.right.cell(4, 0, { v: "x", t: 1 });
+    p.sync();
+    expect(p.left.data()?.cellData?.[4]?.[0]?.v).toBe("x");
+    expect(p.left.data()?.cellData?.[3]?.[0]).toEqual({ f: "=1+1", v: 2, t: 2 });
+  } finally {
+    p.dispose();
+  }
+});
