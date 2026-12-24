@@ -17,7 +17,7 @@ const pictures = (page: Page, names: readonly string[]) =>
           canvas.width = 96;
           canvas.height = 64;
           const context = canvas.getContext("2d") as CanvasRenderingContext2D;
-          context.fillStyle = `hsl(${index * 70} 60% 45%)`;
+          context.fillStyle = ["seagreen", "olive", "teal", "sienna"][index % 4] as string;
           context.fillRect(0, 0, 96, 64);
           return canvas.toDataURL("image/png").split(",")[1] as string;
         }),

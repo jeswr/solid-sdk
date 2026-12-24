@@ -14,7 +14,7 @@ async function fillLibrary(page: Page, count: number) {
     const root = "https://alice.demo.pod/photos/";
     const canvas = new OffscreenCanvas(160, 120);
     const context = canvas.getContext("2d") as OffscreenCanvasRenderingContext2D;
-    context.fillStyle = "#4a7c59";
+    context.fillStyle = "seagreen";
     context.fillRect(0, 0, 160, 120);
     const blob = await canvas.convertToBlob({ type: "image/jpeg" });
     const picture = new Uint8Array(await blob.arrayBuffer());
