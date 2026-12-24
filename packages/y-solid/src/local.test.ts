@@ -476,3 +476,38 @@ it("still sees an unsent edit in a copy that holds the same document from severa
   expect(next.doc.getText("body").toString()).toBe("Mine. From the pod");
   expect(next.unsent).toBe(true);
 });
+
+it("folds the copies that openings leave behind, keeps unsent edits, and survives a refusal", async () => {
+  const pod = new Doc();
+  // Too long to be left alone, and different from one opening to the next.
+  pod.getText("body").insert(0, "x".repeat(300_000));
+  const reopen = async (typed = "") => {
+    const doc = new Doc();
+    applyUpdate(doc, encodeStateAsUpdate(pod));
+    const mirror = await openLocalMirror("folded", doc);
+    doc.getText("body").insert(0, typed);
+    const stored = await new Promise<number>((resolve) => {
+      const request = (mirror.db as IDBDatabase)
+        .transaction("updates")
+        .objectStore("updates")
+        .count();
+      request.onsuccess = () => resolve(request.result);
+    });
+    const unsent = await hasUnconfirmedLocalState(mirror, async () => encodeStateAsUpdate(pod));
+    await mirror.destroy();
+    return { stored, unsent, text: doc.getText("body").toString().replace(/x+/, "x") };
+  };
+  let most = 0;
+  for (let time = 0; time < 20; time++) most = Math.max(most, (await reopen("a")).stored);
+  expect(most).toBeLessThan(16);
+  const kept = await reopen();
+  expect(kept).toMatchObject({ text: `${"a".repeat(20)}x`, unsent: true });
+
+  const remove = vi.spyOn(FakeObjectStore.prototype, "delete").mockImplementation(function (this: {
+    transaction: IDBTransaction;
+  }) {
+    this.transaction.abort();
+  });
+  for (let time = 0; time < 6; time++) expect((await reopen()).text).toBe(kept.text);
+  expect(remove).toHaveBeenCalled();
+});

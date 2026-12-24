@@ -23,6 +23,7 @@ export class LocalMirrorError extends Error {
  */
 export async function openLocalMirror(name: string, doc: Doc) {
   let database: IDBDatabase | undefined;
+  let stored: { updates: Uint8Array[]; last: IDBValidKey | undefined };
   const probe = new Doc();
   try {
     database = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -35,12 +36,15 @@ export async function openLocalMirror(name: string, doc: Doc) {
       request.onerror = () => reject(request.error);
     });
     const openedDatabase = database;
-    const updates = await new Promise<Uint8Array[]>((resolve, reject) => {
+    stored = await new Promise((resolve, reject) => {
       const transaction = openedDatabase.transaction("updates", "readonly");
-      const request = transaction.objectStore("updates").getAll();
-      transaction.oncomplete = () => resolve(request.result);
+      const store = transaction.objectStore("updates");
+      const updates = store.getAll();
+      const keys = store.getAllKeys();
+      transaction.oncomplete = () => resolve({ updates: updates.result, last: keys.result.at(-1) });
       transaction.onerror = transaction.onabort = () => reject(transaction.error);
     });
+    const { updates } = stored;
     // Every opening adds the whole document again: read one of the same bytes only once.
     updates.forEach((update, index) => {
       if (!updates.slice(0, index).some((earlier) => sameBytes(earlier, update)))
@@ -59,7 +63,32 @@ export async function openLocalMirror(name: string, doc: Doc) {
     throw new LocalMirrorError(name, cause);
   }
   await waitForLocalMirror(mirror);
+  const bytes = stored.updates.reduce((sum, update) => sum + update.length, 0);
+  if (stored.last !== undefined && bytes > MAX_COPIES_BYTES) await fold(mirror, bytes, stored.last);
   return mirror;
+}
+
+/** How much a mirror may hold before it is worth asking whether most of it is repeated. */
+const MAX_COPIES_BYTES = 1024 * 1024;
+
+/**
+ * Every opening adds the whole document to the mirror, and y-indexeddb folds them only after 500
+ * updates: gigabytes for a document of a few megabytes. Fold them once they hold it four times
+ * over. The document has everything up to `last`, and one transaction swaps them, so neither a
+ * failure nor another tab can lose an edit.
+ */
+async function fold(mirror: IndexeddbPersistence, bytes: number, last: IDBValidKey) {
+  const state = encodeStateAsUpdate(mirror.doc);
+  if (bytes < state.length * 4) return;
+  const database = await mirror._db;
+  await new Promise<void>((resolve) => {
+    const transaction = database.transaction("updates", "readwrite");
+    const updates = transaction.objectStore("updates");
+    updates.add(state);
+    updates.delete(IDBKeyRange.upperBound(last));
+    // Refused (a full disk, say): what was there still is.
+    transaction.oncomplete = transaction.onabort = () => resolve();
+  });
 }
 
 /** whenSynced neither reports open failures nor waits for hydration to commit. */
