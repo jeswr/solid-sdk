@@ -18,6 +18,7 @@
 import { isWithinBase } from "@jeswr/agentic-legacy-bridge";
 import { parsePolicy } from "@jeswr/solid-odrl";
 import {
+  SVC,
   type VerifiableCredential,
   type VerifyCredentialOptions,
   verifyCredential,
@@ -90,18 +91,34 @@ async function getText(
   return { text, contentType: contentType || "text/turtle" };
 }
 
-/** Read the `policy` IRI a credential subject references, tolerating an object or array. */
+/** The names a subject can carry its policy under: the context's term and what it expands to. */
+const POLICY_KEYS = ["policy", `${SVC}policy`, "https://w3id.org/jeswr/solid-vc#policy"];
+
+/** The IRIs in a JSON-LD value: a string, `{ "@id" }` or `{ "id" }`, or a list of them. */
+function iriValues(value: unknown): string[] {
+  if (Array.isArray(value)) return value.flatMap(iriValues);
+  if (typeof value === "string") return value ? [value] : [];
+  if (!value || typeof value !== "object") return [];
+  const node = value as Record<string, unknown>;
+  return iriValues(node["@id"] ?? node.id);
+}
+
+/**
+ * Read the `policy` IRI a credential subject references, under its compact or expanded name.
+ * Two different policies are ambiguous, so neither is used.
+ */
 function policyIriOf(vc: VerifiableCredential): string | undefined {
   const subjects = Array.isArray(vc.credentialSubject)
     ? vc.credentialSubject
     : [vc.credentialSubject];
-  for (const subject of subjects) {
-    if (subject && typeof subject === "object") {
-      const policy = (subject as Record<string, unknown>).policy;
-      if (typeof policy === "string" && policy.length > 0) return policy;
-    }
-  }
-  return undefined;
+  const policies = new Set(
+    subjects.flatMap((subject) =>
+      subject && typeof subject === "object"
+        ? POLICY_KEYS.flatMap((key) => iriValues((subject as Record<string, unknown>)[key]))
+        : [],
+    ),
+  );
+  return policies.size === 1 ? [...policies][0] : undefined;
 }
 
 /** Build the fail-closed, solid-vc-backed mandate verifier. */
