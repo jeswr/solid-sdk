@@ -7,6 +7,7 @@ import {
   type RemoveCopiedGrantsCursor,
   removeCopiedGrants,
 } from "@jeswr/pod-access/roles";
+import { wacView } from "../../lib/wac-view";
 
 export type { AgentRef };
 export interface InsideSession {
@@ -43,10 +44,12 @@ export async function clearInside(
   const changed = new Set<string>();
   const remaining = new Set<string>();
   const unchecked = new Set<string>();
+  // On a pod that uses ACP the walk reads the same view of its rules that the share dialogs change.
+  const http = wacView(session.fetch, session.storageUrl);
   const pending = folders.filter((url) => url.endsWith("/"));
   for (const folder of from ? pending.slice(pending.indexOf(from.folder)) : pending) {
     const result = await removeCopiedGrants(folder, agent, {
-      fetch: session.fetch,
+      fetch: http,
       webId: session.webId,
       root: session.storageUrl,
       maxResources: limit,
@@ -57,6 +60,8 @@ export async function clearInside(
     for (const url of result.remaining) if (url !== folder) remaining.add(url);
     for (const { url } of result.failed) unchecked.add(url);
     for (const url of result.unchecked) unchecked.add(url);
+    // Rules that the view can't show are not walked, so nothing is known about what is inside.
+    if (result.model === "acp") unchecked.add(folder);
     if (result.next)
       return {
         changed: [...changed],
