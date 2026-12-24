@@ -5,18 +5,21 @@ import { act, click, h, mount } from "./drive-ui-dom";
 const env = vi.hoisted(() => ({
   photo: undefined as string | undefined,
   photos: undefined as object | undefined,
+  gone: false,
 }));
 vi.mock("next/link", () => ({ default: "a" }));
 vi.mock("../src/apps/contacts/state/contacts-context", () => ({
   useContact: () => ({
     status: "ready",
     data: { people: [], groups: [], incomplete: false },
-    contact: {
-      url: "https://pod.example/contacts/people/mira.ttl",
-      data: { name: "Mira", ...(env.photo ? { photo: env.photo } : {}) },
-    },
+    contact: env.gone
+      ? undefined
+      : {
+          url: "https://pod.example/contacts/people/mira.ttl",
+          data: { name: "Mira", ...(env.photo ? { photo: env.photo } : {}) },
+        },
   }),
-  useContactMutations: () => ({ photos: env.photos }),
+  useContactMutations: () => ({ photos: env.photos, delete: async () => {} }),
   useStarred: () => ({ stars: new Set(), toggle: vi.fn() }),
 }));
 vi.mock("../src/apps/contacts/state/use-usage", () => ({ useUsage: () => ({ record: vi.fn() }) }));
@@ -35,6 +38,7 @@ const images: HTMLImageElement[] = [];
 beforeEach(() => {
   env.photo = undefined;
   env.photos = undefined;
+  env.gone = false;
   requested.length = 0;
   images.length = 0;
   // Record every image address the page asks the browser to load.
@@ -104,5 +108,28 @@ describe("a contact's photo loads only when asked (review L8)", () => {
     const { host } = await mount(detail());
     expect(showPhoto(host)).toBeUndefined();
     expect(new Set(requested)).toEqual(new Set(["blob:1"]));
+  });
+});
+
+describe("a contact that goes away", () => {
+  const card = (contactRef: string, onDeleted = () => {}) =>
+    h(ContactDetail, { contactRef, onClose: vi.fn(), onDeleted });
+  it("isn't called missing while its card closes after Delete, but is for a dead link", async () => {
+    const view = await mount(card("mira"));
+    const trigger = view.host.querySelector('[aria-label="More for Mira"]') as HTMLElement;
+    trigger.focus();
+    await act(async () => {
+      trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    const item = [...document.querySelectorAll('[role="menuitem"]')].find(
+      (element) => element.textContent === "Delete",
+    );
+    await click(item as Element);
+    env.gone = true;
+    await view.render(card("mira"));
+    expect(view.host.textContent).not.toContain("Contact not found");
+    await view.render(card("somebody-else"));
+    expect(view.host.textContent).toContain("Contact not found");
+    await view.unmount();
   });
 });

@@ -140,6 +140,9 @@ test("merges selected contacts, keeping both notes, and writes to the rest", asy
     await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
   }
   await page.goto("/contacts?q=Hale");
+  // Phones show the tick boxes once asked.
+  if ((page.viewportSize()?.width ?? 1280) < 640)
+    await page.getByRole("button", { name: "Select", exact: true }).click();
   for (const name of ["Rowan Hale", "R. Hale"]) await row(page, name).getByRole("checkbox").check();
   const bar = page.getByRole("group", { name: "Selected contacts", exact: true });
   await expect(bar).toContainText("No email addresses");
