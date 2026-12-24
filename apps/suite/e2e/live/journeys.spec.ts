@@ -487,7 +487,7 @@ test.describe("two people", () => {
     await expect(box(theirs, "Tent")).toBeVisible();
     // Both start from the same version of the note, so one save meets the other.
     await Promise.all([box(dialog, "Tent").check(), box(theirs, "Torch").check()]);
-    await expect(theirs.getByRole("status").first()).toHaveText("Saved for everyone with access");
+    await expect(theirs.getByText("Saved for everyone with access")).toBeVisible();
     await expect(dialog.getByRole("status")).toHaveText("Saved");
     await settled(page);
     await settled(theirs);

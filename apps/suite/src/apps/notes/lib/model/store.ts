@@ -128,6 +128,8 @@ export class NotesStore {
   private generation = 0;
   /** What was last sent for a note without an answer: it may have been saved all the same. */
   private readonly unanswered = new Map<string, Pick<Note, "title" | "body">>();
+  /** Notes written here whose version could not be learnt. */
+  private readonly versionless = new Set<string>();
   private readonly fired: FiredReminderStore | undefined;
   private readonly onSaved: NotesStoreOptions["saved"];
   private readonly copies: NoteCopies | undefined;
@@ -182,6 +184,22 @@ export class NotesStore {
     return (
       note && { ...note, etag, localGeneration, ...(readOnly === undefined ? {} : { readOnly }) }
     );
+  }
+
+  /**
+   * A note as it was just written. Some servers (the Community Solid Server is one) answer a
+   * write without saying its version, and without one the next save or move is refused: ask.
+   */
+  private async versioned(written: StoredNote): Promise<StoredNote> {
+    const known =
+      written.etag === null ? await this.read(written.url).catch(() => undefined) : written;
+    if (known?.etag) {
+      this.versionless.delete(written.url);
+      return known;
+    }
+    // The write itself is done; without an answer here the next save asks again.
+    this.versionless.add(written.url);
+    return written;
   }
 
   private async loadCopies(): Promise<Map<string, NoteCopy>> {
@@ -320,11 +338,11 @@ export class NotesStore {
           fetchImpl: this.fetchImpl,
           prefixes: PREFIXES,
         });
-        return {
+        return await this.versioned({
           ...(parseNote(url, dataset, location) as Note),
           etag,
           localGeneration: ++this.generation,
-        };
+        });
       } catch (error) {
         if (error instanceof ResourceWriteError && error.status === 412) continue;
         throw error;
@@ -372,11 +390,11 @@ export class NotesStore {
           fetchImpl: this.fetchImpl,
           prefixes: PREFIXES,
         });
-        return {
+        return await this.versioned({
           ...(parseNote(url, dataset, "active") as Note),
           etag,
           localGeneration: ++this.generation,
-        };
+        });
       } catch (error) {
         if (!(error instanceof ResourceWriteError && error.status === 412)) throw error;
       }
@@ -420,6 +438,8 @@ export class NotesStore {
     let from = etag;
     let saved: StoredNote;
     try {
+      // Written before, but its version was never learnt: compare with what is there now.
+      if (etag === null && this.versionless.has(note.url)) throw new NoteConflictError(note.url);
       saved = await this.write(note, input, etag);
     } catch (error) {
       // A restored version replaces the whole note, so there is nothing to merge.
@@ -504,11 +524,11 @@ export class NotesStore {
         prefixes: PREFIXES,
       });
       this.unanswered.delete(note.url);
-      return {
+      return await this.versioned({
         ...(parseNote(note.url, dataset, note.location) as Note),
         etag: written.etag,
         localGeneration: ++this.generation,
-      };
+      });
     } catch (error) {
       if (error instanceof ResourceWriteError && error.status === 412)
         throw new NoteConflictError(note.url, { cause: error });
