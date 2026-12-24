@@ -9,9 +9,13 @@ import type { PodPort } from "../pod-port.js";
 import { defineTool, type PodTool, READ_HINTS } from "../tool.js";
 import { bookmarkTools } from "./bookmarks.js";
 import { calendarTools, eventShape, readCalendars, readEvents } from "./calendar.js";
+import { calendarChangeTools } from "./calendar-change.js";
 import { contactTools } from "./contacts.js";
+import { contactChangeTools } from "./contacts-change.js";
 import { noteTools } from "./notes.js";
+import { noteChangeTools } from "./notes-change.js";
 import { withAppReader } from "./reader.js";
+import { removeTool } from "./remove.js";
 import { hintField, hintOf, jsonResult, truncatedField } from "./result.js";
 import { byUrgency, dueOn, readLists, readTasks, taskShape, taskTools } from "./tasks.js";
 import { clock, dayInput, dayText, resolveDay, timeZoneInput, ZONE_ASSUMED } from "./time.js";
@@ -97,9 +101,13 @@ export function createEverydayTools(
   return [
     dayOverview(pod, readOnly, timeZone),
     ...calendarTools(pod, readOnly, timeZone),
+    ...calendarChangeTools(pod, readOnly, timeZone),
     ...taskTools(pod, readOnly, timeZone),
     ...contactTools(pod, readOnly),
+    ...contactChangeTools(pod, readOnly),
     ...noteTools(pod, readOnly),
+    ...noteChangeTools(pod, readOnly),
     ...bookmarkTools(pod, readOnly),
+    removeTool(pod, readOnly, timeZone),
   ];
 }

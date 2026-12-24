@@ -4,9 +4,10 @@
  * `pod_write`, are create-only or conditional on the version just read, and only add text to a
  * place whose readers were checked first.
  */
-import type { Store } from "n3";
+import type { Term } from "@rdfjs/types";
+import { DataFactory, Store, termToId } from "n3";
 import { serializeBoundedTurtle } from "../bounded-rdf.js";
-import { ownerAudience } from "../context-access.js";
+import { hasOwnAccess, ownerAudience, sameInheritedAccess } from "../context-access.js";
 import { strongWriteEtag, WRITE_CONFLICT, WRITE_ETAG_REQUIRED } from "../generic-mutation.js";
 import { status } from "../memory-context.js";
 import { PodOutput, podOutputError } from "../output.js";
@@ -17,6 +18,15 @@ import { type AppDocument, withAppReader } from "./reader.js";
 
 export const ALLOW_SHARED =
   "Set true only after the person has said it is fine for other people to see this.";
+
+/**
+ * For adding blank nodes to a document that was read: another copy of the parser may have named
+ * the ones in it with the same counter.
+ */
+export const FRESH: typeof DataFactory = {
+  ...DataFactory,
+  blankNode: (label) => DataFactory.blankNode(label ?? `n${crypto.randomUUID()}`),
+};
 
 async function audience(pod: PodPort, url: string) {
   try {
@@ -67,6 +77,31 @@ export function unreadablePlace(what: string, app: string): EverydayToolError {
   );
 }
 
+export interface NewItem {
+  place: string;
+  app: string;
+  listTool: string;
+  allowShared?: boolean | undefined;
+  /**
+   * An item whose words this one repeats and nothing more. In a place shared in just the same
+   * way nobody new can see them, so that needs no further consent.
+   */
+  repeats?: string | undefined;
+}
+/** Takes a document made a moment ago back again; false when that did not work. */
+export type TakeBack = () => Promise<boolean>;
+
+async function sharedAlike(pod: PodPort, a: string, b: string): Promise<boolean> {
+  try {
+    return await withPodReadLimits(() => sameInheritedAccess(pod, a, b));
+  } catch {
+    return false;
+  }
+}
+
+const sameBytes = (a: Uint8Array, b: Uint8Array) =>
+  a.byteLength === b.byteLength && a.every((value, at) => value === b[at]);
+
 /**
  * Create a document that must not exist yet. `place` names where it goes in words, for example
  * `the list "Shopping"`, and `app` the app that shows it.
@@ -75,41 +110,160 @@ export async function createDocument(
   pod: PodPort,
   url: string,
   dataset: Store,
-  options: { place: string; app: string; listTool: string; allowShared?: boolean | undefined },
-): Promise<void> {
-  const before = await requireAudience(pod, url, options);
+  options: NewItem,
+): Promise<TakeBack> {
+  const alike = options.repeats !== undefined && (await sharedAlike(pod, options.repeats, url));
+  const before = await requireAudience(pod, url, {
+    place: options.place,
+    allowShared: options.allowShared || alike,
+  });
   const output = new PodOutput(pod);
+  const body = new TextEncoder().encode(serializeBoundedTurtle(dataset));
   let etag: string | undefined;
   try {
-    const result = await output.write(
-      url,
-      new TextEncoder().encode(serializeBoundedTurtle(dataset)),
-      "text/turtle",
-      { ifNoneMatch: "*" },
-    );
-    etag = result.etag;
+    etag = (await output.write(url, body, "text/turtle", { ifNoneMatch: "*" })).etag;
   } catch (error) {
     if (conflicted(error) || (error instanceof Error && error.message === WRITE_ETAG_REQUIRED))
       throw unreadablePlace(`${options.place.replace(/^t/, "T")} already exists but`, options.app);
     throw unconfirmed(error, options.listTool);
   }
-  if (before === "shared") return;
+  const takeBack = async () => {
+    try {
+      if (!etag || !strongWriteEtag(etag)) {
+        // Many servers give no version when they save. Ask, and only trust it for our own words.
+        const saved = await output.read(url, { accept: "text/turtle" });
+        etag = sameBytes(saved.body, body) ? saved.etag : undefined;
+      }
+      if (!etag || !strongWriteEtag(etag)) return false;
+      await output.delete(url, { ifMatch: etag });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  if (before === "shared") return takeBack;
   // Sharing may have changed in between, or a stray access file may have been waiting for this
   // name. Take the document back rather than leave private text where others can read it.
-  if ((await audience(pod, url)) === "private") return;
-  let removed = false;
-  if (etag && strongWriteEtag(etag))
-    try {
-      await output.delete(url, { ifMatch: etag });
-      removed = true;
-    } catch {
-      // Reported below.
-    }
+  if ((await audience(pod, url)) === "private") return takeBack;
   throw new EverydayToolError(
-    removed
+    (await takeBack())
       ? `The pod could not confirm that ${options.place} is private, so the new item was removed again.`
       : `The item was saved in ${options.place}, but the pod could not confirm that it is private and it could not be removed. Tell the person to check its sharing.`,
   );
+}
+
+/** Whether two versions say the same, whatever their blank nodes are called. */
+function sameStatements(a: Store, b: Store): boolean {
+  const text = (store: Store) =>
+    store
+      .getQuads(null, null, null, null)
+      .map(({ subject, predicate, object }) =>
+        [subject, predicate, object]
+          .map((term) => (term.termType === "BlankNode" ? "_" : termToId(term)))
+          .join(" "),
+      )
+      .sort()
+      .join("\n");
+  return a.size === b.size && text(a) === text(b);
+}
+
+/**
+ * Replace a document with the version worked out from it, or remove it when `next` is null.
+ * Only over the version that was read. When the pod gives no clear answer, look at what is
+ * there: `undone` is called only once it is certain that nothing changed.
+ */
+export async function replaceDocument(
+  pod: PodPort,
+  source: AppDocument,
+  next: Store | null,
+  { listTool, undone }: { listTool: string; undone?: TakeBack | undefined },
+): Promise<void> {
+  const nothing = async (message: string) => {
+    const clean = undone ? await undone() : true;
+    return new EverydayToolError(
+      clean
+        ? message
+        : `The change was only half made: a new copy was saved, but the original is unchanged. Check with ${listTool}; the same thing may now be there twice.`,
+    );
+  };
+  if (!source.etag || !strongWriteEtag(source.etag)) {
+    if (undone) await undone();
+    throw new Error(WRITE_ETAG_REQUIRED);
+  }
+  const output = new PodOutput(pod);
+  try {
+    if (next)
+      await output.write(
+        source.url,
+        new TextEncoder().encode(serializeBoundedTurtle(next)),
+        "text/turtle",
+        { ifMatch: source.etag },
+      );
+    else await output.delete(source.url, { ifMatch: source.etag });
+  } catch (error) {
+    if (conflicted(error))
+      throw await nothing(
+        "Someone else changed this at the same moment, so nothing was saved. Look it up again and retry.",
+      );
+    let now: AppDocument | undefined;
+    try {
+      now = await withAppReader(pod, (reader) => reader.document(source.url));
+    } catch {
+      throw new EverydayToolError(
+        `The pod did not confirm the change. Check with ${listTool} before trying again: it may have worked, or be half done.`,
+      );
+    }
+    if (next ? now && sameStatements(now.dataset, next) : !now) return;
+    if (now?.etag === source.etag) {
+      const refused = podOutputError(error).message;
+      throw await nothing(
+        refused === "Pod operation failed"
+          ? "The pod did not accept the change, so nothing was saved. Try again in a moment."
+          : refused,
+      );
+    }
+    throw new EverydayToolError(
+      `The pod did not confirm the change. Check with ${listTool} before trying again: it may have worked, or be half done.`,
+    );
+  }
+}
+
+/** Read the item to change or remove. */
+export async function openItem(pod: PodPort, url: string, missing: string): Promise<AppDocument> {
+  const document = await withAppReader(pod, (reader) => reader.document(url));
+  if (!document) throw new EverydayToolError(missing);
+  return document;
+}
+
+/**
+ * The same statements under another address: what the document says about itself or its parts
+ * then names the new one. Everything else in it, known here or not, is kept as it is.
+ */
+export function relocated(dataset: Store, from: string, to: string): Store {
+  const moved = <T extends Term>(term: T): T =>
+    term.termType === "NamedNode" && (term.value === from || term.value.startsWith(`${from}#`))
+      ? (DataFactory.namedNode(to + term.value.slice(from.length)) as Term as T)
+      : term;
+  const copy = new Store();
+  for (const quad of dataset)
+    copy.addQuad(moved(quad.subject), quad.predicate, moved(quad.object), quad.graph);
+  return copy;
+}
+
+/** Moving an item would lose sharing set on it alone, so that is left to the app. */
+export async function requireNoOwnAccess(pod: PodPort, url: string, app: string): Promise<void> {
+  let own: boolean | undefined;
+  try {
+    own = await withPodReadLimits(() => hasOwnAccess(pod, url));
+  } catch {
+    // Unknown, as below.
+  }
+  if (own !== false)
+    throw new EverydayToolError(
+      own
+        ? `This has sharing settings of its own, which would be lost. Ask the person to do this in the ${app} app.`
+        : `This pod could not confirm who can see this, so nothing was changed. Ask the person to do this in the ${app} app.`,
+    );
 }
 
 const conflicted = (error: unknown) =>

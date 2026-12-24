@@ -164,6 +164,27 @@ export async function ownerAudience(
   }
 }
 
+/**
+ * True when both items take their access from the same folder's rules, so that whoever can read
+ * one can already read the other. An item with rules of its own is never alike.
+ */
+export async function sameInheritedAccess(pod: PodPort, a: string, b: string): Promise<boolean> {
+  const [first, second] = [await effectiveAcl(pod, a), await effectiveAcl(pod, b)];
+  return (
+    typeof first !== "string" &&
+    typeof second !== "string" &&
+    first.target !== a &&
+    second.target !== b &&
+    first.target === second.target
+  );
+}
+
+/** Whether an item has access rules of its own; undefined when that cannot be known. */
+export async function hasOwnAccess(pod: PodPort, url: string): Promise<boolean | undefined> {
+  const found = await effectiveAcl(pod, url);
+  return typeof found === "string" ? undefined : found.target === url;
+}
+
 const ACL = "http://www.w3.org/ns/auth/acl#";
 
 function namesOthers(rule: MemoryNode, owner: string): boolean {

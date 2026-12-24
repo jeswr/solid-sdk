@@ -5,7 +5,6 @@ import {
   buildEvent,
   CALENDAR_CLASS,
   type CalendarEvent,
-  expandEvent,
   parseCalendar,
   parseEvent,
   type RecurrenceRule,
@@ -28,6 +27,7 @@ import {
   quoted,
   truncatedField,
 } from "./result.js";
+import { occurrences } from "./series.js";
 import { block, fold, line, words } from "./text.js";
 import {
   addDays,
@@ -40,7 +40,6 @@ import {
   isoLocal,
   requireKnownZone,
   resolveDay,
-  startOfDay,
   timeInput,
   timeZoneInput,
   validZone,
@@ -54,8 +53,6 @@ const DEFAULT_CALENDAR = "calendar/personal.ttl";
 /** A longer list of occurrences would not fit an answer anyway. */
 const MAX_OCCURRENCES = 5000;
 const MAX_RANGE_DAYS = 366;
-/** Working through a repeating event can't be interrupted, so bound it: 68 years of days. */
-const EXPANSION = { maxDates: 25_000 };
 
 export interface CalendarPlace {
   url: string;
@@ -106,7 +103,7 @@ const SHORT_DAY = Object.fromEntries(
   Object.entries(WEEKDAYS).map(([key, name]) => [key, name.slice(0, 3)]),
 ) as Record<Weekday, string>;
 
-function repeatText(rule: RecurrenceRule, timeZone: string): string {
+export function repeatText(rule: RecurrenceRule, timeZone: string): string {
   const unit = { DAILY: "day", WEEKLY: "week", MONTHLY: "month", YEARLY: "year" }[rule.frequency];
   const every = (rule.interval ?? 1) === 1 ? `every ${unit}` : `every ${rule.interval} ${unit}s`;
   const days = rule.byDay?.length
@@ -119,43 +116,19 @@ function repeatText(rule: RecurrenceRule, timeZone: string): string {
   return `${every}${days}${rule.count === undefined ? "" : `, ${rule.count} times`}${until}`;
 }
 
-/** Occurrences touching the civil days `from` to `to` (both included) in the zone. */
-function occurrences(
+export function describe(
   event: CalendarEvent,
-  from: string,
-  to: string,
+  id: string,
+  calendar: string,
   timeZone: string,
-): CalendarEvent[] {
-  if (event.recurrence) {
-    const started =
-      typeof event.start === "string" ? event.start : event.start.toISOString().slice(0, 10);
-    if (started < "1900-01-01") throw new Error("series starts too long ago to expand");
-  }
-  // An all-day event belongs to its dates, not to an instant, so its range is not shifted by zone.
-  return typeof event.start === "string"
-    ? expandEvent(
-        event,
-        new Date(`${from}T00:00:00Z`),
-        new Date(`${addDays(to, 1)}T00:00:00Z`),
-        timeZone,
-        EXPANSION,
-      )
-    : expandEvent(
-        event,
-        startOfDay(from, timeZone),
-        startOfDay(addDays(to, 1), timeZone),
-        timeZone,
-        EXPANSION,
-      );
-}
-
-function describe(event: CalendarEvent, id: string, calendar: string, timeZone: string): EventItem {
+  mostNotes = 500,
+): EventItem {
   const common = {
     id,
     title: line(event.name) || "(no title)",
     calendar,
     location: line(event.location) || undefined,
-    notes: block(event.description, 500),
+    notes: block(event.description, mostNotes),
     repeats: event.recurrence && repeatText(event.recurrence, timeZone),
   };
   if (typeof event.start === "string") {
@@ -230,7 +203,7 @@ export async function readEvents(
     .map(({ item }) => item);
 }
 
-function findCalendar(
+export function findCalendar(
   calendars: readonly CalendarPlace[],
   name: string,
 ): CalendarPlace | undefined {
@@ -238,7 +211,7 @@ function findCalendar(
   return calendars.find((calendar) => fold(calendar.name) === wanted);
 }
 
-function unknownCalendar(
+export function unknownCalendar(
   calendars: readonly CalendarPlace[],
   name: string,
   closed: string | undefined,
@@ -251,7 +224,7 @@ function unknownCalendar(
   );
 }
 
-const REPEATS: Record<string, RecurrenceRule> = {
+export const REPEATS: Record<string, RecurrenceRule> = {
   daily: { frequency: "DAILY" },
   weekdays: { frequency: "WEEKLY", byDay: ["MO", "TU", "WE", "TH", "FR"] },
   weekly: { frequency: "WEEKLY" },

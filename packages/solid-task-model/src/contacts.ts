@@ -45,7 +45,7 @@
 
 import { isXsdDate, isXsdDateTime } from "@jeswr/model-runtime";
 import { escapeIri, isHttpIri as isRdfHttpIri } from "@jeswr/rdf-serialize";
-import type { BlankNode, DatasetCore, NamedNode, Term } from "@rdfjs/types";
+import type { BlankNode, DatasetCore, NamedNode, Quad, Term } from "@rdfjs/types";
 import {
   BlankNodeFrom,
   LiteralAs,
@@ -516,6 +516,18 @@ export class Contact extends TermWrapper {
   }
 
   /**
+   * Make these the contact's emails, as `setEmails` does, but leave alone the nodes of the
+   * addresses that stay, so that a type, a preference or another app's data on them survives.
+   */
+  updateEmails(emails: readonly string[]): void {
+    const wanted = emails
+      .map((raw) => (raw.startsWith("mailto:") ? raw : `mailto:${raw}`))
+      .filter(isMailto)
+      .map(escapeIri);
+    this.updateStructured(VCARD_HAS_EMAIL, VCARD_HOME, wanted, (iri) => iri.toLowerCase());
+  }
+
+  /**
    * The contact's phones as canonical `tel:` IRIs. Reads BOTH a direct
    * `vcard:hasTelephone <tel:..>` and the structured `vcard:hasTelephone [ vcard:value
    * <tel:..> ]` form. Only well-formed `tel:` IRIs are returned: an untrusted/malformed
@@ -538,6 +550,20 @@ export class Contact extends TermWrapper {
       // the Turtle IRIREF-forbidden chars so an untrusted number can't break out.
       if (isTel(iri)) addStructuredValue(this, VCARD_HAS_TELEPHONE, VCARD_CELL, escapeIri(iri));
     }
+  }
+
+  /**
+   * Make these the contact's phones, as `setPhones` does, but leave alone the nodes of the
+   * numbers that stay, however they are punctuated.
+   */
+  updatePhones(phones: readonly string[]): void {
+    const wanted = phones
+      .map((raw) => (raw.startsWith("tel:") ? raw : `tel:${raw}`))
+      .filter(isTel)
+      .map(escapeIri);
+    this.updateStructured(VCARD_HAS_TELEPHONE, VCARD_CELL, wanted, (iri) =>
+      iri.replace(/[(). -]|%20/g, ""),
+    );
   }
 
   /**
@@ -674,13 +700,39 @@ export class Contact extends TermWrapper {
    */
   private clearStructured(predicate: string): void {
     const p = this.factory.namedNode(predicate);
-    const edges = [...this.dataset.match(this as unknown as Term, p)];
+    this.dropStructured([...this.dataset.match(this as unknown as Term, p)]);
+  }
+
+  private dropStructured(edges: readonly Quad[]): void {
     for (const q of edges) {
       this.dataset.delete(q);
       if (q.object.termType === "BlankNode" && !this.dataset.match(null, null, q.object).size) {
         for (const inner of [...this.dataset.match(q.object)]) this.dataset.delete(inner);
       }
     }
+  }
+
+  /** Drop the values not wanted, keep the nodes of those that are, and add the rest. */
+  private updateStructured(
+    predicate: string,
+    kind: string,
+    wanted: readonly string[],
+    key: (iri: string) => string,
+  ): void {
+    const pending = new Map(wanted.map((iri) => [key(iri), iri]));
+    const keep = new Set(pending.keys());
+    const p = this.factory.namedNode(predicate);
+    const value = this.factory.namedNode(VCARD_VALUE);
+    const gone = [...this.dataset.match(this as unknown as Term, p)].filter(({ object }) => {
+      const held = object.termType === "NamedNode" ? [object.value] : [];
+      if (object.termType === "BlankNode")
+        for (const child of this.dataset.match(object, value))
+          if (child.object.termType === "NamedNode") held.push(child.object.value);
+      for (const iri of held) pending.delete(key(iri));
+      return !held.some((iri) => keep.has(key(iri)));
+    });
+    this.dropStructured(gone);
+    for (const iri of pending.values()) addStructuredValue(this, predicate, kind, iri);
   }
 }
 
