@@ -651,12 +651,17 @@ export function AccountsProvider({
     },
     [onDevice],
   );
-  /** List and store the accounts without any session change. */
+  /**
+   * List and store the accounts without any session change. `elsewhere`: another tab is changing
+   * the stored list, so it is left alone. What this tab reads of it can still be the list from
+   * before that change, and storing it again would bring back the account that signed out.
+   */
   const store = useCallback(
-    (value: AccountsState, removed?: readonly string[]) => {
+    (value: AccountsState, removed?: readonly string[], elsewhere = false) => {
       current.current = value;
       setState(value);
-      persist(value, removed);
+      if (elsewhere) persisted.current = new Set(value.accounts.map(({ id }) => id));
+      else persist(value, removed);
     },
     [persist],
   );
@@ -695,7 +700,7 @@ export function AccountsProvider({
    * is never written back.
    */
   const publish = useCallback(
-    (wanted: AccountsState, removed: readonly string[] = []) => {
+    (wanted: AccountsState, removed: readonly string[] = [], elsewhere = false) => {
       const gone = endedElsewhere(wanted.accounts);
       let value = wanted;
       for (const account of gone) {
@@ -709,7 +714,7 @@ export function AccountsProvider({
           value.accounts.find((account) => account.id === value.activeId)
       )
         ++sessionVersion.current;
-      store(value, removed);
+      store(value, removed, elsewhere);
       for (const account of value.accounts)
         if (!retiring.current.has(account.id)) allowDeviceWrites(account);
       changeStatus(
@@ -1019,7 +1024,7 @@ export function AccountsProvider({
       signedOut = [...signedOut, ...gone];
       if (opened) {
         // The stored list is for the tab that signs out: by now it may hold a newer sign-in.
-        publish(unlist(current.current, gone));
+        publish(unlist(current.current, gone), [], true);
         leftElsewhere(gone);
       } else {
         remembered = without(remembered, gone);
