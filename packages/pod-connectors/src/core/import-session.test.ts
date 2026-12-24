@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { DataFactory, Store } from "n3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -341,4 +342,104 @@ it("retains the requested serialized cap when vocabulary mapping rebuilds the do
     session.write({ ...doc("mapped-cap.ttl", ["one"]), maxSerializedBytes: 1 }),
   ).rejects.toMatchObject({ name: "DocumentTooLargeError" });
   expect(write).not.toHaveBeenCalled();
+});
+
+// "Added 5 items" used to greet one played song: every artist, album and date was counted too, and
+// a file whose records were all there already was "added" again.
+describe("what a person would count", () => {
+  const again = (first: ReturnType<typeof setup>) => {
+    const session = createImportSession(first.writer, "accounting", "urn:synthetic:export", {});
+    sessions.push(session);
+    return session;
+  };
+  /** A document of songs, whose first one can have another name. */
+  const songs = ({ doc, writer }: ReturnType<typeof setup>, ids: string[], renamed?: string) => {
+    const input = doc("songs.ttl", ids);
+    // Something the songs refer to, which nobody added on purpose.
+    new DataCollection(`${writer.resolve("songs.ttl")}#album`, input.dataset, DataFactory).mark();
+    if (renamed)
+      new MusicRecording(
+        `${writer.resolve("songs.ttl")}#${ids[0]}`,
+        input.dataset,
+        DataFactory,
+      ).name = renamed;
+    return input;
+  };
+
+  it("is what is new, changed or known, not what they refer to", async () => {
+    const first = setup();
+    await first.session.write(songs(first, ["a", "b"]));
+    expect(first.session.records()).toEqual({ added: 2, updated: 0, unchanged: 0 });
+    expect(first.session.state({}).counts.items).toBe(3);
+    await first.session.finish();
+    const second = again(first);
+    await second.write(songs(first, ["a", "b", "c"], "Another name"));
+    expect(second.records()).toEqual({ added: 1, updated: 1, unchanged: 1 });
+  });
+
+  it("counts a record once however often a run writes it, and never one it deleted", async () => {
+    const first = setup();
+    await first.session.write(first.doc("songs.ttl", ["a"], "merge"));
+    await first.session.write(first.doc("songs.ttl", ["a", "b"], "merge"));
+    await first.session.write(first.doc("songs.ttl", ["a", "b"]));
+    await first.session.write(first.doc("gone.ttl", ["c"]));
+    expect(first.session.records().added).toBe(3);
+    await first.session.remove("gone.ttl");
+    expect(first.session.records()).toEqual({ added: 2, updated: 0, unchanged: 0 });
+  });
+
+  it("is untouched by links to nameless things, which every read names afresh", async () => {
+    const first = setup();
+    const { namedNode, quad, blankNode } = DataFactory;
+    const linked = (count: number) => {
+      const input = songs(first, ["a"]);
+      const song = namedNode(`${first.writer.resolve("songs.ttl")}#a`);
+      for (let i = 0; i < count; i++)
+        input.dataset.add(quad(song, namedNode("https://schema.org/about"), blankNode()));
+      return input;
+    };
+    await first.session.write(linked(1));
+    await first.session.finish();
+    const second = again(first);
+    await second.write(linked(1));
+    expect(second.records().unchanged).toBe(1);
+    await second.finish();
+    const third = again(first);
+    await third.write(linked(2));
+    expect(third.records().updated).toBe(1);
+  });
+});
+
+describe("a second pass over a document", () => {
+  it("sends nothing when this run has already stored exactly that", async () => {
+    const first = setup();
+    await first.session.write(first.doc("songs.ttl", ["a", "b"], "merge"));
+    const sent = first.pod.putCount;
+    const result = await first.session.write(first.doc("songs.ttl", ["a", "b"]));
+    expect(first.pod.putCount).toBe(sent);
+    expect(result).toMatchObject({ url: first.writer.resolve("songs.ttl"), category: "media" });
+    expect(first.session.written).toHaveLength(1);
+    // Anything less, more or different is sent.
+    await first.session.write(first.doc("songs.ttl", ["a"]));
+    expect(first.pod.putCount).toBe(sent + 1);
+    await first.session.write(first.doc("songs.ttl", ["b"]));
+    expect(first.pod.putCount).toBe(sent + 2);
+  });
+
+  it("is sent by a later run, and over somebody else's change", async () => {
+    const first = setup();
+    await first.session.write(first.doc("songs.ttl", ["a"]));
+    const url = first.writer.resolve("songs.ttl");
+    const stored = first.pod.get(url) as string;
+    await first.pod.fetch(url, { method: "PUT", body: stored.replace("Synthetic a", "Edited") });
+    const sent = first.pod.putCount;
+    await first.session.write(first.doc("songs.ttl", ["a"]));
+    expect(first.pod.putCount).toBe(sent + 1);
+    await first.session.finish();
+    const second = createImportSession(first.writer, "accounting", "urn:synthetic:export", {});
+    sessions.push(second);
+    const before = first.pod.putCount;
+    await second.write(first.doc("songs.ttl", ["a"]));
+    expect(first.pod.putCount).toBe(before + 1);
+  });
 });

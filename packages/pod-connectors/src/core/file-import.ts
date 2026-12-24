@@ -225,6 +225,7 @@ export async function runFileImport(opts: RunFileImportOptions): Promise<ImportR
       adapterId: id,
       mode: "live",
       written: session.written,
+      records: session.records(),
       categories: [...new Set(session.written.map((w) => w.category))],
       indexUrl,
       skipped: skipped || undefined,
