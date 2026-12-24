@@ -14,6 +14,7 @@ import {
   attachmentStore,
   attachToDraft,
   type ChangeResult,
+  changeDocument,
   changeMessage,
   changeMessages,
   createDraft,
@@ -51,6 +52,7 @@ import {
   type SavedDraft,
   type SentDemoDraft,
   sendDemoDraft,
+  snapshotPresent,
   systemFolder,
   updateDraft,
 } from "../model";
@@ -608,7 +610,8 @@ export class MailClient {
   ): Promise<SavedDraft & { leftover: boolean }> {
     return detachFromDraft(this.store, this.rootOf(draft.iri), draft, url, this.remove);
   }
-  async createLabel(account: string, title: string): Promise<string> {
+  /** A name for a label that no other folder of the account has. */
+  private async labelName(account: string, title: string, renamed?: string): Promise<string> {
     const name = title.trim();
     if (
       !name ||
@@ -618,15 +621,71 @@ export class MailClient {
     )
       throw new TypeError("Choose a label of 1–100 characters without a reserved system: prefix");
     const folders = await this.folders(account);
-    if (folders.some((f) => f.title.toLocaleLowerCase() === name.toLocaleLowerCase()))
+    const same = (f: FolderView) => f.title.toLocaleLowerCase() === name.toLocaleLowerCase();
+    if (folders.some((f) => f.iri !== renamed && same(f)))
       throw new TypeError("A label with this name already exists");
-    const url = mailDocument(this.root(account), "folders", name);
-    const loaded = await this.store.load(url, true);
-    if (loaded.exists) throw new MailError("conflict", 412);
-    const iri = `${url}#it`;
-    loaded.mailbox.createFolder(iri).title = name;
-    await this.store.save(loaded);
-    return iri;
+    return name;
+  }
+  async createLabel(account: string, title: string): Promise<string> {
+    const name = await this.labelName(account, title);
+    // A label keeps its address when it is renamed, so its first name can be in use under another.
+    for (let copy = 1; ; copy++) {
+      const url = mailDocument(
+        this.root(account),
+        "folders",
+        copy === 1 ? name : `${name} ${copy}`,
+      );
+      const iri = `${url}#it`;
+      const loaded = await this.store.load(url, true);
+      if (loaded.exists) {
+        const other = loaded.mailbox.findFolder(iri)?.title;
+        if (other === undefined || other === name) throw new MailError("conflict", 412);
+        continue;
+      }
+      loaded.mailbox.createFolder(iri).title = name;
+      await this.store.save(loaded);
+      return iri;
+    }
+  }
+  private labelOf(iri: string): string {
+    if (!folderKey(iri).startsWith("label:")) throw new TypeError("Only labels can be changed");
+    return this.rootOf(iri);
+  }
+  /** Gives a label another name. The messages with it stay as they are. */
+  async renameLabel(iri: string, title: string): Promise<void> {
+    this.labelOf(iri);
+    const name = await this.labelName(this.accountOf(iri), title, iri);
+    await changeDocument(this.store, documentOf(iri), ({ mailbox }) => {
+      const folder = mailbox.findFolder(iri);
+      if (!folder) throw new MailError("not-found", 404);
+      if (folder.title === name) return false;
+      folder.title = name;
+      return true;
+    });
+  }
+  /**
+   * Takes a label off every message with it, then deletes it. The messages stay; one that is in no
+   * other folder is archived, so that it can still be found. While some can't be changed the label
+   * stays too, and deleting it again finishes the work.
+   */
+  async deleteLabel(iri: string): Promise<ChangeResult> {
+    const root = this.labelOf(iri);
+    const loaded = await this.store.load(documentOf(iri), true);
+    const messages = [...(loaded.mailbox.findFolder(iri)?.messageIris ?? [])];
+    const present = await snapshotPresent(this.store, messages.map(documentOf));
+    const changes = new Map<string, MessageChange>();
+    for (const message of present.messages) {
+      const only = [...message.folderIris].every((folder) => folder === iri);
+      changes.set(message.value, {
+        folders: { [iri]: false },
+        ...(only ? { places: ["archive"] } : {}),
+      });
+    }
+    const result = await changeMessages(this.store, root, changes);
+    if (result.failed.length) return result;
+    const emptied = await this.store.load(documentOf(iri), true);
+    if (emptied.exists) await this.remove(documentOf(iri), emptied.etag);
+    return result;
   }
   /**
    * At most `cap` messages from the given folders, in folder order, newest first. Only those

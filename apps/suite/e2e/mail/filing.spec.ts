@@ -57,6 +57,43 @@ test("deletes with Undo, reports spam, and empties Trash only after asking", asy
   await expect(page.getByRole("heading", { name: "Nothing in Trash" })).toBeVisible();
 });
 
+test("files many conversations at once, with Undo while they are still being saved", async ({
+  page,
+}) => {
+  await importSampleMailbox(page);
+  const all = await rows(page).count();
+  for (let i = 0; i < all; i++) await rows(page).nth(i).getByRole("checkbox").check();
+  await button(page, "Archive").click();
+  // The rows go and Undo is offered at once; they used to go one by one as each was saved.
+  await expect(rows(page)).toHaveCount(0);
+  await button(page, "Undo").click();
+  await expect(rows(page)).toHaveCount(all);
+  await expect(page.getByRole("status", { name: "Mail save status", exact: true })).toHaveText("");
+  await page.reload();
+  await expect(rows(page)).toHaveCount(all);
+});
+
+test("renames a label, then deletes it and keeps its mail", async ({ page }) => {
+  await importSampleMailbox(page);
+  if ((page.viewportSize()?.width ?? 1280) < 1024) await button(page, "Toggle sidebar").click();
+  await page.getByRole("button", { name: "New label" }).filter({ visible: true }).click();
+  await page.getByLabel("Label name", { exact: true }).fill("Errands");
+  await button(page, "Create label").click();
+  await expect(page.getByRole("dialog", { name: "New label" })).toHaveCount(0);
+  await page.goto("/mail/label%3AErrands");
+  await button(page, "Label options").click();
+  await page.getByRole("menuitem", { name: "Rename label" }).click();
+  await page.getByLabel("Label name", { exact: true }).fill("Jobs");
+  await accessible(page);
+  await button(page, "Save name").click();
+  await expect(page.getByRole("heading", { name: "Jobs", exact: true, level: 1 })).toBeVisible();
+  await button(page, "Label options").click();
+  await page.getByRole("menuitem", { name: "Delete label" }).click();
+  await button(page, "Delete label").click();
+  await expect(page).toHaveURL(/\/mail\/inbox$/);
+  await expect(page.getByRole("link", { name: "Jobs" })).toHaveCount(0);
+});
+
 test("shows formatted mail at its full height with links that open in a new tab", async ({
   page,
 }) => {

@@ -85,3 +85,5 @@ callbacks are fenced by wizard lifetime and import generation.
   Sent once the person says it went.
 - `attachToDraft` / `detachFromDraft` store files under `mail/attachments/<account>/` and list
   them on the draft; discarding a draft deletes its files. Nothing is sent from here.
+- `renameLabel` changes a label's title and never its address, so its messages and links stay;
+  `deleteLabel` takes it off its messages first and archives those in no other folder.

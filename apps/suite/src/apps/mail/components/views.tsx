@@ -12,6 +12,7 @@ import { folderIriFromKey } from "../lib/client";
 import { useFolders, useMail, useMailSearch, useThreads } from "../state/mail-context";
 import { MailAsync, MailEmptyState, MissingFolder } from "./async";
 import { ComposeButton } from "./compose-button";
+import { LabelOptions } from "./label-options";
 import { SearchFilters, wordsOf } from "./search-filters";
 import { NoMail, ThreadList } from "./thread-list";
 import { ThreadView } from "./thread-view";
@@ -35,9 +36,12 @@ function FolderContent({ folderKey }: { folderKey: string }) {
         if (!folder) return <MissingFolder />;
         return (
           <div className="mail-page">
-            <AppHeading className="mail-page-title" tabIndex={-1}>
-              {folder.title}
-            </AppHeading>
+            <div className="mail-page-head">
+              <AppHeading className="mail-page-title" tabIndex={-1}>
+                {folder.title}
+              </AppHeading>
+              {!folder.system && <LabelOptions folder={folder} />}
+            </div>
             <div className="mail-split" data-reading={!!selected}>
               <div className="mail-list-panel">
                 <MailAsync state={threads}>

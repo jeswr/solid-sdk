@@ -433,7 +433,8 @@ async function listImported(
       ({ mailbox }) => {
         if (mailbox.findFolder(iri)?.has(item.message)) return false;
         const found = mailbox.createFolder(iri);
-        found.title = title;
+        // The person may have renamed the label since.
+        if (!hasStoredValue(found, Predicates.title)) found.title = title;
         found.addMessage(item.message);
         return true;
       },
