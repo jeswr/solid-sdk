@@ -157,6 +157,7 @@ function NotesChrome({ children }: { children: ReactNode }) {
     >
       <NotesDeviceStatus
         savedAt={offline.fromDevice}
+        missing={offline.missing}
         queued={offline.queued}
         changes={offlineChanges.changes}
         sending={offline.sending || offlineChanges.sending}
