@@ -1998,8 +1998,9 @@ export class AgentRuntime {
   }
 
   private rememberMandateVersion({ mandate, digest }: LoadedMandate): void {
+    const { [mandate.id]: _replaced, ...others } = this.state.mandateVersions ?? {};
     this.state.mandateVersions = {
-      ...this.state.mandateVersions,
+      ...others,
       [mandate.id]: { version: mandate.version, digest },
     };
   }

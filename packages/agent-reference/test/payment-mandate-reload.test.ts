@@ -1421,3 +1421,41 @@ it("consumes a verified answer after host rollback without releasing the held ac
     outbound: [],
   });
 });
+
+it("keeps the current mandate of a state saved when each mandate id had its own floor (sst-ans.80)", async () => {
+  const f = await paymentFixture();
+  const old = JSON.parse(
+    Buffer.from(required(f.payer.mandateJws.split(".")[1]), "base64url").toString(),
+  ) as OwnerMandate;
+  const current = await signMandate(f.payer.ownerKey, { ...old, id: "urn:mandate:current" });
+  const before = required(f.store.load().mandateVersions?.[old.id]);
+  const currentDigest = required((await f.make({ mandateJws: current })).activeMandateDigest());
+  const save = (mandateVersions: Record<string, { version: number; digest: string }>) =>
+    f.store.save({ ...f.store.load(), mandateVersions });
+  const digestWith = async (mandateJws: string) =>
+    (await f.make({ mandateJws })).activeMandateDigest();
+  const higher = { version: 3, digest: before.digest };
+  const installed = { version: 1, digest: currentDigest };
+
+  save({ [old.id]: higher, "urn:mandate:current": installed });
+  expect(await digestWith(current)).toBe(currentDigest);
+  // Only the mandate installed last is excused, and only unchanged.
+  save({ "urn:mandate:current": installed, [old.id]: higher });
+  expect(await digestWith(current)).toBeUndefined();
+  save({ [old.id]: higher, "urn:mandate:current": { ...installed, digest: before.digest } });
+  expect(await digestWith(current)).toBeUndefined();
+
+  // Its replacement must pass every saved version, and becomes the last entry.
+  save({ "urn:mandate:current": installed, [old.id]: { version: 1, digest: before.digest } });
+  const runtime = await f.make();
+  const next = await signMandate(f.payer.ownerKey, {
+    ...old,
+    id: "urn:mandate:current",
+    version: 2,
+  });
+  expect(await runtime.reloadMandate(next)).toMatchObject({ ok: true });
+  expect(Object.keys(required(f.store.load().mandateVersions))).toEqual([
+    old.id,
+    "urn:mandate:current",
+  ]);
+});
