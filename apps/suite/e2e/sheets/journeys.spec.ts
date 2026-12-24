@@ -141,6 +141,20 @@ test("puts today's date in a cell, and money in the reader's own currency", asyn
   await expect.poll(() => csv(page)).toBe(`1234.5|${today}|${today}`);
 });
 
+// 25/12 stayed text and 1/2 became 2 January.
+test("reads a day and month without a year, and leaves marks out of 20 alone", async ({ page }) => {
+  await open(page);
+  await press(page, "A1");
+  for (const text of ["25/12", "15/20"]) {
+    await page.keyboard.type(text);
+    await page.keyboard.press("Enter");
+  }
+  const christmas = await page.evaluate(
+    () => Date.UTC(new Date().getFullYear(), 11, 25) / 86_400_000 + 25_569,
+  );
+  await expect.poll(() => csv(page)).toBe(`${christmas}|15/20`);
+});
+
 test("colours cells and draws lines around them from the menus", async ({ page }, info) => {
   await open(page, SALES);
   await drag(page, await at(page, "A1"), await at(page, "C1"));
@@ -341,6 +355,48 @@ test("a half-written reply is still there after another comment is started", asy
   await page.getByLabel("Comment on A1").fill("Another");
   await page.getByRole("button", { name: "Continue reply", exact: true }).click();
   await expect(page.getByLabel("Reply text")).toHaveValue("I think");
+});
+
+test("a change made in one window shows in another", async ({ page, context }) => {
+  await open(page, [["Rent", 800]]);
+  await saved(page);
+  const other = await context.newPage();
+  await other.goto(page.url());
+  await waitForEngine(other);
+  await expect.poll(() => csv(other)).toBe("Rent,800");
+  await press(other, "B1");
+  await other.keyboard.type("900");
+  await other.keyboard.press("Enter");
+  await saved(other);
+  await expect.poll(() => csv(page), { timeout: 45_000 }).toBe("Rent,900");
+  await other.close();
+});
+
+test("shows an earlier version with its chart before going back to it", async ({ page }, info) => {
+  await open(page, [
+    ["Month", "Rent"],
+    ["Jan", 800],
+  ]);
+  await press(page, "A1");
+  await chooseFrom(page, "Insert", "Chart");
+  await page
+    .getByRole("region", { name: "Charts", exact: true })
+    .getByRole("button", { name: "Insert", exact: true })
+    .click();
+  await saved(page);
+  await chooseFrom(page, "File", "Name current version");
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("textbox").fill("Before the rise");
+  await page.keyboard.press("Enter");
+  await expect(dialog).toBeHidden();
+  await press(page, "B2");
+  await page.keyboard.type("999");
+  await page.keyboard.press("Enter");
+  await saved(page);
+  await chooseFrom(page, "File", "Version history");
+  await page.getByText("Before the rise").first().click();
+  await expect(page.locator(".sht-chart-box svg").first()).toBeVisible();
+  await accessible(page, info, "version-preview");
 });
 
 const tap = async (page: Page, cell: string, times = 1) => {

@@ -87,7 +87,9 @@ it("lists times, names and authors and previews with a separate read-only engine
   const ui = await mount(h(SheetVersionHistory, f.props));
   expect(versionButton().textContent).toContain("Automatic version");
   expect(versionButton().querySelector("time")?.dateTime).toBe(f.version.created);
-  expect(versionButton().textContent).toContain(f.version.author);
+  // Whose version it is was a web address.
+  expect(versionButton().textContent).toContain("pod.example");
+  expect(versionButton().textContent).not.toContain("https://");
   await click(versionButton());
   expect(f.history.load).toHaveBeenCalledWith(f.version.url);
   expect(mocks.mount).toHaveBeenCalledWith(
@@ -189,6 +191,19 @@ it("discards stale preview responses and displays load, list and copy failures",
   expect(document.querySelector('[role="alert"]')?.textContent).toContain(
     "Couldn't load version history",
   );
+});
+
+it("asks for the name at once from the menu, and is done when it is given", async () => {
+  const f = fixture(false, true);
+  const ui = await mount(h(SheetVersionHistory, f.props));
+  expect(document.activeElement?.tagName).toBe("INPUT");
+  await fillName("Before the rise");
+  await submitName();
+  expect(f.history.capture).toHaveBeenCalledWith("Before the rise");
+  expect(f.props.close).toHaveBeenCalledOnce();
+  await click(button("Cancel"));
+  expect(f.props.close).toHaveBeenCalledTimes(2);
+  await ui.unmount();
 });
 
 it("supports the menu's name-current entry and blocks after permission loss during flush", async () => {

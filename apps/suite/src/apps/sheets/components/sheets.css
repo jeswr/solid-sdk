@@ -274,6 +274,18 @@
 .sht-menu-section svg {
   margin-inline-start: auto;
 }
+/* Only the box itself could be pressed in a filter's list of values, not the words beside it. */
+[data-u-comp="sheets-filter-panel"]
+  .univer-relative
+  > label[data-u-comp="checkbox"]:first-child::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+}
+[data-u-comp="sheets-filter-panel"] .univer-relative > label[data-u-comp="checkbox"] ~ div a {
+  position: relative;
+  z-index: 1;
+}
 /* The engine draws a dollar whatever the money is. */
 .sht-univer [data-u-command="sheet.command.numfmt.set.currency"] > svg {
   display: none;
@@ -956,6 +968,14 @@
 .sht-version-grid {
   height: 50vh;
   min-height: 240px;
+}
+.sht-version-list button:hover {
+  background: var(--muted);
+}
+.sht-version-name {
+  display: grid;
+  gap: var(--space-2);
+  max-width: 28rem;
 }
 .sht-version-actions {
   display: flex;

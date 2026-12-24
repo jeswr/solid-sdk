@@ -15,6 +15,14 @@ export function nameButtons(container: HTMLElement): { dispose(): void } {
     for (const [selector, label] of NAMES)
       for (const button of container.querySelectorAll(`button:is(${selector}):not([aria-label])`))
         if (!button.textContent?.trim()) button.setAttribute("aria-label", label);
+    // The words are beside the box rather than in its label.
+    for (const box of container.querySelectorAll<HTMLInputElement>(
+      '[data-u-comp="sheets-filter-panel"] input[type="checkbox"]:not([aria-label])',
+    )) {
+      const label = box.closest("label");
+      const words = label?.parentElement?.querySelector(":scope > div")?.textContent;
+      if (!label?.textContent?.trim() && words) box.setAttribute("aria-label", words);
+    }
   };
   name();
   const observer = new MutationObserver(name);

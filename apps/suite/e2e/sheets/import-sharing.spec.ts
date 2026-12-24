@@ -45,7 +45,9 @@ test("opens data validation and conditional formatting from the menus", async ({
   await sidebar.getByRole("button", { name: "Close sidebar", exact: true }).click();
   await chooseFrom(page, "Format", "Conditional formatting…");
   await expect(sidebar).toBeVisible();
-  await expect(sidebar.getByText("Conditional Formatting", { exact: true })).toBeVisible();
+  await expect(sidebar.getByText("Conditional formatting", { exact: true })).toBeVisible();
+  // With no rules yet this used to be an empty panel with a small plus sign.
+  await expect(sidebar.getByRole("button", { name: "Save", exact: true })).toBeVisible();
 });
 
 /** A small workbook as Excel writes one, with things that used to be lost. */
@@ -109,4 +111,30 @@ test("uploads an Excel file with its layout, names and links, and says what was 
   expect(part("xl/styles.xml")).toContain('<sz val="20"/>');
   expect(part("xl/styles.xml")).toContain('<alignment horizontal="center"/>');
   expect(part("xl/worksheets/_rels/sheet1.xml.rels")).toContain("https://example.org/");
+});
+
+// Names, links and formats were dropped when a file was added to an open spreadsheet.
+test("adds an Excel file's sheets to an open spreadsheet with their names and links", async ({
+  page,
+}) => {
+  await page.goto("/sheets/new");
+  await waitForEngine(page);
+  await fileMenu(page, "Import Excel sheets (.xlsx)");
+  await page.getByLabel("Excel file to import as new sheets").setInputFiles({
+    name: "budget.xlsx",
+    mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    buffer: excelFile(),
+  });
+  await expect(page.getByText("Some of this Excel file was left out")).toBeVisible();
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    fileMenu(page, "Download as Excel (.xlsx)"),
+  ]);
+  const parts = unzipSync(await readFile(await download.path()));
+  const all = Object.values(parts).map((part) => strFromU8(part as Uint8Array));
+  const book = strFromU8(parts["xl/workbook.xml"] as Uint8Array);
+  expect(book).toContain('name="Sheet1"');
+  expect(book).toContain('<definedName name="Rate">Budget!$B$2</definedName>');
+  expect(all.join("")).toContain("https://example.org/");
+  await expect(page.getByText("Saved to your pod", { exact: true })).toBeVisible();
 });
