@@ -533,15 +533,19 @@ export function createDiaryStore(
     ]);
     return result.sort((a, b) => b.at.getTime() - a.at.getTime() || a.url.localeCompare(b.url));
   }
-  const made = new Set<string>();
-  async function container(path: string) {
-    if (made.has(path)) return;
-    try {
-      await store.write(path, emptyHealthDocument(), { create: true });
-    } catch (error) {
-      if (!conflict(error)) throw error;
-    }
-    if (options.demoSample) made.add(path);
+  const made = new Map<string, Promise<void>>();
+  function container(path: string): Promise<void> {
+    const task =
+      made.get(path) ??
+      store.write(path, emptyHealthDocument(), { create: true }).then(
+        () => {},
+        (error: unknown) => {
+          if (!conflict(error)) throw error;
+        },
+      );
+    // The demo's sample saves its entries side by side: each waits for the one folder.
+    if (options.demoSample) made.set(path, task);
+    return task;
   }
   async function confirmPrivate(url: string, written: Response | undefined) {
     try {

@@ -311,14 +311,21 @@ export function createHealthStore(
       return;
     checked(response, "delete");
   }
-  let initialized = false;
+  async function setUpFolders() {
+    if (await foldersReady()) return;
+    await createContainer(base);
+    for (const path of HEALTH_FOLDERS.slice(0, 6)) await createContainer(path);
+  }
+  let once: Promise<void> | undefined;
   async function initialize() {
-    if (initialized) return;
-    if (!(await foldersReady())) {
-      await createContainer(base);
-      for (const path of HEALTH_FOLDERS.slice(0, 6)) await createContainer(path);
+    if (!demoSample) return setUpFolders();
+    once ??= setUpFolders();
+    try {
+      await once;
+    } catch (error) {
+      once = undefined;
+      throw error;
     }
-    initialized = demoSample;
   }
   /**
    * Why the Health folder failed its owner-only check, read fail closed. Only the Health folder's

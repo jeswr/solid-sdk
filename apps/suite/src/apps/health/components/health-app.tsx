@@ -29,6 +29,7 @@ import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-sessio
 import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
 import { CATALOGUE, type MetricId } from "../lib/data/metrics";
 import type { Measurement } from "../lib/model";
+import { pageHeading } from "../lib/page-heading";
 import { HealthProvider, useHealth } from "../state/health-context";
 import { FolderRepair } from "./folder-repair";
 import { MeasurementSheet } from "./measurement-sheet";
@@ -127,15 +128,58 @@ function Sidebar() {
     </div>
   );
 }
+/** Health's place in the suite's shell, there from the first moment. */
+function Frame({ onAdd, children }: { onAdd?: (() => void) | undefined; children: ReactNode }) {
+  // Pages with an Add or Log button of their own keep that as their one main action.
+  const ownAction =
+    /^\/health\/(?:knowledge|diary|medications|conditions|immunisations|workouts|import|export|w\/|m\/)/.test(
+      useRoutePathname() ?? "",
+    );
+  return (
+    <AppFrame
+      app="health"
+      flush
+      sidebar={<Sidebar />}
+      search={{
+        placeholder: "Search in Health",
+        action: "/health/search",
+        scopeLabel: "in Health",
+      }}
+      actions={
+        !ownAction && (
+          <Button
+            size="sm"
+            className="hlt-main-action"
+            aria-label="Add measurement"
+            onClick={onAdd}
+            disabled={!onAdd}
+          >
+            <Plus size={16} aria-hidden="true" />
+            <span>Add measurement</span>
+          </Button>
+        )
+      }
+    >
+      {children}
+    </AppFrame>
+  );
+}
+/** The page that was asked for, under its own name, until there is something to put on it. */
+function Opening({ label }: { label: string }) {
+  const pathname = useRoutePathname();
+  return (
+    <div className="hlt-page">
+      <header className="hlt-page-header">
+        <h1>{pageHeading(pathname ?? "")}</h1>
+      </header>
+      <LoadingSkeleton preset="grid" label={label} />
+    </div>
+  );
+}
 function Chrome({ children }: { children: ReactNode }) {
   const { boot, retryBoot, saving, store } = useHealth();
   const pathname = useRoutePathname();
   const knowledge = pathname === "/health/knowledge";
-  // Pages with an Add or Log button of their own keep that as their one main action.
-  const ownAction =
-    /^\/health\/(?:knowledge|diary|medications|conditions|immunisations|workouts|import|export|w\/|m\/)/.test(
-      pathname ?? "",
-    );
   const [measurement, setMeasurement] = useState<{
     metric: MetricId;
     chosen: boolean;
@@ -147,37 +191,17 @@ function Chrome({ children }: { children: ReactNode }) {
         setMeasurement({ metric: metric ?? "weight", chosen: metric !== undefined, editing })
       }
     >
-      <AppFrame
-        app="health"
-        flush
-        sidebar={<Sidebar />}
-        search={{
-          placeholder: "Search in Health",
-          action: "/health/search",
-          scopeLabel: "in Health",
-        }}
-        actions={
-          !ownAction && (
-            <Button
-              size="sm"
-              className="hlt-main-action"
-              aria-label="Add measurement"
-              onClick={() => setMeasurement({ metric: "weight", chosen: false })}
-              disabled={boot.status !== "ready"}
-            >
-              <Plus size={16} aria-hidden="true" />
-              <span>Add measurement</span>
-            </Button>
-          )
+      <Frame
+        onAdd={
+          boot.status === "ready"
+            ? () => setMeasurement({ metric: "weight", chosen: false })
+            : undefined
         }
       >
         {knowledge ? (
           children
         ) : boot.status === "loading" ? (
-          <div className="hlt-page">
-            <h1>Opening Health</h1>
-            <LoadingSkeleton preset="grid" label="Preparing private Health storage" />
-          </div>
+          <Opening label="Preparing private Health storage" />
         ) : boot.status === "error" ? (
           <div className="hlt-page">
             <h1>Health storage needs attention</h1>
@@ -201,7 +225,7 @@ function Chrome({ children }: { children: ReactNode }) {
           editing={measurement?.editing}
           onClose={() => setMeasurement(null)}
         />
-      </AppFrame>
+      </Frame>
     </MeasurementContext>
   );
 }
@@ -210,10 +234,9 @@ function SessionGate({ children }: { children: ReactNode }) {
   const knowledge = useRoutePathname() === "/health/knowledge";
   if (state.status === "loading")
     return (
-      <div className="hlt-page">
-        <h1>Opening Health</h1>
-        <LoadingSkeleton preset="grid" />
-      </div>
+      <Frame>
+        <Opening label="Loading Health" />
+      </Frame>
     );
   // Native builds start signed out until native sign-in lands.
   if (state.status === "signed-out")
