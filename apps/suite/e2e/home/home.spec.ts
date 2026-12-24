@@ -34,7 +34,7 @@ test("Home greets Alice, shows identity, music provenance and app sections", asy
   );
   await expect(page.getByRole("region", { name: "Your pod", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Alice Wilder", exact: true })).toBeVisible();
-  await expect(page.getByText("Your storage doesn't report a limit")).toBeVisible();
+  await expect(page.getByText("(no limit reported)")).toBeVisible();
   // The demo pod shares Work with Bob, health data with MaraCoach, one photo publicly,
   // hosts the NoteNest app's public Client ID document and logo, and has a public-read
   // groups folder, counted once with its contents (sst-5zxj).
