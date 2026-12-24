@@ -366,7 +366,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
     setStopping(running.current);
     setError(
       running.current
-        ? "The migration stopped because an account signed out or changed. Files already copied stay in the new pod. The report is at the bottom of this page."
+        ? "The migration stopped because an account signed out or changed. Files already copied stay in the new pod. The report is at the bottom of this page once the last request has finished."
         : null,
     );
     setBusy(null);
@@ -651,6 +651,11 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
           {error && (
             <p role="alert" className="notice error">
               {error}
+            </p>
+          )}
+          {stopping && (
+            <p role="status" className="muted">
+              Waiting for the last request to finish…
             </p>
           )}
           {step < 3 && (

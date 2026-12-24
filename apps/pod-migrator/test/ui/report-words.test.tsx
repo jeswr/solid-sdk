@@ -82,6 +82,18 @@ it("asks about each group by name, with today's members", () => {
   expect(screen.getByText(/Group: .*#c/)).toHaveTextContent("could not be read");
 });
 
+it("warns about a kept folder more people can open, and a file left empty", () => {
+  show([
+    {
+      ...reportItem("target-exists", `${sourceRoot}notes/`, "Exists.", ["skip", "per-resource"]),
+      widerFolder: true,
+    },
+    reportItem("target-exists", `${sourceRoot}a`, "Exists.", ["overwrite", "skip"]),
+  ]);
+  expect(screen.getByText(/could see the names of the files/)).toBeVisible();
+  expect(screen.getByText(/The file in the new pod is empty/)).toBeVisible();
+});
+
 it("blames the unreadable file, not the destination's permission system", () => {
   render(
     <PlanReport

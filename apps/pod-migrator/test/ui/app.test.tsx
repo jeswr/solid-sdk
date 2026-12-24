@@ -330,6 +330,7 @@ describe("running and results", () => {
     fireEvent.click(screen.getByRole("button", { name: "Start migration" }));
     await act(async () => connections[1].logout());
     expect(screen.getByRole("alert")).toHaveTextContent(/stopped because an account signed out/);
+    expect(screen.getByText(/Waiting for the last request/)).toBeVisible();
     // The last request is still out: leaving asks, and no other run can write over its record.
     const leaving = new Event("beforeunload", { cancelable: true });
     window.dispatchEvent(leaving);

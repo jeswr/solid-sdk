@@ -37,6 +37,8 @@ export interface ResourceState {
   sourceDocument?: AccessDocument;
   unreadable: boolean;
   exists: boolean;
+  /** The existing folder lets in someone the source folder does not. */
+  widerFolder: boolean;
   targetDocument?: AccessDocument;
   targetEffective: EffectivePolicy;
   targetEtag?: string;
@@ -80,6 +82,15 @@ function isProfileDocument(webId: string, resource: string): boolean {
     profile.origin === target.origin &&
     decodeURIComponent(profile.pathname) === decodeURIComponent(target.pathname)
   );
+}
+/** Whether everything the target policy allows is already allowed at the source. */
+function admits(...args: Parameters<typeof assertNotWider>): boolean {
+  try {
+    assertNotWider(...args);
+    return true;
+  } catch {
+    return false;
+  }
 }
 function decisionFor(
   plan: MigrationPlan,
@@ -331,7 +342,20 @@ async function buildPlan(opts: {
       target.root,
       targetDocs,
     );
-    const exists = (targetHeads.get(resource.targetUrl) as Response).ok;
+    const targetHead = targetHeads.get(resource.targetUrl) as Response;
+    const exists = targetHead.ok;
+    // Contents are proven one by one, but a kept folder's own rules also show their names.
+    const wider =
+      exists &&
+      resource.kind === "container" &&
+      !admits(sourceEffective, targetEffective, {
+        sourceOwner: source.ownerWebId,
+        targetOwner: target.ownerWebId,
+        groups,
+      });
+    const widerFolder = wider ? { widerFolder: true as const } : {};
+    // Never written, so nothing about its own or its members' translation is left to decide.
+    const kept = exists && resource.kind === "container" && resource.targetUrl !== target.root;
     let targetUnreadable = hasError(resource.targetUrl, target.root, targetErrors);
     const targetAcl = targetInventory.get(resource.targetUrl);
     if (targetAcl) {
@@ -351,8 +375,8 @@ async function buildPlan(opts: {
       protectedAuxiliaries.has(resource.targetUrl) ||
       isProfileDocument(target.ownerWebId, resource.targetUrl)
     )
-      report.push(
-        reportItem(
+      report.push({
+        ...reportItem(
           "protected-target",
           resource.sourceUrl,
           "The target root and target WebID document are protected. Root merging preserves existing member controls and requires a safety proof.",
@@ -360,10 +384,11 @@ async function buildPlan(opts: {
             ? ["skip", "merge", "abort"]
             : ["skip", "abort"],
         ),
-      );
+        ...widerFolder,
+      });
     else if (exists)
-      report.push(
-        reportItem(
+      report.push({
+        ...reportItem(
           "target-exists",
           resource.sourceUrl,
           resource.kind === "container"
@@ -372,10 +397,16 @@ async function buildPlan(opts: {
           targetUnreadable
             ? ["skip", "abort"]
             : resource.kind === "container"
-              ? ["per-resource", "skip", "abort"]
-              : ["skip", "overwrite", "abort"],
+              ? wider
+                ? ["skip", "per-resource", "abort"]
+                : ["per-resource", "skip", "abort"]
+              : // An empty file where the source has content is what an interrupted copy leaves.
+                targetHead.headers.get("content-length") === "0" && resource.size
+                ? ["overwrite", "skip", "abort"]
+                : ["skip", "overwrite", "abort"],
         ),
-      );
+        ...widerFolder,
+      });
     if (targetUnreadable)
       report.push(
         reportItem(
@@ -400,7 +431,7 @@ async function buildPlan(opts: {
           .map((doc) => [doc.url, doc.turtle]),
       ),
     };
-    if (!unreadable && sourceSystem !== "unknown" && targetSystem !== "unknown") {
+    if (!kept && !unreadable && sourceSystem !== "unknown" && targetSystem !== "unknown") {
       report.push(...translatePolicy(sourceEffective, targetSystem, context).report);
       if (resource.kind === "container" && !materializeMembers)
         report.push(
@@ -408,7 +439,7 @@ async function buildPlan(opts: {
             .report,
         );
     }
-    if (materializeMembers && resource.kind === "container") {
+    if (!kept && materializeMembers && resource.kind === "container") {
       const memberPolicy = sourceDocument && scopePolicy(sourceDocument.policy, "members");
       if (memberPolicy?.grants.length)
         report.push(
@@ -431,8 +462,8 @@ async function buildPlan(opts: {
       exists,
       targetDocument: targetDocs.get(resource.targetUrl),
       targetEffective,
-      targetEtag:
-        (targetHeads.get(resource.targetUrl) as Response).headers.get("etag") ?? undefined,
+      widerFolder: wider,
+      targetEtag: targetHead.headers.get("etag") ?? undefined,
       targetUnreadable,
     });
   }

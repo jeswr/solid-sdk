@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { useState } from "react";
 import type { MigrationPlan, OptionId, Resolutions } from "../App.js";
-import { kindWords, optionWords, podPath } from "./report-words.js";
+import { emptyFile, kindWords, optionWords, podPath, widerFolder } from "./report-words.js";
 
 type Item = MigrationPlan["report"][number];
 const PAGE = 100;
@@ -15,7 +15,7 @@ const questionKey = (item: Item) =>
   JSON.stringify([
     ...[item.kind, item.recommended, item.options.map((option) => option.id), isFolder(item)],
     // Who gets access must never hide behind another group's name.
-    ...[item.group?.url, item.group?.members],
+    ...[item.group?.url, item.group?.members, item.widerFolder],
   ]);
 
 function places(items: readonly Item[], root: string): string {
@@ -122,6 +122,10 @@ function Question({
             ? `Members today: ${first.group.members.join(", ") || "none"}`
             : "Its members could not be read."}
         </p>
+      )}
+      {first.widerFolder && <p className="notice">{widerFolder}</p>}
+      {first.kind === "target-exists" && first.recommended === "overwrite" && (
+        <p className="notice">{emptyFile}</p>
       )}
       <fieldset className="report-options">
         <legend>

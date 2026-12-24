@@ -18,6 +18,12 @@ const leaveOutFolder: Words = {
   effect: "Nothing inside is copied, whatever you choose for those files.",
 };
 
+/** Said when a folder that stays as it is lets in more people than the old pod's folder. */
+export const widerFolder =
+  "In the new pod, this folder is open to people who can’t open it in the old pod. They could see the names of the files copied into it, or change what is in it if they can edit it. The files keep their own permissions.";
+export const emptyFile =
+  "The file in the new pod is empty. An earlier migration may have stopped before copying it.";
+
 const leaveOutAccess: Words = {
   label: "Leave out this access",
   effect: "The people in the rule lose it. No one gains access.",
@@ -45,7 +51,7 @@ const options: Record<OptionId, Words> = {
   },
   "per-resource": {
     label: "Set access on each file",
-    effect: "Files you add later start private to you.",
+    effect: "Files you add later start private to you, except in folders the new pod already has.",
   },
   overwrite: {
     label: "Replace it with the old pod’s version",
@@ -71,7 +77,7 @@ export const kindWords: Record<ReportKind, KindWords> = {
     options: {
       skip: {
         label: "Keep what is already there",
-        effect: "The old pod’s version is not copied.",
+        effect: "The old pod’s version and its permissions are not copied.",
       },
       "per-resource": {
         label: "Copy into the folder that is there",

@@ -270,6 +270,8 @@ export async function executeMigration(
         sourceDocs,
         state.source.implementation,
       );
+      // The proof below must hold against today's source, not the one that was reviewed.
+      if (!entry.state.unreadable) entry.state.sourceEffective = sourceEffective;
       const actualPolicy =
         entry.decision === "overwrite"
           ? targetEffective
@@ -286,6 +288,33 @@ export async function executeMigration(
       if (entry.decision === "merge" && doc?.etag !== entry.state.targetDocument?.etag)
         throw new TypeError("Root access document changed after review");
       if (doc?.etag) aclEtags.set(current, doc.etag);
+    }
+    // Folders that stay as they are show the names of what is copied into them.
+    for (const { state: folder } of resources.filter((entry) => entry.skipped)) {
+      const { sourceUrl, targetUrl, kind } = folder.resource;
+      if (kind !== "container" || !folder.exists || !targetDocs.has(targetUrl)) continue;
+      current = targetUrl;
+      requireOk(await state.target.http.head(current, { signal: opts.signal }));
+      const targetEffective = effectivePolicy(
+        state.targetSystem,
+        targetUrl,
+        state.target.root,
+        targetDocs,
+      );
+      if (!policiesEqual(folder.targetEffective, targetEffective))
+        throw new TypeError("Target permissions changed after review");
+      if (!folder.widerFolder)
+        assertNotWider(
+          effectivePolicy(
+            state.sourceSystem,
+            sourceUrl,
+            state.source.root,
+            sourceDocs,
+            state.source.implementation,
+          ),
+          targetEffective,
+          context,
+        );
     }
     proveExecutionPhases(state, resources, targetDocs);
     const files = active.filter((e) => e.state.resource.kind === "resource");
@@ -392,14 +421,20 @@ export async function executeMigration(
     const grants = active
       .filter((e) => e.decision !== "overwrite")
       .sort((a, b) => b.state.resource.targetUrl.length - a.state.resource.targetUrl.length);
+    const finalPolicy = (entry: (typeof active)[number]) =>
+      entry.decision === "merge"
+        ? unionPolicies(
+            (entry.state.targetDocument as AccessDocument).policy,
+            scopePolicy(entry.policy, "resource"),
+          )
+        : entry.policy;
+    const finalDocs = new Map<string, Pick<AccessDocument, "policy"> | undefined>(targetDocs);
+    for (const entry of grants)
+      finalDocs.set(entry.state.resource.targetUrl, { policy: finalPolicy(entry) });
     for (const [index, entry] of grants.entries()) {
       checkCancel();
       current = entry.state.resource.targetUrl;
-      let policy = entry.policy;
-      if (entry.decision === "merge") {
-        const original = entry.state.targetDocument as AccessDocument;
-        policy = unionPolicies(original.policy, scopePolicy(entry.policy, "resource"));
-      }
+      const policy = finalPolicy(entry);
       if (!entry.state.unreadable) {
         const documents = await currentDocuments(
           state.source,
@@ -413,7 +448,12 @@ export async function executeMigration(
           documents,
           state.source.implementation,
         );
-        assertNotWider(currentSource, scopePolicy(policy, "resource"), context);
+        // Includes what the folders above pass on, not only what this document says.
+        assertNotWider(
+          currentSource,
+          effectivePolicy(state.targetSystem, current, state.target.root, finalDocs),
+          context,
+        );
       }
       await writeAcl(
         current,

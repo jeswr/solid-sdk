@@ -48,6 +48,11 @@ export interface ReportItem {
   resourceUrl: string;
   /** The group this item is about, with its current members when they could be read. */
   group?: { url: string; members?: readonly string[] };
+  /**
+   * The destination folder is kept as it is, and lets someone in who cannot open the source folder:
+   * they could see the names of what is copied into it, or change its contents.
+   */
+  widerFolder?: true;
   title: string;
   explanation: string;
   sourceRuleTurtle?: string;
