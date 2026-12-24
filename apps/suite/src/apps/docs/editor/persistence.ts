@@ -14,6 +14,8 @@ import { generateHTML, getSchema, type JSONContent } from "@tiptap/react";
 import { prosemirrorJSONToYDoc, yDocToProsemirrorJSON } from "@tiptap/y-tiptap";
 import { IndexeddbPersistence, storeState } from "y-indexeddb";
 import { applyUpdate, Doc, encodeStateAsUpdate, mergeUpdates } from "yjs";
+import { appFolderFetch } from "@/lib/app-folder";
+import { registerOpenCopy } from "@/lib/session/open-copies";
 import type { PodSession } from "@/lib/session/pod-session";
 import { createSolidDriveClient } from "../../drive/lib/client/client";
 import { deriveTitle, type SaveState, wordCount } from "../lib/editor/logic";
@@ -169,7 +171,7 @@ export class DocumentPersistence {
     this.store = createDocsStore({
       podRoot: session.storageUrl,
       webId: session.webId,
-      fetchImpl: keepaliveFetch,
+      fetchImpl: appFolderFetch(session, "docs", keepaliveFetch),
       opened: () => this.address,
     });
     this.trackUpdates();
@@ -391,11 +393,35 @@ export class DocumentPersistence {
       this.state = "saving";
     }
   }
+  /**
+   * Let go of a previous mirror whose database was deleted ("Clear saved copies" closes it). It
+   * held nothing unsaved, and this document has all it held, so it is not made again.
+   */
+  private async dropDeletedMirrors() {
+    let dropped = false;
+    for (const mirror of [...this.previousMirrors]) {
+      try {
+        await mirror.get("previousMirrors");
+      } catch (error) {
+        if (!(error instanceof DOMException && error.name === "InvalidStateError")) throw error;
+        this.previousMirrors.delete(mirror);
+        if (this.draftMirror === mirror) this.draftMirror = undefined;
+        await mirror.destroy();
+        dropped = true;
+      }
+    }
+    if (dropped) await this.recordPreviousMirrors();
+  }
   private async loadPreviousMirrors() {
+    await this.dropDeletedMirrors();
     const mirrors = [this.local, ...this.previousMirrors];
     const seen = new Set(mirrors.map((mirror) => mirror?.name));
     for (const parent of mirrors) {
-      const names = this.parseMetadata<unknown>(await parent?.get("previousMirrors"));
+      const names = this.parseMetadata<unknown>(
+        await (parent === this.local
+          ? this.withMirror((mirror) => mirror.get("previousMirrors"))
+          : parent?.get("previousMirrors")),
+      );
       if (!Array.isArray(names)) continue;
       for (const name of names) {
         if (typeof name !== "string" || seen.has(name)) continue;
@@ -409,6 +435,9 @@ export class DocumentPersistence {
   }
   private async rememberPreviousMirrors() {
     await this.loadPreviousMirrors();
+    await this.recordPreviousMirrors();
+  }
+  private async recordPreviousMirrors() {
     await this.withMirror((mirror) =>
       mirror.set(
         "previousMirrors",
@@ -757,9 +786,44 @@ export class DocumentPersistence {
     if (stored.data.instanceId || stored.url.startsWith(this.store.legacyContainer)) return stored;
     return this.store.claimIdentity(stored, undefined, { requireHistory: true, recover });
   }
+  /**
+   * Record in this device's copies what the document's log holds, so a document that was only
+   * read here, or whose edits all arrived, is known to have nothing unsaved. Records nothing
+   * while anything is still to be written. Never rejects.
+   */
+  private async confirmSynced() {
+    const provider = this.provider;
+    if (this.readOnly || !provider?.synced) return;
+    try {
+      const confirmed = encodeStateAsUpdate(this.doc);
+      await provider.flush();
+      const settled = () =>
+        provider === this.provider &&
+        !provider.destroyed &&
+        this.version === this.savedVersion &&
+        !this.pendingEdit &&
+        !this.providerError &&
+        !this.needsFullState;
+      if (!settled()) return;
+      for (const mirror of [this.local, ...this.previousMirrors])
+        if (mirror)
+          await updateMirrorMetadata(
+            mirror,
+            (current) => (current.pending ? undefined : {}),
+            settled,
+            confirmed,
+          );
+    } catch {
+      /* The copy stays counted as unsaved until a later save or open confirms it. */
+    }
+  }
+  /** Signing out closes this document before it looks at the copies on the device. */
+  private closed = () => {};
   async open(url?: string, recover = false): Promise<void> {
     this.assertActive();
     this.address = url;
+    this.closed();
+    this.closed = registerOpenCopy(this.session.webId, () => this.destroy());
     // Snapshot repair would write to the original. If access has dropped,
     // inspect the account's mirror and offer recovery to a separate document.
     const repairTarget = recover && url ? await this.store.read(url) : undefined;
@@ -987,6 +1051,7 @@ export class DocumentPersistence {
         ? "saving"
         : "saved";
     this.opened = true;
+    void this.confirmSynced();
   }
   private async showReadOnlySnapshot(remote: StoredDocument) {
     await this.local?.destroy();
@@ -1690,6 +1755,7 @@ export class DocumentPersistence {
       this.assertActive();
       if (this.provider && this.version !== this.savedVersion) this.needsFullState = true;
       await this.flush();
+      await this.confirmSynced();
     } catch (error: unknown) {
       if (this.stopped) return;
       this.state = error instanceof InvalidSnapshotError ? "failed" : "retrying";
@@ -1744,12 +1810,14 @@ export class DocumentPersistence {
         await this.tail;
         if (this.opened) await this.flush();
         await this.provider?.flush().catch(() => {});
+        await this.confirmSynced();
       } finally {
         this.provider?.destroy();
         await this.local?.destroy();
         await this.draftMirror?.destroy();
         for (const mirror of this.previousMirrors) await mirror.destroy();
         this.doc.destroy();
+        this.closed();
       }
     })();
     return this.destroyed;

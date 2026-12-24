@@ -12,12 +12,13 @@
   <a class="permission-skip-link" href="#content">Skip to request</a>
   <main id="content" class="permission-surface consent-sheet card" aria-labelledby="consent-title" tabindex="-1">
     <p class="eyebrow">Access request</p>
-    <h1 id="consent-title" class="title"><span id="purpose-headline"></span><span id="origin">An app</span> requests access to:</h1>
-    <p class="hint">Share from your account: <span id="webid"></span></p>
+    <h1 id="consent-title" class="title"><span id="origin">A site</span> requests access to your data</h1>
+    <p id="purpose" hidden>The site says this is for: <bdi id="purpose-text"></bdi></p>
+    <p class="hint">Share from your account: <bdi id="webid"></bdi> <span id="account-address"></span></p>
 
     <div id="account-switcher" hidden>
       <label for="profile">Change account</label>
-      <select id="profile" aria-describedby="webid error" disabled></select>
+      <select id="profile" aria-describedby="webid account-address error" disabled></select>
     </div>
 
     <label class="card-check"><input id="select-all" type="checkbox" disabled> Select all</label>

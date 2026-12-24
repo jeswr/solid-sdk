@@ -26,6 +26,7 @@ import {
   LoadingSkeleton,
   toast,
 } from "@jeswr/suite-ui";
+import { downloadBlobUrl } from "@jeswr/suite-ui/blob-url";
 import {
   ArrowDownToLine,
   ArrowUpFromLine,
@@ -235,7 +236,7 @@ export function Library() {
         await saveNatively(blob, "bookmarks.html", "text/html");
         return;
       }
-      const url = URL.createObjectURL(blob);
+      const url = downloadBlobUrl(blob);
       const anchor = document.createElement("a");
       anchor.href = url;
       anchor.download = "bookmarks.html";

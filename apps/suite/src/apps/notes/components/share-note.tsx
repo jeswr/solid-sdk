@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { useMemo } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
@@ -32,6 +33,8 @@ export function ShareNote({
       kind="document"
       adapter={adapter}
       caps={wacShareCapabilities}
+      groupSession={session}
+      groupsRemoveOnly
       suiteHref={new URL(noteHref(note.url), window.location.href).href}
       notice={
         <>

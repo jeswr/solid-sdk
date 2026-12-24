@@ -7,6 +7,7 @@ import "./drive-ui-dom";
 import { BoardEditor } from "../src/apps/whiteboard/components/editor";
 import { WhiteboardApp } from "../src/apps/whiteboard/components/whiteboard-app";
 import { activateDraftOwner, BoardDrafts, PICTURE_ROOM } from "../src/apps/whiteboard/lib/drafts";
+import { BoardCanvasError } from "../src/apps/whiteboard/lib/drawing-io";
 import type { Board, BoardAccess } from "../src/apps/whiteboard/lib/repository";
 import { leavingNeedsWarning } from "../src/shell/lib/leave-warning";
 
@@ -194,6 +195,40 @@ it("keeps an open board open while other boards kept in this browser are still b
   await act(async () => settle[1]?.(stored("B", emptyScene())));
   fireEvent.keyDown(canvas(), { key: "z", ctrlKey: true });
   expect(shapes()).toBe(0);
+});
+
+it("offers a new board when the canvas a board names can't be saved to", async () => {
+  const onCopy = vi.fn();
+  const onChange = vi.fn();
+  const onBack = vi.fn();
+  const retain = vi.fn();
+  const other = { ...board, title: "Stored" };
+  render(
+    <BoardEditor
+      board={board}
+      repository={{
+        save: vi.fn().mockRejectedValue(new BoardCanvasError()),
+        read: vi.fn().mockResolvedValue(other),
+      }}
+      onBack={onBack}
+      onChange={onChange}
+      retain={retain}
+      onCopy={onCopy}
+      hasDraft={false}
+    />,
+  );
+  draw();
+  const save = await screen.findByRole(
+    "button",
+    { name: "Save as a new board" },
+    { timeout: 3000 },
+  );
+  await act(async () => fireEvent.click(save));
+  expect(onCopy.mock.calls[0]?.[0].elements).toHaveLength(2);
+  // The board itself keeps what the pod has, and its unsaved copy goes.
+  expect(retain).toHaveBeenLastCalledWith(board, false);
+  expect(onChange).toHaveBeenLastCalledWith(other, true);
+  expect(onBack).toHaveBeenCalled();
 });
 
 const rename = (title: string) => {

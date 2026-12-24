@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { initiateLogin } from '../src/background/auth-flow';
 import { PUBLISHED_CLIENT_ID_URL } from '../src/background/client-id';
 import { renderClientIdDocument } from '../src/background/client-id-template';
-import type { AuthParams } from '../src/background/session-store';
 
 const webId = 'https://alice.example/profile/card#me';
 const issuer = 'https://issuer.example/';
@@ -49,6 +48,7 @@ beforeEach(() => {
         issuer,
         authorization_endpoint: `${issuer}authorize`,
         token_endpoint: `${issuer}token`,
+        jwks_uri: `${issuer}jwks`,
         ...(registrationEnabled ? { registration_endpoint: registrationEndpoint } : {}),
       });
     }
@@ -75,9 +75,8 @@ async function expectAuthorizationClient(clientId: string, pageClientId?: string
   expect(authorization.searchParams.get('client_id')).toBe(clientId);
   expect(authorization.searchParams.get('redirect_uri')).toBe(redirectUri);
   expect(authorization.searchParams.get('code_challenge_method')).toBe('S256');
-  const params = storage.get('solid:auth-params') as AuthParams;
-  expect(params.clientId).toBe(clientId);
-  expect(params.redirectUri).toBe(redirectUri);
+  // The sign-in's one-time values are never stored.
+  expect([...storage.keys()].filter((key) => key !== 'solid:client-id-mode')).toEqual([]);
 }
 
 describe('clientIdMode routing (real initiateLogin)', () => {

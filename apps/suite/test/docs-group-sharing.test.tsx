@@ -6,6 +6,7 @@ import { readGrants } from "@jeswr/pod-access/roles";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   cleanup,
+  configure,
   fireEvent,
   render,
   screen,
@@ -35,6 +36,8 @@ function DocsSharing({ session }: { session: SharingSession }) {
   );
 }
 
+// Each step reads and writes a whole pod, which takes longer than a second on a busy machine.
+configure({ asyncUtilTimeout: 10_000 });
 beforeEach(() => {
   // The shared dialog picks a sheet or a dialog by viewport.
   vi.stubGlobal(

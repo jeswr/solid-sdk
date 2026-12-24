@@ -1038,6 +1038,7 @@ export class ChatClient {
       this.resolvedNames.get(this.webId) ?? personLabel(this.webId),
       recipient,
       report,
+      this.storageUrl,
     );
     return result.delivered;
   }
@@ -1052,6 +1053,7 @@ export class ChatClient {
         this.webId,
         room,
         this.resolvedNames.get(this.webId) ?? this.webId,
+        this.storageUrl,
         signal,
       ),
     };

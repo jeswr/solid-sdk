@@ -39,6 +39,17 @@ describe("comment permission hints", () => {
         new Response(null, { status, headers: wacAllow ? { "WAC-Allow": wacAllow } : {} }),
     );
 
+  it("needs a task folder", () => {
+    expect(
+      () =>
+        new TaskCommentStore(
+          { tracker: {} },
+          { url: `${folder}a.ttl`, task: { id: `${folder}a.ttl#it` } as TaskItem },
+          webId,
+          fetch,
+        ),
+    ).toThrow("stateStore");
+  });
   it("asks the task folder with an uncached HEAD that never follows redirects", async () => {
     const http = respond(200, 'user="read write"');
     expect(await store(http).canWrite()).toBe(true);

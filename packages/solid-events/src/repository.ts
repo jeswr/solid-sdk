@@ -1342,7 +1342,11 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
       }
     },
     async notify(event: Invitation, webIds: readonly string[]) {
-      const notify = createNotify({ fetch: options.fetch, webId: owner });
+      const notify = createNotify({
+        fetch: options.fetch,
+        webId: owner,
+        ownStorageRoots: [options.storageRoot],
+      });
       return Promise.all(
         // No name or date: an inbox can be readable by others, and the invitation says them.
         webIds.map((webId) =>

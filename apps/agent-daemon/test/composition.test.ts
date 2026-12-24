@@ -57,6 +57,13 @@ it("uses only pod-auth client-credentials DPoP fetch for storage and notificatio
       ...state,
       agentWebId: "https://pod.example/agent#me",
       executor: {
+        accountAccess: vi.fn(async (_account: { id: string }, _binding: string) => ({
+          read: true,
+          triage: true,
+          draft: true,
+          send: true,
+        })),
+        appliedControls: vi.fn(async (): Promise<string[]> => []),
         status: vi.fn(async () => "running" as const),
         drain: vi.fn(),
         runOutboxOnce: vi.fn(),

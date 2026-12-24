@@ -7,6 +7,7 @@ import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { Container } from "@solid/object";
 import { DataFactory, Store } from "n3";
 import { isomorphic } from "rdf-isomorphic";
+import { PrivateContainerError } from "@/lib/private-container-error";
 import type { AddressBookData, ContactData, ContactGroupData } from "../lib/model";
 // The model barrel also exports the server-side DAV importer. Keep the browser graph
 // on its client-safe modules so bundlers never pull in Node's HTTP implementation.
@@ -324,7 +325,8 @@ export function replayFailure(
     error instanceof PartialWriteError || error instanceof IntentRefusedError ? error.cause : error;
   if (cause instanceof OfflineChangeConflict || cause instanceof IntentConflictError)
     return "conflict";
-  if (network || cause instanceof ContactsOfflineError) return "wait";
+  if (network || cause instanceof ContactsOfflineError || cause instanceof PrivateContainerError)
+    return "wait";
   const status =
     cause instanceof ContactsWriteError || cause instanceof RdfFetchError
       ? cause.status
@@ -344,7 +346,8 @@ export function writeMessage(error: unknown): string {
     error instanceof EditConflictError ||
     error instanceof PendingMergeError ||
     error instanceof MergeChangedError ||
-    error instanceof OfflineChangeConflict
+    error instanceof OfflineChangeConflict ||
+    error instanceof PrivateContainerError
   )
     return error.message;
   if (error instanceof PartialWriteError) return writeMessage(error.cause);
@@ -360,6 +363,14 @@ interface Opening {
   url: string;
   opened: ReturnType<ContactsController["openBook"]>;
 }
+
+/** Whether a write stopped because others can read the folder it would go in. */
+function privacyRefusal(error: unknown): boolean {
+  return error instanceof PartialWriteError
+    ? privacyRefusal(error.cause)
+    : error instanceof PrivateContainerError;
+}
+
 /** What one load found besides the address book itself. */
 interface Load {
   /** Operations it could not finish, by record: they wait for a later load, and never fail one. */
@@ -376,6 +387,8 @@ interface Mutation {
   write(data: ContactsData): Promise<void>;
   /** Whether the reload after a failed write shows that the change was saved after all. */
   landed?(data: ContactsData): boolean;
+  /** False for a reload, which saves nothing. */
+  saves?: false;
 }
 /** What to read after a successful write: only the documents written, everything, or nothing. */
 type Reload = "written" | "all" | "none";
@@ -420,6 +433,13 @@ export class ContactsController {
     private onDeleted: (token: ContactDeleteToken) => void = () => {},
     private cache: ContactsReadCache | null = null,
     private outbox: ContactsOutbox | null = null,
+    /**
+     * Makes sure an address book's folder may be saved to, before a change is journaled: a change
+     * refused part-way would stay pending, and be refused again by every load. Resolves to the
+     * pod's answer when the pod could not be asked.
+     */
+    private prepareFolder: (folder: string) => Promise<Response | undefined> = async () =>
+      undefined,
   ) {
     this.model = new ContactsModel(this.watch(cache ? cache.wrap(fetch) : fetch), storage);
     this.indexUrl = new URL("settings/privateTypeIndex.ttl", storage).href;
@@ -545,6 +565,7 @@ export class ContactsController {
    */
   private async resume(load: Load) {
     let tried = false;
+    let refused = false;
     const waiting = new Set<string>();
     for (const bookUrl of new Set([this.model.bookUrl, this.bookUrl])) {
       const journal = this.journal(bookUrl);
@@ -564,6 +585,11 @@ export class ContactsController {
                 if (error instanceof IntentConflictError || error instanceof IntentRefusedError) {
                   this.onError(error.message);
                   continue;
+                }
+                // A folder that may not be saved to keeps the change for later, and says why once.
+                if (privacyRefusal(error) && !refused) {
+                  refused = true;
+                  this.onError(writeMessage(error));
                 }
               }
             }
@@ -1195,7 +1221,13 @@ export class ContactsController {
     this.publish();
     const work = this.tail.then(async () => {
       let failure: { error: unknown } | undefined;
+      let writing = false;
       try {
+        const folder = new URL(".", this.bookUrl).href;
+        const refused = mutation.saves === false ? undefined : await this.prepareFolder(folder);
+        if (refused)
+          throw new ContactsWriteError(refused.status, folder, refused.headers.get("etag"));
+        writing = true;
         await mutation.write(this.baseline);
       } catch (error) {
         failure = { error };
@@ -1206,15 +1238,18 @@ export class ContactsController {
         const written = failure ? failure.error instanceof EditConflictError : reload === "written";
         try {
           this.confirm(written ? await this.readWritten() : await this.load(false));
-          if (failure && mutation.landed?.(this.baseline)) failure = undefined;
+          if (failure && writing && mutation.landed?.(this.baseline)) failure = undefined;
         } catch (error) {
           this.loadError = error;
           // It was saved, so it stays shown until the contacts can be read again.
           if (!failure) this.baseline = mutation.apply(this.baseline);
         }
       }
+      // A change from this device's queue that was never tried stays there without a word.
+      const waits = !writing && this.replaying !== undefined;
       if (
         failure &&
+        !waits &&
         !(failure.error instanceof KeptForLater || failure.error instanceof EditConflictError)
       )
         this.onError(writeMessage(failure.error));
@@ -1231,7 +1266,7 @@ export class ContactsController {
   }
   /** Read the address book again, after the changes already waiting. Rejects when it can't be. */
   private async reread(reload: Reload) {
-    await this.mutate({ apply: (data) => data, write: async () => {} }, reload);
+    await this.mutate({ apply: (data) => data, write: async () => {}, saves: false }, reload);
     if (this.loadError !== undefined) throw this.loadError;
   }
   private book(data: ContactsData) {
@@ -1253,7 +1288,7 @@ export class ContactsController {
       apply: (data) => data,
       write: async () => {
         this.registrationPending = true;
-        await this.perform(
+        const intent = await this.perform(
           this.bookUrl,
           (intent) => intent.kind === "book",
           async () =>
@@ -1266,7 +1301,7 @@ export class ContactsController {
               ],
             }),
         );
-        this.registrationPending = false;
+        this.registrationPending = !intent.completed.includes("registration");
       },
     });
   }

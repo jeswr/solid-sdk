@@ -3,6 +3,7 @@
 // AUTHORED-BY Claude Opus 5.5
 import { CellValueType, type ICellData, type IWorkbookData, LocaleType } from "@univerjs/core";
 import { getCellValue } from "@univerjs/sheets";
+import { csvPlainText } from "@/lib/csv-formula";
 import { linkedCellCsvText, linkPlainText } from "../hyperlinks";
 import { parseCsv, serializeCsv } from "./csv";
 
@@ -72,14 +73,11 @@ export function csvToWorkbook(
   return data;
 }
 
-/** Text that a spreadsheet application would run as a formula when it opens a CSV file. */
-const FORMULA_START = /^[=+\-@\t\r]/;
-
 export interface CsvExportOptions {
   /**
    * For a file the user downloads (not the pod's projection, which must round-trip): prefix
-   * text cells that start with `=`, `+`, `-`, `@`, tab or CR with `'`, so Excel or
-   * LibreOffice shows them as text instead of running them (OWASP CSV injection guidance).
+   * text cells that start like a formula with `'` (see `csvPlainText`), linked cells included,
+   * so Excel or LibreOffice shows them as text instead of running them.
    * Number and boolean cells are written unchanged, so negative numbers stay numbers.
    */
   readonly escapeFormulas?: boolean;
@@ -91,8 +89,7 @@ export function workbookToCsv(
   sheetId: string,
   { escapeFormulas = false }: CsvExportOptions = {},
 ): string {
-  const text = (value: string) =>
-    escapeFormulas && FORMULA_START.test(value) ? `'${value}` : value;
+  const text = (value: string) => (escapeFormulas ? csvPlainText(value) : value);
   if (!Object.hasOwn(snapshot.sheets, sheetId)) throw new RangeError("Unknown sheet ID");
   const sheet = snapshot.sheets[sheetId];
   if (!sheet) throw new TypeError("Missing sheet data");
@@ -115,14 +112,16 @@ export function workbookToCsv(
       Array.from({ length: width }, (_, c) => {
         const cell = cells[r]?.[c];
         const linked = cell ? linkedCellCsvText(cell) : undefined;
-        if (linked !== undefined) return linked;
+        if (linked !== undefined) return text(linked);
         const richText = cell?.p?.body?.dataStream;
         if (richText) return text(linkPlainText(richText));
         if (cell?.v != null) {
           if (cell.t === CellValueType.BOOLEAN) {
             return getCellValue(CellValueType.BOOLEAN, cell) ? "true" : "false";
           }
-          return typeof cell.v === "string" && cell.t !== CellValueType.NUMBER
+          // A cell marked as a number may still hold other text; only a real number is exempt.
+          return typeof cell.v === "string" &&
+            (cell.t !== CellValueType.NUMBER || !Number.isFinite(Number(cell.v)))
             ? text(cell.v)
             : String(cell.v);
         }

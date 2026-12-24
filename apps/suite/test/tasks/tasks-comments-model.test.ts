@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 import { describe, expect, it } from "vitest";
 import { TaskCommentStore } from "../../src/apps/tasks/lib/model/comments";
+import { ProjectFolderError } from "../../src/apps/tasks/lib/model/errors";
 import { NS, node, serialize } from "../../src/apps/tasks/lib/model/rdf";
 import { now, storage, webId } from "./pod";
 import { frameCache } from "./tasks-frame-fixtures";
@@ -15,15 +16,23 @@ async function setup() {
   return { ...fixture, task, comments };
 }
 describe("task annotations", () => {
-  it("uses a discovered stateStore instead of guessing the task folder from the tracker URL", async () => {
+  // A project's tasks and comments live in its own folder: a tracker naming another is refused.
+  it("keeps tasks and comments in the project's own folder", async () => {
     const { store, inbox, pod } = await frameCache();
-    const folder = `${storage}legacy/issues/`;
-    await pod.emptyContainer(folder);
-    inbox.tracker.stateStore = folder;
-    const task = await store.createTask(inbox, { state: "open", title: "Legacy task" });
+    const folder = inbox.tracker.stateStore as string;
+    const task = await store.createTask(inbox, { state: "open", title: "Task" });
     const comments = store.comments(inbox, task);
     expect(comments.container).toBe(`${folder}comments/`);
     expect((await comments.create("Comment")).target).toBe(task.task.id);
+    const other = `${storage}legacy/issues/`;
+    await pod.emptyContainer(other);
+    inbox.tracker.stateStore = other;
+    pod.requests.length = 0;
+    expect(() => store.comments(inbox, task)).toThrow(ProjectFolderError);
+    await expect(store.createTask(inbox, { state: "open", title: "Next" })).rejects.toThrow(
+      ProjectFolderError,
+    );
+    expect(pod.requests).toEqual([]);
   });
   it("opening a task reads only its own and un-prefixed legacy comments (sst-hin2)", async () => {
     const { comments, pod, store, inbox, task } = await setup();

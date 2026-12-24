@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+import { isWithinPodScope } from "@jeswr/guarded-fetch";
 import {
   type AddressBookData,
   buildAddressBook,
@@ -48,6 +49,18 @@ function removeSubject(dataset: Store, id: string): void {
 }
 
 /**
+ * The book keeps an index outside its own folder. Everyone who may edit the book can change that,
+ * and an index lists every contact's name, so it is not followed. `repair` points the book back at
+ * the indexes in its folder, over the revision that was read.
+ */
+export class AddressBookIndexError extends Error {
+  constructor(readonly repair: () => Promise<void>) {
+    super("This address book keeps a list of contacts outside its own folder.");
+    this.name = "AddressBookIndexError";
+  }
+}
+
+/**
  * Hook-free SolidOS operations. The caller provisions owner-private contacts/, people/ and
  * groups/ containers. Mutations never change access controls or retry stale snapshots.
  */
@@ -87,19 +100,39 @@ export class ContactsModel {
     );
   }
 
-  /** The documents that list the book's people and labels. */
+  private indexUrl(
+    book: Snapshot<AddressBookData>,
+    index: "nameEmailIndex" | "groupIndex",
+    fallback: string,
+  ): string {
+    const url = book.data[index] ?? new URL(fallback, book.url).href;
+    if (!isWithinPodScope(new URL("./", book.url).href, url))
+      throw new AddressBookIndexError(() => this.resetIndexes(book));
+    return this.transport.url(url);
+  }
+
+  private async resetIndexes(book: Snapshot<AddressBookData>): Promise<void> {
+    const dataset = new Store([...book.dataset]);
+    const inside = (url: string | undefined) =>
+      url !== undefined && isWithinPodScope(new URL("./", book.url).href, url) ? url : undefined;
+    new ContactBook(`${book.url}#this`, dataset, DataFactory).setIndexes(
+      inside(book.data.nameEmailIndex),
+      inside(book.data.groupIndex),
+    );
+    await this.transport.commit([replacement(book, dataset)]);
+  }
+
+  /** The documents that list the book's people and labels; throws when one is outside its folder. */
   indexUrls(book: Snapshot<AddressBookData>) {
-    const { nameEmailIndex, groupIndex } = book.data;
     return {
-      people: this.transport.url(nameEmailIndex ?? new URL("people.ttl", book.url).href),
-      groups: this.transport.url(groupIndex ?? new URL("groups.ttl", book.url).href),
+      people: this.indexUrl(book, "nameEmailIndex", "people.ttl"),
+      groups: this.indexUrl(book, "groupIndex", "groups.ttl"),
     };
   }
 
   async loadPeople(book: Snapshot<AddressBookData>) {
-    const url = this.indexUrls(book).people;
     return this.transport.read(
-      url,
+      this.indexUrl(book, "nameEmailIndex", "people.ttl"),
       (dataset) => readPeopleIndex(`${book.url}#this`, dataset),
       undefined,
       INDEX_LIMITS,
@@ -107,9 +140,8 @@ export class ContactsModel {
   }
 
   async loadGroups(book: Snapshot<AddressBookData>) {
-    const url = this.indexUrls(book).groups;
     return this.transport.read(
-      url,
+      this.indexUrl(book, "groupIndex", "groups.ttl"),
       (dataset) => readGroupsIndex(`${book.url}#this`, dataset),
       undefined,
       INDEX_LIMITS,

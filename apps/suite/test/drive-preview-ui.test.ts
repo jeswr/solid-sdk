@@ -322,8 +322,27 @@ it("rejects non-image GET types for image listings and renders SVG only as img",
   expect(view.host.textContent).toContain("Can't preview this file");
   client.read.mockResolvedValueOnce(new Blob(["<svg/>"], { type: "image/svg+xml" }));
   await view.render(h(PreviewBody, { item: { ...image, url: `${image.url}2` } }));
-  expect(view.host.querySelector("img")).not.toBeNull();
+  await vi.waitFor(() =>
+    expect(view.host.querySelector("img")?.getAttribute("src")).toMatch(
+      /^data:image\/svg\+xml;base64,/,
+    ),
+  );
+  expect(create).not.toHaveBeenCalled();
   expect(view.host.querySelector("iframe")).toBeNull();
+  await view.unmount();
+});
+it.each([
+  "audio/mpeg",
+  "video/mp4",
+])("publishes a file listed as %s only when its bytes were served as media", async (contentType) => {
+  const media = { ...item, contentType, name: "clip" };
+  client.read.mockResolvedValueOnce(new Blob(["<html>"], { type: "text/html" }));
+  const view = await mount(h(PreviewBody, { item: media }));
+  expect(view.host.textContent).toContain("Can't preview this file");
+  expect(create).not.toHaveBeenCalled();
+  client.read.mockResolvedValueOnce(new Blob(["bytes"], { type: contentType }));
+  await view.render(h(PreviewBody, { item: { ...media, url: `${media.url}2` } }));
+  expect(view.host.querySelector("audio, video")?.getAttribute("src")).toBe("blob:preview");
   await view.unmount();
 });
 it("renders RDF predicates named __proto__ and constructor without inherited labels", async () => {

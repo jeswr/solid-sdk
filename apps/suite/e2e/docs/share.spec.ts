@@ -84,7 +84,7 @@ test("shares a saved document from its header and File menu, persisting document
   await picker.fill(BOB);
   await picker.press("Enter");
   await choose(page, dialog.getByRole("combobox", { name: "New person's role" }), "Editor");
-  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await dialog.getByRole("button", { name: "Add anyway", exact: true }).click();
   await expect(person(dialog, BOB).getByRole("combobox")).toContainText("Editor");
   const companion = docContainerUrls(
     decodeRef(new URL(page.url()).pathname.split("/").at(-1) as string),

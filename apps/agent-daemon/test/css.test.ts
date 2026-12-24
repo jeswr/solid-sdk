@@ -22,6 +22,7 @@ import {
   newUrn,
   recordFromTurtle,
   recordToTurtle,
+  shownProposalDigest,
   toRdf,
 } from "@jeswr/agent-model";
 import { createGateway } from "@jeswr/agent-model-gateway";
@@ -212,6 +213,7 @@ it("composes an in-memory CSS pod and direct binding: inbound, proposal, signed 
       ownerWebId: owner,
       agentWebId: actor,
       proposals: stores.proposals,
+      accountRecord: stores.accountRecord,
       clock: stores.clock,
       transmissions: stores.transmissions,
       tokens,
@@ -374,6 +376,7 @@ it("composes an in-memory CSS pod and direct binding: inbound, proposal, signed 
         id: approvalUrl,
         approves: proposal.id,
         termsDigest: proposal.intent.termsDigest,
+        shownDigest: shownProposalDigest(proposal),
         expires: until,
         decision: "approve",
       },
@@ -539,6 +542,13 @@ it("answers an owner turn written as the suite writes it with an agent turn with
     const ledger = new MemoryLedger();
     const state = createMemoryState();
     const executor = {
+      accountAccess: vi.fn(async (_account: { id: string }, _binding: string) => ({
+        read: true,
+        triage: true,
+        draft: true,
+        send: true,
+      })),
+      appliedControls: vi.fn(async (): Promise<string[]> => []),
       status: async () => "running" as const,
       runOutboxOnce: vi.fn(async () => ({})),
       onControlOrMandateChange: async () => ({}),

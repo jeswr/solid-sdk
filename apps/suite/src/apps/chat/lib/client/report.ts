@@ -54,8 +54,10 @@ export function deliverReport(
   displayName: string,
   recipient: string,
   report: Report,
+  /** The sender's own storage: the recipient's profile cannot name an inbox inside it. */
+  storage: string,
 ): Promise<NotifyResult> {
-  return createNotify({ webId: actor, fetch })(recipient, {
+  return createNotify({ webId: actor, fetch, ownStorageRoots: [storage] })(recipient, {
     type: "Announce",
     actor,
     object: report.message.id,

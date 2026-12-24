@@ -20,6 +20,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { appFolderFetch } from "@/lib/app-folder";
 import { demoPublicFetch } from "@/lib/demo-pod/constants";
 import type { PodSession } from "@/lib/session/pod-session";
 import { useOptionalAccounts } from "@/shell/session/accounts-context";
@@ -138,6 +139,11 @@ const Context = createContext<ChatContextValue | null>(null);
 export function ChatProvider({ session, children }: { session: ChatSession; children: ReactNode }) {
   const publicFetch = useMemo(() => publicFetchOf(session), [session]);
   const notify = canNotify(session);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new display name keeps the transport.
+  const folderFetch = useMemo(
+    () => appFolderFetch(session, "chat"),
+    [session.fetch, session.storageUrl, session.webId, session.mode],
+  );
   const sessionVersion = useOptionalAccounts()?.sessionVersion;
   const grants = roomGrantsFor(
     JSON.stringify([
@@ -149,7 +155,7 @@ export function ChatProvider({ session, children }: { session: ChatSession; chil
   );
   const client = useMemo(() => {
     const made = new ChatClient(
-      session.fetch,
+      folderFetch,
       session.storageUrl,
       session.webId,
       publicFetch,
@@ -161,7 +167,7 @@ export function ChatProvider({ session, children }: { session: ChatSession; chil
     made.inContacts = (person) => isContact(made, person);
     return made;
   }, [
-    session.fetch,
+    folderFetch,
     session.storageUrl,
     session.webId,
     publicFetch,

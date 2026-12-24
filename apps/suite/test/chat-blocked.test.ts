@@ -289,3 +289,18 @@ it("delivers a report to the one person named, and says when it could not", asyn
   await unnamed.report(Runner, REPORT);
   expect(posts.at(-1)?.body).toContain("alice.example reported a message");
 });
+
+it("never delivers a report into the sender's own storage", async () => {
+  // The recipient's profile is theirs to write, so it could name a folder of Alice's.
+  const Runner = "https://8.8.4.4/profile/card#me";
+  const network = vi.fn<typeof globalThis.fetch>(async (input) =>
+    String(input).startsWith("https://8.8.4.4/")
+      ? new Response(`<${Runner}> <http://www.w3.org/ns/ldp#inbox> <${ROOT}public/>.`, {
+          headers: { "content-type": "text/turtle" },
+        })
+      : new Response(null, { status: 201 }),
+  );
+  const me = new ChatClient(network, ROOT, ME, network, "Alice");
+  expect(await me.report(Runner, REPORT)).toBe(false);
+  expect(network.mock.calls.filter(([, init]) => init?.method === "POST")).toEqual([]);
+});

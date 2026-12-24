@@ -9,10 +9,10 @@ import {
 import {
   CONTACTS_CACHE_PREFIX,
   ContactsReadCache,
-  clearContactsCachesFor,
   contactsCacheKey,
   MAX_CACHE_CHARS,
 } from "../src/apps/contacts/state/offline-cache";
+import { clearCopiedKeys } from "../src/lib/session/device-storage";
 import {
   ALICE,
   BOOK,
@@ -278,7 +278,7 @@ describe("Contacts saved copy", () => {
     storage.setItem(contactsCacheKey(WEBID, "https://other.example/"), "2");
     storage.setItem(contactsCacheKey(`${WEBID}x`, ROOT), "3");
     storage.setItem("unrelated", "4");
-    clearContactsCachesFor(WEBID, storage);
+    clearCopiedKeys([WEBID], storage);
     expect([...storage.values.keys()]).toEqual([contactsCacheKey(`${WEBID}x`, ROOT), "unrelated"]);
     expect(CONTACTS_CACHE_PREFIX).toBe("suite.contacts.cache.v1.");
     const blocked = {
@@ -288,9 +288,9 @@ describe("Contacts saved copy", () => {
       },
       removeItem: () => {},
     };
-    expect(() => clearContactsCachesFor(WEBID, blocked)).not.toThrow();
+    expect(() => clearCopiedKeys([WEBID], blocked as unknown as Storage)).not.toThrow();
     // Without a storage argument it uses the browser's, which this environment lacks.
-    expect(() => clearContactsCachesFor(WEBID)).not.toThrow();
+    expect(() => clearCopiedKeys([WEBID])).not.toThrow();
   });
 });
 

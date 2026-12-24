@@ -111,6 +111,13 @@ function harness() {
     plan: () => ({ channel: "websocket", reason: "fixture" }),
   };
   const executor = {
+    accountAccess: vi.fn(async (_account: { id: string }, _binding: string) => ({
+      read: true,
+      triage: true,
+      draft: true,
+      send: true,
+    })),
+    appliedControls: vi.fn(async (): Promise<string[]> => []),
     status: vi.fn(async (): Promise<"running" | "paused" | "stopped"> => "running"),
     runOutboxOnce: vi.fn(async () => ({})),
     onControlOrMandateChange: vi.fn(async () => ({})),
@@ -387,6 +394,36 @@ it("refuses a gate-refused chat proposal and still replies without referencing i
   expect(reply).toMatchObject({ role: "agent", refersToProposal: [] });
   expect(h.records("decision").map((e) => e.record.status)).toEqual(["refused"]);
   expect(h.records("proposal")).toEqual([]);
+});
+
+it.each([
+  [false, 1],
+  [true, 0],
+])("prepares a message from a conversation only where Draft is on (%s)", async (draft, refusals) => {
+  const h = harness();
+  const binding = sendProposal.intent.binding;
+  h.executor.accountAccess.mockImplementation(async ({ id }) => ({
+    read: true,
+    triage: true,
+    draft: draft || id !== "off",
+    send: true,
+  }));
+  h.converse.mockResolvedValueOnce({
+    reply: "I drafted a reply for you to approve.",
+    proposals: [{ ...sendProposal, wasGeneratedBy: "urn:model-call:one" }],
+    calls: [call("one")],
+  });
+  const account = (id: string) =>
+    ({ id, binding: { id: binding }, category: "chat", enabled: false }) as never;
+  await h.turn(0, "/propose a message to Sam");
+  await createDaemon({ ...h.options, accounts: [account("on"), account("off")] }).once();
+  expect(h.executor.accountAccess).toHaveBeenCalledWith({ id: "off" }, binding);
+  expect(h.release).toHaveBeenCalledTimes(1 - refusals);
+  expect(h.records("proposal")).toHaveLength(1 - refusals);
+  expect(h.records("decision").filter((e) => e.record.status === "refused")).toHaveLength(refusals);
+  const [, reply] = await h.turns();
+  expect(reply?.refersToProposal).toHaveLength(1 - refusals);
+  expect(reply?.text.includes(REPLIES.draftOff)).toBe(!draft);
 });
 
 it("bounds the context to the last 20 kept turns, each earlier one shortened", async () => {

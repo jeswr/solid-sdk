@@ -33,7 +33,7 @@ export const preview = {
   requests,
   revoked,
   show(
-    image = "https://pod.example/private.svg",
+    image = "https://pod.example/private.png",
     session = 0,
     type = "https://schema.org/Photograph",
     advanced = false,

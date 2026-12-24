@@ -3,6 +3,7 @@ import { SolidPersistence } from "@jeswr/y-solid";
 import { generateHTML, getSchema, type JSONContent } from "@tiptap/react";
 import { prosemirrorJSONToYDoc } from "@tiptap/y-tiptap";
 import { clearDocument, IndexeddbPersistence, storeState } from "y-indexeddb";
+import { appFolderFetch } from "@/lib/app-folder";
 import type { PodSession } from "@/lib/session/pod-session";
 import { type ImportProgress, importDocx } from "../lib/convert/docx-import";
 import { validateImportFile } from "../lib/convert/import-file";
@@ -89,12 +90,13 @@ export async function importDocument(
 ) {
   validateImportFile(file);
   const transaction = importTransaction(session);
+  const docsFetch = appFolderFetch(session, "docs", transaction.fetch);
   session = { ...session, fetch: transaction.fetch };
   let mirror: string | undefined;
   const store = createDocsStore({
     podRoot: session.storageUrl,
     webId: session.webId,
-    fetchImpl: session.fetch,
+    fetchImpl: docsFetch,
   });
   let stored: StoredDocument | undefined;
   const ensureTarget = async () => {

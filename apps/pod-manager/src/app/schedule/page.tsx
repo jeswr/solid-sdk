@@ -128,7 +128,7 @@ function PollList() {
 }
 
 function NewPoll({ onCreated }: { onCreated: () => void }) {
-  const { webId, podFetch } = useSession();
+  const { webId, profile, podFetch } = useSession();
   const store = useStore<Poll>(scheduleStore);
   const router = useRouter();
   const [name, setName] = useState("");
@@ -175,6 +175,7 @@ function NewPoll({ onCreated }: { onCreated: () => void }) {
             {
               recipientWebId: recipient,
               actorWebId: webId,
+              ownStorageRoots: profile?.storages ?? [],
               type: "Invite",
               summary: `${name.trim()} — please RSVP`,
               object: url,
@@ -394,6 +395,7 @@ function PollDetail({ pollUrl }: { pollUrl: string }) {
             attendeeWebId: webId,
             sessionWebId: webId,
             podRoot: activeStorage,
+            ownStorageRoots: storages,
             option,
             response,
             pollName: poll.name,

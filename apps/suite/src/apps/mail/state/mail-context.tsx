@@ -15,6 +15,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { appFolderFetch } from "@/lib/app-folder";
 import type { PodSession } from "@/lib/session/pod-session";
 import {
   accountPreferenceKey,
@@ -67,7 +68,13 @@ export const mailAccountKey = (webId: string, accountId?: string) =>
 let toastAccount: string | undefined;
 export function MailProvider({ session, children }: { session: PodSession; children: ReactNode }) {
   const client = useMemo(
-    () => new MailClient(session.fetch, session.storageUrl, session.webId, session.mode),
+    () =>
+      new MailClient(
+        appFolderFetch(session, "mail"),
+        session.storageUrl,
+        session.webId,
+        session.mode,
+      ),
     [session],
   );
   const [account, choose] = useState("imported");

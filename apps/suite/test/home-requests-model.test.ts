@@ -50,6 +50,7 @@ import {
   recordedMessage,
   requestCards,
   requesterHost,
+  requesterId,
   requesterName,
   reviewError,
   selectedDataTypes,
@@ -183,6 +184,10 @@ describe("requesters and purposes", () => {
     expect(requesterName(request({ requester: "urn:uuid:1" }))).toBe("Someone");
     expect(requesterHost(request())).toBe("coach.example");
     expect(requesterHost(request({ requester: "mailto:a@b" }))).toBeUndefined();
+    expect(requesterId(request({ requester: "https://coach.example/a\u202eb#me" }))).toBe(
+      "https://coach.example/a%E2%80%AEb#me",
+    );
+    expect(requesterId(request({ requester: "mailto:a@b" }))).toBe("mailto:a@b");
     expect(initials("Mara Coach")).toBe("MC");
     expect(initials("coach.example")).toBe("CE");
     expect(initials("élan vital training")).toBe("ÉV");

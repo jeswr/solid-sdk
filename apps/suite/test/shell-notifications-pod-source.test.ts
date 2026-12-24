@@ -61,7 +61,7 @@ it.each([
       createdAt: new Date("2026-11-01T12:30:00Z"),
       read: false,
       actor: { name: "avery.example", webId: "https://avery.example/profile/card#me" },
-      ...(type === "Create" ? { href: `/drive/p/${encodeRef(target ?? "")}` } : {}),
+      ...(type === "Create" ? { href: `/drive/p/${encodeRef(target ?? "")}?from=announced` } : {}),
     },
   ]);
   expect(pod).not.toHaveProperty("markRead");
@@ -146,7 +146,20 @@ it.each([
   ],
 ] as const)("routes %s inside the suite", async (object, type, target, prefix, resource) => {
   list.mockResolvedValue([item({ object, type, ...(target ? { target } : {}) })]);
-  expect((await source().list(signal()))[0]?.href).toBe(`${prefix}${encodeRef(resource)}`);
+  // Drive keeps the mark: an address a sender chose is requested only when the user opens it.
+  const mark = prefix.startsWith("/drive/") ? "?from=announced" : "";
+  expect((await source().list(signal()))[0]?.href).toBe(`${prefix}${encodeRef(resource)}${mark}`);
+});
+
+it("links an item in the user's own storage to Drive without the announced mark", async () => {
+  const object = "https://alice.example/files/report.ttl";
+  list.mockResolvedValue([item({ type: "Announce", object })]);
+  const pod = createPodNotificationSource({
+    webId,
+    storageUrl: "https://alice.example/",
+    fetch,
+  });
+  expect((await pod.list(signal()))[0]?.href).toBe(`/drive/p/${encodeRef(object)}`);
 });
 
 it.each([

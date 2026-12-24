@@ -50,8 +50,9 @@ function OriginalDownload({ url }: { url: string }) {
           .then(async (response) => {
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
             // A fixed message type: the browser never renders sender-controlled content.
-            const blob = new Blob([await response.arrayBuffer()], { type: "message/rfc822" });
-            const href = URL.createObjectURL(blob);
+            const href = URL.createObjectURL(
+              new Blob([await response.arrayBuffer()], { type: "message/rfc822" }),
+            );
             const link = document.createElement("a");
             link.href = href;
             link.download = decodeURIComponent(

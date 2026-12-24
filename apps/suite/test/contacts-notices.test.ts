@@ -18,6 +18,7 @@ vi.mock("../src/apps/contacts/state/contacts-context", () => ({
 import { ContactLabels } from "../src/apps/contacts/components/contact-labels";
 import { ContactNotices } from "../src/apps/contacts/components/contact-load-error";
 import { ContactTrash } from "../src/apps/contacts/components/contact-trash";
+import { AddressBookIndexError } from "../src/apps/contacts/lib/model";
 
 const ROOT = "https://alice.example/contacts/";
 const retry = vi.fn();
@@ -55,6 +56,16 @@ it("says when contacts couldn't be updated and which changes aren't finished", a
   Object.assign(env.state, { offline: true });
   await render(h(ContactNotices, { key: 3 }));
   expect(host.textContent).toBe("");
+});
+
+it("offers to repair an address book whose lists were moved while it was open", async () => {
+  const repair = vi.fn(async () => {});
+  env.state = { ...env.state, refreshError: new AddressBookIndexError(repair) };
+  const { host } = await mount(h(ContactNotices));
+  expect(host.textContent).toContain("keeps a list of your contacts in a different folder");
+  await click(button("Repair address book"));
+  expect(repair).toHaveBeenCalledOnce();
+  await vi.waitFor(() => expect(retry).toHaveBeenCalledOnce());
 });
 
 // The name used to be cleared at once, so a label that failed to save had to be typed again.

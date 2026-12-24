@@ -13,6 +13,7 @@
  * Blob URL) because the resource may be private — a bare `<a download>` would
  * fetch unauthenticated and 401.
  */
+import { downloadBlobUrl } from "@jeswr/suite-ui/blob-url";
 import { useSession } from "@/components/session-provider";
 import { useState } from "react";
 import Link from "next/link";
@@ -132,7 +133,7 @@ function RowActions({
       // binary), then a Blob download — a bare <a download> would fetch
       // unauthenticated and 401, and a text round-trip would corrupt binaries.
       const { blob } = await readBytes(item.url, podFetch);
-      const objectUrl = URL.createObjectURL(blob);
+      const objectUrl = downloadBlobUrl(blob);
       const a = document.createElement("a");
       a.href = objectUrl;
       a.download = item.name;

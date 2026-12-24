@@ -9,6 +9,7 @@ import type { QueuedDeleteToken } from "../src/apps/contacts/state/controller";
 import { ContactsController } from "../src/apps/contacts/state/controller";
 import { type DeleteToken, IntentRunner, newIntent } from "../src/apps/contacts/state/intents";
 import { type Intent, IntentJournal } from "../src/apps/contacts/state/journal";
+import { PrivateContainerError } from "../src/lib/private-container-error";
 import {
   ALICE,
   BOOK,
@@ -669,6 +670,58 @@ describe("Contacts durable intent recovery across controller lifetimes", () => {
         (write) => write.method === "PUT" && write.headers.get("if-none-match") === "*",
       ),
     ).toHaveLength(1);
+    expect(storage.length).toBe(0);
+  });
+
+  it("opens the list with an unfinished change its folder may not take yet", async () => {
+    const { controller, pod, fresh, errors, storage } = await harness();
+    pod.fail = (url, method) =>
+      url === PEOPLE && method === "PUT" ? new Response(null, { status: 503 }) : undefined;
+    await expect(controller.create({ name: "Mira" })).rejects.toThrow();
+    pod.fail = undefined;
+    errors.mockClear();
+    const reopened = fresh();
+    vi.spyOn(reopened.model.transport, "commit").mockRejectedValue(
+      new PartialWriteError([], new PrivateContainerError("Contacts", "Make the folder private.")),
+    );
+    await reopened.refresh();
+    ready(reopened);
+    expect(errors).toHaveBeenCalledWith("Make the folder private.");
+    // Kept, and finished once the folder may be saved to.
+    expect(storage.length).toBe(1);
+    await fresh().refresh();
+    expect(storage.length).toBe(0);
+  });
+
+  it("starts no change while the pod can't say whether its folder is private", async () => {
+    const { pod, storage, errors } = await harness();
+    const controller = new ContactsController(
+      pod.fetch,
+      ROOT,
+      WEBID,
+      errors,
+      () => storage,
+      () => {},
+      null,
+      null,
+      async () => new Response(null, { status: 503 }),
+    );
+    await controller.refresh();
+    const writes = pod.writes.length;
+    await expect(controller.create({ name: "Mira" })).rejects.toMatchObject({ status: 503 });
+    expect(pod.writes).toHaveLength(writes);
+    expect(storage.length).toBe(0);
+  });
+
+  it("leaves the address book unlisted when a nested write to its index is refused", async () => {
+    const { controller, storage } = await harness();
+    const journal = new IntentJournal(WEBID, BOOK, vi.fn(), () => storage);
+    vi.spyOn(controller.model.transport, "read").mockRejectedValue(
+      new PartialWriteError([], new ContactsWriteError(403, INDEX, null)),
+    );
+    vi.spyOn(controller.model, "loadAddressBook").mockResolvedValue({} as never);
+    const runner = new IntentRunner(controller.model, WEBID, vi.fn());
+    await runner.run(journal, newIntent("book", BOOK, INDEX));
     expect(storage.length).toBe(0);
   });
 });

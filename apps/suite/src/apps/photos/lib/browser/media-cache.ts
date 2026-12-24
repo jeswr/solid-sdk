@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
+import { rasterBlobUrl } from "@jeswr/suite-ui/blob-url";
 import type { PodSession } from "@/lib/session/pod-session";
 import { fileOrientation } from "./file-orientation";
 
@@ -63,7 +64,7 @@ export function createMediaCache({ fetch, storageUrl }: Media, limit = LIMIT) {
         const orientation = await fileOrientation(blob);
         abort.signal.throwIfAborted();
         const loaded = {
-          src: URL.createObjectURL(new Blob([blob], { type })),
+          src: rasterBlobUrl(blob),
           size: blob.size,
           orientation,
         };
