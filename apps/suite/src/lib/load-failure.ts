@@ -5,7 +5,9 @@ import { toast } from "@jeswr/suite-ui";
 function codeMissing(error: unknown): boolean {
   return (
     error instanceof Error &&
-    (error.name === "ChunkLoadError" || (error.cause !== undefined && codeMissing(error.cause)))
+    (error.name === "ChunkLoadError" ||
+      ("code" in error && error.code === "CSS_CHUNK_LOAD_FAILED") ||
+      (error.cause !== undefined && codeMissing(error.cause)))
   );
 }
 

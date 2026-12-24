@@ -33,11 +33,19 @@ type AppFrameProps = Omit<SuiteFrameProps, "app"> & {
 };
 
 /** Preserve standalone previews while real app routes share shell authentication. */
-export function AppSessionGuard({ children }: { children: React.ReactNode }) {
+export function AppSessionGuard({
+  children,
+  sidebar = true,
+}: {
+  children: React.ReactNode;
+  /** False for an app without a sidebar, so the outline that comes first has none either. */
+  sidebar?: boolean;
+}) {
+  const loading = <BootFrame sidebar={sidebar} />;
   const accounts = useOptionalAccounts();
   return accounts && (accounts.status === "loading" || accounts.status === "signed-out") ? (
-    <Suspense fallback={<BootFrame />}>
-      <LazyGuard>{children}</LazyGuard>
+    <Suspense fallback={loading}>
+      <LazyGuard loading={loading}>{children}</LazyGuard>
     </Suspense>
   ) : (
     children

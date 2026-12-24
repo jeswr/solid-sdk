@@ -5,7 +5,7 @@ import { type ComponentType, useEffect, useState } from "react";
 /**
  * Home's block about the personal agent. It shows nothing to anyone without one, and checking
  * brings a lot of code, so Home opens first. What could not be loaded is asked for again once
- * the device is back online.
+ * the device is back online, or the person comes back to the page.
  */
 export function LazyAgentPermissions() {
   const [Permissions, setPermissions] = useState<ComponentType>();
@@ -22,9 +22,11 @@ export function LazyAgentPermissions() {
         });
     void load();
     window.addEventListener("online", load);
+    document.addEventListener("visibilitychange", load);
     return () => {
       live = false;
       window.removeEventListener("online", load);
+      document.removeEventListener("visibilitychange", load);
     };
   }, [Permissions]);
   return Permissions ? <Permissions /> : null;

@@ -41,6 +41,15 @@ test.describe("before any script has arrived", () => {
       await expect(page.getByRole("status", { name: /^Loading/ })).toBeVisible();
       await expect(page.getByRole("main")).toHaveCount(1);
     });
+
+  test("the outline has a sidebar only where the app has one", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/tasks");
+    await expect(page.locator(".shell-boot-sidebar")).toBeVisible();
+    await page.goto("/wallet");
+    await expect(page.locator(".shell-boot-topbar")).toBeVisible();
+    await expect(page.locator(".shell-boot-sidebar")).toHaveCount(0);
+  });
 });
 
 test("somebody who has never signed in here goes straight from / to the welcome page", async ({
@@ -51,6 +60,22 @@ test("somebody who has never signed in here goes straight from / to the welcome 
   await page.goto("/", { waitUntil: "commit" });
   await expect(page).toHaveURL("/welcome");
   await expect(page.getByRole("heading", { name: "Try the Solid Suite" })).toBeVisible();
+});
+
+test("the sign-in card stays where it was when the scripts arrive", async ({ browser, page }) => {
+  // Signed out and settled in both, so any difference in place is a jump.
+  const still = await browser.newContext({
+    javaScriptEnabled: false,
+    viewport: page.viewportSize(),
+  });
+  const before = await still.newPage();
+  await before.goto(new URL("/signin", test.info().project.use.baseURL).href);
+  await page.goto("/signin");
+  const field = (of: Page) => of.getByRole("textbox", { name: "WebID" });
+  await expect(field(page)).toBeEnabled();
+  const [then, now] = [await field(before).boundingBox(), await field(page).boundingBox()];
+  expect(Math.abs((then?.y ?? 0) - (now?.y ?? Number.NaN))).toBeLessThanOrEqual(2);
+  await still.close();
 });
 
 /** The scripts and fonts that a page's own HTML asks for. */

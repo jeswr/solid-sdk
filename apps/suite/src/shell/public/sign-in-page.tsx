@@ -48,7 +48,7 @@ export default function Page() {
     <Suspense
       fallback={
         // Written on the server, in English whatever the visitor's language.
-        <div lang="en" dir="ltr">
+        <div lang="en" dir="ltr" style={{ display: "contents" }}>
           <SignIn params={NO_PARAMS} />
         </div>
       }
