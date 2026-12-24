@@ -9,6 +9,7 @@ import {
   INERT_TYPE,
 } from "../src/loader.js";
 import {
+  aiff,
   avif,
   concat,
   fakeStorage,
@@ -101,6 +102,7 @@ describe("creation", () => {
   test("the default allowlist is exactly the passive media set", () => {
     expect([...DEFAULT_ALLOWED_TYPES].sort()).toEqual(
       [
+        "audio/aac",
         "audio/flac",
         "audio/mp4",
         "audio/mpeg",
@@ -318,6 +320,7 @@ describe("sniffed types: every default format, and the server's type is never us
     const samples: [string, Uint8Array, string][] = [
       ["heic", heic(), "image/heic"],
       ["quicktime", mov(), "video/quicktime"],
+      ["aiff", aiff(), "audio/aiff"],
     ];
     for (const [name, bytes, type] of samples) {
       const denied = await setup();
