@@ -1,8 +1,18 @@
 // AUTHORED-BY Claude Opus 5.6
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import { applyUntrusted } from "./apply.js";
 import { coversUpdates, sameBytes } from "./update-coverage.js";
+
+vi.mock("yjs", async (original) => {
+  const actual = await original<typeof import("yjs")>();
+  return {
+    ...actual,
+    applyUpdate: vi.fn(actual.applyUpdate),
+    mergeUpdates: vi.fn(actual.mergeUpdates),
+  };
+});
+afterEach(() => vi.clearAllMocks());
 
 /** What `coversUpdates` did before: write the document out twice and compare. */
 function written(confirmed: Uint8Array, updates: readonly Uint8Array[]) {
@@ -127,5 +137,63 @@ describe("applyUntrusted on an empty document", () => {
     expect(doc.getText("t").length).toBe(0);
     applyUntrusted(doc, [first], "log");
     expect(doc.getText("t").toString()).toBe("hello there");
+  });
+});
+
+describe("applyUntrusted with updates in any order", () => {
+  /** One update after another, as it was. */
+  const oneByOne = (updates: Uint8Array[]) => {
+    const doc = new Y.Doc();
+    for (const update of updates) Y.applyUpdate(doc, update);
+    return doc;
+  };
+  const shuffled = (updates: Uint8Array[], pick: (below: number) => number) =>
+    updates
+      .map((update) => [pick(1000), update] as const)
+      .sort(([a], [b]) => a - b)
+      .map(([, update]) => update);
+  const same = (a: Y.Doc, b: Y.Doc) => {
+    expect(Y.equalSnapshots(Y.snapshot(a), Y.snapshot(b))).toBe(true);
+    expect(a.getText("t").toString()).toBe(b.getText("t").toString());
+    expect(a.getMap("m").toJSON()).toEqual(b.getMap("m").toJSON());
+  };
+
+  it("gives the document that one after another gives, also when some are missing", () => {
+    for (let seed = 1; seed <= 300; seed++) {
+      const { updates, pick } = history(seed);
+      const mixed = shuffled(updates, pick);
+      const start = mixed.slice(0, pick(mixed.length));
+      const rest = mixed.slice(start.length);
+      const late = rest.splice(0, pick(3));
+      const doc = oneByOne(start);
+      expect(applyUntrusted(doc, rest, "log").complete).toBe(true);
+      same(doc, oneByOne([...start, ...rest]));
+      // What waited for the missing ones is still there when they come.
+      applyUntrusted(doc, late, "log");
+      same(doc, oneByOne(updates));
+    }
+  });
+
+  it("does not go over the ones that wait again for each that arrives", () => {
+    const from = new Y.Doc();
+    const updates: Uint8Array[] = [];
+    from.on("update", (update: Uint8Array) => updates.unshift(update));
+    for (let index = 0; index < 50; index++) from.getText("t").insert(index, "x");
+    const doc = new Y.Doc();
+    vi.mocked(Y.applyUpdate).mockClear();
+    applyUntrusted(doc, updates, "log");
+    expect(doc.getText("t").length).toBe(50);
+    // One trial each, then the live state, all of them at once, and the result.
+    expect(vi.mocked(Y.applyUpdate).mock.calls.length).toBe(50 + 3);
+  });
+
+  it("takes them one after another when they can't be merged", () => {
+    const { updates } = history(7);
+    vi.mocked(Y.mergeUpdates).mockImplementationOnce(() => {
+      throw new Error("unreadable");
+    });
+    const doc = new Y.Doc();
+    expect(applyUntrusted(doc, updates, "log")).toMatchObject({ complete: true, errors: [] });
+    same(doc, oneByOne(updates));
   });
 });

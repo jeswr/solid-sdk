@@ -209,8 +209,13 @@ test("stores a text colour only for text that somebody coloured", async ({ page 
 
   // The toolbar is not shown on a phone.
   const colour = page.locator('[data-u-command="sheet.command.set-range-text-color"]').first();
-  const box = await colour.boundingBox();
-  if (!box) return;
+  if (!(await colour.isVisible())) return;
+  const box = (await colour.boundingBox()) as {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  };
   await select(page, "A4");
   await page.mouse.click(box.x + box.width - 6, box.y + box.height / 2);
   await page.locator('[data-u-comp="color-picker"] button').nth(12).click();

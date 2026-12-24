@@ -14,7 +14,7 @@
  * not throw on the pinned Yjs version and give the same result as the scratch path.
  */
 
-import { applyUpdate, Doc, encodeStateAsUpdate, encodeStateVector } from "yjs";
+import { applyUpdate, Doc, encodeStateAsUpdate, encodeStateVector, mergeUpdates } from "yjs";
 import { CorruptUpdateError } from "./errors.js";
 import { decodeLogBody } from "./header.js";
 
@@ -27,6 +27,20 @@ export function toError(cause: unknown): Error {
 function isEmpty(doc: Doc): boolean {
   const { clients, pendingDs, pendingStructs } = doc.store;
   return clients.size === 0 && pendingStructs === null && pendingDs === null;
+}
+
+/**
+ * The same updates as one. A log is listed in no particular order, and Yjs writes everything that
+ * still waits out again for each update that comes before one it needs: seconds, for a long
+ * document with a few dozen updates. Merging puts them in order first.
+ */
+function joined(updates: Uint8Array[]): Uint8Array[] {
+  try {
+    return [mergeUpdates(updates)];
+  } catch {
+    // Merging reads the bytes in its own way. One that only it refuses must not hold up the rest.
+    return updates;
+  }
 }
 
 /** True when `update` decodes and integrates into an empty throwaway document. */
@@ -100,7 +114,7 @@ export function applyUntrusted(
       const replay = () => {
         applyUpdate(scratch, encodeStateAsUpdate(doc));
         const liveVector = encodeStateVector(doc);
-        for (const update of valid) applyUpdate(scratch, update);
+        for (const update of joined(valid)) applyUpdate(scratch, update);
         return encodeStateAsUpdate(scratch, liveVector);
       };
       const diff = alone ? (valid[0] as Uint8Array) : replay();
