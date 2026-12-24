@@ -12,6 +12,8 @@
  *
  * Once a joined response has arrived, its body is stopped when every caller has given up.
  */
+import { noteWrite } from "./writes";
+
 export const JOIN_WINDOW_MS = 25;
 
 interface Flight {
@@ -144,6 +146,7 @@ export function coalesceReads(fetch: typeof globalThis.fetch): typeof globalThis
       return await fetch(input, init);
     } finally {
       flights.clear();
+      noteWrite();
     }
   }
 }

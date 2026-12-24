@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { createWacView, wacViewRefusal } from "@jeswr/pod-access";
+import { writesSoFar } from "./session/writes";
 
 type Fetch = typeof globalThis.fetch;
 const views = new WeakMap<Fetch, Map<string, Fetch>>();
@@ -27,6 +28,7 @@ export function wacView(fetch: Fetch, storageUrl: string): Fetch {
       fetch,
       root: storageUrl,
       publicFetch: (input, init) => globalThis.fetch(input, init),
+      changes: writesSoFar,
     });
     byPod.set(storageUrl, view);
     // A view given back here is already one.

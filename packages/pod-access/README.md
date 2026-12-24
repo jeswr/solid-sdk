@@ -310,9 +310,14 @@ access rules as WAC documents. On a server with WAC it changes nothing. Where th
 ACR (`Link: <x.acr>; rel="acl"`), the link becomes `x.acl` and that address answers with WAC:
 
 - **Reading** gives the resource's own rules together with what the pod's folders above pass on,
-  because ACP adds rules up. The ETag covers both, so an unchanged ETag means unchanged access.
+  because ACP adds rules up. The ETag covers both, so a changed ETag means changed access.
 - **Writing** needs an ETag the view has shown (or `If-None-Match: *`), answers 412 when the
   resource's rules or those of a folder above have changed since, and stores an ACR with the same meaning.
+- **Folder rules read a moment ago.** A reading may use what the folders above gave up to two seconds
+  before, because one action checks many resources in the same few folders. So a change made on another
+  device can show that much later. Writing an access document always reads the folders again, and the
+  first reading after any write through the view does too. Pass `changes`, a counter of the writes
+  that go to the pod another way, to end it after those as well.
 - **Refusing.** What either model cannot say exactly is refused rather than approximated: ACP deny
   rules, client, issuer or credential conditions, WAC groups and origins, and removing access that a
   folder above gives. So are rules for a missing resource when nothing says where they belong. The

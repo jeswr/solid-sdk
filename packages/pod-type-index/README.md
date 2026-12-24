@@ -102,7 +102,9 @@ A server that reports `allow` nowhere (Community Solid Server with ACP) leaves b
 `ownerOnlyInside(container, signal, document?)`, which by default answers from the access documents with `@jeswr/pod-access`:
 `checkOwnerOnlyAuto({ …, url: container, forNewMember: true })` and, when it is given the private `document` about to
 be created, `checkPresetAccess({ …, url: document, acpDialect: "detect" })`, because rules may already wait under that
-name. When the answer is anything but `true`, registration on such a pod fails with `forbidden` unless the index exists. It is not asked where the
+name. For a pod below its server's root, the first of these
+also asks without credentials, through the global `fetch`, whether a stranger can read inside it. When the answer is
+anything but `true`, registration on such a pod fails with `forbidden` unless the index exists. It is not asked where the
 root or its access document came with the session's own access. Rules the server's operator set above the pod can escape
 those checks.
 A session that signs every request sees its own access everywhere, also in a folder everyone can read. So with
