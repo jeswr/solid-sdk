@@ -1,24 +1,25 @@
 // AUTHORED-BY Codex
 
 import { generateHTML } from "@tiptap/react";
-import { openArrayBuffer } from "mammoth/lib/zipfile";
 import mammoth from "mammoth/mammoth.browser";
-import { SaxesParser } from "saxes";
 import { baseExtensions } from "../../editor/extensions";
 import { normaliseImageDestination } from "../editor/destination";
 import { imageAlignment } from "../editor/image-figure";
 import { indentLevel as blockIndent, INDENT_STEP_PT } from "../editor/styles";
+import { stripUnsupported } from "./docx-inspect";
 import { type DocxBlockMetadata, identifyDocxBlocks } from "./docx-metadata";
 import { readNumbering } from "./docx-numbering";
+import { docxParts, openDocx, readable, readWordPart } from "./docx-parts";
 import { embeddedDocument } from "./docx-payload";
 import { type QuoteAncestor, quotePaths, readQuoteStyle } from "./docx-quotes";
+import { pictureType, reportMessage, tidyDocx } from "./docx-tidy";
 import { WORD } from "./docx-xml";
 import { MAX_IMPORT_BYTES } from "./import-file";
 import { sanitiseImport } from "./sanitise";
-import { DOCX_FORMATTING_WARNING, reportSkipped, type SkippedItem } from "./skipped";
+import { DOCX_FORMATTING_WARNING, reportSkipped } from "./skipped";
 
 export type { SkippedItem } from "./skipped";
-export { MAX_IMPORT_BYTES };
+export { MAX_IMPORT_BYTES, stripUnsupported };
 
 /** Marks a Caption-style paragraph in Mammoth's HTML until figures() consumes it. */
 const CAPTION_CLASS = "suite-docx-caption";
@@ -101,6 +102,21 @@ function mapLists(
   blocks: ReadonlyMap<string, DocxBlockMetadata>,
   runs: ReadonlyMap<string, { styleId: string | null; css: string }>,
 ) {
+  // Mammoth tries every rule for every paragraph and run, so equal rules are shared:
+  // one each would take minutes for a book.
+  const rules = new Map<string, string>();
+  const rule = (kind: "p" | "table" | "r", path: string) => {
+    const key = `${kind} => ${path}`;
+    let id = rules.get(key);
+    if (id === undefined) {
+      id = `Suite${kind === "r" ? "Text" : "List"}${styleMap.length}`;
+      rules.set(key, id);
+      // Mammoth uses the first matching rule. Every generated list/continuation
+      // path must precede presets while retaining the paragraph's block style.
+      styleMap.unshift(`${kind}.${id} => ${path}`);
+    }
+    return id;
+  };
   function container(element: DocxElement) {
     const ancestors: { path: string; key: string; list: string }[] = [];
     let previousQuotes: readonly QuoteAncestor[] = [];
@@ -154,13 +170,10 @@ function mapLists(
               ? "p:fresh"
               : (paragraphPaths.get(blockStyle ?? "") ?? "p:fresh");
         if (css) block = block.replace(/(p|h[1-3]):fresh$/, `$1[style='${css}']:fresh`);
-        const styleId = `SuiteList${styleMap.length}`;
-        // Mammoth uses the first matching rule. Every generated list/continuation
-        // path must precede presets while retaining the paragraph's block style.
-        styleMap.unshift(
-          `${table ? "table" : "p"}.${styleId} => ${[...quotePaths(ancestors, quotes, precedingQuotes), block].join(" > ")}`,
+        child.styleId = rule(
+          table ? "table" : "p",
+          [...quotePaths(ancestors, quotes, precedingQuotes), block].join(" > "),
         );
-        child.styleId = styleId;
       };
       if (continuation) {
         ancestors.length = Math.min(indentLevel + 1, ancestors.length);
@@ -223,11 +236,8 @@ function mapLists(
   function styleRuns(element: DocxElement) {
     if (element.type === "run") {
       const formatting = runs.get(element.styleId ?? "");
-      if (formatting && element.styleName !== "Task Marker") {
-        const id = `SuiteText${styleMap.length}`;
-        styleMap.unshift(`r.${id} => span[style='${formatting.css}']`);
-        element.styleId = id;
-      }
+      if (formatting && element.styleName !== "Task Marker")
+        element.styleId = rule("r", `span[style='${formatting.css}']`);
     }
     for (const child of element.children ?? []) styleRuns(child);
   }
@@ -236,50 +246,9 @@ function mapLists(
   return document;
 }
 
-const skippedTags: Record<string, string> = {
-  footnoteReference: "Footnotes",
-  endnoteReference: "Endnotes",
-  commentReference: "Comments",
-  ins: "Tracked changes",
-  del: "Tracked changes",
-  moveFrom: "Tracked changes",
-  moveTo: "Tracked changes",
-  txbxContent: "Text boxes",
-};
-
-/** Inspect OOXML before mammoth erases tracked-change/text-box distinctions. */
-export function stripUnsupported(xml: string): { xml: string; skipped: SkippedItem[] } {
-  const counts = new Map<string, number>();
-  const ranges: [number, number][] = [];
-  const parser = new SaxesParser({ xmlns: true });
-  let depth = 0;
-  let dropping: { start: number; depth: number } | undefined;
-  parser.on("opentag", (tag) => {
-    depth++;
-    if (tag.uri !== WORD || dropping) return;
-    const label = skippedTags[tag.local];
-    if (label) counts.set(label, (counts.get(label) ?? 0) + 1);
-    if (label || ["commentRangeStart", "commentRangeEnd"].includes(tag.local)) {
-      dropping = { start: xml.lastIndexOf("<", parser.position - 1), depth };
-    }
-  });
-  parser.on("closetag", () => {
-    if (dropping?.depth === depth) {
-      ranges.push([dropping.start, parser.position]);
-      dropping = undefined;
-    }
-    depth--;
-  });
-  parser.write(xml).close();
-  let cleaned = xml;
-  for (const [start, end] of ranges.reverse())
-    cleaned = cleaned.slice(0, start) + cleaned.slice(end);
-  return { xml: cleaned, skipped: [...counts].map(([label, count]) => ({ label, count })) };
-}
-
 export async function importDocx(data: ArrayBuffer, options: DocxImportOptions) {
   if (data.byteLength > MAX_IMPORT_BYTES) throw new Error("Choose a file of 50 MB or less");
-  const archive = await openArrayBuffer(data);
+  const archive = await openDocx(data);
   const embedded = await embeddedDocument(archive);
   if (embedded) {
     const { json, images } = embedded;
@@ -295,53 +264,70 @@ export async function importDocx(data: ArrayBuffer, options: DocxImportOptions) 
       skipped: embedded.skipped,
     };
   }
-  const inspected = stripUnsupported(await archive.read("word/document.xml", "utf-8"));
-  reportSkipped(inspected.skipped, DOCX_FORMATTING_WARNING);
-  const styles = archive.exists("word/styles.xml")
-    ? await archive.read("word/styles.xml", "utf-8")
-    : "";
-  const numbering = readNumbering(
-    inspected.xml,
-    archive.exists("word/numbering.xml")
-      ? await archive.read("word/numbering.xml", "utf-8")
-      : `<w:numbering xmlns:w="${WORD}"/>`,
-    styles,
-  );
-  const identified = identifyDocxBlocks(inspected.xml, styles, numbering);
-  archive.write("word/document.xml", identified.xml);
-  archive.write("word/styles.xml", identified.styles);
+  const { inspected, identified } = await readable(async () => {
+    const parts = await docxParts(archive);
+    const inspected = stripUnsupported(await readWordPart(archive, parts.document));
+    for (const margin of parts.margins)
+      if (/<w:(?:t|drawing|pict)[ >]/.test(await readWordPart(archive, margin)))
+        reportSkipped(inspected.skipped, "Headers and footers");
+    reportSkipped(inspected.skipped, DOCX_FORMATTING_WARNING);
+    const styles = archive.exists(parts.styles) ? await readWordPart(archive, parts.styles) : "";
+    const numbering = readNumbering(
+      inspected.xml,
+      archive.exists(parts.numbering)
+        ? await readWordPart(archive, parts.numbering)
+        : `<w:numbering xmlns:w="${WORD}"/>`,
+      styles,
+    );
+    const identified = identifyDocxBlocks(inspected.xml, styles, numbering);
+    archive.write(parts.document, identified.xml);
+    archive.write(parts.styles, identified.styles);
+    return { inspected, identified };
+  });
   const images: { data: ArrayBuffer; contentType: string; placeholder: string }[] = [];
   const styleMap = [...DOCX_STYLE_MAP];
-  const result = await mammoth.convertToHtml(
-    { arrayBuffer: await archive.toArrayBuffer() },
-    {
-      styleMap,
-      transformDocument: (document: DocxElement) =>
-        mapLists(document, styleMap, identified.blocks, identified.runs),
-      includeEmbeddedStyleMap: false,
-      externalFileAccess: false,
-      ignoreEmptyParagraphs: false,
-      convertImage: mammoth.images.imgElement(async (image) => {
-        const placeholder = `https://docs.invalid/import-image/${images.length}/end`;
-        // Reserve the index before awaiting: mammoth may convert images concurrently.
-        const slot = { data: new ArrayBuffer(0), contentType: image.contentType, placeholder };
-        images.push(slot);
-        slot.data = await image.readAsArrayBuffer();
-        return { src: placeholder };
-      }),
-    },
+  const result = await readable(async () =>
+    mammoth.convertToHtml(
+      { arrayBuffer: await archive.toArrayBuffer() },
+      {
+        styleMap,
+        transformDocument: (document: DocxElement) =>
+          mapLists(document, styleMap, identified.blocks, identified.runs),
+        includeEmbeddedStyleMap: false,
+        externalFileAccess: false,
+        ignoreEmptyParagraphs: false,
+        convertImage: mammoth.images.imgElement(async (image) => {
+          const placeholder = `https://docs.invalid/import-image/${images.length}/end`;
+          // Reserve the index before awaiting: mammoth may convert images concurrently.
+          const slot = { data: new ArrayBuffer(0), contentType: image.contentType, placeholder };
+          images.push(slot);
+          slot.data = await image.readAsArrayBuffer();
+          return { src: placeholder };
+        }),
+      },
+    ),
   );
-  result.messages.forEach((message) => {
-    reportSkipped(inspected.skipped, `Unsupported DOCX formatting: ${message.message}`);
-  });
+  for (const message of result.messages) reportMessage(inspected.skipped, message);
   let html = result.value;
   options.progress({ completed: 0, total: images.length });
   for (const [index, image] of images.entries()) {
-    const { src } = await uploadImage(image, options);
-    html = html.replaceAll(image.placeholder, src);
+    const contentType = pictureType(image.data, image.contentType);
+    // A picture whose data is missing is already reported, and not in the HTML.
+    if (!html.includes(image.placeholder)) continue;
+    if (contentType) {
+      const { src } = await uploadImage({ data: image.data, contentType }, options);
+      html = html.replaceAll(image.placeholder, src);
+    } else {
+      // One Windows drawing must not stop the rest of the document from being imported.
+      html = html.replaceAll(new RegExp(`<img [^>]*${image.placeholder}[^>]*>`, "g"), "");
+      reportSkipped(inspected.skipped, "Pictures in a format browsers can't show");
+    }
     options.progress({ completed: index + 1, total: images.length });
   }
-  return { html: sanitiseImport(figures(html), inspected.skipped), skipped: inspected.skipped };
+  return {
+    html: sanitiseImport(figures(tidyDocx(html, inspected.skipped)), inspected.skipped),
+    skipped: inspected.skipped,
+  };
 }
 
 /** The image of a paragraph that holds one image (optionally linked) and no text. */

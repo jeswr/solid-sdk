@@ -446,10 +446,14 @@ describe("imports and Markdown", () => {
     expect(result.html).toContain("<ul>");
     expect(result.html).toContain("<table>");
     expect(result.html).toContain('src="https://pod.test/docs/plan/assets/image.png"');
-    expect(result.html).not.toContain("This footnote");
+    // The note is kept, under a heading at the end.
+    expect(result.html).toMatch(
+      /Source<sup>.*\[1\].*<hr \/><p><strong>Notes<\/strong><\/p><ol><li><p>This footnote/,
+    );
+    expect(result.html).not.toContain("↑");
     expect(result.html).not.toContain("footnote-ref");
     expect(result.skipped).toEqual([
-      { label: "Footnotes", count: 1 },
+      { label: "Footnotes moved to the end", count: 1, kept: true },
       { label: "Some formatting may differ from the original", count: 1 },
     ]);
     expect(progress.mock.calls.map(([value]) => value)).toEqual([
@@ -460,16 +464,18 @@ describe("imports and Markdown", () => {
     expect(DOCX_STYLE_MAP).toContain("p[style-name='Heading 6'] => h3:fresh");
   });
   it("counts and strips unsupported XML, including alternate namespace prefixes", () => {
-    const source = `<x:document xmlns:x="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:z="other"><x:body><z:ins/><x:p><x:ins><x:r><x:t>unaccepted</x:t></x:r></x:ins><x:del/><x:moveFrom/><x:moveTo/><x:txbxContent><x:p/></x:txbxContent><x:footnoteReference x:id="1"/><x:footnoteReference x:id="2"/><x:endnoteReference/><x:commentReference/><x:commentRangeStart/><x:commentRangeEnd/><x:r><x:t>kept</x:t></x:r></x:p></x:body></x:document>`;
+    const source = `<x:document xmlns:x="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:z="other"><x:body><z:ins/><x:p><x:ins><x:r><x:t>inserted</x:t></x:r></x:ins><x:del><x:r><x:delText>removed</x:delText></x:r></x:del><x:moveFrom/><x:moveTo/><x:txbxContent><x:p/></x:txbxContent><x:footnoteReference x:id="1"/><x:footnoteReference x:id="2"/><x:endnoteReference/><x:commentReference/><x:commentRangeStart/><x:commentRangeEnd/><x:r><x:t>kept</x:t></x:r></x:p></x:body></x:document>`;
     const result = stripUnsupported(source);
     expect(result.skipped).toEqual([
-      { label: "Tracked changes", count: 4 },
-      { label: "Text boxes", count: 1 },
-      { label: "Footnotes", count: 2 },
-      { label: "Endnotes", count: 1 },
+      { label: "Tracked changes accepted", count: 4, kept: true },
+      { label: "Text boxes moved into the text", count: 1, kept: true },
+      { label: "Footnotes moved to the end", count: 2, kept: true },
+      { label: "Endnotes moved to the end", count: 1, kept: true },
       { label: "Comments", count: 1 },
     ]);
-    expect(result.xml).not.toContain("unaccepted");
+    // A tracked insertion is part of the document until somebody rejects it.
+    expect(result.xml).toContain(">inserted<");
+    expect(result.xml).not.toContain("removed");
     expect(result.xml).toContain("<z:ins/>");
     expect(result.xml).toContain(">kept<");
     expect(() => stripUnsupported("not XML")).toThrow();
