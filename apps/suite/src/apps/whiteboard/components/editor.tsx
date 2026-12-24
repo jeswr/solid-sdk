@@ -125,6 +125,7 @@ import {
   type Viewport,
   zoomAt,
 } from "../lib/viewport";
+import { arrangeByVotes, removeRound, roundsOf, startRound, withRounds } from "../lib/votes";
 import { type Arrival, BoardAutosave, type SaveState } from "../state/autosave";
 import {
   applyText,
@@ -167,6 +168,7 @@ import { TextBox } from "./text-box";
 import { ToolBar } from "./tool-bar";
 import { isDrawing, STICKERS, TOOLS, type Tool } from "./tools";
 import { usePhone } from "./use-phone";
+import { BoardVotes, StartVote } from "./vote";
 
 const PREVIEW = { preview: true };
 /** What still works on a board a person may only look at. */
@@ -345,6 +347,9 @@ export function BoardEditor({
     [panning, setPanning] = useState(false),
     [help, setHelp] = useState(false),
     [finding, setFinding] = useState(false),
+    [startingVote, setStartingVote] = useState(false),
+    /** The vote whose result is on show. */
+    [result, setResult] = useState<string | null>(null),
     [talk, setTalk] = useState<OpenComment | null>(null),
     [listing, setListing] = useState(false),
     [sticker, setSticker] = useState<string>(STICKERS[0].emoji),
@@ -1926,6 +1931,11 @@ export function BoardEditor({
       if (next && phone) setTalk(null);
       if (!next) root.current?.focus({ preventScroll: true });
     },
+    onVote: () => setStartingVote(true),
+    onResult: (id: string | null) => {
+      setResult(id);
+      if (!id) root.current?.focus({ preventScroll: true });
+    },
     onFind: () => setFinding(true),
     onShow: () => setShowing(true),
     onPrint: () => setPrinting(true),
@@ -1970,6 +1980,8 @@ export function BoardEditor({
       readOnly={readOnly}
       comments={threadsOf(scene).filter(({ resolved }) => !resolved).length}
       listing={listing}
+      canVote={me !== undefined && !roundsOf(scene).some(({ closed }) => !closed)}
+      lastVote={roundsOf(scene).findLast(({ closed }) => closed)?.id}
       selected={selection.length > 0}
       onlySelected={onlySelected}
     />
@@ -2001,6 +2013,12 @@ export function BoardEditor({
               keys: "C",
               run: () => commentAt(pointer.current ?? middle(), selected[0]?.id),
             },
+            !!me &&
+              selected.length > 1 &&
+              !roundsOf(typed).some(({ closed }) => !closed) && {
+                label: "Vote on these…",
+                run: () => setStartingVote(true),
+              },
           ],
           [
             !anyLocked && {
@@ -2202,6 +2220,58 @@ export function BoardEditor({
             }}
           />
         </ContextMenu>
+        <BoardVotes
+          scene={typed}
+          view={view}
+          size={size}
+          me={me}
+          owner={owner}
+          shown={result}
+          onShown={stable.onResult}
+          onChange={discuss}
+          onArrange={(round) => {
+            edit(() => arrangeByVotes(current.current.present, round));
+            say("Arranged by votes");
+          }}
+          onRemove={(round) => {
+            const before = roundsOf(current.current.present);
+            if (!discuss((now) => removeRound(now, round.id))) return;
+            setResult(null);
+            root.current?.focus({ preventScroll: true });
+            toast("Deleted the vote", {
+              id: COMMENT_NOTICE,
+              action: {
+                label: "Undo",
+                onClick: () =>
+                  discuss((now) => {
+                    const others = roundsOf(now).filter(({ id }) => id !== round.id);
+                    const after = before
+                      .slice(before.findIndex(({ id }) => id === round.id) + 1)
+                      .map(({ id }) => id);
+                    const at = others.findIndex(({ id }) => after.includes(id));
+                    return withRounds(now, others.toSpliced(at < 0 ? others.length : at, 0, round));
+                  }),
+              },
+            });
+          }}
+          onGoTo={(shape) => {
+            setSelection([shape]);
+            setView((v) => centreOn(v, sceneBounds(typed, [shape]), size, covered));
+          }}
+        />
+        {startingVote && (
+          <StartVote
+            scene={typed}
+            selected={selection}
+            onStart={(vote) => {
+              if (!me || !discuss((now) => startRound(now, vote, me))) return;
+              setStartingVote(false);
+              setSelection([]);
+              setTool("select");
+            }}
+            onClose={() => setStartingVote(false)}
+          />
+        )}
         <BoardComments
           board={board.id}
           scene={typed}

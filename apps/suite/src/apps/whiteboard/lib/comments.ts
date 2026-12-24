@@ -10,6 +10,7 @@ import {
   type Scene,
   type SceneElement,
 } from "@jeswr/excalidraw-scene";
+import { isName, isPerson, isPlace, isRecord, ROUNDS_KEY } from "./checks";
 import { mergeById } from "./merge-by-id";
 
 export interface BoardMessage {
@@ -34,21 +35,6 @@ export const MAX_COMMENT = 5000;
 const MOST_THREADS = 1000;
 const MOST_MESSAGES = 200;
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === "object" && !Array.isArray(value);
-const isName = (value: unknown): value is string =>
-  typeof value === "string" && value.length > 0 && value.length <= 256;
-const isPlace = (value: unknown): value is number =>
-  typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= 1e7;
-/** Someone's web address, which their name is looked up from. */
-function isPerson(value: unknown): value is string {
-  if (typeof value !== "string" || value.length > 2000) return false;
-  try {
-    return /^https?:$/.test(new URL(value).protocol);
-  } catch {
-    return false;
-  }
-}
 function readMessage(value: unknown): BoardMessage[] {
   if (!isRecord(value)) return [];
   const { id, by, at, text } = value;
@@ -94,12 +80,19 @@ export function withThreads(scene: Scene, threads: readonly BoardThread[]): Scen
   const { [COMMENTS_KEY]: _, ...rest } = scene;
   return (threads.length ? { ...rest, [COMMENTS_KEY]: threads } : rest) as Scene;
 }
-/** A drawing without what was said about it, for a copy or a file handed to someone else. */
-export const withoutComments = (scene: Scene): Scene =>
-  COMMENTS_KEY in scene ? withThreads(scene, []) : scene;
-/** Undo and redo go through the drawing, and leave the conversation about it alone. */
-export const keepComments = (from: Scene, to: Scene): Scene =>
-  from[COMMENTS_KEY] === to[COMMENTS_KEY] ? to : withThreads(to, threadsOf(from));
+const TALK = [COMMENTS_KEY, ROUNDS_KEY];
+/** A drawing without what was said about it or voted for, for a copy or a file handed on. */
+export function withoutComments(scene: Scene): Scene {
+  if (!TALK.some((key) => key in scene)) return scene;
+  const { [COMMENTS_KEY]: _, [ROUNDS_KEY]: _votes, ...rest } = scene;
+  return rest as Scene;
+}
+/** Undo and redo go through the drawing, and leave the conversation and votes about it alone. */
+export function keepComments(from: Scene, to: Scene): Scene {
+  if (TALK.every((key) => from[key] === to[key])) return to;
+  const kept = TALK.filter((key) => key in from).map((key) => [key, from[key]]);
+  return { ...withoutComments(to), ...Object.fromEntries(kept) } as Scene;
+}
 
 const message = (by: string, text: string, now: Date): BoardMessage => ({
   id: newId(),

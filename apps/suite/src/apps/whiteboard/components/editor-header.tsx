@@ -123,6 +123,10 @@ export const EditorHeader = memo(function EditorHeader({
   comments,
   listing,
   onListing,
+  canVote,
+  lastVote,
+  onVote,
+  onResult,
 }: {
   title: string;
   status: SaveState;
@@ -152,6 +156,11 @@ export const EditorHeader = memo(function EditorHeader({
   comments: number;
   listing: boolean;
   onListing: (listing: boolean) => void;
+  canVote: boolean;
+  /** The last vote that ended, if there has been one. */
+  lastVote: string | undefined;
+  onVote: () => void;
+  onResult: (id: string) => void;
 }) {
   const phone = usePhone();
   const failed = status === "error" || status === "conflict";
@@ -252,6 +261,12 @@ export const EditorHeader = memo(function EditorHeader({
           <DropdownMenuItem onSelect={onFind}>
             Find on this board<DropdownMenuShortcut>Ctrl F</DropdownMenuShortcut>
           </DropdownMenuItem>
+          {canVote && <DropdownMenuItem onSelect={onVote}>Start a vote…</DropdownMenuItem>}
+          {lastVote && (
+            <DropdownMenuItem onSelect={() => onResult(lastVote)}>
+              Result of the last vote
+            </DropdownMenuItem>
+          )}
           {!readOnly && (
             <>
               <DropdownMenuItem onSelect={onImage}>Add an image…</DropdownMenuItem>

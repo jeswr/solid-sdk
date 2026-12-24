@@ -983,3 +983,78 @@ test("a box of words has the browser's own menu, and a comment being corrected i
   await pin(page, /^Comment by/).click();
   await expect(talk.getByRole("textbox").first()).toHaveValue("Too wde, I think");
 });
+
+test("a vote is held on the sticky notes, counted when it ends, and puts the best first", async ({
+  page,
+}) => {
+  await page.goto("/whiteboard");
+  await createBoard(page, "Which first");
+  const canvas = canvasOf(page);
+  await canvas.focus();
+  await page.keyboard.press("n");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Fence");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("Pond");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Shift+Digit1");
+  const menu = async (item: string) => {
+    await page.getByRole("button", { name: "Board menu" }).click();
+    await page.getByRole("menuitem", { name: item }).click();
+  };
+  await menu("Start a vote…");
+  const dialog = page.getByRole("dialog", { name: "Start a vote" });
+  await dialog.getByRole("textbox", { name: "Question" }).fill("What do we build?");
+  await dialog.getByRole("combobox", { name: "Votes for each person" }).selectOption("2");
+  await expect(dialog.getByRole("radio", { name: "All sticky notes (2)" })).toBeChecked();
+  expect((await new AxeBuilder({ page }).include("[role=dialog]").analyze()).violations).toEqual(
+    [],
+  );
+  await dialog.getByRole("button", { name: "Start the vote" }).click();
+  const panel = page.getByRole("region", { name: "Vote", exact: true });
+  await expect(panel.getByText("You have 2 of 2 votes left.")).toBeVisible();
+  const pond = page.getByRole("button", { name: /^Vote for sticky note “Pond”/ });
+  // By pointer, then by key.
+  await pond.click();
+  await pond.press("Enter");
+  await expect(panel.getByText("You have used all your votes.")).toBeVisible();
+  await expect(pond).toHaveAccessibleName("Vote for sticky note “Pond”, 2 votes from you");
+  await page.getByRole("button", { name: /^Vote for sticky note “Fence”/ }).click({ force: true });
+  await expect(pond).toHaveAccessibleName(/2 votes from you/);
+  await page.getByRole("button", { name: "Take back a vote for sticky note “Pond”" }).click();
+  await page.getByRole("button", { name: /^Vote for sticky note “Fence”/ }).click();
+  await page.getByRole("button", { name: "Take back a vote for sticky note “Fence”" }).click();
+  // Its button went with the vote, and left the focus beside it.
+  await expect(page.getByRole("button", { name: /^Vote for sticky note “Fence”/ })).toBeFocused();
+  await pond.click();
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  // Undo is for the drawing: nobody's vote is taken away by it.
+  await canvas.focus();
+  await page.keyboard.press("Control+z");
+  await page.keyboard.press("Control+Shift+z");
+  await expect(pond).toHaveAccessibleName(/2 votes from you/);
+  await expect(page.locator(".wb-save")).toHaveText("Saved");
+  await page.reload();
+  await panel.getByRole("button", { name: "End the vote" }).click();
+  const result = page.getByRole("region", { name: "Vote result" });
+  await expect(result.getByText("2 votes from 1 person.")).toBeVisible();
+  await expect(result.getByRole("listitem")).toHaveText([/Pond.*2 votes/]);
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  const [fence, winner] = [/sticky note “Fence” at/, /sticky note “Pond” at/];
+  const before = await shape(page, fence).textContent();
+  await result.getByRole("button", { name: "Arrange by votes" }).click();
+  const place = (words: string | null) => words?.replace(/.* at /, "");
+  await expect.poll(async () => place(await shape(page, winner).textContent())).toBe(place(before));
+  await result.getByRole("button", { name: "Close the result" }).click();
+  await expect(result).toHaveCount(0);
+  await menu("Result of the last vote");
+  await result.getByRole("button", { name: "Delete the vote" }).click();
+  await expect(result).toHaveCount(0);
+  await page
+    .locator("[data-sonner-toast]", { hasText: "Deleted the vote" })
+    .getByRole("button", { name: "Undo", exact: true })
+    .click();
+  await menu("Result of the last vote");
+  await expect(result.getByText("2 votes from 1 person.")).toBeVisible();
+});
