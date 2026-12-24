@@ -192,6 +192,57 @@ it("is still known, and can be turned off, when the server stops answering halfw
   expect((await named(world)).inbox).toEqual([]);
 });
 
+it.each([
+  ["Web Access Control", false],
+  ["ACP", true],
+])("is off when its folder was deleted, and can be turned on again (%s)", async (_, acp) => {
+  const world = await person(`<#me> <http://www.w3.org/ns/ldp#inbox> <${INBOX}> .`);
+  vi.stubGlobal("fetch", world.stranger);
+  const session = {
+    ...world.session,
+    ...(acp
+      ? { fetch: overAcp(world.session.fetch), publicFetch: overAcp(world.stranger) }
+      : undefined),
+  } as PodSession;
+  expect(await inboxState(session)).toBe("off");
+  await turnOffInbox(session);
+  expect((await named(world)).inbox).toEqual([]);
+  await setUpInbox(session);
+  expect(await inboxState(session)).toBe("on");
+});
+
+it("says that it can't tell when the folder doesn't answer", async () => {
+  const world = await person(`<#me> <http://www.w3.org/ns/ldp#inbox> <${INBOX}> .`);
+  const session = {
+    ...world.session,
+    fetch: async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input) === INBOX
+        ? new Response(null, { status: 503 })
+        : world.session.fetch(input, init),
+  } as PodSession;
+  await expect(inboxState(session)).rejects.toMatchObject({ problem: "failed" });
+  await expect(turnOffInbox(session)).rejects.toMatchObject({ problem: "failed" });
+  expect((await named(world)).inbox).toEqual([INBOX]);
+});
+
+it("carries on from a try that stopped before the new folder was closed to others", async () => {
+  const world = await person();
+  await world.pod.fetch(
+    `${ROOT}.acl`,
+    own(ROOT, everyone("Read", `<${ACL}accessTo> <${ROOT}>; <${ACL}default> <${ROOT}>`)),
+  );
+  await world.pod.fetch(INBOX, { method: "PUT", headers: { "content-type": "text/turtle" } });
+  // Something in it that others can read by the same rules: not a folder to close unasked.
+  const inside = { method: "PUT", headers: { "content-type": "text/turtle" }, body: "" };
+  await world.pod.fetch(`${INBOX}list.ttl`, inside);
+  await expect(setUpInbox(world.session)).rejects.toMatchObject({ problem: "shared" });
+  expect((await world.stranger(`${INBOX}list.ttl`)).ok).toBe(true);
+  await world.pod.fetch(`${INBOX}list.ttl`, { method: "DELETE" });
+  await setUpInbox(world.session);
+  expect((await world.stranger(INBOX)).ok).toBe(false);
+  expect((await notice(world.stranger)).status).toBe(201);
+});
+
 it("closes a new folder that would have inherited other people's access", async () => {
   const world = await person();
   await world.pod.fetch(
@@ -219,7 +270,8 @@ it.each([
   const listener = heard();
   const session = { ...world.session, publicFetch } as PodSession;
   await expect(setUpInbox(session)).rejects.toMatchObject({ problem: "not-private" });
-  expect(listener).not.toHaveBeenCalled();
+  // Whoever shows it looks again, as what was undone may not all have been.
+  expect(listener).toHaveBeenCalledTimes(1);
   expect((await named(world)).inbox).toEqual([]);
   // It is closed again, and nothing outside the folder was touched.
   expect((await notice(world.stranger)).ok).toBe(false);

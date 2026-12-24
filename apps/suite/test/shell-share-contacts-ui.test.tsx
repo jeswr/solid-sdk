@@ -204,6 +204,37 @@ it("tells them although the latest sharing couldn't be loaded afterwards", async
   await vi.waitFor(() => expect(tellShared).toHaveBeenCalledTimes(1));
 });
 
+it("tells someone whose access was saved although the answer was lost", async () => {
+  const dialog = shareWithBo();
+  const write = dialog.adapter.setPerson.bind(dialog.adapter);
+  vi.spyOn(dialog.adapter, "setPerson").mockImplementationOnce(async (...args) => {
+    await write(...args);
+    throw new Error("Connection lost");
+  });
+  await dialog.pick();
+  fireEvent.change(note(), { target: { value: "For Sunday" } });
+  dialog.add();
+  await vi.waitFor(() => expect(tellShared).toHaveBeenCalledTimes(1));
+  expect(tellShared.mock.calls[0]?.[1]).toMatchObject({ people: [BO], message: "For Sunday" });
+  // They are on the list now, and no longer waiting to be added.
+  await vi.waitFor(() =>
+    expect(screen.queryByRole("button", { name: /Remove Bo Lind/ })).toBeNull(),
+  );
+});
+
+it("tells nobody whose access wasn't saved", async () => {
+  const dialog = shareWithBo();
+  vi.spyOn(dialog.adapter, "setPerson").mockRejectedValue(new Error("offline"));
+  const load = vi.spyOn(dialog.adapter, "load");
+  await dialog.pick();
+  load.mockClear();
+  dialog.add();
+  await screen.findByRole("alert");
+  await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(tellShared).not.toHaveBeenCalled();
+});
+
 it("says who couldn't be told, so that they can be sent the link", async () => {
   tellShared.mockResolvedValue([BO]);
   const dialog = shareWithBo();

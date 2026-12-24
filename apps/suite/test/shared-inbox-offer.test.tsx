@@ -112,8 +112,10 @@ it("says why it could not be turned on, and lets the person try again", async ()
   snapshot = none;
   mocks.setUpInbox.mockRejectedValueOnce(new InboxSetupError("shared"));
   render(<InboxOfferOnce session={account()} />);
+  turnOn()?.focus();
   await act(async () => fireEvent.click(turnOn() as HTMLElement));
   expect(screen.getByRole("alert").textContent).toMatch(/already shared in another way/);
+  expect(document.activeElement).toBe(turnOn());
   await act(async () => fireEvent.click(turnOn() as HTMLElement));
   expect(screen.queryByRole("alert")).toBeNull();
 });
@@ -200,6 +202,20 @@ it("claims nothing when it couldn't check, and checks again", async () => {
   expect(screen.queryByRole("button", { name: "Turn off notices" })).toBeNull();
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Try again" })));
   expect(await screen.findByRole("button", { name: "Turn off notices" })).toBeTruthy();
+  expect(document.activeElement?.tagName).toBe("MAIN");
+});
+
+it("does one thing at a time, and leaves the button where the keyboard is", async () => {
+  let finish = () => {};
+  mocks.turnOffInbox.mockReturnValue(new Promise<void>((resolve) => (finish = resolve)));
+  settings();
+  const off = await screen.findByRole("button", { name: "Turn off notices" });
+  await act(async () => fireEvent.click(off));
+  expect(off.textContent).toBe("Turning off…");
+  expect((off as HTMLButtonElement).disabled).toBe(false);
+  await act(async () => fireEvent.click(off));
+  expect(mocks.turnOffInbox).toHaveBeenCalledTimes(1);
+  await act(async () => finish());
 });
 
 // It was missing on a real server: Settings is not an app, so nothing had opened the account there.

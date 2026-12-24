@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { RedirectRefusedError, refuseRedirects } from "@jeswr/guarded-fetch";
+import { isNotRdf } from "@/lib/not-rdf";
 import type { PodSession } from "@/lib/session/pod-session";
 import { type PhotoStorageOptions, photoStorage } from "../model";
 import type { LibraryPhoto } from "./library";
@@ -90,6 +91,6 @@ export async function readSharedPhotos(
       throw new SharedLinkError(signedIn ? "denied" : "private");
     if (status === 404 || status === 410 || error instanceof RedirectRefusedError)
       throw new SharedLinkError("missing");
-    throw new SharedLinkError("unreachable");
+    throw new SharedLinkError(isNotRdf(error) ? "other" : "unreachable");
   }
 }

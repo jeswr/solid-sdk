@@ -77,10 +77,11 @@ export function InboxSetting({ session }: { session: PodSession }) {
   const [problem, setProblem] = useState("");
   const section = useRef<HTMLElement>(null);
   const possible = canHaveInbox(session);
-  const check = useCallback(
-    () => inboxState(session).then(setKnown, () => setKnown("failed")),
-    [session],
-  );
+  const check = useCallback(async () => {
+    const found = await inboxState(session).catch(() => "failed" as const);
+    setKnown(found);
+    return found;
+  }, [session]);
   useEffect(() => {
     if (!possible) return;
     void check();
@@ -88,7 +89,9 @@ export function InboxSetting({ session }: { session: PodSession }) {
   }, [possible, check]);
   if (!possible || !known) return null;
   if (known === "off") return <InboxOffer session={session} />;
+  // `aria-disabled` while busy: a disabled button would lose the keyboard's place.
   const press = async (action: () => Promise<unknown>) => {
+    if (busy) return;
     setBusy(true);
     setProblem("");
     try {
@@ -107,7 +110,7 @@ export function InboxSetting({ session }: { session: PodSession }) {
         <Button
           className="justify-self-start"
           variant="outline"
-          disabled={busy}
+          aria-disabled={busy}
           onClick={() =>
             void press(async () => {
               await turnOffInbox(session);
@@ -123,8 +126,12 @@ export function InboxSetting({ session }: { session: PodSession }) {
         <Button
           className="justify-self-start"
           variant="outline"
-          disabled={busy}
-          onClick={() => void press(check)}
+          aria-disabled={busy}
+          onClick={() =>
+            void press(async () => {
+              if ((await check()) !== "failed") focusAround(section.current);
+            })
+          }
         >
           Try again
         </Button>
@@ -146,6 +153,7 @@ export function InboxOffer({
   const [problem, setProblem] = useState("");
   const section = useRef<HTMLElement>(null);
   const turnOn = async () => {
+    if (busy) return;
     setBusy(true);
     setProblem("");
     try {
@@ -167,7 +175,7 @@ export function InboxOffer({
       </p>
       {problem ? <p role="alert">{problem}</p> : null}
       <div className="shared-offer-actions">
-        <Button size="sm" disabled={busy} onClick={() => void turnOn()}>
+        <Button size="sm" aria-disabled={busy} onClick={() => void turnOn()}>
           {busy ? "Turning on…" : "Turn on notices"}
         </Button>
         {onDismiss ? (

@@ -696,6 +696,8 @@ function SharingContent({
     const epoch = generation.current;
     const active = () => alive.current && generation.current === epoch;
     const added: string[] = [];
+    /** Whose access was being saved when the add stopped. */
+    const attempt = { webId: "" };
     if (pickedPeople.length) await addPeople();
     // Groups are written by their own library, after the people: one save at a time.
     if (pickedGroups.length && added.length === pickedPeople.length && active() && !guard.busy())
@@ -714,11 +716,13 @@ function SharingContent({
             const address = addressOf(person.webId);
             if (current.current?.people.some((entry) => addressOf(entry.webId) === address))
               throw new Error("Already shared");
+            attempt.webId = person.webId;
             await adapter.setPerson(url, person.webId, newRole, {
               ...(expires ? { expires } : {}),
               ...(caps.grantPurpose && purpose.trim() ? { purpose: purpose.trim() } : {}),
               signal,
             });
+            attempt.webId = "";
             added.push(person.webId);
             inside.regained(person.webId, person.displayName ?? person.webId);
             if (active())
@@ -736,6 +740,15 @@ function SharingContent({
           if (refocus.current && last) refocus.current.row = last;
         },
       );
+      // Access can be saved although its answer was lost: they had none before, so look for it.
+      if (attempt.webId) {
+        const now = await reloadWithin(adapter, url).catch(() => undefined);
+        if (now?.people.some((entry) => addressOf(entry.webId) === addressOf(attempt.webId))) {
+          added.push(attempt.webId);
+          if (active())
+            setSelected((before) => before.filter((entry) => entry.webId !== attempt.webId));
+        }
+      }
       tell();
     }
     /** Whoever was given access hears of it, also when the next one failed or the dialog closed. */
@@ -743,7 +756,7 @@ function SharingContent({
       if (!added.length || !notify || !tells) return;
       const text = message;
       // Written for these people: nobody added later gets it. Those who failed still can.
-      if (added.length === pickedPeople.length) setMessage("");
+      if (added.length === pickedPeople.length) setMessage((now) => (now === text ? "" : now));
       if (!adapter.notify) {
         if (session)
           void tellShared(session, {

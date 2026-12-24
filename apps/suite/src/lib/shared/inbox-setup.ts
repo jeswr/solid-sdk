@@ -19,6 +19,7 @@ import type { PodSession } from "@/lib/session/types";
 import { refusalMessage, wacView } from "@/lib/wac-view";
 
 const LDP_INBOX = "http://www.w3.org/ns/ldp#inbox";
+const LDP_CONTAINS = "http://www.w3.org/ns/ldp#contains";
 const CONTAINER = '<http://www.w3.org/ns/ldp#BasicContainer>; rel="type"';
 const FIELD: FieldSpec = normaliseField({
   label: "Inbox",
@@ -127,6 +128,17 @@ async function folderAccess(session: PodSession, url: string) {
         ? "open"
         : "shared";
     },
+    /** Nothing in it, and no rules but those of the folders above. */
+    async untouched() {
+      const { governedBy } = await readAccessModes(url, roles);
+      if (governedBy === url) return false;
+      const listing = await fetch(url, { headers: { accept: "text/turtle" }, cache: "no-store" });
+      if (!listing.ok) return false;
+      const dataset = await parseRdf(await listing.text(), listing.headers.get("content-type"), {
+        baseIRI: url,
+      });
+      return !dataset.match(null, DataFactory.namedNode(LDP_CONTAINS)).size;
+    },
     async seal() {
       const owner = { type: "webid" as const, id: webId };
       const { failed } = await setGrants(
@@ -180,6 +192,14 @@ function inboxOf({ storageUrl }: PodSession, named: readonly string[]): string {
   return url;
 }
 
+/** Whether the folder is still there: its owner may have deleted it, and the profile kept its name. */
+async function folderIsThere({ fetch }: PodSession, url: string): Promise<boolean> {
+  const answer = await refuseRedirects(fetch)(url, { method: "HEAD", cache: "no-store" });
+  if (!answer.ok && answer.status !== 404 && answer.status !== 410)
+    throw new Error(`Inbox answered ${answer.status}`);
+  return answer.ok;
+}
+
 /**
  * `on`: anyone can leave a notice that only the owner reads. `off`: nobody can. `other`: an app
  * set it up in a way of its own, which is that app's to change. Rejects when it can't be told.
@@ -188,7 +208,7 @@ export async function inboxState(session: PodSession): Promise<"on" | "off" | "o
   try {
     const { named } = await profileOf(session);
     const url = inboxOf(session, named);
-    if (!named.length) return "off";
+    if (!named.length || !(await folderIsThere(session, url))) return "off";
     const access = await (await folderAccess(session, url)).read();
     return access === "open" ? "on" : access === "closed" ? "off" : "other";
   } catch (cause) {
@@ -213,7 +233,9 @@ export async function setUpInbox(session: PodSession): Promise<void> {
     const access = await folderAccess(session, url);
     const before = await access.read();
     // A new folder may inherit access for others; one that was there was shared on purpose.
-    if (before === "shared" && !made.ok) throw new InboxSetupError("shared");
+    // (An earlier try that stopped at once leaves one with nothing in it and no rules of its own.)
+    if (before === "shared" && !made.ok && !(await access.untouched()))
+      throw new InboxSetupError("shared");
     if (before !== "open") await access.seal();
     // Named before it opens: if this stops halfway, Settings still knows of it and can close it.
     if (!profile.named.length) await profile.name(url);
@@ -228,8 +250,10 @@ export async function setUpInbox(session: PodSession): Promise<void> {
     }
   } catch (cause) {
     throw asSetupError(cause);
+  } finally {
+    // Also when it failed: what was undone may not all have been.
+    changed();
   }
-  changed();
 }
 
 /** Stop taking notices, from every app. Those already there stay until their owner removes them. */
@@ -237,15 +261,16 @@ export async function turnOffInbox(session: PodSession): Promise<void> {
   try {
     const profile = await profileOf(session);
     const url = inboxOf(session, profile.named);
-    if (profile.named.length) {
+    if (profile.named.length && (await folderIsThere(session, url))) {
       const access = await folderAccess(session, url);
       if ((await access.read()) === "open") await access.close();
       // Others still have access that this didn't give: the app that gave it can take it away.
       if ((await access.read()) !== "closed") throw new InboxSetupError("other");
-      await profile.name("");
     }
+    if (profile.named.length) await profile.name("");
   } catch (cause) {
     throw asSetupError(cause);
+  } finally {
+    changed();
   }
-  changed();
 }

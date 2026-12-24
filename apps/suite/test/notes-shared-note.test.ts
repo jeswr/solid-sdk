@@ -140,6 +140,15 @@ it("refuses redirects and missing note bodies and propagates storage failures", 
     readSharedNote(
       REF,
       POD,
+      vi.fn(
+        async () => new Response("Shopping list", { headers: { "content-type": "text/plain" } }),
+      ),
+    ),
+  ).rejects.toThrow(NotANoteError);
+  await expect(
+    readSharedNote(
+      REF,
+      POD,
       vi.fn(async () => new Response(null, { status: 500 })),
     ),
   ).rejects.toMatchObject({ status: 500 });

@@ -335,6 +335,16 @@ describe("opening one shared photo", () => {
       reason: "other",
     });
   });
+  it.each([
+    ["Shopping list", "text/turtle"],
+    ["Shopping list", "text/plain"],
+  ])("says so of a file that holds no RDF at all: %s as %s", async (body, type) => {
+    const pod = await carolsAlbum();
+    pod.files.set(ALBUM, { body, type, etag: '"text"' });
+    await expect(readSharedPhotos(ALBUM, "albums", pod.fetch, true)).rejects.toMatchObject({
+      reason: "other",
+    });
+  });
   it("can't be written to, whatever the server would allow", async () => {
     const pod = mockPod();
     const io = photoStorage(pod.fetch, "https://carol.example/pod/", READ_ONLY);
