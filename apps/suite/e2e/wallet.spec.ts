@@ -59,7 +59,7 @@ for (const width of [375, 768, 1280])
       name: "sample.png",
       mimeType: "image/png",
       buffer: Buffer.from(
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jqQoAAAAASUVORK5CYII=",
+        "iVBORw0KGgoAAAANSUhEUgAAACgAAAAoCAIAAAADnC86AAAAMklEQVR4nO3NAQ0AMAgAoPvSZrGCKY3h5qAAkV1vw19ZxWKxWCwWi8VisVgsFovFR+MBqi8CCmELqA0AAAAASUVORK5CYII=",
         "base64",
       ),
     });
@@ -199,7 +199,7 @@ test("reads a ticket's code from a photo, shows it again after a reload and remo
     name: "garden.png",
     mimeType: "image/png",
     buffer: Buffer.from(
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jqQoAAAAASUVORK5CYII=",
+      "iVBORw0KGgoAAAANSUhEUgAAACgAAAAoCAIAAAADnC86AAAAMklEQVR4nO3NAQ0AMAgAoPvSZrGCKY3h5qAAkV1vw19ZxWKxWCwWi8VisVgsFovFR+MBqi8CCmELqA0AAAAASUVORK5CYII=",
       "base64",
     ),
   });

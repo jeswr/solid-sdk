@@ -44,9 +44,8 @@ export type LoadWatch = (error: unknown) => boolean;
 const REQUIRED_DATES = ["created", "modified"] as const;
 const OPTIONAL_DATES = ["validFrom", "expires"] as const;
 
-/** The device's storage; none for the demo pod, which is on this device already. */
-export function walletCopyStorage(mode: PodSession["mode"]): CacheStorage | null {
-  if (mode === "demo") return null;
+/** The device's storage. The demo keeps a copy too: its pod can't be reached offline either. */
+export function walletCopyStorage(): CacheStorage | null {
   try {
     return globalThis.localStorage;
   } catch {

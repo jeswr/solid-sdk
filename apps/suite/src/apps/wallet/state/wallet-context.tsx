@@ -31,12 +31,12 @@ import { createWalletState, savedWalletState, type WalletState } from "./wallet-
 /**
  * Whether the pod is known to be out of reach: the device is offline, or the shell could not
  * check this sign-in and so sends nothing for it (`unverified`), as behind a sign-in page for
- * the building's Wi-Fi. The demo pod is on this device.
+ * the building's Wi-Fi.
  */
-function useOutOfReach(session: PodSession) {
+function useOutOfReach() {
   const connection = useConnectionState();
   const unverified = useOptionalAccounts()?.unverified;
-  const outOfReach = session.mode !== "demo" && (connection !== "online" || !!unverified);
+  const outOfReach = connection !== "online" || !!unverified;
   // Read when a request fails, which can be before React draws the change.
   const latest = useRef(outOfReach);
   latest.current = outOfReach;
@@ -49,10 +49,9 @@ function useWalletCopy(session: PodSession, outOfReach: { current: boolean }) {
   const keep = !preferences ? true : preferences.ready ? preferences.preferences.offline : null;
   const copy = useMemo(
     () =>
-      new WalletCopy(session, walletCopyStorage(session.mode), {
+      new WalletCopy(session, walletCopyStorage(), {
         enabled: null,
-        offline: () =>
-          session.mode !== "demo" && (outOfReach.current || navigator.onLine === false),
+        offline: () => outOfReach.current || navigator.onLine === false,
       }),
     [session, outOfReach],
   );
@@ -80,7 +79,7 @@ export function WalletProvider({
   const opened = useRef(result);
   opened.current = result;
   const [attempt, setAttempt] = useState(0);
-  const { outOfReach, latest, recheck } = useOutOfReach(session);
+  const { outOfReach, latest, recheck } = useOutOfReach();
   const copy = useWalletCopy(session, latest);
   const restart = () => {
     setAttempt((value) => value + 1);

@@ -196,11 +196,7 @@ function useUnsaved(unsaved: boolean, onUnsaved: (unsaved: boolean) => void) {
   }, [unsaved, onUnsaved]);
 }
 
-function useOnline() {
-  const { session } = useWallet();
-  const connection = useConnectionState();
-  return session.mode === "demo" || connection === "online";
-}
+const useOnline = () => useConnectionState() === "online";
 const message = (reason: unknown) =>
   reason instanceof Error ? reason.message : "Couldn't read this. Check it and try again.";
 

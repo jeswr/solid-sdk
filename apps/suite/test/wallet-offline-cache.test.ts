@@ -146,11 +146,10 @@ it("keeps no copy when it is too large or the browser refuses it", () => {
   none.copy.clear();
 });
 
-it("needs no copy for the demo, and copes without browser storage", () => {
+it("copes without browser storage", () => {
   const storage = memory();
   vi.stubGlobal("localStorage", storage);
-  expect(walletCopyStorage("demo")).toBeNull();
-  expect(walletCopyStorage("solid")).toBe(storage);
+  expect(walletCopyStorage()).toBe(storage);
   vi.stubGlobal("localStorage", undefined);
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
@@ -158,7 +157,7 @@ it("needs no copy for the demo, and copes without browser storage", () => {
       throw new Error("blocked");
     },
   });
-  expect(walletCopyStorage("solid")).toBeNull();
+  expect(walletCopyStorage()).toBeNull();
 });
 
 it.each([

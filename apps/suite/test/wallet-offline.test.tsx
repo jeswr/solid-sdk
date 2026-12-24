@@ -258,14 +258,16 @@ it("saves nothing while Settings, Offline is off or still loading", async () => 
   await waitFor(() => expect(localStorage.getItem(KEY)).toBeNull());
 });
 
-it("needs no copy for the demo, which works without a connection", async () => {
-  session = { ...session, mode: "demo", fetch: pod.fetch, reset: async () => {} } as PodSession;
+it("keeps a copy for the demo too, whose pod can't be reached offline either", async () => {
+  session = { ...session, mode: "demo", reset: async () => {} } as PodSession;
+  const first = open();
+  await card();
+  await waitFor(() => expect(localStorage.getItem(KEY)).not.toBeNull());
+  first.unmount();
   await connection(false);
   open();
   await card();
-  expect(localStorage.getItem(KEY)).toBeNull();
-  expect(notice()).toBeNull();
-  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Add" }).disabled).toBe(false);
+  expect(notice()).not.toBeNull();
 });
 
 it("says that an attached file and a credential's check need a connection", async () => {

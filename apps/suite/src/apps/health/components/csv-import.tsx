@@ -240,6 +240,10 @@ export function CsvImport() {
         type="file"
         accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values"
         disabled={busy}
+        // Chosen again, the same file is a new import: a browser reports only a different one.
+        onClick={(event) => {
+          event.currentTarget.value = "";
+        }}
         onChange={(event) => void choose(event.target.files?.[0])}
       />
       <p role="status" aria-label="Spreadsheet preview status" aria-atomic="true">

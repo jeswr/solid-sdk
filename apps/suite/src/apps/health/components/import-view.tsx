@@ -112,6 +112,10 @@ function AppleImport() {
         type="file"
         accept=".xml,.zip,text/xml,application/xml"
         disabled={busy}
+        // Chosen again, the same file is a new import: a browser reports only a different one.
+        onClick={(event) => {
+          event.currentTarget.value = "";
+        }}
         onChange={(event) => void choose(event.target.files?.[0])}
       />
       <p role="status" aria-label="Apple Health preview status" aria-atomic="true">
@@ -255,6 +259,9 @@ function GpxImport() {
         accept=".gpx,application/gpx+xml"
         multiple
         disabled={busy || retryable}
+        onClick={(event) => {
+          event.currentTarget.value = "";
+        }}
         onChange={async (event) => {
           const files = Array.from(event.target.files ?? []);
           setError("");

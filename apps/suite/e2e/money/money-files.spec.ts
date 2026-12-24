@@ -86,7 +86,7 @@ test("a payment is found by its amount, and a category shows its months", async 
   await page.goto("/money/reports");
   await page
     .getByRole("region", { name: "Spending by category", exact: true })
-    .getByRole("link", { name: "Food", exact: true })
+    .getByRole("link", { name: "Bills", exact: true })
     .click();
   const toggle = page.getByRole("button", { name: "Month by month", exact: true });
   await toggle.click();

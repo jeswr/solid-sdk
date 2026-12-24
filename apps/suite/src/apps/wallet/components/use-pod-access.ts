@@ -5,11 +5,10 @@ import { useWallet } from "../state/wallet-context";
 
 /**
  * Whether cards can be changed, and what belongs to them fetched: not offline, and not while the
- * cards on the screen are ones the pod could not be asked about. The demo pod is always there.
+ * cards on the screen are ones the pod could not be asked about.
  */
 export function usePodAccess() {
-  const { session, snapshot } = useWallet();
+  const { snapshot } = useWallet();
   const { disabled: offline, reason } = useNeedsConnection();
-  const demo = session.mode === "demo";
-  return { online: demo || !(offline || snapshot.stale), offline: !demo && offline, reason };
+  return { online: !(offline || snapshot.stale), offline, reason };
 }

@@ -6,8 +6,12 @@ import { accessible, ready, resetHealthDemo } from "./helpers";
 
 const fixture = (name: string) => fileURLToPath(new URL(`fixtures/${name}`, import.meta.url));
 const card = (page: Page) => page.getByRole("region", { name: "Spreadsheet (CSV)", exact: true });
-const choose = (page: Page, name: string) =>
-  card(page).getByLabel("Choose or drop a CSV file").setInputFiles(fixture(name));
+/** Through the picker, as a person would: a browser reports a file only when it differs. */
+const choose = async (page: Page, name: string) => {
+  const picker = page.waitForEvent("filechooser");
+  await card(page).getByLabel("Choose or drop a CSV file").click();
+  await (await picker).setFiles(fixture(name));
+};
 
 test.beforeEach(async ({ page }) => {
   await resetHealthDemo(page);
