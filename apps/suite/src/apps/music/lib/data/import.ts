@@ -120,6 +120,8 @@ interface Uploaded {
   readonly song: OwnedSong;
   /** Files that this import wrote, to take back if the library can't be changed. */
   readonly written: readonly string[];
+  /** Tells its doubles how it ended: with the song's identity, or the reason that it failed. */
+  readonly claim: PromiseWithResolvers<string>;
 }
 
 export async function importMusic(
@@ -132,6 +134,9 @@ export async function importMusic(
   const existing: string[] = [];
   const failed: ImportFailure[] = [];
   const left: MusicFile[] = [];
+  /** Songs of this import by identity, and their doubles, which end the way the song does. */
+  const claims = new Map<string, PromiseWithResolvers<string>>();
+  const doubles: Promise<unknown>[] = [];
   /** Albums that have a picture, or are about to get one. */
   const covered = new Set<string>();
   let done = 0;
@@ -176,16 +181,23 @@ export async function importMusic(
         });
         const refused: Uploaded[] = [];
         for (const [place, result] of linked.entries()) {
-          if (typeof result === "string") added.push(result);
-          else {
-            refused.push(songs[place] as Uploaded);
-            fail((songs[place] as Uploaded).file, result);
+          const song = songs[place] as Uploaded;
+          if (typeof result === "string") {
+            added.push(result);
+            song.claim.resolve(result);
+          } else {
+            refused.push(song);
+            fail(song.file, result);
+            song.claim.reject(result);
           }
         }
         await discard(refused);
       } catch (error) {
         await discard(songs);
-        for (const { file } of songs) fail(file, error);
+        for (const { file, claim } of songs) {
+          fail(file, error);
+          claim.reject(error);
+        }
       }
     });
   };
@@ -207,58 +219,75 @@ export async function importMusic(
     const contentUrl = file.url ?? `${base}.${ending}`;
     const known = index.song(contentUrl, details);
     if (known?.contentUrl) {
-      existing.push(known.id);
+      const claim = claims.get(known.id);
+      if (!claim) existing.push(known.id);
+      else
+        doubles.push(
+          claim.promise.then(
+            (id) => existing.push(id),
+            (error) => fail(file, error),
+          ),
+        );
       return;
     }
     const targetId = known?.id ?? ownedId(storage, contentUrl);
     // From here on another copy of this song in the same folder is a double.
     index.claim(targetId, { contentUrl, details });
-    provisioned ??= provision(fetch, storage, owner);
-    await provisioned;
-    const written: string[] = [];
-    const write = async (url: string, body: ArrayBuffer, type: string) => {
-      if (await createMusicBinary(fetch, storage, url, body, type)) written.push(url);
-    };
-    const album = known?.albumId ?? `${details.albumArtist}\u0000${details.album}`;
-    const wanted =
-      bytes &&
-      !covered.has(album) &&
-      !(known?.albumId ? index.albumById(known.albumId) : index.album(details))?.imageUrl;
-    let coverUrl: string | undefined;
-    let lyricsUrl: string | undefined;
-    if (wanted) covered.add(album);
+    const claim = Promise.withResolvers<string>();
+    claim.promise.catch(() => {});
+    claims.set(targetId, claim);
     try {
-      if (bytes) await write(contentUrl, bytes, file.type);
-      const cover = wanted
-        ? ((await extractAudioCover(bytes)) ?? (await file.cover?.()))
-        : undefined;
-      if (cover) {
-        coverUrl = `${base}-cover.${{ "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" }[cover.type]}`;
-        await write(coverUrl, cover.bytes.buffer, cover.type);
-      } else if (wanted) covered.delete(album);
-      if (bytes && lyrics !== undefined && !known?.lyricsUrl) {
-        lyricsUrl = `${base}.lrc`;
-        await write(
-          lyricsUrl,
-          new TextEncoder().encode(lyrics).buffer as ArrayBuffer,
-          "text/plain;charset=utf-8",
-        );
-      }
+      const stored = await store();
+      // Asked for only now: a group can have left while this file was on its way.
+      waiting.push({ ...stored, file, claim });
     } catch (error) {
-      if (wanted) covered.delete(album);
-      await removeUnused(fetch, storage, written);
+      claim.reject(error);
       throw error;
     }
-    waiting.push({
-      file,
-      song: { contentUrl, details, coverUrl, lyricsUrl, targetId, added: now },
-      written,
-    });
     if (
       waiting.length >= Math.max(COMMIT_AT_LEAST, files.length / COMMITS) ||
       Date.now() - committedAt > COMMIT_AFTER_MS
     )
       flush();
+    async function store() {
+      provisioned ??= provision(fetch, storage, owner);
+      await provisioned;
+      const written: string[] = [];
+      const write = async (url: string, body: ArrayBuffer, type: string) => {
+        if (await createMusicBinary(fetch, storage, url, body, type)) written.push(url);
+      };
+      const album = known?.albumId ?? `${details.albumArtist}\u0000${details.album}`;
+      const wanted =
+        bytes &&
+        !covered.has(album) &&
+        !(known?.albumId ? index.albumById(known.albumId) : index.album(details))?.imageUrl;
+      let coverUrl: string | undefined;
+      let lyricsUrl: string | undefined;
+      if (wanted) covered.add(album);
+      try {
+        if (bytes) await write(contentUrl, bytes, file.type);
+        const cover = wanted
+          ? ((await extractAudioCover(bytes)) ?? (await file.cover?.()))
+          : undefined;
+        if (cover) {
+          coverUrl = `${base}-cover.${{ "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" }[cover.type]}`;
+          await write(coverUrl, cover.bytes.buffer, cover.type);
+        } else if (wanted) covered.delete(album);
+        if (bytes && lyrics !== undefined && !known?.lyricsUrl) {
+          lyricsUrl = `${base}.lrc`;
+          await write(
+            lyricsUrl,
+            new TextEncoder().encode(lyrics).buffer as ArrayBuffer,
+            "text/plain;charset=utf-8",
+          );
+        }
+      } catch (error) {
+        if (wanted) covered.delete(album);
+        await removeUnused(fetch, storage, written);
+        throw error;
+      }
+      return { song: { contentUrl, details, coverUrl, lyricsUrl, targetId, added: now }, written };
+    }
   }
 
   // Tags are read a folder at a time, because the songs of an album explain each other.
@@ -300,6 +329,7 @@ export async function importMusic(
   }
   flush();
   await saving;
+  await Promise.all(doubles);
   return { added, existing, failed, left };
 }
 

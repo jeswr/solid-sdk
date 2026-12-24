@@ -1143,3 +1143,41 @@ it("keeps the first of two albums or artists of one name, and tries a cover agai
   const { albums } = await loadLibrary(pod.fetch, root);
   expect(albums.find(({ tracks }) => tracks.length)?.imageUrl).toContain("-cover.png");
 });
+
+// AUTHORED-BY Claude Opus 5.6
+describe("two copies of a song in one folder", () => {
+  const copies = () =>
+    ["One.flac", "Two.flac"].map((name) => ({
+      path: `Mix/${name}`,
+      type: "audio/flac",
+      read: async () => file().bytes.slice(0),
+    }));
+  const add = async (
+    fetch: typeof globalThis.fetch,
+    pod: ReturnType<typeof createDemoPod>,
+  ): Promise<[number, number, number, number]> => {
+    const { added, existing, failed } = await importMusic(copies(), {
+      fetch,
+      storage: root,
+      owner,
+    });
+    const { tracks } = await loadLibrary(pod.fetch, root);
+    return [added.length, existing.length, failed.length, tracks.length];
+  };
+
+  it("adds one, and says that the other is there already", async () => {
+    const pod = createDemoPod({ root });
+    expect(await add(pod.fetch, pod)).toEqual([1, 1, 0, 1]);
+    expect(await add(pod.fetch, pod)).toEqual([0, 2, 0, 1]);
+  });
+
+  // The second used to count as being in the library when the first had never got there.
+  it.each([
+    ["the upload", (url: string) => url.endsWith(".flac")],
+    ["the library", (url: string) => url.endsWith("owned.ttl")],
+  ])("says that neither was added when %s fails", async (_what, failing) => {
+    const pod = createDemoPod({ root });
+    const broken = failure(pod.fetch, (url, init) => init?.method === "PUT" && failing(url));
+    expect(await add(broken, pod)).toEqual([0, 0, 2, 0]);
+  });
+});
