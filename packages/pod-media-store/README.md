@@ -405,7 +405,8 @@ takes fewer than that for the whole file. What lies beyond them is not checked, 
 - **Raw AAC.** Every ADTS header in the window must be valid, repeat the 28 fixed bits of the first and sit where
   the previous frame's length puts it, from the first byte on. At least three are needed: 36 sync bits plus the
   repeated fields. MP3 cannot match (its layer bits are never 00). Behind an ID3v2 tag the same
-  frames are looked for where the tag ends; a tag that ends beyond the window is still taken for MP3. AAC in MP4 is `.m4a`. A short file with a trailing ID3v1 tag is refused.
+  frames are looked for where the tag ends; three of them must fit in the 4 KB window. Behind a
+  longer tag, or a second one, the file is still taken for MP3, and `@jeswr/pod-media-loader` then refuses to play it. AAC in MP4 is `.m4a`. A short file with a trailing ID3v1 tag is refused.
 - **AIFF and AIFC.** The chunks are followed by their own lengths to `COMM`, which must lie whole within the
   window and state at least one channel, a sample size and a rate from 1 Hz to 4 MHz that the format allows.
   A file with more than about 4 KB of other chunks first is refused. AIFC is stored as `.aiff` too, because

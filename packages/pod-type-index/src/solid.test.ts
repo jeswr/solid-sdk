@@ -533,6 +533,11 @@ describe("Solid discovery and bootstrap adversarial cases", () => {
         const asked = ownerOnlyInside.mock.calls as unknown as [string, AbortSignal][];
         expect(new Set(asked.map(([url]) => url))).toEqual(new Set([ROOT, `${ROOT}settings/`]));
         expect(asked.every(([, signal]) => signal instanceof AbortSignal)).toBe(true);
+        // Rules may already wait for a private document under its own name.
+        const documents = (ownerOnlyInside.mock.calls as unknown as string[][])
+          .filter(([url]) => url !== ROOT)
+          .map((call) => call[2]);
+        expect(new Set(documents)).toEqual(new Set([PREF, `${ROOT}settings/privateTypeIndex.ttl`]));
       });
 
       it.each([
@@ -552,12 +557,12 @@ describe("Solid discovery and bootstrap adversarial cases", () => {
         expect(create.mock.calls.map(([parent]) => parent)).toEqual([ROOT]);
       });
 
-      it("rejects with what the caller's check throws", async () => {
+      it.each([503, 401])("rejects with what the caller's check throws (%i)", async (status) => {
         const ownerOnlyInside = async () => {
-          throw fail("unavailable" as never, 503);
+          throw fail("unavailable" as never, status);
         };
         const { index, create } = await listed(null, { ...silent, ownerOnlyInside });
-        await expect(index.register(CLASS, LOCATION)).rejects.toMatchObject({ status: 503 });
+        await expect(index.register(CLASS, LOCATION)).rejects.toMatchObject({ status });
         expect(create).not.toHaveBeenCalled();
       });
 

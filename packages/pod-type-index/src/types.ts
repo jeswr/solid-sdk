@@ -41,14 +41,18 @@ export interface TypeIndexOptions {
   fetch?: typeof fetch;
   /**
    * Whether something newly created in `container` could be reached by the signed-in person alone,
-   * who also controls the container. Solid only, and asked only where the server reports nothing
-   * about the session's own access, as Community Solid Server does with ACP: without it, a pod
-   * there that has no index yet cannot be given one. Answer from the access documents, for example
-   * `checkOwnerOnlyAuto({ …, url: container, forNewMember: true })` in `@jeswr/pod-access`, and
-   * answer `true` only when it found the container private. Anything else creates nothing; what it
-   * throws, `register` rejects with.
+   * who also controls the container. Solid only, and asked only where neither the root nor its
+   * access document came with a report of the session's own access, as on Community Solid Server
+   * with ACP: without it, a pod there that has no index yet cannot be given one. `document` is the
+   * private document about to be created: access rules may already wait for it under its name.
+   *
+   * Answer from the access documents with `@jeswr/pod-access`: `true` only when
+   * `checkOwnerOnlyAuto({ …, url: container, forNewMember: true })` finds the container private
+   * and, given a `document`, `checkPresetAccess({ …, url: document, acpDialect: "detect" })`
+   * passes. Anything else creates nothing; what it throws, `register` rejects with. The answer is
+   * as good as those checks: rules the server's operator set above the pod can escape them.
    */
-  ownerOnlyInside?: (container: string, signal: AbortSignal) => Promise<boolean>;
+  ownerOnlyInside?: (container: string, signal: AbortSignal, document?: string) => Promise<boolean>;
 }
 
 /**

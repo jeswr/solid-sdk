@@ -222,8 +222,8 @@ export function solidIndex(
     Boolean(allow?.write && allow.control);
 
   /** Only a plain `true` from the caller's check counts; without a check nothing is known. */
-  const judgedOwnerOnly = async (container: string, signal: AbortSignal) =>
-    ownerOnlyInside !== undefined && (await ownerOnlyInside(container, signal)) === true;
+  const judgedOwnerOnly = async (container: string, signal: AbortSignal, document?: string) =>
+    ownerOnlyInside !== undefined && (await ownerOnlyInside(container, signal, document)) === true;
 
   /**
    * Refuse to bootstrap unless the session shows Write and Control on the storage root. On a root
@@ -237,14 +237,16 @@ export function solidIndex(
     if (owns(root.allow)) return false;
     const document = root.links.get("acl")?.[0]?.target;
     if (root.allow === null && document !== undefined && storage.isWithinStorage(document)) {
+      let silent = false;
       try {
         const { allow } = await storage.head(document, { signal });
         if (owns(allow)) return true;
-        if (allow === null && (await judgedOwnerOnly(storage.root, signal))) return true;
+        silent = allow === null;
       } catch (cause) {
         if (![401, 403, 404].includes((cause as Partial<StorageError>)?.status as number))
           throw cause;
       }
+      if (silent && (await judgedOwnerOnly(storage.root, signal))) return true;
     }
     throw error("forbidden", storage.root, "PUT");
   }
@@ -282,7 +284,10 @@ export function solidIndex(
     // the server never reports one and the caller's check finds the folder to be the owner's alone.
     if (secret && anonymous) {
       const { allow } = await storage.head(parent, { signal });
-      if (!owns(allow) && !(allow === null && (await judgedOwnerOnly(parent, signal))))
+      if (
+        !owns(allow) &&
+        !(allow === null && (await judgedOwnerOnly(parent, signal, document.url)))
+      )
         throw error("forbidden", document.url, "PUT");
     }
     // Keep named creates for adapters that handle conventional settings files.
