@@ -5,6 +5,7 @@ import { AppGlyph, Button, IconButton, suiteApps, toast } from "@jeswr/suite-ui"
 import { Bot, Copy, CornerDownRight, SearchX } from "lucide-react";
 import Link from "next/link";
 import { useId, useState } from "react";
+import { answerBlocks } from "../lib/answer-blocks";
 import { driveHref } from "../lib/items/source";
 import { type Clock, sourceLine } from "../lib/source-line";
 import type { AskState } from "../state/controller";
@@ -180,10 +181,26 @@ export function AskAnswer({
           <Written state={state} />
         ) : (
           <div className="ask-text" data-long={answer.text.length > 180 || undefined}>
-            <p>
-              {missing && !doer && <SearchX size={22} aria-hidden="true" />}
-              {answer.text}
-            </p>
+            {answerBlocks(answer.text).map((block, index) =>
+              "items" in block ? (
+                // biome-ignore lint/suspicious/noArrayIndexKey: an answer never reorders, and its parts can repeat
+                <div key={index} className="ask-list">
+                  <p>{block.lead}</p>
+                  <ul>
+                    {block.items.map((item, at) => (
+                      // biome-ignore lint/suspicious/noArrayIndexKey: as above
+                      <li key={at}>{item}</li>
+                    ))}
+                  </ul>
+                </div>
+              ) : (
+                // biome-ignore lint/suspicious/noArrayIndexKey: as above
+                <p key={index}>
+                  {index === 0 && missing && !doer && <SearchX size={22} aria-hidden="true" />}
+                  {block.text}
+                </p>
+              ),
+            )}
           </div>
         )}
         {doer && (

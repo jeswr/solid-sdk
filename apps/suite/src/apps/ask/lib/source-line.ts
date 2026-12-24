@@ -66,8 +66,13 @@ const effortOf = ({ effort = {} }: PodItem) => [
   effort.metres === undefined ? "" : measureText("km", effort.metres / 1000),
   effort.seconds === undefined ? "" : measureText("s", effort.seconds),
 ];
-const firstLine = (text: string | undefined) => {
-  const line = text?.split("\n").find((part) => /[\p{L}\p{N}]/u.test(part)) ?? "";
+/** The first line that says something: not a Markdown heading that repeats the title. */
+const firstLine = (text: string | undefined, title?: string) => {
+  const line =
+    text
+      ?.split("\n")
+      .map((part) => part.replace(/^#{1,6}\s+/, ""))
+      .find((part) => /[\p{L}\p{N}]/u.test(part) && part.trim() !== title?.trim()) ?? "";
   return line.length > 110 ? `${line.slice(0, 110).replace(/\s+\S*$/, "")}…` : line;
 };
 
@@ -100,13 +105,16 @@ export function sourceLine(item: PodItem, clock: Clock, meant?: PodOccurrence): 
       case "email":
         return [item.from, shortWhen(item.date, clock)];
       case "place":
-        return [shortWhen(meant?.start, clock), item.location ?? firstLine(item.text)];
+        return [shortWhen(meant?.start, clock), item.location ?? firstLine(item.text, item.title)];
       case "sheet":
         // Its first words are the name of a table, or a row that the answer is not about.
         return ["Spreadsheet"];
       case "journal":
       case "media":
-        return [shortWhen(item.date, clock, false), firstLine(item.text) || item.location];
+        return [
+          shortWhen(item.date, clock, false),
+          firstLine(item.text, item.title) || item.location,
+        ];
       case "health":
         return item.readings
           ? latestReading(item, clock)
@@ -116,12 +124,12 @@ export function sourceLine(item: PodItem, clock: Clock, meant?: PodOccurrence): 
                 factOf(item, "dose"),
                 factOf(item, "repeats"),
                 shortWhen(item.date, clock),
-                firstLine(item.text),
+                firstLine(item.text, item.title),
               ];
       default:
         return expires
           ? [`Expires ${shortWhen(expires, clock)}`]
-          : [factOf(item, "balance") ?? firstLine(item.text)];
+          : [factOf(item, "balance") ?? firstLine(item.text, item.title)];
     }
   })();
   return parts.filter(Boolean).join(" · ");
