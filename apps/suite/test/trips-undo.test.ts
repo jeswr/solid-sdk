@@ -328,12 +328,24 @@ describe("undo", () => {
     expect(await stored()).toEqual(whole);
   });
   it("says where a booking is that it kept but can't put back without its trip", async () => {
-    const { state, failure, trip, booking, stored } = await setup();
+    const { pod, storage, state, failure, trip, booking, stored } = await setup();
     const { id } = trip();
+    // The deletion waits at its first write, so Undo always comes before the booking is gone.
+    let go = () => {};
+    const gate = new Promise<void>((resolve) => {
+      go = resolve;
+    });
+    const started = vi.fn();
+    storage.write = async (...args) => {
+      started();
+      await gate;
+      return pod.write(...args);
+    };
     const one = state.removeBooking(booking("Casa Azul").id, id);
     const all = state.removeTrip(id);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await vi.waitFor(() => expect(started).toHaveBeenCalled());
     one();
+    go();
     await settle();
     expect(await stored()).toEqual({ trips: [], bookings: ["Casa Azul"] });
     expect(failure).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("in Drive"));
