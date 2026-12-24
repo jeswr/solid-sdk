@@ -508,6 +508,52 @@ it.each([
     );
   else expect(context.eventTrigger.current).toBeNull();
 });
+it("hides an event that is being taken away, though it was only just saved", async () => {
+  let context!: ReturnType<typeof useCalendarState>;
+  let events!: ReturnType<typeof useEventsInRange>;
+  function Probe() {
+    context = useCalendarState();
+    events = useEventsInRange("2026-11-01", "2026-11-02");
+    return null;
+  }
+  const names = () => (events.status === "ready" ? events.events.map((e) => e.data.name) : []);
+  const url = `${DEMO_ROOT}calendar/personal/split-off.ttl`;
+  const account = mocks.session as PodSession;
+  const original = account.fetch;
+  const gate = deferred<void>();
+  let saved = false;
+  // The events are not read again until the end.
+  (account as { fetch: typeof fetch }).fetch = async (input, init) => {
+    if (saved) await gate.promise;
+    const response = await original(input, init);
+    if (init?.method === "PUT" && String(input) === url) saved = true;
+    return response;
+  };
+  await mount(h(CalendarProvider, { children: h(Probe) }));
+  await settle();
+  await act(async () => {
+    await context.mutate({
+      kind: "create",
+      url,
+      data: {
+        name: "Split off",
+        start: new Date("2026-11-01T10:00:00.000Z"),
+        end: new Date("2026-11-01T11:00:00.000Z"),
+        inCalendar: `${DEMO_ROOT}calendar/personal.ttl#it`,
+      },
+    });
+  });
+  expect(names()).toContain("Split off");
+  let release = () => {};
+  await act(() => {
+    release = context.preview({ kind: "delete", url, etag: '"1"' });
+  });
+  expect(names()).not.toContain("Split off");
+  await act(() => release());
+  expect(names()).toContain("Split off");
+  gate.resolve();
+  await settle();
+});
 it("renders agenda pagination, navigation shortcuts and input exclusions", async () => {
   mocks.path = "/calendar/agenda";
   const mounted = await mount(screen("agenda"));

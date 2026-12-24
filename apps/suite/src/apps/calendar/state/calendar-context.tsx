@@ -635,11 +635,13 @@ function SessionCalendarProvider({
     },
     [closeEvent, select],
   );
-  // Previews go first so real writes for the same event take precedence once they exist.
-  const visibleWrites = useMemo(
-    () => [...previews, ...writes, ...queuedWrites, ...sharedWrites, ...sharedQueue],
-    [previews, writes, queuedWrites, sharedWrites, sharedQueue],
-  );
+  // Previews go first so real writes for the same event take precedence once they exist. An event
+  // that is being taken away stays hidden, whatever was saved to it before.
+  const visibleWrites = useMemo(() => {
+    const going = previews.filter(({ kind }) => kind === "delete");
+    const shown = previews.filter(({ kind }) => kind !== "delete");
+    return [...shown, ...writes, ...queuedWrites, ...sharedWrites, ...sharedQueue, ...going];
+  }, [previews, writes, queuedWrites, sharedWrites, sharedQueue]);
   return (
     <Context
       value={{
