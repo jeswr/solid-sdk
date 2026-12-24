@@ -94,13 +94,37 @@ const result = await verifyCredential(credential, {
 ```
 
 Check `result.verified` and `result.errors`; verification failures are structured and never a
-generic boolean with no explanation.
+generic boolean with no explanation. Neither function throws on what a credential contains.
+
+### What verification requires
+
+- **Everything the credential says was signed.** A proof covers the RDF a credential lowers to, so
+  `verifyCredential` returns `MALFORMED` for any member that leaves no trace there: a top-level,
+  status, related-resource or proof member the data model here does not have (`@context` aside), a
+  `null` or an empty list anywhere in a subject, a type or `id` that is not an IRI, and status
+  entries or related resources that share an `id`. `issue` leaves `null` and empty lists out of the
+  credential it returns and throws on the rest, as does `countersign`. A custom suite that signs
+  more proof members lists them in `ProofSuite.signedMembers`.
+- **Dates are `xsd:dateTime`.** Any other `validFrom` or `validUntil`, or an invalid `now`, is
+  `MALFORMED`, and `issue` throws. A date alone (`2027-01-01`) is not a `dateTime`.
+- **A named status list was checked.** A credential with a `credentialStatus` and no `resolveStatus`
+  fails with `STATUS_UNREACHABLE`. Pass `allowUncheckedStatus: true` only when the caller checks the
+  list itself.
+- **The key belongs to the issuer and to the purpose.** Without `isControlledBy`, only the issuer's
+  own IRI or a fragment of it counts; a path below it does not. Purposes are compared as whole IRIs
+  (`assertionMethod` means `https://w3id.org/security#assertionMethod`), and both key callbacks are
+  told which one is expected.
+- **The owner still lets the key be used.** `resolveWebIdKey` and `createWebIdKeyResolver` refuse a
+  key whose `sec:revoked` or `sec:expiration` has been reached, is repeated or is not an
+  `xsd:dateTime`, in the key's document or the WebID's. Their `now` option checks as of an earlier
+  moment.
 
 A policy IRI alone does not bind mutable policy content. For authorization that depends on policy
 contents, pass `policyContent` when issuing and `presentedResources` when verifying. The digest is
 over the base-free graph, which merges relative forms (`.#x` reads as `#x`) and, in JSON-LD, drops
 relative-IRI triples, so issuing refuses policy content whose relative IRIs (datatypes included) are
-anything but fragment references (`<#x>`), and JSON-LD content with any relative IRI.
+anything but fragment references (`<#x>`), and JSON-LD content with any relative IRI. Verifying
+refuses such presented content too, with `RELATED_RESOURCE_MISMATCH`.
 
 `digestQuads` and `digestRdfContent` refuse literals with a base direction or the
 `rdf:dirLangString` datatype, including Turtle `"v"@en--ltr` and JSON-LD `@direction`.

@@ -146,6 +146,10 @@ export const SEC_PUBLIC_KEY_MULTIBASE = `${SEC}publicKeyMultibase` as const;
  * VC `assertionMethod` proof purpose requires the controller document to list).
  */
 export const SEC_ASSERTION_METHOD = `${SEC}assertionMethod` as const;
+/** `sec:revoked`: the instant from which a verification method must not be used. */
+export const SEC_REVOKED = `${SEC}revoked` as const;
+/** `sec:expiration`: the instant at which a verification method expires. */
+export const SEC_EXPIRATION = `${SEC}expiration` as const;
 
 // --- The @jeswr agent-authorization extension (minted, documented) --------
 /**
