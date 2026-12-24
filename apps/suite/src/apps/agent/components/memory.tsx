@@ -13,6 +13,7 @@ import Link from "next/link";
 import { type FormEvent, useRef, useState } from "react";
 import { ConflictError } from "../lib/client";
 import { useAgentQuery, useAgentWorkspace, useSteady } from "../lib/hooks";
+import { memoryCategoryLabel } from "../lib/mandate-rules";
 import {
   addMemory,
   factProblem,
@@ -29,6 +30,101 @@ import { createAgentVerifier } from "../lib/verify";
 import { useApprovalDevice } from "./approval-key-setup-sheet";
 import { MemoryFile, MemoryOrigin, MemoryPermission, UNREADABLE_MEMORY } from "./memories";
 import { QueryRows, Screen } from "./states";
+
+const words = (row: KeptMemory) => row.memory?.fact ?? UNREADABLE_MEMORY;
+
+/** What the agent uses, and apart from it what is only in the folder: that is never the owner's. */
+function MemoryLists({
+  rows,
+  busy,
+  onForget,
+  onApprove,
+}: {
+  rows: readonly KeptMemory[];
+  busy: boolean;
+  onForget(row: KeptMemory): void;
+  onApprove(row: KeptMemory): void;
+}) {
+  const approved = rows.filter((row) => row.approved);
+  const others = rows.filter((row) => !row.approved);
+  const text = (row: KeptMemory) => (
+    <p className={row.memory ? "agent-plaintext agent-memory-fact" : undefined}>{words(row)}</p>
+  );
+  const unreadable = (row: KeptMemory) =>
+    !row.memory &&
+    "It wasn't written in a way this app understands, so it can't show you what it says.";
+  return (
+    <>
+      {approved.length > 0 ? (
+        <ul className="agent-requests" aria-label="What your agent remembers">
+          {approved.map((row) => (
+            <li key={row.id} className="agent-card">
+              {text(row)}
+              <p className="agent-muted">
+                {unreadable(row) || <MemoryOrigin stored={row} approved />}
+              </p>
+              <div className="agent-card-foot">
+                <Button
+                  variant="outline"
+                  disabled={busy}
+                  aria-label={`Forget: ${words(row)}`}
+                  onClick={() => onForget(row)}
+                >
+                  Forget
+                </Button>
+              </div>
+              {!row.memory && <MemoryFile stored={row} />}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="agent-muted">Your agent isn't using any memories.</p>
+      )}
+      {others.length > 0 && (
+        <section className="agent-section" aria-labelledby="agent-memory-ignored">
+          <h2 id="agent-memory-ignored">Not approved</h2>
+          <p className="agent-muted">
+            Your agent ignores these. Another app may have put them in your pod, or the device you
+            approved them on may have been removed.
+          </p>
+          <ul className="agent-requests" aria-labelledby="agent-memory-ignored">
+            {others.map((row) => (
+              <li key={row.id} className="agent-card">
+                {text(row)}
+                <p className="agent-muted">
+                  {row.refused
+                    ? "You turned this down or had it forgotten, and something has put it back. If you do want it remembered, type it again above."
+                    : unreadable(row) ||
+                      `Approve it only if it is true and you want your agent to use it. It would be kept with: ${row.memory?.categories.map(memoryCategoryLabel).join(", ")}.`}
+                </p>
+                <div className="agent-card-foot">
+                  {row.memory && !row.refused && (
+                    <Button
+                      disabled={busy}
+                      aria-label={`Approve: ${words(row)}`}
+                      onClick={() => onApprove(row)}
+                    >
+                      Approve
+                    </Button>
+                  )}
+                  <Button
+                    variant="outline"
+                    disabled={busy}
+                    aria-label={`Delete: ${words(row)}`}
+                    onClick={() => onForget(row)}
+                  >
+                    Delete
+                  </Button>
+                </div>
+                {!row.memory && <MemoryFile stored={row} />}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </>
+  );
+}
 
 /** What the agent remembers: every memory in the owner's words, and a way to add or end one. */
 export function MemoryScreen() {
@@ -49,6 +145,7 @@ export function MemoryScreen() {
   const [forgetError, setForgetError] = useState("");
   const input = useRef<HTMLInputElement>(null);
   const kept = query.status === "ready" ? loadedRecords(query.data) : [];
+  const verifier = createAgentVerifier(session);
   const waiting =
     work.memories.status === "ready"
       ? waitingForOwner([], loadedRecords(work.memories.data)).memories.length
@@ -93,19 +190,28 @@ export function MemoryScreen() {
       "Couldn't save that. Your agent may not be set up yet. Try again.",
     );
   };
+  const ask = (memory: KeptMemory) => {
+    setForgetError("");
+    setForgetting(memory);
+  };
+  // Without a key here, nothing can be signed that would keep a memory from coming back.
+  const signed = device.status === "ready";
+  const deleteOnly = !signed && device.status !== "checking" && !forgetting?.refused;
   const forget = async (memory: KeptMemory) => {
     setBusy(true);
     setForgetError("");
     setStatus("");
     try {
-      await forgetMemory(client, memory);
+      await forgetMemory(client, memory, verifier, signed ? signMemory : undefined);
       setForgetting(undefined);
-      setStatus("Forgotten.");
+      setStatus(memory.approved && signed ? "Forgotten." : "Deleted.");
     } catch (error) {
       setForgetError(
         error instanceof ConflictError
           ? "It changed while you were looking at it. Close this, check it and try again."
-          : "Couldn't make your agent forget it. Try again.",
+          : memory.approved
+            ? "Couldn't make your agent forget it. Try again."
+            : "Couldn't delete it. Try again.",
       );
     } finally {
       setBusy(false);
@@ -163,60 +269,18 @@ export function MemoryScreen() {
         }}
       >
         {(rows) => (
-          <ul className="agent-requests" aria-label="What your agent remembers">
-            {rows.map((row) => {
-              const words = row.memory?.fact ?? UNREADABLE_MEMORY;
-              return (
-                <li key={row.id} className="agent-card">
-                  <p className={row.memory ? "agent-plaintext agent-memory-fact" : undefined}>
-                    {words}
-                  </p>
-                  <p className="agent-muted">
-                    {row.memory ? (
-                      <MemoryOrigin stored={row} />
-                    ) : (
-                      "It wasn't written in a way this app understands, so it can't show you what it says."
-                    )}
-                  </p>
-                  {!row.approved && (
-                    <p className="agent-notice" data-tone="warn">
-                      Your agent isn't using this, because your approval of it no longer counts. The
-                      device you approved it with may have been removed.
-                    </p>
-                  )}
-                  <div className="agent-card-foot">
-                    {!row.approved && row.memory && (
-                      <Button
-                        disabled={busy}
-                        aria-label={`Keep using it: ${words}`}
-                        onClick={() =>
-                          run(
-                            () => renewMemory(client, row, signMemory),
-                            "Your agent can use that again.",
-                            "Couldn't save your approval. Try again.",
-                          )
-                        }
-                      >
-                        Keep using it
-                      </Button>
-                    )}
-                    <Button
-                      variant="outline"
-                      disabled={busy}
-                      aria-label={`Forget: ${words}`}
-                      onClick={() => {
-                        setForgetError("");
-                        setForgetting(row);
-                      }}
-                    >
-                      Forget
-                    </Button>
-                  </div>
-                  {!row.memory && <MemoryFile stored={row} />}
-                </li>
-              );
-            })}
-          </ul>
+          <MemoryLists
+            rows={rows}
+            busy={busy}
+            onForget={ask}
+            onApprove={(row) =>
+              run(
+                () => renewMemory(client, row, signMemory),
+                "Your agent will remember that.",
+                "Couldn't save your approval. Try again.",
+              )
+            }
+          />
         )}
       </QueryRows>
       <AlertDialog
@@ -226,27 +290,53 @@ export function MemoryScreen() {
         }}
       >
         <AlertDialogContent className="agent-app" aria-busy={busy}>
-          <AlertDialogTitle>Make your agent forget this?</AlertDialogTitle>
-          <AlertDialogDescription>
-            It will be deleted from your pod, and this can't be undone. Messages where you talked
-            about it stay in Chat.
-          </AlertDialogDescription>
           {forgetting && (
-            <p className="agent-plaintext agent-memory-fact">
-              {forgetting.memory?.fact ?? UNREADABLE_MEMORY}
-            </p>
+            <>
+              <AlertDialogTitle>
+                {forgetting.approved ? "Make your agent forget this?" : "Delete this?"}
+              </AlertDialogTitle>
+              <AlertDialogDescription>
+                It will be deleted from your pod, and this can't be undone.
+                {forgetting.approved && " Messages where you talked about it stay in Chat."}
+              </AlertDialogDescription>
+              <p className="agent-plaintext agent-memory-fact">{words(forgetting)}</p>
+              {deleteOnly && (
+                <p className="agent-notice" data-tone="warn">
+                  This device isn't set up to approve things, so it can only delete the file. If a
+                  backup or another app puts the file back, your agent could use it again. Set up
+                  this device first to rule that out.
+                </p>
+              )}
+              {forgetError && <p role="alert">{forgetError}</p>}
+              <div className="agent-row">
+                <AlertDialogCancel disabled={busy}>Keep it</AlertDialogCancel>
+                {deleteOnly && (
+                  <Button
+                    disabled={busy}
+                    onClick={() => {
+                      setForgetting(undefined);
+                      void device.requireKey(() => ask(forgetting));
+                    }}
+                  >
+                    Set up this device
+                  </Button>
+                )}
+                <Button
+                  variant="destructive"
+                  disabled={busy || device.status === "checking"}
+                  onClick={() => void forget(forgetting)}
+                >
+                  {busy
+                    ? "Deleting…"
+                    : deleteOnly
+                      ? "Only delete it"
+                      : forgetting.approved
+                        ? "Forget it"
+                        : "Delete it"}
+                </Button>
+              </div>
+            </>
           )}
-          {forgetError && <p role="alert">{forgetError}</p>}
-          <div className="agent-row">
-            <AlertDialogCancel disabled={busy}>Keep it</AlertDialogCancel>
-            <Button
-              variant="destructive"
-              disabled={busy}
-              onClick={() => forgetting && void forget(forgetting)}
-            >
-              {busy ? "Forgetting…" : "Forget it"}
-            </Button>
-          </div>
         </AlertDialogContent>
       </AlertDialog>
     </Screen>

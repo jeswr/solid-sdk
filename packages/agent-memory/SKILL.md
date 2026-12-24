@@ -29,6 +29,9 @@ claims are SelfReportedExplicit. Everything inferred requires a rule plan. Every
 remember and one-time YAML import is staged and approval-gated. YAML import is
 strict rules: [{id, rule}], with a full source revision and synthetic tests only.
 
+A refusal of the same terms beats every approval of them, for good. loadRefused is required and
+must cover the pod and what the host has already seen; never return an empty set on an error.
+
 Verify real signed owner approvals against exact staged bytes and destination;
 a valid deny is a refusal. Validate with real rdf-engine (or injected equivalent)
 before conditional copy/delete, checking approval expiry again after validation.

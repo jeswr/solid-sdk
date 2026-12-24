@@ -61,6 +61,13 @@ export interface AgentMemoryOptions {
   /** Durable, idempotent upsert into the host's approval queue, keyed by proposal.id. */
   readonly queueApproval: (proposal: RememberProposal) => Promise<void>;
   readonly webIdKeyResolver: Parameters<typeof verifyApproval>[1]["webIdKeyResolver"];
+  /**
+   * The terms digests the owner has refused, read for each recall and each promotion. Nothing with
+   * one of them is recalled or saved, whatever approval it has. Must include every current refusal
+   * in the pod (see `refusedMemories` in `./contract`) and every one the host has seen before, and
+   * must reject when either can't be read.
+   */
+  readonly loadRefused: () => Promise<{ has(termsDigest: string): boolean }>;
   /** Canonical knowledge-graph/shapes.ttl supplied by the host; never fetched implicitly. */
   readonly shapes: string;
   /** Defaults to the real Node rdf-engine. CI may inject a pyshacl adapter. Errors fail closed. */

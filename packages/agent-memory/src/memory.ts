@@ -254,6 +254,7 @@ export function createAgentMemory(options: AgentMemoryOptions): AgentMemory {
         return [];
       const scope = new Set((mandate.memoryScope ?? DEFAULT_MEMORY_SCOPE).map(category));
       if (scope.size === 0 || requested?.some((cat) => !scope.has(cat))) return [];
+      const refused = await options.loadRefused();
       const results: RecalledMemory[] = [];
       let count = 0;
       for await (const entry of storage.listAll(container, { revalidate: true })) {
@@ -270,7 +271,9 @@ export function createAgentMemory(options: AgentMemoryOptions): AgentMemory {
         if (!approval) continue;
         const { trig } = await read(entry.url);
         const url = new URL(filename, pending).href;
-        const result = await verifyEvidence(approval, url, termsDigest(url, entry.url, trig));
+        const digest = termsDigest(url, entry.url, trig);
+        if (refused.has(digest)) continue;
+        const result = await verifyEvidence(approval, url, digest);
         if (!result.valid || result.approval.decision !== "approve") continue;
         // Use the signed proposal's base IRI, as promotion does for the same bytes.
         const data = await parseNanopublications(trig, url);
@@ -387,6 +390,8 @@ export function createAgentMemory(options: AgentMemoryOptions): AgentMemory {
           throw new Error("Memory does not conform to SHACL shapes");
         // Validation may take time; do not promote under an approval that expired meanwhile.
         await verify();
+        if ((await options.loadRefused()).has(digest))
+          throw new Error("Memory approval refused: deny");
         if (!alreadyMoved) {
           try {
             await storage.create(container, snapshot.trig, {

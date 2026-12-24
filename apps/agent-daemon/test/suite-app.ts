@@ -21,6 +21,9 @@ export interface SuiteMemory {
   readonly memory?: { readonly fact: string; readonly source: string };
   /** On what is kept: the signature on exactly this text still holds. */
   readonly approved?: boolean;
+  /** On what is kept: the owner refused it or had it forgotten. */
+  readonly refused?: boolean;
+  readonly termsDigest: string;
 }
 type Rows<T> = readonly ({ readonly record: T } | { readonly error: unknown })[];
 interface Client {
@@ -35,7 +38,12 @@ interface MemoryModule {
     decision: "approve" | "deny",
     sign: (claims: Approval) => Promise<string>,
   ): Promise<void>;
-  forgetMemory(client: Client, kept: SuiteMemory): Promise<void>;
+  forgetMemory(
+    client: Client,
+    kept: SuiteMemory,
+    verifier: unknown,
+    sign: (claims: Approval) => Promise<string>,
+  ): Promise<void>;
 }
 interface MandateModule {
   readAgentIdentity(client: Client): Promise<string | undefined>;
@@ -73,6 +81,7 @@ export async function openSuite(options: {
     workspace: `${session.storageUrl}agent/`,
   });
   const { signMemory } = createAgentSigner(session, client);
+  const verifier = createAgentVerifier(session);
   const records = (rows: Rows<SuiteMemory>) =>
     rows.map((row) => {
       if ("error" in row) throw row.error;
@@ -80,11 +89,10 @@ export async function openSuite(options: {
     });
   return {
     waiting: async () => records(await memory.readMemoryRequests(client, session.webId)),
-    kept: async () =>
-      records(await memory.readMemories(client, session.webId, createAgentVerifier(session))),
+    kept: async () => records(await memory.readMemories(client, session.webId, verifier)),
     decide: (request: SuiteMemory, decision: "approve" | "deny") =>
       memory.decideMemory(client, request, decision, signMemory),
-    forget: (kept: SuiteMemory) => memory.forgetMemory(client, kept),
+    forget: (kept: SuiteMemory) => memory.forgetMemory(client, kept, verifier, signMemory),
     async permit(create: (ids: { id: string; subject: string }) => Mandate) {
       const subject = await mandates.readAgentIdentity(client);
       if (!subject) throw new Error("The agent hasn't introduced itself");

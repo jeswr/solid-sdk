@@ -64,6 +64,8 @@ export function savedPodCredentials(
 export interface PodLink {
   readonly auth: PodAuth;
   readonly storage: StorageClient;
+  /** Whether the server said that this is the owner. Servers that issue tokens often don't. */
+  readonly ownerConfirmed: boolean;
   close(): Promise<void>;
 }
 
@@ -91,14 +93,19 @@ export async function openPod(
       "Your pod's server didn't accept the sign-in. Check that the server is running and that the token hasn't been deleted from your account page, then run awp setup to enter a new one.",
     );
   }
+  let signedIn: string | null | undefined;
   try {
-    const signedIn = (await auth.identity())?.webId;
+    signedIn = (await auth.identity())?.webId;
+  } catch {
+    // Not known. The caller decides what that means.
+  }
+  try {
     if (signedIn && signedIn !== target.ownerWebId) throw new Error("Another account");
     const { storage } = await createPodClient({ fetch: auth.fetch, storage: target.storageRoot });
     if (storage.root !== target.storageRoot || !isWithinPodScope(target.storageRoot, storage.root))
       throw new Error("Unexpected storage");
     await requireControl(storage);
-    return { auth, storage, close: () => auth.logout() };
+    return { auth, storage, ownerConfirmed: Boolean(signedIn), close: () => auth.logout() };
   } catch {
     await auth.logout().catch(() => {});
     throw new AwpError(

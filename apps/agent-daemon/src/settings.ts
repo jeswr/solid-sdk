@@ -33,6 +33,15 @@ const document = webAddress.refine((value) => !value.endsWith("/") && !value.inc
 export const modelProviders = ["anthropic", "openai"] as const;
 export type ModelProvider = (typeof modelProviders)[number];
 
+/** The most the agent may use of its AI model in one day. */
+const dailyLimit = z.strictObject({
+  dollars: z.number().min(0.1).max(1000),
+  requests: z.number().int().min(1).max(100_000),
+});
+export type DailyLimit = z.infer<typeof dailyLimit>;
+/** Used until the owner chooses: a few dozen questions a day with Claude Opus 5.6. */
+export const DAILY_LIMIT: DailyLimit = { dollars: 5, requests: 300 };
+
 /** What `awp setup` saves. It holds no secret: those stay in the credential store. */
 export const settingsSchema = z.strictObject({
   version: z.literal(1),
@@ -48,6 +57,7 @@ export const settingsSchema = z.strictObject({
       name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/),
     })
     .nullable(),
+  dailyLimit: dailyLimit.optional(),
 });
 export type AgentSettings = z.infer<typeof settingsSchema>;
 /** Answers kept while setup is unfinished, so a second run carries on where the first stopped. */

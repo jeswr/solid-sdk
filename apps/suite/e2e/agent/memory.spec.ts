@@ -1,6 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
 import { expect, type Page, test } from "@playwright/test";
+import { DEMO_ROOT } from "../../src/lib/demo-pod/constants";
 import { seedDemoSession } from "../demo-session";
+import { editSavedPod, savedSnapshot } from "../demo-storage";
 import { agentScreenshot, hideSidebar, showSidebar } from "./helpers";
 
 // The demo with its agent at work: what it is told, what it asks to keep, uses and forgets.
@@ -54,7 +56,9 @@ test("approve a memory in chat, use it, add another, and make the agent forget",
   await go(page, "Memory");
   const list = page.getByRole("list", { name: "What your agent remembers" });
   await expect(list.getByRole("listitem")).toHaveCount(2);
+  // Said as a fact only now that the owner has approved it.
   await expect(list).toContainText("You said this in a conversation on");
+  await expect(page.getByRole("heading", { name: "Not approved" })).toHaveCount(0);
   await expect(list).toContainText("You added this here on");
   await page.getByLabel("Tell your agent something to remember").fill("I like tea with milk");
   await page.getByRole("button", { name: "Remember", exact: true }).click();
@@ -80,6 +84,61 @@ test("approve a memory in chat, use it, add another, and make the agent forget",
   await expect(answer(page)).not.toContainText("afternoon");
 });
 
+test("a forgotten memory that is put back, and one nobody approved, are ignored", async ({
+  page,
+}, info) => {
+  test.setTimeout(90_000);
+  const train = "I travel by train where I can";
+  const folder = `${DEMO_ROOT}agent/memory/`;
+  await page.goto("/agent/memory");
+  const list = page.getByRole("list", { name: "What your agent remembers" });
+  await expect(list.getByRole("listitem")).toHaveCount(1);
+  const forget = page.getByRole("button", { name: `Forget: ${train}` });
+  const confirm = page.getByRole("alertdialog");
+  // This device has no key yet, so it says what deleting without one means.
+  await forget.click();
+  await expect(confirm).toContainText("your agent could use it again");
+  await agentScreenshot(page, info, "memory-forget-without-key");
+  await confirm.getByRole("button", { name: "Set up this device", exact: true }).click();
+  await setUp(page);
+  await expect(confirm).not.toContainText("could use it again");
+  await expect.poll(async () => (await savedSnapshot(page)).resources.length).toBeGreaterThan(0);
+  const copy = (await savedSnapshot(page)).resources.filter(([url]) => url.startsWith(folder));
+  await confirm.getByRole("button", { name: "Forget it", exact: true }).click();
+  await expect(page.getByText("Forgotten.", { exact: true })).toBeVisible();
+  await expect(forget).toHaveCount(0);
+
+  // Another app puts its copy back, and moves a request to where approved memories are kept.
+  const pending = copy.filter(([url]) => url.startsWith(`${folder}pending/`));
+  expect(pending).toHaveLength(1);
+  await editSavedPod(page, (snapshot) => ({
+    ...snapshot,
+    resources: [
+      ...new Map([
+        ...snapshot.resources,
+        ...copy,
+        ...pending.map(([url, file]) => [url.replace("/pending/", "/"), file] as const),
+      ]),
+    ],
+  }));
+  await page.reload();
+  const ignored = page.getByRole("region", { name: "Not approved" });
+  await expect(ignored.getByRole("listitem")).toHaveCount(2);
+  await expect(list).toHaveCount(0);
+  const back = ignored.getByRole("listitem").filter({ hasText: train });
+  await expect(back).toContainText("something has put it back");
+  await expect(back.getByRole("button")).toHaveText(["Delete"]);
+  await expect(ignored).not.toContainText("You said this");
+  await agentScreenshot(page, info, "memory-not-approved");
+  await ignored
+    .getByRole("button", { name: "Approve: I prefer afternoon meetings", exact: true })
+    .click();
+  await expect(list).toContainText("I prefer afternoon meetings");
+  await back.getByRole("button", { name: `Delete: ${train}` }).click();
+  await confirm.getByRole("button", { name: "Delete it", exact: true }).click();
+  await expect(ignored).toHaveCount(0);
+});
+
 test("a memory waits with the other approvals, and declining deletes it", async ({
   page,
 }, info) => {
@@ -89,7 +148,7 @@ test("a memory waits with the other approvals, and declining deletes it", async 
     .getByRole("list", { name: "Approval requests" })
     .getByRole("listitem")
     .filter({ has: page.getByRole("heading", { name: title }) });
-  await expect(card).toContainText("You said this in a conversation on");
+  await expect(card).toContainText("Your agent says you said this in a conversation on");
   await showSidebar(page);
   const badge = (count: number) => page.getByLabel(`${count} waiting for approval`);
   await expect(badge(2)).toBeVisible();

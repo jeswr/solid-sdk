@@ -240,7 +240,7 @@ it("remembers what was approved, uses it in later answers, and forgets it", asyn
   expect((await f.talk()).at(-1)).toContain(
     "You also told me: “I like the big room for a meeting”",
   );
-  await forgetMemory(f.client, kept as KeptMemory);
+  await forgetMemory(f.client, kept as KeptMemory, createAgentVerifier(f.session), f.sign);
   await f.runtime.pass();
   await f.say("What do you remember?");
   expect((await f.talk()).at(-1)).not.toContain("big room");

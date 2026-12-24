@@ -86,13 +86,20 @@ is never changed from this dialog.
   owner and the agent, and lasts 100 years. `packages/agent-memory/README.md` explains why.
   Declining signs a refusal and deletes the request.
 - **The Memory page** (`/agent/memory`) checks each memory as the agent does before it uses one.
-  When an approval no longer counts, it offers to sign again. Adding a memory there writes the
-  memory with its signature straight away, so it works while the agent is offline.
-- **Forget** deletes a leftover request, the approvals in the pod that name it, the memory (only
+  Only a memory whose approval verifies is listed as remembered, with where the owner said it.
+  Everything else in the folder is under "Not approved": the agent ignores it, and nothing is said
+  about where it came from, because anything that can write to the pod could have put it there.
+  Adding a memory there writes the memory with its signature straight away, so it works while the
+  agent is offline.
+- **Forget** first signs a refusal of the exact text, which beats any approval of it, so putting
+  the files back doesn't revive it. To remember the same words again, the owner tells the agent
+  again. A device without a key says that it can only delete the files, and offers to be set up.
+  Then Forget deletes a leftover request, the approvals in the pod that name it, the memory (only
   the version shown) and its signature. Refusals stay. Messages that mention it stay in Chat.
 - **Permissions** decide whether a memory may be used. When none cover it, Approvals and Memory
   say so and offer one step: choose permissions, or add that kind of memory to the current ones.
-  Nothing is added until the owner presses it.
+  Only approved memories count for this, the button names the kinds it adds, and nothing is added
+  until the owner presses it.
 
 The demo agent (`lib/demo-runtime.ts`) uses the same files, terms and checks.
 `apps/agent-daemon/test/setup-css.test.ts` runs this module against the real agent.
