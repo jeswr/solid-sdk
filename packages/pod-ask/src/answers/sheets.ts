@@ -633,7 +633,7 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
     const later = /\blater\b/u.test(full);
     const column =
       later || /\bearlier\b/u.test(full)
-        ? later && /\bopen\b/u.test(full) && closes
+        ? later && /\bopen\b/u.test(full) && !/^(?:does|do|did)\b/u.test(full) && closes
           ? closes
           : timely
         : only();

@@ -270,7 +270,7 @@ describe("spreadsheets and ticked lists", () => {
     ],
     [
       "Does the lighthouse open later than the harbour office?",
-      "No. Harbour office: Closes 17:00, against 16:00 for Lighthouse, in “Places on the map”.",
+      "Yes. Lighthouse: Opens 10:00, against 08:30 for Harbour office, in “Places on the map”.",
     ],
     [
       "What is the price gap between tomato and basil?",
