@@ -975,6 +975,75 @@ describe("reading a value", () => {
     render(<LineChart title="Low" unit="" series={[{ ...other, points: [{ x: 1, y: 0 }] }]} />);
     expect(screen.queryByText(/The scale starts/)).toBeNull();
   });
+  describe("with labels rounded more than the scale", () => {
+    const whole = (v: number) => v.toLocaleString("en", { maximumFractionDigits: 0 });
+    const ticks = (container: HTMLElement) =>
+      [...container.querySelectorAll(".sc-axis g text")].map((t) => t.textContent);
+    const rate = (points: number[], yDomain?: [number, number]) => (
+      <LineChart
+        title="Rate"
+        unit="bpm"
+        formatY={whole}
+        {...(yDomain && { yDomain })}
+        series={[{ id: "r", label: "Rate", points: points.map((y, x) => ({ x, y })) }]}
+      />
+    );
+    it("labels each line once, and tells truly where the scale starts", () => {
+      const { container } = render(rate([58.6, 58.8, 60.1]));
+      expect(ticks(container)).toEqual(["58", "59", "60", "61"]);
+      expect(screen.getByText(/The scale starts at 58 bpm/)).toBeTruthy();
+    });
+    it("does so within a caller's own range, without changing it", () => {
+      const { container } = render(rate([58.6, 60.1], [58, 60.5]));
+      expect(ticks(container)).toEqual(["58", "59", "60"]);
+    });
+    it("labels bars once, and gives them a second label to be read by", () => {
+      const week = (...values: number[]) => (
+        <BarChart
+          title="Tasks"
+          unit=""
+          formatY={whole}
+          data={values.map((value, i) => ({ id: `${i}`, label: `Day ${i}`, value }))}
+        />
+      );
+      const { container, rerender } = render(week(0.4, 2.2));
+      expect(ticks(container)).toEqual(["0", "1", "2"]);
+      rerender(week(0.1, 0.3));
+      expect(ticks(container)).toEqual(["0", "1"]);
+    });
+    it("labels sideways bars once", () => {
+      const { container } = render(
+        <BarChart
+          title="Tasks"
+          unit=""
+          orientation="horizontal"
+          formatY={whole}
+          data={[{ id: "a", label: "A", value: 1.8 }]}
+        />,
+      );
+      const labels = [...container.querySelectorAll("g.sc-axis > text")].map((t) => t.textContent);
+      expect(labels).toEqual(["0", "1"]);
+      expect(container.querySelectorAll("line.sc-grid")).toHaveLength(2);
+    });
+    it("labels both ways of a scatter once", () => {
+      const { container } = render(
+        <ScatterChart
+          title="Both"
+          xLabel="X"
+          yLabel="Y"
+          formatX={whole}
+          formatY={whole}
+          points={[
+            { id: "a", x: 1.2, y: 58.2 },
+            { id: "b", x: 2.6, y: 60.1 },
+          ]}
+        />,
+      );
+      expect(ticks(container)).toEqual(["58", "59", "60", "61"]);
+      const across = [...container.querySelectorAll("g.sc-axis > text[text-anchor]")];
+      expect(across.map((t) => t.textContent)).toEqual(["1", "2", "3", "X"]);
+    });
+  });
   it("names the table's columns in the caller's words", () => {
     render(line());
     fireEvent.click(screen.getByRole("button", { name: "Show table for Steps" }));

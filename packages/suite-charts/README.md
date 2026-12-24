@@ -86,6 +86,8 @@ crosshair to the nearest observed x or event. Points are sorted by x within thei
 Event markers join the chart's keyboard navigation. The table includes formatted events
 and the reference range. Values outside an explicit `yDomain` are counted in the
 caption and retained in the table; when none are visible the plot says “No values in the shown range”.
+Lines on the value axis are no closer together than `formatY` can tell apart, so a rounded label
+is never repeated and always names the line it is on; the bar and scatter charts do the same.
 Constant or nearly constant value domains are padded; all-zero domains use [0, 1].
 Constant time domains are padded by one day on each side.
 

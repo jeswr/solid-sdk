@@ -78,8 +78,8 @@ function ScatterPlot({
     right = width - 16,
     top = 36,
     bottom = height - 64;
-  const { domain: xd, ticks: xTicks } = niceDomain(extent(points.map((p) => p.x))),
-    { domain: yd, ticks: yTicks } = niceDomain(extent(points.map((p) => p.y)));
+  const { domain: xd, ticks: xTicks } = niceDomain(extent(points.map((p) => p.x)), 5, formatX),
+    { domain: yd, ticks: yTicks } = niceDomain(extent(points.map((p) => p.y)), 5, formatY);
   // The trend is drawn only as far as there are dots.
   const [from, to] = extent(points.map((p) => p.x));
   const x = linearScale(xd, [left, right]),

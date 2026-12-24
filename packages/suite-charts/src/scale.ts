@@ -86,13 +86,59 @@ export function niceTicks(min: number, max: number, count = 5): number[] {
   return ticks.length ? ticks : [min, max];
 }
 
-/** A domain widened to round numbers, so that both ends of the axis carry a label. */
+/**
+ * Whether labels this coarse still tell evenly spaced ticks apart. The ticks either side count too:
+ * in whole numbers 58 and 58.5 look distinct, as "58" and "59", and only 59 itself shows the second
+ * to be wrong.
+ */
+function toldApart(ticks: readonly number[], format: (v: number) => string): boolean {
+  const [first, second] = ticks;
+  if (first === undefined || second === undefined) return true;
+  const step = second - first;
+  const labels = [first - step, ...ticks, first + ticks.length * step].map((tick) =>
+    format(Number(tick.toPrecision(14))),
+  );
+  return new Set(labels).size === labels.length;
+}
+/** Ticks within the domain, no closer together than their labels can tell. */
+export function labelledTicks(
+  domain: readonly [number, number],
+  count: number,
+  format: (v: number) => string,
+): number[] {
+  const ticks = niceTicks(...domain, count);
+  if (toldApart(ticks, format)) return ticks;
+  const [min, max] = [Math.min(...domain), Math.max(...domain)];
+  return niceDomain([min, max], count, format).ticks.filter((t) => t >= min && t <= max);
+}
+
+/**
+ * A domain widened to round numbers, so that both ends of the axis carry a label. Given how those
+ * are written, its steps are no finer than they can show.
+ */
 export function niceDomain(
-  [min, max]: readonly [number, number],
+  range: readonly [number, number],
   count = 5,
+  format?: (v: number) => string,
+): { domain: [number, number]; ticks: number[] } {
+  const finest = niceStep((range[1] - range[0]) / Math.max(1, count - 1));
+  const usual = roundedDomain(range, count, finest);
+  if (!format || !(range[0] < range[1])) return usual;
+  let step = finest;
+  // Ten powers of ten. Labels that still repeat don't depend on the step.
+  for (let coarser = 0; coarser < 30 && Number.isFinite(step); coarser++) {
+    const axis = roundedDomain(range, count, step);
+    if (axis.ticks.length > 1 && toldApart(axis.ticks, format)) return axis;
+    step = niceStep(step * 1.5);
+  }
+  return usual;
+}
+function roundedDomain(
+  [min, max]: readonly [number, number],
+  count: number,
+  step: number,
 ): { domain: [number, number]; ticks: number[] } {
   const bare = { domain: [min, max] as [number, number], ticks: niceTicks(min, max, count) };
-  const step = niceStep((max - min) / Math.max(1, count - 1));
   if (!(min < max) || !Number.isFinite(step) || step === 0) return bare;
   // A tick already at an end, give or take a rounding error, is the end.
   const slack = 1e-9;

@@ -2,7 +2,7 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { useId } from "react";
-import { linearScale, niceDomain, niceTicks, toTime } from "./scale.js";
+import { labelledTicks, linearScale, niceDomain, toTime } from "./scale.js";
 import {
   checkSeries,
   DASHES,
@@ -69,14 +69,20 @@ function prepare({ series, events = [], formatX }: LineChartProps) {
 }
 type Prepared = ReturnType<typeof prepare>;
 /** The caller's range as it is, or one that ends on round values, so that its lowest is labelled. */
-function verticalAxis({ groups }: Prepared, { yDomain, band }: LineChartProps) {
-  if (yDomain) return { domain: yDomain, ticks: niceTicks(...yDomain, 5) };
+function verticalAxis(
+  { groups }: Prepared,
+  { yDomain, band }: LineChartProps,
+  format: (v: number) => string,
+) {
+  if (yDomain) return { domain: yDomain, ticks: labelledTicks(yDomain, 5, format) };
   const edges = band && Number.isFinite(band.from) && Number.isFinite(band.to);
   return niceDomain(
     extent([
       ...groups.flatMap((s) => s.points.map((p) => p.y)),
       ...(edges ? [band.from, band.to] : []),
     ]),
+    5,
+    format,
   );
 }
 export function LineChart(props: LineChartProps) {
@@ -89,7 +95,7 @@ export function LineChart(props: LineChartProps) {
     return Number.isFinite(x) ? formatX(x) : rawX(value);
   };
   const domain = props.yDomain;
-  const vertical = verticalAxis(prepared, props);
+  const vertical = verticalAxis(prepared, props, formatY);
   // A caller who sets the range knows where it starts.
   const from = props.yDomain ? 0 : Math.min(...vertical.domain);
   // With headings of its own, a table of one series needn't name it on every row.
