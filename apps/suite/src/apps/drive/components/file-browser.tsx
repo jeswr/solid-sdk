@@ -1464,58 +1464,60 @@ export function FileBrowser(props: FileBrowserProps) {
       );
     };
     body = (
-      // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: ARIA grid pattern for a selectable listing
-      <table className="drv-table" role="grid" aria-label={title} aria-multiselectable="true">
-        <thead>
-          <tr>
-            {heading("name", "Name")}
-            {columns.includes("app") ? (
-              <th scope="col" className="drv-col-app">
-                App
-              </th>
-            ) : null}
-            {columns.includes("location") ? (
-              <th scope="col" className="drv-col-location">
-                Location
-              </th>
-            ) : null}
-            {columns.includes("owner") ? (
-              <th scope="col" className="drv-col-owner">
-                Owner
-              </th>
-            ) : null}
-            {columns.includes("shared-by") ? <th scope="col">Shared by</th> : null}
-            {columns.includes("shared-on") ? <th scope="col">Shared on</th> : null}
-            {columns.includes("role") ? <th scope="col">Access</th> : null}
-            {columns.includes("opened") ? <th scope="col">Opened</th> : null}
-            {columns.includes("host") ? <th scope="col">Location</th> : null}
-            {columns.includes("modified")
-              ? heading("modified", "Modified", "drv-col-modified")
-              : null}
-            {columns.includes("size") ? heading("size", "Size", "drv-col-size") : null}
-            {columns.includes("shared") ? (
-              <th scope="col" className="drv-col-shared">
-                Shared
-              </th>
-            ) : null}
-            <th scope="col">
-              <span className="sr-only">Actions</span>
-            </th>
-          </tr>
-        </thead>
-        {sections.map((section) => (
-          <tbody key={section.label}>
-            {groupBy ? (
-              <tr className="drv-group-row">
-                <th scope="rowgroup" colSpan={columns.length + 2} className="drv-group-header">
-                  {section.label}
+      <div className="drv-table-box">
+        {/* biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: ARIA grid pattern for a selectable listing */}
+        <table className="drv-table" role="grid" aria-label={title} aria-multiselectable="true">
+          <thead>
+            <tr>
+              {heading("name", "Name")}
+              {columns.includes("app") ? (
+                <th scope="col" className="drv-col-app">
+                  App
                 </th>
-              </tr>
-            ) : null}
-            {section.items.map(row)}
-          </tbody>
-        ))}
-      </table>
+              ) : null}
+              {columns.includes("location") ? (
+                <th scope="col" className="drv-col-location">
+                  Location
+                </th>
+              ) : null}
+              {columns.includes("owner") ? (
+                <th scope="col" className="drv-col-owner">
+                  Owner
+                </th>
+              ) : null}
+              {columns.includes("shared-by") ? <th scope="col">Shared by</th> : null}
+              {columns.includes("shared-on") ? <th scope="col">Shared on</th> : null}
+              {columns.includes("role") ? <th scope="col">Access</th> : null}
+              {columns.includes("opened") ? <th scope="col">Opened</th> : null}
+              {columns.includes("host") ? <th scope="col">Location</th> : null}
+              {columns.includes("modified")
+                ? heading("modified", "Modified", "drv-col-modified")
+                : null}
+              {columns.includes("size") ? heading("size", "Size", "drv-col-size") : null}
+              {columns.includes("shared") ? (
+                <th scope="col" className="drv-col-shared">
+                  Shared
+                </th>
+              ) : null}
+              <th scope="col">
+                <span className="sr-only">Actions</span>
+              </th>
+            </tr>
+          </thead>
+          {sections.map((section) => (
+            <tbody key={section.label}>
+              {groupBy ? (
+                <tr className="drv-group-row">
+                  <th scope="rowgroup" colSpan={columns.length + 2} className="drv-group-header">
+                    {section.label}
+                  </th>
+                </tr>
+              ) : null}
+              {section.items.map(row)}
+            </tbody>
+          ))}
+        </table>
+      </div>
     );
   }
 
@@ -1771,13 +1773,13 @@ function ItemShell({
           <MoreHorizontal aria-hidden="true" size={18} />
         </button>
       </DropdownMenuTrigger>
-      <DropdownEntries entries={entries} />
+      <DropdownEntries entries={entries} title={item.name} />
     </DropdownMenu>
   );
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>{children(menuButton)}</ContextMenuTrigger>
-      <ContextEntries entries={entries} />
+      <ContextEntries entries={entries} title={item.name} />
     </ContextMenu>
   );
 }

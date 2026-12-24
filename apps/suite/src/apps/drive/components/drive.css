@@ -343,6 +343,9 @@
   outline-offset: -2px;
   background: var(--primary-soft);
 }
+.drv-table-box {
+  container: drive-list / inline-size;
+}
 .drv-cell-name {
   display: flex;
   align-items: center;
@@ -776,6 +779,9 @@ tr:focus .drv-star {
 .drv-menu {
   min-width: 220px;
 }
+.drv-menu-title {
+  display: none;
+}
 .drv-menu-label {
   display: flex;
   flex-direction: column;
@@ -858,6 +864,26 @@ tr:focus .drv-star {
 }
 .drv-tree-twisty[data-open] {
   transform: rotate(90deg);
+}
+.drv-tree-new {
+  display: grid;
+  gap: var(--space-2);
+}
+.drv-tree-new > div {
+  display: flex;
+  gap: var(--space-2);
+}
+.drv-tree-new input {
+  flex: 1;
+  min-width: 0;
+}
+.drv-tree-add {
+  margin-inline-end: auto;
+}
+.drv-hint {
+  margin: 0;
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
 }
 .drv-tree-loading {
   padding: var(--space-2) var(--space-8);
@@ -1487,6 +1513,22 @@ tr:focus .drv-star {
     display: none;
   }
 }
+/* Beside the details, names keep their room and the columns that details repeat give way. */
+@container drive-list (max-width: 760px) {
+  .drv-col-owner {
+    display: none;
+  }
+}
+@container drive-list (max-width: 620px) {
+  .drv-col-shared {
+    display: none;
+  }
+}
+@container drive-list (max-width: 480px) {
+  .drv-col-size {
+    display: none;
+  }
+}
 @media (max-width: 767px) {
   .drv-page {
     /* The shell's tab-bar row now reserves the bar's height (sst-ig5t); this padding plus
@@ -1602,6 +1644,30 @@ tr:focus .drv-star {
   .drv-more {
     width: 44px;
     height: 44px;
+  }
+  /* A file's actions come up from the bottom, within reach of the thumb that opened them. */
+  [data-radix-popper-content-wrapper]:has(> .drv-menu-sheet) {
+    /* biome-ignore lint/complexity/noImportantStyles: Radix places the menu with inline styles. */
+    inset: auto 0 0 !important;
+    /* biome-ignore lint/complexity/noImportantStyles: Radix places the menu with inline styles. */
+    transform: none !important;
+    /* biome-ignore lint/complexity/noImportantStyles: Radix sizes the wrapper inline. */
+    min-width: 0 !important;
+  }
+  .drv-menu-title {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .drv-menu-sheet {
+    width: 100%;
+    max-width: none;
+    max-height: 85dvh;
+    padding-bottom: calc(var(--space-2) + env(safe-area-inset-bottom));
+    border-width: 1px 0 0;
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    box-shadow: 0 0 0 100vmax var(--overlay);
   }
 }
 @media (prefers-reduced-motion: reduce) {

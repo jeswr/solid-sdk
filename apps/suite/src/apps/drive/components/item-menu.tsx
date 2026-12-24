@@ -12,6 +12,7 @@
 import {
   ContextMenuContent,
   ContextMenuItem,
+  ContextMenuLabel,
   ContextMenuSeparator,
   ContextMenuShortcut,
   ContextMenuSub,
@@ -19,6 +20,7 @@ import {
   ContextMenuSubTrigger,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuShortcut,
   DropdownMenuSub,
@@ -446,9 +448,16 @@ function DropdownItems({ entries }: { entries: readonly MenuEntry[] }) {
   );
 }
 
-export function DropdownEntries({ entries }: { entries: readonly MenuEntry[] }) {
+interface ItemEntries {
+  entries: readonly MenuEntry[];
+  /** What the actions are for: on a phone the menu covers the row it came from. */
+  title?: string;
+}
+
+export function DropdownEntries({ entries, title }: ItemEntries) {
   return (
-    <DropdownMenuContent align="end" className="drv-menu">
+    <DropdownMenuContent align="end" className="drv-menu drv-menu-sheet">
+      {title ? <DropdownMenuLabel className="drv-menu-title">{title}</DropdownMenuLabel> : null}
       <DropdownItems entries={entries} />
     </DropdownMenuContent>
   );
@@ -488,9 +497,10 @@ function ContextItems({ entries }: { entries: readonly MenuEntry[] }) {
   );
 }
 
-export function ContextEntries({ entries }: { entries: readonly MenuEntry[] }) {
+export function ContextEntries({ entries, title }: ItemEntries) {
   return (
-    <ContextMenuContent className="drv-menu">
+    <ContextMenuContent className="drv-menu drv-menu-sheet">
+      {title ? <ContextMenuLabel className="drv-menu-title">{title}</ContextMenuLabel> : null}
       <ContextItems entries={entries} />
     </ContextMenuContent>
   );

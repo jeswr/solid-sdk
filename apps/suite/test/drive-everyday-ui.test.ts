@@ -32,6 +32,7 @@ vi.mock("../src/apps/drive/state/drive-context", async (original) => ({
   useDrive: () => drive,
 }));
 
+import { DriveDialogs } from "../src/apps/drive/components/dialogs";
 import { type BrowserItem, FileBrowser } from "../src/apps/drive/components/file-browser";
 import { PreviewDialog } from "../src/apps/drive/components/preview";
 import { TrashView } from "../src/apps/drive/components/views";
@@ -291,6 +292,61 @@ describe("files on their way", () => {
     // Deleted later, while the upload is still in the dock: it doesn't come back.
     await page.render(tree([A]));
     expect(coming("B.bin")).toBeUndefined();
+  });
+});
+
+describe("moving", () => {
+  const dialog = () => document.querySelector('[role="dialog"]') as HTMLElement;
+  const button = (name: string) =>
+    [...dialog().querySelectorAll("button")].find((node) => node.textContent?.trim() === name);
+  const type = async (value: string) => {
+    const input = dialog().querySelector("input") as HTMLInputElement;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      input.form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+  };
+
+  // The folder had to be made before, from another menu, and the move started again.
+  it("makes the folder it goes to, without leaving the dialog", async () => {
+    const made = `${ROOT}Trip/`;
+    const create = vi.spyOn(operations, "createFolder").mockResolvedValue(made);
+    mocks.client.list.mockResolvedValue([]);
+    await mount(h(DriveUiProvider, null, h(Fragment, null, h(Probe), h(DriveDialogs))));
+    await act(async () => ui.openDialog({ kind: "move", items: [A] }));
+    // It opens where the file is, which isn't a mistake of the person's.
+    const hint = dialog().querySelector('[role="status"]');
+    expect(hint?.textContent).toBe("It's in this folder now. Choose another.");
+    expect(hint?.className).not.toContain("error");
+    expect(button("Move")?.disabled).toBe(true);
+
+    await click(button("New folder") as HTMLElement);
+    await type("a/b");
+    expect(create).not.toHaveBeenCalled();
+    expect(dialog().querySelector('[role="alert"]')?.textContent).toBeTruthy();
+    mocks.client.list.mockResolvedValue([{ url: made, name: "Trip", kind: "folder" }]);
+    await type("Trip");
+    expect(create.mock.calls[0]?.slice(1, 3)).toEqual([ROOT, "Trip"]);
+    await vi.waitFor(() =>
+      expect(dialog().querySelector(`[data-node="${made}"]`)?.getAttribute("aria-selected")).toBe(
+        "true",
+      ),
+    );
+    expect(button("Move")?.disabled).toBe(false);
+  });
+
+  it("Escape closes the name's field, not the dialog", async () => {
+    mocks.client.list.mockResolvedValue([]);
+    await mount(h(DriveUiProvider, null, h(Fragment, null, h(Probe), h(DriveDialogs))));
+    await act(async () => ui.openDialog({ kind: "move", items: [A, B] }));
+    expect(dialog().textContent).toContain("They're in this folder now.");
+    await click(button("New folder") as HTMLElement);
+    await key(dialog().querySelector("input") as HTMLElement, "Escape");
+    expect(dialog().querySelector("input")).toBeNull();
+    expect(button("New folder")).toBeDefined();
   });
 });
 
