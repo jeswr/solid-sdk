@@ -171,7 +171,7 @@ function MessageCard({
           ) : (
             <>
               <div className="mail-message-text">
-                <MailText text={said} />
+                <MailText text={said.trimEnd()} />
               </div>
               {message.quoted.hasQuotedHistory && (
                 // A message that is nothing but history, such as a bare forward, shows it.
