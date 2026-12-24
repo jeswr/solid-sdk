@@ -89,6 +89,27 @@ it("sends the first file alone and then a few at a time, and says when all are t
   expect(s.statuses()).toEqual([]);
 });
 
+it("gives files sent side by side times in the order in which they were chosen", async () => {
+  // Each used to take the time at which it was sent, so photos without a date changed places.
+  const added = new Map<string, number>();
+  const s = setup({
+    upload: async (sent) => {
+      added.set(sent.name, sent.added.getTime());
+      return { ok: true, id: sent.id, url: `${POD}${sent.id}` };
+    },
+  });
+  const names = Array.from({ length: 1_200 }, (_, index) => `${index}`);
+  s.queue.add(
+    names.map((name) => file(name, 1)),
+    true,
+  );
+  s.queue.start();
+  await vi.waitFor(() => expect(added.size).toBe(names.length), { timeout: 15_000 });
+  const times = names.map((name) => added.get(name) as number);
+  expect(times).toEqual([...times].sort((a, b) => a - b));
+  expect(new Set(times).size).toBe(names.length);
+}, 20_000);
+
 it("pauses after the file on its way, goes on, and stops", async () => {
   const s = setup();
   s.queue.start();

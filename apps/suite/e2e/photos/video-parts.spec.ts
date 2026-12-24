@@ -24,7 +24,7 @@ test("a video with chapters uploads without its location, and says what was left
   await expect(panel).not.toContainText("without some details");
   await input.setInputFiles(clip("Beach.mov", "51.5074, -0.12781"));
   await expect(panel).toContainText("1 video uploaded without some details");
-  await expect(panel).toContainText(
-    "Beach.mov: The chapters were left out, because they hold a location.",
+  await expect(panel.getByRole("listitem").filter({ hasText: "Beach.mov" })).toContainText(
+    "The chapters were left out, because they hold a location.",
   );
 });

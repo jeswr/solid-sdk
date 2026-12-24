@@ -65,12 +65,18 @@ export function Viewer({
   const content = useRef<HTMLDivElement>(null);
   const video = photo.kind === "video";
 
+  /** Where the last step went: the page follows a little later, and the next step counts from it. */
+  const heading = useRef<{ ref: string; at: number }>(undefined);
   const step = useCallback(
     (by: 1 | -1) => {
-      const target = by > 0 ? next : previous;
-      if (target) onNavigate(target);
+      const { ref, at } = heading.current ?? { ref: "", at: 0 };
+      const from = Date.now() - at < 1_000 ? list.findIndex((item) => item.ref === ref) : -1;
+      const target = list[(from < 0 ? index : from) + by];
+      if (!target) return;
+      heading.current = { ref: target.ref, at: Date.now() };
+      onNavigate(target);
     },
-    [next, previous, onNavigate],
+    [list, index, onNavigate],
   );
   /** The photo the viewer opened at: the dialog's own name says that one. */
   const [first] = useState(photo.ref);

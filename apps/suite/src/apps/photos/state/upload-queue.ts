@@ -36,7 +36,7 @@ export interface UploadState {
 }
 export interface UploadWork {
   upload(
-    file: { id: string; name: string; original: Blob; stripLocation: boolean },
+    file: { id: string; name: string; original: Blob; stripLocation: boolean; added: Date },
     progress: (percent: number) => void,
   ): Promise<UploadResult>;
   /** Whether the library already has this file. */
@@ -56,6 +56,7 @@ export interface UploadWork {
 
 interface Entry extends QueuedUpload {
   file?: File;
+  /** When it was chosen, in microseconds; files chosen together follow each other by 1 ms. */
   at: number;
   stripLocation: boolean;
   /** Upload it although the library has it. */
@@ -173,7 +174,7 @@ export class UploadQueue {
         status: again ? "duplicate" : "queued",
         sent: 0,
         file,
-        at: Date.now() * 1000 + this.entries.length,
+        at: (Date.now() + this.entries.length) * 1000,
         stripLocation,
         tries: 0,
       };
@@ -408,7 +409,8 @@ export class UploadQueue {
       if (store) this.keeping = this.keeping.then(() => store.start(entry.id)).catch(() => {});
       const { id, name, stripLocation } = entry;
       const result = await this.work.upload(
-        { id, name, original: file, stripLocation },
+        // Files sent side by side still get the order in which they were chosen.
+        { id, name, original: file, stripLocation, added: new Date(entry.at / 1000) },
         (percent) => {
           Object.assign(entry, { sent: (entry.size * percent) / 100 });
           this.show();

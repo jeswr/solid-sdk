@@ -85,13 +85,13 @@ export function uploadWork({
   const io = photoDataStorage(uploadFetch(fetch, root), storageUrl, options);
   const sizer = createBinarySizer(limitedFetch(fetch), root);
   return {
-    upload: async ({ id, name, original, stripLocation }, progress) => {
+    upload: async ({ id, name, original, stripLocation, added }, progress) => {
       const [result] = await uploadFiles(io, [{ name, original }], {
         encoder: browserEncoder,
         stripLocation,
         verifyDestination,
         confirmWrite,
-        now: new Date().toISOString(),
+        now: added.toISOString(),
         id: () => id,
         onProgress: (_, percent) => progress(percent),
       });

@@ -29,6 +29,7 @@ test("the keys go on working at the first and the last photo, and each photo is 
   await links.first().click();
   const next = viewer(page).getByRole("button", { name: "Next photo", exact: true });
   await next.focus();
+  // Presses that follow one another quickly each count.
   for (let index = 1; index < total; index++) await page.keyboard.press("Enter");
   await expect(page.locator(".pho-position")).toContainText(`${total} / ${total}`);
   await expect(next).toBeFocused();
@@ -79,7 +80,8 @@ test("deleting from the viewer goes on to the next photo, and Ctrl+Z brings it b
     .getByRole("link", { name: /^Open / })
     .first()
     .click();
-  const heading = viewer(page).getByRole("heading", { level: 1 });
+  // A phone has no room to show it.
+  const heading = viewer(page).locator(".pho-bar-title h1");
   const deleted = (await heading.textContent()) as string;
   await expect(page).toHaveTitle(`${deleted} · Photos · Solid Suite`);
   await viewer(page).getByRole("button", { name: "Delete", exact: true }).click();
