@@ -154,7 +154,7 @@ export const kindWords: Record<ReportKind, KindWords> = {
   "name-conflict": {
     title: "Names the new pod can’t hold",
     about:
-      "The new pod can’t have a file and a folder with the same name side by side, or a slash inside a name. Rename them in the old pod and plan again, or leave them out.",
+      "The new pod can’t have a file and a folder with the same name side by side. It also can’t hold a name with a slash in it, one that ends like “note$.txt”, or one with a percent sign and a code such as “%2E”. Rename these in the old pod and plan again, or leave them out.",
     options: { skip: { label: "Leave it out", effect: "It stays in the old pod only." } },
   },
   "access-grants-dropped": {
@@ -176,6 +176,11 @@ export const kindWords: Record<ReportKind, KindWords> = {
     about:
       "It can do there what it can do in the old pod, which may include editing. Remove its access after the move if you no longer use it.",
   },
+  "source-owner-dropped": {
+    title: "Your old account gets no access to the copies",
+    about:
+      "Your new account owns everything. Like anyone, your old account can still open what is open to everyone.",
+  },
   "metadata-skipped": {
     title: "Server settings and descriptions are not copied",
     about:
@@ -191,10 +196,17 @@ export function noteWords({ kind, id }: Pick<ReportItem, "kind" | "id">): KindWo
       about:
         "Your new pod has folders with these names, but there other people could change what is in them. So that your files stay safe, they go to a new folder next to it.",
     };
+  if (kind === "name-conflict")
+    return {
+      title: "Copied under a new name",
+      about:
+        "Many services keep names that end in .acl, .acr or .meta for themselves. These are your own files, so they are copied with a longer name.",
+    };
   if (kind === "target-exists")
     return {
       title: "Already in your new pod",
-      about: "The new pod has the same files, so they are not copied again.",
+      about:
+        "The new pod has the same files, so they are not copied again. Where only you can open the copy, it gets the sharing it had.",
     };
   return kindWords[kind];
 }

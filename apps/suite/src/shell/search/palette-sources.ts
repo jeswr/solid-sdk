@@ -5,7 +5,8 @@
  * navigation + recent items): the account's recently opened pages and the create entry points.
  */
 import { useEffect, useState } from "react";
-import { isAppName, parseRecentItems, recentItemsKey } from "../lib/recent-items";
+import { isAppName, parseRecentItems } from "../lib/recent-items";
+import { recentItemsKey } from "../lib/recent-items-storage";
 import { appForPath, type CreateLink, createLinks } from "../lib/registry";
 import type { PaletteCreateAction, PaletteRecent } from "./command-palette";
 

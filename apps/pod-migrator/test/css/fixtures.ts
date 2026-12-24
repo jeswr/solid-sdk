@@ -1,9 +1,9 @@
 // AUTHORED-BY Codex GPT-6
 import assert from "node:assert/strict";
-import { LiteralFrom, NamedNodeAs, NamedNodeFrom, SetFrom, TermWrapper } from "@rdfjs/wrapper";
 import { DataFactory, Store, Writer } from "n3";
+import type { CssAccount } from "../../e2e/support/account.js";
+import { FixtureNode } from "../../e2e/support/fixture-node.js";
 import { createPodHttp, type Mode, type PodSide } from "../../src/engine/index.js";
-import type { CssAccount } from "./account.js";
 import { accessLink } from "./probe.js";
 import type { System } from "./server.js";
 
@@ -12,16 +12,6 @@ const ACP = "http://www.w3.org/ns/solid/acp#";
 const RDF = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 const VCARD = "http://www.w3.org/2006/vcard/ns#";
 const FOAF = "http://xmlns.com/foaf/0.1/";
-
-/** Fixture writer is independent of the migrator's readers and serializers. */
-export class FixtureNode extends TermWrapper {
-  iri(predicate: string, value: string): void {
-    SetFrom.subjectPredicate(this, predicate, NamedNodeAs.string, NamedNodeFrom.string).add(value);
-  }
-  text(predicate: string, value: string): void {
-    SetFrom.subjectPredicate(this, predicate, (term) => term.value, LiteralFrom.string).add(value);
-  }
-}
 
 export async function turtle(store: Store): Promise<string> {
   const writer = new Writer();

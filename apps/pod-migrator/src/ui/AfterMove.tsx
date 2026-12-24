@@ -4,6 +4,7 @@ import type { Registration } from "../auth/account.js";
 import type { MigrationResult } from "../engine/index.js";
 import { files } from "./leaving.js";
 import { Places } from "./NewAccount.js";
+import { podPath } from "./report-words.js";
 
 /** What became of the choices about the new account. */
 export interface AccountOutcome {
@@ -38,16 +39,25 @@ export function CopyAddress({ address, label }: { address: string; label: string
 }
 
 /** The new pod had no room left. */
-export function PodFull({ result, notTried }: { result: MigrationResult; notTried: number }) {
+export function PodFull({
+  result,
+  notTried,
+  tooBig,
+}: {
+  result: MigrationResult;
+  notTried: number;
+  tooBig: number;
+}) {
   const unshared = result.sharingLeft ?? [];
-  // When the sharing rules did not fit, every file did.
-  const first = unshared.length > 0 ? undefined : result.failed[0];
+  const [failure] = result.failed;
+  const first = failure?.sharing ? undefined : failure;
   return (
     <section className="notice error" aria-label="The new pod is full">
       <p>
         <strong>The new pod has no more room, so the move stopped.</strong>{" "}
         {files(result.copied.length)} arrived and can be used.{" "}
         {notTried > 0 && `${files(notTried)} ${notTried === 1 ? "was" : "were"} not tried. `}
+        {tooBig > 0 && `${files(tooBig)} ${tooBig === 1 ? "was" : "were"} too big. `}
         Your old pod still has everything.
       </p>
       {first && (
@@ -78,6 +88,14 @@ export function PodFull({ result, notTried }: { result: MigrationResult; notTrie
           </details>
         </>
       )}
+      <MakeRoom />
+    </section>
+  );
+}
+
+function MakeRoom() {
+  return (
+    <>
       <p>What you can do:</p>
       <ul>
         <li>Delete what you don’t need in the new pod, or ask its service for more room.</li>
@@ -85,7 +103,44 @@ export function PodFull({ result, notTried }: { result: MigrationResult; notTrie
         <li>Choose a different service for your new pod.</li>
       </ul>
       <p>A new plan finds the files that already arrived and does not copy them again.</p>
+    </>
+  );
+}
+
+/** Some files were refused for their size, and everything else arrived. */
+export function TooBig({ count }: { count: number }) {
+  return (
+    <section className="notice error" aria-label="Files that did not fit">
+      <p>
+        <strong>
+          {files(count)} {count === 1 ? "is" : "are"} too big for the room that is left in your new
+          pod, or for its service.
+        </strong>{" "}
+        Smaller files were still copied.
+      </p>
+      <MakeRoom />
     </section>
+  );
+}
+
+/** Copies from before this run that nobody else can open, although the old ones were shared. */
+export function StillPrivate({ urls, root }: { urls: readonly string[]; root: string }) {
+  return (
+    <details open>
+      <summary>Still private in your new pod ({urls.length.toLocaleString()})</summary>
+      <p className="muted">
+        These were there before this move, so their sharing was not changed. In the old pod other
+        people could open them. Share them again if you want that.
+      </p>
+      <ul>
+        {urls.slice(0, 200).map((url) => (
+          <li key={url} className="report-path">
+            {podPath(url, root)}
+          </li>
+        ))}
+      </ul>
+      {urls.length > 200 && <p className="muted">All of them are in the report you can save.</p>}
+    </details>
   );
 }
 
@@ -147,7 +202,7 @@ export function OldLinks({ urls }: { urls: readonly string[] }) {
   );
 }
 
-/** For someone whose old service closes: what only they can do. */
+/** For someone who leaves the old service: what only they can do. */
 export function NextSteps({
   oldWebId,
   newWebId,
@@ -166,8 +221,8 @@ export function NextSteps({
           WebID. That is the address of your account.
           <CopyAddress address={newWebId} label="your new WebID" />
           <span className="muted">
-            Your old one, <span className="report-path">{oldWebId}</span>, will stop working when
-            its service closes.
+            Your old one, <span className="report-path">{oldWebId}</span>, stops working if its
+            service closes.
           </span>
         </li>
         <li>
@@ -177,7 +232,7 @@ export function NextSteps({
         {people.length > 0 && (
           <li>
             <strong>Ask these people for their new WebID.</strong> Their accounts are with the same
-            service, so what you share with them stops working when it closes. Then share with them
+            service, so what you share with them stops working if it closes. Then share with them
             again.
             <ul>
               {people.map((person) => (

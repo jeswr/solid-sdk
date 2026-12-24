@@ -1,16 +1,16 @@
 // AUTHORED-BY Claude Opus 5.6
-// What changes when the old pod's service is closing.
+// What changes when a person leaves the old pod's service.
 import { notCopied } from "../engine/places.js";
 import type { MigrationPlan, Resolutions } from "../engine/types.js";
 
 const host = (url: string) => (URL.canParse(url) ? new URL(url).hostname : "");
 const isInrupt = (url: string) => host(url).endsWith(".inrupt.com");
 
-/** Inrupt's PodSpaces, which is expected to close: the pod or the account is on its servers. */
+/** The pod or the account is on Inrupt's servers. Most people who move from there are leaving. */
 export const onPodSpaces = (root: string, webId: string): boolean =>
   isInrupt(root) || isInrupt(webId);
 
-/** People the old rules let in whose accounts are with the same closing service. */
+/** People the old rules let in whose accounts are with the same service. */
 export function peopleLeftBehind(plan: MigrationPlan, webId: string): string[] {
   return plan.agents.filter(
     (agent) =>
@@ -21,8 +21,13 @@ export function peopleLeftBehind(plan: MigrationPlan, webId: string): string[] {
 }
 
 /** Whether something is in what the person left out: itself, or a folder around it. */
-export const inside = (url: string, folders: readonly string[]): boolean =>
-  folders.some((folder) => url === folder || (folder.endsWith("/") && url.startsWith(folder)));
+export const inside = (address: string, folders: readonly string[]): boolean => {
+  // `list.ttl#this` is in `list.ttl`.
+  const url = address.split("#", 1)[0] as string;
+  return folders.some(
+    (folder) => url === folder || (folder.endsWith("/") && url.startsWith(folder)),
+  );
+};
 
 /** Old addresses of the files that stay in the old pod only, as things are answered now. */
 export function staysBehind(

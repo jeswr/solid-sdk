@@ -18,6 +18,11 @@ export interface TranslationContext {
   resourceUrl: string;
   targetOwner: string;
   sourceOwner: string;
+  /**
+   * The source owner stops using that WebID, so the target gives it nothing. The target owner has
+   * full access anyway, and access for everyone still includes the old WebID.
+   */
+  dropSourceOwner?: boolean;
   targetImplementation?: "css" | "ess" | "nss";
   groups: ReadonlyMap<string, readonly string[]>;
   sourceRuleTurtle?: string;
@@ -90,6 +95,11 @@ export function translatePolicy(
         (subject.kind === "agent" &&
           [context.sourceOwner, context.targetOwner].includes(subject.webId)),
     );
+  const dropped = (subject: Subject) =>
+    context.dropSourceOwner === true &&
+    context.sourceOwner !== context.targetOwner &&
+    subject.kind === "agent" &&
+    subject.webId === context.sourceOwner;
   let sourceRuleTurtle = context.sourceRuleTurtle;
   const choose = (
     kind: ReportKind,
@@ -119,7 +129,8 @@ export function translatePolicy(
     const original = {
       ...rule,
       who: rule.who.filter(
-        (clause) => !(forOwner(clause) && (losesExclusion || clause.some(lost))),
+        (clause) =>
+          !clause.some(dropped) && !(forOwner(clause) && (losesExclusion || clause.some(lost))),
       ),
     };
     if (rule.who.length && !original.who.length) continue;
@@ -198,11 +209,12 @@ export function translatePolicy(
         clauses = clauses.flatMap((clause) => {
           if (!clause.some((s) => s.kind === "group" && s.group === group)) return [clause];
           if (decision !== "expand" || !members) return [];
-          return members.map((webId) =>
-            clause.map((s) =>
-              s.kind === "group" && s.group === group ? ({ kind: "agent", webId } as Subject) : s,
-            ),
-          );
+          return members
+            .map((webId) => ({ kind: "agent", webId }) as Subject)
+            .filter((member) => !dropped(member))
+            .map((member) =>
+              clause.map((s) => (s.kind === "group" && s.group === group ? member : s)),
+            );
         });
       }
     }

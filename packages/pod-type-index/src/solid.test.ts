@@ -587,6 +587,92 @@ describe("Solid discovery and bootstrap adversarial cases", () => {
     });
   });
 
+  describe("a session that signs every request, so that it always sees its own access", () => {
+    const header = (value: string) => new Response(null, { headers: { "wac-allow": value } });
+    const secret = async (storage: StorageClient) =>
+      (await Promise.all([IDX, PREF].map((url) => storage.head(url).catch(() => undefined))))
+        .filter((found) => found !== undefined)
+        .map(({ url }) => url);
+
+    it.each([
+      ["answers without a sign-in", { publicFetch: async () => new Response(null) }],
+      [
+        "says that everyone reads it",
+        { fetch: async () => header('user="read write",public="read"') },
+      ],
+    ])("takes a private document away that %s, before it holds anything", async (_name, more) => {
+      const { storage, index } = await setup("", more);
+      const written: string[] = [];
+      const create = storage.create;
+      vi.spyOn(storage, "create").mockImplementation(async (parent, body, options) => {
+        written.push(String(body));
+        return create(parent, body, options);
+      });
+      await expect(index.register(CLASS, LOCATION)).rejects.toMatchObject({ code: "forbidden" });
+      expect(written.join()).not.toContain("documents/");
+      expect(await secret(storage)).toEqual([]);
+      // What is meant for everyone is still fine.
+      await index.register(CLASS, LOCATION, { index: "public" });
+      expect(await index.find(CLASS)).toEqual([LOCATION.container]);
+    });
+
+    it("takes only the preferences away where only they are open", async () => {
+      const publicFetch: typeof fetch = async (url) =>
+        new Response(null, { status: url === PREF ? 200 : 401 });
+      const { storage, index } = await setup("", { publicFetch });
+      await expect(index.register(CLASS, LOCATION)).rejects.toMatchObject({ code: "forbidden" });
+      expect(await secret(storage)).toEqual([IDX]);
+      expect(await index.find(CLASS)).toEqual([]);
+    });
+
+    it.each([
+      ["nobody else gets in", { publicFetch: async () => new Response(null, { status: 401 }) }],
+      [
+        "only the owner reads",
+        { fetch: async () => header('user="read write control",public=""') },
+      ],
+      ["no such header is sent", { fetch: async () => new Response(null) }],
+      [
+        "the header can't be asked for",
+        {
+          fetch: async () => {
+            throw new TypeError("offline");
+          },
+        },
+      ],
+    ])("fills both documents when %s", async (_name, more) => {
+      const { storage, index } = await setup("", more);
+      await index.register(CLASS, LOCATION);
+      expect(await secret(storage)).toEqual([IDX, PREF]);
+      expect(await index.findRegistrations(CLASS)).toEqual([
+        { location: LOCATION.container, source: "private" },
+      ]);
+    });
+
+    it("removes nothing it can't tell from what someone else wrote", async () => {
+      const publicFetch = async () => new Response(null);
+      const { storage, index } = await setup("", { publicFetch });
+      const head = storage.head;
+      vi.spyOn(storage, "head").mockImplementation(async (url, options) => ({
+        ...(await head(url, options)),
+        etag: null,
+      }));
+      await expect(index.register(CLASS, LOCATION)).rejects.toMatchObject({ code: "forbidden" });
+      expect(await (await storage.read(IDX)).text()).not.toContain("documents/");
+    });
+
+    it("creates nothing to keep when it can't be asked who reads it", async () => {
+      const publicFetch = vi.fn<typeof fetch>().mockRejectedValue(new TypeError("offline"));
+      const { storage, index } = await setup("", { publicFetch });
+      await expect(index.register(CLASS, LOCATION)).rejects.toThrow("offline");
+      expect(publicFetch).toHaveBeenCalledExactlyOnceWith(
+        IDX,
+        expect.objectContaining({ method: "HEAD", credentials: "omit", redirect: "manual" }),
+      );
+      expect(await (await storage.read(IDX)).text()).not.toContain("documents/");
+    });
+  });
+
   it.each([
     "forbidden",
     "not-found",

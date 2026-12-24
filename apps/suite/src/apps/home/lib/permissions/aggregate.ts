@@ -67,6 +67,8 @@ export function aggregateHoldings(
     nameOf?(url: string): string | undefined;
     /** The check stopped before the end of the pod. */
     truncated?: boolean;
+    /** Places whose contents or access couldn't be read. */
+    unread?: ReadonlySet<string>;
     storage?: string;
   },
 ): Omit<PermissionsSnapshot, "failures" | "truncated" | "warnings"> {
@@ -93,6 +95,8 @@ export function aggregateHoldings(
   const publicItems = new Set<string>();
   /** Those whose contents are public as well, not only the folder's own listing. */
   const publicFolders = new Set<string>();
+  /** All that anyone may do at each place, whichever rule says so. */
+  const publicModes = new Map<string, Set<ModeId>>();
   for (const node of nodes) {
     const classification = ctx.classify(node.url);
     for (const grant of node.policy.grants) {
@@ -109,11 +113,16 @@ export function aggregateHoldings(
           if (!agent || agent.id === ctx.webId) continue;
           if (
             agent.kind === "public" &&
-            clause.every((atom) => atom.kind === "public" || isExposureCondition(atom)) &&
-            grant.modes.has("read")
+            clause.every((atom) => atom.kind === "public" || isExposureCondition(atom))
           ) {
-            if (applies) publicItems.add(node.url);
-            if (grant.appliesTo !== "resource") publicFolders.add(node.url);
+            publicModes.set(
+              node.url,
+              new Set([...(publicModes.get(node.url) ?? []), ...grant.modes]),
+            );
+            if (grant.modes.has("read")) {
+              if (applies) publicItems.add(node.url);
+              if (grant.appliesTo !== "resource") publicFolders.add(node.url);
+            }
           }
           // Compact only descendants of the same data type. Other types still point
           // at the governing parent when revoked, but must remain visible.
@@ -285,15 +294,23 @@ export function aggregateHoldings(
   );
   const publicPlaces = topPlaces(publicItems, publicFolders, folders);
   const { storage } = ctx;
+  /** At a place, and at what is counted with it: a public folder's contents have no count. */
+  const modesAt = (url: string) =>
+    unionModes(
+      [...publicModes].flatMap(([at, modes]) =>
+        at === url || (publicFolders.has(url) && at.startsWith(url)) ? [...modes] : [],
+      ),
+    );
   const publicSetUp = storage
     ? publicPlaces.filter((url) =>
         isSetUpPlace(
-          { url, modes: ["read"], scope: publicFolders.has(url) ? "members" : "resource" },
+          { url, modes: modesAt(url), scope: publicFolders.has(url) ? "members" : "resource" },
           storage,
           ctx.webId,
         ),
       ).length
     : 0;
+  const publicProfile = publicItems.has(ctx.webId.split("#")[0] as string);
   return {
     rows: sorted,
     summary: {
@@ -301,6 +318,7 @@ export function aggregateHoldings(
       people: sorted.filter((r) => r.kind === "person").length,
       publicItems: publicPlaces.length,
       ...(publicSetUp ? { publicSetUp } : {}),
+      ...(publicProfile ? { publicProfile } : {}),
     },
   };
 }

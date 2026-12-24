@@ -37,6 +37,7 @@ export async function movedContent(
     targetRoot: places.get(source.root) as string,
     links: rewriteIris,
     places,
+    owner: source.ownerWebId,
     ...(rewriteWebId ? { webId: { from: source.ownerWebId, to: target.ownerWebId } } : {}),
   });
   return { ...rewritten, contentType };

@@ -24,6 +24,7 @@ vi.mock("../src/components/templates/start-something-new", () => ({
 
 import { GetStarted } from "../src/apps/home/components/get-started";
 import { HomePage } from "../src/apps/home/components/home-page";
+import { isUntouched } from "../src/apps/home/lib/model/untouched";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { createLinks } from "../src/shell/lib/registry";
 
@@ -79,6 +80,38 @@ it("offers none once the pod holds something the person made", async () => {
       '<#it> a <https://schema.org/TextDigitalDocument>; <https://schema.org/name> "One".',
   });
   expect(screen.queryByRole("heading", { name: "Get started" })).toBeNull();
+});
+
+it("offers none to someone whose files Home doesn't list", async () => {
+  // A folder of the person's own, and a picture inside a folder in Drive.
+  await openHome({ "drive/Holiday/beach.txt": "Sand" });
+  expect(screen.queryByRole("heading", { name: "Get started" })).toBeNull();
+});
+
+it("calls a pod untouched only when it could look, and found nothing", async () => {
+  const check = async (paths: string[], broken?: string) => {
+    const pod = createDemoPod({ root: ROOT, seed: [] });
+    for (const path of ["profile/card", "settings/prefs.ttl", "README", ...paths])
+      await pod.fetch(ROOT + path, {
+        method: "PUT",
+        headers: { "content-type": "text/plain" },
+        body: "x",
+      });
+    const fetch: typeof globalThis.fetch = async (input, init) =>
+      String(input) === `${ROOT}${broken}`
+        ? new Response(null, { status: 403 })
+        : pod.fetch(input, init);
+    return isUntouched(fetch, ROOT, account.webId);
+  };
+  expect(await check([])).toBe(true);
+  // Settings, messages from others and hidden files are none of the person's own.
+  expect(await check(["settings/more/one.txt", "inbox/hello.txt", ".trash/old.txt"])).toBe(true);
+  expect(await check(["photo.jpg"])).toBe(false);
+  expect(await check(["Work/report.pdf"])).toBe(false);
+  expect(await check(["drive/Work/report.pdf"])).toBe(false);
+  expect(await check(["profile/me.jpg"])).toBe(false);
+  expect(await check([], "")).toBe(false);
+  expect(await check([], "profile/")).toBe(false);
 });
 
 it("stays dismissed for that account only", () => {

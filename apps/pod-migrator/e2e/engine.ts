@@ -86,13 +86,11 @@ export async function planMigration({ onProgress }: { onProgress?: (progress: un
           "@prefix acp: <http://www.w3.org/ns/solid/acp#>. <#m> acp:client <https://app.example/id>.",
         ),
       },
-      ...Array.from({ length: 128 }, (_, index) =>
-        reportItem(
-          "source-owner-kept",
-          `${root}documents/note-${index}.ttl`,
-          "The source owner's WebID is kept verbatim.",
-          ["acknowledge"],
-        ),
+      reportItem(
+        "source-owner-dropped",
+        root,
+        "https://id.inrupt.com/alice gets no access of its own.",
+        ["acknowledge"],
       ),
     ],
   };
@@ -127,7 +125,12 @@ export async function executeMigration(
   return {
     copied: full ? arrived.slice(0, 84) : arrived,
     skipped: full
-      ? moving.slice(85).map((entry) => ({ url: entry.sourceUrl, reason: "The new pod is full" }))
+      ? moving.slice(85).map((entry) => ({
+          url: entry.sourceUrl,
+          reason: entry.sourceUrl.endsWith(".mp4")
+            ? "It is too big for the room that is left, or for the new service"
+            : "The new pod is full",
+        }))
       : [{ url: `${root}settings/`, reason: "It is already in the new pod" }],
     failed: full ? [{ url: arrived[84], error: "Pod request failed (413)" }] : [],
     ...(full ? { stopped: "quota" } : { oldLinks: [`${target}documents/note-7`] }),

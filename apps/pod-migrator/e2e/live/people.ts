@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 // The people of the PodSpaces journeys, with accounts on this machine's stand-ins.
-import { openAccount } from "../../test/css/account.js";
-import { playedHosts } from "../../test/css/auth.js";
+import { openAccount } from "../support/account.js";
+import { playedHosts } from "../support/auth.js";
 import { ID_ORIGIN, LOGIN_ORIGIN, type PodSpaces, STORAGE_ORIGIN } from "./podspaces.js";
 import { COMMUNITY_ORIGIN, communityPod } from "./solidcommunity.js";
 

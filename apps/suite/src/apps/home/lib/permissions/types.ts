@@ -68,7 +68,7 @@ export interface PermissionItem {
   name?: string;
   /** Follows the room's member list, so it is taken away in Chat. */
   inChat?: true;
-  /** The check stopped early, so this access may include more than was found. */
+  /** The check stopped early or couldn't read part of it, so this access may include more than was found. */
   unsure?: true;
 }
 export interface AgentRow {
@@ -96,6 +96,8 @@ export interface PermissionsSnapshot {
     publicItems: number;
     /** How many of `publicItems` every account has public, such as the profile (`set-up.ts`). */
     publicSetUp?: number;
+    /** Anyone can read the account's profile. */
+    publicProfile?: true;
   };
 }
 export interface GrantRecord {

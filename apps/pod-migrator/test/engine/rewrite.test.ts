@@ -109,6 +109,58 @@ describe("links into the old pod", () => {
     expect(await rewrite(text, type)).toMatchObject({ kept: true, oldLinks: true });
   });
 
+  it("keeps everything in JSON-LD but the addresses", async () => {
+    const list = `{
+  "@context": {
+    "@vocab": "http://schema.org/",
+    "old": "${old}",
+    "image": { "@type": "@id" },
+    "steps": { "@id": "itemListElement", "@container": "@list" }
+  },
+  "@id": "#it",
+  "name": "Bread",
+  "description": "See ${old}photos/a.jpg",
+  "image": "old:photos/a.jpg",
+  "url": { "@id": "${old.replaceAll("/", "\\/")}photos\\/b.jpg" },
+  "steps": [1.50, { "@id": "${old}x#1" }, "bake"]
+}
+`;
+    const result = await rewrite(list, "application/ld+json");
+    expect(result.text).toBe(
+      list
+        .replace(`"old": "${old}"`, `"old": "${fresh}"`)
+        .replace(`${old.replaceAll("/", "\\/")}photos\\/b.jpg`, `${fresh}photos/b.jpg`)
+        .replace(`${old}x#1`, `${fresh}x#1`),
+    );
+    // The text still mentions the old address, and nobody can say what it was meant to do.
+    expect(result.oldLinks).toBe(true);
+  });
+
+  it("does not guess in JSON-LD when an address is text as well, or half of one", async () => {
+    for (const json of [
+      { "@id": "#it", "urn:p": [`${old}a`, { "@id": `${old}a` }] },
+      { "@context": { half: `${old}a` }, "@id": "#it", "urn:p": { "@id": "half:b" } },
+    ])
+      expect(
+        await rewrite(JSON.stringify(json), "application/ld+json", {
+          places: new Map([[`${old}a`, `${fresh}a-from-old-pod`]]),
+        }),
+      ).toMatchObject({ kept: true, oldLinks: true });
+  });
+
+  it("keeps the prefixes of Turtle", async () => {
+    const result = await rewrite(
+      `# A comment
+@prefix s: <http://schema.org/>. @prefix old: <${old}>. @prefix : <#>. @prefix up: <../>.
+:it a s:Recipe; s:image old:a; s:url up:b, <https://example.org/>; s:about </11111111-2222/c>.`,
+    );
+    expect(result.text).toContain("@prefix s: <http://schema.org/>.");
+    expect(result.text).toContain(`@prefix old: <${fresh}>.`);
+    expect(result.text).toContain("a s:Recipe");
+    expect(result.text).toContain("s:image old:a");
+    expect(result.oldLinks).toBe(false);
+  });
+
   it("does not look inside other files", async () => {
     expect(await rewrite(old, "application/pdf")).toMatchObject({ kept: true, oldLinks: false });
     expect(await rewrite("nothing", "text/plain")).toMatchObject({ kept: true, oldLinks: false });
@@ -128,6 +180,21 @@ describe("the person's own WebID", () => {
     expect(alone.text).toContain(`<${now}>`);
     expect(alone.text).toContain(`<${old}list>`);
     expect(alone.oldLinks).toBe(false);
+  });
+  it("stays when it is in the old pod and the person did not ask to replace it", async () => {
+    const owner = `${old}profile/card#me`;
+    const text = `<#task> <urn:assigned> <${owner}>; <urn:p> <${old}profile/card>, <${old}list>.`;
+    const result = await rewrite(text, "text/turtle", { owner });
+    expect(result.text).toContain(`<${owner}>`);
+    expect(result.text).toContain(`<${fresh}profile/card>`);
+    // What stays on purpose is not a link that was missed.
+    expect(result.oldLinks).toBe(false);
+    const asked = { owner, webId: { from: owner, to: now } };
+    expect((await rewrite(text, "text/turtle", asked)).text).toContain(`<${now}>`);
+    // Its own document describes it in both places.
+    const card = `<#me> <urn:name> "Alice"; <urn:p> <${old}list>.`;
+    const moved = await rewrite(card, "text/turtle", { owner }, "profile/card");
+    expect(moved.text).toContain(`<${fresh}profile/card#me>`);
   });
   it.each([
     ["who may sign in", `<${me}> <http://www.w3.org/ns/solid/terms#oidcIssuer> <urn:issuer>.`],

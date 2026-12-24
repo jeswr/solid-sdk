@@ -8,6 +8,8 @@ import { roleLabel } from "./aggregate";
 import type { HomeCaps } from "./caps";
 import { endsGroupSharing, splitGroupsFolder } from "./groups-folder";
 import { type LeftOverResult, leftOverPlaces } from "./left-over";
+import { removalKey } from "./revoke";
+import { showsProfile } from "./set-up";
 import type { AgentRow, PermissionLine } from "./types";
 
 export type PermissionsView = "overview" | "advanced";
@@ -113,18 +115,27 @@ const reach = ({ item, resources }: PermissionLine) => [
   ...(item ? [{ url: item.url }] : []),
   ...resources,
 ];
-/** The row's other access to what this line covers, which stays when only the line is removed. */
+/**
+ * The row's other access to what this line covers, which stays when only the line is removed. One
+ * folder rule shows as several lines when the folder holds different kinds of data, and removing
+ * any of them removes that rule, so what a line has through it isn't kept.
+ */
 export function keptLines(
   row: AgentRow,
   line: PermissionLine,
   removed: Readonly<Record<string, unknown>>,
 ): PermissionLine[] {
-  return row.lines.filter(
-    (other) =>
-      other.key !== line.key &&
-      !removed[other.key] &&
-      reach(other).some((held) => reach(line).some((place) => overlaps(held, place))),
-  );
+  const taken = new Set(line.resources.map((r) => removalKey(r)));
+  return row.lines.flatMap((other) => {
+    if (other.key === line.key || removed[other.key]) return [];
+    const resources = other.resources.filter((r) => !taken.has(removalKey(r)));
+    if (!resources.length) return [];
+    const { item: _, ...part } = other;
+    const kept = resources.length === other.resources.length ? other : { ...part, resources };
+    return reach(kept).some((held) => reach(line).some((place) => overlaps(held, place)))
+      ? [kept]
+      : [];
+  });
 }
 const listed = (names: readonly string[]) => new Intl.ListFormat("en").format(names);
 /** What a removal doesn't cover, in plain words; "" when it covers everything found. */
@@ -404,9 +415,13 @@ export function dataTypeLabels(row: AgentRow, storage: string): string[] {
   return [...new Set(row.lines.map((line) => dataTypeLabel(line, storage)))];
 }
 
+export const PROFILE_PUBLIC = "Your profile is public so people can find you.";
+
 /** Said where the only public access is what the account came with (`isSetUpOnly`). */
-export const SET_UP_PUBLIC =
-  "This is how your account was set up. Your profile is public so people can find you.";
+export function setUpText(row: AgentRow, webId: string): string {
+  const setUp = "This is how your account was set up.";
+  return showsProfile(row, webId) ? `${setUp} ${PROFILE_PUBLIC}` : setUp;
+}
 
 /** Said wherever public access to the groups folder is left in place. */
 export const GROUPS_STAY_PUBLIC =

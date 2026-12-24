@@ -35,10 +35,16 @@ export interface TypeIndexOptions {
   features: Features;
   profile: string;
   /**
-   * The same guarded authenticated transport used by storage. Required only for LWS QUERY,
-   * which StorageClient does not expose. There is no global-fetch fallback.
+   * The same guarded authenticated transport used by storage. Required for LWS QUERY, which
+   * StorageClient does not expose. On Solid, a new private document's `WAC-Allow` header is read
+   * through it: one that lets everyone read is taken away again. There is no global-fetch fallback.
    */
   fetch?: typeof fetch;
+  /**
+   * A transport that never signs in. Solid only: a new private document is asked for through it
+   * while it holds nothing yet, which settles on every server whether everyone can read it.
+   */
+  publicFetch?: typeof fetch;
   /**
    * Whether something newly created in `container` could be reached by the signed-in person alone,
    * who also controls the container. Solid only, and asked only where neither the root nor its

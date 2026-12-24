@@ -69,11 +69,14 @@ export interface ExecutablePlan {
 export interface MigrationResult {
   copied: string[];
   skipped: { url: string; reason: string }[];
-  failed: { url: string; error: string }[];
+  /** `sharing`: the item arrived, and what failed is sharing it. */
+  failed: { url: string; error: string; sharing?: true }[];
   /** The new pod ran out of room (413 or 507) and the run stopped there. */
   stopped?: "quota";
   /** With `stopped`: what arrived, but whose sharing did not fit. Only the new owner can open it. */
   sharingLeft?: string[];
+  /** What the new pod had already and only its owner can open, although the old pod shared it. */
+  stillPrivate?: string[];
   /** Copied files that still mention the old pod's addresses, when links were to be updated. */
   oldLinks?: string[];
   aclWritten: string[];

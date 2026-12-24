@@ -5,7 +5,7 @@ import { Container, Group } from "@solid/object";
 import { DataFactory } from "n3";
 import { detectAccessSystem, readAccess } from "./access.js";
 import { type MovedContent, movedContent } from "./content.js";
-import { nameBeside, notCopied, withPlaces } from "./places.js";
+import { nameBeside, notCopied, withoutReservedEnding, withPlaces } from "./places.js";
 import {
   assertNotWider,
   effectiveMembers,
@@ -19,7 +19,7 @@ import { aclLink, links, parent, parse, requireOk } from "./rdf.js";
 import { ResourceReadError, readResourceBytes } from "./resource-body.js";
 import { type AcpDialect, isPolicyTooComplex } from "./systems/acp.js";
 import { assertSpecificAccess, targetAccessLinks } from "./target-access.js";
-import { isMovableName, targetUrlFor } from "./target-url.js";
+import { isMovableName, isReservedName, reservedNames, targetUrlFor } from "./target-url.js";
 import { reportItem, type TranslationContext, translatePolicy } from "./translation.js";
 import {
   type AccessDocument,
@@ -42,6 +42,8 @@ export interface ResourceState {
   exists: boolean;
   /** The existing folder lets in someone the source folder does not. */
   widerFolder: boolean;
+  /** Only the new owner can open what is there now. */
+  targetPrivate: boolean;
   targetDocument?: AccessDocument;
   targetEffective: EffectivePolicy;
   targetEtag?: string;
@@ -57,6 +59,7 @@ export interface PlanState {
   dialect: AcpDialect;
   rewriteIris: boolean;
   rewriteWebId: boolean;
+  dropSourceOwner: boolean;
   snapshot: string;
   targetDocuments: Map<string, AccessDocument | undefined>;
   materializeMembers: boolean;
@@ -73,6 +76,12 @@ export interface ExecutionState {
     leftOut: boolean;
     /** A folder that is there already: it stays as it is, and its contents go into it. */
     kept: boolean;
+    /** The new pod has this very file, still private, so only its old sharing is missing. */
+    shareOnly: boolean;
+    /** Somebody besides the owner, with either account, could open it in the old pod, and may in the new one. */
+    shared: boolean;
+    /** What is there stays private to the new owner, although the old one was shared. */
+    staysPrivate: boolean;
   }[];
 }
 const plans = new WeakMap<MigrationPlan, PlanState>();
@@ -127,6 +136,8 @@ async function buildPlan(opts: {
   rewriteIris?: boolean;
   /** Replace the source owner's WebID with the target owner's inside linked data. */
   rewriteWebId?: boolean;
+  /** The source owner stops using that WebID, so it gets no access to the copies. */
+  leaving?: boolean;
   signal?: AbortSignal;
   onProgress?: (p: Progress) => void;
 }): Promise<MigrationPlan> {
@@ -140,12 +151,34 @@ async function buildPlan(opts: {
   const aclUrls = new Map<string, string | undefined>();
   const unmovable: string[] = [];
   const dollar = target.implementation !== "ess";
+  /** Inrupt keeps rules at `?ext=acr`, so there every listed name is the person's own. */
+  const ownNames = source.implementation === "ess";
+  const names = ownNames
+    ? reservedNames()
+    : { shown: (url: string) => url, real: (url: string) => url };
+  const auxiliary = new Set<string>();
+  const skippedAuxiliary = (url: string, advertised: boolean) =>
+    report.push(
+      reportItem(
+        "metadata-skipped",
+        url,
+        advertised
+          ? "Advertised auxiliary metadata is translated separately and never copied as content."
+          : "Auxiliary access or description metadata is translated separately and never copied as content.",
+        ["acknowledge"],
+      ),
+    );
   const inventory = await inventoryPod({
     root: source.root,
     fetch: async (input, init) => {
       // The shared inventory transport passes only checked primitive URL strings.
-      const url = input as string;
-      return requireOk(await source.http.head(url, { signal: init?.signal ?? undefined }), url);
+      const url = names.real(input as string);
+      const head = requireOk(
+        await source.http.head(url, { signal: init?.signal ?? undefined }),
+        url,
+      );
+      // The transport has checked that the answer is from `url`, which the inventory doesn't know.
+      return url === input ? head : new Response(null, { headers: head.headers });
     },
     signal: opts.signal,
     maxDepth: Number.MAX_SAFE_INTEGER,
@@ -153,8 +186,15 @@ async function buildPlan(opts: {
     skipAuxiliaries: true,
     failFast: true,
     numericContentLength: true,
-    onHead: (head, url) => aclUrls.set(url, aclLink(head, url, source.root)),
-    readMembers: async (url) => {
+    onHead: (head, shown) => {
+      const url = names.real(shown);
+      aclUrls.set(url, aclLink(head, url, source.root));
+      if (ownNames)
+        for (const rel of ["acl", "describedby"])
+          for (const link of links(head, url, rel)) auxiliary.add(link);
+    },
+    readMembers: async (shown) => {
+      const url = names.real(shown);
       const response = requireOk(
         await source.http.get(url, { accept: "text/turtle", signal: opts.signal }),
         url,
@@ -175,22 +215,23 @@ async function buildPlan(opts: {
             ]),
           );
           return false;
-        });
+        })
+        .map((member) =>
+          member.startsWith(url) ? shown + names.shown(member).slice(url.length) : member,
+        );
     },
-    onSkipAuxiliary: (url, advertised) =>
-      report.push(
-        reportItem(
-          "metadata-skipped",
-          url,
-          advertised
-            ? "Advertised auxiliary metadata is translated separately and never copied as content."
-            : "Auxiliary access or description metadata is translated separately and never copied as content.",
-          ["acknowledge"],
-        ),
-      ),
-    onProgress: (progress) => opts.onProgress?.({ phase: "crawl", ...progress }),
+    onSkipAuxiliary: skippedAuxiliary,
+    onProgress: ({ current, ...progress }) =>
+      opts.onProgress?.({ phase: "crawl", ...progress, current: current && names.real(current) }),
   });
-  const resources = inventory.resources.map((item) => {
+  const listed = inventory.resources
+    .map((item) => ({ ...item, url: names.real(item.url) }))
+    .filter(({ url }) => {
+      if (!auxiliary.has(url)) return true;
+      skippedAuxiliary(url, true);
+      return false;
+    });
+  const resources = listed.map((item) => {
     const resource: PlannedResource = {
       sourceUrl: item.url,
       targetUrl: assertWithinPodScope(
@@ -339,6 +380,7 @@ async function buildPlan(opts: {
     }
     return targetHeads.get(address) as Response;
   };
+  const dropSourceOwner = opts.leaving === true && source.ownerWebId !== target.ownerWebId;
   const proof = { sourceOwner: source.ownerWebId, targetOwner: target.ownerWebId, groups };
   const sourceAccess = (url: string): EffectivePolicy =>
     hasError(url, source.root, sourceErrors)
@@ -349,6 +391,20 @@ async function buildPlan(opts: {
   const placeOf = new Map<string, PlannedResource>();
   const bare = (url: string) => (url.endsWith("/") ? url.slice(0, -1) : url);
   const otherForm = (url: string) => (url.endsWith("/") ? bare(url) : `${url}/`);
+  /** Where an item goes in its folder. No server but Inrupt's can hold a name with such an ending. */
+  const placeIn = (url: string, holder: string, place: string): string => {
+    const wanted = targetUrlFor(url, holder, place);
+    if (target.implementation === "ess" || !isReservedName(wanted)) return wanted;
+    const taken = new Set(
+      (held.get(holder) as PlannedResource[]).map((sibling) =>
+        bare(targetUrlFor(sibling.sourceUrl, holder, place)),
+      ),
+    );
+    let free = withoutReservedEnding(wanted);
+    for (let attempt = 1; taken.has(bare(free)); attempt++)
+      free = nameBeside(withoutReservedEnding(wanted), attempt);
+    return free;
+  };
   /** Names next to an item's place that nothing else in this plan wants, in order. */
   function* namesBeside(resource: PlannedResource): Generator<string, never> {
     const wanted = resource.targetUrl;
@@ -358,7 +414,7 @@ async function buildPlan(opts: {
       (held.get(holder) as PlannedResource[])
         .filter((sibling) => sibling !== resource)
         .flatMap((sibling) => [
-          targetUrlFor(sibling.sourceUrl, holder, place),
+          placeIn(sibling.sourceUrl, holder, place),
           sibling.targetUrl,
           sibling.besideUrl ?? "",
         ])
@@ -394,12 +450,20 @@ async function buildPlan(opts: {
   // Folders first: what is in them follows.
   for (const resource of planned) {
     const holder = parent(resource.sourceUrl, source.root);
-    if (holder !== undefined)
-      resource.targetUrl = targetUrlFor(
-        resource.sourceUrl,
-        holder,
-        (placeOf.get(holder) as PlannedResource).targetUrl,
-      );
+    if (holder !== undefined) {
+      const place = (placeOf.get(holder) as PlannedResource).targetUrl;
+      resource.targetUrl = placeIn(resource.sourceUrl, holder, place);
+      if (resource.targetUrl !== targetUrlFor(resource.sourceUrl, holder, place))
+        report.push(
+          reportItem(
+            "name-conflict",
+            resource.sourceUrl,
+            `Many servers keep this ending for themselves, so it goes to ${resource.targetUrl}.`,
+            ["acknowledge"],
+            "renamed",
+          ),
+        );
+    }
     await visit(resource.targetUrl);
     if (resource.kind !== "container") continue;
     placeOf.set(resource.sourceUrl, resource);
@@ -512,6 +576,7 @@ async function buildPlan(opts: {
     taken.add(targetUrl);
   }
   const states: ResourceState[] = [];
+  const owned = ownerPolicy(target.ownerWebId);
   for (const { resource } of resources) {
     const unreadable = hasError(resource.sourceUrl, source.root, sourceErrors);
     if (unreadable && !sourceErrors.has(resource.sourceUrl))
@@ -570,22 +635,22 @@ async function buildPlan(opts: {
         targetUnreadable = true;
       }
     }
+    const guarded =
+      resource.targetUrl === target.root ||
+      protectedAuxiliaries.has(resource.targetUrl) ||
+      isProfileDocument(target.ownerWebId, resource.targetUrl);
     const keepBoth = resource.besideUrl !== undefined && !targetUnreadable;
     if (resource.already)
       report.push(
         reportItem(
           "target-exists",
           resource.sourceUrl,
-          `The same file is already at ${resource.targetUrl}, so it is not copied again.`,
+          `The same file is already at ${resource.targetUrl}, so it is not copied again. If only its new owner can open it there, it gets the sharing it had.`,
           ["acknowledge"],
           "already",
         ),
       );
-    else if (
-      resource.targetUrl === target.root ||
-      protectedAuxiliaries.has(resource.targetUrl) ||
-      isProfileDocument(target.ownerWebId, resource.targetUrl)
-    )
+    else if (guarded)
       report.push({
         ...reportItem(
           "protected-target",
@@ -634,6 +699,7 @@ async function buildPlan(opts: {
       resourceUrl: resource.sourceUrl,
       sourceOwner: source.ownerWebId,
       targetOwner: target.ownerWebId,
+      dropSourceOwner,
       groups,
       targetImplementation: target.implementation,
       sourceRuleTurtle: sourceDocument?.turtle,
@@ -675,6 +741,8 @@ async function buildPlan(opts: {
       targetDocument: targetDocs.get(resource.targetUrl),
       targetEffective,
       widerFolder: wider,
+      targetPrivate:
+        exists && !guarded && !targetUnreadable && admits(owned, targetEffective, proof),
       targetEtag: targetHead.headers.get("etag") ?? undefined,
       targetUnreadable,
     });
@@ -694,20 +762,30 @@ async function buildPlan(opts: {
     if (affected.length)
       report.push({ ...reportItem(kind, source.root, explanation, ["acknowledge"]), affected });
   const dialect = target.implementation === "ess" ? "ess" : "css";
+  const agents = [
+    ...new Set(
+      [...sourceDocs.values()].flatMap((doc) =>
+        (doc?.policy.grants ?? [])
+          .flatMap((rule) => rule.who.flat())
+          .flatMap((subject) => (subject.kind === "agent" ? [subject.webId] : [])),
+      ),
+    ),
+  ];
+  if (dropSourceOwner && agents.includes(source.ownerWebId))
+    report.push(
+      reportItem(
+        "source-owner-dropped",
+        source.root,
+        `${source.ownerWebId} gets no access of its own. ${target.ownerWebId} has full access.`,
+        ["acknowledge"],
+      ),
+    );
   const plan: MigrationPlan = {
     sourceSystem,
     targetSystem,
     resources: planned,
     report: [...new Map(report.map((item) => [item.id, item])).values()],
-    agents: [
-      ...new Set(
-        [...sourceDocs.values()].flatMap((doc) =>
-          (doc?.policy.grants ?? [])
-            .flatMap((rule) => rule.who.flat())
-            .flatMap((subject) => (subject.kind === "agent" ? [subject.webId] : [])),
-        ),
-      ),
-    ],
+    agents,
     stats: {
       containers: resources.filter((item) => item.resource.kind === "container").length,
       resources: resources.filter((item) => item.resource.kind === "resource").length,
@@ -727,6 +805,7 @@ async function buildPlan(opts: {
     dialect,
     rewriteIris: opts.rewriteIris ?? false,
     rewriteWebId: opts.rewriteWebId ?? false,
+    dropSourceOwner,
     snapshot: JSON.stringify(plan),
     targetDocuments: targetDocs,
     materializeMembers,
@@ -755,6 +834,7 @@ export async function planMigration(opts: Parameters<typeof buildPlan>[0]): Prom
 function atNewAddress(state: PlanState, url: string): Partial<ResourceState> {
   return {
     exists: false,
+    targetPrivate: false,
     targetDocument: state.targetDocuments.get(url),
     targetEffective: effectivePolicy(
       state.targetSystem,
@@ -813,11 +893,11 @@ export function finalizePlan(
     // Unlike "skip" this does not cascade; every descendant is still proven against its policies.
     const kept = existingDecision === "per-resource" && resource.kind === "container";
     const leftOut = left(resource.sourceUrl);
-    const skip = kept || resource.already === true || out.has(resource.sourceUrl);
     const translationContext: TranslationContext = {
       resourceUrl: resource.sourceUrl,
       sourceOwner: state.source.ownerWebId,
       targetOwner: state.target.ownerWebId,
+      dropSourceOwner: state.dropSourceOwner,
       groups: state.groups,
       targetImplementation: state.target.implementation,
     };
@@ -848,6 +928,35 @@ export function finalizePlan(
             asMembers,
             ownerPolicy(state.target.ownerWebId, resource.kind === "container"),
           );
+    const isOut = out.has(resource.sourceUrl);
+    /** Whether anybody besides the new owner, and people in `apart`, may open the copy. */
+    const opens = (apart: string[] = []) =>
+      (["resource", "members"] as const).some((scope) => {
+        const scoped = scopePolicy(policy, scope);
+        const grants = scoped.grants.map((rule) => ({
+          ...rule,
+          who: rule.who.filter(
+            (clause) => !clause.some((who) => who.kind === "agent" && apart.includes(who.webId)),
+          ),
+        }));
+        return !admits(
+          ownerPolicy(state.target.ownerWebId),
+          { ...scoped, grants: grants.filter((rule) => rule.who.length) },
+          translationContext,
+        );
+      });
+    // Whoever moves knows their own old account: for them that is not sharing.
+    const shared = opens([state.source.ownerWebId]);
+    const lacksSharing = !isOut && resourceState.targetPrivate;
+    // An earlier run may have ended between copying a file and sharing it. Without an ETag, rules
+    // that are there can't be replaced safely.
+    const shareOnly =
+      resource.already === true &&
+      lacksSharing &&
+      opens() &&
+      resourceState.targetEtag !== undefined &&
+      (!resourceState.targetDocument || resourceState.targetDocument.etag !== null);
+    const skip = kept || isOut || (resource.already === true && !shareOnly);
     if (!skip) {
       if (protectedDecision === "merge" && !resourceState.targetDocument?.etag)
         throw new TypeError("Root merge requires an access-document ETag");
@@ -860,6 +969,9 @@ export function finalizePlan(
       skipped: skip,
       leftOut,
       kept,
+      shareOnly,
+      shared,
+      staysPrivate: lacksSharing && shared && !shareOnly && (kept || resource.already === true),
       decision: protectedDecision ?? existingDecision,
     };
   });
