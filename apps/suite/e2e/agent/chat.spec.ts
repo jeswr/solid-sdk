@@ -14,7 +14,7 @@ import { DEMO_WEBID } from "../../src/lib/demo-pod/constants";
 import { daemonDouble } from "./daemon-double";
 import { agentScreenshot, openAgent } from "./helpers";
 
-test("owner turn gets a canned daemon reply within two seconds and read state persists", async ({
+test("a daemon's reply shows within two seconds of arriving, and read state persists", async ({
   page,
 }, info) => {
   await openAgent(page, "chat/c/welcome");
@@ -33,13 +33,13 @@ test("owner turn gets a canned daemon reply within two seconds and read state pe
   await expect(
     page.getByRole("status", { name: "Your agent is thinking", exact: true }),
   ).toBeVisible();
-  const start = Date.now();
+  // From when the reply is in the pod: writing it is the double's work, not the app's.
   expect(await daemon.answerOwnerTurn("welcome")).toBe(true);
+  const start = Date.now();
   await expect(
     log.getByText("I have read your message. What would you like to do next?", { exact: true }),
   ).toBeVisible();
-  // A shared CI runner also draws the pages of other scenarios meanwhile.
-  expect(Date.now() - start).toBeLessThan(process.env.CI ? 5000 : 2000);
+  expect(Date.now() - start).toBeLessThan(2000);
   await expect(
     page.getByRole("status", { name: "Your agent is thinking", exact: true }),
   ).toHaveCount(0);

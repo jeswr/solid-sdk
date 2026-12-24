@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { revalidated } from "../src/lib/session/revalidate";
 
-const url = "https://pod.example/notes/";
+const url = "https://pod.example/notes/first.ttl";
 
 describe("revalidated", () => {
   // Firefox showed a list without the note that was just saved: the folder's earlier answer had no
@@ -13,6 +13,11 @@ describe("revalidated", () => {
     expect(revalidated(url, { headers })).toEqual({ headers, cache: "no-cache" });
     expect(revalidated(url, { method: "head" })).toEqual({ method: "head", cache: "no-cache" });
     expect(revalidated(new Request(url))).toEqual({ cache: "no-cache" });
+  });
+
+  it("reads a folder afresh, whose version can stay the same when a file in it changes", () => {
+    expect(revalidated("https://pod.example/notes/?a=b")).toEqual({ cache: "no-store" });
+    expect(revalidated(new URL("https://pod.example/notes/"))).toEqual({ cache: "no-store" });
   });
 
   it("leaves writes, and a caller's own choice, alone", () => {

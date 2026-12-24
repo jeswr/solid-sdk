@@ -42,7 +42,8 @@ beforeAll(() => {
   // Calendar borrows from Docs, the shell from Trips, and the demo pod from everyone.
   write(`${suite}/src/apps/docs/image.tsx`);
   write(`${suite}/src/apps/calendar/note.tsx`, 'import { Image } from "@/apps/docs/image";');
-  write(`${suite}/src/apps/trips/share/index.ts`);
+  write(`${suite}/src/apps/trips/share/form.ts`);
+  write(`${suite}/src/apps/trips/share/index.ts`, 'export { form } from "./form";');
   write(`${suite}/src/shell/share.ts`, 'export * from "../apps/trips/share";');
   write(`${suite}/src/lib/demo-pod/seed.ts`, 'import "@/apps/trips/model";');
   // Reads another package, and unit test fixtures.
@@ -96,6 +97,8 @@ describe("browser specs for a change", () => {
       specs: ["e2e/docs/edit.spec.ts", "e2e/story.spec.ts"],
     });
     expect(select("apps/suite/src/apps/trips/share/index.ts").all).toBe(true);
+    // Its index only passes it on.
+    expect(select("apps/suite/src/apps/trips/share/form.ts").all).toBe(true);
     // The demo pod imports it too, but takes from every app.
     expect(select("apps/suite/src/apps/trips/model.ts").all).toBe(false);
   });

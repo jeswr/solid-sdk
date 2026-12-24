@@ -401,6 +401,8 @@ jobs:
 
   # The single result for the whole gate: green only when every planned job is.
   gate:
+    # A run of some jobs must not read as the whole gate.
+    name: ${{ inputs.only && 'gate (partial)' || 'gate' }}
     needs: [plan, shard, suite-native, suite-coverage, delivery]
     if: always()
     runs-on: ubuntu-latest

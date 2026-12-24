@@ -59,6 +59,10 @@ function areaOf(path, areas) {
 /** What a file imports, statically, dynamically or as a worker's address. */
 const IMPORTS = /(?:\bfrom\s*|\bimport\s*\(?\s*|new URL\(\s*)["']([^"'\n]+)["']/g;
 const importsOf = (text) => [...text.matchAll(IMPORTS)].map(([, target]) => target);
+/** What a file passes on as its own, so that its importers depend on that file too. */
+const PASSED_ON =
+  /\bexport\s+(?:type\s+)?(?:\*(?:\s+as\s+\w+)?|\{[^}]*\})\s*from\s*["']([^"'\n]+)["']/g;
+const passedOnBy = (text) => [...text.matchAll(PASSED_ON)].map(([, target]) => target);
 /** A module's path without its extension or `/index`, as other files may name it. */
 const moduleOf = (path) => path.replace(/\.[cm]?[jt]sx?$/, "").replace(/\/index$/, "");
 /** The repository path that `target`, imported by `from`, names, or undefined for a package. */
@@ -140,15 +144,28 @@ export function browserSpecs(files, root = process.cwd()) {
 
   if (changedPackages.size > 0 || changedSources.size > 0) {
     // Apps borrow from each other, and the shell from them: follow each file that imports a
-    // changed one, one step. An importer that every app uses is code that every app uses.
-    for (const path of globSync("src/**/*.{ts,tsx,css}", { cwd: suite }).map(slashes)) {
-      const from = `${SUITE}/${path}`;
-      const reached = importsOf(readFileSync(join(root, from), "utf8")).some((target) =>
-        packageOf(target)
-          ? changedPackages.has(packageOf(target))
-          : changedSources.has(targetOf(target, from)) && !GATHERS.test(from),
-      );
-      if (!reached) continue;
+    // changed one, one step. An index that only passes the file on is not a step. An importer
+    // that every app uses is code that every app uses.
+    const sources = globSync("src/**/*.{ts,tsx,css}", { cwd: suite }).map((path) => {
+      const from = `${SUITE}/${slashes(path)}`;
+      return { from, text: readFileSync(join(root, from), "utf8") };
+    });
+    const reaches = (target, from) =>
+      packageOf(target)
+        ? changedPackages.has(packageOf(target))
+        : changedSources.has(targetOf(target, from)) && !GATHERS.test(from);
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const { from, text } of sources) {
+        const module = moduleOf(from);
+        if (changedSources.has(module)) continue;
+        if (!passedOnBy(text).some((target) => reaches(target, from))) continue;
+        changedSources.add(module);
+        grew = true;
+      }
+    }
+    for (const { from, text } of sources) {
+      if (!importsOf(text).some((target) => reaches(target, from))) continue;
       const area = areaOf(from, areas);
       if (area) touched.add(area);
       else all = true;

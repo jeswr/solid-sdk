@@ -138,8 +138,9 @@ for (const component of ["data-table", "file-grid"]) {
       };
     };
     // Each sample also pays for the CDP evaluate round trip and an idle frame. A blank page
-    // sampled immediately before each scroll pays that harness cost under the same load but
-    // runs none of the component's work, so the paired difference is the component's frame work.
+    // sampled before each scroll pays that harness cost under the same load but runs none of the
+    // component's work, so the rest is the component's. The round's typical cost is taken off,
+    // because one inflated sample of it would hide work.
     const blank = await page.context().newPage();
     const blankDuration = await metered(blank);
     const duration = await metered(page);
@@ -173,14 +174,19 @@ for (const component of ["data-table", "file-grid"]) {
         }, first + frame);
         const raw = ((await duration()) - before) * 1000;
         taken.push({ raw, overhead });
-        if (frame >= 5) samples.push(raw - overhead); // warm up browser/JIT and initial virtual measurements
+        if (frame >= 5) samples.push(raw); // warm up browser/JIT and initial virtual measurements
       }
       measured.push(taken);
-      const sorted = samples.sort((a, b) => a - b);
-      return [sorted[Math.floor(sorted.length / 2)], sorted[Math.floor(sorted.length * 0.9)]];
+      const at = (values: number[], part: number) =>
+        [...values].sort((a, b) => a - b)[Math.floor(values.length * part)] ?? Infinity;
+      const cost = at(
+        taken.map(({ overhead }) => overhead),
+        0.5,
+      );
+      return [at(samples, 0.5) - cost, at(samples, 0.9) - cost];
     };
-    // Other specs run beside this one, and a busy processor only ever adds time: slow code is
-    // over the budget in every round, a busy machine is not.
+    // Other specs run beside this one. Slow code is over the budget in every round; a machine
+    // that was busy for a moment is not.
     let [median = Infinity, slow = Infinity] = await round();
     for (let more = 0; more < 3 && (median >= 16 || slow >= 33); more++)
       [median = Infinity, slow = Infinity] = await round();

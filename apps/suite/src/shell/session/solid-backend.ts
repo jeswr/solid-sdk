@@ -383,7 +383,8 @@ export class SolidBackend implements SessionBackend {
     this.#options = options;
     this.#native = (options.isNativeApp ?? isNativeApp)();
     const transport = options.publicFetch ?? pristineFetch;
-    this.#publicFetch = (input, init) => transport(input, { ...init, credentials: "omit" });
+    this.#publicFetch = (input, init) =>
+      transport(input, { ...revalidated(input, init), credentials: "omit" });
   }
 
   #epoch(webId: string): number {
