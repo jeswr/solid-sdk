@@ -154,6 +154,7 @@ READMEs hold the full inventory.
 
 | Construct | Projection | Bounds |
 |---|---|---|
-| `sh:pattern "^[A-Z]{3}$"` on an `xsd:string` literal (ISO 4217 code shape) | shape-derived `guards.stringPattern: "upper-alpha-3"`: exactly three ASCII `A`-`Z` | Exact pattern text only; any other pattern, datatype, IRI field or `sh:flags` stays rejected. No regex is compiled from shape text. |
+| `sh:pattern "^[A-Z]{3}$"` on an `xsd:string` literal (ISO 4217 code shape) | shape-derived `guards.stringPattern: "upper-alpha-3"`: exactly three ASCII `A`-`Z` | Exact pattern text only; any pattern not in this table, datatype, IRI field or `sh:flags` stays rejected. No regex is compiled from shape text. |
+| `sh:pattern` on an `xsd:string` literal for a 24-hour `HH:MM`: `^([01][0-9]\|2[0-3]):[0-5][0-9]$`, or the same with a group around it as Concord writes it | `guards.stringPattern: "time-of-day"` | As above: these two texts only. First user: solid-health `Schedule.time`. |
 | `xsd:decimal` with config `"decimal": "exact"` (opt-in, per field) | manifest `decimal: "exact"`; TS `string` holding the exact lexical, scale preserved | Closed grammar `[+-]?[0-9]+(\.[0-9]+)?`, at most 64 characters. Not available on integer subtypes or with `sh:in`/numeric bounds. Unconfigured decimals keep the JS number mapping and byte-identical output. |
 | Plain `xsd:integer` with config `"decimal": "exact"` (opt-in, per field; sst-342a) | same manifest key; TS `string` holding the exact integer lexical, every digit kept | Closed grammar `[+-]?[0-9]+`, at most 64 characters. Bounded and signed integer subtypes stay rejected; safe-integer bounds compare by exact value. First user: solid-listening `Listen.msPlayed`. |

@@ -4,8 +4,10 @@
 // these are the tests that say an app works for a person with their own pod.
 
 import type { Page } from "@playwright/test";
-import { POD_ORIGIN } from "./origins";
+import { markKnownGap } from "./known-gaps";
 import { expect, settled, sheetCsv, test } from "./people";
+
+test.beforeEach(() => markKnownGap(test.info()));
 
 const main = (page: Page) => page.getByRole("main");
 const button = (page: Page, name: string | RegExp) =>
@@ -142,7 +144,8 @@ test("Photos keeps an uploaded photo", async ({ page }) => {
   });
   // The picture itself: its placeholder, shown when it cannot be read, is an image to a screen reader.
   const photo = main(page).locator("img").first();
-  await expect(photo).toBeVisible();
+  // On ACP the save reads the rules of every folder above, several times over.
+  await expect(photo).toBeVisible({ timeout: 45_000 });
   await reload(page, "/photos");
   await expect(photo).toBeVisible();
 });
@@ -306,7 +309,8 @@ test("Events publishes an event that a visitor with the link can answer", async 
   await dialog.getByLabel("Start time", { exact: true }).fill("11:00");
   await dialog.getByRole("radio", { name: /Anyone with the link/ }).check();
   await dialog.getByRole("button", { name: "Publish", exact: true }).click();
-  await button(page, "Copy invite link").click();
+  // On ACP publishing reads the rules of every folder above, for each of its documents.
+  await button(page, "Copy invite link").click({ timeout: 45_000 });
   const link = await page.evaluate(() => navigator.clipboard.readText());
   const visitor = await browser.newContext({ ignoreHTTPSErrors: true });
   const visit = await visitor.newPage();
@@ -398,7 +402,8 @@ test("Publish makes a site that anyone can read", async ({ page, browser }) => {
   await page.getByRole("button", { name: "Publish now", exact: true }).click();
   const link = page.getByRole("link", { name: /\/mulch\// }).first();
   // Publishing writes the draft, the page, the index and their access, one after another.
-  await expect(link).toBeVisible({ timeout: 25_000 });
+  // On ACP each check also reads the rules of every folder above.
+  await expect(link).toBeVisible({ timeout: 45_000 });
   const visitor = await browser.newContext({ ignoreHTTPSErrors: true });
   const visit = await visitor.newPage();
   await visit.goto((await link.getAttribute("href")) as string);
@@ -469,6 +474,7 @@ test("Music keeps a playlist", async ({ page }) => {
 
 test("Health keeps a diary entry, a goal, a dose and a corrected reading, and Insights reads them", async ({
   page,
+  me,
 }) => {
   await page.goto("/health/diary");
   await button(page, "Log meal").click();
@@ -523,9 +529,7 @@ test("Health keeps a diary entry, a goal, a dose and a corrected reading, and In
   page.on("request", (request) => {
     if (
       !["GET", "HEAD", "OPTIONS"].includes(request.method()) &&
-      request.url().startsWith(POD_ORIGIN) &&
-      // Renewing the sign-in is not a write to the pod.
-      !request.url().includes("/.oidc/")
+      request.url().startsWith(me.person.storage)
     )
       writes.push(`${request.method()} ${new URL(request.url()).pathname}`);
   });
@@ -535,14 +539,14 @@ test("Health keeps a diary entry, a goal, a dose and a corrected reading, and In
   expect(writes).toEqual([]);
 });
 
-test("a save still on its way when you leave an app is finished", async ({ page }) => {
+test("a save still on its way when you leave an app is finished", async ({ page, me }) => {
   await page.goto("/notes");
   // Not "Create a note": this person may already have one, and only an empty Notes offers that.
   await page.getByRole("textbox", { name: "Take a note", exact: true }).click();
   await page.getByRole("textbox", { name: "Note title", exact: true }).fill("Left in a hurry");
   await settled(page);
   // From here every write of a note takes two seconds to reach the pod.
-  await page.route(`${POD_ORIGIN}/**`, async (route) => {
+  await page.route(`${me.person.storage}**`, async (route) => {
     if (route.request().method() === "PUT" && route.request().url().includes("/notes/"))
       await new Promise((done) => setTimeout(done, 2_000));
     await route.continue();

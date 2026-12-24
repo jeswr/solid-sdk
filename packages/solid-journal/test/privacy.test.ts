@@ -397,14 +397,15 @@ describe("ACP pods use the same shared verifier", () => {
     expect(server.accessWrites()).toEqual([]);
   });
 
-  it("fails closed without a trusted dialect", async () => {
+  it("reads the dialect from the pod's own rules when none is named", async () => {
     const server = await acpPod();
     await server.entry(entry);
-    await expect(protectJournal(server.storage, container, owner, vi.fn())).rejects.toMatchObject({
-      message: expect.stringContaining("verify"),
-      canMakePrivate: false,
-    });
-    await expect(verifyJournalResource(server.storage, entry, owner)).rejects.toThrow("verify");
+    await protectJournal(server.storage, container, owner, vi.fn());
+    await verifyJournalResource(server.storage, entry, owner);
+    expect(server.accessWrites()).toEqual([]);
+    const shared = await acpPod(publicMatcher);
+    await shared.entry(entry);
+    await expect(verifyJournalResource(shared.storage, entry, owner)).rejects.toThrow();
   });
 
   it("reports a public ACP member policy as shared and repairable", async () => {
@@ -415,18 +416,24 @@ describe("ACP pods use the same shared verifier", () => {
     ).rejects.toMatchObject({ canMakePrivate: true });
   });
 
-  it("refuses an entry without an ACR rather than assuming inheritance", async () => {
-    const server = await pod(
-      {
-        [root]: acp(root, ownerMatcher),
-        [container]: acp(container, ownerMatcher, "acp:memberAccessControl"),
-      },
-      "acp",
-    );
-    await server.entry(entry);
-    await expect(verifyJournalResource(server.storage, entry, owner, "css")).rejects.toThrow(
-      "verify",
-    );
+  it("judges an entry without an ACR by the folder's member rules, on CSS only", async () => {
+    // CSS gives new files no access document: they answer 404 and only the rules above apply.
+    const without = async (matcher: string) => {
+      const server = await pod(
+        {
+          [root]: acp(root, ownerMatcher),
+          [container]: acp(container, matcher, "acp:memberAccessControl"),
+        },
+        "acp",
+      );
+      await server.entry(entry);
+      return server.storage;
+    };
+    const own = await without(ownerMatcher);
+    await verifyJournalResource(own, entry, owner, "css");
+    await expect(verifyJournalResource(own, entry, owner, "ess")).rejects.toThrow("verify");
+    const open = await without(publicMatcher);
+    await expect(verifyJournalResource(open, entry, owner, "css")).rejects.toThrow();
   });
 });
 

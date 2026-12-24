@@ -111,19 +111,26 @@ describe("Publish review regressions", () => {
     await pod.storage.delete(url, { ifMatch: (await pod.storage.head(url)).etag as string });
     await expect(pod.repo.publish(pod.site, pod.page, pageData, true)).resolves.toBeDefined();
   });
-  it("reports unsupported ACP clearly and refuses it before writes", async () => {
+  it("reports unsupported access control clearly and refuses it before writes", async () => {
     const pod = await prepared();
     const features = {
       ...pod.storage.features,
       accessControl: {
         state: "available" as const,
         evidence: "fixture",
-        detail: { model: "acp" as const },
+        detail: { model: "odrl-grants" as const },
       },
     };
     expect(() => publishRepository(pod.wrap({ features }), pod.fetch, owner)).toThrow(
       /access control isn't supported/,
     );
+    // A server that does not say is taken for WAC, as its rules are checked before every write.
+    const silent = {
+      ...features,
+      accessControl: { ...features.accessControl, state: "unknown" as const },
+    };
+    const open = publishRepository(pod.wrap({ features: silent }), pod.fetch, owner);
+    expect((await open.listSites()).items).toHaveLength(1);
     pod.intercept((url, init) =>
       url.endsWith(".acl") && init.method !== "PUT"
         ? new Response(

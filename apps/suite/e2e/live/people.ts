@@ -11,7 +11,8 @@ import {
   type Page,
   type Request,
 } from "@playwright/test";
-import { POD_ORIGIN, SUITE_ORIGIN } from "./origins";
+import { deleteCreated, HOST, hostedPerson, recordCreated } from "./hosted";
+import { POD_ORIGIN, podUrl, SUITE_ORIGIN } from "./origins";
 
 export interface Person {
   name: string;
@@ -24,13 +25,18 @@ export interface Person {
 /** Every uncaught exception since a test last emptied this. */
 export const pageErrors: string[] = [];
 const pending = new WeakMap<Page, Set<Request>>();
+/** Whether an address is on a server under test, or a pod on its own hostname there. */
+const onServer = (url: string) =>
+  HOST
+    ? HOST.storages.some((storage) => url.startsWith(storage))
+    : `.${new URL(url).host}`.endsWith(`.${new URL(POD_ORIGIN).host}`);
 /** Count each page's unfinished pod requests, for `settled`. */
 const track = (page: Page) => {
   page.on("pageerror", (error) => pageErrors.push(`${page.url()} ${error.stack ?? error.message}`));
   const active = new Set<Request>();
   pending.set(page, active);
   page.on("request", (request) => {
-    if (request.url().startsWith(`${POD_ORIGIN}/`)) active.add(request);
+    if (onServer(request.url())) active.add(request);
   });
   for (const event of ["requestfinished", "requestfailed"] as const)
     page.on(event as "requestfinished", (request) => active.delete(request));
@@ -38,9 +44,10 @@ const track = (page: Page) => {
 
 export async function newContext(browser: Browser, options: { width?: number } = {}) {
   const context = await browser.newContext({
-    baseURL: SUITE_ORIGIN,
+    baseURL: HOST?.suite ?? SUITE_ORIGIN,
     permissions: ["clipboard-read", "clipboard-write"],
-    ignoreHTTPSErrors: true,
+    // This machine's own certificate is self-signed.
+    ignoreHTTPSErrors: (HOST?.suite ?? SUITE_ORIGIN) === SUITE_ORIGIN,
     reducedMotion: "reduce",
     viewport: { width: options.width ?? 1280, height: 900 },
   });
@@ -60,6 +67,115 @@ export async function newContext(browser: Browser, options: { width?: number } =
   return context;
 }
 
+/**
+ * Runs in a page of the identity provider: requests with client credentials and DPoP, as the
+ * Solid-OIDC spec has it. Answers which were refused; a document already gone counts as deleted.
+ */
+export async function requestAs(options: {
+  id: string;
+  secret: string;
+  endpoint: string;
+  requests: { method: string; url: string; body?: string }[];
+}) {
+  const algorithm = { name: "ECDSA", namedCurve: "P-256" };
+  const key = await crypto.subtle.generateKey(algorithm, false, ["sign", "verify"]);
+  const { kty, crv, x, y } = await crypto.subtle.exportKey("jwk", key.publicKey);
+  const base64 = (bytes: Uint8Array) =>
+    btoa(String.fromCharCode(...bytes))
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=/g, "");
+  const json = (value: unknown) => base64(new TextEncoder().encode(JSON.stringify(value)));
+  const proof = async (htm: string, htu: string) => {
+    const body = `${json({ alg: "ES256", typ: "dpop+jwt", jwk: { kty, crv, x, y } })}.${json({
+      ...{ htm, htu, jti: crypto.randomUUID(), iat: Math.floor(Date.now() / 1000) },
+    })}`;
+    const signature = await crypto.subtle.sign(
+      { name: "ECDSA", hash: "SHA-256" },
+      key.privateKey,
+      new TextEncoder().encode(body),
+    );
+    return `${body}.${base64(new Uint8Array(signature))}`;
+  };
+  const answer = await fetch(options.endpoint, {
+    method: "POST",
+    headers: {
+      authorization: `Basic ${btoa(`${encodeURIComponent(options.id)}:${encodeURIComponent(options.secret)}`)}`,
+      "content-type": "application/x-www-form-urlencoded",
+      dpop: await proof("POST", options.endpoint),
+    },
+    body: "grant_type=client_credentials&scope=webid",
+  });
+  if (!answer.ok) throw new Error(`Token ${answer.status}`);
+  const { access_token: token } = await answer.json();
+  const refused: string[] = [];
+  for (const { method, url, body } of options.requests) {
+    const response = await fetch(url, {
+      method,
+      headers: {
+        authorization: `DPoP ${token}`,
+        dpop: await proof(method, url),
+        ...(body !== undefined && { "content-type": "text/turtle" }),
+      },
+      ...(body !== undefined && { body }),
+    });
+    const gone = method === "DELETE" && [404, 410].includes(response.status);
+    if (!response.ok && !gone) refused.push(`${response.status} ${method} ${url}`);
+  }
+  return refused;
+}
+
+/** Creates an account through the server's account API, from a page on the server's own origin. */
+export async function register(page: Page, { email, password }: Person) {
+  await page.goto(`${POD_ORIGIN}/.account/login/password/register/`);
+  const call = (url: string, body?: unknown) =>
+    page.evaluate(
+      async ({ url, body }: { url: string; body?: unknown }) => {
+        const response = await fetch(url, {
+          headers: { accept: "application/json" },
+          // CSS refuses a content type on a request without a body.
+          ...(body !== undefined && {
+            method: "POST",
+            headers: { accept: "application/json", "content-type": "application/json" },
+            body: JSON.stringify(body),
+          }),
+        });
+        return { ok: response.ok, status: response.status, answer: await response.json() };
+      },
+      { url, body },
+    );
+  /** The account API's answer; a refusal fails the test with the status alone. */
+  const must = async (url: string, body?: unknown) => {
+    const { ok, status, answer } = await call(url, body);
+    if (!ok) throw new Error(`Account API ${status}`);
+    return answer;
+  };
+  await must("/.account/account/", {});
+  const { controls } = await must("/.account/");
+  await must(controls.password.create, { email, password });
+  return {
+    pod: (options: { name: string; settings: object }) => must(controls.account.pod, options),
+    /** Links a WebID kept elsewhere, proving it is ours with the statement the server asks for. */
+    async webId(webId: string, publish: (proof: string) => Promise<void>) {
+      const { answer } = await call(controls.account.webId, { webId });
+      await publish(answer.details.quad);
+      await must(controls.account.webId, { webId });
+    },
+    /** Creates documents as the WebID's owner, for state an app should find already there. */
+    async put(webId: string, documents: Record<string, string>) {
+      const { id, secret } = await must(controls.account.clientCredentials, {
+        name: "setup",
+        webId,
+      });
+      const refused = await page.evaluate(requestAs, {
+        ...{ id, secret, endpoint: `${POD_ORIGIN}/.oidc/token` },
+        requests: Object.entries(documents).map(([url, body]) => ({ method: "PUT", url, body })),
+      });
+      expect(refused).toEqual([]);
+    },
+  };
+}
+
 /** Create an account and a pod through the server's account API, in a throwaway browser context. */
 export async function createPerson(browser: Browser, label = "Robin"): Promise<Person> {
   const id = randomUUID().slice(0, 8);
@@ -68,39 +184,14 @@ export async function createPerson(browser: Browser, label = "Robin"): Promise<P
     name: `${label} ${id}`,
     email: `${slug}@example.com`,
     password: `live-${randomUUID()}`,
-    storage: `${POD_ORIGIN}/${slug}/`,
-    webId: `${POD_ORIGIN}/${slug}/profile/card#me`,
+    storage: podUrl(slug),
+    webId: `${podUrl(slug)}profile/card#me`,
   };
   const context = await newContext(browser);
   try {
     const page = await context.newPage();
-    await page.goto(`${POD_ORIGIN}/.account/login/password/register/`);
-    await page.evaluate(
-      async ({ person, slug }) => {
-        const call = async (url: string, body?: unknown) => {
-          const response = await fetch(url, {
-            headers: { accept: "application/json" },
-            ...(body
-              ? {
-                  method: "POST",
-                  headers: { accept: "application/json", "content-type": "application/json" },
-                  body: JSON.stringify(body),
-                }
-              : {}),
-          });
-          if (!response.ok) throw new Error(`Account API ${response.status}`);
-          return response.json();
-        };
-        await call("/.account/account/", {});
-        const { controls } = await call("/.account/");
-        await call(controls.password.create, { email: person.email, password: person.password });
-        await call(controls.account.pod, {
-          name: slug,
-          settings: { name: person.name, linkStorage: true },
-        });
-      },
-      { person, slug },
-    );
+    const account = await register(page, person);
+    await account.pod({ name: slug, settings: { name: person.name, linkStorage: true } });
   } finally {
     await context.close();
   }
@@ -112,39 +203,64 @@ export async function logIn(page: Page, start: () => Promise<void>, person: Pers
   const [popup] = await Promise.all([page.context().waitForEvent("page"), start()]);
   // A browser the server remembers offers its last account first.
   const different = popup.getByRole("button", { name: "Use a different account", exact: true });
-  await popup.locator("#email").or(different).first().waitFor();
-  if (await different.isVisible()) {
-    // Its buttons do nothing until its script has loaded the account, which then lists the WebIDs.
-    await popup.getByRole("radio").first().waitFor();
-    await different.click();
-  }
-  await popup.locator("#email").fill(person.email);
-  await popup.locator("#password").fill(person.password);
-  await popup.getByRole("button", { name: "Log in", exact: true }).click();
-  const authorize = popup.getByRole("button", { name: "Authorize", exact: true });
-  await Promise.race([authorize.click().catch(() => {}), popup.waitForEvent("close")]);
+  // Services name these fields differently, and some repeat the form hidden for small screens.
+  const name = popup
+    .locator("#email, input[name=username], input[autocomplete=username]")
+    .filter({ visible: true })
+    .first();
+  const password = popup.locator("input[type=password]").filter({ visible: true }).first();
+  // The form can show for a moment before the remembered account replaces it.
+  await expect(async () => {
+    if (await different.isVisible()) await different.click();
+    await name.fill(person.email, { timeout: 2000 });
+    await password.fill(person.password, { timeout: 2000 });
+    // Community Solid Server ignores Enter until its script has enabled this button.
+    if (!HOST)
+      await expect(popup.getByRole("button", { name: "Log in", exact: true })).toBeEnabled({
+        timeout: 2000,
+      });
+  }).toPass({ timeout: 30_000 });
+  await password.press("Enter");
+  const agree = popup.getByRole("button", { name: /^(Authorize|Allow|Approve|Continue)$/ });
+  const agreed = agree.click().catch((error) => {
+    // A remembered agreement closes the window without asking. Any other failure is a real one.
+    if (!popup.isClosed()) throw error;
+  });
+  await Promise.race([agreed, popup.waitForEvent("close")]);
 }
 
 export async function signIn(page: Page, person: Person) {
   await page.goto("/signin");
-  const provider = page.getByRole("button", { name: /Test pods/ }).first();
+  const provider = page.getByRole("button", { name: HOST?.name ?? "Test pods" }).first();
   await expect(provider).toBeEnabled();
   await logIn(page, () => provider.click(), person);
-  await page.waitForURL((url) => !/^\/(signin|auth)/.test(url.pathname));
+  // Ends before the test's own limit: running out of time never counts as a known gap.
+  await page.waitForURL((url) => !/^\/(signin|auth)/.test(url.pathname), { timeout: 45_000 });
 }
 
 export interface SignedIn {
   person: Person;
   context: BrowserContext;
+  /** Closes the browser, after deleting what a run made on a hosted service. */
+  close: () => Promise<void>;
 }
 
 export async function signedIn(browser: Browser, label?: string): Promise<SignedIn> {
-  const person = await createPerson(browser, label);
+  const hosted = HOST && hostedPerson(label);
+  const person = hosted ?? (await createPerson(browser, label));
   const context = await newContext(browser);
+  if (hosted) recordCreated(context);
   const page = await context.newPage();
   await signIn(page, person);
   await page.close();
-  return { person, context };
+  const close = async () => {
+    try {
+      if (hosted) await deleteCreated(await context.newPage(), hosted, requestAs);
+    } finally {
+      await context.close();
+    }
+  };
+  return { person, context, close };
 }
 
 /**
@@ -167,7 +283,7 @@ export async function settled(page: Page) {
         quiet = answered && !pending.get(page)?.size ? quiet + 1 : 0;
         return quiet;
       },
-      { intervals: [100], timeout: 20_000, message: "the page never stopped using the pod" },
+      { intervals: [100], timeout: 45_000, message: "the page never stopped using the pod" },
     )
     .toBeGreaterThan(6);
 }
@@ -193,7 +309,7 @@ export const test = base.extend<{ page: Page }, { me: SignedIn }>({
     async ({ browser }, use) => {
       const me = await signedIn(browser);
       await use(me);
-      await me.context.close();
+      await me.close();
     },
     { scope: "worker" },
   ],
@@ -202,7 +318,15 @@ export const test = base.extend<{ page: Page }, { me: SignedIn }>({
     const problems = pageErrors;
     problems.length = 0;
     page.on("response", (response) => {
-      if ([401, 403].includes(response.status()) && response.url().startsWith(me.person.storage))
+      // A stranger's question, asked on purpose: whether a private name can be seen on an ACP pod,
+      // and which folder above the WebID is the pod when its profile does not say (CSS 8).
+      const request = response.request();
+      const asStranger = request.method() === "HEAD" && !request.headers().authorization;
+      if (
+        [401, 403].includes(response.status()) &&
+        response.url().startsWith(me.person.storage) &&
+        !asStranger
+      )
         problems.push(`${response.status()} ${response.request().method()} ${response.url()}`);
     });
     await use(page);

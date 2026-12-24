@@ -2,7 +2,7 @@
 import type { LinkTarget, StorageClient } from "@jeswr/storage-client";
 import { StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
-import { describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   type AudienceResult,
   checkAudienceWithin,
@@ -14,6 +14,15 @@ import {
   isOwnerOnlyConflictError,
 } from "./index.js";
 import { ACL, ACP } from "./rdf.js";
+
+// What the public gets from a name that does not exist in the pod: refused, as nothing above the
+// pod is open to it.
+beforeEach(() => {
+  vi.stubGlobal("fetch", async () => new Response(null, { status: 401 }));
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 const ROOT = "https://pod.example/alice/";
 const FOLDER = `${ROOT}private/`;

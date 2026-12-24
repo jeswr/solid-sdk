@@ -1,6 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
 // Presentations shared between two real accounts on the live server.
+
 import { type Locator, type Page, test } from "@playwright/test";
+import { markKnownGap } from "./known-gaps";
 import { expect, pageErrors, type SignedIn, settled, signedIn } from "./people";
 
 const PICTURE = Buffer.from(
@@ -8,6 +10,7 @@ const PICTURE = Buffer.from(
   "base64",
 );
 /** No page in a journey may throw. Refusals are not failures here: a shared link starts with one. */
+test.beforeEach(() => markKnownGap(test.info()));
 test.afterEach(() => expect(pageErrors.splice(0)).toEqual([]));
 
 let alice: SignedIn;

@@ -1,9 +1,12 @@
 // AUTHORED-BY Claude Opus 5.6
 // Forms on a real server: who can answer, who can read the answers, and what closing a form stops.
+
 import { type Page, test } from "@playwright/test";
+import { markKnownGap } from "./known-gaps";
 import { expect, newContext, pageErrors, type SignedIn, settled, signedIn } from "./people";
 
 /** No page in a journey may throw. Refusals are not failures here: they are what is tested. */
+test.beforeEach(() => markKnownGap(test.info()));
 test.afterEach(() => expect(pageErrors.splice(0)).toEqual([]));
 
 const TITLE = "Swap day";

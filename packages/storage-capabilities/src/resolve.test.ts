@@ -699,16 +699,21 @@ describe("validation and failures", () => {
     "https://other.example/description",
     "http://pod.example/description",
     "https://pod.example:444/description",
-  ])("refuses foreign Solid description %s before GET", async (target) => {
+  ])("never reads foreign Solid description %s: the storage counts as having none", async (target) => {
     const { fetch, options } = setup();
     options.seedHeaders = new Headers({
       Link: `<${target}>; rel="${SOLID.storageDescription}", ${ROOT_LINK}`,
     });
-    fetch.mockResolvedValueOnce(rdf());
-    await expect(resolveStorageDescription(ROOT, options)).rejects.toMatchObject({
-      code: "root-mismatch",
-      url: target,
+    // CSS with a hostname per pod links one description on its own hostname; every such pod failed.
+    const found = await resolveStorageDescription(ROOT, options);
+    expect(found).toMatchObject({
+      root: ROOT,
+      descriptionUrl: null,
+      services: [],
+      sources: ["probe"],
+      evidence: ["foreign-description-ignored"],
     });
+    expect(await resolveStorageDescription(ROOT, options)).toEqual(found);
     expect(fetch).not.toHaveBeenCalled();
   });
 

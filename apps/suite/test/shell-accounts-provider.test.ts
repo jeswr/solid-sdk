@@ -1265,7 +1265,10 @@ describe("several accounts from one backend (SH-03)", () => {
     await act(async () => {
       await accounts.reauth();
     });
-    expect(m.signIn).toHaveBeenLastCalledWith({ webId: three.webId }, undefined);
+    expect(m.signIn).toHaveBeenLastCalledWith(
+      { webId: three.webId },
+      { chooseStorage: expect.any(Function) },
+    );
     expect(accounts.status).toBe("ready");
     expect(accounts.active?.id).toBe(three.id);
     expect(accounts.isSignedInAccount?.(one.id)).toBe(false);

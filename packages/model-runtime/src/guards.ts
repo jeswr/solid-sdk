@@ -98,8 +98,11 @@ export function isXsdName(value: string, kind: "Name" | "NCName" | "NMTOKEN"): b
  * The closed string patterns with a reviewed runtime projection. `upper-alpha-3` is
  * the projection of exactly the SHACL `sh:pattern "^[A-Z]{3}$"` (the ISO 4217 alphabetic
  * currency-code SHAPE; membership in the ISO list is domain policy, not checked here).
+ * `time-of-day` is a 24-hour clock time in hours and minutes, `00:00` to `23:59`, the projection
+ * of exactly `^([01][0-9]|2[0-3]):[0-5][0-9]$`, with or without a group around the whole.
  */
-export type StringPattern = "upper-alpha-3";
+export const STRING_PATTERNS = ["upper-alpha-3", "time-of-day"] as const;
+export type StringPattern = (typeof STRING_PATTERNS)[number];
 
 /** True for exactly three ASCII uppercase letters (`A`–`Z`), nothing else. */
 export function isUpperAlpha3(value: unknown): value is string {
@@ -111,9 +114,18 @@ export function isUpperAlpha3(value: unknown): value is string {
   return true;
 }
 
+/** True for exactly `HH:MM` on a 24-hour clock, in ASCII digits, nothing else. */
+export function isTimeOfDay(value: unknown): value is string {
+  if (typeof value !== "string" || value.length !== 5 || value[2] !== ":") return false;
+  const digit = (i: number) => value.charCodeAt(i) - 0x30;
+  if (![0, 1, 3, 4].every((i) => digit(i) >= 0 && digit(i) <= 9)) return false;
+  return digit(0) * 10 + digit(1) < 24 && digit(3) < 6;
+}
+
 /** Apply a closed {@link StringPattern} to a string value. Unknown patterns fail closed. */
 export function matchesStringPattern(pattern: StringPattern, value: string): boolean {
-  return pattern === "upper-alpha-3" ? isUpperAlpha3(value) : false;
+  if (pattern === "upper-alpha-3") return isUpperAlpha3(value);
+  return pattern === "time-of-day" ? isTimeOfDay(value) : false;
 }
 
 /** Validate both the resource and its derived subject, preserving lexical identity. */

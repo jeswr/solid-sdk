@@ -21,9 +21,9 @@ export type Audience =
 const CHECK_TIMEOUT_MS = 20_000;
 /** Access is asked of the pod each time: a cached answer may be from before it changed. */
 const uncached =
-  ({ fetch }: ContainerOwner): typeof globalThis.fetch =>
+  ({ fetch }: ContainerOwner, send = fetch): typeof globalThis.fetch =>
   async (input, init) => {
-    const response = await fetch(input, { ...init, cache: "no-store" }).catch((error) => {
+    const response = await send(input, { ...init, cache: "no-store" }).catch((error) => {
       failures.set(fetch, failuresOf(fetch) + 1);
       throw error;
     });
@@ -79,6 +79,8 @@ async function inspect(
       storage: await open(owner, signal),
       url,
       ownerWebId: owner.webId,
+      // Asked as a stranger, on ACP pods: no answer to it is a failed check like any other.
+      publicFetch: uncached(owner, (input, init) => globalThis.fetch(input, init)),
       signal,
     });
     const audience: Audience = result.private ? { state: "private" } : readersOf(result.reasons);
