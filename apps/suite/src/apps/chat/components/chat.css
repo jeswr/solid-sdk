@@ -375,6 +375,10 @@
   min-width: 0;
   align-items: center;
 }
+/* One's own avatar is not a button: without this it sits on the line of text, lower than the rest. */
+.chat-members li {
+  display: flex;
+}
 .chat-timeline-frame {
   position: relative;
   display: flex;
@@ -572,6 +576,13 @@
   padding-inline-start: var(--space-5);
   margin-block: var(--space-1);
   white-space: normal;
+}
+/* The page's reset takes the markers off every list. */
+.chat-message-text ul {
+  list-style: disc;
+}
+.chat-message-text ol {
+  list-style: decimal;
 }
 .chat-deleted {
   color: var(--foreground-muted);

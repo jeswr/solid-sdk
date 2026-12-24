@@ -595,15 +595,20 @@ export function useDraft(url: string) {
   return [draft, (text: string) => local.setDraft(url, text)] as const;
 }
 export function useSend(url: string) {
-  const chat = useChat();
-  return {
-    status: "ready" as const,
-    data: chat.outbox.filter((item) => item.room === url),
-    error: undefined,
-    retry: chat.retrySend,
-    discard: chat.discard,
-    send: (text: string, inReplyTo?: string) => chat.send(url, text, inReplyTo),
-  };
+  const { outbox, send, retrySend, discard } = useChat();
+  // One list until the queue changes: the timeline works out its rows again for a new one.
+  const data = useMemo(() => outbox.filter((item) => item.room === url), [outbox, url]);
+  return useMemo(
+    () => ({
+      status: "ready" as const,
+      data,
+      error: undefined,
+      retry: retrySend,
+      discard,
+      send: (text: string, inReplyTo?: string) => send(url, text, inReplyTo),
+    }),
+    [data, url, send, retrySend, discard],
+  );
 }
 /**
  * Unread counts and latest messages for the conversation list. One read of each room's last seven
