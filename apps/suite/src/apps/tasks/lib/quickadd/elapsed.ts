@@ -35,8 +35,10 @@ const units = [
 ] as const;
 
 // Shared with reminder masking so worded and compound durations stay intact.
-const durationUnit = `${amount}\\s*(?:${units.map(([unit]) => unit).join("|")})(?=\\d|\\b)`;
-export const durationPattern = `${durationUnit}(?:\\s*,?\\s*(?:and\\s*)?${durationUnit})*`;
+// Each text has one way to match: "and" is never "an" with the unit "d", and the space around a
+// comma belongs to one part. Otherwise a long title takes twice as long with every word.
+const durationUnit = `(?!and\\b)${amount}\\s*(?:${units.map(([unit]) => unit).join("|")})(?=\\d|\\b)`;
+export const durationPattern = `${durationUnit}(?:\\s*(?:,\\s*)?(?:and\\s*)?${durationUnit})*`;
 
 /** Resolve chrono-recognised elapsed phrases without host-local Date setters. */
 export function elapsedInstant(text: string, now: Date): Date {
