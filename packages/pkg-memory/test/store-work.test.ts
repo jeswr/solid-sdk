@@ -83,11 +83,15 @@ describe("saving one fact beside many", () => {
     );
   });
 
-  it("isn't misled by a port that hands out the same buffer again", async () => {
+  it.each([
+    ["Uint8Array", (bytes: Uint8Array) => new Uint8Array(bytes)],
+    // A Node buffer's slice() is a view of the same bytes, not a copy.
+    ["Buffer", (bytes: Uint8Array) => Buffer.from(bytes)],
+  ])("isn't misled by a port that hands out the same %s again", async (_, own) => {
     const { pod, store } = setup();
     const [first] = await store.put(await batch("stored", 1));
     const { body: original, ...head } = await pod.read(first as string);
-    const buffer = original.slice();
+    const buffer = own(original);
     const read = pod.read;
     pod.read = async (url) => (url === first ? { ...head, body: buffer } : read(url));
     const write = pod.write;
@@ -96,5 +100,52 @@ describe("saving one fact beside many", () => {
       return write(url, ...rest);
     };
     await expect(store.put(await batch("next", 1))).rejects.toThrow("No nanopublications");
+  });
+
+  it("keeps the bytes it parsed, though the port changes its buffer meanwhile", async () => {
+    const { pod, store } = setup();
+    const [first] = await store.put(await batch("stored", 1));
+    const { body: buffer, ...head } = await pod.read(first as string);
+    const next = await batch("next", 1);
+    const read = pod.read;
+    pod.read = async (url) => (url === first ? { ...head, body: buffer } : read(url));
+    const parse = vi
+      .mocked(rdf.parseReferenceRdf)
+      .getMockImplementation() as typeof rdf.parseReferenceRdf;
+    vi.mocked(rdf.parseReferenceRdf).mockImplementation((body, ...rest) => {
+      const parsed = parse(body, ...rest);
+      if (body.includes("stored-0@")) buffer.fill(32);
+      return parsed;
+    });
+    try {
+      await expect(store.put(next)).rejects.toThrow("No nanopublications");
+    } finally {
+      vi.mocked(rdf.parseReferenceRdf).mockImplementation(parse);
+    }
+  });
+
+  it("notices when a graph a batch left out gains another resource's statements", async () => {
+    const { pod, store } = setup();
+    const id = (n: number) => `urn:uuid:0000000${n}-0000-4000-8000-000000000000`;
+    const sources = ids.pkgId("batch", "b", "sources");
+    const resource = (n: number, batchId: string, provenance = `urn:example:provenance:${n}`) => `
+      @prefix np: <${rdf.NS.np}> . @prefix pkg: <${rdf.NS.pkg}> . @prefix prov: <${rdf.NS.prov}> .
+      <${id(n)}> { <${id(n)}> a np:Nanopublication ; np:hasAssertion <urn:example:fact:${n}> ;
+        np:hasProvenance <${provenance}> ; np:hasPublicationInfo <urn:example:info:${n}> . }
+      <urn:example:info:${n}> { <${id(n)}> pkg:batch "${batchId}" ;
+        <http://purl.org/dc/terms/identifier> "${n}" ; prov:wasAttributedTo <https://example.org/a> ;
+        prov:generatedAtTime "2026-10-25T12:00:00+00:00"^^<${rdf.NS.xsd}dateTime> . }
+      <${provenance}> { <urn:example:fact:${n}> pkg:epistemicStatus pkg:SelfReportedExplicit ;
+        pkg:validityStatus pkg:Current ; prov:wasAttributedTo <${options.owner}> . }
+      <urn:example:fact:${n}> { <urn:example:s> <urn:example:p> "${n}" . }`;
+    const seed = (n: number, trig: string) =>
+      pod.write(store.url(id(n)), new TextEncoder().encode(trig), "application/trig", {});
+    await seed(1, resource(1, "b"));
+    await seed(2, resource(2, "b"));
+    // Its provenance graph has the name of batch b's missing sources graph.
+    await seed(3, resource(3, "other", sources));
+    await expect(store.list()).resolves.toMatchObject({ nanopubs: { length: 3 } });
+    await seed(4, resource(4, "b"));
+    await expect(store.list()).rejects.toThrow("Conflicting blank-node references");
   });
 });

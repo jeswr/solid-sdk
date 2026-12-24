@@ -157,11 +157,12 @@ export class NanopubStore {
       throw new Error("Unsupported nanopublication media type");
     const before = checked?.get(id);
     if (before && equalBytes(before.body, result.body)) return before;
-    const value = await parseNanopublications(decode(result.body));
+    // A copy, before anything waits: the port may reuse its buffer.
+    const body = new Uint8Array(result.body);
+    const value = await parseNanopublications(decode(body));
     if (value.nanopubs.length !== 1 || value.nanopubs[0]?.id !== id)
       throw new Error("Nanopublication resource identity mismatch");
-    // A copy: the port may reuse its buffer.
-    const loaded = { body: result.body.slice(), value, graphs: new SharedGraphs(value.dataset) };
+    const loaded = { body, value, graphs: new SharedGraphs(value.dataset) };
     checked?.set(id, loaded);
     return loaded;
   }
@@ -389,8 +390,8 @@ interface Checked {
 }
 
 /**
- * Identities of a dataset's shared graphs, each worked out once. Ask only for graphs that no
- * longer change. Every resource of a batch repeats the batch's graphs, so working these out
+ * Identities of a dataset's shared graphs, each worked out once; `forget` a graph that gains
+ * statements. Every resource of a batch repeats the batch's graphs, so working these out
  * for each comparison made one save take seconds with some 80 facts stored.
  */
 class SharedGraphs {
@@ -398,6 +399,11 @@ class SharedGraphs {
   private readonly joined = new Map<string, { id: string; labels: Map<string, string> }>();
 
   constructor(private readonly dataset: DatasetCore) {}
+
+  /** A batch's missing graph can still gain statements: another resource may use its name. */
+  forget(name: string): void {
+    if (this.single.delete(name)) this.joined.clear();
+  }
 
   /** The identity of one graph; "" when it is empty. */
   one(name: string): { id: string; blank: boolean } {
@@ -439,7 +445,7 @@ class SharedGraphs {
 /** Nanopublications joined into one dataset, each matched against all the graphs before it. */
 class MergedNanopublications {
   readonly collection: Nanopublications = { dataset: new Store(), nanopubs: [] };
-  /** Identity of each shared graph in the collection. Its quads never change afterwards. */
+  /** Identity of each shared graph in the collection. */
   private readonly shared = new Map<string, string>();
   private readonly retained = new SharedGraphs(this.collection.dataset);
   /** Graph names with statements in the collection. */
@@ -496,6 +502,7 @@ class MergedNanopublications {
           df.quad(remap(quad.subject), quad.predicate, remap(quad.object), remap(quad.graph)),
         );
         this.present.add(quad.graph.value);
+        this.retained.forget(quad.graph.value);
       }
     for (const name of sharedNames) this.shared.set(name, resultGraphs.one(name).id);
     for (const name of privateNames) {
