@@ -1,10 +1,12 @@
 /* AUTHORED-BY Claude Opus 5.6 */
+/* AUTHORED-BY GPT-6.3 Astra */
 .con-scan {
   display: grid;
   gap: var(--space-4);
   min-width: 0;
 }
-.con-scan p {
+.con-scan p,
+.con-scan-known {
   overflow-wrap: anywhere;
 }
 /* The Wallet's camera, which its own styles don't reach here. */
@@ -23,6 +25,11 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-3);
+}
+.con-scan button {
+  min-height: 44px;
+  height: auto;
+  white-space: normal;
 }
 .con-scan-photo {
   position: relative;
@@ -50,6 +57,9 @@
 .con-scan-photo input {
   position: absolute;
   inset: 0;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
   opacity: 0;
   cursor: pointer;
 }
@@ -68,7 +78,9 @@
   font-weight: 600;
 }
 .con-scan-known li a {
-  display: block;
+  display: flex;
+  align-items: center;
+  min-height: 44px;
   padding-block: var(--space-2);
   text-decoration: underline;
 }

@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { Button, Toaster, toast } from "@jeswr/suite-ui";
 import { X } from "lucide-react";
@@ -51,7 +52,7 @@ function MigrationBanner() {
             .then(({ moved, failed }) => {
               toast(
                 failed
-                  ? `${moved} moved. ${failed} could not be moved; their originals are safe. Try those again.`
+                  ? `${moved} moved. We couldn't move ${failed}. The originals are safe. Try again.`
                   : moved === 1
                     ? "1 contact moved into your address book."
                     : `${moved} contacts moved into your address book.`,
@@ -67,7 +68,7 @@ function MigrationBanner() {
       <button
         type="button"
         className="con-icon"
-        aria-label="Dismiss migration banner"
+        aria-label="Dismiss this message"
         onClick={() => setDismissed(true)}
       >
         <X size={16} aria-hidden="true" />
@@ -338,7 +339,7 @@ function ContactsChrome({ children }: { children: ReactNode }) {
     forget();
     // Another search: its first Enter keeps to the matches.
     if (text.trim() !== entered.current) entered.current = "";
-    if (text.trim() === sought) return;
+    if (text.trim() === written.current) return;
     const write = () => {
       unwritten.current = undefined;
       searchFor(text, true);

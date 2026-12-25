@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { safeHttpIri } from "@jeswr/rdf-serialize";
 import {
@@ -31,14 +32,12 @@ import {
   Phone,
   Printer,
   Share2,
-  ShieldCheck,
   Star,
   Trash2,
 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { hasApp } from "@/lib/left-out-apps";
-import { encodeRef } from "@/lib/refs";
 import { usePodSessionState } from "@/lib/session/pod-session";
 import { kindName, type PointField, pointKind, pointTypes } from "../lib/points";
 import { useContact, useContactMutations, useStarred } from "../state/contacts-context";
@@ -61,6 +60,7 @@ import { ContactLoadError } from "./contact-load-error";
 import { ContactProfile } from "./contact-profile";
 import { ContactRecent } from "./contact-recent";
 import { ContactShare } from "./contact-share";
+import { ContactSharing } from "./contact-sharing";
 import { ContactAvatar } from "./contacts-list";
 
 function CopyButton({ value, label }: { value: string; label: string }) {
@@ -116,7 +116,7 @@ export function ContactDetail({
   // looked and when (a tracking beacon). It loads only after the person asks (review L8).
   const [shownPhoto, setShownPhoto] = useState<string>();
   const [failedPhoto, setFailedPhoto] = useState<string>();
-  const [sharing, setSharing] = useState(false);
+  const [sharing, setSharing] = useState<string>();
   const more = useRef<HTMLButtonElement>(null);
   const back = useRef<HTMLButtonElement>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Selecting a different contact moves focus to its Back control.
@@ -168,7 +168,7 @@ export function ContactDetail({
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <DropdownMenuItem onSelect={() => setSharing(true)}>
+                <DropdownMenuItem onSelect={() => setSharing(person.url)}>
                   <Share2 aria-hidden="true" />
                   Share…
                 </DropdownMenuItem>
@@ -198,10 +198,10 @@ export function ContactDetail({
           </div>
         )}
       </div>
-      {person && sharing && (
+      {person && sharing === person.url && (
         <ContactShare
           data={person.data}
-          onClose={() => setSharing(false)}
+          onClose={() => setSharing(undefined)}
           // The menu item that opened it has gone.
           onCloseAutoFocus={(event) => {
             event.preventDefault();
@@ -405,20 +405,21 @@ export function ContactDetail({
                   );
                 })}
                 {webId && (
-                  <ContactProfile webId={webId} contactName={person.data.name} onOpen={used} />
+                  <ContactProfile
+                    key={`profile:${webId}`}
+                    webId={webId}
+                    contactName={person.data.name}
+                    contactUrl={person.url}
+                    onOpen={used}
+                  />
                 )}
-                {webId && !own && (
-                  <Link
-                    className="con-sharing"
-                    href={`/permissions/a/${encodeRef(webId)}`}
-                    prefetch={false}
-                  >
-                    <ShieldCheck size={18} aria-hidden="true" />
-                    <span>
-                      <span className="con-point-text">What you share with {person.data.name}</span>
-                      <span className="con-point-meta">See it or stop sharing in Permissions</span>
-                    </span>
-                  </Link>
+                {webId && !own && session.status === "ready" && hasApp("permissions") && (
+                  <ContactSharing
+                    key={webId}
+                    session={session.session}
+                    name={person.data.name}
+                    webId={webId}
+                  />
                 )}
               </div>
               {person.data.note && (

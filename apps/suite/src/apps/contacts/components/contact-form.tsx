@@ -1,8 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { zodResolver } from "@hookform/resolvers/zod";
+import { classifyError } from "@jeswr/suite-sdk/errors";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -26,8 +28,9 @@ import {
 import { Link2, Plus, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
 import { type FieldErrors, type FieldPath, useFieldArray, useForm } from "react-hook-form";
+import { usePodSessionState } from "@/lib/session/pod-session";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import {
   type ContactFormValues,
@@ -41,6 +44,7 @@ import {
 import { duplicateContacts } from "../lib/import-export";
 import type { ContactData, Snapshot } from "../lib/model";
 import { isStoredPhoto } from "../lib/model/photo";
+import { rootCause } from "../lib/model/transport";
 import type { PhoneRegion } from "../lib/phone";
 import { firstTypes, newTypes, type PointField } from "../lib/points";
 import { profileAdditions } from "../lib/profile-contact";
@@ -55,6 +59,7 @@ import {
   displayPhone,
   encodeContactRef,
 } from "../state/data";
+import { IntentRefusedError } from "../state/intents";
 import { clearScanned, scanned } from "../state/scanned";
 import { BirthdayField } from "./birthday-field";
 import { ContactLoadError } from "./contact-load-error";
@@ -64,21 +69,31 @@ import { ownRegion, ProfileFill } from "./contact-profile";
 import { NewLabelField } from "./new-label-field";
 import { PointKindSelect } from "./point-kind";
 
+// Moving focus off the field can put the bar below the finger before the click arrives.
+function keepKeyboard(event: MouseEvent<HTMLButtonElement>) {
+  if (event.button === 0 && document.documentElement.hasAttribute("data-phone-keyboard"))
+    event.preventDefault();
+}
+
 export function ContactEditor({ contactRef }: { contactRef?: string }) {
   const state = useContact(contactRef ?? "");
   const params = useSearchParams();
   // A contact read from a code starts the form. It is kept until the form is left for good.
-  const [handed] = useState(() => (contactRef ? undefined : scanned()));
+  const session = usePodSessionState();
+  const [source] = useState(() =>
+    !contactRef && session.status === "ready" ? session.session : undefined,
+  );
+  const [handed] = useState(() => source && scanned(source));
   const leaving = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => {
     // React's rehearsal of effects in development comes straight back.
     clearTimeout(leaving.current);
     return () => {
       leaving.current = setTimeout(() => {
-        if (handed && scanned() === handed) clearScanned();
+        if (source && handed && scanned(source) === handed) clearScanned(source);
       });
     };
-  }, [handed]);
+  }, [source, handed]);
   // Once a form is open it stays, with what was typed, whatever a later refresh brings.
   const open = useRef<{ ref: string | undefined; bookUrl: string; person?: Person }>(undefined);
   const shown = open.current?.ref === contactRef ? open.current : undefined;
@@ -428,7 +443,13 @@ function ContactDraft({
         if (mounted.current) setConflict({ error, mine: patch });
         return;
       }
-      problem ||= "Your changes aren't saved yet. They are still here, so you can try again.";
+      // A write to several documents can report which ones succeeded around the refusal.
+      const cause = rootCause(error);
+      if (classifyError(cause instanceof IntentRefusedError ? cause.cause : cause) === "forbidden")
+        problem = problem
+          ? "The contact is saved. You don't have access to change its labels."
+          : "You don't have access to save these changes. Your edits are still here.";
+      else problem ||= "Your changes aren't saved yet. They are still here, so you can try again.";
     } finally {
       submitting.current = false;
       if (!mounted.current) tidyPhotos();
@@ -874,22 +895,26 @@ function ContactDraft({
             )}
             <NewLabelField onAdd={addLabel} />
           </fieldset>
-          <div className="con-form-actions">
-            <Button type="submit" aria-disabled={form.formState.isSubmitting}>
+          <div className="con-form-actions" data-form-actions>
+            {deleted ? (
+              <p role="alert">
+                This contact was deleted, so your changes can't be saved. Copy anything you want to
+                keep before you leave.
+              </p>
+            ) : (
+              errors.root && <p role="alert">{errors.root.message}</p>
+            )}
+            <Button
+              type="submit"
+              onMouseDown={keepKeyboard}
+              aria-disabled={form.formState.isSubmitting}
+            >
               {form.formState.isSubmitting ? "Saving…" : "Save contact"}
             </Button>
-            <Button variant="outline" type="button" onClick={cancel}>
+            <Button variant="outline" type="button" onMouseDown={keepKeyboard} onClick={cancel}>
               Cancel
             </Button>
           </div>
-          {deleted ? (
-            <p role="alert">
-              This contact was deleted, so your changes can't be saved. Copy anything you want to
-              keep before you leave.
-            </p>
-          ) : (
-            errors.root && <p role="alert">{errors.root.message}</p>
-          )}
         </form>
       </Form>
       <AlertDialog

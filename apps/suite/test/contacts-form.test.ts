@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3 Astra
 import { createElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, click, h, mount } from "./drive-ui-dom";
@@ -41,8 +42,13 @@ vi.mock("../src/apps/contacts/state/contacts-context", () => ({
 }));
 
 import { ContactEditor } from "../src/apps/contacts/components/contact-form";
-import type { ContactData } from "../src/apps/contacts/lib/model";
+import {
+  type ContactData,
+  ContactsWriteError,
+  PartialWriteError,
+} from "../src/apps/contacts/lib/model";
 import { EditConflictError } from "../src/apps/contacts/state/controller";
+import { IntentRefusedError } from "../src/apps/contacts/state/intents";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -115,11 +121,23 @@ it.each([375, 1280])("focuses appended errors in visual order at %spx", async (w
 
   await submit(view.form);
   expect(view.form.querySelector(".con-form-summary")?.textContent).toBe("3 fields need attention");
+  // The account now comes before the other details it can fill in.
+  expect(
+    [...view.form.querySelectorAll<HTMLInputElement>('input[aria-invalid="true"]')].map(
+      (field) => field.name,
+    ),
+  ).toEqual(["webId", "emails.1.value", "phones.1.value"]);
+  expect(document.activeElement).toBe(view.field("webId"));
+  await fill(view.field("webId"), "https://draft.example/card#me");
+  await submit(view.form);
+  expect(view.form.querySelector(".con-form-summary")?.textContent).toBe("2 fields need attention");
   expect(document.activeElement).toBe(view.field("emails.1.value"));
   await fill(view.field("emails.1.value"), "draft@example.org");
   await submit(view.form);
+  expect(view.form.querySelector(".con-form-summary")?.textContent).toBe("1 field needs attention");
   expect(document.activeElement).toBe(view.field("phones.1.value"));
   await fill(view.field("phones.1.value"), "+1 202 555 0193");
+  await fill(view.field("webId"), "broken");
   await submit(view.form);
   expect(document.activeElement).toBe(view.field("webId"));
   expect(mutations.create).not.toHaveBeenCalled();
@@ -428,6 +446,74 @@ it("stays open with what was typed when an edit fails to save, and saves it on t
     { name: "Mira Vance" },
     { name: "Mira", note: "Old" },
   );
+  expect(replace).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the phone keyboard up until a tap on Save or Cancel completes", async () => {
+  const view = await editor(375);
+  await fill(view.field("name"), "Robin Dale");
+  const press = (name: string) =>
+    view
+      .button(name)
+      .dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+  expect(press("Save contact")).toBe(true);
+  document.documentElement.setAttribute("data-phone-keyboard", "");
+  try {
+    expect(press("Cancel")).toBe(false);
+    expect(press("Save contact")).toBe(false);
+    await click(view.button("Save contact"));
+    await settled();
+    expect(mutations.create).toHaveBeenCalledTimes(1);
+    expect(replace).toHaveBeenCalledTimes(1);
+  } finally {
+    document.documentElement.removeAttribute("data-phone-keyboard");
+  }
+});
+
+it("explains which save was refused beside Save and keeps the contact and labels for retry", async () => {
+  env.groups = [{ url: `${BOOK}groups/family.ttl`, data: { name: "Family", members: [] } }];
+  const view = await editor(375);
+  await fill(view.field("name"), "Mira");
+  await fill(view.field("note"), "Keeping this");
+  const label = view.form.querySelector<HTMLInputElement>('[type="checkbox"]') as HTMLInputElement;
+  await act(async () => label.click());
+  const message = () => view.form.querySelector('[data-form-actions] [role="alert"]')?.textContent;
+  mutations.create.mockRejectedValueOnce({ status: 403 });
+  await submit(view.form);
+  expect(message()).toContain("You don't have access to save these changes");
+  expect(view.field("note").value).toBe("Keeping this");
+  expect(replace).not.toHaveBeenCalled();
+  mutations.setLabel.mockRejectedValueOnce({ status: 403 });
+  await submit(view.form);
+  expect(message()).toContain("The contact is saved. You don't have access to change its labels.");
+  expect(label.checked).toBe(true);
+  expect(view.field("name").value).toBe("Mira");
+  expect(replace).not.toHaveBeenCalled();
+  mutations.setLabel.mockResolvedValueOnce(undefined);
+  await submit(view.form);
+  expect(mutations.create).toHaveBeenCalledTimes(2);
+  expect(mutations.setLabel).toHaveBeenCalledTimes(2);
+  expect(replace).toHaveBeenCalledTimes(1);
+});
+
+it("keeps a draft when a refusal is reported before or part-way through saving the contact", async () => {
+  const view = await editor(1280);
+  await fill(view.field("name"), "Mira");
+  await fill(view.field("note"), "Keep this draft");
+  const denied = new ContactsWriteError(403, `${BOOK}people.ttl`, null);
+  for (const error of [
+    new IntentRefusedError("Mira", "create", "you don't have permission.", denied),
+    new PartialWriteError([`${BOOK}people/mira.ttl`], denied),
+  ]) {
+    mutations.create.mockRejectedValueOnce(error);
+    await submit(view.form);
+    expect(alert(view)).toContain("You don't have access to save these changes.");
+    expect(view.field("note").value).toBe("Keep this draft");
+    expect(replace).not.toHaveBeenCalled();
+  }
+  await submit(view.form);
+  expect(mutations.create).toHaveBeenCalledTimes(3);
+  expect(new Set(mutations.create.mock.calls.map(([, url]) => url)).size).toBe(1);
   expect(replace).toHaveBeenCalledTimes(1);
 });
 

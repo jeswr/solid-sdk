@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { expect, type Page, test as story } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
 import {
@@ -135,6 +136,11 @@ story.describe("with the demo's story", () => {
       "href",
       /^\/chat\//,
     );
+    const search = recent.getByRole("link", { name: "See all mail with Carol Wilder" });
+    const link = new URL((await search.getAttribute("href")) as string, page.url());
+    expect(link.pathname).toBe("/mail/search");
+    expect(link.searchParams.get("q")).toContain('from:"carol.wilder@example.org"');
+    expect(link.searchParams.get("q")).toContain('to:"carol.wilder@example.org"');
     const mail = recent.getByRole("link", { name: /waffle/ });
     await expect(mail).toHaveAttribute("href", /^\/mail\//);
     await accessible(page);

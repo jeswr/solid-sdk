@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   Button,
@@ -15,6 +16,7 @@ import { useRouter } from "next/navigation";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { Found } from "@/apps/wallet/lib/code-engine";
 import { nativeTarget } from "@/components/native-offline-notice";
+import { usePodSessionState } from "@/lib/session/pod-session";
 import { phoneRegion } from "../lib/form-schema";
 import { count } from "../lib/import-export";
 import type { ContactData } from "../lib/model";
@@ -52,6 +54,7 @@ const liveCamera = () =>
 /** Adds a person from the code on their phone, badge or business card. */
 export function ContactScan() {
   const router = useRouter();
+  const session = usePodSessionState();
   const state = useAddressBook();
   const [wide, setWide] = useState<boolean>();
   const [camera, setCamera] = useState<Reader>();
@@ -77,14 +80,14 @@ export function ContactScan() {
   }, []);
   /** The button just used is gone, so the keyboard carries on from here. */
   const refocus = () => requestAnimationFrame(() => region.current?.focus());
-  /** Every message comes through here, and the Wallet's own name the Wallet. */
   const fail = (message: string) => {
     setCamera(undefined);
-    setProblem(message.replace(/\bWallet\b/g, "Contacts"));
+    setProblem(message);
     refocus();
   };
   const fill = ({ data, more }: { data: ContactData; more: number }) => {
-    handScanned(data);
+    if (session.status !== "ready" || session.session.active?.() === false) return;
+    handScanned(session.session, data);
     if (more)
       toast("Only the first person was read", {
         description: `The code holds ${count(more, "other person", "other people")} too.`,
@@ -192,7 +195,11 @@ export function ContactScan() {
       <ul>
         {known.slice(0, MAX_KNOWN).map(({ url, data }) => (
           <li key={url}>
-            <Link href={`/contacts/c/${encodeContactRef(state.bookUrl, url)}`} replace>
+            <Link
+              href={`/contacts/c/${encodeContactRef(state.bookUrl, url)}`}
+              prefetch={false}
+              replace
+            >
               {data.name || "Unnamed contact"}
             </Link>
           </li>
@@ -228,6 +235,7 @@ export function ContactScan() {
     <div className="con-scan" role="group" aria-label={TITLE} ref={region} tabIndex={-1}>
       {camera ? (
         <camera.CodeScanner
+          app="Contacts"
           found={(found) => take(found, camera)}
           failed={fail}
           cancel={() => {

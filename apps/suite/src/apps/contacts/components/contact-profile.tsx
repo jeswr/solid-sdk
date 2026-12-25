@@ -1,12 +1,13 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { isWithinPodScope } from "@jeswr/guarded-fetch";
+import { classifyError } from "@jeswr/suite-sdk/errors";
 import { Button, TypedView, type TypedViewData } from "@jeswr/suite-ui";
-import { OptionalFrom, TermAs, type TermWrapper } from "@rdfjs/wrapper";
-import { ExternalLink, UserRoundSearch } from "lucide-react";
+import { ChevronDown, ChevronUp, ExternalLink, UserRoundSearch } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { cleanName, type Profile, readProfile, shortWebId } from "@/lib/profile/display-name";
 import { usePodSessionState } from "@/lib/session/pod-session";
 import { contactFormDefaults, phoneRegion, secureContactUrl } from "../lib/form-schema";
@@ -18,16 +19,22 @@ import {
   profileContact,
 } from "../lib/profile-contact";
 import { useAddressBook } from "../state/contacts-context";
-import { encodeContactRef, homeCountry } from "../state/data";
+import {
+  birthdayText,
+  displayAddress,
+  displayPhone,
+  encodeContactRef,
+  homeCountry,
+} from "../state/data";
 import { profilePhoto } from "../state/profile-photo";
 import "./contact-profile.css";
 
-const VCARD = "http://www.w3.org/2006/vcard/ns#";
+const DENIED = "You don't have access to this profile.";
 type Lookup =
   | { status: "idle" }
   | { status: "loading" }
   | { status: "found"; profile: TypedViewData; details: ContactData }
-  | { status: "missing" };
+  | { status: "missing" | "forbidden" };
 
 /** The country phone numbers without one are read in here. */
 export const ownRegion = () =>
@@ -43,58 +50,42 @@ export function insideStorage(webId: string, storageUrl: string) {
   return isWithinPodScope(storageUrl, target.href);
 }
 
-function read<T>(value: () => T): T | undefined {
-  try {
-    return value();
-  } catch {
-    // A profile value of an unexpected kind (a link for text, say) is left out.
-    return undefined;
-  }
-}
-
-/** The first literal of a predicate: a link where text belongs is left out. */
-function text(node: TermWrapper, predicate: string) {
-  const term = read(() => OptionalFrom.subjectPredicate(node, predicate, TermAs.term));
-  return term?.termType === "Literal" ? cleanName(term.value) : undefined;
-}
-
-/** An email or phone link stated directly, or as `vcard:value` / `vcard:hasValue` of a node. */
-function point(node: TermWrapper | undefined, scheme: string) {
-  if (!node) return undefined;
-  const terms = [
-    node,
-    ...[`${VCARD}value`, `${VCARD}hasValue`].map((predicate) =>
-      read(() => OptionalFrom.subjectPredicate(node, predicate, TermAs.term)),
-    ),
-  ];
-  const link = terms.find(
-    (term) => term?.termType === "NamedNode" && term.value.startsWith(scheme),
-  );
-  return link && read(() => cleanName(decodeURIComponent(link.value.slice(scheme.length))));
-}
-
-/** The public details a profile states about its owner, as plain bounded text. */
-export function profileSummary(profile: Profile): TypedViewData | undefined {
-  const values = {
-    organization: text(profile, `${VCARD}organization-name`),
-    role: text(profile, `${VCARD}role`) ?? text(profile, `${VCARD}title`),
-    email: point(
-      read(() => profile.hasEmail),
-      "mailto:",
-    ),
-    telephone: point(
-      read(() => profile.hasTelephone),
-      "tel:",
-    ),
-  };
-  const labels = { organization: "Organisation", role: "Role", email: "Email", telephone: "Phone" };
-  const title = read(() => profile.displayName);
-  const properties = (Object.keys(values) as (keyof typeof values)[]).flatMap((key) => {
-    const value = values[key];
-    return value ? [{ key, label: labels[key], values: [value] }] : [];
+/** Show the details the form can actually add. No photo is requested to show this preview. */
+export function profileSummary(
+  profile: Profile,
+  details = profileContact(profile.value, profile.dataset),
+): TypedViewData | undefined {
+  const title = cleanName(details.name) ?? profile.displayName;
+  const properties = [
+    { key: "organization", label: "Organisation", values: [details.organization] },
+    { key: "role", label: "Role", values: [details.jobTitle] },
+    {
+      key: "email",
+      label: "Email",
+      values: details.emails?.map((value) => value.replace(/^mailto:/i, "")),
+    },
+    { key: "telephone", label: "Phone", values: details.phones?.map(displayPhone) },
+    {
+      key: "website",
+      label: "Website",
+      values: details.websites?.map((value) => cleanName(value.replace(/^https?:\/\//i, ""))),
+    },
+    {
+      key: "address",
+      label: "Address",
+      values: details.addresses?.map((address) =>
+        displayAddress(address, homeCountry(navigator.language)),
+      ),
+    },
+    { key: "birthday", label: "Birthday", values: [birthdayText(details)] },
+    { key: "photo", label: "Photo", values: [details.photo && "Available"] },
+  ].flatMap(({ key, label, values }) => {
+    const shown = values?.filter((value): value is string => !!value);
+    return shown?.length ? [{ key, label, values: shown }] : [];
   });
   if (!title && !properties.length) return undefined;
-  return { types: [`${VCARD}Individual`], ...(title ? { title } : {}), properties };
+  // Use the general property list. The contact renderer only shows four fields.
+  return { types: [], title: title ?? "Public profile", properties };
 }
 
 /** Whether the profile holds something the contact lacks. */
@@ -105,6 +96,92 @@ function addsTo(contact: ContactData, details: ContactData) {
   return added.length > 0 || photo !== undefined;
 }
 
+/** A name and account need not identify one card. Only the chosen card goes to the editor. */
+function ProfileTargets({
+  webId,
+  contactName,
+  contactUrl,
+  details,
+}: {
+  webId: string;
+  contactName: string;
+  contactUrl: string;
+  details: ContactData;
+}) {
+  const { data, bookUrl } = useAddressBook();
+  const [choosing, setChoosing] = useState(false);
+  const id = useId();
+  const matches = data.people
+    .filter((person) => person.data.webId === webId && person.data.name === contactName)
+    .map(({ url, data }) => ({ url, data, more: addsTo(data, details) }));
+  // A refresh can remove the open card while its profile is being read.
+  if (!matches.some(({ url }) => url === contactUrl) || !matches.some(({ more }) => more))
+    return null;
+  const edit = (url: string) => `/contacts/c/${encodeContactRef(bookUrl, url)}/edit?fill=profile`;
+  const action = "Add these to the contact";
+  if (matches.length === 1)
+    return (
+      <Link className="con-profile-add" href={edit(contactUrl)} prefetch={false}>
+        {action}
+      </Link>
+    );
+  return (
+    <>
+      <button
+        type="button"
+        className="con-profile-add"
+        aria-expanded={choosing}
+        aria-controls={id}
+        onClick={() => setChoosing(!choosing)}
+      >
+        {action}
+        {choosing ? (
+          <ChevronUp size={16} aria-hidden="true" />
+        ) : (
+          <ChevronDown size={16} aria-hidden="true" />
+        )}
+      </button>
+      <div id={id} className="con-profile-choices" hidden={!choosing}>
+        <p>Which contact would you like to update?</p>
+        <ul>
+          {matches.map(({ url, data, more }, index) => {
+            const detail = [
+              data.organization,
+              data.emails?.[0]?.replace(/^mailto:/i, ""),
+              data.phones?.[0] && displayPhone(data.phones[0]),
+            ]
+              .filter(Boolean)
+              .join(" · ");
+            const label = (
+              <>
+                <span>
+                  {contactName}{" "}
+                  {url === contactUrl ? "(this contact)" : `(${index + 1} of ${matches.length})`}
+                </span>
+                {detail && <span className="con-point-meta">{detail}</span>}
+              </>
+            );
+            return (
+              <li key={url}>
+                {more ? (
+                  <Link href={edit(url)} prefetch={false}>
+                    {label}
+                  </Link>
+                ) : (
+                  <div>
+                    {label}
+                    <span className="con-point-meta">Already up to date</span>
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    </>
+  );
+}
+
 /**
  * The contact's Solid account: a link to the profile and what it says publicly. A profile in
  * the user's own storage is read automatically; one on another site only on request, since
@@ -113,10 +190,12 @@ function addsTo(contact: ContactData, details: ContactData) {
 export function ContactProfile({
   webId,
   contactName,
+  contactUrl,
   onOpen,
 }: {
   webId: string;
   contactName: string;
+  contactUrl: string;
   onOpen(): void;
 }) {
   const session = usePodSessionState();
@@ -133,11 +212,16 @@ export function ContactProfile({
     setLookup({ status: "loading" });
     readProfile(pod, webId)
       .then((read): Lookup => {
-        const profile = profileSummary(read);
+        const details = profileContact(webId, read.dataset);
+        const profile = profileSummary(read, details);
         if (!profile) return { status: "missing" };
-        return { status: "found", profile, details: profileContact(webId, read.dataset) };
+        return { status: "found", profile, details };
       })
-      .catch((): Lookup => ({ status: "missing" }))
+      .catch(
+        (error): Lookup => ({
+          status: classifyError(error) === "forbidden" ? "forbidden" : "missing",
+        }),
+      )
       .then((result) => {
         if (live) setLookup(result);
       });
@@ -146,11 +230,6 @@ export function ContactProfile({
     };
   }, [webId, pod, local, requested]);
   const found = lookup.status === "found" ? lookup.profile : undefined;
-  const { data, bookUrl } = useAddressBook();
-  const person = data.people.find(
-    (other) => other.data.webId === webId && other.data.name === contactName,
-  );
-  const more = lookup.status === "found" && person && addsTo(person.data, lookup.details);
   return (
     <div className="con-profile">
       <a
@@ -166,20 +245,18 @@ export function ContactProfile({
           <span className="con-point-meta">{shortWebId(webId)}</span>
         </span>
       </a>
-      {found && (
+      {lookup.status === "found" && (
         <section className="con-profile-card" aria-label={`Public profile of ${contactName}`}>
-          <TypedView data={found} />
-          {more && (
-            <Link
-              className="con-profile-add"
-              href={`/contacts/c/${encodeContactRef(bookUrl, person.url)}/edit?fill=profile`}
-            >
-              Add these to the contact
-            </Link>
-          )}
+          <TypedView data={lookup.profile} />
+          <ProfileTargets
+            webId={webId}
+            contactName={contactName}
+            contactUrl={contactUrl}
+            details={lookup.details}
+          />
         </section>
       )}
-      {pod && !local && !found && (
+      {pod && (!local || lookup.status === "forbidden" || requested > 0) && !found && (
         <div className="con-profile-lookup">
           <Button
             variant="outline"
@@ -191,11 +268,13 @@ export function ContactProfile({
             {lookup.status === "loading" ? "Loading…" : "Show profile details"}
           </Button>
           <span role="status">
-            {lookup.status === "missing"
-              ? `No public details found at ${shortWebId(webId)}.`
-              : lookup.status === "idle"
-                ? `Asks ${shortWebId(webId)} for their role, email and phone.`
-                : ""}
+            {lookup.status === "forbidden"
+              ? DENIED
+              : lookup.status === "missing"
+                ? `No public details found at ${shortWebId(webId)}.`
+                : lookup.status === "idle"
+                  ? `Asks ${shortWebId(webId)} for their role, email and phone.`
+                  : ""}
           </span>
         </div>
       )}
@@ -224,30 +303,37 @@ export function ProfileFill({
 }) {
   const session = usePodSessionState();
   const pod = session.status === "ready" ? session.session : undefined;
-  const [said, setSaid] = useState<{ account: string; text: string; busy: boolean }>();
-  const latest = useRef({ account, onFound, onPicture });
-  latest.current = { account, onFound, onPicture };
+  // Editing an account and putting it back still cancels the first request.
+  const target = useMemo(() => ({ pod, account }), [pod, account]);
+  const [said, setSaid] = useState<{ target: typeof target; text: string; busy: boolean }>();
+  const latest = useRef({ target, onFound, onPicture });
+  latest.current = { target, onFound, onPicture };
   // The latest press. An answer to an earlier one, or after the form was left, counts for nothing.
   const turn = useRef(0);
-  const shown = said?.account === account ? said : undefined;
+  const shown = said?.target === target ? said : undefined;
   const fill = async () => {
     if (!pod || shown?.busy || !secureContactUrl(account)) return;
     turn.current += 1;
     const mine = turn.current;
     const host = shortWebId(account);
     const say = (text: string, busy = false) => {
-      if (turn.current === mine) setSaid({ account, text, busy });
+      if (turn.current === mine && latest.current.target === target)
+        setSaid({ target, text, busy });
     };
     const wanted = () =>
-      turn.current === mine && latest.current.account === account && pod.active?.() !== false;
+      turn.current === mine && latest.current.target === target && pod.active?.() !== false;
     say(`Reading their profile at ${host}…`, true);
     let details: ContactData;
     try {
       const profile = await readProfile(pod, account);
       if (!profile.described) throw new Error("The document says nothing about this account");
       details = profileContact(account, profile.dataset);
-    } catch {
-      say(`No public profile could be read at ${host}.`);
+    } catch (error) {
+      say(
+        classifyError(error) === "forbidden"
+          ? DENIED
+          : `No public profile could be read at ${host}.`,
+      );
       return;
     }
     if (!wanted()) {
@@ -256,12 +342,15 @@ export function ProfileFill({
     }
     const { added, photo } = latest.current.onFound(details);
     const words = [...added];
+    let notice = "";
     if (photo) {
       say(
         `${words.length ? `Filled in ${listed(words)} from ${host}. ` : ""}Getting their photo…`,
         true,
       );
-      const picture = await profilePhoto(pod, photo);
+      const picture = await profilePhoto(pod, photo, () => {
+        notice = "You don't have access to their photo. ";
+      });
       if (!wanted()) {
         say("");
         return;
@@ -269,11 +358,10 @@ export function ProfileFill({
       if (latest.current.onPicture(picture ?? photo))
         words.push(picture ? "photo" : "a link to their photo");
     }
-    say(
-      words.length
-        ? `Filled in ${listed(words)} from ${host}. Check it, then save.`
-        : `Their profile at ${host} says nothing that isn't here already.`,
-    );
+    const summary = words.length
+      ? `Filled in ${listed(words)} from ${host}. Check it, then save.`
+      : `Their profile at ${host} says nothing that isn't here already.`;
+    say(notice + summary);
   };
   const latestFill = useRef(fill);
   latestFill.current = fill;

@@ -1,6 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
-import { Parser, Store } from "n3";
-import { StrictMode } from "react";
+// AUTHORED-BY GPT-6.3 Astra
+import { serialize } from "@jeswr/rdf-serialize";
+import { Contact } from "@jeswr/solid-task-model/contacts";
+import { DataFactory, Parser, Store } from "n3";
+import { type ComponentProps, StrictMode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, click, deferred, h, mount } from "./drive-ui-dom";
 
@@ -9,6 +12,7 @@ const env = vi.hoisted(() => ({
   replace: vi.fn(),
   session: {} as Record<string, unknown>,
   contact: undefined as { url: string; data: Record<string, unknown> } | undefined,
+  others: [] as { url: string; data: Record<string, unknown> }[],
   create: vi.fn(),
   update: vi.fn(),
   savePhoto: vi.fn(),
@@ -17,7 +21,11 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(env.params),
   useRouter: () => ({ replace: env.replace, push: vi.fn() }),
 }));
-vi.mock("next/link", () => ({ default: "a" }));
+vi.mock("next/link", () => ({
+  default: ({ prefetch, ...props }: ComponentProps<"a"> & { prefetch?: boolean }) => (
+    <a {...props} data-prefetch={prefetch === false ? "off" : undefined} />
+  ),
+}));
 vi.mock("@/lib/session/pod-session", () => ({
   usePodSessionState: () => ({ status: "ready", session: env.session }),
 }));
@@ -25,7 +33,11 @@ vi.mock("../src/apps/contacts/state/contacts-context", () => {
   const book = () => ({
     status: "ready",
     bookUrl: "https://pod.example/contacts/book.ttl",
-    data: { people: env.contact ? [env.contact] : [], groups: [], incomplete: false },
+    data: {
+      people: env.contact ? [env.contact, ...env.others] : [],
+      groups: [],
+      incomplete: false,
+    },
   });
   return {
     useAddressBook: book,
@@ -49,9 +61,11 @@ import {
   profileAdditions,
   profileContact,
 } from "../src/apps/contacts/lib/profile-contact";
+import { decodeContactRef } from "../src/apps/contacts/state/data";
 import { PROFILE_PHOTO_BYTES, profilePhoto } from "../src/apps/contacts/state/profile-photo";
 import { clearScanned, handScanned, scanned } from "../src/apps/contacts/state/scanned";
 
+const session = () => env.session as unknown as Parameters<typeof profilePhoto>[0];
 const ME = "https://bob.example/profile/card#me";
 const PREFIXES = `@prefix v: <http://www.w3.org/2006/vcard/ns#>. @prefix f: <http://xmlns.com/foaf/0.1/>.
 @prefix s: <https://schema.org/>. @prefix x: <http://www.w3.org/2001/XMLSchema#>. `;
@@ -231,6 +245,30 @@ describe("what a profile adds to the form", () => {
     const { rows } = profileAdditions({ ...contactFormDefaults(), addresses }, found, {});
     expect(rows.addresses).toEqual({ blanks: [], rest: [] });
   });
+  it("counts space for addresses after matching existing ones and filling empty rows", () => {
+    const addresses = Array.from({ length: 15 }, (_, i) => ({
+      ...emptyAddress(),
+      locality: `Town ${i}`,
+    }));
+    const profile = {
+      name: "",
+      addresses: [{ locality: " town 0 " }, { locality: "Ely" }, { locality: "York" }],
+    };
+    const fill = (extra: number) =>
+      profileAdditions(
+        {
+          ...contactFormDefaults(),
+          addresses: [...addresses, ...Array.from({ length: extra }, emptyAddress)],
+        },
+        profile,
+        {},
+      );
+    const ely = { ...emptyAddress(), locality: "Ely" };
+    expect(fill(0).rows.addresses).toEqual({ blanks: [], rest: [ely] });
+    expect(fill(1).rows.addresses).toEqual({ blanks: [{ index: 15, row: ely }], rest: [] });
+    expect(fill(1).added).toEqual(["address"]);
+    expect(fill(2).rows.addresses).toEqual({ blanks: [], rest: [] });
+  });
 });
 
 const turtle = (body: string) =>
@@ -247,6 +285,7 @@ beforeEach(() => {
   ownFetch = vi.fn<typeof fetch>(async () => new Response(null, { status: 404 }));
   env.params = "";
   env.contact = undefined;
+  env.others = [];
   env.session = {
     mode: "solid",
     webId: "https://pod.example/profile/card#me",
@@ -259,7 +298,7 @@ beforeEach(() => {
   env.create.mockReset().mockImplementation(async (_data, url: string) => `${url}#this`);
   env.update.mockReset().mockResolvedValue(undefined);
   env.savePhoto.mockReset().mockResolvedValue("https://pod.example/contacts/photos/1.png");
-  clearScanned();
+  clearScanned(session());
 });
 
 async function settle(test: () => void) {
@@ -365,6 +404,31 @@ describe("Fill in from their profile, in the form", () => {
       expect(status(host)).toBe("No public profile could be read at bob.example."),
     );
   });
+  it("keeps typed details when the profile refuses access and can ask again", async () => {
+    publicFetch.mockResolvedValueOnce(new Response(null, { status: 403 }));
+    const { host } = await newContact();
+    await type(host, "name", "My name for Bob");
+    await click(button(host, FILL) as Element);
+    await settle(() => expect(status(host)).toBe("You don't have access to this profile."));
+    expect(value(host, "name")).toBe("My name for Bob");
+    await click(button(host, FILL) as Element);
+    await settle(() => expect(value(host, "organization")).toBe("Meadow Works"));
+    expect(value(host, "name")).toBe("My name for Bob");
+  });
+  it("ignores an old answer even after the same account is typed again", async () => {
+    const slow = deferred<Response>();
+    publicFetch.mockImplementationOnce(() => slow.promise);
+    const { host } = await newContact();
+    await click(button(host, FILL) as Element);
+    await type(host, "webId", "");
+    await type(host, "webId", ME);
+    await act(() => slow.resolve(turtle(PROFILE)));
+    expect(status(host)).toBe("");
+    expect(value(host, "organization")).toBe("");
+    await click(button(host, FILL) as Element);
+    await settle(() => expect(value(host, "organization")).toBe("Meadow Works"));
+    expect(publicFetch).toHaveBeenCalledTimes(2);
+  });
   it("drops an answer for an account that was changed meanwhile, and one after leaving", async () => {
     const slow = deferred<Response>();
     publicFetch.mockImplementationOnce(() => slow.promise);
@@ -417,6 +481,24 @@ describe("Fill in from their profile, in the form", () => {
     await settle(() => expect(status(host)).toContain("a link to their photo from bob.example"));
     expect(value(host, "photo")).toBe("https://bob.example/bob.png");
   });
+  it("says when only the picture was refused and leaves its link for review", async () => {
+    const dataset = new Store();
+    const person = new Contact(ME, dataset, DataFactory);
+    person.photo = "https://images.example/portrait.png";
+    publicFetch
+      .mockResolvedValueOnce(
+        new Response(await serialize([...dataset]), { headers: { "content-type": "text/turtle" } }),
+      )
+      .mockResolvedValueOnce(new Response("No", { status: 403 }));
+    const { host } = await newContact();
+    await type(host, "name", "My name for Bob");
+    await click(button(host, FILL) as Element);
+    await settle(() => expect(status(host)).toContain("You don't have access to their photo."));
+    expect(status(host)).toContain("a link to their photo");
+    expect(value(host, "photo")).toBe(person.photo);
+    expect(value(host, "name")).toBe("My name for Bob");
+    expect(env.savePhoto).not.toHaveBeenCalled();
+  });
   it("leaves out a picture that comes after the account was changed, or a photo was chosen", async () => {
     const pictures = [deferred<Response>(), deferred<Response>()];
     let asked = 0;
@@ -463,10 +545,16 @@ describe("Fill in from their profile, in the form", () => {
 });
 
 describe("Add these to the contact, on the card", () => {
+  const book = "https://pod.example/contacts/book.ttl";
   const card = async (data: Record<string, unknown>) => {
     env.contact = { url: "https://pod.example/contacts/people/bob.ttl", data };
     const view = await mount(
-      h(ContactProfile, { webId: ME, contactName: "Bob Meadow", onOpen: () => {} }),
+      h(ContactProfile, {
+        webId: ME,
+        contactName: "Bob Meadow",
+        contactUrl: env.contact.url,
+        onOpen: () => {},
+      }),
     );
     await click(button(view.host, "Show profile details") as Element);
     await settle(() => expect(view.host.querySelector(".con-profile-card")).not.toBeNull());
@@ -476,6 +564,129 @@ describe("Add these to the contact, on the card", () => {
     const link = await card({ name: "Bob Meadow", webId: ME });
     expect(link?.textContent).toBe("Add these to the contact");
     expect(link?.getAttribute("href")).toMatch(/^\/contacts\/c\/[^/]+\/edit\?fill=profile$/);
+    expect(link?.getAttribute("data-prefetch")).toBe("off");
+  });
+  it("offers a profile with just a website, address, birthday and photo without fetching the photo", async () => {
+    const dataset = new Store();
+    const profile = new Contact(ME, dataset, DataFactory);
+    profile.setWebsites(["https://meadow.example/illustration"]);
+    profile.setAddresses([{ locality: "Ely", country: "GB" }]);
+    profile.birthdayMonthDay = "--05-21";
+    profile.photo = "https://images.example/portrait.png";
+    publicFetch.mockResolvedValueOnce(
+      new Response(await serialize([...dataset]), {
+        headers: { "content-type": "text/turtle" },
+      }),
+    );
+    const link = await card({ name: "Bob Meadow", webId: ME });
+    expect(link?.textContent).toBe("Add these to the contact");
+    const preview = link?.closest("section") as HTMLElement;
+    expect(preview.textContent).toContain("meadow.example/illustration");
+    expect(preview.textContent).toContain("Ely");
+    expect(preview.textContent).toContain("Birthday");
+    expect(preview.textContent).toContain("21");
+    expect(preview.textContent).toContain("Photo");
+    expect(preview.querySelector("img")).toBeNull();
+    expect(preview.textContent).not.toContain("images.example");
+    expect(publicFetch).toHaveBeenCalledTimes(1);
+    expect(ownFetch).not.toHaveBeenCalled();
+  });
+  const second = {
+    url: "https://pod.example/contacts/people/work.ttl",
+    data: {
+      name: "Bob Meadow",
+      webId: ME,
+      emails: ["mailto:work@example.org"],
+      phones: ["tel:+12025550101"],
+    },
+  };
+  it("lets someone choose between matching cards and saves only to the chosen one", async () => {
+    env.others = [
+      second,
+      {
+        url: "https://pod.example/contacts/people/other.ttl",
+        data: { name: "Bob Meadow", webId: "https://other.example/#me" },
+      },
+      {
+        url: "https://pod.example/contacts/people/else.ttl",
+        data: { name: "Bob Else", webId: ME },
+      },
+    ];
+    const first = { name: "Bob Meadow", webId: ME, emails: ["mailto:home@example.org"] };
+    const add = (await card(first)) as HTMLButtonElement;
+    expect(add.tagName).toBe("BUTTON");
+    expect(add.getAttribute("aria-expanded")).toBe("false");
+    const choices = document.getElementById(
+      add.getAttribute("aria-controls") as string,
+    ) as HTMLElement;
+    expect(choices.hidden).toBe(true);
+    await click(add);
+    expect(choices.hidden).toBe(false);
+    const links = choices.querySelectorAll("a");
+    expect(links).toHaveLength(2);
+    expect(links[0]?.textContent).toContain("this contact");
+    expect(links[0]?.textContent).toContain("home@example.org");
+    expect(links[1]?.textContent).toContain("work@example.org");
+    expect(links[1]?.textContent).toContain("+1 202 555 0101");
+    const ref = (link: HTMLAnchorElement) => new URL(link.href).pathname.split("/")[3] as string;
+    expect([...links].map((link) => decodeContactRef(book, ref(link)))).toEqual([
+      env.contact?.url,
+      second.url,
+    ]);
+    expect([...links].map((link) => link.dataset.prefetch)).toEqual(["off", "off"]);
+    expect(env.replace).not.toHaveBeenCalled();
+    expect(env.update).not.toHaveBeenCalled();
+    await click(add);
+    expect(choices.hidden).toBe(true);
+    await click(add);
+    const target = links[1] as HTMLAnchorElement;
+    env.params = target.search;
+    env.contact = second;
+    env.others = [];
+    const { host } = await mount(h(ContactEditor, { contactRef: ref(target) }));
+    await settle(() => expect(value(host, "emails.1.value")).toBe("bob@meadow.example"));
+    expect(value(host, "emails.0.value")).toBe("work@example.org");
+    await click(button(host, "Save contact") as Element);
+    await settle(() => expect(env.update).toHaveBeenCalledTimes(1));
+    expect(env.update.mock.calls[0]?.[0]).toBe(`${second.url}#this`);
+    expect(env.update.mock.calls[0]?.[1].emails).toEqual([
+      "mailto:work@example.org",
+      "mailto:bob@meadow.example",
+    ]);
+    expect(first.emails).toEqual(["mailto:home@example.org"]);
+  });
+  it("still offers the second contact when the first already has everything", async () => {
+    env.others = [second];
+    const add = (await card({
+      name: "Bob Meadow",
+      webId: ME,
+      organization: "Meadow Works",
+      emails: ["mailto:bob@meadow.example"],
+    })) as HTMLButtonElement;
+    await click(add);
+    const choices = document.getElementById(
+      add.getAttribute("aria-controls") as string,
+    ) as HTMLElement;
+    expect(choices.querySelector("li")?.textContent).toContain("Already up to date");
+    expect(choices.querySelectorAll("a")).toHaveLength(1);
+    expect(choices.querySelector("a")?.textContent).toContain("work@example.org");
+  });
+  it("says when access is refused on the card and offers to try again", async () => {
+    publicFetch.mockResolvedValueOnce(new Response(null, { status: 403 }));
+    const { host } = await mount(
+      h(ContactProfile, {
+        contactName: "Bob Meadow",
+        contactUrl: second.url,
+        webId: ME,
+        onOpen: () => {},
+      }),
+    );
+    await click(button(host, "Show profile details") as Element);
+    await settle(() =>
+      expect(host.textContent).toContain("You don't have access to this profile."),
+    );
+    await click(button(host, "Show profile details") as Element);
+    await settle(() => expect(host.textContent).toContain("Meadow Works"));
   });
   it("isn't there when the contact has it all, or isn't in the address book", async () => {
     expect(
@@ -488,24 +699,47 @@ describe("Add these to the contact, on the card", () => {
     ).toBeNull();
     expect(await card({ name: "Someone else", webId: ME })).toBeNull();
   });
+  it("never offers the other card by itself when the open one no longer matches", async () => {
+    env.others = [second];
+    expect(await card({ name: "A new name", webId: ME })).toBeNull();
+  });
 });
 
 describe("a contact read from a code", () => {
   const details = { name: "Petra Lane", emails: ["mailto:petra@example.org"] };
+  it("keeps a scan out of a different session, even for the same account", async () => {
+    const first = session();
+    handScanned(first, details);
+    env.session = { ...env.session };
+    const { host } = await mount(h(ContactEditor));
+    expect(value(host, "name")).toBe("");
+    expect(value(host, "emails.0.value")).toBe("");
+    expect(scanned(session())).toBeUndefined();
+    expect(scanned(first)).toBe(details);
+  });
+  it("leaves a newer scan in place when the previous form closes", async () => {
+    handScanned(session(), details);
+    const view = await mount(h(ContactEditor));
+    const next = { name: "New contact" };
+    handScanned(session(), next);
+    await view.unmount();
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(scanned(session())).toBe(next);
+  });
   it("starts a new contact that can be saved at once", async () => {
-    handScanned(details);
+    handScanned(session(), details);
     const { host, unmount } = await mount(h(StrictMode, null, h(ContactEditor)));
     expect(value(host, "name")).toBe("Petra Lane");
     expect(value(host, "emails.0.value")).toBe("petra@example.org");
-    await settle(() => expect(scanned()).toBe(details));
+    await settle(() => expect(scanned(session())).toBe(details));
     await click(button(host, "Save contact") as Element);
     await settle(() => expect(env.create).toHaveBeenCalled());
     expect(env.create.mock.calls[0]?.[0]).toMatchObject(details);
     await unmount();
-    await settle(() => expect(scanned()).toBeUndefined());
+    await settle(() => expect(scanned(session())).toBeUndefined());
   });
   it("is warned about on leaving, and doesn't come back for the next new contact", async () => {
-    handScanned(details);
+    handScanned(session(), details);
     const view = await mount(h(ContactEditor));
     await click(button(view.host, "Cancel") as Element);
     expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain(
@@ -513,21 +747,20 @@ describe("a contact read from a code", () => {
     );
     expect(env.replace).not.toHaveBeenCalled();
     await view.unmount();
-    await settle(() => expect(scanned()).toBeUndefined());
+    await settle(() => expect(scanned(session())).toBeUndefined());
     const { host } = await mount(h(ContactEditor));
     expect(value(host, "name")).toBe("");
   });
   it("isn't put into a contact that is being edited", async () => {
-    handScanned(details);
+    handScanned(session(), details);
     env.contact = { url: "https://pod.example/contacts/people/bob.ttl", data: { name: "Bob" } };
     const { host } = await mount(h(ContactEditor, { contactRef: "bob" }));
     expect(value(host, "name")).toBe("Bob");
-    expect(scanned()).toBe(details);
+    expect(scanned(session())).toBe(details);
   });
 });
 
 describe("reading the picture of a profile", () => {
-  const session = () => env.session as unknown as Parameters<typeof profilePhoto>[0];
   it("asks another site without credentials, and the user's own storage with their account", async () => {
     publicFetch.mockResolvedValue(new Response(PIXEL));
     ownFetch.mockResolvedValue(new Response(PIXEL));
@@ -546,11 +779,39 @@ describe("reading the picture of a profile", () => {
   });
   it.each([
     ["is missing", () => new Response(null, { status: 404 })],
+    ["is refused", () => new Response(null, { status: 403 })],
+    ["is empty", () => new Response(null, { status: 204 })],
     ["isn't a picture", () => new Response("<svg onload=alert(1)>")],
     ["is too large", () => new Response(new Uint8Array(PROFILE_PHOTO_BYTES + 1))],
   ])("gives none when it %s", async (_, answer) => {
     publicFetch.mockResolvedValue(answer());
     expect(await profilePhoto(session(), "https://bob.example/p.png")).toBeUndefined();
+  });
+  it("reports a refused photo even if closing the error response fails", async () => {
+    const cancel = vi.fn().mockRejectedValue(new Error("Connection closed"));
+    publicFetch.mockResolvedValueOnce(
+      new Response(new ReadableStream({ cancel }), { status: 403 }),
+    );
+    const denied = vi.fn();
+    expect(await profilePhoto(session(), "https://bob.example/p.png", denied)).toBeUndefined();
+    expect(denied).toHaveBeenCalledOnce();
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+  it("stops an oversized download even when the stream can't be cancelled cleanly", async () => {
+    const cancel = vi.fn().mockRejectedValue(new Error("Connection closed"));
+    publicFetch.mockResolvedValue(
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(new Uint8Array(PROFILE_PHOTO_BYTES));
+            controller.enqueue(new Uint8Array(1));
+          },
+          cancel,
+        }),
+      ),
+    );
+    expect(await profilePhoto(session(), "https://bob.example/p.png")).toBeUndefined();
+    expect(cancel).toHaveBeenCalledOnce();
   });
   it("stops waiting for one that never comes", async () => {
     vi.useFakeTimers();

@@ -1,7 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Found } from "../src/apps/wallet/lib/code-engine";
+import type { PodSession } from "../src/lib/session/types";
 import { act, click, mount } from "./drive-ui-dom";
 
 const env = vi.hoisted(() => ({
@@ -10,6 +12,9 @@ const env = vi.hoisted(() => ({
   book: {} as Record<string, unknown>,
   read: vi.fn(),
   open: vi.fn(),
+}));
+vi.mock("@/lib/session/pod-session", () => ({
+  usePodSessionState: () => ({ status: "ready", session }),
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: env.replace }) }));
 vi.mock("next/link", () => ({
@@ -34,6 +39,15 @@ import { ContactScan } from "../src/apps/contacts/components/contact-scan";
 import { clearScanned, scanned } from "../src/apps/contacts/state/scanned";
 
 const BOOK = "https://pod.example/contacts/";
+const session: PodSession = {
+  mode: "demo",
+  storageUrl: "https://pod.example/",
+  webId: "https://pod.example/profile/card#me",
+  displayName: "Alice",
+  fetch: vi.fn(),
+  subscribe: () => () => {},
+  reset: async () => {},
+};
 const ready = (...people: object[]) => ({
   status: "ready",
   bookUrl: `${BOOK}book.ttl`,
@@ -45,7 +59,7 @@ const holds = (content: string): Found => ({ state: "found", code: `qrCode:${con
 let view: Awaited<ReturnType<typeof mount>>;
 beforeEach(() => {
   vi.clearAllMocks();
-  clearScanned();
+  clearScanned(session);
   env.book = ready();
   env.wide = false;
   env.read.mockReset().mockResolvedValue({ state: "none" });
@@ -116,7 +130,7 @@ it.each([false, true])("fills in a new contact from a photo (wide: %s)", async (
   env.read.mockResolvedValue(holds("MECARD:N:Fern,Ada;EMAIL:ada@example.org;;"));
   await choose();
   await handedOver();
-  expect(scanned()).toMatchObject({ name: "Ada Fern", emails: ["mailto:ada@example.org"] });
+  expect(scanned(session)).toMatchObject({ name: "Ada Fern", emails: ["mailto:ada@example.org"] });
   expect(env.replace).toHaveBeenCalledTimes(1);
   expect(toast).not.toHaveBeenCalled();
 });
@@ -132,7 +146,7 @@ it("reads with the camera, and lets go of it", async () => {
   env.read.mockResolvedValueOnce({ state: "none" }).mockResolvedValue(holds("tel:+442079460001"));
   await click(button("Scan with the camera"));
   await handedOver();
-  expect(scanned()?.phones).toEqual(["tel:+442079460001"]);
+  expect(scanned(session)?.phones).toEqual(["tel:+442079460001"]);
   expect(stop).toHaveBeenCalled();
 });
 it("stops the camera when asked, and when the page is left", async () => {
@@ -157,12 +171,26 @@ it("names Contacts, not the Wallet, when the camera is refused", async () => {
   expect(document.body.textContent).not.toContain("Wallet");
   expect(button("Scan again")).toBeTruthy();
   expect(photo("From a photo")).toBeTruthy();
+  // A browser or a native bridge can pass back an exception from a different realm.
+  getUserMedia.mockRejectedValueOnce({ name: "NotAllowedError" });
+  await click(button("Scan again"));
+  await says("Contacts isn't allowed to use the camera.");
+  expect(getUserMedia).toHaveBeenCalledTimes(2);
+  expect(photo("From a photo")).toBeTruthy();
 });
 it("asks for a photo where there is no live camera", async () => {
   await show();
   expect(photo("Take a photo").getAttribute("capture")).toBe("environment");
   await choose("Take a photo");
   await says("No code was found in that picture.");
+});
+it("keeps the word Wallet when it is part of the code itself", async () => {
+  await show();
+  env.read.mockResolvedValue(holds("Collect your Wallet at the desk"));
+  await choose();
+  await says("“Collect your Wallet at the desk”");
+  expect(alertText()).not.toContain("Collect your Contacts");
+  expect(env.replace).not.toHaveBeenCalled();
 });
 it("says what went wrong, and lets the person try again", async () => {
   await show();
@@ -182,7 +210,7 @@ it("says what went wrong, and lets the person try again", async () => {
   await says("This picture couldn't be opened.");
   expect(alertText()).toBe("This picture couldn't be opened. Try a JPEG or PNG.");
   expect(env.replace).not.toHaveBeenCalled();
-  expect(scanned()).toBeUndefined();
+  expect(scanned(session)).toBeUndefined();
 });
 it("takes nothing from a photo once the page was left", async () => {
   await show();
@@ -197,7 +225,7 @@ it("takes nothing from a photo once the page was left", async () => {
   expect(photo("From a photo").disabled).toBe(true);
   await view.render(null);
   await act(async () => finish(holds("mailto:ada@example.org")));
-  expect(scanned()).toBeUndefined();
+  expect(scanned(session)).toBeUndefined();
   expect(env.replace).not.toHaveBeenCalled();
 });
 it("shows who it may be already, and adds them anyway when asked", async () => {
@@ -219,7 +247,7 @@ it("shows who it may be already, and adds them anyway when asked", async () => {
   await says("You may already have this person");
   await click(button("Add anyway"));
   expect(env.replace).toHaveBeenCalledWith("/contacts/new");
-  expect(scanned()?.emails).toEqual(["mailto:ada@example.org"]);
+  expect(scanned(session)?.emails).toEqual(["mailto:ada@example.org"]);
 });
 it("names a few of many people with the same details", async () => {
   env.book = ready(
@@ -251,7 +279,7 @@ it("says so when the code holds more people than the first", async () => {
   env.read.mockResolvedValue(holds(card("Ada") + card("Ben") + card("Cy")));
   await choose();
   await handedOver();
-  expect(scanned()?.name).toBe("Ada");
+  expect(scanned(session)?.name).toBe("Ada");
   expect(toast).toHaveBeenCalledWith("Only the first person was read", {
     description: "The code holds 2 other people too.",
   });

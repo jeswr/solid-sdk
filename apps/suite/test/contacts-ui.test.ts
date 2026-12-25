@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 
 import { createElement, type ReactNode, useSyncExternalStore } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -101,6 +102,7 @@ import { MailClient } from "../src/apps/mail/lib/client";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
 import { seedContacts } from "../src/lib/demo-pod/seed-contacts";
+import * as shell from "../src/shell/app-frame";
 
 beforeEach(() => {
   vi.stubGlobal("HTMLFormElement", window.HTMLFormElement);
@@ -972,6 +974,38 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     await settle(() => expect(view.host.textContent).toContain("No matches"));
     await view.unmount();
   });
+  it("clears a search already in the address before the router has redrawn the list", async () => {
+    // The preview frame submits on Enter. The full shell also filters as someone types.
+    const frame = vi.spyOn(shell, "AppFrame");
+    const type = (text: string) =>
+      act(async () => {
+        frame.mock.lastCall?.[0].search?.onChange?.(text);
+      });
+    const view = await setup();
+    const heading = view.host.querySelector(".con-list-heading h1") as HTMLElement;
+    const original = window.location.href;
+    // Write to the real history, leaving Next's search parameters one render behind.
+    const history = window.history;
+    const native = window.History.prototype;
+    vi.mocked(history.pushState).mockImplementationOnce(native.pushState.bind(history));
+    vi.mocked(history.replaceState).mockImplementationOnce(native.replaceState.bind(history));
+    try {
+      await type("fern");
+      await click(heading);
+      expect(window.location.search).toBe("?q=fern");
+      expect(env.href).toBe("/contacts");
+      await type("");
+      await click(heading);
+      expect(window.location.search).toBe("");
+      expect(view.host.querySelector(".con-list-heading [role=status]")?.textContent).toBe(
+        "40 contacts",
+      );
+    } finally {
+      frame.mockRestore();
+      native.replaceState.call(history, null, "", original);
+      await view.unmount();
+    }
+  });
   it("lists the best match first, without letters, and opens it with Enter", async () => {
     // Used to sort the matches A to Z again, so a name one letter away came first.
     const view = await setup();
@@ -1072,6 +1106,16 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     ).not.toContain("Starred");
     await click(star as Element);
     expect(star?.getAttribute("aria-pressed")).toBe("false");
+    await view.unmount();
+  });
+  it("dismisses the message about contacts saved elsewhere without moving any contacts", async () => {
+    const view = await setup();
+    const banner = view.host.querySelector(".con-migration") as HTMLElement;
+    expect(banner.getAttribute("aria-label")).toBe("Contacts saved by another app");
+    expect(banner.textContent).toContain("Another app saved 2 contacts outside your address book");
+    await click(banner.querySelector('[aria-label="Dismiss this message"]') as Element);
+    expect(view.host.querySelector(".con-migration")).toBeNull();
+    expect(view.host.querySelector(".con-list-heading")?.textContent).toContain("40 contacts");
     await view.unmount();
   });
   it("migrates the PM banner candidates sequentially and never fetches external WebIDs", async () => {
@@ -1493,6 +1537,29 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     } finally {
       await view.unmount();
       restoreFrames();
+    }
+  });
+  it("offers a search even when only part of Mail could be checked and no match was found", async () => {
+    const view = await setup();
+    const accounts = vi.spyOn(MailClient.prototype, "accounts").mockRejectedValue({ status: 403 });
+    try {
+      await key(findRow(view.host, "Ada Fern"), "Enter");
+      await settle(() => {
+        const recent = view.host.querySelector(".con-recent");
+        expect(recent?.textContent).toContain("You don't have access");
+        expect(recent?.querySelector("ul")?.hidden).toBe(true);
+        const search = recent?.querySelector("a");
+        expect(search?.textContent).toBe("Search all mail with Ada Fern");
+        expect(search?.dataset.prefetch).toBe("off");
+        const href = new URL(search?.href as string);
+        expect(href.pathname).toBe("/mail/search");
+        expect(href.searchParams.get("q")).toBe(
+          'from:"ada.fern@example.org" OR to:"ada.fern@example.org"',
+        );
+      });
+    } finally {
+      accounts.mockRestore();
+      await view.unmount();
     }
   });
   it("shows recent mail with a person after the card, and nothing for someone without any", async () => {

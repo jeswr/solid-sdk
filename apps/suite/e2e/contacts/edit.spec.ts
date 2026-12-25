@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { expect, type Page } from "@playwright/test";
@@ -68,6 +69,43 @@ test("create two emails and a phone, edit, and export a parseable address book",
   const cards = parseVCards(await readFile(path as string, "utf8"));
   expect(cards).toHaveLength(41);
   expect(cards.find((card) => card.fn === "Lane Contact Edited")?.emails).toHaveLength(2);
+});
+
+test.describe("On a touch screen", () => {
+  test.use({ hasTouch: true });
+  test("Save stays above the phone keyboard from the name to the note", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/contacts/new");
+    const name = page.getByRole("textbox", { name: "Full name", exact: true });
+    const note = page.getByRole("textbox", { name: "Note", exact: true });
+    const save = page.getByRole("button", { name: "Save contact", exact: true });
+    await name.fill("Robin Dale");
+    // A browser keyboard covers the lower part of the layout viewport. Let the shell
+    // measure the smaller visual viewport exactly as it does on a phone.
+    const visible = await page.evaluate(() => {
+      const viewport = window.visualViewport;
+      if (!viewport) throw new Error("Missing visual viewport");
+      Object.defineProperty(viewport, "height", { configurable: true, value: innerHeight - 320 });
+      viewport.dispatchEvent(new Event("resize"));
+      return viewport.height;
+    });
+    await expect(page.locator("html")).toHaveAttribute("data-phone-keyboard", "");
+    const reachable = async () => {
+      await expect(save).toBeInViewport({ ratio: 1 });
+      await expect
+        .poll(() => save.evaluate((el) => el.getBoundingClientRect().bottom))
+        .toBeLessThanOrEqual(visible);
+    };
+    await reachable();
+    await note.fill("Call on Friday");
+    await expect(note).toBeFocused();
+    await reachable();
+    await expect(name).toHaveValue("Robin Dale");
+    await save.click();
+    const detail = page.getByRole("region", { name: "Contact details", exact: true });
+    await expect(detail.getByRole("heading", { name: "Robin Dale", exact: true })).toBeVisible();
+    await expect(detail.getByText("Call on Friday")).toBeVisible();
+  });
 });
 
 test("announces validation, focuses the first error, hints duplicates and confirms discard", async ({

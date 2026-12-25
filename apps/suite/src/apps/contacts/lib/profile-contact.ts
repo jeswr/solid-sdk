@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 /** What someone's own public profile says about them, as details for a contact. */
 import { Contact, type ContactAddress } from "@jeswr/solid-task-model/contacts";
 import type { DatasetCore } from "@rdfjs/types";
@@ -149,7 +150,10 @@ function placed<R>(
   given: readonly R[],
   same: (row: R) => string,
   empty: (row: R) => boolean,
+  limit = Infinity,
 ): NewRows<R> {
+  // An older contact over the limit must keep its list untouched to remain editable.
+  if (current.length > limit) return { blanks: [], rest: [] };
   const known = new Set(current.map(same));
   const fresh = given.filter((row) => {
     const own = same(row);
@@ -160,7 +164,7 @@ function placed<R>(
   const free = current.flatMap((row, index) => (empty(row) ? [index] : []));
   return {
     blanks: fresh.slice(0, free.length).map((row, i) => ({ index: free[i] as number, row })),
-    rest: fresh.slice(free.length),
+    rest: fresh.slice(free.length, free.length + limit - current.length),
   };
 }
 const blankPoint = ({ value, kind }: { value: string; kind: string }) => !value.trim() && !kind;
@@ -202,9 +206,10 @@ export function profileAdditions(
     phones: placed(current.phones, given.phones, ({ value }) => number(value), blankPoint),
     addresses: placed(
       current.addresses,
-      given.addresses.slice(0, Math.max(0, MAX_ADDRESSES - current.addresses.length)),
+      given.addresses,
       parts,
       (row) => !row.kind && ADDRESS_PARTS.every((part) => !row[part].trim()),
+      MAX_ADDRESSES,
     ),
     websites: placed(
       current.websites,

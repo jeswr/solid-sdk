@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import decodeQR from "qr/decode.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, click, deferred, h, mount } from "./drive-ui-dom";
@@ -262,6 +263,30 @@ describe("the share dialog", () => {
     expect(env.toast).toHaveBeenCalledWith("Saved contact.vcf");
   });
 
+  it("keeps the reviewed addresses in the code and file if the address book changes", async () => {
+    const show = (data: ContactData) => h(ContactShare, { data, onClose: vi.fn() });
+    const view = await mount(show(zoe));
+    await click(box("Home address"));
+    const chosen = { ...usual(zoe), addresses: zoe.addresses?.slice(0, 1) };
+    expect(imported(drawn() as string)).toEqual(chosen);
+    const updated = {
+      ...zoe,
+      name: "New name",
+      emails: ["mailto:private@example.org"],
+      addresses: [{ locality: "Private address" }],
+    };
+    await view.render(show(updated));
+    expect(dialog().querySelector("h2")?.textContent).toBe(`Share ${zoe.name}`);
+    expect(box("Home address").checked).toBe(true);
+    expect(imported(drawn() as string)).toEqual(chosen);
+    await click(button("Save file"));
+    const [file] = env.saveBlob.mock.calls[0] as [Blob];
+    expect(imported(await file.text())).toEqual(chosen);
+    await view.unmount();
+    await mount(show(updated));
+    expect(imported(drawn() as string)).toEqual(usual(updated));
+  });
+
   it("draws no code when there is too much, says why, and draws one again after unticking", async () => {
     const address = { street: "A long street name indeed ".repeat(9).trim(), locality: "Leeds" };
     const data = { name: "Bo", addresses: [address, address, address] };
@@ -318,6 +343,16 @@ describe("the share dialog", () => {
     expect(dialog().textContent).not.toContain("Owes me");
     expect(imported(drawn() as string)).toEqual({ ...usual(zoe), webId: env.session.webId });
     expect(env.readProfile).not.toHaveBeenCalled();
+    await click(box("zoe@example.org"));
+    const reviewed = drawn();
+    expect(reviewed).not.toContain("zoe@example.org");
+    await view.render(
+      mine([{ ...own, data: { ...own.data, emails: ["mailto:new@example.org"] } }]),
+    );
+    expect(drawn()).toBe(reviewed);
+    await view.render(mine([]));
+    expect(drawn()).toBe(reviewed);
+    expect(env.readProfile).not.toHaveBeenCalled();
   });
   it("shows the person's profile when they aren't in their address book", async () => {
     const dataset = new Store();
@@ -343,6 +378,12 @@ describe("the share dialog", () => {
     env.readProfile.mockRejectedValue(new Error("offline"));
     await mount(mine([]));
     expect(dialog().textContent).toContain("add yourself as a contact with your Solid account");
+    expect(imported(drawn() as string)).toEqual({ name: "Me Myself", webId: env.session.webId });
+  });
+  it("explains refused profile access while offering the person's own name and account", async () => {
+    env.readProfile.mockRejectedValueOnce({ status: 403 });
+    await mount(mine([]));
+    expect(dialog().textContent).toContain("You don't have access");
     expect(imported(drawn() as string)).toEqual({ name: "Me Myself", webId: env.session.webId });
   });
 });

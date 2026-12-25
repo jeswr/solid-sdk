@@ -1,6 +1,7 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Claude Opus 5.5 -->
 <!-- AUTHORED-BY Claude Opus 5.6 -->
+<!-- AUTHORED-BY GPT-6.3 Astra -->
 
 # Contacts hooks
 
@@ -60,10 +61,17 @@
   latest emails with the person, and the direct chat with them. It starts after the card has
   painted and loads its code separately. Mail has no index by person and its search reads every
   message, so it reads a bounded sample once (`RECENT_*`: 50 inbox, 40 sent and 30 archived
-  messages, over at most two accounts), keeps it for five minutes for every contact, and links to
-  Mail's search for the rest (`partial` when a folder holds more than the sample). A folder's order
-  is not by date, so in a larger mailbox the sample may miss the newest message. The chat part
-  reads at most 25 rooms and the last seven days. Failures show nothing.
+  messages, over at most two accounts) and keeps it for five minutes across contacts in the same
+  session. The four newest matching conversations in that sample can appear before Chat finishes.
+  A folder's order is not by date, so a larger mailbox may have newer mail. If a limit is reached
+  or a folder fails, the card keeps any matches and offers a full search in Mail even if none
+  matched. A refused read is labelled and the next visit tries again. Chat checks at most 25 rooms
+  and the last seven days, and leaves out blocked people.
+- `sharedItems` (`shared-items.ts`) runs only when someone opens Show shared items. It uses the
+  Permissions readers to show up to four direct shares for the contact's account. The check stops
+  at 192 requests on Solid or 64 resources on LWS, or after 15 seconds. The card flags incomplete
+  checks. Groups and public links are outside this list. The link to Permissions opens the same
+  account for a fuller check and controls.
 - `useDuplicates()` returns likely duplicate `groups` (from `merge.ts`: the dedupe library's
   email/phone/WebID clusters, split at pairs the user dismissed, then contacts that share only a
   name, which `lessCertain(group)` marks as a guess) and `dismiss(contactIds)`, which
@@ -126,6 +134,22 @@ labels back. It
 refuses with `MergeChangedError` when the primary was edited since, rather than losing that edit.
 The token lives in memory for as long as the toast offers it; a merge finished from the journal
 after a reload has none, but the merged-away contacts can still be restored from Trash.
+
+## Journey coverage
+
+The unit tests are in `apps/suite/test` and the browser journeys in `apps/suite/e2e/contacts`.
+
+| Journey | Unit tests | Browser specs |
+| --- | --- | --- |
+| Fill in from a profile, keep typed details and recover from refused access | `contacts-profile-fill.test.tsx` | `profile.spec.ts` |
+| Choose between cards with the same name and account, save and reopen | `contacts-profile-fill.test.tsx` | `profile.spec.ts` |
+| Share selected details as a QR code or a file, or show your own code | `contacts-share.test.tsx` | `share.spec.ts` |
+| Scan a code, use a picture after camera refusal and check an existing contact | `contacts-scan.test.ts`, `contacts-scan.test.tsx`, `contacts-profile-fill.test.tsx` | `scan.spec.ts` |
+| Find a job title or organisation, filter inside a label and star a row on narrow and wide screens | `contacts-ui.test.ts`, `contacts-search-fields.test.ts` | `list.spec.ts`, `details.spec.ts` |
+| Edit with the phone keyboard open, validate and save | `contacts-form.test.ts` | `edit.spec.ts` |
+| Check direct shares on a card and manage them in Permissions | `contacts-sharing.test.tsx` | `details.spec.ts` |
+| Open recent mail and chat, or search all mail with the contact | `contacts-recent.test.ts`, `contacts-ui.test.ts` | `everyday.spec.ts` |
+| Dismiss the message or move contacts saved outside the address book | `contacts-ui.test.ts`, `contacts-state-controller.test.ts`, `contacts-crud.test.ts` | `list.spec.ts` |
 
 ## People index names
 

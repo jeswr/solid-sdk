@@ -1,7 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 // Read only from `use-recent.tsx`, which imports this module on demand: Mail's and Chat's code
 // is never part of the Contacts bundle.
 import { textChips } from "@jeswr/suite-sdk/chips/core";
+import { classifyError } from "@jeswr/suite-sdk/errors";
 import { ChatClient } from "@/apps/chat/lib/client";
 import { loadRooms } from "@/apps/chat/lib/model";
 import { loadBlockedWebIds } from "@/apps/chat/state/blocked-list";
@@ -35,6 +37,7 @@ export interface MailSample {
   messages: readonly SampledMessage[];
   /** An account was left out, or a folder held at least as many messages as were read, so others may be missing. */
   partial: boolean;
+  mailProblem?: "forbidden" | "unavailable";
 }
 export interface RecentEmail {
   id: string;
@@ -52,11 +55,10 @@ export interface RecentChat {
   own?: boolean;
   date?: Date;
 }
-export interface RecentActivity {
+export interface RecentActivity extends Pick<MailSample, "partial" | "mailProblem"> {
   emails: RecentEmail[];
-  /** Mail's search for this person, offered when mail was found. */
+  /** Mail's search for this person, also useful when only part of their mail was checked. */
   searchHref: string;
-  partial: boolean;
   chat?: RecentChat;
 }
 
@@ -71,9 +73,9 @@ function address(iri: string): string {
 
 /** Mail's search syntax for everything from or to these addresses. */
 export function mailSearchHref(emails: readonly string[]): string {
-  const query = emails
+  const query = [...new Set(emails.map(address).filter(Boolean))]
     .flatMap((email) => {
-      const quoted = JSON.stringify(address(email));
+      const quoted = JSON.stringify(email);
       return [`from:${quoted}`, `to:${quoted}`];
     })
     .join(" OR ");
@@ -86,15 +88,23 @@ export async function sampleMail(
   const all = await client.accounts();
   const accounts = all.slice(0, MAX_ACCOUNTS);
   let partial = all.length > accounts.length;
+  let mailProblem: MailSample["mailProblem"];
   const messages = new Map<string, SampledMessage>();
   for (const account of accounts)
     for (const [folder, cap] of RECENT_FOLDERS) {
       const share = Math.floor(cap / accounts.length);
-      const read = await client.folderSample(account, [folder], share);
-      partial ||= read.length >= share;
-      for (const message of read) messages.set(message.value, message);
+      try {
+        const read = await client.folderSample(account, [folder], share);
+        partial ||= read.length >= share;
+        for (const message of read) messages.set(message.value, message);
+      } catch (error) {
+        // An unreadable archive should not hide a conversation in the inbox.
+        partial = true;
+        if (classifyError(error) === "forbidden") mailProblem = "forbidden";
+        else mailProblem ??= "unavailable";
+      }
     }
-  return { messages: [...messages.values()], partial };
+  return { messages: [...messages.values()], partial, ...(mailProblem && { mailProblem }) };
 }
 
 /** The newest message with this person in each conversation, newest conversation first. */
@@ -192,20 +202,28 @@ export function forgetRecent(session: PodSession): void {
 }
 
 /**
- * What the user's own Mail and Chat hold about one person. Both are extras on the card: either
- * one failing (or not existing) leaves its part out, and a failed read is tried again next time.
+ * What the user's own Mail and Chat hold about one person. Mail can be shown while a slower
+ * chat is still loading. A failed read is tried again next time.
  */
 export async function recentActivity(
   session: PodSession,
   person: { emails: readonly string[]; webId?: string | undefined },
+  onMail?: (activity: RecentActivity) => void,
 ): Promise<RecentActivity> {
   const cache = sources(session);
   const { fetch, storageUrl, webId, mode } = session;
-  const mail = async () => {
-    if (!person.emails.length) return { messages: [], partial: false };
-    cache.mail ??= sampleMail(new MailClient(fetch, storageUrl, webId, mode));
-    return cache.mail.catch(() => {
+  const mail = async (): Promise<MailSample> => {
+    if (!hasApp("mail") || !person.emails.some(address)) return { messages: [], partial: false };
+    if (!cache.mail) {
+      cache.mail = sampleMail(new MailClient(fetch, storageUrl, webId, mode)).then((sample) => {
+        if (sample.mailProblem) delete cache.mail;
+        return sample;
+      });
+    }
+    return cache.mail.catch((error) => {
       delete cache.mail;
+      if (classifyError(error) === "forbidden")
+        return { messages: [], partial: true, mailProblem: "forbidden" };
       return { messages: [], partial: false };
     });
   };
@@ -233,11 +251,15 @@ export async function recentActivity(
       },
     );
   };
-  const [sample, direct] = await Promise.all([mail(), chat()]);
-  return {
-    emails: recentEmails(sample, person.emails),
-    searchHref: mailSearchHref(person.emails),
-    partial: sample.partial,
-    ...(direct ? { chat: direct } : {}),
-  };
+  const read = mail().then(({ messages, ...status }) => {
+    const activity = {
+      ...status,
+      emails: recentEmails({ messages, ...status }, person.emails),
+      searchHref: mailSearchHref(person.emails),
+    };
+    if (person.webId) onMail?.(activity);
+    return activity;
+  });
+  const [activity, direct] = await Promise.all([read, chat()]);
+  return direct ? { ...activity, chat: direct } : activity;
 }

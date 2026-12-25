@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { Button } from "@jeswr/suite-ui";
 import { useEffect, useRef, useState } from "react";
@@ -11,10 +12,10 @@ const PAUSE = 150;
 /** Enough to read by, and quick to look through several times a second. */
 const FRAME_SIDE = 1280;
 
-function cameraProblem(error: unknown): string {
-  const name = error instanceof Error ? error.name : "";
+function cameraProblem(error: unknown, app: string): string {
+  const name = typeof error === "object" && error !== null && "name" in error ? error.name : "";
   if (name === "NotAllowedError")
-    return "Wallet isn't allowed to use the camera. Allow it in your browser's settings, or choose a photo.";
+    return `${app} isn't allowed to use the camera. Allow it in your browser's settings, or choose a photo.`;
   if (name === "NotFoundError" || name === "OverconstrainedError")
     return "No camera was found. Choose a photo of the code instead.";
   return "The camera couldn't be started. Choose a photo of the code instead.";
@@ -29,10 +30,12 @@ function doubtful(result: Found): string | undefined {
 
 /** The camera's picture, looked at until it holds a code. No frame is kept. */
 export function CodeScanner({
+  app = "Wallet",
   found,
   failed,
   cancel,
 }: {
+  app?: string;
   found: (result: Exclude<Found, { state: "none" }>) => void;
   failed: (message: string) => void;
   cancel: () => void;
@@ -117,9 +120,9 @@ export function CodeScanner({
       if (!live) return;
       setReady(true);
       await look();
-    })().catch((error) => fail(cameraProblem(error)));
+    })().catch((error) => fail(cameraProblem(error, app)));
     return release;
-  }, []);
+  }, [app]);
   return (
     <div className="wallet-scanner">
       <video ref={video} muted playsInline aria-label="Camera" />

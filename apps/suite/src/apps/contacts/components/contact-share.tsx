@@ -1,6 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { safeHttpIri } from "@jeswr/rdf-serialize";
+import { classifyError } from "@jeswr/suite-sdk/errors";
 import { Button, Dialog, DialogContent, DialogDescription, DialogTitle } from "@jeswr/suite-ui";
 import { Download, Share2 } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
@@ -177,7 +179,7 @@ function ShareDialog({
 
 /** Hands over a contact, or some of it. Mount it to open it, so each use starts afresh. */
 export function ContactShare({
-  data,
+  data: initial,
   onClose,
   onCloseAutoFocus,
 }: {
@@ -185,6 +187,8 @@ export function ContactShare({
   onClose(): void;
   onCloseAutoFocus?(event: Event): void;
 }) {
+  // An address book refresh must never put an unreviewed number or address in a live code.
+  const [data] = useState(initial);
   return (
     <ShareDialog
       title={`Share ${data.name}`}
@@ -214,10 +218,18 @@ export function ShareMine({
   const state = usePodSessionState();
   const session = state.status === "ready" ? state.session : undefined;
   const own = session && people.find(({ data }) => safeHttpIri(data.webId) === session.webId)?.data;
-  const [profile, setProfile] = useState<ContactData>();
-  const needsProfile = !own && !loading;
+  // Keep the same details and their source until the dialog is closed, as for ContactShare.
+  const [card, setCard] = useState<{
+    data: ContactData;
+    source: "contact" | "profile" | "forbidden";
+  }>();
   useEffect(() => {
-    if (!session || !needsProfile) return;
+    if (!session || card) return;
+    if (own) {
+      setCard({ data: own, source: "contact" });
+      return;
+    }
+    if (loading) return;
     let current = true;
     const least = { name: session.displayName, webId: session.webId };
     readProfile(session, session.webId)
@@ -226,21 +238,29 @@ export function ShareMine({
         return { ...found, name: found.name || least.name, webId: least.webId };
       })
       // The name and account are known without it.
-      .catch(() => least)
-      .then((found) => {
-        if (current) setProfile(found);
-      });
+      .then(
+        (data) => {
+          if (current) setCard({ data, source: "profile" });
+        },
+        (error) => {
+          if (current)
+            setCard({
+              data: least,
+              source: classifyError(error) === "forbidden" ? "forbidden" : "profile",
+            });
+        },
+      );
     return () => {
       current = false;
     };
-  }, [session, needsProfile]);
-  const data = own ?? (needsProfile ? profile : undefined);
+  }, [session, card, own, loading]);
+  const data = card?.data;
   const more = data && shareOptions(data).some(({ field }) => field !== "webId");
   return (
     <ShareDialog
       title="My QR code"
       description={
-        own
+        card?.source === "contact"
           ? "Your details, from your own card in Contacts."
           : !data
             ? "Your details, for someone to add to their contacts."
@@ -250,6 +270,9 @@ export function ShareMine({
       }
       onClose={onClose}
     >
+      {card?.source === "forbidden" && (
+        <p role="status">You don't have access to your profile details.</p>
+      )}
       {data ? (
         <ShareBody data={data} codeLabel="QR code with your details" />
       ) : (

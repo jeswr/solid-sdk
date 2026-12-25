@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { Buffer } from "node:buffer";
 import { expect, type Page } from "@playwright/test";
 import { accessible, contactRow, openContacts, searchContacts, test } from "./helpers";
@@ -54,6 +55,15 @@ for (const width of [390, 1280]) {
       card(page).getByRole("heading", { name: "Robin Vale", exact: true }),
     ).toBeVisible();
     await expect(card(page).getByRole("link", { name: /robin@vale\.example/ })).toBeVisible();
+    await button(page, "Show Robin Vale's profile details").click();
+    const profile = card(page).getByRole("region", { name: "Public profile of Robin Vale" });
+    await expect(profile.getByText("Website", { exact: true })).toBeVisible();
+    await expect(profile.getByText("vale.example/", { exact: true })).toBeVisible();
+    await expect(profile).toContainText("Vale Pottery");
+    await expect(profile).toContainText("Photo");
+    await expect(profile.locator("img")).toHaveCount(0);
+    expect(asked.filter((url) => url.endsWith(".png"))).toHaveLength(1);
+    await accessible(page);
   });
 
   test(`a contact's card adds what their profile says at ${width}px`, async ({ page }) => {
@@ -92,4 +102,69 @@ test("a profile that can't be read says so, and nothing changes", async ({ page 
     page.getByText("No public profile could be read at robin.example.", { exact: true }),
   ).toBeVisible();
   await expect(box(page, "Full name")).toHaveValue("Robin");
+});
+
+test("a refused profile keeps the details already typed", async ({ page }) => {
+  await page.route("https://private.example/**", (route) =>
+    route.fulfill({ status: 403, headers: { "access-control-allow-origin": "*" } }),
+  );
+  await page.goto("/contacts/new");
+  await box(page, "Full name").fill("Robin");
+  await box(page, "Organisation").fill("My own words");
+  await box(page, "Solid account").fill("https://private.example/profile#me");
+  await button(page, "Fill in from their profile").click();
+  await expect(
+    page.getByText("You don't have access to this profile.", { exact: true }),
+  ).toBeVisible();
+  await expect(box(page, "Full name")).toHaveValue("Robin");
+  await expect(box(page, "Organisation")).toHaveValue("My own words");
+  await accessible(page);
+});
+
+test("choose which of two contacts with the same name and account gets the profile details", async ({
+  page,
+}) => {
+  await openContacts(page);
+  await contactRow(page, "Bob Meadow").click();
+  await expect(card(page).getByRole("heading", { name: "Bob Meadow", exact: true })).toBeVisible();
+  const original = page.url();
+  await page.goto("/contacts/new");
+  await box(page, "Full name").fill("Bob Meadow");
+  await box(page, "Solid account").fill("https://bob.demo.pod/profile/card#me");
+  await box(page, "Email 1").fill("bob.work@example.org");
+  await button(page, "Save contact").click();
+  await expect(card(page).getByRole("link", { name: /bob\.work@example\.org/ })).toBeVisible();
+  await expect(page.locator(".con-save")).toHaveText("");
+  const work = new URL(page.url()).pathname;
+  expect(work).not.toBe(new URL(original).pathname);
+
+  await page.goto(original);
+  await button(page, "Show Bob Meadow's profile details").click();
+  const add = button(page, "Add these to the contact");
+  await expect(add).toHaveAttribute("aria-expanded", "false");
+  await add.press("Enter");
+  await expect(add).toHaveAttribute("aria-expanded", "true");
+  const choices = card(page).locator(".con-profile-choices");
+  await expect(choices.getByRole("link")).toHaveCount(2);
+  await expect(choices.getByRole("link", { name: /this contact/ })).toContainText(
+    "bob.meadow@example.org",
+  );
+  const other = choices.getByRole("link", { name: /bob\.work@example\.org/ });
+  await expect(other).toHaveAttribute("href", `${work}/edit?fill=profile`);
+  await accessible(page);
+  await other.click();
+  await expect(box(page, "Email 1")).toHaveValue("bob.work@example.org");
+  await expect(box(page, "Email 2")).toHaveValue("bob@meadow.example");
+  await button(page, "Save contact").click();
+  await expect(card(page).getByRole("link", { name: /bob@meadow\.example/ })).toBeVisible();
+  await expect(page.locator(".con-save")).toHaveText("");
+  await page.reload();
+  await expect(card(page).getByRole("link", { name: /bob@meadow\.example/ })).toBeVisible();
+  await page.goto(original);
+  await expect(card(page).getByRole("link", { name: /bob\.meadow@example\.org/ })).toBeVisible();
+  await expect(card(page).getByRole("link", { name: /bob@meadow\.example/ })).toHaveCount(0);
+  await button(page, "Show Bob Meadow's profile details").click();
+  await add.click();
+  await expect(choices.getByText("Already up to date")).toBeVisible();
+  await expect(choices.getByRole("link")).toHaveCount(1);
 });

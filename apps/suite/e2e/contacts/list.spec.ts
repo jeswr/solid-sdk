@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 
 import { expect, type Page } from "@playwright/test";
 import { DEMO_ROOT } from "../../src/lib/demo-pod/constants";
@@ -225,6 +226,45 @@ test("rows use plain names, formatted phones, and unclipped stars with one mobil
   await expect(amir).toBeFocused();
 });
 
+test("the work column fits beside labels and the star stays in the row at every width", async ({
+  page,
+}) => {
+  await open(page);
+  const ada = row(page, "Ada Fern");
+  const work = ada.locator(".con-work");
+  const star = ada.getByRole("button", { name: "Star Ada Fern", exact: true });
+  const viewport = page.locator(".suite-table-viewport");
+  await expect(work).toHaveText("Astronomer, Fictional Observatory");
+  for (const width of [320, 375, 639, 640, 768, 1024, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(ada).toBeVisible();
+    await expect(star).toBeInViewport({ ratio: 1 });
+    await expect.poll(() => viewport.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+    // The star must never end up in a second grid row, even when labels are hidden.
+    const distance = await ada.evaluate((tr) => {
+      const centre = (el: Element) => {
+        const rect = el.getBoundingClientRect();
+        return rect.top + rect.height / 2;
+      };
+      return Math.abs(centre(tr) - centre(tr.querySelector(".con-star") as Element));
+    });
+    expect(distance, `star at ${width}px`).toBeLessThan(2);
+    if (width < 640) await expect(ada.locator(".con-chips")).toBeHidden();
+    if (width <= 768) await expect(work).toBeHidden();
+  }
+  await expect(work).toBeVisible();
+  await expect(ada.locator(".con-chips")).toBeVisible();
+  const heading = page.getByRole("columnheader", { name: "Job title and organisation" });
+  await expect(heading).toBeVisible();
+  await expect(heading.locator(".suite-sort")).toBeVisible();
+  await expect(heading.locator(".suite-sort")).toHaveText("Job title and organisation");
+  await ada.press("Enter");
+  await expect(page.getByRole("region", { name: "Contact details" })).toBeVisible();
+  await expect(work).toBeHidden();
+  await expect(star).toBeInViewport({ ratio: 1 });
+  await expect.poll(() => viewport.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+});
+
 test("the sidebar New contact is the filled main action in both themes", async ({ page }) => {
   await open(page);
   const sidebar = await openSidebar(page);
@@ -277,6 +317,11 @@ test("PM contacts move into the address book and the dismissible banner disappea
 }) => {
   await open(page);
   const banner = page.getByRole("region", { name: "Contacts saved by another app", exact: true });
+  await expect(banner).toContainText("Another app saved 2 contacts outside your address book");
+  await banner.getByRole("button", { name: "Dismiss this message", exact: true }).click();
+  await expect(banner).toBeHidden();
+  await expect(contactCount(page)).toHaveText("40 contacts");
+  await page.reload();
   await expect(banner).toContainText("Another app saved 2 contacts outside your address book");
   await banner.getByRole("button", { name: "Move them here", exact: true }).click();
   await expect(banner).toBeHidden({ timeout: 30000 });
