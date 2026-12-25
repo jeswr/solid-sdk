@@ -461,6 +461,10 @@ export async function executeMigration(
       current = targetUrl;
       try {
         await checkSource(entry, match);
+        const head = await state.target.http.head(targetUrl, { signal: opts.signal });
+        if (!refusedFile(head.status)) requireOk(head);
+        if (!head.ok || (head.headers.get("etag") ?? undefined) !== entry.state.targetEtag)
+          throw new SourceChanged(reasons.targetChanged);
         copies.set(targetUrl, match);
         result.skipped.push({ url: sourceUrl, reason: reasons.already });
       } catch (error) {
@@ -810,6 +814,7 @@ export async function executeMigration(
               error instanceof PodResponseError &&
               [400, 403, 404, 409, 410, 412, 415, 422].includes(error.status)
             ) {
+              if (filling) await takeBack();
               filling = false;
               created = undefined;
               omit(entry, error.status === 412 ? reasons.targetChanged : reasons.rejected, error);
@@ -836,9 +841,6 @@ export async function executeMigration(
         ? exists || written.has(resource.targetUrl)
         : shareOnly || copies.has(resource.targetUrl),
     );
-    const grants = arrived
-      .filter(getsSharing)
-      .sort((a, b) => b.state.resource.targetUrl.length - a.state.resource.targetUrl.length);
     const finalPolicy = (entry: (typeof active)[number]) =>
       entry.decision === "merge"
         ? unionPolicies(
@@ -847,8 +849,18 @@ export async function executeMigration(
           )
         : entry.policy;
     const finalDocs = new Map<string, Pick<AccessDocument, "policy"> | undefined>(targetDocs);
-    for (const entry of grants)
-      finalDocs.set(entry.state.resource.targetUrl, { policy: finalPolicy(entry) });
+    const grants = arrived
+      .filter(getsSharing)
+      .filter((entry) => {
+        const url = entry.state.resource.targetUrl;
+        const policy = finalPolicy(entry);
+        finalDocs.set(url, { policy });
+        // A newly written WAC lock can already be the complete final ACL. Leave
+        // it in place, including its version, and verify it again with the file.
+        const lock = written.get(url);
+        return state.targetSystem !== "wac" || !lock || !samePermissions(policy, lock);
+      })
+      .sort((a, b) => b.state.resource.targetUrl.length - a.state.resource.targetUrl.length);
     const accounted = new Map(
       resources
         .filter(
@@ -1002,14 +1014,7 @@ export async function executeMigration(
           undefined,
           true,
         );
-        if (
-          !actual ||
-          !policiesEqual(
-            scopePolicy(expected, "resource"),
-            scopePolicy(actual.policy, "resource"),
-          ) ||
-          !policiesEqual(scopePolicy(expected, "members"), scopePolicy(actual.policy, "members"))
-        )
+        if (!actual || !samePermissions(expected, actual.policy))
           throw new TypeError("Access verification failed");
         if (actual.etag) aclEtags.set(current, actual.etag);
       }
@@ -1119,4 +1124,11 @@ export async function executeMigration(
       // Tab storage is optional for direct callers.
     }
   return result;
+}
+
+function samePermissions(expected: EffectivePolicy, actual: EffectivePolicy) {
+  return (
+    policiesEqual(scopePolicy(expected, "resource"), scopePolicy(actual, "resource")) &&
+    policiesEqual(scopePolicy(expected, "members"), scopePolicy(actual, "members"))
+  );
 }

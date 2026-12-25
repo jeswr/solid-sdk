@@ -2,7 +2,66 @@
 import { expect, it } from "vitest";
 import { executeMigration, finalizePlan, planMigration } from "../../src/engine/index.js";
 import { reasons } from "../../src/engine/places.js";
-import { pods, resolve } from "./helpers.js";
+import { acl, grant, pods, policy, resolve } from "./helpers.js";
+
+it.each([
+  "pending",
+  "matched",
+  "removed",
+])("leaves an earlier copy alone if it changes after review (%s)", async (kind) => {
+  const { source, target } = await pods("acp", "wac");
+  const from = `${source.root}a`,
+    to = `${target.root}a`;
+  source.store(from, "same");
+  source.store(`${source.root}z`, "also");
+  source.setAcl(from, await acl(source, from, policy(grant())));
+  target.store(to, "same");
+  target.setAcl(to, await acl(target, to));
+  const options = {
+    source: source.side(),
+    target: target.side(),
+    unshared: kind === "pending" ? [to] : [],
+  };
+  const plan = await planMigration(options);
+  expect(plan.resources.find((item) => item.sourceUrl === from)?.already).toBe(true);
+  const reviewed = finalizePlan(plan, resolve(plan));
+  if (kind === "removed") target.data.delete(to);
+  else target.store(to, "my new version");
+  const previous = target.data.get(to),
+    rules = target.access.get(target.acl(to));
+  const result = await executeMigration(reviewed, options);
+  expect(result.copied).toEqual([`${target.root}z`]);
+  expect(result.skipped.filter(({ url }) => url === from)).toEqual([
+    { url: from, reason: reasons.targetChanged },
+  ]);
+  expect(result).toMatchObject({ verified: true, failed: [] });
+  expect(result.stillPrivate).toBeUndefined();
+  expect(target.data.get(to)).toBe(previous);
+  expect(target.access.get(target.acl(to))).toBe(rules);
+});
+
+it("removes only its own empty placeholder if the new pod rejects the contents", async () => {
+  const { source, target } = await pods("acp", "wac");
+  const from = `${source.root}a`,
+    to = `${target.root}a`;
+  source.store(from, "rejected");
+  source.store(`${source.root}z`, "ok");
+  const options = { source: source.side(), target: target.side() };
+  const plan = await planMigration(options);
+  let tag: string | undefined;
+  target.afterWrite = (url) => {
+    if (url === target.acl(to)) {
+      tag = target.data.get(to)?.etag;
+      target.denied.set(`PUT ${to}`, 415);
+    }
+  };
+  const result = await executeMigration(finalizePlan(plan, resolve(plan)), options);
+  expect(result).toMatchObject({ verified: true, failed: [], copied: [`${target.root}z`] });
+  expect(result.skipped).toContainEqual({ url: from, reason: reasons.rejected });
+  expect(tag).toBeTruthy();
+  expect(target.data.has(to)).toBe(false);
+  expect(target.requests.find((r) => r.method === "DELETE")?.headers.get("if-match")).toBe(tag);
+});
 
 it("leaves out each bad file with a reason and copies the others, including later files", async () => {
   const { source, target } = await pods("acp", "wac");

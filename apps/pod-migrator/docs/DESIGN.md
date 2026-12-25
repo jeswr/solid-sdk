@@ -195,8 +195,9 @@ and dot segments. The check for dot segments runs before URL parsing can collaps
      quoted-triple graphs, fail closed.
      There is no new remote-context, HEAD-length or unbounded negotiation loop.
    - *Grant.* Write the final ACLs/ACRs **bottom up** (deepest first, containers after their
-     members). Every intermediate state is a subset of the final state, which is a subset of the
-     source.
+     members). A WAC lock with the exact final permissions on the item and members
+     stays in place and goes through final verification without another PUT. Every intermediate
+     state is bounded by the source permissions.
 6. **Verify.** Re-read each written ACL/ACR, re-parse it, and compare it with the planned rules.
    Read back each copied resource with its copied media type in `Accept` and compare its digest
    and media type. Shared copies also get this check after recording the intended grant

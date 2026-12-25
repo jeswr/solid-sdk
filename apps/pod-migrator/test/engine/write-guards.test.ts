@@ -12,6 +12,25 @@ import { acl, grant, pods, policy, resolve } from "./helpers.js";
 
 afterEach(() => vi.unstubAllGlobals());
 
+it("uses a verified owner lock as the final WAC policy for private PodSpaces files", async () => {
+  const { source, target } = await pods("acp", "wac");
+  target.writeEtags = false;
+  source.store(`${source.root}private/`, "", "text/turtle");
+  for (const path of ["note", "picture"]) source.store(`${source.root}private/${path}`, path);
+  const sides = { source: source.side(), target: target.side(), leaving: true };
+  const plan = await planMigration(sides);
+  const result = await executeMigration(finalizePlan(plan, resolve(plan)), sides);
+  expect(result).toMatchObject({ verified: true, failed: [] });
+  for (const path of ["", "note", "picture"]) {
+    const url = `${target.root}private/${path}`;
+    const access = target.requests.filter((r) => r.url === target.acl(url));
+    expect(access.filter((r) => r.method === "PUT")).toHaveLength(1);
+    expect(access.at(-1)?.method).toBe("GET");
+    expect(await target.permissions(url)).toEqual(new Set());
+    expect(await target.permissions(url, { agent: source.owner })).toEqual(new Set());
+  }
+});
+
 it("pauses when a matched source cannot be rechecked after review", async () => {
   const { source, target, from, to, review } = await shared();
   target.store(to, "copy me");
