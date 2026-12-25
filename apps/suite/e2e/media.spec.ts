@@ -355,7 +355,7 @@ test("a book is filled in from Open Library, only once that is allowed", async (
   const look = dialog.getByRole("button", { name: "Look up details" });
   await look.click();
   await expect(
-    dialog.getByText("Look up its author, year and cover on Open Library?"),
+    dialog.getByText("Look up its author, year, number of pages and cover on Open Library?"),
   ).toBeVisible();
   await accessible(page);
   expect(asked).toEqual([]);

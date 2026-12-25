@@ -10,6 +10,7 @@ import {
 } from "@jeswr/solid-media-log";
 
 import { addedAt, localDay } from "./added";
+import { progressUnitFor, progressWords } from "./progress";
 
 /** What the shelves are divided into; single episodes stand with their series. */
 export type ShelfKind = Exclude<MediaKind, "episode">;
@@ -82,22 +83,6 @@ export function timesLabel(kind: MediaKind, times: number): string {
 export function sourceName({ source }: MediaEntry): string | undefined {
   return source === "Manual" || source === "Demo" ? undefined : source;
 }
-/** Where someone is in an item, when that was recorded. */
-export function progressLabel({ progress, progressUnit }: MediaEntry): string | undefined {
-  if (progress === undefined) return undefined;
-  return progressUnit === "page"
-    ? `Page ${progress}`
-    : progressUnit === "episode"
-      ? `Episode ${progress}`
-      : `Progress ${progress}`;
-}
-/** Books are counted in pages and series in episodes; films and games are not counted. */
-export function progressUnitFor(kind: MediaKind): MediaEntry["progressUnit"] {
-  return kind === "book" ? "page" : shelfKind(kind) === "tv" ? "episode" : undefined;
-}
-/** How far one tap moves it on. */
-export const progressStep = (kind: MediaKind) => (kind === "book" ? 10 : 1);
-
 export type MediaSort = "recent" | "added" | "title" | "rating" | "year" | "mine";
 export const SORT_LABELS: Record<MediaSort, string> = {
   mine: "My order",
@@ -335,8 +320,8 @@ export function entryPatch(before: MediaEntry, after: MediaEntry): Partial<Media
 /** What a saved change came to, for people who can't see it. A review says so where it is typed. */
 export function savedMessage(data: MediaEntry, patch: Partial<MediaEntry>): string | undefined {
   const after = { ...data, ...patch };
-  if (patch.progress !== undefined)
-    return `${after.title}: ${progressLabel(after)?.toLocaleLowerCase()}`;
+  if (patch.progress !== undefined || patch.season !== undefined)
+    return `${after.title}: ${progressWords(after)}`;
   if (patch.status && patch.status !== data.status)
     return `${after.title}: ${statusLabel(patch.status, after.kind)}`;
   if ("rating" in patch && Object.keys(patch).length === 1)
@@ -362,13 +347,17 @@ export function sameTitle(
 export const isOpen = ({ status }: MediaEntry) => status === "want" || status === "in-progress";
 /** What another log of the same work shares with this one. */
 export function knownWork(record: MediaRecord) {
-  const { title, kind, creator, year, cover, origin } = record.data;
+  const { title, kind, creator, year, cover, origin, progressTotal } = record.data;
   return {
     title,
     kind,
     creator,
     year,
     cover,
+    // A book is as long as it was. A series is begun again from its first season.
+    ...(kind === "book" && progressTotal
+      ? { progressTotal, progressUnit: progressUnitFor(kind) }
+      : {}),
     // The address identifies a book from Goodreads, so without it this would be another work. An
     // entry that belongs to an import keeps its address to itself, which would hide it.
     origin: record.url ? origin : undefined,

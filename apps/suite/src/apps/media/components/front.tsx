@@ -38,6 +38,7 @@ import { useBackLayer } from "@/shell/lib/back-layer";
 import { yearHref } from "../lib/diary";
 import { itemHref } from "../lib/links";
 import { upNext, upNextList } from "../lib/lists";
+import { atEnd, nextSeason, progressUnitFor, stepped } from "../lib/progress";
 import {
   extraFilters,
   filterMedia,
@@ -50,8 +51,6 @@ import {
   type MediaFilters,
   ofKind,
   oneSitting,
-  progressStep,
-  progressUnitFor,
   RATING_LABELS,
   SHELF_KINDS,
   SHELF_LABELS,
@@ -94,10 +93,13 @@ function Section({
 }
 /** Something in progress, with the next step one tap away. */
 function ContinueCard({ record }: { record: MediaRecord }) {
-  const { update, finish, offline } = useMediaApp();
+  const { update, updateWithUndo, finish, offline } = useMediaApp();
   const { data } = record;
   const unit = progressUnitFor(data.kind);
-  const next = (data.progress ?? 0) + progressStep(data.kind);
+  const next = stepped(data, 1);
+  const pages = next - (data.progress ?? 0);
+  const ended = atEnd(data);
+  const season = nextSeason(data);
   return (
     <article className="media-continue">
       <Link href={itemHref(record)} tabIndex={-1} aria-hidden="true">
@@ -108,32 +110,40 @@ function ContinueCard({ record }: { record: MediaRecord }) {
           <Link href={itemHref(record)}>{data.title}</Link>
         </h3>
         {data.creator && <p className="media-small">{data.creator}</p>}
-        <div className="media-continue-place">
-          {unit ? (
-            <ProgressPlace
-              record={record}
-              label={`${unit === "page" ? "Page" : "Episode"} reached in ${data.title}`}
-            />
-          ) : (
-            statusLabel(data.status, data.kind)
-          )}
-          {data.started && <span className="media-small">since {formatDay(data.started)}</span>}
-        </div>
+        {unit ? (
+          <ProgressPlace record={record} />
+        ) : (
+          <div className="media-continue-place">{statusLabel(data.status, data.kind)}</div>
+        )}
+        {data.started && <p className="media-small">Since {formatDay(data.started)}</p>}
         <div className="media-actions">
-          {unit && (
+          {ended && data.kind === "tv" && (
             <Button
               size="sm"
               disabled={offline}
-              aria-label={`${unit === "page" ? "Read 10 more pages of" : `Watched episode ${next} of`} ${data.title}`}
+              aria-label={`Start season ${season.season} of ${data.title}`}
+              onClick={() =>
+                updateWithUndo(record, season, `'${data.title}': season ${season.season}`)
+              }
+            >
+              <Play size={16} aria-hidden="true" />
+              Season {season.season}
+            </Button>
+          )}
+          {unit && !ended && (
+            <Button
+              size="sm"
+              disabled={offline}
+              aria-label={`${unit === "page" ? `Read ${pages} more ${pages === 1 ? "page" : "pages"} of` : `Watched episode ${next} of`} ${data.title}`}
               onClick={() => update(record, { progress: next, progressUnit: unit })}
             >
               <Plus size={16} aria-hidden="true" />
-              {unit === "page" ? "10 pages" : `Episode ${next}`}
+              {unit === "page" ? `${pages} ${pages === 1 ? "page" : "pages"}` : `Episode ${next}`}
             </Button>
           )}
           <Button
             size="sm"
-            variant="outline"
+            variant={ended && unit === "page" ? "default" : "outline"}
             disabled={offline}
             aria-label={`Finished ${data.title}`}
             onClick={() => finish(record)}

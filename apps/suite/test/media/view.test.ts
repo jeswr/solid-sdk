@@ -20,9 +20,6 @@ import {
   localMediaDate,
   type MediaFilters,
   onePerWork,
-  progressLabel,
-  progressStep,
-  progressUnitFor,
   readFilters,
   sameTitle,
   savedMessage,
@@ -198,22 +195,6 @@ describe("words", () => {
       sourceName({ title: "A", kind: "film", status: "want", source: "Demo" }),
     ).toBeUndefined();
   });
-  it("counts books in pages and series in episodes", () => {
-    const at = (progress?: number, progressUnit?: "page" | "episode") =>
-      progressLabel({ title: "A", kind: "book", status: "in-progress", progress, progressUnit });
-    expect([at(), at(3), at(12, "page"), at(4, "episode")]).toEqual([
-      undefined,
-      "Progress 3",
-      "Page 12",
-      "Episode 4",
-    ]);
-    expect([progressUnitFor("book"), progressUnitFor("episode"), progressUnitFor("film")]).toEqual([
-      "page",
-      "episode",
-      undefined,
-    ]);
-    expect([progressStep("book"), progressStep("tv")]).toEqual([10, 1]);
-  });
 });
 
 describe("changes", () => {
@@ -388,6 +369,9 @@ describe("finding and telling", () => {
   it("says what a change came to, except for a review", () => {
     const { data } = item({ title: "Tide", kind: "book", status: "want" });
     expect(savedMessage(data, { progress: 106, progressUnit: "page" })).toBe("Tide: page 106");
+    expect(savedMessage({ ...data, kind: "tv" }, { season: 2, progressUnit: "episode" })).toBe(
+      "Tide: season 2",
+    );
     expect(savedMessage(data, { status: "in-progress" })).toBe("Tide: Reading");
     expect(savedMessage(data, { rating: 1 })).toBe("Tide: 1 star");
     expect(savedMessage(data, { rating: 4.5 })).toBe("Tide: 4.5 stars");

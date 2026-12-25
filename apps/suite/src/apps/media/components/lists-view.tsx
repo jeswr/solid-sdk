@@ -39,12 +39,14 @@ import {
   upNextList,
   viewList,
 } from "../lib/lists";
-import { KIND_LABELS, progressLabel, shelfHref, statusLabel } from "../lib/view";
+import { progressLabel } from "../lib/progress";
+import { KIND_LABELS, shelfHref, statusLabel } from "../lib/view";
 import { useMediaApp } from "../state/media-context";
 import { Arrange } from "./arrange";
 import { MediaCover } from "./cover";
 import { AddByTyping } from "./list-add";
 import { ListNoteDialog } from "./list-dialogs";
+import { ProgressText } from "./progress";
 import { Stars } from "./stars";
 
 /** Something that left the shelf still has its name to draw a cover from. */
@@ -172,7 +174,7 @@ function ItemState({ item: { record, finished } }: { item: ListedItem }) {
         </span>
       ) : (
         <span className="media-small">
-          {(data.status === "in-progress" && progressLabel(data)) ||
+          {(data.status === "in-progress" && progressLabel(data) && <ProgressText data={data} />) ||
             statusLabel(data.status, data.kind)}
         </span>
       )}

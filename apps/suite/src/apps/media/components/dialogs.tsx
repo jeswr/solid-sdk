@@ -24,12 +24,12 @@ import Link from "next/link";
 import { type ReactNode, type Ref, useId, useMemo, useRef, useState } from "react";
 import { useBackLayer } from "@/shell/lib/back-layer";
 import { itemHref } from "../lib/links";
+import { progressUnitFor } from "../lib/progress";
 import {
   againEntry,
   isOpen,
   knownWork,
   localMediaDate,
-  progressUnitFor,
   sameTitle,
   shelfKind,
   statusLabel,
@@ -39,10 +39,12 @@ import { useMediaApp } from "../state/media-context";
 import { BookLookup, useFoundCover } from "./book-lookup";
 import {
   Choices,
+  CountFields,
   Field,
   fillField,
   formReader,
   KindChoices,
+  LengthField,
   saveError,
   WorkFields,
 } from "./fields";
@@ -207,6 +209,9 @@ export function AddDialog({
   const [more, setMore] = useState(false);
   /** The page of the book that was looked up. */
   const [origin, setOrigin] = useState<string>();
+  /** How many pages or episodes there are: asked beside the place reached, or with the details. */
+  const [total, setTotal] = useState("");
+  const unit = progressUnitFor(kind);
   const cover = useFoundCover();
   const attempt = useRef({});
   const formElement = useRef<HTMLFormElement>(null);
@@ -222,6 +227,9 @@ export function AddDialog({
     ],
     [records, kind],
   );
+  const length = unit && (
+    <LengthField kind={kind} value={total} onChange={(event) => setTotal(event.target.value)} />
+  );
   return (
     <FormDialog
       title="Add to your shelf"
@@ -236,6 +244,12 @@ export function AddDialog({
       }
       onSubmit={async (form, submitter) => {
         const { text, number } = formReader(form);
+        const counts = {
+          season: number("season"),
+          progress: number("progress"),
+          progressTotal: number("progressTotal"),
+        };
+        const counted = Object.values(counts).some((value) => value !== undefined);
         const today = localMediaDate();
         const started = text("started");
         const finished = status === "finished" ? text("finished") : undefined;
@@ -246,8 +260,8 @@ export function AddDialog({
           finished,
           rating: status === "want" ? undefined : rating,
           review: text("review"),
-          progress: number("progress"),
-          progressUnit: number("progress") === undefined ? undefined : progressUnitFor(kind),
+          ...counts,
+          progressUnit: counted ? unit : undefined,
         };
         // Another year is another work of the same name, such as a remake.
         const same =
@@ -270,18 +284,21 @@ export function AddDialog({
           const next = status === "want" ? data.status : status;
           if (data.origin) delete given.origin;
           if (data.started && !started) delete given.started;
-          entry = validateEntry({ ...data, ...given, status: next });
+          entry = validateEntry({ ...data, ...given, status: next }, data);
           await change(updating, { ...given, status: next });
         } else {
-          entry = validateEntry({
-            title,
-            kind,
-            // The rest of what is known of it, so that both times stand together on the shelf.
-            ...(same ? knownWork(same) : {}),
-            ...given,
-            status,
-            source: "Manual",
-          });
+          entry = validateEntry(
+            {
+              title,
+              kind,
+              // The rest of what is known of it, so that both times stand together on the shelf.
+              ...(same ? knownWork(same) : {}),
+              ...given,
+              status,
+              source: "Manual",
+            },
+            {},
+          );
           await onSave(entry, attempt.current);
         }
         cover.done();
@@ -294,6 +311,7 @@ export function AddDialog({
         setTitle("");
         setRating(undefined);
         setOrigin(undefined);
+        setTotal("");
         setRound((value) => value + 1);
         form.reset();
         titleField.current?.focus();
@@ -338,7 +356,14 @@ export function AddDialog({
               </p>
             )
           )}
-          <KindChoices value={kind} disabled={saving} onChange={setKind} />
+          <KindChoices
+            value={kind}
+            disabled={saving}
+            onChange={(next) => {
+              if (progressUnitFor(next) !== unit) setTotal("");
+              setKind(next);
+            }}
+          />
           {kind === "book" && (
             <BookLookup
               key={round}
@@ -355,6 +380,7 @@ export function AddDialog({
                 setMore(true);
                 fillField(formElement.current, "creator", book.creator ?? "");
                 fillField(formElement.current, "year", book.year ?? "");
+                setTotal(book.pages ? String(book.pages) : "");
               }}
             />
           )}
@@ -383,14 +409,28 @@ export function AddDialog({
             </div>
           )}
           {status === "finished" && <ReviewField disabled={saving} />}
-          {status === "in-progress" && progressUnitFor(kind) && (
-            <Field
-              label={kind === "book" ? "Page you're on" : "Last episode watched"}
-              name="progress"
-              type="number"
-              inputMode="numeric"
-              min={0}
-            />
+          {status === "in-progress" && unit && (
+            <div className="media-field-pair">
+              {kind === "tv" && (
+                <Field
+                  label="Season"
+                  name="season"
+                  type="number"
+                  inputMode="numeric"
+                  min={0}
+                  max={9999}
+                />
+              )}
+              <Field
+                label={kind === "book" ? "Page you're on" : "Last episode watched"}
+                name="progress"
+                type="number"
+                inputMode="numeric"
+                min={0}
+                max={999999}
+              />
+              {length}
+            </div>
           )}
           <details
             className="media-more-fields"
@@ -400,6 +440,7 @@ export function AddDialog({
             <summary>More details</summary>
             <div className="media-form">
               <WorkFields kind={kind} />
+              {status !== "in-progress" && length}
               {status !== "want" && (
                 <Field
                   key={round}
@@ -502,6 +543,13 @@ export function DetailsDialog({ record, onClose }: { record: MediaRecord; onClos
       onClose={onClose}
       onSubmit={async (form) => {
         const { text, number } = formReader(form);
+        const unit = progressUnitFor(kind);
+        const sameUnit = unit === progressUnitFor(data.kind);
+        const counts = {
+          progress: sameUnit ? data.progress : undefined,
+          progressTotal: number("progressTotal"),
+          season: number("season"),
+        };
         const next: Partial<MediaEntry> = {
           title: text("title") ?? "",
           kind,
@@ -509,11 +557,16 @@ export function DetailsDialog({ record, onClose }: { record: MediaRecord; onClos
           year: number("year"),
           repeatCount: number("repeatCount") || undefined,
           // Pages and episodes are different counts, so a new kind starts without one.
-          ...(progressUnitFor(kind) === progressUnitFor(data.kind)
-            ? {}
-            : { progress: undefined, progressUnit: undefined }),
+          ...(unit || !sameUnit
+            ? {
+                ...counts,
+                progressUnit: Object.values(counts).some((value) => value !== undefined)
+                  ? unit
+                  : undefined,
+              }
+            : {}),
         };
-        validateEntry({ ...data, ...next });
+        validateEntry({ ...data, ...next }, data);
         if (kind === "book" && !data.cover) {
           const found = await cover.keep(next.title ?? "");
           if (found) next.cover = found;
@@ -549,10 +602,12 @@ export function DetailsDialog({ record, onClose }: { record: MediaRecord; onClos
                 fillField(formElement.current, "title", book.title);
                 if (book.creator) fillField(formElement.current, "creator", book.creator);
                 if (book.year) fillField(formElement.current, "year", book.year);
+                if (book.pages) fillField(formElement.current, "progressTotal", book.pages);
               }}
             />
           )}
           <WorkFields kind={kind} data={data} />
+          <CountFields kind={kind} data={data} />
           <Field
             label="Times finished before"
             name="repeatCount"

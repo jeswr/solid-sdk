@@ -232,7 +232,13 @@ export function ItemView({
       </div>
       <header className="media-item-head">
         <p className="media-small">
-          {[KIND_LABELS[data.kind], data.year].filter(Boolean).join(" · ")}
+          {[
+            KIND_LABELS[data.kind],
+            data.year,
+            data.kind === "book" && data.progressTotal && `${data.progressTotal} pages`,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
         </p>
         <AppHeading>{data.title}</AppHeading>
         {data.creator && (

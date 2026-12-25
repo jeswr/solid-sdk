@@ -13,6 +13,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { progressUnitFor } from "../lib/progress";
 import { creatorLabel, KIND_LABELS, SHELF_KINDS, type ShelfKind } from "../lib/view";
 
 export const KIND_ICONS = { film: Clapperboard, tv: Tv, book: BookOpen, game: Gamepad2 };
@@ -191,6 +192,49 @@ export function WorkFields({ kind, data }: { kind: MediaKind; data?: MediaEntry 
         max={9999}
         defaultValue={data?.year}
       />
+    </div>
+  );
+}
+/** How many pages a book has, or a season episodes. */
+export function LengthField({
+  kind,
+  ...props
+}: { kind: MediaKind } & Pick<
+  ComponentProps<typeof Input>,
+  "value" | "defaultValue" | "onChange"
+>) {
+  return (
+    <Field
+      label={kind === "book" ? "Number of pages" : "Episodes in the season"}
+      name="progressTotal"
+      type="number"
+      inputMode="numeric"
+      min={1}
+      max={999999}
+      {...props}
+    />
+  );
+}
+/** How long it is, and for a series which season that is about. */
+export function CountFields({ kind, data }: { kind: MediaKind; data: MediaEntry }) {
+  const unit = progressUnitFor(kind);
+  if (!unit) return null;
+  // Pages say nothing about episodes, so another kind starts without them.
+  const same = unit === progressUnitFor(data.kind) ? data : undefined;
+  return (
+    <div className="media-field-pair" key={unit}>
+      {kind === "tv" && (
+        <Field
+          label="Season"
+          name="season"
+          type="number"
+          inputMode="numeric"
+          min={0}
+          max={9999}
+          defaultValue={same?.season}
+        />
+      )}
+      <LengthField kind={kind} defaultValue={same?.progressTotal} />
     </div>
   );
 }
