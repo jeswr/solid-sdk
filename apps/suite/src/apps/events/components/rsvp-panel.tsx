@@ -248,16 +248,21 @@ export function RsvpPanel({
                   );
                   return;
                 }
-                keepAnswer(session?.webId, reply, event);
-                setAnswers((previous) =>
-                  about
-                    ? { ...previous, dates: new Map(previous.dates).set(about, reply) }
-                    : { all: reply, dates: new Map() },
-                );
+                const remembered = keepAnswer(session?.webId, reply, event);
+                if (remembered) setAnswers(readAnswers(session?.webId, event.url));
+                else
+                  setAnswers((previous) =>
+                    about
+                      ? { ...previous, dates: new Map(previous.dates).set(about, reply) }
+                      : { all: reply, dates: new Map() },
+                  );
                 // The guest may have switched dates or kept typing while the host responded.
                 discard();
                 onReply(result);
-                toast.success(own ? "You're on the list" : "Your reply has been sent", notice);
+                if (remembered)
+                  toast.success(own ? "You're on the list" : "Your reply has been sent", notice);
+                else
+                  toast.warning("Your reply was sent. This browser couldn't remember it.", notice);
               },
               () => {
                 if (generation !== revision.current || session?.active?.() === false) return;

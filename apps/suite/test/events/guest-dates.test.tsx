@@ -183,6 +183,33 @@ it("keeps an answer for one date beside the one for all, until all are answered 
   expect(localStorage.getItem(receiptKey(ME, `${event.url}x#${day}`))).toBe("{}");
   expect(answerOn(readAnswers(undefined, event.url), day)).toBeUndefined();
 });
+it("keeps the newest applicable receipt when replies from two tabs finish out of order", () => {
+  const day = "2027-01-14";
+  const answer = (one?: string) => answerOn(readAnswers(ME, event.url), one)?.response;
+  const later = new Date(+now + 60_000);
+  keepAnswer(ME, { ...reply(maybe, day), repliedAt: later }, event);
+  keepAnswer(ME, reply(yes), event);
+  expect([answer(), answer(day)]).toEqual([yes, maybe]);
+  keepAnswer(ME, reply(no, day), event);
+  expect(answer(day)).toBe(maybe);
+  keepAnswer(ME, { ...reply(no), repliedAt: new Date(+later + 1) }, event);
+  keepAnswer(ME, reply(yes), event);
+  keepAnswer(ME, reply(maybe, day), event);
+  expect([answer(), answer(day)]).toEqual([no, no]);
+});
+it("ignores a superseded answer even if removing its old receipt was refused", () => {
+  const day = "2027-01-14";
+  keepAnswer(ME, reply(no, day), event);
+  const refused = vi.spyOn(window.Storage.prototype, "removeItem").mockImplementation(() => {
+    throw new Error("locked");
+  });
+  try {
+    keepAnswer(ME, { ...reply(yes), repliedAt: new Date(+now + 1000) }, event);
+    expect(answerOn(readAnswers(ME, event.url), day)?.response).toBe(yes);
+  } finally {
+    refused.mockRestore();
+  }
+});
 it("still works when the device keeps nothing", () => {
   keepAnswer(ME, reply(no, "2027-01-14"), event);
   const storage = Object.getPrototypeOf(localStorage);
@@ -470,6 +497,28 @@ it("warns before leaving a reply that this tab could not keep", async () => {
   await typeNote(view.host, "Checking now");
   expect(text(view)).not.toContain("leave this page");
   expect(noteOf(view.host).value).toBe("Checking now");
+});
+it("distinguishes a delivered reply from one the browser could remember", async () => {
+  store(yes);
+  store(no, "2027-01-28");
+  const onReply = vi.fn();
+  const view = await mount(h(RsvpPanel, { event, fetch: web, onReply }));
+  await press(view.host, "Maybe");
+  await typeNote(view.host, "Only a short visit");
+  const full = vi.spyOn(window.Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("full");
+  });
+  try {
+    await submit(view.host);
+    await vi.waitFor(() => expect(onReply).toHaveBeenCalledOnce());
+    expect(text(view)).toContain("You replied: Maybe");
+    expect(noteOf(view.host).value).toBe("Only a short visit");
+    expect(notices.warning.mock.lastCall?.[0]).toContain("sent");
+    expect(notices.warning.mock.lastCall?.[0]).toContain("remember");
+    expect(readAnswers(undefined, event.url).dates.get("2027-01-28")?.response).toBe(no);
+  } finally {
+    full.mockRestore();
+  }
 });
 it("does not claim a pending answer, or overwrite what the guest typed while waiting", async () => {
   const pending = deferred<Response>();

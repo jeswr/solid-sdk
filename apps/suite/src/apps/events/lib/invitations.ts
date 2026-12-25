@@ -424,6 +424,7 @@ export function changeText(
 /** The reply this device sent, kept because nobody but the host can read it from the pod. */
 export interface Receipt {
   guestKey?: string;
+  repliedAt?: Date;
   response?: RsvpData["response"];
   displayName?: string;
   additionalGuests?: number;
@@ -439,10 +440,12 @@ export function readReceipt(webId: string | undefined, url: string): Receipt | u
   try {
     const value = JSON.parse(localStorage.getItem(receiptKey(webId, url)) ?? "null");
     if (!value || typeof value !== "object") return undefined;
+    const repliedAt = dateFrom(value.repliedAt);
     const text = (key: string) =>
       typeof value[key] === "string" ? { [key]: value[key] as string } : {};
     return {
       ...text("guestKey"),
+      ...(repliedAt && { repliedAt }),
       ...text("displayName"),
       ...text("comment"),
       ...(Object.values(RSVP_RESPONSE).includes(value.response)
@@ -501,15 +504,17 @@ export function writeReceipt(
   url: string,
   reply: RsvpData,
   event: Invitation,
-): void {
+): boolean {
   try {
     const offered = readReceipt(webId, url)?.offered;
     localStorage.setItem(
       receiptKey(webId, url),
       JSON.stringify({ ...reply, plan: planOf(event), offered, due: true }),
     );
+    return true;
   } catch {
-    /* The reply is already with the host. */
+    // The reply is already with the host, but this device couldn't keep its copy.
+    return false;
   }
 }
 /** Calendar can acknowledge an existing reply without changing the plan the guest answered. */
@@ -552,13 +557,17 @@ export interface Answers {
   /** By day. One is here only while no answer for all dates was sent after it. */
   dates: ReadonlyMap<string, Receipt>;
 }
+const newer = (kept: Receipt | undefined, than: Pick<Receipt, "repliedAt">) =>
+  !!(kept?.repliedAt && than.repliedAt && kept.repliedAt > than.repliedAt);
+
 export function readAnswers(webId: string | undefined, url: string): Answers {
+  const all = readReceipt(webId, url);
   return {
-    all: readReceipt(webId, url),
+    all,
     dates: new Map(
       answeredDays(webId, url).flatMap((day) => {
         const receipt = readReceipt(webId, dateAddress(url, day));
-        return receipt ? [[day, receipt] as const] : [];
+        return receipt && !newer(all, receipt) ? [[day, receipt] as const] : [];
       }),
     ),
   };
@@ -566,20 +575,25 @@ export function readAnswers(webId: string | undefined, url: string): Answers {
 /** The answer that counts for a date. */
 export const answerOn = ({ all, dates }: Answers, day: string | undefined): Receipt | undefined =>
   (day ? dates.get(day) : undefined) ?? all;
-/** Keep a reply that was sent. One about all dates replaces what was said about single ones, so
- * those are forgotten and need no time to be compared by. */
-export function keepAnswer(webId: string | undefined, reply: RsvpData, event: Invitation): void {
+/** Two tabs can finish sending in either order. Only replace receipts for earlier answers.
+ * A false result means this device couldn't remember the reply. */
+export function keepAnswer(webId: string | undefined, reply: RsvpData, event: Invitation): boolean {
+  if (newer(readReceipt(webId, event.url), reply)) return true;
   if (reply.onDate) {
-    writeReceipt(webId, dateAddress(event.url, dayKey(reply.onDate)), reply, event);
-    return;
+    const address = dateAddress(event.url, dayKey(reply.onDate));
+    return newer(readReceipt(webId, address), reply) || writeReceipt(webId, address, reply, event);
   }
-  writeReceipt(webId, event.url, reply, event);
+  if (!writeReceipt(webId, event.url, reply, event)) return false;
   try {
-    for (const day of answeredDays(webId, event.url))
-      localStorage.removeItem(receiptKey(webId, dateAddress(event.url, day)));
+    for (const day of answeredDays(webId, event.url)) {
+      const address = dateAddress(event.url, day);
+      if (!newer(readReceipt(webId, address), reply))
+        localStorage.removeItem(receiptKey(webId, address));
+    }
   } catch {
-    /* Storage is optional. */
+    // readAnswers also checks the times, in case the browser refused removal.
   }
+  return true;
 }
 /** What changed since the person answered: for all dates, or else for one they answered alone. */
 export function changeSince(
