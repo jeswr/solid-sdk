@@ -3,15 +3,15 @@
 /** Sharing as Music's pages see it: what is shared, how far the copying is, and its dialogs. */
 import {
   createContext,
-  lazy,
   type ReactNode,
-  Suspense,
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
 } from "react";
+import { toastFailure } from "@/lib/load-failure";
 import type { PodSession } from "@/lib/session/pod-session";
 import { createSharingHold, type SharingHold } from "../playback/sharing";
 import { PlaybackContext } from "../playback/store";
@@ -32,9 +32,15 @@ interface SharingContextValue extends SharingState {
 }
 const Context = createContext<SharingContextValue | undefined>(undefined);
 // Most visits never open it, and it brings the suite's share dialog along.
-const ShareList = lazy(() =>
-  import("../components/share-list").then(({ ShareList }) => ({ default: ShareList })),
-);
+const shareDialog = () => import("../components/share-list").then(({ ShareList }) => ShareList);
+type ShareDialog = Awaited<ReturnType<typeof shareDialog>>;
+
+/** The control that has the keyboard, or the button of the menu that it is in. */
+function opener(): HTMLElement | null {
+  const active = document.activeElement as HTMLElement | null;
+  const menu = active?.closest('[role="menu"]')?.getAttribute("aria-labelledby");
+  return menu ? document.getElementById(menu) : active;
+}
 
 /** An edit is often followed by another. */
 const SETTLE_MS = 1_000;
@@ -53,7 +59,8 @@ export function SharingProvider({
   const keeperNow = () => hold.find(session) ?? createSharingKeeper(session, hold, lastingFetch);
   const [keeper, setKeeper] = useState(keeperNow);
   const [made, setMade] = useState(session);
-  const [target, setTarget] = useState<ShareTarget>();
+  const [dialog, setDialog] = useState<{ ShareList: ShareDialog; target: ShareTarget }>();
+  const from = useRef<HTMLElement | null>(null);
   const [version, setVersion] = useState(0);
   if (made !== session) {
     setMade(session);
@@ -85,7 +92,13 @@ export function SharingProvider({
       ...state,
       keeper,
       version,
-      share: setTarget,
+      share(target) {
+        from.current = opener();
+        void shareDialog().then(
+          (ShareList) => setDialog({ ShareList, target }),
+          (error: unknown) => toastFailure(error, "Couldn’t open the sharing. Try again."),
+        );
+      },
       changed: () => setVersion((now) => now + 1),
     }),
     [state, keeper, version],
@@ -93,10 +106,18 @@ export function SharingProvider({
   return (
     <Context value={value}>
       {children}
-      {target && (
-        <Suspense fallback={null}>
-          <ShareList key={target.id} target={target} onClose={() => setTarget(undefined)} />
-        </Suspense>
+      {dialog && (
+        <dialog.ShareList
+          key={dialog.target.id}
+          target={dialog.target}
+          onClose={() => {
+            setDialog(undefined);
+            // The first of its two dialogs had the keyboard when the second one opened.
+            setTimeout(() => {
+              if (document.activeElement === document.body) from.current?.focus();
+            }, 0);
+          }}
+        />
       )}
     </Context>
   );

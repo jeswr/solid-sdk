@@ -792,7 +792,11 @@ function detailOf(
 
 // The suite's list of shared things reads the inbox, for which the library doesn't wait.
 const SharedPlaylists = lazy(() =>
-  import("./shared-with-you").then(({ SharedPlaylists }) => ({ default: SharedPlaylists })),
+  import("./shared-with-you").then(
+    ({ SharedPlaylists }) => ({ default: SharedPlaylists }),
+    // Someone who opens this page without a connection still finds their own playlists.
+    () => ({ default: () => null }),
+  ),
 );
 const FIRST_RUN: Partial<Record<MusicView, readonly [string, string]>> = {
   home: ["No music yet", "Add your songs to play them here and see what you listen to."],

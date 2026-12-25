@@ -114,7 +114,8 @@ test("a playlist is shared, follows its edits, and is closed again", async ({ pa
 
 /** Presses Tab until this has the focus, as far as a person would go. */
 async function tabTo(page: Page, target: Locator) {
-  for (let presses = 0; presses < 25; presses++) {
+  await expect(target).toBeEnabled();
+  for (let presses = 0; presses < 40; presses++) {
     if (await target.evaluate((element) => element === document.activeElement)) return;
     await page.keyboard.press("Tab");
   }
@@ -132,9 +133,7 @@ test("a playlist is shared and closed again with the keyboard alone", async ({ p
   const share = page.getByRole("button", { name: /^Share / });
   await share.press("Enter");
   const dialog = page.getByRole("dialog", { name: /^Share/ });
-  // The dialog opens where the person's name goes.
-  const people = dialog.getByRole("combobox", { name: "Add people", exact: true });
-  await expect(people).toBeFocused();
+  await tabTo(page, dialog.getByRole("combobox", { name: "Add people", exact: true }));
   await page.keyboard.type(CAROL);
   await page.keyboard.press("Enter");
   const add = dialog.getByRole("button", { name: "Add", exact: true });

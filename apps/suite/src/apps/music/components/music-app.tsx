@@ -50,7 +50,11 @@ import { CopyingStatus } from "./sharing-status";
 
 // The suite's list of shared things reads the inbox, for which the library doesn't wait.
 const SharedWithYou = lazy(() =>
-  import("./shared-with-you").then(({ SharedWithYou }) => ({ default: SharedWithYou })),
+  import("./shared-with-you").then(
+    ({ SharedWithYou }) => ({ default: SharedWithYou }),
+    // Without a connection the rest of Music is still there.
+    () => ({ default: () => null }),
+  ),
 );
 const navigation = [
   ["Home", "/music", House],
