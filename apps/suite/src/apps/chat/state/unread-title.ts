@@ -28,8 +28,9 @@ function show() {
   }
 }
 /**
- * Puts the number of unread messages before the page's title: "(3) Garden club · Chat". Two lists
- * can be on the page at once, each with a count of its own for a moment, so one place writes it.
+ * Puts the number of unread messages before the page's title: "(3) Garden club · Chat · Solid
+ * Suite". Two lists can be on the page at once, each with a count of its own for a moment, so one
+ * place writes it.
  */
 export function useUnreadTitle(unread: number) {
   useEffect(() => {
@@ -48,7 +49,7 @@ const CHAT_TITLE = "Chat · Solid Suite";
 export function useConversationTitle(name: string | undefined) {
   useEffect(() => {
     if (!name) return;
-    const title = `${name} · Chat`;
+    const title = `${name} · Chat · Solid Suite`;
     setDocumentTitle(title);
     return () => {
       // Every page of Chat has the same title from its layout, so nothing would set it again.

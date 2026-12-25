@@ -19,16 +19,16 @@ beforeEach(() => {
 });
 
 it("puts the count before the title, through every change of either, and takes it off again", async () => {
-  document.title = "Garden club · Chat";
+  document.title = "Garden club · Chat · Solid Suite";
   const view = await mount(h(Title, { unread: 3 }));
-  expect(document.title).toBe("(3) Garden club · Chat");
-  document.title = "Lisbon · Chat";
+  expect(document.title).toBe("(3) Garden club · Chat · Solid Suite");
+  document.title = "Lisbon · Chat · Solid Suite";
   await settle();
-  expect(document.title).toBe("(3) Lisbon · Chat");
+  expect(document.title).toBe("(3) Lisbon · Chat · Solid Suite");
   await view.render(h(Title, { unread: 120 }));
-  expect(document.title).toBe("(99+) Lisbon · Chat");
+  expect(document.title).toBe("(99+) Lisbon · Chat · Solid Suite");
   await view.render(h(Title, { unread: 0 }));
-  expect(document.title).toBe("Lisbon · Chat");
+  expect(document.title).toBe("Lisbon · Chat · Solid Suite");
 });
 
 // The count used to be put on a page without a title, and stayed when its title came.
@@ -46,12 +46,12 @@ it("names the page after the open conversation, and gives Chat's own name back",
   document.title = "Chat · Solid Suite";
   await view.render(h(Conversation, { name: "Garden club" }));
   await settle();
-  expect(document.title).toBe("(2) Garden club · Chat");
+  expect(document.title).toBe("(2) Garden club · Chat · Solid Suite");
   // What Home remembers the page by has no count in it.
-  expect(pageDocumentTitle()).toBe("Garden club · Chat");
+  expect(pageDocumentTitle()).toBe("Garden club · Chat · Solid Suite");
   await view.render(h(Conversation, { name: "Lisbon" }));
   await settle();
-  expect(document.title).toBe("(2) Lisbon · Chat");
+  expect(document.title).toBe("(2) Lisbon · Chat · Solid Suite");
   await view.render(h(Conversation, { name: undefined }));
   await settle();
   expect(document.title).toBe("(2) Chat · Solid Suite");

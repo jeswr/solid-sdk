@@ -74,6 +74,18 @@ it('closes a resource subscription that opens after the cache closed', async () 
   await vi.waitFor(() => expect(lateClose).toHaveBeenCalledOnce());
 });
 
+it('starts again without harm when what it keeps cannot be read then', async () => {
+  const subscribe = vi.fn().mockResolvedValue(subscription());
+  const { cache } = make({ client: { subscribe } as unknown as NotificationsClient });
+  await cache.start();
+  const reading = vi
+    .spyOn(MetadataStore.prototype, 'getAll')
+    .mockRejectedValue(new Error('Disk failure'));
+  await cache.start();
+  await vi.waitFor(() => expect(reading).toHaveBeenCalled());
+  expect(subscribe).toHaveBeenCalledOnce();
+});
+
 it('retries a resource watch whose subscription failed', async () => {
   const subscribe = vi
     .fn()

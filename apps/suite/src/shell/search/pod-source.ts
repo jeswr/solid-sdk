@@ -501,6 +501,7 @@ export function createPodSearchSource(
       const found = index.workbook(address)?.index ?? address;
       changes.add(found);
       unreadable.delete(found);
+      retrying = false;
     },
     expire() {
       if (builtAt !== undefined) builtAt = 0;

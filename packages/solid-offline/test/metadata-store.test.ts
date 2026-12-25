@@ -159,7 +159,10 @@ describe('responseBytes with a body that has failed', () => {
   });
 });
 
-it('upgrades an older database without recreating the stores it already has', async () => {
+it.each([
+  false,
+  true,
+])('upgrades an older database without recreating the stores it already has (reads: %s)', async (reads) => {
   const name = `solid-offline:upgrade-${Math.random().toString(36).slice(2)}`;
   await new Promise<void>((resolve, reject) => {
     const request = indexedDB.open(name, 1);
@@ -168,6 +171,8 @@ it('upgrades an older database without recreating the stores it already has', as
       metadata.createIndex('byUrl', 'url', { unique: false });
       metadata.put(record());
       request.result.createObjectStore('responses');
+      if (reads)
+        request.result.createObjectStore('reads', { keyPath: 'key' }).createIndex('byUrl', 'url');
     };
     request.onsuccess = () => {
       request.result.close();

@@ -273,24 +273,22 @@ export class TasksCache {
    */
   allowSharedProject(url: string) {
     this.removedSharedProjects.delete(url);
+    this.left.delete(url);
   }
   /** Projects of others that could not be opened, with the reason on screen. */
   private readonly unopened = new Set<string>();
-  /** Those whose page was left while they were still being read. */
-  private readonly leftUnread = new Set<string>();
+  /** Projects whose page has closed since: a read still under way then leaves no failure behind. */
+  private readonly left = new Set<string>();
   /**
    * The page of this project has closed. One that could not be opened goes with it: elsewhere it
    * would show as a failure, and stop completed tasks being cleared.
    */
   leaveProject(url: string): void {
-    if (!this.baseline.tasks[url] || this.baseline.projects.some((project) => project.url === url))
-      return;
+    this.left.add(url);
     if (this.unopened.has(url)) this.dropUnopened(url);
-    else this.leftUnread.add(url);
   }
   private dropUnopened(url: string): void {
     this.unopened.delete(url);
-    this.leftUnread.delete(url);
     const { [url]: _left, ...tasks } = this.baseline.tasks;
     this.baseline = { ...this.baseline, tasks };
     this.emit();
@@ -301,7 +299,6 @@ export class TasksCache {
    */
   async openProject(url: string): Promise<StoredProject | undefined> {
     if (!isSharedTrackerUrl(url) || this.removedSharedProjects.has(url)) return undefined;
-    this.leftUnread.delete(url);
     const generation = this.sharedGenerations.get(url) ?? 0;
     const stale = () => (this.sharedGenerations.get(url) ?? 0) !== generation;
     await this.opened();
@@ -327,7 +324,7 @@ export class TasksCache {
       return project;
     } catch (error) {
       if (stale()) return undefined;
-      if (this.leftUnread.has(url)) {
+      if (this.left.has(url)) {
         this.dropUnopened(url);
         return undefined;
       }
@@ -689,7 +686,6 @@ export class TasksCache {
       return (
         (load?.status === "loading" || load?.refreshing) &&
         !this.projectFailures.has(url) &&
-        !this.failedReads.has(url) &&
         this.baseline.projects.some((item) => item.url === url)
       );
     };

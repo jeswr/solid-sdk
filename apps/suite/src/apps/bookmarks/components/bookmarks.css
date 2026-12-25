@@ -238,6 +238,8 @@
 }
 .bkm-item h2 a {
   display: inline;
+  /* Room to press, without moving anything: the line alone is 21 px. */
+  padding-block: 2px;
   color: var(--foreground);
   text-decoration: none;
 }

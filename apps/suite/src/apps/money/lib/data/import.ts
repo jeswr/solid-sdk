@@ -11,6 +11,7 @@ import {
   type ImportedTransaction,
   importCsv,
   importOfx,
+  isDebit,
   isMarker,
   parseCsv,
   sniffDateFormat,
@@ -28,6 +29,82 @@ export function detectFormat(name: string, text: string): "csv" | "ofx" {
   sniffDelimiter(text);
   return "csv";
 }
+/** An amount that says itself which way it went. */
+const isNegative = (value: string) => /^\(|[-−]|dr\.?$/i.test(value.trim());
+export const hasSigns = (values: readonly string[]) => values.some(isNegative);
+const OUTWARDS = /\b(debit(s|ed)?|withdraw(als?|n)|dr|(paid|money) out)\b/i;
+const INWARDS = /\b(credit(s|ed)?|deposit(s|ed)?|cr|(paid|money) in)\b/i;
+/** Whether a cell's words say that money went out, if they say anything. */
+function saysOut(value: string): boolean | undefined {
+  if (isMarker(value)) return isDebit(value);
+  const out = OUTWARDS.test(value);
+  return out === INWARDS.test(value) ? undefined : out;
+}
+/** How the signs that amounts have, if any, go with the words beside them. */
+export function signsBeside(says: readonly string[], amounts: readonly string[]) {
+  if (!hasSigns(amounts)) return "none";
+  const same = says.flatMap((value, row) => {
+    const written = amounts[row] as string;
+    const out = saysOut(value);
+    return out === undefined || !/[1-9]/.test(written) ? [] : [out === isNegative(written)];
+  });
+  if (same.every(Boolean)) return "with";
+  return same.some(Boolean) ? "mixed" : "against";
+}
+export const hasBothWords = (says: readonly string[]) =>
+  new Set(says.map(saysOut).filter((out) => out !== undefined)).size > 1;
+/** A column's cells, without its name. */
+export const cellsOf = (rows: readonly string[][], at: number) =>
+  rows.slice(1).map((row) => (row[at] as string).trim());
+/**
+ * The column that says debit or credit beside each amount. It can have any name, "Type" for one,
+ * which is also what a kind of payment or of card is called, so `unclear` is one to ask about.
+ */
+function directions(
+  rows: readonly string[][],
+  amount: number,
+): {
+  readonly marker?: number;
+  readonly unclear?: number;
+  /** Both words are in it, and nothing else. */
+  readonly tells?: boolean;
+  /** Some rows of the unclear one say one word, and some the other. */
+  readonly twoWay?: boolean;
+  /** One that the amounts' own signs go before, though another reader may think otherwise. */
+  readonly doubted?: number;
+} {
+  if (amount < 0) return {};
+  const amounts = cellsOf(rows, amount);
+  const all = (rows[0] as string[])
+    .map((_, at) => ({ at, says: cellsOf(rows, at) }))
+    .filter(({ at }) => at !== amount)
+    .map((column) => ({
+      ...column,
+      ways: new Set(column.says.map(saysOut).filter((out) => out !== undefined)).size,
+      signs: signsBeside(column.says, amounts),
+    }));
+  const marked = all.filter(({ says }) => says.length > 0 && says.every(isMarker));
+  // Only one with both words tells payments apart. One word on every row can be the card's kind.
+  const both = marked.filter(({ ways }) => ways > 1);
+  const [first] = both;
+  if (first) {
+    const sure = both.length === 1 && ["none", "with"].includes(first.signs);
+    return { marker: first.at, tells: true, ...(!sure && { unclear: first.at }) };
+  }
+  if (hasSigns(amounts)) {
+    const against = all.filter(({ signs }) => signs !== "with");
+    const unclear = against.find(({ ways }) => ways > 1);
+    if (unclear) return { unclear: unclear.at, twoWay: true };
+    // Spending counted as positive, or only the kind of the card.
+    const every = marked.find(({ signs }) => signs === "against");
+    if (every) return { unclear: every.at };
+    return against[0] ? { doubted: against[0].at } : {};
+  }
+  const [only] = marked;
+  if (only) return { marker: only.at, unclear: only.at };
+  const some = all.find(({ ways }) => ways > 0);
+  return some ? { unclear: some.at, twoWay: some.ways > 1 } : {};
+}
 export function suggestMapping(text: string) {
   const delimiter = sniffDelimiter(text);
   const rows = parseCsv(text, delimiter);
@@ -44,21 +121,13 @@ export function suggestMapping(text: string) {
   const balanceColumn = find(/^(balance|running balance)$/i);
   const accountColumn = hasHeader ? find(/^(account|account name)$/i) : -1;
   const transferColumn = hasHeader ? find(/^transfer partner$/i) : -1;
-  // The column that says debit or credit can have any name, "Type" for one, which is also what a
-  // kind of payment or of card is called. Amounts that have signs of their own don't need it.
-  const cells = (at: number) => rows.slice(1).map((row) => (row[at] as string).trim());
-  const signless = hasHeader && amount >= 0 && !cells(amount).some((value) => /^\(|-/.test(value));
-  const marker = signless
-    ? headers.findIndex((_, at) => rows.length > 1 && cells(at).every(isMarker))
-    : -1;
-  const halfMarked =
-    signless && marker < 0
-      ? headers.findIndex(
-          (_, at) =>
-            at !== description &&
-            cells(at).some((value) => /^(debit|credit|withdrawal|deposit|dr|cr)\b/i.test(value)),
-        )
-      : -1;
+  const {
+    marker = -1,
+    unclear,
+    tells = false,
+    twoWay = false,
+    doubted = unclear,
+  } = directions(rows, hasHeader ? amount : -1);
   const columns = !hasHeader
     ? { date: 0, description: 1, amount: 2 }
     : {
@@ -87,13 +156,20 @@ export function suggestMapping(text: string) {
         : [...new Set(rows.slice(1).map((row) => cellText(row[accountColumn] as string)))].filter(
             Boolean,
           ),
-    /** A column that says debit or credit for some amounts only, where none has a sign. */
-    ...(halfMarked >= 0 && { unclear: headers[halfMarked] as string }),
+    /** A column that may say which way money went. Only a person can tell whether it does. */
+    ...(unclear !== undefined && { unclear: headers[unclear] as string }),
+    /** The column that says so has both debits and credits. */
+    tells,
+    twoWay,
+    /** The one to have an eye on when another reader reads the file. */
+    ...(doubted !== undefined && { doubted: headers[doubted] as string }),
     sample: rows.slice(hasHeader ? 1 : 0, hasHeader ? 4 : 3),
     options: {
       delimiter,
       columns,
       hasHeader,
+      // Going on without a marker then settles that there is none, for the next file as well.
+      ...(unclear !== undefined && marker < 0 && { unmarked: true }),
       ...(dateFormat ? { dateFormat } : {}),
     } satisfies CsvOptions,
   };

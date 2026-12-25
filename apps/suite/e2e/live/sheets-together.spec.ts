@@ -52,7 +52,12 @@ async function choose(on: Page, menu: string, ...items: string[]) {
     .getByRole("navigation", { name: "Spreadsheet menus" })
     .getByRole("button", { name: menu, exact: true })
     .click();
-  for (const name of items) await on.getByRole("menuitem", { name, exact: true }).click();
+  // By key: a mouse that jumps from one menu to the next in no time closes the second.
+  for (const name of items)
+    await on
+      .getByRole("menuitem", { name, exact: true })
+      .or(on.getByRole("menuitemcheckbox", { name, exact: true }))
+      .press("Enter");
 }
 
 test.beforeAll(async ({ browser }) => {
@@ -171,7 +176,7 @@ async function firstCell(on: Page) {
 test("formats and column widths appear for the other person", async () => {
   expect((await firstCell(his)).bold).toBe(false);
   await select(hers, "A1");
-  await choose(hers, "Format", "Bold");
+  await choose(hers, "Format", "Text", "Bold");
   await expect.poll(async () => (await firstCell(his)).bold, { timeout: SOON }).toBe(true);
   // The edge of column A is where the pointer turns into a resizer.
   const box = await hers.locator('canvas[id^="univer-sheet-main-canvas"]').first().boundingBox();

@@ -149,6 +149,9 @@ export function QuickAdd({
       if (!shared) return;
       const title = given.get("title")?.trim();
       const notes = given.get("note")?.trim();
+      // It takes the place of a link that came back: that one is tried again another time.
+      if (returned.current) releaseUnsent(returned.current);
+      returned.current = undefined;
       setText(sharedLink(shared));
       setDetails(title || notes ? { title: title ?? "", ...(notes ? { notes } : {}) } : undefined);
       setSaved(undefined);

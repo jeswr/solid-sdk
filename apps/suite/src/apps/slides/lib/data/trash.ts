@@ -47,8 +47,12 @@ export async function closeDeckParts(
   const left = await closeAll();
   if (!left) return;
   stillOpen(name, left, async () => {
-    const { ok } = await session.fetch(url, { method: "HEAD", cache: "no-store" });
-    return ok ? "back" : closeAll();
+    const { ok, status } = await session.fetch(url, { method: "HEAD", cache: "no-store" });
+    if (ok) return "back";
+    // Any other answer doesn't say that it is still deleted. It may be back, and shared.
+    if (status !== 404 && status !== 410)
+      throw new Error(`Couldn't look for the presentation (${status})`);
+    return closeAll();
   });
 }
 /**
