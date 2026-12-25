@@ -21,8 +21,9 @@ always `"unverified"` and never `origin: "manual"`, and every save writes them a
 says so, which `openTripsStore` does for documents directly in `trips/`. Control, groups, apps, a
 public that can write, and any writer on a booking or a folder are refused, as is a save while
 someone has access that the owner hasn't been shown. An editor changes a trip with
-`changeSharedTrip`, which reads it, changes that version and writes it on condition that it is still
-the latest, twice at most. `readSharedTrip` says in `editable` whether the server allows it.
+`changeSharedTrip`. Each attempt checks for write access in the fresh response's WAC-Allow header
+and a strong ETag, applies the change to that version and writes with If-Match. A version conflict
+gets one retry. `readSharedTrip` reports the server's write permission in `editable`.
 
 The schema namespace is **http://schema.org/**, matching the mail connector. The generated
 classes are Trip; FlightReservation, TrainReservation, BusReservation, LodgingReservation,
@@ -159,10 +160,10 @@ with a `TripsPrivacyError`. Nothing falls back to an unverified write. `acpDiale
 verification, including the private Type Index checks. Supply it only from deployment
 configuration, never from what the pod reports about itself.
 
-**Trips and bookings that others can read.** The folders stay owner-only. A single trip or
-booking document may differ from that only by letting others read it (`readers` port,
-`verifiedReaders`). A document that anyone else can write, append to or control is refused, and so
-is one whose rules name a group, an app or any signed-in person, or can't be read.
+**Sharing.** The folders stay owner-only. A single trip or booking can grant read access to
+named people or anyone with the link. A trip can also grant a named person read and write access.
+`verifiedReaders` refuses other permissions, including control, append-only access and a grant to
+a group, an app or all signed-in people. It also refuses rules it cannot verify.
 `store.readers(id)` is who could read a document when it was last looked at, which is what an app
 shows its owner; undefined means that isn't known. Every write reads the rules again first. When
 someone can read the document who couldn't before, it throws a `TripsPrivacyError` with reason
@@ -173,6 +174,10 @@ else can read, so that closing the trip to a person can close those too.
 
 A deleted trip or booking is put back at the address it had (`saveTrip` without an `etag`,
 `addReservation(input, id)`) with `If-None-Match`, and starts owner-only like any new document.
+Undo can use a fresh address if necessary. For an offline creation, supply `{ exact: true }` as the
+last argument to either call. On Solid this refuses to create a second document if the requested
+address is occupied. A server that refuses an absent address with 409 can still assign a new one.
+On LWS the server chooses the address. Always use the ID in the returned record.
 
 `readSharedTrip(fetch, url, signal)` reads a trip in someone else's pod. It asks only for the trip
 and for bookings directly in the `reservations/` folder beside it, however the trip links them,
@@ -246,7 +251,7 @@ Known generator/profile gaps:
   original times, without changing the generator or runtime.
 - The facade preserves both start and end times on Event nodes.
 
-Deferred features: flight status, an embedded map and companions who can edit a shared trip.
+Live flight status is outside this package.
 
 Exact divergences pinned in regression tests:
 

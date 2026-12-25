@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // The addresses that a link to a trip can have.
 import { expect, it } from "vitest";
@@ -36,6 +37,11 @@ it.each([
   "https://ben.example/notes/a.ttl",
   "https://ben.example/trips/a.ttl#it",
   "https://ben.example/trips/a.ttl?b",
+  "https://ben.example/trips/list.ttl.acl",
+  "https://ben.example/trips/.acr",
+  "https://ben.example/trips/look%2Emeta",
+  "https://ben.example/trips/reservations%2Fhotel.ttl",
+  "https://ben.example/trips/%252Fhidden.ttl",
 ])("doesn't take %s for a trip", (url) => {
   expect(isTripAddress(url)).toBe(false);
 });
