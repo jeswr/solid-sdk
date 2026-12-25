@@ -399,6 +399,11 @@ export function NotesGrid({
                 drawn={section.cards}
                 list={prefs.view === "list"}
                 onReorder={canReorder ? arrange : undefined}
+                // Holding the card toggled it; moving it puts the selection back.
+                onLift={(url) => {
+                  if (!bulk.busy)
+                    bulk.selection.select(url, [url], { toggle: true, additive: true });
+                }}
               >
                 {section.notes.slice(0, section.cards).map((note, index) => (
                   <NoteCard

@@ -177,6 +177,38 @@ describe("reordering cards", () => {
     await pointer(window, "pointerup", 250, 190);
     expect(prefs.order).toEqual([]);
   });
+  it("moves a card that a finger holds first, and puts the selection back", async () => {
+    ui = await mount(tree());
+    layOut();
+    const body = card("Alpha").querySelector(".notes-card-body") as HTMLElement;
+    const scrolls = () => {
+      const move = new Event("touchmove", { bubbles: true, cancelable: true });
+      body.dispatchEvent(move);
+      return !move.defaultPrevented;
+    };
+    const hold = () => act(() => new Promise((resolve) => setTimeout(resolve, LONG_PRESS_MS + 40)));
+    await pointer(body, "pointerdown", 10, 110, "touch");
+    expect(scrolls()).toBe(true);
+    await hold();
+    expect(document.body.textContent).toContain("1 selected");
+    expect(scrolls()).toBe(false);
+    // A finger is never quite still.
+    await pointer(window, "pointermove", 14, 112, "touch");
+    expect(card("Alpha").dataset.dragging).toBeUndefined();
+    await pointer(window, "pointermove", 250, 190, "touch");
+    expect(card("Alpha").dataset.dragging).toBe("true");
+    expect(document.body.textContent).toContain("0 selected");
+    await pointer(window, "pointerup", 250, 190, "touch");
+    await redraw();
+    expect(titles()).toEqual(["Pinned", "Beta", "Gamma", "Alpha"]);
+    expect(scrolls()).toBe(true);
+    // A second finger, or a scroll that the browser took over, lets go of the card.
+    await pointer(body, "pointerdown", 10, 110, "touch");
+    await hold();
+    await pointer(window, "pointercancel", 10, 110, "touch");
+    expect(scrolls()).toBe(true);
+    expect(store().openNote).not.toHaveBeenCalled();
+  });
   it("moves the focused card with Shift+J and Shift+K, within its section", async () => {
     ui = await mount(tree());
     const focus = (title: string) =>

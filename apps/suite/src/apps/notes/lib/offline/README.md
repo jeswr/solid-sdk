@@ -83,7 +83,7 @@ device.
 
 Offline, the selection toolbar keeps archive, unarchive, Move to trash, Restore and label
 changes on this device instead of disabling them (`state/offline-changes.ts`); pin and colour
-were already device preferences, and Delete forever still needs a connection. A card's Archive,
+have their own record of what the pod is still to be given (`state/prefs-sync.ts`), and Delete forever still needs a connection. A card's Archive,
 Unarchive, Move to trash, Restore and label picker do the same, and so do the note editor's
 Archive, Unarchive, Move to trash and Restore: the open draft is already kept on the device,
 the move is queued on the version the draft was written over and the editor closes. On

@@ -6,7 +6,7 @@
 import type { Page } from "@playwright/test";
 import { strToU8, zipSync } from "fflate";
 import { markKnownGap } from "./known-gaps";
-import { expect, settled, sheetCsv, test } from "./people";
+import { expect, newContext, settled, sheetCsv, signIn, test } from "./people";
 
 test.beforeEach(() => markKnownGap(test.info()));
 
@@ -67,6 +67,65 @@ test("Notes keeps one change after another to a note just written, and moves it"
   await expect(dialog).toBeHidden();
   await reload(page, "/notes/archive");
   await expect(card).toContainText("Turn it on Monday and Friday");
+});
+
+test("Notes shows the same pins, colours and order in the person's other browser", async ({
+  page,
+  me,
+  browser,
+}) => {
+  await page.goto("/notes");
+  const list = (on: Page) => on.getByRole("article").filter({ hasText: "To sow" });
+  const card = (on: Page, name: string) => on.getByRole("article", { name, exact: true });
+  for (const title of ["Radish", "Parsnip", "Leek"]) {
+    await page.getByRole("textbox", { name: "Take a note", exact: true }).click();
+    await page.getByRole("textbox", { name: "Note title", exact: true }).fill(title);
+    await page.getByRole("textbox", { name: "Note text", exact: true }).fill("To sow");
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(card(page, title)).toHaveAttribute("aria-busy", "false");
+  }
+  await expect(list(page).getByRole("heading")).toHaveText(["Leek", "Parsnip", "Radish"]);
+  const paint = async (on: Page, name: string, colour: string) => {
+    await card(on, name).hover();
+    await card(on, name).getByRole("button", { name: "Note colour", exact: true }).click();
+    await on.getByTitle(colour, { exact: true }).click();
+    await on.keyboard.press("Escape");
+    await expect(card(on, name)).toHaveAttribute("data-note-colour", colour.toLowerCase());
+  };
+  const pin = async (on: Page, name: string) => {
+    await card(on, name).hover();
+    await card(on, name).getByRole("button", { name: "Pin note", exact: true }).click();
+  };
+  await pin(page, "Radish");
+  await paint(page, "Parsnip", "Teal");
+  await card(page, "Leek").locator(".notes-card-body").focus();
+  await page.keyboard.press("Shift+J");
+  await expect(list(page).getByRole("heading")).toHaveText(["Radish", "Parsnip", "Leek"]);
+  await settled(page);
+
+  const context = await newContext(browser);
+  const other = await context.newPage();
+  await signIn(other, me.person);
+  await other.goto("/notes");
+  await expect(list(other).getByRole("heading")).toHaveText(["Radish", "Parsnip", "Leek"]);
+  await expect(card(other, "Parsnip")).toHaveAttribute("data-note-colour", "teal");
+  await expect(
+    card(other, "Radish").getByRole("button", { name: "Unpin note", exact: true }),
+  ).toBeAttached();
+
+  // Both browsers change something before either looks again; neither loses its change.
+  await paint(other, "Leek", "Pink");
+  await pin(page, "Parsnip");
+  await settled(other);
+  await settled(page);
+  for (const on of [page, other]) {
+    await reload(on);
+    await expect(card(on, "Leek")).toHaveAttribute("data-note-colour", "pink");
+    await expect(
+      card(on, "Parsnip").getByRole("button", { name: "Unpin note", exact: true }),
+    ).toBeAttached();
+  }
+  await context.close();
 });
 
 test("Notes keeps what was imported from Google Keep", async ({ page }) => {

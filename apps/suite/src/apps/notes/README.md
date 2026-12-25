@@ -32,7 +32,8 @@ Other images, including Docs assets, are not granted access by Notes sharing.
 configured with the note as target and its `notes/media/` images as dependents.
 
 Labels and reminders remain in the note's RDF. On a shared note, collaborators
-can see and edit its labels and reminders. Pin and colour remain local preferences.
+can see and edit its labels and reminders. Pin, colour and place are each reader's own (see
+Pins, colours and order).
 All note fields use the note's original ETag in a single conditional write.
 
 Opening Share still conditionally creates an owner-only ACL, even if the dialog is
@@ -75,7 +76,7 @@ about cards near the window unless a sharing filter needs them all,
 and leaves missing, inherited, unsupported and unreadable policies unmarked.
 
 Search at `/notes/search` combines text with type (`images`, `lists`, `reminders`,
-`links`), local colour, exact label and collaborator filters. The URL stores these as
+`links`), colour, exact label and collaborator filters. The URL stores these as
 `q`, `type`, `colour`, `label` and `shared`; `shared=any` includes every confirmed shared
 note, including public links. Specific collaborator WebIDs come from the same read-only
 discovery as the Shared indicator. Unknown sharing stays out of these filters.
@@ -165,11 +166,11 @@ Not covered: a draft that another device has kept unsaved for more than 30 days.
 
 Cards are packed by script (`lib/ui/masonry.ts`): each goes to the column that ends highest, so
 document order, Tab order and what the eye reads agree. Without a measured width they fall back
-to the CSS grid. The main list can be rearranged by dragging with a mouse, with Shift+J and
-Shift+K, or with Move earlier and Move later in a card's menu. The order is a preference of this
-browser, like pins and colours (`order` in `suite.notes.prefs.*`); notes without a place, such as
-new ones, come first. A mouse shows the select tick on hover, and the card's actions, which hang
-over its lower edge so that a card is only as tall as what it says. On touch, press and hold selects;
+to the CSS grid. The main list can be rearranged by dragging with a mouse, or by touch after
+pressing and holding a card, with Shift+J and Shift+K, or with Move earlier and Move later in a
+card's menu. Notes without a place, such as new ones, come first. A mouse shows the select tick on hover, and the card's actions, which hang
+over its lower edge so that a card is only as tall as what it says. On touch, press and hold selects, and
+moving the finger on without lifting it moves the card instead;
 More list options, Select notes does the same without a gesture. On a phone the actions for selected
 notes sit at the bottom, and the heading keeps its height, so the card under the finger stays put.
 
@@ -221,6 +222,32 @@ intervals up to a minute. Closing a note does not wait for its save: the card sa
 is not in the pod yet. Drafts are written to storage at every change; a draft with more than
 200,000 characters of text and history is written at most every 600 ms, and always before the page
 is hidden or left (`state/draft-registry.ts`).
+
+## Pins, colours and order
+
+These are how one person sees their notes, so they are not in the notes: a person a note is shared
+with never sees them. They are in the person's own pod, in one document beside the suite's other
+settings, `settings/suite/notes.ttl` (`lib/prefs/file.ts` describes it: `schema:ListItem` entries
+with `schema:item`, `schema:color`, `schema:position` and `dct:modified`, and a `schema:ItemList`
+of the pinned ones). Nothing is written unless `settings/suite/` is proven to be the owner's alone;
+if it isn't, the changes stay on this device. Earlier versions of Notes ignore the document.
+
+This device's copy (`suite.notes.prefs.*` in browser storage) is what is shown, so a pin is instant
+and opening waits for nothing. `state/prefs-sync.ts` reads the document once when Notes opens,
+again when the pod changes or the window gets the focus, and writes a second after a change, or at
+once when the page is hidden or left. Changes not sent yet are recorded per note
+(`suite.notes.prefs.<WebID>:unsent:<storage>`), survive sign-out, and go out when the pod answers.
+Two devices are merged note by note, and for one note thing by thing: of two changes to the same
+thing the later one stays (`lib/prefs/changes.ts`). Places are order keys, so moving one card
+changes one entry.
+
+The first time a device opens this version, what it kept moves to the pod; where the pod already
+says something about the same note, that stands. A document that was deleted is written again from
+the device. One that can't be read, or whose version the server doesn't tell, is never replaced.
+Unknown content in it is kept. Above 60 KB (some 250 notes with a place) a browser won't finish a
+write for a page that has closed, so such a change may wait for the next visit.
+
+Grid or list, and whether ticked items show, stay on each device, as they depend on its screen.
 
 ## Links between notes, and notes shared with you
 

@@ -75,6 +75,7 @@ function useNotesValue(session: PodSession) {
         : createNoteCopies(session.webId, session.storageUrl, () => keepCopies.current),
     [session],
   );
+  const [prefs, updatePrefs] = useNotesPreferences(session.webId, session);
   const store = useMemo(
     () =>
       createNotesStore({
@@ -83,10 +84,10 @@ function useNotesValue(session: PodSession) {
         webId: session.webId,
         ...(copies ? { copies } : {}),
         saved: (url, from, to) => rebaseRef.current(url, from, to),
+        deleted: (url) => updatePrefs((value) => forgetPreferences(value, url)),
       }),
-    [session, copies],
+    [session, copies, updatePrefs],
   );
-  const [prefs, updatePrefs] = useNotesPreferences(session.webId);
   const [sharing, setSharing] = useState<StoredNote>();
   const [batchFailures, setBatchFailures] = useState<NoteFailure[]>([]);
   const loadedActive = useNotes(store, { location: "active" });

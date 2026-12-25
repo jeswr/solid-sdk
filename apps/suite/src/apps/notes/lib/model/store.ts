@@ -93,6 +93,8 @@ export interface NotesStoreOptions {
   copies?: NoteCopies;
   /** Told after this store saved version `from` of a note as version `to` (null: unknown). */
   saved?: (url: string, from: string, to: string | null) => void;
+  /** Told after a note was deleted for good. */
+  deleted?: (url: string) => void;
 }
 
 /** Reads under way at once while a folder is opened. */
@@ -130,6 +132,7 @@ export class NotesStore {
   private readonly unanswered = new Map<string, Pick<Note, "title" | "body">>();
   private readonly fired: FiredReminderStore | undefined;
   private readonly onSaved: NotesStoreOptions["saved"];
+  private readonly onDeleted: NotesStoreOptions["deleted"];
   private readonly copies: NoteCopies | undefined;
   private known?: Promise<Map<string, NoteCopy>>;
 
@@ -138,6 +141,7 @@ export class NotesStore {
     this.webId = options.webId;
     this.fired = options.fired;
     this.onSaved = options.saved;
+    this.onDeleted = options.deleted;
     this.copies = options.copies;
     this.fetchImpl = refuseRedirects(markUnreachable(options.fetch));
     this.now = options.now ?? (() => new Date());
@@ -659,6 +663,7 @@ export class NotesStore {
     this.validator(url, etag);
     await this.assertUnshared(url);
     await this.remove(url, etag);
+    this.onDeleted?.(url);
   }
 
   /** Remove only a verified owner-only own ACL before returning to private inheritance. */
