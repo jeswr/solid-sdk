@@ -57,10 +57,10 @@ read aliases come from `@jeswr/suite-vocab`. The original deployable is unchange
   measured), moved to another month, corrected in both value and time, or corrected in time when
   others have its value. Those are saved again, once: deleted or corrected again they stay so. A
   month that comes in several batches is compared a batch at a time.
-- Room in a month (`saveImported`): 12,000 readings from files (`MOST_IN_A_MONTH`), of which at most
-  6,000 step counts (`MOST_STEPS`) and 150 heart rates a day (`MOST_HEART_RATES_A_DAY`), so no kind
-  leaves another without room, whatever the order of the file. Of more heart rates than fit, those
-  saved are spread over the day. What is stored stays, a deleted one keeps its place, and the rest
+- Room in a month (`saveImported`): 10,000 readings from files (`MOST_IN_A_MONTH`), about 14 MB with
+  a long pod address, of which at most 4,000 step counts (`MOST_STEPS`) and, a day, 80 heart rates,
+  64 glucose and 12 oxygen readings (`MOST_A_DAY`), so no kind leaves another without room, whatever
+  the order of the file. Of more than fit in a day, those saved are spread over it. What is stored stays, a deleted one keeps its place, and the rest
   is reported as not saved, by kind (`tooManyOf`), each time the file is imported.
 - Order and memory of an import (`importHealth`): workouts first when the preview's `found` is given,
   then the readings, a month at a time, with at most `mostHeld` (50,000) in memory. A month's

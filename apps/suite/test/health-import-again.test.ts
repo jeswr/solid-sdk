@@ -8,7 +8,7 @@ import { PodSource } from "../src/apps/ask/lib/items/source";
 import {
   type ImportProgress,
   importHealth,
-  MOST_HEART_RATES_A_DAY,
+  MOST_A_DAY,
   MOST_IN_A_MONTH,
   MOST_STEPS,
   nothingSaved,
@@ -394,6 +394,7 @@ it("never fills a month beyond what Health can open again", async () => {
   expect([pair.added.length, pair.tooMany.length]).toEqual([0, 2]);
 });
 describe("a month with more readings than fit", () => {
+  const Rates = MOST_A_DAY.heartRate as number;
   const rate = (id: number, every = 4): Measurement => ({
     iri: `${BASE}import#csv-r${id}`,
     kind: "heartRate",
@@ -421,12 +422,12 @@ describe("a month with more readings than fit", () => {
     }));
     const night = { ...steps(28_800, "night"), kind: "sleep" as const };
     const first = await save(store, rates);
-    expect(first.added).toHaveLength(4 * MOST_HEART_RATES_A_DAY);
-    expect(first.tooMany).toHaveLength(1400 - 4 * MOST_HEART_RATES_A_DAY);
+    expect(first.added).toHaveLength(4 * Rates);
+    expect(first.tooMany).toHaveLength(1400 - 4 * Rates);
     const times = first.added.map(({ at }) => at.getTime());
     const gaps = times.slice(1).map((time, index) => time - (times[index] as number));
-    // Two and a half times fewer: none is more than three places from the next.
-    expect(Math.max(...gaps)).toBeLessThanOrEqual(3 * 3.6 * 60_000);
+    // One in five: none is more than that from the next, but for the end of a day.
+    expect(Math.max(...gaps)).toBeLessThanOrEqual(9 * 3.6 * 60_000);
     const later = await save(store, walked);
     expect([later.added.length, later.tooMany.length]).toEqual([MOST_STEPS, 3]);
     expect((await save(store, [night])).added).toHaveLength(1);
@@ -444,8 +445,13 @@ describe("a month with more readings than fit", () => {
     // A newer file goes on where that one stopped: the rest of the fourth day is full, the fifth
     // is new.
     const newer = Array.from({ length: 400 }, (_, id) => rate(1600 + id, 3.6));
-    expect((await save(store, newer)).added).toHaveLength(MOST_HEART_RATES_A_DAY);
+    expect((await save(store, newer)).added).toHaveLength(Rates);
   }, 60_000);
+  // A glucose sensor's 288 a day took what steps and heart rate had left, and sleep had none.
+  it("adds up to less than a month, so that sleep and the rest always have some", () => {
+    const daily = Object.values(MOST_A_DAY).reduce((sum, most) => sum + most, 0);
+    expect(MOST_IN_A_MONTH - MOST_STEPS - 31 * daily).toBeGreaterThan(1000);
+  });
   it("leaves heart rate what the other kinds don't need", async () => {
     const { store, month } = inMemory();
     const { document } = month;

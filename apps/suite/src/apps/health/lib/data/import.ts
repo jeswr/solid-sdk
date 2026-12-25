@@ -151,19 +151,28 @@ const AT_ONCE = 200;
  * How many readings a month can hold from files. Health reads a month's document whole and never
  * one over 16 MiB, so a month with more could not be opened again.
  */
-export const MOST_IN_A_MONTH = 12_000;
+export const MOST_IN_A_MONTH = 10_000;
 /**
- * How many heart rates a day of it can hold. A watch adds one every few minutes, and in a workout
- * every few seconds, so without a limit they would leave no room for steps and sleep. By the day,
- * a newer export still adds the days that weren't over in the last one.
+ * How many a day of it can hold of what a sensor writes every few minutes, and in a workout every
+ * few seconds. Without a limit they would leave no room for steps and sleep. By the day, a newer
+ * export still adds the days that weren't over in the last one.
  */
-export const MOST_HEART_RATES_A_DAY = 150;
-/** How many step counts a month can hold. More would leave no room for sleep and the rest. */
-export const MOST_STEPS = 6000;
+export const MOST_A_DAY: Partial<Record<MetricKind, number>> = {
+  heartRate: 80,
+  glucose: 64,
+  oxygen: 12,
+};
+/**
+ * How many step counts a month can hold. With what the sensors can take, that leaves some 1,100
+ * for sleep and the rest.
+ */
+export const MOST_STEPS = 4000;
 const STEPS = "steps";
-/** What a reading takes its room from: the month's steps, or the heart rates of its day. */
+/** The kinds that have a share of the month, in the order they are saved. */
+const LIMITED: readonly MetricKind[] = [STEPS, ...(Object.keys(MOST_A_DAY) as MetricKind[])];
+/** What a reading takes its room from: the month's steps, or its kind's part of the day. */
 const shareOf = ({ kind, at }: Pick<Measurement, "kind" | "at">) =>
-  kind === STEPS ? STEPS : at.toISOString().slice(0, 10);
+  kind === STEPS ? STEPS : `${kind} ${at.toISOString().slice(0, 10)}`;
 /** So many of the items as fit, taken from all along the list. */
 const spread = <T>(items: readonly T[], most: number): T[] =>
   items.length <= most
@@ -267,12 +276,8 @@ export async function saveImported(
           saved.updated.push({ from: there, to });
         }
       };
-      const others = group.filter(({ kind }) => kind !== STEPS && kind !== "heartRate");
-      // Steps before heart rates, for what room there is.
-      const limited = [
-        ...group.filter(({ kind }) => kind === STEPS),
-        ...group.filter(({ kind }) => kind === "heartRate"),
-      ];
+      const others = group.filter(({ kind }) => !LIMITED.includes(kind));
+      const limited = LIMITED.flatMap((kind) => group.filter((sample) => sample.kind === kind));
       // Counted by address first, so that each kind keeps to its own share whichever comes first
       // in the file, or in an earlier batch of it.
       const fresh = new Map<string, Measurement>();
@@ -294,7 +299,7 @@ export async function saveImported(
       if (fresh.size)
         for (const observation of document.observations) {
           await breathe();
-          for (const kind of ["heartRate", "steps"] as const) {
+          for (const kind of LIMITED) {
             const stored = measurementOf(document, observation, kind, EVER, () => {});
             if (stored) count(stored);
           }
@@ -302,14 +307,19 @@ export async function saveImported(
       const chosen = new Set<string>();
       const waiting = new Map<string, [string, Measurement][]>();
       for (const entry of fresh) {
+        await breathe();
         const share = shareOf(entry[1]);
-        waiting.set(share, [...(waiting.get(share) ?? []), entry]);
+        const entries = waiting.get(share);
+        if (entries) entries.push(entry);
+        else waiting.set(share, [entry]);
       }
       for (const [share, entries] of waiting) {
-        const most = share === STEPS ? MOST_STEPS : MOST_HEART_RATES_A_DAY;
+        const [first] = entries as [[string, Measurement]];
+        const most = MOST_A_DAY[first[1].kind] ?? MOST_STEPS;
         const inOrder = entries.sort(([, a], [, b]) => a.at.getTime() - b.at.getTime());
         const fits = Math.max(most - (shares.get(share) ?? 0), 0);
-        // The first heart rates alone would leave the end of the day blank.
+        // Steps are added up, so they stay whole for as long as there is room. The first heart
+        // rates alone would leave the end of the day blank.
         const kept = share === STEPS ? inOrder.slice(0, fits) : spread(inOrder, fits);
         for (const [iri] of kept) chosen.add(iri);
       }
