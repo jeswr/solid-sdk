@@ -43,7 +43,7 @@ async function show(page: Page, name: string) {
 async function search(page: Page, words: string) {
   if ((page.viewportSize()?.width ?? 0) < 768)
     await page.getByRole("button", { name: "Search places" }).click();
-  const box = page.getByRole("searchbox", { name: "Search places" });
+  const box = page.getByRole("combobox", { name: "Search places" });
   await box.fill(words);
   await box.press("Enter");
 }

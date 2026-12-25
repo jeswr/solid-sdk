@@ -450,6 +450,10 @@ function failureMessage(error: unknown, fallback: string): string {
         return "That item no longer exists";
       case "unauthenticated":
         return "Sign in again to continue";
+      case "failed":
+        if (error.status === 507)
+          return "Your pod is full. Empty the Trash, or ask your provider for more space.";
+        return fallback;
       default:
         return fallback;
     }
@@ -604,9 +608,9 @@ export function useDriveActions() {
   const open = useCallback(
     (item: DriveItem, siblings?: readonly DriveItem[], setPreview?: DriveUiValue["setPreview"]) => {
       // An inbox announcement (DRV-12) opens only as Drive's own page, marked so that page keeps
-      // it preview-only and records where it came from. That page hands on only a spreadsheet or
-      // presentation, to an app that reads it as cautiously: no account, no other site's address
-      // unasked, and nothing of the sender's written.
+      // it preview-only and records where it came from. That page hands on only what
+      // an app of the suite made, to that app, which reads it as cautiously: no account, no other
+      // site's address unasked, and nothing of the sender's written.
       const app = item.app ?? documentApp(item, session.storageUrl);
       const foreign = !isOwnStorage(item.url, session.storageUrl);
       if ((item as { announced?: boolean }).announced || (foreign && app)) {

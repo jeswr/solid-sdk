@@ -9,6 +9,7 @@ import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { act, click, deferred, h, key, mount } from "./drive-ui-dom";
+import { handOver } from "./helpers/hand-over";
 
 const mocks = vi.hoisted(() => ({
   session: undefined as PodSession | undefined,
@@ -129,6 +130,39 @@ function buttons(host: HTMLElement, title: string) {
     (button.getAttribute("aria-label") ?? button.textContent ?? "").startsWith(title),
   );
 }
+
+it.each([
+  ["", false],
+  [" on a pod with no calendar yet", true],
+])("lists the events of a file handed over by Connect%s, and adds none yet", async (_, empty) => {
+  if (empty) await withoutCalendars();
+  const writes = vi.fn();
+  const session = mocks.session as PodSession;
+  mocks.session = {
+    ...session,
+    fetch: (input, init) => {
+      if (init?.method === "PUT" && String(input).includes("calendar")) writes(String(input));
+      return session.fetch(input, init);
+    },
+  };
+  await handOver(
+    "calendar",
+    new File(
+      [
+        "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:a\nSUMMARY:Choir practice\nDTSTART:20261110T180000Z\nEND:VEVENT\nEND:VCALENDAR",
+      ],
+      "mine.ics",
+    ),
+  );
+  await mount(screen());
+  await vi.waitFor(async () => {
+    await settle();
+    expect(document.querySelector('[aria-label="Events to import"]')?.textContent).toContain(
+      "Choir practice",
+    );
+  });
+  expect(writes).not.toHaveBeenCalled();
+});
 
 it("renders week recurrence, filters Work everywhere and persists visibility per WebID", async () => {
   const mounted = await mount(screen());

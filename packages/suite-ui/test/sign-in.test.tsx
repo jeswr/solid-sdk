@@ -2,6 +2,7 @@
 // @vitest-environment jsdom
 
 import { readFileSync } from "node:fs";
+import { I18nProvider } from "@jeswr/suite-i18n/react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import axe from "axe-core";
@@ -33,6 +34,12 @@ function formOf(input: Element): HTMLFormElement {
   if (!form) throw new Error("Expected an input inside its form");
   return form;
 }
+/** The words a screen reader adds after the field's name. */
+const describedBy = (input: Element) =>
+  (input.getAttribute("aria-describedby") ?? "")
+    .split(" ")
+    .map((id) => document.getElementById(id)?.textContent)
+    .join(" ");
 function props(overrides: Partial<SignInCardProps> = {}): SignInCardProps {
   return {
     providers,
@@ -77,12 +84,12 @@ describe("SignInCard", () => {
   it("opens sign-in without accounts and shows the short label, placeholder and divider", () => {
     render(<SignInCard {...props()} />);
     expect(screen.getByRole("heading", { name: "Sign in" })).toBeDefined();
-    const input = screen.getByRole("textbox", { name: "WebID" });
+    const input = screen.getByRole("textbox", { name: "Account ID" });
     expect(input.getAttribute("type")).toBe("url");
     expect(input.getAttribute("inputmode")).toBe("url");
     expect(input.getAttribute("autocomplete")).toBe("url");
     expect(input.getAttribute("placeholder")).toBe("https://you.example/profile/card#me");
-    expect(input.getAttribute("aria-describedby")).toBeNull();
+    expect(describedBy(input)).toBe("The web address your provider gave you, also called a WebID.");
     expect(screen.getByText("or")).toBeDefined();
     expect(screen.queryByRole("button", { name: "Back to accounts" })).toBeNull();
     expect(document.querySelector(".su-sign-in-header p")).toBeNull();
@@ -106,7 +113,7 @@ describe("SignInCard", () => {
     const address = screen.getByRole("combobox", { name: "Provider address" });
     expect(focused).not.toContain(address);
     expect(heading.tabIndex).toBe(-1);
-    expect(screen.getByRole("textbox", { name: "WebID" })).toBeDefined();
+    expect(screen.getByRole("textbox", { name: "Account ID" })).toBeDefined();
     await user.click(screen.getByRole("button", { name: "Back to accounts" }));
     expect(document.activeElement).toBe(
       screen.getByRole("button", { name: "Use another account" }),
@@ -140,7 +147,7 @@ describe("SignInCard", () => {
       />,
     );
     expect(screen.getByRole("heading", { name: "Welcome back" })).toBeDefined();
-    expect(screen.getByRole("textbox", { name: "WebID" })).toBeDefined();
+    expect(screen.getByRole("textbox", { name: "Account ID" })).toBeDefined();
   });
 
   it("renders only provider name/label with bundled logos or a monogram, and applies brand contrast", () => {
@@ -268,8 +275,8 @@ describe("SignInCard", () => {
     expect(screen.queryByRole("link")).toBeNull();
     expect(document.querySelectorAll("img")).toHaveLength(0);
     expect(imageSource).not.toHaveBeenCalled();
-    await userEvent.setup().click(screen.getByRole("button", { name: "What is a WebID?" }));
-    expect(screen.getByRole("dialog", { name: "What is a WebID?" })).toBeDefined();
+    await userEvent.setup().click(screen.getByRole("button", { name: "What is an account ID?" }));
+    expect(screen.getByRole("dialog", { name: "What is an account ID?" })).toBeDefined();
   });
 
   it("loads only an explicitly supplied absolute account photo", () => {
@@ -299,7 +306,7 @@ describe("SignInCard", () => {
     const user = userEvent.setup();
     const callbacks = props();
     render(<SignInCard {...callbacks} />);
-    const input = screen.getByRole("textbox", { name: "WebID" });
+    const input = screen.getByRole("textbox", { name: "Account ID" });
     const button = screen.getByRole("button", { name: "Continue" }) as HTMLButtonElement;
     for (const value of ["", "   "]) {
       fireEvent.change(input, { target: { value } });
@@ -412,7 +419,7 @@ describe("SignInCard", () => {
       expect(input.disabled).toBe(true);
       fireEvent.submit(formOf(input));
     }
-    for (const text of ["Get a pod", "What is a WebID?"]) {
+    for (const text of ["Get a pod", "What is an account ID?"]) {
       const link = screen.getByText(text);
       expect(link.getAttribute("href")).toBeNull();
       expect(link.getAttribute("aria-disabled")).toBe("true");
@@ -457,25 +464,25 @@ describe("SignInCard", () => {
     ).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Use another account" }));
     expect(screen.queryByRole("alert")).toBeNull();
-    const webId = screen.getByRole("textbox", { name: "WebID" });
+    const webId = screen.getByRole("textbox", { name: "Account ID" });
     fireEvent.change(webId, { target: { value: accounts[0].webId } });
     fireEvent.submit(formOf(webId));
-    const assertInputError = (input: HTMLElement) => {
+    const assertInputError = (input: HTMLElement, hint = "") => {
       const alert = screen.getByRole("alert");
       expect(screen.getAllByRole("alert")).toHaveLength(1);
       expect(input.getAttribute("aria-invalid")).toBe("true");
-      expect(input.getAttribute("aria-describedby")).toBe(alert.id);
+      expect(describedBy(input)).toBe(`${hint}${alert.textContent}`);
       expect(formOf(input).contains(alert)).toBe(true);
       expect(input.nextElementSibling).toBe(alert);
     };
-    assertInputError(webId);
+    assertInputError(webId, "The web address your provider gave you, also called a WebID. ");
     await user.click(screen.getByRole("button", { name: "Other provider" }));
     const custom = screen.getByRole("combobox", { name: "Provider address" });
     fireEvent.change(custom, { target: { value: "https://custom.example/" } });
     fireEvent.submit(formOf(custom));
     assertInputError(custom);
     expect(webId.getAttribute("aria-invalid")).toBeNull();
-    expect(webId.getAttribute("aria-describedby")).toBeNull();
+    expect(describedBy(webId)).not.toContain("Try again");
     await user.click(screen.getByRole("button", { name: "Inrupt" }));
     const providerList = screen.getByRole("list", { name: "Providers" });
     expect(providerList.previousElementSibling).toBe(screen.getByRole("alert"));
@@ -513,8 +520,10 @@ describe("SignInCard", () => {
     if (kind === "custom" || kind === "webid") {
       expect(
         screen
-          .getByLabelText(kind === "custom" ? "Provider address" : "WebID")
-          .getAttribute("aria-describedby"),
+          .getByLabelText(kind === "custom" ? "Provider address" : "Account ID")
+          .getAttribute("aria-describedby")
+          ?.split(" ")
+          .at(-1),
       ).toBe(screen.getByRole("alert").id);
     } else if (kind === "provider") {
       expect(screen.getByRole("list", { name: "Providers" }).previousElementSibling).toBe(
@@ -541,8 +550,8 @@ describe("SignInCard", () => {
     for (const title of ["First card", "Second card"]) {
       const cardElement = screen.getByRole("region", { name: title });
       const card = within(cardElement);
-      expect(card.getByRole("textbox", { name: "WebID" }).getAttribute("aria-describedby")).toBe(
-        card.getByRole("alert").id,
+      expect(describedBy(card.getByRole("textbox", { name: "Account ID" }))).toContain(
+        card.getByRole("alert").textContent,
       );
       const custom = card.getByRole("combobox", { name: "Provider address" });
       expect(cardElement.contains(document.getElementById(custom.getAttribute("list") ?? ""))).toBe(
@@ -575,13 +584,13 @@ describe("SignInCard", () => {
     expect(screen.queryByText("New to Solid?")).toBeNull();
   });
 
-  it("opens plain WebID help, traps focus and restores focus on Escape", async () => {
+  it("opens plain account ID help, traps focus and restores focus on Escape", async () => {
     const user = userEvent.setup();
     render(<SignInCard {...props()} />);
-    const trigger = screen.getByRole("button", { name: "What is a WebID?" });
+    const trigger = screen.getByRole("button", { name: "What is an account ID?" });
     await user.click(trigger);
-    const dialog = screen.getByRole("dialog", { name: "What is a WebID?" });
-    expect(dialog.textContent).toContain("A WebID is a web address that identifies you.");
+    const dialog = screen.getByRole("dialog", { name: "What is an account ID?" });
+    expect(dialog.textContent).toContain("Your account ID is a web address that identifies you.");
     expect(dialog.textContent).toContain("Your provider gave you one when you made your account.");
     expect(dialog.textContent).toContain("You can sign in by choosing your provider instead.");
     expect(dialog.contains(document.activeElement)).toBe(true);
@@ -592,7 +601,7 @@ describe("SignInCard", () => {
 
   it("disables built-in WebID help while pending", () => {
     render(<SignInCard {...props({ pending: { kind: "provider", key: "home" } })} />);
-    const trigger = screen.getByRole("button", { name: "What is a WebID?" });
+    const trigger = screen.getByRole("button", { name: "What is an account ID?" });
     expect((trigger as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(trigger);
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -604,10 +613,10 @@ describe("SignInCard", () => {
     "/help/webid",
   ])("uses a native help link for %s", (webIdHelpHref) => {
     render(<SignInCard {...props({ webIdHelpHref })} />);
-    const link = screen.getByRole("link", { name: "What is a WebID?" });
+    const link = screen.getByRole("link", { name: "What is an account ID?" });
     expect(link.getAttribute("href")).toBe(webIdHelpHref);
     expect(link.getAttribute("rel")).toBe("noopener noreferrer");
-    expect(screen.queryByRole("button", { name: "What is a WebID?" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "What is an account ID?" })).toBeNull();
   });
 
   it("keeps keyboard order on both steps and never fetches", async () => {
@@ -624,7 +633,7 @@ describe("SignInCard", () => {
     await user.keyboard("{Enter}");
     expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Sign in" }));
     const order = [
-      screen.getByRole("textbox", { name: "WebID" }),
+      screen.getByRole("textbox", { name: "Account ID" }),
       ...within(screen.getByRole("list", { name: "Providers" })).getAllByRole("button"),
       screen.getByRole("button", { name: "Other provider" }),
     ];
@@ -666,6 +675,90 @@ describe("SignInCard", () => {
     expect(
       results.violations.filter(({ impact }) => impact === "serious" || impact === "critical"),
     ).toEqual([]);
+  });
+});
+
+describe("people without an account", () => {
+  it("leads with what the host offers and every provider's own page", () => {
+    render(<SignInCard {...props({ newcomer: <button type="button">Try the demo</button> })} />);
+    const section = screen.getByRole("region", { name: "New here?" });
+    const demo = within(section).getByRole("button", { name: "Try the demo" });
+    expect(
+      demo.compareDocumentPosition(screen.getByRole("textbox", { name: "Account ID" })) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      within(section)
+        .getAllByRole("link")
+        .map((link) => [link.textContent, link.getAttribute("href")]),
+    ).toEqual([
+      ["Solid community (opens in a new tab)", "https://solidcommunity.net/join"],
+      ["Inrupt (opens in a new tab)", "https://login.inrupt.com/"],
+      ["Team ID (opens in a new tab)", "https://teamid.live/"],
+    ]);
+    expect(screen.queryByRole("link", { name: "Get a pod" })).toBeNull();
+  });
+
+  it("leaves the list of providers out for a host that has its own way to an account", () => {
+    render(<SignInCard {...props({ newcomer: "Demo", signUpLinks: false })} />);
+    const section = screen.getByRole("region", { name: "New here?" });
+    expect(within(section).queryByRole("link")).toBeNull();
+    expect(section.textContent).toBe("New here?Demo");
+  });
+
+  it("stays below remembered accounts, is inert while signing in, and needs no providers", () => {
+    const { rerender } = render(
+      <SignInCard {...props({ newcomer: null, recentAccounts: accounts })} />,
+    );
+    const section = screen.getByRole("region", { name: "New here?" });
+    expect(
+      screen.getByRole("list", { name: "Recent accounts" }).compareDocumentPosition(section) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    rerender(
+      <SignInCard
+        {...props({ newcomer: "Demo", providers: [], pending: { kind: "webid", key: "x" } })}
+      />,
+    );
+    const busy = screen.getByText("Demo");
+    expect(busy.hasAttribute("inert")).toBe(true);
+    expect(within(busy).queryByRole("list")).toBeNull();
+  });
+
+  it("says that an email address is not an account ID, until something else is tried", async () => {
+    const user = userEvent.setup();
+    const callbacks = props();
+    render(<SignInCard {...callbacks} />);
+    const input = screen.getByRole("textbox", { name: "Account ID" });
+    await user.type(input, "alex@example.org{Enter}");
+    expect(callbacks.onWebId).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert").textContent).toBe(
+      "This needs your account ID, not your email. Choose your provider below.",
+    );
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    await user.clear(input);
+    await user.type(input, "https://alex@pod.example/me{Enter}");
+    expect(callbacks.onWebId).toHaveBeenCalledExactlyOnceWith("https://alex@pod.example/me");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it.each(
+    Object.entries({
+      de: "Konto-ID",
+      es: "ID de cuenta",
+      fr: "Identifiant de compte",
+      pt: "ID da conta",
+      ar: "معرّف الحساب",
+    }),
+  )("has its own words in %s", (locale, label) => {
+    render(
+      <I18nProvider locale={locale}>
+        <SignInCard {...props({ newcomer: null })} />
+      </I18nProvider>,
+    );
+    expect(screen.getByRole("textbox", { name: label })).toBeDefined();
+    expect(document.body.textContent).not.toContain("provider gave you");
+    expect(document.body.textContent).not.toContain("To keep your own");
   });
 });
 

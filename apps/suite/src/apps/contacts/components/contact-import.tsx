@@ -16,6 +16,7 @@ import {
 } from "@jeswr/suite-ui";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { useHandedFile } from "@/lib/handed-file";
 import { readCardDav } from "../lib/carddav";
 import { phoneRegion } from "../lib/form-schema";
 import {
@@ -112,6 +113,9 @@ export function ContactImport() {
       setBusy(false);
     }
   };
+  useHandedFile("contacts", state.status !== "loading" && !!state.book, (file) => {
+    void readFiles({ files: [{ file, path: file.name }], directories: [] });
+  });
   if (state.status === "loading")
     return <LoadingSkeleton preset="detail" label="Loading import wizard" />;
   if (state.status === "error")
@@ -378,7 +382,7 @@ export function ContactImport() {
             </div>
           )}
           <p role="status" aria-live="polite">
-            {selected} contacts selected
+            {selected} {selected === 1 ? "contact" : "contacts"} selected
           </p>
           <div className="con-form-actions">
             <Button
@@ -408,7 +412,7 @@ export function ContactImport() {
                   });
               }}
             >
-              Import {selected} contacts
+              Import {selected} {selected === 1 ? "contact" : "contacts"}
             </Button>
             <Button variant="outline" onClick={() => setStep(1)}>
               Back to source
@@ -436,7 +440,8 @@ export function ContactImport() {
           {result && (
             <>
               <p>
-                {result.imported.length} contacts imported. {result.failed.length} failed.
+                {result.imported.length} {result.imported.length === 1 ? "contact" : "contacts"}{" "}
+                imported. {result.failed.length} failed.
               </p>
               {byReason(result.failed).map(([reason, names]) => (
                 <p role="alert" key={reason}>

@@ -29,6 +29,24 @@ function sumOf(entries: readonly Entry[], exact: boolean): Measure | undefined {
   return currency && amount !== undefined && !other ? { amount, currency, exact } : undefined;
 }
 
+/**
+ * The payments that these are, or are parts of. Of one that is split between categories, the parts
+ * that are here are added up.
+ */
+export function payments(entries: readonly Entry[]): Entry[] {
+  const all = new Map<string, Entry[]>();
+  for (const entry of entries) {
+    const key = entry.item.part?.payment ?? entry.item.url;
+    all.set(key, [...(all.get(key) ?? []), entry]);
+  }
+  return [...all.values()].map((parts) => {
+    const [first] = parts as [Entry];
+    const { part, amount } = first.item;
+    if (!part || !amount) return first;
+    const sum = parts.reduce((sum, entry) => sum + Math.round(value(entry) * 10_000), 0) / 10_000;
+    return { ...first, item: { ...first.item, amount: { ...amount, value: sum } } };
+  });
+}
 /** Sums per currency, in ten-thousandths so that pennies add up exactly. */
 export function totals(entries: readonly Entry[]): Map<string, number> {
   const sums = new Map<string, number>();
@@ -41,7 +59,12 @@ export function totals(entries: readonly Entry[]): Map<string, number> {
 export const written = (sums: Map<string, number>) =>
   join([...sums].map(([currency, sum]) => money(sum, currency)));
 
-export function spent(entry: Entry, corpus: Corpus): string {
+export function spent(found: Entry, corpus: Corpus): string {
+  // Somebody who finds one part of a split payment asked about the payment.
+  const { part } = found.item;
+  const [entry = found] = part
+    ? payments(corpus.entries.filter(({ item }) => item.part?.payment === part.payment))
+    : [];
   const { amount } = entry.item;
   const day = entry.date ? ` ${onDay(entry.date.day, corpus.calendar.today)}` : "";
   if (!amount) return `${quote(titleOf(entry.item))}${day}.`;
@@ -192,6 +215,8 @@ export const MONEY_WORDS = new Set(
 
 interface Picked {
   readonly matches: readonly Entry[];
+  /** The same, with each category's part of a split payment by itself. */
+  readonly parts: readonly Entry[];
   /** What the payments have in common, for "on groceries" or "on “bakery”". */
   readonly filedAs: string;
   /** Set when a category of the pod decided. */
@@ -285,7 +310,8 @@ export function pick(
       : fact(inCategory[0].item, "part of")?.value
     : undefined;
   return {
-    matches,
+    matches: payments(matches),
+    parts: matches,
     filedAs:
       several ||
       (categoryName ? clean(categoryName, 60).toLowerCase() : quote(typed(reading, terms), 120)),
@@ -418,17 +444,18 @@ export const spending: Answerer = (context) => {
   // "Groceries, except at the grocer": the first words choose, and the others leave out of that.
   const both = outsideOf.length > 0 && kept.length > 0;
   const picked = pick(context, both ? kept : terms, pool);
-  let { matches } = picked;
+  let { parts } = picked;
   // "Anything but groceries": all of it without what these words found.
-  const unwanted = both ? pick(context, outsideOf, matches) : picked;
+  const unwanted = both ? pick(context, outsideOf, parts) : picked;
   if (both && !unwanted.matches.length) return undefined;
   const outside = without !== undefined && unwanted.matches.length > 0;
   if (outside) {
     claims.says(WITHOUT);
     claims.terms(terms);
-    const left = new Set(unwanted.matches);
-    matches = (both ? matches : pool).filter((entry) => !left.has(entry));
+    const left = new Set(unwanted.parts);
+    parts = (both ? parts : pool).filter((entry) => !left.has(entry));
   }
+  const matches = payments(parts);
   const out = matches.filter((entry) => value(entry) < 0);
   const back = matches.filter((entry) => value(entry) > 0);
   // "My wages" are filed as pay, and are not a refund or a gift.
@@ -556,7 +583,7 @@ export const spending: Answerer = (context) => {
     );
     if (/\bon\b/u.test(full) && /\bmost\b/u.test(full) && !/\bmost expensive\b/u.test(full)) {
       const groups = new Map<string, Entry[]>();
-      for (const entry of chosen) {
+      for (const entry of parts.filter((part) => value(part) < 0)) {
         const name = `${entry.item.group ?? "No category"}\u0000${entry.item.amount?.currency}`;
         groups.set(name, [...(groups.get(name) ?? []), entry]);
       }

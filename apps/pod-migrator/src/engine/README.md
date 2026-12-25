@@ -95,7 +95,8 @@ DESIGN.md as follows. These notes are colocated with the engine and reflected in
   it never causes permissive inheritance. Uncertainty propagates conservatively to descendants.
 - Creating an empty resource before locking it can already expose access through its parent or
   a pre-existing orphan ACL. The engine proves the initial target permissions safe before creation
-  and requires that the target owner retains control. Unsafe target inheritance is refused;
+  and requires that the target owner retains control. In WAC, inherited Read alone is accepted for
+  that empty moment, as it shows only the name. Other unsafe target inheritance is refused;
   owner-only output cannot remove additive ACP ancestor grants. Unknown target systems must abort.
 - Placeholder resources are created with `If-None-Match: *`, then locked, then filled using the
   placeholder's ETag. Existing content is overwritten only by explicit choice with its reviewed
@@ -125,7 +126,7 @@ DESIGN.md as follows. These notes are colocated with the engine and reflected in
   CSS dereferences groups anonymously, so owner-readable private membership cannot activate
   sharing. Missing public transport, unreadable or foreign groups offer only skip/abort.
   The same anonymous snapshot is rechecked before execution.
-- RDF rewriting is opt-in. Parsed term positions are mapped; literal text stays untouched.
+- RDF rewriting (`rewrite.ts`) is opt-in. Named nodes and `xsd:anyURI` literals are mapped; other text stays untouched.
   Rewritten data uses TriG so named graphs survive. Default copying preserves the source bytes.
   If completeness depends on graph agreement with a converted representation, default copying
   warns: graphs cannot prove preservation of duplicate triples or other lexical bytes. Explicit

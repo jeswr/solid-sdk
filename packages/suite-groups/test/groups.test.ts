@@ -521,6 +521,16 @@ describe("sharing, invitations and Family", () => {
     expect(notify).toHaveBeenCalledTimes(1);
     await expect(directory.share(group.id, [], "viewer")).rejects.toThrow("Choose a resource");
   });
+  it("tells nobody when the caller does that itself, and leaves no receipt", async () => {
+    const { directory, notify } = make();
+    const group = await directory.create("Team", [bob]);
+    const file = `${root}file`;
+    await directory.share(group.id, file, "viewer", { notify: false });
+    expect(addGrant).toHaveBeenCalledTimes(1);
+    expect(notify).not.toHaveBeenCalled();
+    await directory.share(group.id, file, "viewer");
+    expect(notify).toHaveBeenCalledExactlyOnceWith(bob, expect.objectContaining({ object: file }));
+  });
   it("does not notify when one of multiple resource grants fails", async () => {
     const { directory, notify } = make();
     const group = await directory.create("Team", [bob]);

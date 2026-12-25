@@ -54,6 +54,9 @@ interface LineChartProps extends ChartBase {
   yDomain?: [number, number];
   formatX?: (t: number) => string;
   formatY?: (v: number) => string;
+  formatValue?: (v: number) => string; // in full, for points and the table
+  columns?: readonly [x: string, value: string, label: string]; // table headings
+  onSelect?: (seriesId: string, index: number) => void;
   band?: { from: number; to: number; label: string };
   events?: readonly { x: XValue; label: string }[];
 }
@@ -83,6 +86,8 @@ crosshair to the nearest observed x or event. Points are sorted by x within thei
 Event markers join the chart's keyboard navigation. The table includes formatted events
 and the reference range. Values outside an explicit `yDomain` are counted in the
 caption and retained in the table; when none are visible the plot says “No values in the shown range”.
+Lines on the value axis are no closer together than `formatY` can tell apart, so a rounded label
+is never repeated and always names the line it is on; the bar and scatter charts do the same.
 Constant or nearly constant value domains are padded; all-zero domains use [0, 1].
 Constant time domains are padded by one day on each side.
 
@@ -94,6 +99,8 @@ interface BarChartProps extends ChartBase {
   unit: string;
   orientation?: "vertical" | "horizontal"; // default vertical
   formatY?: (v: number) => string;
+  formatValue?: (v: number) => string;
+  columns?: readonly [label: string, value: string];
 }
 ```
 
@@ -120,8 +127,13 @@ interface ScatterChartProps extends ChartBase {
   xUnit?: string;
   yUnit?: string;
   trend?: boolean; // default false
+  statistics?: boolean; // default true: r and n in the caption
   formatX?: (v: number) => string; // axis, tooltip and table; units follow it
   formatY?: (v: number) => string;
+  formatXValue?: (v: number) => string; // in full, for dots and the table
+  formatYValue?: (v: number) => string;
+  labelColumn?: string;
+  onSelect?: (id: string) => void;
 }
 ```
 
@@ -132,7 +144,7 @@ interface ScatterChartProps extends ChartBase {
   trend />
 ```
 
-With `trend`, the caption states `r = 0.xx (n = N)` and the plot shows a
+With `trend`, the caption states `r = 0.xx (n = N)` (unless `statistics` is false) and the plot shows a
 least-squares line. Fewer than three finite observations, or zero variance on either
 axis, gives “Not enough data for a trend” and no line. A correlation describes an
 association; the consuming app supplies any interpretation.

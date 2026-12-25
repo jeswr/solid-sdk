@@ -22,6 +22,8 @@ import { aclBody, OWNER, ROOT, wacPod } from "./drive-wac-pod";
 
 vi.setConfig({ testTimeout: 60_000 });
 
+/** When any test's pod was last asked something. */
+let lastAsked = 0;
 type Pod = Awaited<ReturnType<typeof wacPod>>;
 /**
  * The pod as Community Solid Server answers for it: short ETags on access documents and, with
@@ -30,6 +32,7 @@ type Pod = Awaited<ReturnType<typeof wacPod>>;
 function asServer(pod: Pod, evidence = true): typeof globalThis.fetch {
   const versions: string[] = [];
   return async (input, init) => {
+    lastAsked = performance.now();
     const url = String(input);
     const request = new Headers(init?.headers);
     const match = /^"v(\d+)"$/.exec(request.get("if-match") ?? "");
@@ -158,7 +161,9 @@ const FOLDERS = [
   ...["mail/", "contacts/", "notes/", "docs/", "sheets/", "slides/", "whiteboards/", "chat/"],
   "settings/",
 ];
-beforeEach(() => {
+beforeEach(async () => {
+  // The last test's app may still be checking its own pod, which had this same address.
+  await vi.waitUntil(() => performance.now() - lastAsked > 100, { timeout: 10_000 });
   // Every test's pod has the same address, so what one left unsealed must not carry over.
   for (const folder of FOLDERS) sealPending(OWNER).clear(ROOT + folder);
   localStorage.clear();

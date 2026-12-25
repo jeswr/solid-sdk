@@ -122,7 +122,9 @@ describe("idempotent Money update and delete intents", () => {
         return response;
       },
     };
-    await expect(operation(lost)).rejects.toThrow("Lost response");
+    // A delete looks for itself whether it landed, so that Undo can be offered at once.
+    if (kind === "delete row") expect(await operation(lost)).toMatchObject({ row });
+    else await expect(operation(lost)).rejects.toThrow("Lost response");
     const before = await allTransactions(client);
     const categories = await loadCategories(client);
     const accounts = await listAccounts(client, "2026-11-01");

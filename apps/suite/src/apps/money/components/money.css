@@ -337,6 +337,9 @@
 .mon-import-panel > h2 {
   margin-bottom: var(--space-4);
 }
+.mon-import-panel > .mon-filter-row {
+  margin-bottom: var(--space-6);
+}
 .mon-drop {
   position: relative;
   display: flex;
@@ -346,7 +349,6 @@
   gap: var(--space-3);
   min-height: 260px;
   padding: var(--space-6);
-  margin-top: var(--space-6);
   border: 2px dashed var(--input);
   border-radius: var(--radius-lg);
   background: var(--surface-2);
@@ -570,6 +572,47 @@
     padding: var(--space-2);
     font-size: var(--text-xs);
   }
+  /* A statement's rows as cards: a phone can't show five columns side by side. */
+  .mon-preview-list table {
+    min-width: 0;
+  }
+  .mon-preview-list thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .mon-preview-list tr {
+    display: grid;
+    grid-template-columns: 32px minmax(0, 1fr) auto;
+    align-items: center;
+    padding: var(--space-3) var(--space-1);
+    border-bottom: 1px solid var(--border);
+  }
+  .mon-preview-list td {
+    padding: 0;
+    border: 0;
+  }
+  .mon-preview-list td:nth-child(1) {
+    grid-area: 1 / 1 / 3 / 2;
+  }
+  .mon-preview-list td:nth-child(2) {
+    grid-area: 2 / 2;
+    color: var(--foreground-muted);
+  }
+  .mon-preview-list td:nth-child(3) {
+    grid-area: 1 / 2;
+    font-weight: 500;
+  }
+  .mon-preview-list td:nth-child(4) {
+    grid-area: 3 / 2 / 4 / 4;
+    margin-top: var(--space-2);
+  }
+  .mon-preview-list td:nth-child(5) {
+    grid-area: 1 / 3 / 3 / 4;
+    padding-left: var(--space-3);
+  }
   .mon-dialog {
     top: auto;
     bottom: 0;
@@ -792,11 +835,6 @@
 .mon-sidebar a {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
-  min-height: 36px;
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-md);
-  font-size: var(--text-base);
   overflow-wrap: anywhere;
 }
 .mon-sidebar a > svg {
@@ -832,18 +870,10 @@
   display: inline-flex;
 }
 .mon-fab {
-  position: fixed;
-  right: var(--space-4);
-  bottom: var(--space-4);
-  z-index: 30;
   place-content: center;
-  width: 56px;
-  height: 56px;
   border: 0;
-  border-radius: var(--radius-full);
   background: var(--primary);
   color: var(--primary-foreground);
-  box-shadow: var(--shadow-3);
   cursor: pointer;
 }
 @media (max-width: 1023px) {
@@ -1422,6 +1452,13 @@ button.mon-chip:not(:disabled):hover {
   background: var(--primary-soft);
   color: var(--primary-soft-foreground);
 }
+/* The one that Enter takes. */
+.mon-picker button[data-enter] {
+  box-shadow: inset 0 0 0 1px var(--input);
+}
+.mon-enter {
+  font-size: var(--text-xs);
+}
 
 /* The transaction sheet */
 .mon-form .mon-segmented label {
@@ -1469,10 +1506,82 @@ button.mon-chip:not(:disabled):hover {
 .mon-merchant [role="option"][aria-selected="true"] {
   background: var(--surface-2);
 }
+.mon-entry-category {
+  display: grid;
+  gap: var(--space-1);
+}
+.mon-entry-category > button {
+  justify-self: start;
+  margin-left: calc(-1 * var(--space-3));
+}
+.mon-parts {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.mon-parts legend {
+  margin-bottom: var(--space-2);
+  padding: 0;
+  font-size: var(--text-sm);
+}
+.mon-parts ul {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mon-parts li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 6.5rem auto;
+  align-items: center;
+  gap: var(--space-2);
+}
+/* Each line's place says what it is; its name is for a screen reader. */
+.mon-parts li label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.mon-parts li input {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.mon-parts-left {
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+.mon-parts-left[data-state="done"] {
+  color: var(--foreground-muted);
+}
+.mon-parts-left[data-state="over"] {
+  color: var(--destructive);
+}
+.mon-parts-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+/* The button stays in reach while the fields scroll under it, on a phone and in a short window. */
 .mon-entry-actions {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
+  position: sticky;
+  bottom: calc(-1 * var(--space-6));
+  z-index: 1;
+  margin: 0 calc(-1 * var(--space-6)) calc(-1 * var(--space-6));
+  padding: var(--space-3) var(--space-6) calc(var(--space-4) + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+.dark .mon-entry-actions {
+  background: var(--surface-3);
 }
 .mon-entry-actions > :first-child {
   flex: 1;
@@ -1598,9 +1707,6 @@ button.mon-chip:not(:disabled):hover {
   }
 }
 @media (max-width: 767px) {
-  .mon-fab {
-    bottom: calc(64px + var(--space-4) + env(safe-area-inset-bottom));
-  }
   .mon-filter-toggle {
     display: inline-flex;
   }
@@ -1646,6 +1752,33 @@ button.mon-chip:not(:disabled):hover {
   .mon-tx .mon-chip[data-empty],
   .mon-tx .mon-chip[data-guess] {
     margin-left: var(--space-3);
+  }
+  /* A category that is only words sits close under the name; a chip keeps its own room. */
+  .mon-tx .mon-tx-category:not(:has([data-empty])) {
+    margin-top: calc(-1 * var(--space-2));
+  }
+  /* The round button would lie over what these need: an amount, a tick, Continue. */
+  .mon-page:is(:has(.mon-bulk), :has(.mon-import-panel)) ~ .mon-fab {
+    display: none;
+  }
+  .mon-tree-row {
+    flex-wrap: nowrap;
+    gap: var(--space-1);
+  }
+  .mon-tree-name {
+    min-width: 0;
+  }
+  .mon-tree-spacer,
+  .mon-tree-row > button,
+  .mon-tree-actions > button {
+    width: 32px;
+    min-width: 32px;
+  }
+  .mon-recurring-account > [aria-hidden] {
+    display: none;
+  }
+  .mon-recurring-account {
+    display: block;
   }
   .mon-chip,
   .mon-more-link,
@@ -1694,18 +1827,9 @@ button.mon-chip:not(:disabled):hover {
   }
 }
 @media (max-width: 599px) {
-  /* The sheet keeps its button in reach while the fields scroll under it. */
   .mon-entry .mon-two-fields {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--space-3);
-  }
-  .mon-entry-actions {
-    position: sticky;
-    bottom: calc(-1 * var(--space-6));
-    margin: 0 calc(-1 * var(--space-6)) calc(-1 * var(--space-6));
-    padding: var(--space-3) var(--space-6) calc(var(--space-4) + env(safe-area-inset-bottom));
-    border-top: 1px solid var(--border);
-    background: var(--surface);
   }
   .mon-dialog:has(.mon-entry-kind [value="transfer"]) [data-slot="dialog-description"] {
     position: absolute;
@@ -1714,4 +1838,92 @@ button.mon-chip:not(:disabled):hover {
     overflow: hidden;
     clip-path: inset(50%);
   }
+}
+.mon-bank-check {
+  margin-left: calc(-1 * var(--space-3));
+}
+.mon-ledger-history {
+  border-bottom: 1px solid var(--border);
+}
+.mon-ledger-history > .mon-panel {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.mon-page h2:focus,
+.mon-page h1:focus {
+  outline: none;
+}
+.mon-price-change {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+.mon-price-change svg {
+  flex-shrink: 0;
+  margin-top: 3px;
+}
+.mon-recurring-main strong a:hover {
+  text-decoration: underline;
+}
+.mon-budget-plan {
+  display: grid;
+  gap: var(--space-3);
+}
+.mon-budget-plan > button {
+  justify-self: start;
+}
+.mon-cover {
+  margin: var(--space-1) 0;
+}
+.mon-account-delete {
+  margin-top: var(--space-4);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border);
+}
+.mon-account-delete > button {
+  margin-top: var(--space-2);
+}
+.mon-close-warning {
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  font-size: var(--text-sm);
+}
+.mon-import-balance {
+  display: grid;
+  justify-items: center;
+}
+/* These say how much, or which one, by colour alone, which high contrast mode takes away. */
+@media (forced-colors: active) {
+  .mon-bar-track {
+    height: 10px;
+    border: 1px solid CanvasText;
+  }
+  .mon-bar-track span,
+  .mon-envelope[data-over] .mon-bar-track span,
+  .mon-bar-out {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+  .mon-segmented input:checked + span {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+  .mon-fab {
+    border: 2px solid ButtonText;
+  }
+}
+.mon-starter {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+  text-align: center;
 }

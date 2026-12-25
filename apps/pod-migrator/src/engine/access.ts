@@ -1,8 +1,18 @@
 // AUTHORED-BY Codex GPT-6
 import { parseRdf } from "@jeswr/fetch-rdf";
-import { DataFactory } from "n3";
+import { DataFactory, Store } from "n3";
 import { assertNotWider, ownerPolicy, policiesEqual, scopePolicy } from "./policy.js";
-import { ACL, ACP, aclLink, links, parse, RDF, requireOk, serialize } from "./rdf.js";
+import {
+  ACL,
+  ACP,
+  aclLink,
+  links,
+  parse,
+  RDF,
+  requireOk,
+  requireStored,
+  serialize,
+} from "./rdf.js";
 import { ResourceReadError } from "./resource-body.js";
 import { type AcpDialect, readAcp, writeAcp } from "./systems/acp.js";
 import { readWac, writeWac } from "./systems/wac.js";
@@ -101,7 +111,8 @@ export async function readAccess(
               ? side.implementation
               : undefined,
             requireSpecific,
-            (node, reason) => inactiveGrants.push({ node, reason }),
+            (node, reason, accessGrant) =>
+              inactiveGrants.push({ node, reason, ...(accessGrant ? { accessGrant } : {}) }),
           ),
     url,
     // All later scope checks and merges consume Turtle, even if the server
@@ -112,6 +123,31 @@ export async function readAccess(
   };
   if (requireSpecific) await assertSpecificAccess(resource, url, new Map(), document);
   return document;
+}
+/**
+ * Whether these are exactly the rules this app gives a new file until it is shared. Rules that say
+ * the same in other words are somebody else's, so they are never replaced without a word.
+ */
+export async function isOwnLock(
+  side: PodSide,
+  resource: string,
+  document: AccessDocument,
+  system: AccessSystem,
+  dialect: AcpDialect,
+): Promise<boolean> {
+  const policy = ownerPolicy(side.ownerWebId);
+  const written =
+    system === "wac"
+      ? await writeWac(policy, resource, document.url)
+      : await writeAcp(policy, resource, document.url, dialect);
+  // Servers may add or leave out types, which change nothing here.
+  const statements = async (turtle: string) =>
+    new Store(
+      [...(await parseRdf(turtle, "text/turtle", { baseIRI: document.url }))].filter(
+        (quad) => quad.predicate.value !== `${RDF}type`,
+      ),
+    );
+  return (await statements(written)).equals(await statements(document.turtle));
 }
 export async function writeAccess(
   side: PodSide,
@@ -146,7 +182,7 @@ export async function writeAccess(
   for (const scope of ["resource", "members"] as const)
     if (!policiesEqual(scopePolicy(policy, scope), scopePolicy(emitted, scope)))
       throw new TypeError("Serialized access policy differs from the plan");
-  return requireOk(
+  return requireStored(
     await side.http.put(url, turtle, { contentType: "text/turtle", ...conditional }),
   );
 }

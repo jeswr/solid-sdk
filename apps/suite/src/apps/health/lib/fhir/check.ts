@@ -92,7 +92,7 @@ function observation(input: Record<string, unknown>, resourceId: string): Observ
     ["resourceType", "id", "status", "category", "code", "effectiveDateTime", "note"],
     ["subject", "valueQuantity", "component"],
   );
-  valid(value.status === "final" && date(value.effectiveDateTime, false));
+  valid(value.status === "final" && date(value.effectiveDateTime));
   const code = coding(value.code, LOINC_SYSTEM);
   const mapping = Object.values(METRIC_CODES).find((entry) => entry.code === code.coding[0].code);
   valid(mapping !== undefined);
@@ -168,6 +168,9 @@ export function assertFhirBundle(input: unknown): FhirBundle {
         "effectivePeriod",
         "dosage",
         "onsetDateTime",
+        "vaccineCode",
+        "patient",
+        "occurrenceDateTime",
       ],
     );
     valid(id(resource.id));
@@ -175,7 +178,8 @@ export function assertFhirBundle(input: unknown): FhirBundle {
       resource.resourceType === "Observation" ||
         resource.resourceType === "MedicationStatement" ||
         resource.resourceType === "MedicationAdministration" ||
-        resource.resourceType === "Condition",
+        resource.resourceType === "Condition" ||
+        resource.resourceType === "Immunization",
     );
     const key = `${resource.resourceType}/${resource.id}`;
     valid(!ids.has(key));
@@ -233,6 +237,26 @@ export function assertFhirBundle(input: unknown): FhirBundle {
         medicationCodeableConcept: { text: concept.text },
         subject: subject(administration.subject),
         effectiveDateTime,
+      };
+    } else if (resource.resourceType === "Immunization") {
+      const immunization = fields(resource, [
+        "resourceType",
+        "id",
+        "status",
+        "vaccineCode",
+        "patient",
+        "occurrenceDateTime",
+      ]);
+      const { status, occurrenceDateTime } = immunization;
+      const vaccine = fields(immunization.vaccineCode, ["text"]);
+      valid(status === "completed" && text(vaccine.text) && date(occurrenceDateTime));
+      materialized = {
+        resourceType: "Immunization",
+        id: resource.id,
+        status,
+        vaccineCode: { text: vaccine.text },
+        patient: subject(immunization.patient),
+        occurrenceDateTime,
       };
     } else {
       const condition = fields(resource, [

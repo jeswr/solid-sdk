@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
+<!-- AUTHORED-BY Claude Opus 5.6 -->
 
 # Money statement import (MON-L1)
 
@@ -28,7 +29,7 @@ OFX/QFX supports 1.x SGML headers with implicit scalar closing tags and 2.x XML,
 
 OFX amounts accept a decimal point or comma (`-12,500` becomes `-12.5`), including trailing separators (`550.`, `550,` and `550` all become `550`), and reject thousands grouping and CSV accounting notation. QFX institution extension tags such as `INTU.BID` are accepted. Transaction `CURRENCY` overrides and records containing either `CORRECTFITID` or `CORRECTACTION` are unsupported and reject the entire import, including empty correction markers; callers never receive partial transactions. `ORIGCURRENCY` describes the currency before conversion, so the imported amount retains the statement's `CURDEF` currency.
 
-`transactionHash` hashes the date, exact normalised amount and description (NFKC, trimmed/collapsed whitespace, lowercase) with non-cryptographic FNV-1a. `detectDuplicates` compares against existing records and earlier incoming records, verifies hash collisions against the full tuple and returns ordered `unique` and `duplicates` arrays with the original objects. Scope each call to **one account and currency**. Matches are candidates for review: two legitimate identical purchases can share a tuple. No transaction is automatically persisted or deleted.
+`transactionHash` hashes the date, exact normalised amount and description (NFKC, trimmed/collapsed whitespace, lowercase) with non-cryptographic FNV-1a. `detectDuplicates` counts: each existing record accounts for one incoming row with the same tuple, so two equal purchases on one day both survive and importing them again adds none. An existing record's optional `title` is a second description it may match by. It returns ordered `unique` and `duplicates` arrays with the original objects. Scope each call to **one account and currency**. Matches are candidates for review. No transaction is automatically persisted or deleted.
 
 Rules use literal `contains`, `equals`, `startsWith` or `endsWith` description matching (case-insensitive by default; optional `caseSensitive: true`) and optional inclusive signed amount bounds. Both predicates must match; the first matching rule wins. Existing categories are preserved, every result is a new object, and invalid/empty rules fail even for empty input. Scope amount rules to one currency. Matcher text is never interpreted as a regular expression.
 

@@ -34,6 +34,10 @@ const UNITS: Record<MetricId, string> = {
   sleep: "s",
   weight: "kg",
   "blood-pressure": "mmHg",
+  glucose: "mmol/L",
+  temperature: "°C",
+  oxygen: "%",
+  height: "cm",
 };
 const EVER = { start: new Date(0), end: new Date(8.64e15) };
 const DAY = /^\d{4}-\d{2}-\d{2}$/;

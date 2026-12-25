@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { type AgentRef, readGrants, removeGrant } from "@jeswr/pod-access/roles";
 import type { PodSession } from "@/lib/session/pod-session";
+import { refusalOf, wacView } from "@/lib/wac-view";
 
 /** Someone other than the owner who can open a file: a person, a group, or anyone at all. */
 export type Principal = Extract<AgentRef, { type: "webid" | "group" | "public" }>;
@@ -15,16 +16,18 @@ export function has(list: readonly Principal[], principal: Principal): boolean {
 export function union(...lists: (readonly Principal[])[]): Principal[] {
   return [...new Map(lists.flat().map((item) => [keyOf(item), item])).values()];
 }
+/** Rules are read and written as WAC; on a pod with ACP the view translates them. */
+const rules = (session: AccessSession) => wacView(session.fetch, session.storageUrl);
 const options = (session: AccessSession) => ({
-  fetch: session.fetch,
+  fetch: rules(session),
   root: session.storageUrl,
   model: "wac" as const,
   kind: "resource" as const,
 });
 
-/** Whether Photos has no part in who can open a file: it is gone, or not under WAC rules. */
+/** Whether Photos has no part in who can open a file: it is gone, or its rules can't be read here. */
 async function outsideWac(session: AccessSession, url: string): Promise<boolean> {
-  const head = await session.fetch(url, { method: "HEAD", redirect: "error", cache: "no-store" });
+  const head = await rules(session)(url, { method: "HEAD", redirect: "error", cache: "no-store" });
   if (head.status === 404 || head.status === 410) return true;
   if (!head.ok) return false;
   const links = head.headers.get("link") ?? "";
@@ -35,8 +38,8 @@ async function outsideWac(session: AccessSession, url: string): Promise<boolean>
   );
 }
 /**
- * Everyone but the owner who can open a file now. Photos shares through WAC rules only, so a
- * file that is gone, or on a server without them, is shared with nobody from here. An answer
+ * Everyone but the owner who can open a file now. A file that
+ * is gone, or on a server without rules to read, is shared with nobody from here. An answer
  * that couldn't be read is an error, never "nobody".
  */
 export async function sharedWith(session: AccessSession, url: string): Promise<Principal[]> {
@@ -53,6 +56,20 @@ export async function sharedWith(session: AccessSession, url: string): Promise<P
     );
   } catch (error) {
     if (await outsideWac(session, url)) return [];
+    throw error;
+  }
+}
+/**
+ * The same for changes that follow an edit. On a storage that anyone can read, everyone keeps
+ * seeing the photos whatever Photos does, so an edit must not be refused each time. Rules that
+ * can't be read, or that say more than Photos can show, are still an error: there may be people
+ * among them who would silently keep their access.
+ */
+export async function sharedFromHere(session: AccessSession, url: string): Promise<Principal[]> {
+  try {
+    return await sharedWith(session, url);
+  } catch (error) {
+    if (refusalOf(error) === "open") return [];
     throw error;
   }
 }
