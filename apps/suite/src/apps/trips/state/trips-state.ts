@@ -720,7 +720,17 @@ export function createTripsState(
     wanted.sort((a, b) => Number(b.id === trip) - Number(a.id === trip));
     await store.look([trip, ...wanted.map(({ id }) => id)]);
     for (const { id, readers } of wanted) {
-      const allowed = id === trip ? readers : both(readers, store.readers(trip) ?? NOBODY);
+      // Restore only named grants the booking actually had. A link allowed people to
+      // read, but gave none of them a lasting grant in their own name.
+      const still = store.readers(trip) ?? NOBODY;
+      const allowed =
+        id === trip
+          ? readers
+          : {
+              people: readers.people.filter((webId) => still.link || still.people.includes(webId)),
+              editors: [],
+              link: readers.link && still.link,
+            };
       try {
         const now = store.readers(id);
         if (!now || !includes(now, allowed)) {
@@ -767,7 +777,12 @@ export function createTripsState(
    * Bookings that have left a trip are closed to the people who could open them there, except
    * those who can open another trip that has them.
    */
-  async function closeTo(from: string, items: readonly Reservation[], trips: readonly Trip[]) {
+  async function closeTo(
+    from: string,
+    items: readonly Reservation[],
+    trips: readonly Trip[],
+    deletion?: Deletion,
+  ) {
     if (!access) return;
     const left = store.readers(from);
     const owned = items.filter((item) => store.owns(item));
@@ -785,7 +800,11 @@ export function createTripsState(
       if (gone && (!isShared(gone) || (before && !open(before)))) continue;
       if (left && gone)
         try {
-          await access.take(documentOf(item.id), gone);
+          const taken = await access.take(documentOf(item.id), gone);
+          if (deletion && isShared(taken)) {
+            deletion.readers ??= new Map();
+            deletion.readers.set(item.id, taken);
+          }
         } catch {
           // Told below, by who can open it.
         }
@@ -950,11 +969,7 @@ export function createTripsState(
         const kept = same.flatMap(({ id }) =>
           snapshot.reservations.filter((item) => item.id === actual(id) && !removed.includes(item)),
         );
-        noteReaders(
-          deletion,
-          kept.filter((item) => store.owns(item)).map(({ id }) => id),
-        );
-        await closeTo(saved.id, kept, trips);
+        await closeTo(saved.id, kept, trips, deletion);
         return {
           ...snapshot,
           trips,
@@ -1119,11 +1134,7 @@ export function createTripsState(
           const left = snapshot.reservations.filter(
             (item) => trip.reservations.includes(item.id) && !removed.includes(item),
           );
-          noteReaders(
-            deletion,
-            left.filter((item) => store.owns(item)).map((item) => item.id),
-          );
-          await closeTo(trip.id, left, trips);
+          await closeTo(trip.id, left, trips, deletion);
           return {
             ...snapshot,
             trips,

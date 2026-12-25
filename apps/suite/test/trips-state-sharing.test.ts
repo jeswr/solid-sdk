@@ -552,3 +552,53 @@ describe("editor access and deletion", () => {
     expect(kit.failure).not.toHaveBeenCalled();
   });
 });
+
+it.each([
+  "trip",
+  "booking",
+])("undo of %s removal does not restore a booking right revoked on another device", async (what) => {
+  const kit = await shared();
+  const item = kit.at("Casa Azul");
+  const other = await kit.make("York", []);
+  kit.state.link(other, [item]);
+  await kit.settle();
+  expect(kit.store.readers(item.id)?.people).toContain(ANNA);
+  await kit.allow(item.id, ANNA, null);
+  const undo =
+    what === "trip" ? kit.state.removeTrip(kit.id) : kit.state.removeBooking(item.id, kit.id);
+  await kit.settle();
+  expect(await kit.who(item.id)).toEqual([]);
+  undo();
+  await kit.settle();
+  expect(kit.at("Casa Azul").id).toBe(item.id);
+  expect(await kit.who(kit.id)).toEqual([ANNA]);
+  expect(await kit.who(item.id)).toEqual([]);
+});
+it("undo never restores an editor who was removed while a trip stayed open", async () => {
+  const kit = await shared();
+  await kit.allow(kit.id, BEN, "editor");
+  await kit.state.lookAgain(kit.id);
+  expect(kit.store.readers(kit.id)?.editors).toContain(BEN);
+  await kit.allow(kit.id, BEN, null);
+  const undo = kit.state.removeTrip(kit.id);
+  await kit.settle();
+  undo();
+  await kit.settle();
+  expect(await kit.who(kit.id)).toEqual([ANNA]);
+});
+
+it("undo restores a booking's read-only link without adding named readers from the trip", async () => {
+  const kit = await shared();
+  const item = kit.at("Casa Azul");
+  await kit.allow(item.id, ANNA, null);
+  await kit.open(item.id);
+  await kit.open(kit.id);
+  await kit.state.lookAgain(kit.id);
+  expect(await kit.who(item.id)).toEqual(["link"]);
+  const undo = kit.state.removeTrip(kit.id);
+  await kit.settle();
+  undo();
+  await kit.settle();
+  expect(await kit.who(kit.id)).toEqual([ANNA, "link"]);
+  expect(await kit.who(item.id)).toEqual(["link"]);
+});

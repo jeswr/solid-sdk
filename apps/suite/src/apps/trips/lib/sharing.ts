@@ -103,8 +103,8 @@ export function sharedWithTrip(
 export interface TripAccess {
   /** Restore named editors on a trip only. Bookings and public links stay view-only. */
   give(url: string, readers: Readers): Promise<void>;
-  /** Take away what these people have, and nobody else's. */
-  take(url: string, readers: Readers): Promise<void>;
+  /** Return only the booking grants removed here, for undo. */
+  take(url: string, readers: Readers): Promise<Readers>;
 }
 export function tripAccess(session: Session, given?: SharingAdapter): TripAccess {
   let made = given;
@@ -130,11 +130,15 @@ export function tripAccess(session: Session, given?: SharingAdapter): TripAccess
     async take(url, readers) {
       const files = adapter();
       const { people, general } = await files.load(url, signal());
+      const removed: string[] = [];
       for (const { webId, role } of people)
-        if (role !== "owner" && readers.people.includes(webId))
+        if (role !== "owner" && readers.people.includes(webId)) {
           await files.setPerson(url, webId, null, { narrowOnly: true });
-      if (readers.link && general.mode !== "restricted")
-        await files.setGeneral(url, { mode: "restricted" }, { narrowOnly: true });
+          removed.push(webId);
+        }
+      const link = readers.link && general.mode !== "restricted";
+      if (link) await files.setGeneral(url, { mode: "restricted" }, { narrowOnly: true });
+      return { people: removed, editors: [], link };
     },
   };
 }
