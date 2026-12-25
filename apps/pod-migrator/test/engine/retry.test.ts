@@ -32,6 +32,63 @@ function brokenDownload() {
 }
 
 it.each([
+  "expired",
+  "superseded",
+])("pauses for sign-in if the account handle is %s before a response", async (what) => {
+  const { source, target } = await pods("acp", "wac");
+  source.store(`${source.root}a`, "first");
+  source.store(`${source.root}b`, "next");
+  const sides = { source: source.side(), target: target.side() };
+  const plan = await planMigration(sides);
+  source.responses.set(`GET ${source.root}a`, () => {
+    if (what === "expired") throw new Error("Account session is unavailable");
+    throw Object.assign(new Error("Authentication session was superseded"), {
+      name: "SessionSupersededError",
+    });
+  });
+  const result = await executeMigration(finalizePlan(plan, resolve(plan)), sides);
+  expect(result).toMatchObject({ verified: false, paused: "signin", copied: [] });
+  expect(result.skipped.filter((item) => !item.url.endsWith("/"))).toEqual([]);
+  expect(source.requests.some((r) => r.method === "GET" && r.url === `${source.root}b`)).toBe(
+    false,
+  );
+});
+
+it.each([
+  "download",
+  "check",
+  "changed",
+])("recovers a single interrupted response stream during %s without repeating a PUT", async (step) => {
+  const { source, target } = await pods("acp", "wac");
+  const from = `${source.root}a`,
+    to = `${target.root}a`;
+  source.store(from, "first");
+  const sides = { source: source.side(), target: target.side(), leaving: true };
+  const plan = await planMigration(sides);
+  const pod = step === "check" ? target : source;
+  const url = step === "check" ? to : from;
+  pod.responses.set(`GET ${url}`, () => {
+    pod.responses.delete(`GET ${url}`);
+    if (step === "changed") source.store(from, "different");
+    return brokenDownload();
+  });
+  const result = await executeMigration(finalizePlan(plan, resolve(plan)), sides);
+  expect(result.paused).toBeUndefined();
+  expect(pod.requests.filter((r) => r.method === "GET" && r.url === url)).toHaveLength(2);
+  if (step === "changed") {
+    expect(target.data.has(to)).toBe(false);
+    expect(result.skipped).toContainEqual({
+      url: from,
+      reason: "The file changed in the old pod during the move",
+    });
+  } else {
+    expect(result).toMatchObject({ verified: true, failed: [], copied: [to] });
+    expect(target.requests.filter((r) => r.method === "PUT" && r.url === to)).toHaveLength(2);
+    expect(new TextDecoder().decode(target.data.get(to)?.bytes)).toBe("first");
+  }
+});
+
+it.each([
   "old access",
   "new access",
   "new file",

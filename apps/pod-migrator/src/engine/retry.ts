@@ -27,13 +27,19 @@ export function pauseFor(error: unknown): PauseError | undefined {
   for (let cause = error; cause instanceof Error && !visited.has(cause); cause = cause.cause) {
     visited.add(cause);
     if (cause instanceof PauseError) return cause;
-    if ("status" in cause && cause.status === 401) return new PauseError("signin", cause.message);
+    // An account-bound fetch can expire before sending the HTTP request.
+    if (
+      ("status" in cause && cause.status === 401) ||
+      cause.name === "SessionSupersededError" ||
+      cause.message === "Account session is unavailable"
+    )
+      return new PauseError("signin", cause.message);
     if (networkFailure(cause)) return new PauseError("network", cause.message);
   }
   return undefined;
 }
 
-const TRIES = 3;
+export const TRIES = 3;
 const MAX_WAIT = 30_000;
 const temporary = new Set([408, 425, 429, 500, 502, 503, 504]);
 const busy = () => new PauseError("busy", "The pod asked us to wait");
@@ -48,7 +54,9 @@ function delay(attempt: number, response?: Response) {
   return Math.max(minimum || 0, Math.round(125 * 2 ** attempt * (1 + Math.random())));
 }
 
-function wait(ms: number, signal?: AbortSignal | null) {
+export function backoff(attempt: number, signal?: AbortSignal | null, response?: Response) {
+  signal?.throwIfAborted();
+  const ms = delay(attempt, response);
   return new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => {
       signal?.removeEventListener("abort", abort);
@@ -87,8 +95,7 @@ export async function withRetries(
     const last = attempt === TRIES - 1;
     if (!last) {
       await response?.body?.cancel();
-      signal?.throwIfAborted();
-      await wait(delay(attempt, response), signal);
+      await backoff(attempt, signal, response);
     }
     if (probe) {
       signal?.throwIfAborted();

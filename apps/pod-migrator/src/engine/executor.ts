@@ -33,7 +33,7 @@ import {
   requireStored,
 } from "./rdf.js";
 import type { MoveRow } from "./record.js";
-import { contentHash, ResourceReadError, readResourceBytes } from "./resource-body.js";
+import { contentHash, download, ResourceReadError, readResourceBytes } from "./resource-body.js";
 import { pauseFor } from "./retry.js";
 import {
   AccessInventory,
@@ -203,15 +203,18 @@ export async function executeMigration(
   async function verifyContent(url: string) {
     const copy = copies.get(url);
     if (!copy) return;
-    const response = requireRepresentation(
-      await state.target.http.get(url, { accept: copy.contentType, signal: opts.signal }),
-    );
-    if (
-      extractMediaType(response.headers.get("content-type")) !== extractMediaType(copy.contentType)
-    )
-      throw new TypeError("Content type verification failed");
-    await readResourceBytes(response, url, { expectedHash: copy.hash });
-    return response.headers.get("etag") ?? undefined;
+    return download(async () => {
+      const response = requireRepresentation(
+        await state.target.http.get(url, { accept: copy.contentType, signal: opts.signal }),
+      );
+      if (
+        extractMediaType(response.headers.get("content-type")) !==
+        extractMediaType(copy.contentType)
+      )
+        throw new TypeError("Content type verification failed");
+      await readResourceBytes(response, url, { expectedHash: copy.hash });
+      return response.headers.get("etag") ?? undefined;
+    }, opts.signal);
   }
   const written = new Map<string, EffectivePolicy>();
   const oldLinks: string[] = [];

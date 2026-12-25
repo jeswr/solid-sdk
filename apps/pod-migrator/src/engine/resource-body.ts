@@ -3,7 +3,7 @@
 import { extractMediaType, parseRdf, SUPPORTED_RDF_MEDIA_TYPES } from "@jeswr/fetch-rdf";
 import type { Store } from "n3";
 import { isomorphic } from "./isomorphism.js";
-import { PauseError, pauseFor } from "./retry.js";
+import { backoff, PauseError, pauseFor, TRIES } from "./retry.js";
 import type { PodHttp } from "./types.js";
 
 /** Hash the exact byte range before releasing a file, including a rewritten one. */
@@ -22,6 +22,28 @@ export class ResourceReadError extends TypeError {
     super(message, { cause });
   }
 }
+
+class InterruptedBody extends ResourceReadError {}
+
+/** Fetch may resolve before the connection breaks. Restart the complete read with fresh
+ * headers, version and hash checks, never splice partial responses or repeat a write. */
+export async function download<T>(read: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    signal?.throwIfAborted();
+    try {
+      return await read();
+    } catch (error) {
+      if (
+        !(error instanceof InterruptedBody) ||
+        pauseFor(error)?.reason !== "network" ||
+        attempt === TRIES - 1
+      )
+        throw error;
+      await backoff(attempt, signal);
+    }
+  }
+}
+
 interface ReadOptions {
   http?: Pick<PodHttp, "get">;
   signal?: AbortSignal;
@@ -69,7 +91,7 @@ export async function readBody(response: Response, url: string, options: ReadOpt
   try {
     bytes = new Uint8Array(await response.arrayBuffer());
   } catch (cause) {
-    throw new ResourceReadError(
+    throw new InterruptedBody(
       url,
       `Incomplete resource body at ${url}: response stream failed`,
       cause,

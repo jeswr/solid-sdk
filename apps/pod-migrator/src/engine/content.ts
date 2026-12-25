@@ -4,7 +4,7 @@
 
 import { reasons } from "./places.js";
 import { requireOk, requireRepresentation } from "./rdf.js";
-import { readResourceBytes } from "./resource-body.js";
+import { download, readResourceBytes } from "./resource-body.js";
 import { rewriteLinks } from "./rewrite.js";
 import type { PodSide } from "./types.js";
 
@@ -44,13 +44,16 @@ export async function movedContent(
 ): Promise<{ bytes: Uint8Array; contentType: string; oldLinks: boolean }> {
   const { source, target, rewriteIris, rewriteWebId, places, signal, onGraphProofOnly } = options;
   const rewrites = rewriteIris || rewriteWebId;
-  const response = requireRepresentation(await source.http.get(sourceUrl, { signal }));
-  const bytes = await readResourceBytes(response, sourceUrl, {
-    http: source.http,
-    signal,
-    verbatim: !rewrites,
-    onGraphProofOnly,
-  });
+  const { response, bytes } = await download(async () => {
+    const response = requireRepresentation(await source.http.get(sourceUrl, { signal }));
+    const bytes = await readResourceBytes(response, sourceUrl, {
+      http: source.http,
+      signal,
+      verbatim: !rewrites,
+      onGraphProofOnly,
+    });
+    return { response, bytes };
+  }, signal);
   if (options.version) {
     const version =
       versionOf(response) ?? versionOf(requireOk(await source.http.head(sourceUrl, { signal })));

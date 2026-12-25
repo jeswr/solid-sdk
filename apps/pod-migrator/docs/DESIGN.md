@@ -525,7 +525,9 @@ gives every path segment the one spelling Community Solid Server accepts
 literal `:`.
 
 HTTP reads and conditional PUTs have three attempts, with exponential jitter, abortable waits
-and a `Retry-After` floor. A delay over 30 seconds pauses the move. A PUT with an uncertain
+and a `Retry-After` floor. A delay over 30 seconds pauses the move. A file download or
+read-back interrupted after the headers gets up to three complete reads, each with fresh
+headers. A malformed or mismatched body is a file error. A PUT with an uncertain
 outcome first gets a fresh GET. Matching bytes and media type or a matching complete access
 graph establish delivery. Repeating the PUT requires the original precondition and a fresh
 check of any permissions or content on which the write depends. An ambiguous folder creation
@@ -540,8 +542,8 @@ confirms that the previous version remains. A 507, a second refusal, or a refusa
 an empty placeholder or access rules, means the target is full. The run stops copying, attempts
 conditional removal of its own unchanged empty item, finishes the sharing and checks of what
 arrived, and returns `stopped: "quota"` with one
-`failed` entry; the rest is `skipped`, and `sharingLeft` names arrivals whose own rules no longer fit
-(they stay private to the owner).
+`failed` entry. The rest is `skipped`. The `sharingLeft` list contains only arrivals whose
+sharing did not fit and whose final rules still admit just the owner.
 
 Each report item records the source URL, the source rule text (the triples involved, as Turtle),
 what each option would write, and a short plain-English explanation. Every "nearest safe" option
