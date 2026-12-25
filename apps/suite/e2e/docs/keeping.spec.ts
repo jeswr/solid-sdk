@@ -102,6 +102,8 @@ test("changes a document no longer takes stay on the device, can be kept as a co
   await expect(body).toBeFocused({ timeout: 20_000 });
   await body.pressSequentially("Rota for June");
   await saved(page);
+  // A new document gets its own address a moment after it is saved.
+  await expect(page).toHaveURL(/\/docs\/d\//);
   const original = page.url();
   await page.evaluate(() => sessionStorage.setItem("refuse", "1"));
   await body.pressSequentially(" and July");

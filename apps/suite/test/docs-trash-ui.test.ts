@@ -146,27 +146,33 @@ describe("Docs trash feedback", () => {
     expect(refresh).toHaveBeenCalledOnce();
   });
   // On a server that takes long over it, nothing used to be said, or offered, until it was done.
-  it("takes back a deletion that is still under way", async () => {
+  it.each([
+    ["", []],
+    [" of which a part could not be moved", [{ url: "a", error: new Error("no") }]],
+  ])("takes back a deletion that is still under way%s", async (_case, failed) => {
     const gate = Promise.withResolvers<BatchResult<TrashEntry>>();
     mocks.remove.mockReturnValue(gate.promise);
     mocks.restore.mockResolvedValue({
       done: entries.map((entry) => ({ entry, url: entry.original, renamed: false })),
       failed: [],
     });
-    mocks.toast.loading.mockReturnValueOnce(1).mockReturnValueOnce(2);
+    for (const id of [1, 2, 3]) mocks.toast.loading.mockReturnValueOnce(id);
     const refresh = vi.fn();
     const running = trashDocumentsWithUndo(documents("a", "b"), session, refresh);
     expect(mocks.toast.loading).toHaveBeenCalledWith("Deleting 2 documents…", expect.anything());
     mocks.toast.loading.mock.calls[0]?.[1].action.onClick();
+    // Said at once, as the server can take a while to finish what it is at.
+    expect(mocks.toast.loading).toHaveBeenLastCalledWith("Restoring 2 documents…");
     expect(mocks.restore).not.toHaveBeenCalled();
-    gate.resolve({ done: entries, failed: [] });
+    gate.resolve({ done: entries, failed });
     // The second one is left where it is.
     expect(await running).toEqual(["a"]);
     expect(mocks.remove).toHaveBeenCalledOnce();
     await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
     expect(mocks.toast.success).toHaveBeenCalledWith("Restored “Plan a”");
-    expect(mocks.toast.dismiss.mock.calls).toEqual([[1], [2]]);
+    expect(mocks.toast.dismiss.mock.calls).toEqual([[2], [3]]);
     expect(mocks.toast).not.toHaveBeenCalled();
+    expect(mocks.toast.error).not.toHaveBeenCalled();
   });
   it("offers nothing to undo when nothing moved", async () => {
     mocks.remove.mockResolvedValue({ done: [], failed: [{ url: "a", error: new Error("no") }] });
