@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 "use client";
 import { type Invitation, PublicationError } from "@jeswr/solid-events";
 import { Button, EmptyState, ErrorState, LoadingSkeleton, Toaster, toast } from "@jeswr/suite-ui";
@@ -100,6 +101,7 @@ function EventsWorkspace() {
      * answer never makes a second one. */
     id: string;
     template?: KeptForm["template"];
+    schedule?: KeptForm["schedule"];
     invitees?: readonly FormGuest[];
     /** Whether it is one that was being written before the page was loaded again. */
     kept?: boolean;
@@ -358,6 +360,7 @@ function EventsWorkspace() {
             creating.kept
               ? {
                   send: creating.send,
+                  schedule: creating.schedule,
                   toEmail: creating.toEmail,
                   onRestart: () => {
                     forget();

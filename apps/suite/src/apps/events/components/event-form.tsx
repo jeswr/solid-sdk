@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 "use client";
 import { type EventData, type Invitation, isEventPicture } from "@jeswr/solid-events";
 import {
@@ -59,7 +60,7 @@ const asPeople = (invitees: readonly FormGuest[]): SharingPerson[] =>
     guest.webId ? [{ webId: guest.webId, displayName: guestName(guest) }] : [],
   );
 
-type KeptChoices = { [Key in "send" | "toEmail"]?: KeptForm[Key] | undefined };
+type KeptChoices = { [Key in "send" | "toEmail" | "schedule"]?: KeptForm[Key] | undefined };
 /** The same contact, also after a reload has made another object of it. */
 const same = (one: PersonWithoutAccount, other: PersonWithoutAccount) =>
   one.displayName === other.displayName && one.emails?.[0] === other.emails?.[0];
@@ -168,10 +169,12 @@ export function EventForm({
     const usual = defaultTimes(new Date());
     return { start: from?.startDate ?? usual.start, end: from ? from.endDate : usual.end };
   });
-  const [start, setStart] = useState(() => dateFields(initial.start));
-  const [end, setEnd] = useState(() => dateFields(initial.end));
+  const [start, setStart] = useState(() => kept?.schedule?.start ?? dateFields(initial.start));
+  const [end, setEnd] = useState(() => kept?.schedule?.end ?? dateFields(initial.end));
   const lastStart = useRef(initial.start);
-  const [deadline, setDeadline] = useState(() => dateFields(from?.rsvpDeadline));
+  const [deadline, setDeadline] = useState(
+    () => kept?.schedule?.deadline ?? dateFields(from?.rsvpDeadline),
+  );
   const [{ timeZone, repetition }] = useState(() => {
     const event = { ...from, startDate: initial.start };
     const repetition = repeatFields(event, !!existing);
@@ -179,7 +182,7 @@ export function EventForm({
     const known = !["never", "elsewhere"].includes(repetition.choice) && event.timeZone;
     return { timeZone: known || deviceZone(), repetition };
   });
-  const [repeat, setRepeat] = useState(repetition);
+  const [repeat, setRepeat] = useState(kept?.schedule?.repeat ?? repetition);
   const [visibility, setVisibility] = useState(from?.visibility ?? "invitees");
   // What the picker started from. The list can arrive or change while the form is open; compared
   // with that one, everyone the picker never showed would count as taken off.
@@ -234,6 +237,7 @@ export function EventForm({
     const starts = when(start);
     const repeats = unfinishedRepeat(repeat, starts ?? lastStart.current, timeZone);
     onEdit({
+      schedule: { start, end, deadline, repeat },
       template: {
         name: text("name"),
         startDate: starts,

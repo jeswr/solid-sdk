@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { type KeptForm, keepForm, keptForm } from "../../src/apps/events/lib/kept-form";
 import type { PodSession } from "../../src/lib/session/pod-session";
@@ -59,6 +60,35 @@ const type = (field: HTMLInputElement, value: string) =>
     field.dispatchEvent(new window.Event("input", { bubbles: true }));
   });
 const input = (name: string) => document.querySelector<HTMLInputElement>(name) as HTMLInputElement;
+
+it("ignores unreadable date controls without losing the rest of a saved form", () => {
+  const fields = { day: "2030-01-08", time: "" };
+  const repeat = {
+    choice: "week",
+    every: "week",
+    interval: "1",
+    by: "date",
+    ends: "never",
+    count: "",
+    until: "",
+  };
+  const schedule = { start: fields, end: fields, deadline: fields, repeat };
+  for (const bad of [
+    {},
+    { ...schedule, start: null },
+    { ...schedule, deadline: { day: "", time: 2 } },
+    ...[
+      { choice: "elsewhere" },
+      { every: "year" },
+      { by: "other" },
+      { ends: 0 },
+      { interval: null },
+    ].map((change) => ({ ...schedule, repeat: { ...repeat, ...change } })),
+  ]) {
+    sessionStorage.setItem(`events:form:${ME}`, JSON.stringify({ ...whole, schedule: bad }));
+    expect(keptForm(ME)).toEqual(whole);
+  }
+});
 
 it("tells of all that a form holds as it is written, and opens with it again", async () => {
   const onEdit = vi.fn();

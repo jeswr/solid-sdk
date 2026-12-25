@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import { dayDate, type Invitation } from "@jeswr/solid-events";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { type KeptForm, keepForm, keptForm } from "../../src/apps/events/lib/kept-form";
@@ -199,6 +200,34 @@ it("keeps how a new event repeats through a reload, however far it is written", 
   await open(undefined, { template: kept.template });
   expect(chosen(repeats())).toBe("Every 2 weeks on Thursday");
   expect(field("Last day it can be on").value).toBe("2027-02-04");
+});
+it("keeps the exact unfinished fields on reload without turning them into another rule", async () => {
+  const onEdit = vi.fn();
+  const first = await open(undefined, { onEdit });
+  await set(field("Start date"), "2030-01-08");
+  await set(repeats(), "custom");
+  await set(field("Every how many"), "101");
+  await set(field<HTMLSelectElement>("Days, weeks or months"), "month");
+  await set(field<HTMLSelectElement>("On"), "weekday");
+  await set(field<HTMLSelectElement>("Ends repeating"), "count");
+  await set(field("Number of dates, up to 730"), "0");
+  await set(field("End date"), "2030-01-09");
+  await set(field("End time"), "");
+  keepForm(ME, { ...(onEdit.mock.lastCall as [KeptForm])[0], id: "one" });
+  await first.unmount();
+  const kept = keptForm(ME) as KeptForm;
+  const restored = await open(undefined, {
+    template: kept.template,
+    kept: { ...kept, onRestart: vi.fn() },
+  });
+  expect(repeats().value).toBe("custom");
+  expect(field("Every how many").value).toBe("101");
+  expect(field("On").value).toBe("weekday");
+  expect(field("Number of dates, up to 730").value).toBe("0");
+  expect(field("End date").value).toBe("2030-01-09");
+  expect(field("End time").value).toBe("");
+  await restored.save();
+  expect(restored.onSave).not.toHaveBeenCalled();
 });
 it("brings back days left out as dates", () => {
   const skippedDates = [dayDate("2027-01-14"), dayDate("2027-01-21")];
