@@ -324,7 +324,10 @@ test("a form's title and buttons stay clear of the close button and of what was 
   await open(page);
   // A list used to line up with the pages above it, as if it were one of them.
   const nav = page.getByRole("navigation", { name: "Media", exact: true });
-  const icon = await nav.getByRole("link", { name: /^Lists/ }).locator("svg").boundingBox();
+  const icon = await nav
+    .getByRole("link", { name: /^Lists/ })
+    .locator("svg")
+    .boundingBox();
   const range = (link: Element) => {
     const text = document.createRange();
     text.selectNodeContents(link);
@@ -354,6 +357,20 @@ test("a form's title and buttons stay clear of the close button and of what was 
   await page.keyboard.press("Escape");
 
   await page.setViewportSize(PHONE);
+  await page.getByRole("button", { name: "Finished Lisbon on Foot" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("dialog")).toBeHidden(opened);
+  await expect(said).toContainText("Lisbon on Foot");
+  await page.getByRole("button", { name: "Add item" }).first().click();
+  await expect(async () => {
+    const toast = await said.boundingBox();
+    const field = await page.getByRole("dialog").getByLabel("Title", { exact: true }).boundingBox();
+    expect(toast?.y).toBeGreaterThanOrEqual(0);
+    expect((toast?.y as number) + (toast?.height as number)).toBeLessThanOrEqual(
+      field?.y as number,
+    );
+  }).toPass({ timeout: 3_000 });
+  await page.keyboard.press("Escape");
   await shelf(page).getByRole("link", { name: "The Last Lighthouse" }).click();
   await page.getByRole("button", { name: "Watched again" }).click();
   const dialog = page.getByRole("dialog", { name: "Watched The Last Lighthouse again" });

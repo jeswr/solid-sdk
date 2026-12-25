@@ -723,6 +723,14 @@
     transform: none;
   }
 }
+/* A phone has no room beside the form: its title is covered for a moment, not Save. */
+@media (max-width: 767px) {
+  body:has(.media-dialog) [data-sonner-toaster][data-y-position="bottom"] {
+    top: calc(80px + env(safe-area-inset-top, 0px));
+    /* biome-ignore lint/complexity/noImportantStyles: the shell keeps messages above its tab bar with a longer selector. */
+    bottom: auto !important;
+  }
+}
 /* With the keyboard open there is room for a few lines, so none of it goes to edges. */
 @media (max-height: 560px) {
   .media-dialog {
