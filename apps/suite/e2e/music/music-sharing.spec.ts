@@ -112,6 +112,102 @@ test("a playlist is shared, follows its edits, and is closed again", async ({ pa
   await expect(rows(page)).toHaveCount(1);
 });
 
+/** Presses Tab until this has the focus, as far as a person would go. */
+async function tabTo(page: Page, target: Locator) {
+  for (let presses = 0; presses < 25; presses++) {
+    if (await target.evaluate((element) => element === document.activeElement)) return;
+    await page.keyboard.press("Tab");
+  }
+  await expect(target).toBeFocused();
+}
+test("a playlist is shared and closed again with the keyboard alone", async ({ page }) => {
+  test.slow();
+  await page.goto("/music/playlists");
+  const list = page
+    .locator(".mus-content")
+    .getByRole("list", { name: "Your playlists", exact: true })
+    .getByRole("link")
+    .first();
+  await list.press("Enter", { timeout: 30_000 });
+  const share = page.getByRole("button", { name: /^Share / });
+  await share.press("Enter");
+  const dialog = page.getByRole("dialog", { name: /^Share/ });
+  // The dialog opens where the person's name goes.
+  const people = dialog.getByRole("combobox", { name: "Add people", exact: true });
+  await expect(people).toBeFocused();
+  await page.keyboard.type(CAROL);
+  await page.keyboard.press("Enter");
+  const add = dialog.getByRole("button", { name: "Add", exact: true });
+  await tabTo(page, add);
+  await page.keyboard.press("Enter");
+  await expect(dialog.getByRole("listitem", { name: /carol/i })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  const manage = page.getByRole("button", { name: /^Manage sharing of / });
+  await expect(manage).toBeFocused();
+  await expect(sharing(page)).toContainText("Shared with 1 person");
+  await expect(sharing(page)).not.toContainText("Copying", { timeout: 90_000 });
+
+  await tabTo(page, sharing(page).getByRole("button", { name: "Stop sharing", exact: true }));
+  await page.keyboard.press("Enter");
+  const confirm = page.getByRole("dialog", { name: /^Stop sharing / });
+  await tabTo(page, confirm.getByRole("button", { name: "Stop sharing", exact: true }));
+  await page.keyboard.press("Enter");
+  await expect(sharing(page)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Share / })).toBeVisible();
+  // Whoever goes on with the keyboard is still on the page, not back at its start.
+  await expect(page.locator(".mus-hero, .mus-content").locator(":focus")).not.toHaveCount(0);
+});
+
+test("a long playlist is still copied in another app, which shows how far it is", async ({
+  page,
+}) => {
+  test.slow();
+  await page.goto("/music/playlists");
+  await page
+    .locator(".mus-content")
+    .getByRole("list", { name: "Your playlists", exact: true })
+    .getByRole("link")
+    .first()
+    .click({ timeout: 30_000 });
+  await page.getByRole("button", { name: /^Share / }).click();
+  const dialog = page.getByRole("dialog", { name: /^Share/ });
+  await dialog.getByRole("combobox", { name: "Add people", exact: true }).fill(CAROL);
+  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(dialog.getByRole("listitem", { name: /carol/i })).toBeVisible();
+  // The demo's songs, which are composed when they are read, wait until the person is in another app.
+  await page.evaluate(() => {
+    const compose = Worker.prototype.postMessage as (this: Worker, message: unknown) => void;
+    const held = new Promise<void>((resolve) => {
+      window.addEventListener("test:go-on", () => resolve(), { once: true });
+    });
+    Worker.prototype.postMessage = function (message: unknown) {
+      void held.then(() => compose.call(this, message));
+    };
+  });
+  await dialog.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(sharing(page)).toContainText("Copying the songs.");
+
+  // It used to stop here, and the other person could play only what had been copied so far.
+  await page
+    .getByRole("link", { name: "Drive", exact: true })
+    .filter({ visible: true })
+    .first()
+    .click();
+  await expect(page).toHaveURL(/\/drive/);
+  const bar = page.getByRole("region", { name: "Copying songs to share", exact: true });
+  await expect(bar.getByRole("link")).toContainText(/^Copying “.+” to share: \d of 8$/);
+  const axe = await new AxeBuilder({ page }).include(".mus-bar-adding").analyze();
+  expect(axe.violations).toEqual([]);
+  await page.evaluate(() => window.dispatchEvent(new Event("test:go-on")));
+  await expect(bar).toHaveCount(0, { timeout: 90_000 });
+  const [folder] = await sharedFolders(page);
+  await page.goto(sharedHref(folder as string));
+  await expect(rows(page).getByRole("button", { name: /^Play / })).toHaveCount(8, {
+    timeout: 30_000,
+  });
+});
+
 test("closing the dialog without choosing anyone shares and copies nothing", async ({ page }) => {
   await page.goto("/music/albums");
   await page
@@ -163,6 +259,33 @@ test("a friend's playlist is in the sidebar, plays, and gives a song to keep", a
   await expect(page.getByText("Added 1 song.", { exact: true })).toBeVisible({ timeout: 60_000 });
   await page.goto("/music/search?q=Rest%20Stop");
   await expect(rows(page).filter({ hasText: "Rest Stop" })).toContainText("Echo Orchard");
+});
+
+test("all of a friend's playlist can be kept, also after sharing a long one", async ({ page }) => {
+  test.slow();
+  // The demo saves what it holds in one go, which the copies of a shared playlist once outgrew.
+  await page.goto("/music/playlists");
+  const lists = page.locator(".mus-content");
+  await lists
+    .getByRole("list", { name: "Your playlists", exact: true })
+    .getByRole("link")
+    .first()
+    .click({ timeout: 30_000 });
+  await page.getByRole("button", { name: /^Share / }).click();
+  const dialog = page.getByRole("dialog", { name: /^Share/ });
+  await dialog.getByRole("combobox", { name: "Add people", exact: true }).fill(CAROL);
+  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(dialog.getByRole("listitem", { name: /carol/i })).toBeVisible();
+  await dialog.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(sharing(page)).toContainText("Shared with 1 person");
+  await expect(sharing(page)).not.toContainText("Copying", { timeout: 90_000 });
+
+  await page.goto("/music/playlists");
+  await lists.getByRole("link", { name: /^Songs for the road/ }).click();
+  await page.getByRole("button", { name: "Add to my music", exact: true }).click();
+  await expect(page.getByText("Added 4 songs.", { exact: true })).toBeVisible({ timeout: 60_000 });
+  await page.goto("/music/search?q=Harbour%20Lights");
+  await expect(rows(page).filter({ hasText: "Harbour Lights" })).toHaveCount(1);
 });
 
 test("a link from elsewhere asks first, then says what it found", async ({ page }) => {

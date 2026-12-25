@@ -1,10 +1,12 @@
 // AUTHORED-BY Claude Opus 5.6
 /**
- * Keeps every shared folder the same as its playlist or album while Music is open. One list is
- * worked on at a time, and a change to a list starts it again from what the list is now.
+ * Keeps every shared folder the same as its playlist or album while Music is open, and finishes
+ * what it was doing when Music closes. One list is worked on at a time, and a change to a list
+ * starts it again from what the list is now.
  */
 import type { PodSession } from "@/lib/session/pod-session";
 import type { Library } from "../lib/data/library";
+import { albumHref, playlistHref } from "../lib/navigation";
 import { sharedFolder } from "../lib/shared/address";
 import { type SharedLink, type Sharing, sharingStore } from "../lib/shared/links";
 import { fingerprintOf } from "../lib/shared/list";
@@ -17,6 +19,7 @@ import {
   startSharing,
 } from "../lib/shared/sharing";
 import { wantedList } from "../lib/shared/wanted";
+import type { Copying, SharingHold, UnfinishedSharing } from "../playback/sharing";
 
 export interface SharedJob {
   readonly state: "checking" | "copying" | "done" | "stopped" | "failed" | "ending" | "stuck";
@@ -39,20 +42,34 @@ function inTurn<T>(folder: string, work: () => Promise<T>): Promise<T> {
   return locks ? (locks.request(`music-shared:${folder}`, work) as Promise<T>) : work();
 }
 
-export function createSharingKeeper(session: PodSession) {
-  const { fetch, storageUrl: storage } = session;
+/** `fetch` must go on working after Music has closed, and `hold` keeps what is unfinished then. */
+export function createSharingKeeper(
+  session: PodSession,
+  hold: SharingHold,
+  fetch: typeof globalThis.fetch = session.fetch,
+) {
+  const { storageUrl: storage } = session;
   const links = sharingStore(fetch, storage);
   const place = { fetch, storage, owner: session, links };
   const listeners = new Set<() => void>();
   let state = EMPTY;
   let library: Library | undefined;
   let disposed = false;
+  let closed = false;
+  /** Tasks that are not finished. */
+  let tasks = 0;
+  /** What lists are called and where they are, for saying so elsewhere in the suite. */
+  const places = new Map<string, Pick<Copying, "name" | "href">>();
   let queue: Promise<unknown> = Promise.resolve();
   /** What each folder was last found to match, so that nothing is asked again without a change. */
   const settled = new Map<string, string>();
   const waiting = new Set<string>();
   let running: { id: string; wanted: string; stop: AbortController } | undefined;
 
+  const subscribe = (listener: () => void) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  };
   const update = (change: Partial<SharingState>) => {
     if (disposed) return;
     state = { ...state, ...change };
@@ -70,6 +87,26 @@ export function createSharingKeeper(session: PodSession) {
   const wantedText = async (id: string, link: SharedLink) => {
     const wanted = library && (await wantedList(library, storage, id, link.key));
     return wanted && { ...wanted, text: `${link.folder} ${fingerprintOf(wanted.list)}` };
+  };
+
+  const dispose = () => {
+    disposed = true;
+    running?.stop.abort();
+  };
+  const unfinished: UnfinishedSharing = {
+    account: session,
+    subscribe,
+    copying() {
+      const job = running && state.jobs[running.id];
+      const place = running && places.get(running.id);
+      return job?.state === "copying" && job.progress && place
+        ? { ...place, ...job.progress }
+        : undefined;
+    },
+    stopCopying() {
+      if (running) void stop(running.id).catch(() => {});
+    },
+    dispose,
   };
 
   async function end(id: string) {
@@ -93,6 +130,10 @@ export function createSharingKeeper(session: PodSession) {
     if (!link.active) return;
     const wanted = await wantedText(id, link);
     if (wanted && settled.get(id) === wanted.text) return;
+    if (wanted) {
+      const { kind, name } = wanted.list;
+      places.set(id, { name, href: (kind === "album" ? albumHref : playlistHref)(id) });
+    }
     const former = state.jobs[id];
     const stop = new AbortController();
     running = { id, wanted: wanted?.text ?? "", stop };
@@ -130,10 +171,22 @@ export function createSharingKeeper(session: PodSession) {
     }
   }
   const inQueue = <T>(task: () => Promise<T>): Promise<T> => {
-    const next = queue.then(task);
+    tasks++;
+    const next = queue.then(task).finally(() => {
+      if (--tasks || !closed) return;
+      dispose();
+      hold.finished(keeper);
+    });
     queue = next.catch(() => {});
     return next;
   };
+  async function stop(id: string): Promise<void> {
+    if (running?.id === id) running.stop.abort();
+    await pauseSharing(id, links);
+    await load();
+    const job = state.jobs[id];
+    if (job && job.state !== "done") show(id, { ...job, state: "stopped" });
+  }
   function later(id: string) {
     if (waiting.has(id)) return;
     waiting.add(id);
@@ -143,12 +196,10 @@ export function createSharingKeeper(session: PodSession) {
     });
   }
 
-  return {
+  const keeper = {
+    ...unfinished,
     getState: () => state,
-    subscribe(listener: () => void) {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
+    subscribe,
     /** Compares every shared list with a library that has just been read in full. */
     async follow(next: Library): Promise<void> {
       library = next;
@@ -176,13 +227,7 @@ export function createSharingKeeper(session: PodSession) {
       settled.delete(id);
       later(id);
     },
-    async stop(id: string): Promise<void> {
-      if (running?.id === id) running.stop.abort();
-      await pauseSharing(id, links);
-      await load();
-      const job = state.jobs[id];
-      if (job && job.state !== "done") show(id, { ...job, state: "stopped" });
-    },
+    stop,
     retry(id: string): void {
       settled.delete(id);
       later(id);
@@ -209,18 +254,25 @@ export function createSharingKeeper(session: PodSession) {
     async forget(url: string): Promise<void> {
       update({ sharing: await links.forget(url) });
     },
-    /** Works from now on; the answer stops it, after what has been copied is named. */
-    open() {
+    /**
+     * Works from now on, for the session that Music has now. The answer says that Music closes:
+     * the lists that are waiting are still finished, unless the person leaves the account.
+     */
+    open(now: Pick<PodSession, "subscribe"> = session) {
+      hold.take(keeper);
       disposed = false;
+      closed = false;
       const settings = new URL("music/sharing.json", storage).href;
-      const end = session.subscribe((url) => {
+      const end = now.subscribe((url) => {
         if (url === settings) void load().catch(() => {});
       });
       return () => {
         end();
-        disposed = true;
-        running?.stop.abort();
+        closed = true;
+        if (tasks) hold.keep(keeper);
+        else dispose();
       };
     },
   };
+  return keeper;
 }

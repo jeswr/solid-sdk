@@ -13,6 +13,8 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
+import { createSharingHold, type SharingHold } from "../playback/sharing";
+import { PlaybackContext } from "../playback/store";
 import { useMusic } from "./music-context";
 import { createSharingKeeper, type SharingKeeper, type SharingState } from "./sharing-keeper";
 
@@ -44,17 +46,21 @@ export function SharingProvider({
   session: PodSession;
   children: ReactNode;
 }) {
-  const [keeper, setKeeper] = useState(() => createSharingKeeper(session));
+  const { snapshot, saving, error, lastingFetch } = useMusic();
+  const [own] = useState(createSharingHold);
+  const hold = (useContext(PlaybackContext)?.sharing ?? own) as SharingHold<SharingKeeper>;
+  /** What was still copying when Music closed goes on here. */
+  const keeperNow = () => hold.find(session) ?? createSharingKeeper(session, hold, lastingFetch);
+  const [keeper, setKeeper] = useState(keeperNow);
   const [made, setMade] = useState(session);
   const [target, setTarget] = useState<ShareTarget>();
   const [version, setVersion] = useState(0);
   if (made !== session) {
     setMade(session);
-    setKeeper(createSharingKeeper(session));
+    setKeeper(keeperNow());
   }
-  useEffect(() => keeper.open(), [keeper]);
+  useEffect(() => keeper.open(session), [keeper, session]);
   const state = useSyncExternalStore(keeper.subscribe, keeper.getState, keeper.getState);
-  const { snapshot, saving, error } = useMusic();
   const library = snapshot?.library;
   // Only a library that was read in full, with no change still on its way, says what to share.
   const complete =

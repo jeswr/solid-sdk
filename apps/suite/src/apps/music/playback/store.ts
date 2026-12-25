@@ -7,11 +7,14 @@
 import { createContext } from "react";
 import { type AddingStore, createAddingStore } from "./adding";
 import type { Player } from "./player";
+import { createSharingHold, type SharingHold } from "./sharing";
 
 export interface PlaybackStore {
   readonly player: Player | undefined;
   /** Songs that are being added, for which the session above the apps stays too. */
   readonly adding: AddingStore;
+  /** Shared lists that were still being copied when Music closed. */
+  readonly sharing: SharingHold;
   /** Whether the player should be running at all. */
   readonly wanted: boolean;
   /** The player could not be downloaded; `retry` asks for it again. */
@@ -20,7 +23,7 @@ export interface PlaybackStore {
   fail(): void;
   retry(): void;
   want(): void;
-  /** Music has closed: the player stays only while it has a song to play, or songs are added. */
+  /** Music has closed: the player stays only while it has a song to play, or work goes on. */
   release(): void;
   attach(player: Player): void;
   detach(player: Player): void;
@@ -39,20 +42,29 @@ export function createPlaybackStore(): PlaybackStore {
   let failed = false;
   let open = 0;
   const adding = createAddingStore();
+  const sharing = createSharingHold();
   const notify = () => {
     for (const listener of [...listeners]) listener();
   };
   const rest = () => {
-    if (open || !wanted || adding.busy || player?.getState().started) return;
+    if (open || !wanted || adding.busy || sharing.busy || player?.getState().started) return;
     wanted = false;
     failed = false;
     waiting = [];
     notify();
   };
-  // The songs have been added while Music was closed.
+  // The songs have been added, or copied, while Music was closed.
   adding.subscribe(rest);
+  sharing.subscribe(() => {
+    if (!sharing.busy) return rest();
+    // Music's parts close one by one, and this one may be the last.
+    if (wanted) return;
+    wanted = true;
+    notify();
+  });
   const store: PlaybackStore = {
     adding,
+    sharing,
     get player() {
       return player;
     },
