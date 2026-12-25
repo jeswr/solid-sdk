@@ -62,7 +62,8 @@ test.describe("asking for access", () => {
   async function withAccount(page: Page) {
     const account = page.getByRole("button", { name: "Open with your account", exact: true });
     const elsewhere = page.getByRole("button", { name: "Open photo", exact: true });
-    await account.or(elsewhere).first().waitFor();
+    // The first page Bob opens signs him in and looks the item up before it asks anything.
+    await account.or(elsewhere).first().waitFor({ timeout: 45_000 });
     if (await elsewhere.isVisible()) await elsewhere.click();
     await account.click();
   }
