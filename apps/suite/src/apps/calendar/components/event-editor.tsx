@@ -73,6 +73,7 @@ import {
   withSourceCalendar,
 } from "../state/editing";
 import { FIRST_CALENDAR, FIRST_CHOICE, NOT_LOADED } from "../state/first-calendar";
+import { inviteHref } from "../state/invite";
 import { suggestedText } from "../state/new-event";
 import { placeOf, type ReturnPlace, savedEventOf } from "../state/return-focus";
 import { sharedRow } from "../state/selection";
@@ -853,7 +854,8 @@ function EventEditor({
       await applySeriesPlan({ plan, source, mode, target, mutations, replacement });
       // A new event never starts in someone else's calendar by itself.
       if (!target.shared) editing?.remember(target.url);
-      setSavedEvent(savedEventOf(edited, target.url));
+      const invite = item.url ? undefined : inviteHref(edited, target, session.storageUrl);
+      setSavedEvent({ ...savedEventOf(edited, target.url), ...(invite ? { invite } : {}) });
       close(placeOf(edited));
     } catch (failure) {
       working.current = false;

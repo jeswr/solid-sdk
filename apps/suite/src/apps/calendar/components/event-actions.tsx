@@ -6,7 +6,7 @@ import { useCallback } from "react";
 import type { CalendarDate, CalendarEvent, StoredItem } from "../lib/model";
 import { CalendarHttpError } from "../lib/model";
 import { useCalendarState, useEventMutations } from "../state/calendar-context";
-import { deletedText, deleteEvent, noUndo } from "../state/deletion";
+import { deletedText, deleteEvent, deletionNote } from "../state/deletion";
 import {
   accountHolding,
   calendarHolding,
@@ -21,37 +21,44 @@ import { useCalendarEditing } from "./event-editor";
 
 /** Delete with Undo, shared by the event's details and its editor. */
 export function useDeleteEvent() {
-  const { session, known, reload } = useCalendarState();
+  const { session, known, trash, reload } = useCalendarState();
   const mutations = useEventMutations();
   return useCallback(
     async (source: StoredItem<CalendarEvent>, at: CalendarDate, mode: SeriesMode) => {
       const shared = Boolean(calendarHolding(known, source.url)?.shared);
-      const undo = await deleteEvent(
-        accountHolding(session, known, source.url),
-        mutations,
-        source,
-        at,
-        mode,
-        localZone(),
-        { shared },
-      );
-      if (!undo) {
-        // In someone else's calendar the person was told before they agreed to it.
-        toast(deletedText(source.data, mode), shared ? {} : { description: noUndo });
+      const remove = (keep?: string) =>
+        deleteEvent(
+          accountHolding(session, known, source.url),
+          mutations,
+          source,
+          at,
+          mode,
+          localZone(),
+          { shared, ...(keep ? { keep } : {}) },
+        );
+      if (shared) {
+        await remove();
+        // The person was told before they agreed to it that this can't be undone.
+        toast(deletedText(source.data, mode));
         return;
       }
+      const deletion = await trash.deleting(remove);
+      const { undo } = deletion;
       toast(deletedText(source.data, mode), {
-        duration: 10_000,
-        action: {
-          label: "Undo",
-          onClick: () =>
-            void undo().then(reload, () =>
-              toast.error("Couldn't bring the event back. It may have changed since."),
-            ),
-        },
+        description: deletionNote(deletion),
+        ...(undo && {
+          duration: 10_000,
+          action: {
+            label: "Undo",
+            onClick: () =>
+              void undo().then(reload, () =>
+                toast.error("Couldn't bring the event back. It may have changed since."),
+              ),
+          },
+        }),
       });
     },
-    [session, known, mutations, reload],
+    [session, known, mutations, trash, reload],
   );
 }
 

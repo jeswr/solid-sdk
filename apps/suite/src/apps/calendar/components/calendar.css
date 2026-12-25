@@ -1378,3 +1378,64 @@
     display: none;
   }
 }
+/* AUTHORED-BY Claude Opus 5.6 */
+.cal-invite {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  margin-top: 16px;
+}
+.cal-trash {
+  display: grid;
+  gap: 16px;
+  max-width: 48rem;
+  padding: 16px;
+}
+.cal-trash > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cal-trash h1 {
+  font-size: var(--text-lg);
+  line-height: var(--lh-lg);
+}
+.cal-trash ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.cal-trash li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+}
+.cal-trash li + li {
+  border-top: 1px solid var(--border);
+}
+.cal-trash li > div:first-child {
+  flex: 1 1 16rem;
+  min-width: 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.cal-trash li h2 {
+  font-size: 15px;
+  font-weight: 600;
+}
+.cal-trash-actions {
+  display: flex;
+  gap: 8px;
+}
+@media (max-width: 639px) {
+  .cal-tall {
+    min-height: 44px;
+  }
+}

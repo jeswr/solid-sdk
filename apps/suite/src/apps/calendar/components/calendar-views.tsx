@@ -29,6 +29,7 @@ import { dateLocale } from "@/lib/dates";
 import { layoutAllDayEvents, layoutTimeGrid } from "../lib/layout";
 import { useCalendarState, useCalendars, useEventsInRange } from "../state/calendar-context";
 import { columnAt, dayDistance, PX_PER_MINUTE, pointerMinutes } from "../state/drag";
+import { INVITE } from "../state/invite";
 import {
   layoutMonth,
   monthBarLabel,
@@ -1212,6 +1213,13 @@ export function CalendarScreen({
           }
         }
         setSavedEvent(undefined);
+        const { invite } = savedEvent;
+        if (invite)
+          toast("Event saved", {
+            description: savedEvent.when,
+            duration: 10_000,
+            action: { label: INVITE, onClick: () => router.push(invite) },
+          });
         return;
       }
       // Asked for from the message: the view is on its way there.

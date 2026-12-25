@@ -9,7 +9,7 @@ import {
   DropdownMenuTrigger,
   IconButton,
 } from "@jeswr/suite-ui";
-import { ArrowUpRight, Copy, MapPin, Navigation, Pencil, Trash2, X } from "lucide-react";
+import { ArrowUpRight, Copy, MapPin, Navigation, Pencil, Trash2, UserPlus, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -20,6 +20,7 @@ import { isShortcutLayerTarget } from "@/shell/lib/shortcuts";
 import { useCalendarState } from "../state/calendar-context";
 import { directionsTo } from "../state/directions";
 import { editorHref, type SeriesMode } from "../state/editing";
+import { INVITE, inviteHref } from "../state/invite";
 import { entrySource } from "../state/selection";
 import {
   calendarHref,
@@ -119,6 +120,7 @@ export function EventDetails() {
   const source = shared ? undefined : entrySource(event.uid, session.storageUrl);
   // The event itself, and not only the app it is from.
   const page = hosted && appItemPage(selected.url, session.storageUrl);
+  const invite = inviteHref(event, selected.calendar, session.storageUrl);
   const remove = async (mode: SeriesMode) => {
     setScope(false);
     setAsking(false);
@@ -195,6 +197,20 @@ export function EventDetails() {
           Imported from Google. Change it there and import again, or duplicate it into a calendar of
           your own.
         </p>
+      )}
+      {invite && (
+        <div className="cal-invite">
+          <Button variant="outline" size="sm" className="cal-tall" asChild>
+            <Link href={invite}>
+              <UserPlus size={16} aria-hidden="true" />
+              {INVITE}
+            </Link>
+          </Button>
+          <p className="cal-muted">
+            Starts a new event there with these details. Nothing is saved until you save it, and
+            this event stays as it is.
+          </p>
+        </div>
       )}
       <div className="cal-details-actions">
         {!readOnly && (

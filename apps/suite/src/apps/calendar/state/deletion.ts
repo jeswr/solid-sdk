@@ -6,6 +6,7 @@ import type { CalendarDate, CalendarEvent, StoredItem } from "../lib/model";
 import { CalendarHttpError, calendarIO } from "../lib/model";
 import { planSeriesEdit, type SeriesMode, type SeriesMutations } from "./editing";
 import type { CalendarAccount } from "./repository";
+import { type Deletion, TRASH_DAYS } from "./trash";
 import { undoUpdate } from "./undo-change";
 
 interface Document {
@@ -109,8 +110,15 @@ export async function deleteEvent(
   occurrence: CalendarDate,
   mode: SeriesMode,
   zone: string,
-  /** In another person's calendar only its owner may know who could see the event. */
-  { shared = false }: { shared?: boolean } = {},
+  {
+    shared = false,
+    keep,
+  }: {
+    /** In another person's calendar only its owner may know who could see the event. */
+    shared?: boolean;
+    /** Where in Trash an event that goes altogether is copied to first (`trash.ts`). */
+    keep?: string;
+  } = {},
 ): Promise<(() => Promise<void>) | undefined> {
   const { url, data } = source;
   const { original } = planSeriesEdit(data, occurrence, null, mode, zone);
@@ -126,7 +134,8 @@ export async function deleteEvent(
     return () => mutations.create(url, data);
   }
   const copy = shared ? undefined : await storedCopy(account, url).catch(() => undefined);
-  await mutations.delete(url, etag);
+  if (keep) await mutations.delete(url, etag, false, false, keep);
+  else await mutations.delete(url, etag);
   if (copy) return () => putBack(account, url, copy);
   const withdraw = mutations.withdrawal?.(url);
   return (
@@ -139,5 +148,14 @@ export async function deleteEvent(
 /** What the message with Undo says. */
 export const deletedText = ({ name, recurrence }: CalendarEvent, mode: SeriesMode) =>
   `Deleted '${name}'${recurrence && mode !== "this" ? " and its repeats" : ""}`;
-/** Why a deletion can't be undone, said with it. */
-export const noUndo = "It can't be brought back, because your pod didn't say who could see it.";
+const NO_UNDO = "It can't be brought back, because your pod didn't say who could see it.";
+const NOT_KEPT =
+  "It isn't in Trash, because your pod couldn't confirm that only you would see it there.";
+/** Said when a deletion that waited was sent, and its event couldn't be kept. */
+export const NOT_KEPT_LATER =
+  "An event you deleted isn't in Trash, because your pod couldn't confirm that only you would see it there.";
+/** What else the message says; nothing when Undo and Trash both have the event. */
+export function deletionNote({ undo, kept }: Pick<Deletion, "undo" | "kept">): string | undefined {
+  if (undo) return kept === false ? NOT_KEPT : undefined;
+  return kept ? `You can restore it from Trash for ${TRASH_DAYS} days.` : NO_UNDO;
+}
