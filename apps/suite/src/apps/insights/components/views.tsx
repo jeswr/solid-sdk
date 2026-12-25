@@ -46,6 +46,7 @@ import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { dateLocale, formatDay, formatDays } from "@/lib/dates";
 import { AppHeading } from "@/shell/app-frame";
+import { useConnectionState } from "@/shell/sync/connection-state";
 import { APPS } from "../lib/apps";
 import { drawn, inSentence, type Metric, metric } from "../lib/metrics";
 import {
@@ -88,7 +89,8 @@ const trendLink = (id: string) => `/insights/trends#${anchor(id)}`;
 /** An earlier week is a range of civil dates, even after midnight or a reload. */
 function weekLink(id: string, back: number, from: string, lastDay: string | undefined) {
   if (!back || !lastDay) return trendLink(id);
-  const period = PERIODS.find((days) => days >= 7 * (back + 1)) ?? 150;
+  // The oldest week may have only two days. A tile never asks for extra history.
+  const period = PERIODS.find((days) => days >= Math.min(150, 7 * (back + 1)));
   const query = new URLSearchParams({
     period: String(period),
     [id]: lastDay,
@@ -641,7 +643,8 @@ export function Explore() {
 }
 /** Fewer days than this make a line and seven bars say more than is known. */
 const ENOUGH_TO_DRAW = 10;
-const PERIODS = [30, 90, 150] as const;
+const PERIODS = [30, 90, 150, 365] as const;
+const PERIOD_NAME = { 30: "30 days", 90: "3 months", 150: "5 months", 365: "1 year" };
 /** The middle day, or for what is counted the average, since most days may have none. */
 function typical(series: Series, values: readonly number[]) {
   const { total } = metric(series);
@@ -666,11 +669,21 @@ function daysBehind({ some }: Metric, recorded: number, over: number): string {
   return ` over ${daysOf(over)}${recorded < over ? `, with ${some} on ${recorded || "none"}` : ""}`;
 }
 export function Trends() {
-  const { sources, timeZone, now } = useInsights();
+  const { sources: recent, timeZone, now, year, store, refreshing, stale } = useInsights();
+  const online = useConnectionState() === "online";
   const asked = useSearchParams();
   const [period, setPeriod] = useState<number>(
     PERIODS.find((days) => days === Number(asked?.get("period"))) ?? 90,
   );
+  const longer = period === 365;
+  useEffect(() => {
+    if (!longer) return;
+    void store.setYear(true);
+    return () => void store.setYear(false);
+  }, [longer, store]);
+  const sources = longer && year ? year : recent;
+  const today = calendarDay(now, timeZone);
+  const waiting = longer && !year;
   /** The day chosen on each chart, by what it shows. In the address each has its own name too. */
   const [chosen, setChosen] = useState<Record<string, string>>(() => {
     const { period: _, ...days } = Object.fromEntries(asked ?? []);
@@ -703,7 +716,7 @@ export function Trends() {
     <>
       <div className="ins-title-row">
         <AppHeading>Trends</AppHeading>
-        {series.length > 0 && (
+        {(series.length > 0 || sources.some((s) => s.status === "empty")) && (
           <fieldset className="ins-periods">
             <legend className="ins-sr">Period</legend>
             {PERIODS.map((days) => (
@@ -717,13 +730,24 @@ export function Trends() {
                     keep({ period: String(days), ...chosen });
                   }}
                 />
-                <span>{days === 150 ? "5 months" : days === 90 ? "3 months" : "30 days"}</span>
+                <span>{PERIOD_NAME[days]}</span>
               </label>
             ))}
           </fieldset>
         )}
       </div>
-      {series.length > 3 && (
+      {longer && (
+        <p className="ins-muted" role="status">
+          {year
+            ? `Last 365 days, ${formatDays(shiftDay(today, -365), shiftDay(today, -1))}.`
+            : !online
+              ? "A year isn’t saved here. Choose a shorter period or reconnect."
+              : !refreshing && stale
+                ? "A year isn’t available yet. Choose a shorter period or try again."
+                : "Reading a year from the apps you’ve turned on…"}
+        </p>
+      )}
+      {!waiting && series.length > 3 && (
         <nav aria-label="Jump to">
           <ul className="ins-jump">
             {series.map((s) => (
@@ -734,7 +758,7 @@ export function Trends() {
           </ul>
         </nav>
       )}
-      {!series.length ? (
+      {waiting ? null : !series.length ? (
         <NothingYet sources={sources} />
       ) : (
         trends.map(({ s, byDay, usual, recorded, over, rolling, weekdays, standsOut, samples }) => {

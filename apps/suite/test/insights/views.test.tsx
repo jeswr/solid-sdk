@@ -14,6 +14,7 @@ import {
 } from "../../../../packages/suite-ui/node_modules/@testing-library/react";
 import type { Source } from "../../src/apps/insights/lib/sources";
 import type { InsightsSnapshot } from "../../src/apps/insights/state/store";
+import { formatDays } from "../../src/lib/dates";
 import type { PodSession } from "../../src/lib/session/pod-session";
 
 vi.mock("@/shell/app-frame", () => ({
@@ -87,6 +88,7 @@ let current: InsightsSnapshot & {
   session: PodSession;
   timeZone: string;
   refresh: () => void;
+  store: { setYear: (wanted: boolean) => void };
   setOn: (id: string, on: boolean) => void;
 };
 beforeEach(() => {
@@ -103,6 +105,7 @@ beforeEach(() => {
     session,
     timeZone: "UTC",
     refresh: vi.fn(),
+    store: { setYear: vi.fn() },
     setOn: vi.fn(),
   };
   connection = "online";
@@ -515,6 +518,43 @@ describe("coming back to what was asked", () => {
     fireEvent.click(screen.getByRole("radio", { name: "5 months" }));
     expect(location.search).toBe("?period=150");
   });
+  it("opens a whole year only when chosen, with its dates, then returns to the ordinary period", () => {
+    const older: Series = {
+      ...(series[0] as Series),
+      points: Array.from({ length: 365 }, (_, i) => ({
+        at: shiftDay("2025-11-11", i),
+        value: 7000,
+      })),
+    };
+    current.year = [{ ...(fixture[0] as Source), days: 365, series: [older] }];
+    show(<Trends />);
+    expect(current.store.setYear).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("radio", { name: "1 year" }));
+    expect(location.search).toBe("?period=365");
+    expect(current.store.setYear).toHaveBeenLastCalledWith(true);
+    expect(screen.getByText(/^Last 365 days/).textContent).toBe(
+      `Last 365 days, ${formatDays("2025-11-11", "2026-11-10")}.`,
+    );
+    expect(screen.getByText(/from 365 days/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: "30 days" }));
+    expect(current.store.setYear).toHaveBeenLastCalledWith(false);
+    expect(screen.queryByText(/from 365 days/)).toBeNull();
+  });
+  it("lets someone ask for older data even when there are no recent points", () => {
+    current.sources = [{ ...(fixture[0] as Source), status: "empty", days: 0, series: [] }];
+    show(<Trends />);
+    fireEvent.click(screen.getByRole("radio", { name: "1 year" }));
+    expect(current.store.setYear).toHaveBeenCalledWith(true);
+  });
+  it("keeps a short offline read clearly labelled when a link asks for a year", () => {
+    connection = "offline";
+    asked = new URLSearchParams("period=365");
+    show(<Trends />);
+    expect(screen.getByText(/A year isn.t saved here/)).toBeTruthy();
+    expect(screen.queryByRole("figure", { name: "Steps by weekday" })).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "3 months" }));
+    expect(screen.getByRole("figure", { name: "Steps by weekday" })).toBeTruthy();
+  });
 });
 describe("coming back to a day chosen on a chart", () => {
   beforeEach(() => vi.useFakeTimers());
@@ -699,6 +739,18 @@ describe("sources and refreshing", () => {
 });
 
 describe("earlier weeks", () => {
+  it("opens the oldest partial week without starting a longer read", () => {
+    const steps = series[0] as Series;
+    current.sources = [
+      {
+        ...(fixture[0] as Source),
+        series: [{ ...steps, points: [{ at: "2026-06-15", value: 1234 }, ...steps.points] }],
+      },
+    ];
+    asked = new URLSearchParams("week=21");
+    show(<Overview />);
+    expect(linkTo("Steps")).toContain("?period=150&health.steps=2026-06-15&");
+  });
   it("opens a tile on the same seven days, including a week beyond three months and missing days", () => {
     const steps = series[0];
     if (!steps) throw new Error("missing steps");

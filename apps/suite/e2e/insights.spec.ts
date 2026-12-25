@@ -567,3 +567,49 @@ test("a tile from an earlier week opens its own seven days and its last reading 
   await page.goBack();
   await expect(earlier.getByText(/14.*20 Oct 2026/)).toBeVisible();
 });
+
+test("reads older Health days on request and opens the same year offline", async ({
+  page,
+  context,
+}) => {
+  await open(page);
+  await page.goto("/health");
+  for (const [day, reading] of [
+    ["2026-02-01", "74.1"],
+    ["2026-02-02", "74.2"],
+  ] as const) {
+    await page.getByRole("button", { name: "Add measurement", exact: true }).first().click();
+    const dialog = page.getByRole("dialog", { name: "Add measurement", exact: true });
+    await dialog.getByLabel("Metric", { exact: true }).selectOption("weight");
+    await dialog.getByLabel("Date and time", { exact: true }).fill(`${day}T12:00`);
+    await dialog.getByLabel("Value", { exact: true }).fill(reading);
+    await dialog.getByRole("button", { name: "Save measurement", exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByText("Measurement saved", { exact: true }).last()).toBeVisible();
+    await expect(page.getByText("Saving to your pod…")).toHaveCount(0);
+  }
+  await page.goto("/insights/trends?period=150&health.weight=2026-02-02");
+  const chart = page.getByRole("region", { name: "Weight", exact: true });
+  await expect(chart).toBeVisible({ timeout: 30_000 });
+  await expect(chart.locator(".ins-day")).not.toContainText("2 Feb 2026");
+  const year = page.getByRole("radio", { name: "1 year", exact: true });
+  await year.press("Space");
+  await expect(page).toHaveURL(/period=365&health.weight=2026-02-02/);
+  await expect(page.getByText(/Last 365 days, 11 Nov 2025.*10 Nov 2026/)).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(chart.locator(".ins-day")).toContainText(/2 Feb 2026.*74\.2 kg/);
+  await noOverflow(page);
+  await accessible(page);
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready;
+  });
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  await context.setOffline(true);
+  await page.reload();
+  await expect(year).toBeChecked();
+  await expect(chart.locator(".ins-day")).toContainText(/2 Feb 2026.*74\.2 kg/);
+  await page.getByRole("radio", { name: "3 months" }).press("Space");
+  await expect(chart.locator(".ins-day")).not.toContainText("2 Feb 2026");
+  await context.setOffline(false);
+});
