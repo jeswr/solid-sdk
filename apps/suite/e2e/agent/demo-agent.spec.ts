@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { expect, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
+import { historySettled } from "../history";
 import { agentScreenshot } from "./helpers";
 
 // The demo a visitor sees, with its story and the agent that works in it. The other agent specs
@@ -151,6 +152,7 @@ test("a message waits while sending is switched off, and goes once it is on", as
   // The switch turns at once; the choice holds once it is saved.
   await expect(page.getByText("Saving…")).toHaveCount(0);
   await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await historySettled(page);
   await page.goto("/agent/chat?new=1");
   await say(page, "Reply to Dana");
   await answer(page).getByRole("button", { name: "Approve", exact: true }).click();
