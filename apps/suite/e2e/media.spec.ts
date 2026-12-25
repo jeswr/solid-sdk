@@ -611,7 +611,13 @@ test("an empty date says that it isn't set", async ({ page }) => {
 test.describe("on the smallest screens", () => {
   test.use({ viewport: { width: 320, height: 640 } });
   test("nothing is wider than the page", async ({ page }) => {
-    for (const path of ["/media", "/media?status=want", "/media/diary", YEAR_PAGE]) {
+    for (const path of [
+      "/media",
+      "/media?status=want&sort=mine",
+      "/media/diary",
+      "/media/lists",
+      YEAR_PAGE,
+    ]) {
       await open(page, path);
       // The frame scrolls inside the window, so the window's own width says nothing.
       expect(
@@ -843,14 +849,19 @@ test("what is next keeps an order, and starting something takes it out until it 
   test.slow();
   await open(page);
   const next = page.getByRole("region", { name: "Up next" });
-  await placeOf(next, "After the Rain", 1, 5);
-  await placeOf(next, "The Greenhouse Year", 4, 5);
-  await next.getByRole("button", { name: /^Move The Greenhouse Year/ }).focus();
-  await page.keyboard.press("Home");
-  await placeOf(next, "The Greenhouse Year", 1, 5);
-  await saved(page);
-  await next.getByRole("link", { name: "Change order" }).click();
   const mine = page.getByRole("list", { name: "Up next, in your order" });
+  await expect(next.getByRole("listitem")).toHaveCount(5, opened);
+  // On phones the row scrolls sideways under the finger, and is put in order on its own page.
+  const narrow = (page.viewportSize()?.width ?? 0) < 768;
+  if (narrow) await next.getByRole("link", { name: "Change order" }).click();
+  const first = narrow ? mine : next;
+  await placeOf(first, "After the Rain", 1, 5);
+  await placeOf(first, "The Greenhouse Year", 4, 5);
+  await first.getByRole("button", { name: /^Move The Greenhouse Year/ }).focus();
+  await page.keyboard.press("Home");
+  await placeOf(first, "The Greenhouse Year", 1, 5);
+  await saved(page);
+  if (!narrow) await next.getByRole("link", { name: "Change order" }).click();
   await placeOf(mine, "The Greenhouse Year", 1, 5);
   await expect(page.getByRole("combobox", { name: "Sort by" })).toHaveText("My order");
   await drag(

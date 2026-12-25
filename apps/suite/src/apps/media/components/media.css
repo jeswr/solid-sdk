@@ -1079,6 +1079,9 @@
   align-items: center;
   gap: var(--space-3);
 }
+.media-list-progress .media-small {
+  white-space: nowrap;
+}
 .media-list-progress .media-meter {
   flex: 0 1 280px;
   margin: 0;
