@@ -1,3 +1,4 @@
+/* AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) */
 /* AUTHORED-BY Codex GPT-6.1-Sol */
 /* Note colours are tints of suite hue tokens over the surface, so one rule set
    serves light and dark themes (the tokens flip with the theme). */
@@ -1561,6 +1562,12 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
   }
   .notes-editor ul[data-type="taskList"] > li > label {
     position: relative;
+    isolation: isolate;
+  }
+  /* Keep the actual checkbox above the label's extra touch area. */
+  .notes-editor ul[data-type="taskList"] > li > label > input {
+    position: relative;
+    z-index: 1;
   }
   .notes-editor ul[data-type="taskList"] > li > label::after {
     content: "";

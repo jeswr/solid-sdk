@@ -8,6 +8,7 @@ import type { Page } from "@playwright/test";
 import { strToU8, zipSync } from "fflate";
 import { PLAIN_SAMPLES } from "../../../../packages/pod-connectors/test/export-samples";
 import { powerPointFile, zip } from "../../test/slides/pptx-fixtures";
+import { historySettled } from "../history";
 import { markKnownGap } from "./known-gaps";
 import {
   expect,
@@ -152,16 +153,47 @@ test("Notes shows the same pins, colours and order in the person's other browser
     await expect(card(page, title)).toHaveAttribute("aria-busy", "false");
   }
   await expect(list(page).getByRole("heading")).toHaveText(["Leek", "Parsnip", "Radish"]);
+  // A touch screen has no hover bar. The same buttons are in the open note.
+  const actions = async (on: Page, name: string) => {
+    const note = card(on, name);
+    if (PHONE) {
+      await note.getByRole("button", { name }).tap();
+      return on.getByRole("dialog", { name: "Edit note", exact: true });
+    }
+    await note.hover();
+    return note;
+  };
+  const closeNote = async (on: Page) => {
+    if (!PHONE) return;
+    const dialog = on.getByRole("dialog", { name: "Edit note", exact: true });
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await historySettled(on);
+  };
   const paint = async (on: Page, name: string, colour: string) => {
-    await card(on, name).hover();
-    await card(on, name).getByRole("button", { name: "Note colour", exact: true }).click();
+    const note = await actions(on, name);
+    await note.getByRole("button", { name: "Note colour", exact: true }).click();
     await on.getByTitle(colour, { exact: true }).click();
     await on.keyboard.press("Escape");
+    await expect(on.getByTitle(colour, { exact: true })).toHaveCount(0);
+    await closeNote(on);
     await expect(card(on, name)).toHaveAttribute("data-note-colour", colour.toLowerCase());
   };
   const pin = async (on: Page, name: string) => {
-    await card(on, name).hover();
-    await card(on, name).getByRole("button", { name: "Pin note", exact: true }).click();
+    const note = await actions(on, name);
+    await note.getByRole("button", { name: "Pin note", exact: true }).click();
+    await expect(note.getByRole("button", { name: "Unpin note", exact: true })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await closeNote(on);
+  };
+  const pinned = async (on: Page, name: string) => {
+    const note = await actions(on, name);
+    const unpin = note.getByRole("button", { name: "Unpin note", exact: true });
+    await expect(unpin).toBeAttached();
+    await expect(unpin).toHaveAttribute("aria-pressed", "true");
+    await closeNote(on);
   };
   await pin(page, "Radish");
   await paint(page, "Parsnip", "Teal");
@@ -177,9 +209,7 @@ test("Notes shows the same pins, colours and order in the person's other browser
   await other.goto("/notes");
   await expect(list(other).getByRole("heading")).toHaveText(["Radish", "Parsnip", "Leek"]);
   await expect(card(other, "Parsnip")).toHaveAttribute("data-note-colour", "teal");
-  await expect(
-    card(other, "Radish").getByRole("button", { name: "Unpin note", exact: true }),
-  ).toBeAttached();
+  await pinned(other, "Radish");
 
   // Both browsers change something before either looks again; neither loses its change.
   await paint(other, "Leek", "Pink");
@@ -189,9 +219,7 @@ test("Notes shows the same pins, colours and order in the person's other browser
   for (const on of [page, other]) {
     await reload(on);
     await expect(card(on, "Leek")).toHaveAttribute("data-note-colour", "pink");
-    await expect(
-      card(on, "Parsnip").getByRole("button", { name: "Unpin note", exact: true }),
-    ).toBeAttached();
+    await pinned(on, "Parsnip");
   }
   await context.close();
 });
@@ -252,6 +280,7 @@ test("Notes sends a note queued offline to the storage it was written for, and n
 
 test("Notes keeps what was imported from Google Keep", async ({ page }) => {
   await page.goto("/notes");
+  await sidebar(page);
   await button(page, "More").click();
   await page.getByRole("menuitem", { name: "Import from Keep", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Import from Google Keep", exact: true });
@@ -282,6 +311,14 @@ test("Notes keeps what was imported from Google Keep", async ({ page }) => {
   await dialog.getByRole("button", { name: "Import 2 notes", exact: true }).click();
   await expect(dialog.getByRole("status")).toHaveText("Imported 2 notes.");
   await dialog.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  if (PHONE) {
+    await page
+      .getByRole("navigation", { name: "Notes folders" })
+      .getByRole("link", { name: "Notes", exact: true })
+      .click();
+    await historySettled(page);
+  }
   await reload(page, "/notes");
   const bag = page.getByRole("article", { name: "Bag", exact: true });
   await expect(bag.getByRole("checkbox", { name: "Map", exact: true })).toBeChecked();
