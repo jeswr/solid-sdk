@@ -838,8 +838,10 @@ interface Value {
 }
 /** Words that ask what a reading means. Health does not say, and the answer has to say so. */
 const JUDGED = stemmed(
-  "resting normal healthy unhealthy good bad fine high low higher lower ideal target goal safe dangerous deep rem light fasting enough okay ok right",
+  "resting normal healthy unhealthy good bad fine high low higher lower ideal target goal safe dangerous deep rem light fasting enough okay ok alright right",
 );
+/** Those that are passed over elsewhere. "Right now" is only a time. */
+const JUDGING = /\b(?:ok|okay|alright|all right|right(?! now\b))\b/gu;
 const seriesOf = new WeakMap<Entry, readonly Value[]>();
 const mean = (values: readonly number[]) =>
   values.reduce((sum, value) => sum + value, 0) / values.length;
@@ -966,6 +968,7 @@ export const readings: Answerer = (context) => {
   const last = values.at(-1);
   if (!series || !last) return undefined;
   claims.says(pattern);
+  claims.leaves(JUDGING);
   claims.says(
     /\b(?:how (?:much|many|long|well)|do|did|take|took|walk|walked|have|had|get|got|recorded|days?|nights?|hours?|in all|altogether)\b/gu,
   );
@@ -974,13 +977,18 @@ export const readings: Answerer = (context) => {
   if (!(series.daily && part) || /\blast night\b(?! shift)/u.test(full)) claims.period();
   // The night just gone ends on the morning of the day that is now.
   const lastNight = nightly(title) && /\blast night\b(?! shift)/u.test(full);
+  const yesterday = addDays(today, -1);
+  // Steps are added up by the day, and the evening of last night was yesterday's.
+  const dayOfNight = series.daily && !nightly(title) && /\blast night\b(?! shift)/u.test(full);
+  if (dayOfNight) claims.says(/\blast night\b/gu);
   const period: Period | undefined = lastNight
     ? { from: today, to: today, label: "last night" }
-    : reading.period;
+    : dayOfNight
+      ? { from: yesterday, to: yesterday, label: `yesterday, ${longDay(yesterday, today)}` }
+      : reading.period;
   // Of what is measured at a moment, last night is the evening before and the small hours.
   const overnight = !series.daily && !nightly(title) && /\blast night\b(?! shift)/u.test(full);
   if (overnight) claims.says(/\blast night\b/gu);
-  const yesterday = addDays(today, -1);
   const inside = overnight
     ? values.filter(({ day, time = "" }) =>
         day === today ? time !== "" && time < "05:00" : day === yesterday && time >= "18:00",
@@ -1090,6 +1098,11 @@ export const readings: Answerer = (context) => {
     return number(
       answer("fact", `You slept ${put(series, final)} in ${dated(entry, final)}.`),
       final.value,
+    );
+  if (dayOfNight)
+    return answer(
+      "fact",
+      `${title === "steps" ? "You took" : `Your ${title} was`} ${put(series, final)} ${onDay(final.day, today)}. Health has that only by the day, not for the night.`,
     );
   if (title === "steps")
     return number(

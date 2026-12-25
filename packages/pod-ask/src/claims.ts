@@ -10,6 +10,7 @@ import { isFiller, reverses, type Token } from "./words.js";
 
 export class Claims {
   readonly #claimed = new Set<Token>();
+  readonly #open = new Set<Token>();
   readonly #reading: Reading;
   readonly #days: readonly (readonly [start: number, end: number])[];
   /** `days` are the parts of the question that its period was made from: "before the launch". */
@@ -17,9 +18,14 @@ export class Claims {
     this.#reading = reading;
     this.#days = days;
   }
-  #range(start: number, end: number) {
+  #range(start: number, end: number, into = this.#claimed) {
     for (const token of this.#reading.tokens)
-      if (token.start >= start && token.end <= end) this.#claimed.add(token);
+      if (token.start >= start && token.end <= end) into.add(token);
+  }
+  /** These words ask what the answer doesn't say, even those that say little elsewhere: "ok". */
+  leaves(pattern: RegExp): void {
+    for (const match of this.#reading.full.matchAll(pattern))
+      this.#range(match.index, match.index + match[0].length, this.#open);
   }
   /** Whether the question says this. If it does, those words are understood. */
   says(pattern: RegExp): boolean {
@@ -55,6 +61,7 @@ export class Claims {
     const names = new Set(reading.mentions.flatMap(({ stems }) => stems));
     const said = new Set(corpus.stemsOf(answer.text));
     const known = (token: Token): boolean => {
+      if (this.#open.has(token)) return false;
       if (this.#claimed.has(token)) return true;
       if (reverses(token.word)) return false;
       // The closest text is a quotation: it claims nothing about the words that are not in it.

@@ -498,10 +498,6 @@ describe("questions that a reviewer got wrong answers to", () => {
     ["Did I swim this month?", "I didn't understand “swim”, so I can't answer that."],
     ["Which arm was my flu jab in?", "Nothing in your pod mentions “arm”."],
     [
-      "Is my weight ok?",
-      "Your weight was 73.4 kg today, Wednesday 23 December at 07:08, the latest in Health.",
-    ],
-    [
       "When is my iron due tomorrow?",
       "Due tomorrow, Thursday 24 December: Iron at 08:00 (1 tablet) and Iron at 20:00 (1 tablet).",
     ],
@@ -668,6 +664,7 @@ describe("what an answer leaves out or leaves to others", () => {
     ["Did I develop hay fever in June?", "in June"],
     ["steps before 9am yesterday", "before 9am yesterday"],
     ["How many steps did I do yesterday morning?", "yesterday morning"],
+    ["Is my weight ok?", "ok"],
   ])("says that %s was not fully answered", (question, word) => {
     const answer = ask(question);
     expect(answer.unchecked).toEqual([word]);
