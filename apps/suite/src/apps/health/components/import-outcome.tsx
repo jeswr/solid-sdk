@@ -42,10 +42,11 @@ export function ImportOutcome({
       {Object.values(tooMany).some(Boolean) && (
         <p>
           {kindsText(tooMany)} not saved. A month in Health holds up to{" "}
-          {MOST_IN_A_MONTH.toLocaleString()} readings, with up to {MOST_STEPS.toLocaleString()} step
-          counts, and of what a sensor measures all day the readings are spread over the day: up to{" "}
-          {MOST_A_DAY.heartRate} heart rates, {MOST_A_DAY.glucose} blood glucose and{" "}
-          {MOST_A_DAY.oxygen} blood oxygen readings.
+          {MOST_IN_A_MONTH.toLocaleString()} readings: up to {MOST_STEPS.toLocaleString()} step
+          counts, and each day up to {MOST_A_DAY.heartRate} heart rates, {MOST_A_DAY.glucose} blood
+          glucose and {MOST_A_DAY.oxygen} blood oxygen readings.
+          {Boolean(tooMany.steps) &&
+            " Steps are saved from the start of a month, so its last days may have none."}
         </p>
       )}
     </>

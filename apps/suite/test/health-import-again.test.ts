@@ -452,6 +452,42 @@ describe("a month with more readings than fit", () => {
     const daily = Object.values(MOST_A_DAY).reduce((sum, most) => sum + most, 0);
     expect(MOST_IN_A_MONTH - MOST_STEPS - 31 * daily).toBeGreaterThan(1000);
   });
+  it("keeps every kind's share when all are over their limits, in one batch and in several", async () => {
+    // Five days: every kind from first to last, with the sensors' readings first.
+    const kind = (name: MetricKind, count: number): Measurement[] =>
+      Array.from({ length: count }, (_, id) => ({
+        ...rate(0),
+        kind: name,
+        iri: `${BASE}import#csv-${name}${id}`,
+        at: new Date(Date.UTC(2026, 10, 1) + Math.floor((id * 5 * 86_400_000) / count)),
+      }));
+    const file = [
+      ...kind("glucose", 1440),
+      ...kind("oxygen", 200),
+      ...kind("heartRate", 1500),
+      ...kind("steps", MOST_STEPS + 50),
+      ...kind("sleep", 150),
+    ];
+    const daily = Object.entries(MOST_A_DAY).map(([name, most]) => [name, 5 * most]);
+    const expected = { ...Object.fromEntries(daily), steps: MOST_STEPS, sleep: 150 };
+    for (const size of [file.length, 3000]) {
+      const { store } = inMemory();
+      const batches = Array.from({ length: Math.ceil(file.length / size) }, (_, index) =>
+        file.slice(index * size, (index + 1) * size),
+      );
+      const counts: Record<string, number> = {};
+      let left = 0;
+      for (const batch of batches) {
+        const result = await save(store, batch);
+        for (const { kind: name } of result.added) counts[name] = (counts[name] ?? 0) + 1;
+        left += result.tooMany.length;
+      }
+      expect(counts).toEqual(expected);
+      const saved = Object.values(counts).reduce((sum, count) => sum + count, 0);
+      expect(saved + left).toBe(file.length);
+      for (const batch of batches) expect((await save(store, batch)).added).toEqual([]);
+    }
+  }, 60_000);
   it("leaves heart rate what the other kinds don't need", async () => {
     const { store, month } = inMemory();
     const { document } = month;

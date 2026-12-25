@@ -59,9 +59,12 @@ read aliases come from `@jeswr/suite-vocab`. The original deployable is unchange
   month that comes in several batches is compared a batch at a time.
 - Room in a month (`saveImported`): 10,000 readings from files (`MOST_IN_A_MONTH`), about 14 MB with
   a long pod address, of which at most 4,000 step counts (`MOST_STEPS`) and, a day, 80 heart rates,
-  64 glucose and 12 oxygen readings (`MOST_A_DAY`), so no kind leaves another without room, whatever
-  the order of the file. Of more than fit in a day, those saved are spread over it. What is stored stays, a deleted one keeps its place, and the rest
-  is reported as not saved, by kind (`tooManyOf`), each time the file is imported.
+  64 glucose and 12 oxygen readings (`MOST_A_DAY`), whatever the order of the file. That leaves
+  over 1,100 for sleep and the other kinds, which have no limit of their own: only a month with more
+  of those takes room from the sensors. Steps are saved from the start of the month, so one with
+  more than fit lacks its last days. Of more than fit in a day, those saved are picked evenly along
+  the day's readings, so a workout with one every few seconds gets more of them. What is stored
+  stays, a deleted one of the same batch keeps its place, and the rest is reported as not saved, by kind (`tooManyOf`), each time the file is imported.
 - Order and memory of an import (`importHealth`): workouts first when the preview's `found` is given,
   then the readings, a month at a time, with at most `mostHeld` (50,000) in memory. A month's
   document is written once unless there are more than that. `signal` cancels it: a write that has
