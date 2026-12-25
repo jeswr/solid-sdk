@@ -128,6 +128,10 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
   { prefix: "solid-suite:chat:v1:room:", owns: byJson, shared: true, atSignOut: "delete" },
   { prefix: "solid-suite:chat:v1:blocked:", owns: byJson, shared: true, atSignOut: "delete" },
   { prefix: "solid-suite:chat:v1:blocked-name:", owns: byJson, shared: true, atSignOut: "delete" },
+  // Rooms whose access was put right; without the note it is checked once more.
+  { prefix: "solid-suite:chat:v1:mended:", owns: byJson, shared: true, atSignOut: "delete" },
+  // The emoji used last, and the skin tone chosen for them.
+  { prefix: "solid-suite:chat:v1:emoji:", owns: byJson, shared: true, atSignOut: "delete" },
   { prefix: "suite.recent.v1.", owns: byId, atSignOut: "delete", copy: true },
   { prefix: "suite.recentSearches.v1.", owns: byId, atSignOut: "delete" },
   { prefix: "suite.docs.starred.v1.", owns: byId, atSignOut: "delete" },

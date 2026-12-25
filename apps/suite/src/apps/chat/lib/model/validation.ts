@@ -3,9 +3,14 @@
 // AUTHORED-BY Claude Opus 5.5
 import { safeHttpIri } from "@jeswr/rdf-serialize";
 import { sanitizeText } from "@jeswr/solid-chat-interop";
+import type { Opening } from "./room-access";
 
 export class ChatModelError extends Error {
   override name = "ChatModelError";
+  /** For `access-elsewhere` and `folder-shared`: who gets in, and by which folder's rules. */
+  openings?: readonly Opening[];
+  /** For `list-changed`: who is on the member list without the owner having let them in. */
+  people?: readonly string[];
   constructor(
     readonly code:
       | "invalid-input"
@@ -19,8 +24,12 @@ export class ChatModelError extends Error {
       | "too-many"
       /** Access could not be confirmed against the member list; `repairRoomAccess` rechecks. */
       | "access-unverified"
-      /** Someone taken out of a room still gets in by a rule the owner made on a folder. */
+      /** Someone who is not in a room gets in by a rule the owner made on a folder. */
       | "access-elsewhere"
+      /** The member list has people the owner never let in, who were not let in now either. */
+      | "list-changed"
+      /** Nothing was changed: a folder's rules let in someone who would not be in the room. */
+      | "folder-shared"
       /** The server's access rules are of a kind Chat cannot write, so it would admit nobody. */
       | "access-unsupported"
       /** The room is a SolidOS chat, which Chat reads but does not write. */

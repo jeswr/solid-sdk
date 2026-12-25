@@ -10,7 +10,6 @@ import {
   LoadingSkeleton,
   toast,
 } from "@jeswr/suite-ui";
-import Link from "next/link";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { OpenSharedLink } from "@/components/open-shared-link";
 import { AppHeading } from "@/shell/app-frame";
@@ -25,6 +24,7 @@ import {
 import { personLabel } from "../lib/text";
 import { roomGrantOf, useAsync, useChat, useChatActions, useRooms } from "../state/chat-context";
 import { contactName } from "../state/contacts";
+import { RoomLink } from "./room-link";
 
 export const roomHost = (url: string): string => new URL(url).host;
 
@@ -120,7 +120,7 @@ function ClosedRoom({ url, joined }: { url: string; joined: JoinedRoom | undefin
       )}
       <RoomConsent rooms={[url]} />
       <div className="chat-consent-actions">
-        <Link href="/chat">Not now</Link>
+        <RoomLink href="/chat">Not now</RoomLink>
         {joined && (
           <Button
             variant="ghost"
@@ -177,7 +177,7 @@ export function RoomGate({ url, children }: { url: string; children: ReactNode }
       <div className="chat-state" role="alert">
         <AppHeading>Chat can't open this address</AppHeading>
         <p>It isn't a conversation in your pod, or one Chat knows how to open in another pod.</p>
-        <Link href="/chat">Back to Chat</Link>
+        <RoomLink href="/chat">Back to Chat</RoomLink>
       </div>
     );
   if (!rooms.data && rooms.status === "loading")
