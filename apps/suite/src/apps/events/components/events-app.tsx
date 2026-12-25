@@ -119,7 +119,7 @@ function EventsWorkspace() {
   };
   const createNew = () => {
     const kept = unfinished();
-    if (kept) setCreating({ ...kept, kept: true });
+    if (kept) setCreating({ ...kept, kept: !kept.untouched });
     else create();
   };
   // A link can ask for a new event with its details, as Calendar does to invite people. The address

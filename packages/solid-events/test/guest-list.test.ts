@@ -585,6 +585,22 @@ describe("when something fails", () => {
     await Promise.all([older, later]);
     expect((await pod.repository.guestList(shown))?.guests).toEqual([bo]);
   });
+  it("hides the list although an update of it is never answered", async () => {
+    const { pod, event } = await broken();
+    const shown = await pod.repository.showGuestList(event);
+    vi.spyOn(pod.storage, "readRdf").mockReturnValueOnce(new Promise(() => {}));
+    void pod.repository.updateGuestList(shown, () => [{ response: yes }]);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const hidden = pod.repository.hideGuestList(shown);
+      await vi.advanceTimersByTimeAsync(12_000);
+      vi.useRealTimers();
+      expect((await hidden).guestListVisible).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(await missing(pod)).toBe(true);
+  });
   it("a list made anew goes away with its event", async () => {
     const { pod, event } = await broken();
     const shown = await pod.repository.showGuestList(event);

@@ -528,6 +528,21 @@ const isMissing = (error: unknown) => error instanceof StorageError && error.cod
 const sharedWithGuests = (event: EventData) =>
   event.publication === "published" && event.visibility === "invitees";
 
+/** How long to wait for an earlier update of a guest list. A pod that never answers it must not keep
+ * the host from hiding the list. */
+const UPDATE_WAIT_MS = 12_000;
+async function settledSoon(work: Promise<unknown> | undefined): Promise<void> {
+  if (!work) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    work,
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, UPDATE_WAIT_MS);
+    }),
+  ]);
+  clearTimeout(timer);
+}
+
 export function createEventsRepository(options: EventsRepositoryOptions) {
   const { owner, storageRoot, demo } = options;
   let { acpDialect } = options;
@@ -1500,7 +1515,7 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
     async hideGuestList(existing: Invitation): Promise<Invitation> {
       hiding.add(existing.url);
       try {
-        await listUpdates.get(existing.url);
+        await settledSoon(listUpdates.get(existing.url));
         return await hide(existing);
       } finally {
         hiding.delete(existing.url);
@@ -1523,7 +1538,7 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
       assertWithinPodScope(base, event.url);
       const before = listUpdates.get(event.url);
       const update = (async () => {
-        await before;
+        await settledSoon(before);
         return writeGuestList(event, guests);
       })();
       listUpdates.set(event.url, Promise.allSettled([update]));

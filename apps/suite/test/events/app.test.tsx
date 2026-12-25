@@ -285,6 +285,7 @@ it("fills in a new event from the address, once, and saves nothing by itself", a
   // A reload loses nothing, although the address no longer says it.
   await form();
   expect((mocks.form as Form).template?.name).toBe("Supper");
+  expect((mocks.form as Form).kept).toBeUndefined();
   // Unless that one was published meanwhile.
   const { id } = JSON.parse(sessionStorage.getItem("events:form:undefined") as string);
   mocks.query = new URLSearchParams({ new: "1", name: "Dinner" });

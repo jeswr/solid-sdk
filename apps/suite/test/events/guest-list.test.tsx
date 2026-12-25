@@ -203,6 +203,16 @@ it.each(["slow", "refused"])("an overtaken update that is %s writes nothing", as
   expect(hosted.status).toBe("shown");
   expect(updateGuestList).toHaveBeenCalledTimes(2);
 });
+it("leaves out a reply on a later page that the host has deleted", async () => {
+  const { controller, state } = store();
+  const deleted = new Set<string>();
+  vi.mocked(readReplies).mockImplementationOnce(async () => {
+    deleted.add(reply("Mallory").url);
+    return { ...loaded(), replies: [reply("Bo"), reply("Mallory")] };
+  });
+  await bringUpToDate(controller, fetch, event, loaded({ nextOffset: 200, deleted }));
+  expect(state.list?.guests).toEqual([{ name: "Bo", response: yes }]);
+});
 it("keeps the list as it is while a reply can't be read, and then reads the replies again", async () => {
   const { controller, updateGuestList } = store();
   // Cleo's older answer; the file with the newer one couldn't be fetched.

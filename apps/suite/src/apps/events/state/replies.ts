@@ -8,6 +8,8 @@ export interface RepliesState
   replies: Reply[];
   invalid: number;
   more: "idle" | "loading" | "error";
+  /** Replies the host deleted, which a page read before that may still hold. */
+  deleted?: ReadonlySet<string>;
 }
 const EMPTY: RepliesState = {
   status: "loading",
@@ -54,7 +56,7 @@ class ReplyStore {
     return this.entries.get(url) ?? EMPTY;
   }
   private set(url: string, patch: Partial<RepliesState>) {
-    const next = { ...this.get(url), ...patch };
+    const next = { ...this.get(url), ...patch, deleted: this.deleted };
     if (next.replies.some((reply) => this.deleted.has(reply.url)))
       next.replies = next.replies.filter((reply) => !this.deleted.has(reply.url));
     this.entries.set(url, next);
@@ -117,7 +119,8 @@ class ReplyStore {
   /** Take one that was deleted off the list. */
   remove(url: string, reply: string) {
     this.deleted.add(reply);
-    this.set(url, {});
+    // Always a new list, so that what guests see is checked again, also when it wasn't loaded.
+    this.set(url, { replies: [...this.get(url).replies] });
   }
 }
 const stores = new WeakMap<typeof globalThis.fetch, ReplyStore>();

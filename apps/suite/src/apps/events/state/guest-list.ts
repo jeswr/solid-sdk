@@ -67,7 +67,8 @@ export async function bringUpToDate(
     const { latest, unverified } = summariseRsvps(replies, event);
     const list = await repository.updateGuestList(event, ({ since }) => {
       if (overtaken()) throw new Error("A later update has started");
-      return listedGuests(replies, event, since);
+      const kept = replies.filter((reply) => !state.deleted?.has(reply.url));
+      return listedGuests(kept, event, since);
     });
     if (!list) return { status: "missing", earlier: 0 };
     return {

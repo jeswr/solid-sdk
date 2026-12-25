@@ -9,6 +9,7 @@ import { describe, expect, it, vi } from "vitest";
 import { recipeSubject } from "../src/model.js";
 import {
   MAX_BOX_DOCUMENTS,
+  MAX_LISTED_DOCUMENTS,
   openRecipeStore,
   RecipeBoxFullError,
   recipeStore,
@@ -145,7 +146,7 @@ it("rejects a listing above the bound without returning partial results", async 
   const { store, storage, container } = await setup();
   const empty = await storage.create(container, "", { contentType: "text/turtle" });
   vi.spyOn(storage, "listAll").mockImplementation(async function* () {
-    for (let index = 0; index < 2001; index++)
+    for (let index = 0; index <= MAX_LISTED_DOCUMENTS; index++)
       yield {
         url: empty.url,
         kind: "resource",
@@ -198,6 +199,13 @@ describe("a full box", () => {
       Array.from({ length: 8 }, (_, index) => store.create(named(`Soup ${index}`))),
     );
     expect(added.filter(({ status }) => status === "fulfilled")).toHaveLength(3);
+  });
+  // One that the extension or another device added, or whose answer was lost, locked the box.
+  it("still opens with more than that in it, so that some can be deleted", async () => {
+    const { store, first } = await nearlyFull(-3);
+    expect((await store.list()).recipes).toHaveLength(1);
+    await expect(store.create(named("Soup"))).rejects.toThrow(RecipeBoxFullError);
+    await store.remove(first);
   });
   it("gives a place back when the pod refuses a recipe", async () => {
     const { store, storage } = await nearlyFull(1);
