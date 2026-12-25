@@ -421,8 +421,10 @@ export function accessControl(
     resource?: string,
     guard?: AccessWriteGuard,
     onWritten?: (policy: OwnAccess, resourceEtag?: string) => Promise<void>,
+    /** This document, when the caller has just asked for it. */
+    asked?: ReturnType<typeof read>,
   ): Promise<OwnAccess> => {
-    const state = await read(url);
+    const state = await (asked ?? read(url));
     if (state.status === "unknown") throw new DriveAccessError(state.cause);
     const current = state.status === "known" ? state.policy : undefined;
     const expected = guard?.expectedAcl;
@@ -642,7 +644,15 @@ export function accessControl(
     ): Promise<
       OwnAccess & { readonly verifyResourceTransition: NonNullable<CommitChecks["verifyHeaders"]> }
     > {
-      const response = await http(to, { method: "HEAD", cache: "no-store" });
+      // The document is where it was found before. If it no longer is, this answer isn't used.
+      const known = guard?.knownAcl;
+      const asked = known === undefined ? undefined : read(known);
+      const [answer] = await Promise.allSettled([
+        http(to, { method: "HEAD", cache: "no-store" }),
+        asked,
+      ]);
+      if (answer.status === "rejected") throw answer.reason;
+      const response = answer.value;
       if (!response.ok) throw new DriveAccessError(response.status);
       if (guard) {
         assertVersion(
@@ -671,6 +681,7 @@ export function accessControl(
           },
         },
         onWritten,
+        url === known ? asked : undefined,
       );
       // The conditional ACL PUT may change effective permissions, but cannot
       // explain a different endpoint or access model. Retirement verifies its

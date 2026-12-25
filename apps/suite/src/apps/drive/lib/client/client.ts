@@ -1311,7 +1311,7 @@ export function createSolidDriveClient(options: {
           async () => {
             const look = access.looks.fresh();
             await readingAhead(
-              [...scope].map((check) => check.binding),
+              [...(binding ? [binding] : []), ...[...scope].map((check) => check.binding)],
               look,
               async () => {
                 await binding?.recheck(look);
