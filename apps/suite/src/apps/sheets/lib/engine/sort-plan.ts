@@ -2,7 +2,7 @@
 // What a sort may move, worked out from the cells: which rows stay at the bottom because they add
 // up the others, and which formulas a new order would leave pointing at the wrong row.
 // Rows and columns count from 0 here, as the engine counts them; references count from 1.
-import type { ICellData } from "@univerjs/core";
+import type { ICellData, Nullable } from "@univerjs/core";
 import { formulaReferences } from "../refs/formula";
 import { type Axis, type AxisRange, type Reference, sameSheet } from "../refs/model";
 import { formatA1 } from "../refs/notation";
@@ -26,7 +26,7 @@ export const isSortColumn = (column: number, area: SortArea) =>
   Number.isInteger(column) && column >= area.startColumn && column <= area.endColumn;
 
 /** The cell's number; undefined for words, ticks and nothing. */
-function numberIn(cell: ICellData | null | undefined): number | undefined {
+function numberIn(cell: Nullable<ICellData>): number | undefined {
   // 3 is a tick box's true or false, kept as 1 or 0.
   if (!cell || cell.p || cell.t === 3 || cell.v === null || cell.v === undefined) return undefined;
   const words = typeof cell.v !== "number" && cell.t !== 2 && cell.t !== 4;
@@ -40,8 +40,8 @@ function numberIn(cell: ICellData | null | undefined): number | undefined {
  */
 export function compareNumbers(
   type: "asc" | "desc",
-  a: ICellData | null | undefined,
-  b: ICellData | null | undefined,
+  a: Nullable<ICellData>,
+  b: Nullable<ICellData>,
 ): number | null {
   const [first, second] = [numberIn(a), numberIn(b)];
   const way = type === "asc" ? 1 : -1;
