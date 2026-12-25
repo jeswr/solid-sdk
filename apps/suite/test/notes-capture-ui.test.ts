@@ -137,6 +137,30 @@ it("stays open while its picker is, and takes the picture that is chosen there",
   expect(JSON.stringify(create().mock.calls[0]?.[0])).toContain("media/bird.png");
 });
 
+// On a pod that took its time the keyboard was left on the button that had gone.
+it("gives the keyboard back to the closed box once a slow pod has the note", async () => {
+  for (const close of ["Enter", "Escape", "mouse"]) {
+    const saved = deferred<object>();
+    create().mockReturnValueOnce(saved.promise);
+    const ui = await mount(h(CaptureBar));
+    await act(() => field("Take a note").click());
+    await fill("Note text", "Ring the plumber");
+    button("Close").focus();
+    if (close === "Escape") await press(field("Note text"), "Escape");
+    else
+      await act(() =>
+        button("Close").dispatchEvent(
+          new MouseEvent("click", { bubbles: true, detail: close === "mouse" ? 1 : 0 }),
+        ),
+      );
+    await act(() => (document.activeElement as HTMLElement | null)?.blur());
+    await act(async () => saved.resolve({}));
+    await frame();
+    expect(document.activeElement === field("Take a note"), close).toBe(close !== "mouse");
+    await ui.unmount();
+  }
+});
+
 it("goes from the title to the text on Enter", async () => {
   await mount(h(CaptureBar));
   await act(() => field("Take a note").click());

@@ -129,6 +129,8 @@ export function CaptureBar({ label }: { label?: string }) {
   const mounted = useRef(false);
   const root = useRef<HTMLDivElement>(null);
   const opening = useRef<HTMLInputElement>(null);
+  /** Closed with the keyboard, which goes back to the closed box once the pod has the note. */
+  const byKey = useRef(false);
   const latestClose = useRef(() => {});
   const reset = () => {
     setExpanded(false);
@@ -445,6 +447,12 @@ export function CaptureBar({ label }: { label?: string }) {
     field?.setSelectionRange(field.value.length, field.value.length);
   }, [expanded]);
   useEffect(() => {
+    if (expanded || busy || !byKey.current) return;
+    byKey.current = false;
+    const { activeElement } = document;
+    if (!activeElement || activeElement === document.body) opening.current?.focus();
+  }, [expanded, busy]);
+  useEffect(() => {
     const box = root.current;
     const open = () => setExpanded(true);
     box?.addEventListener(OPEN_CAPTURE, open);
@@ -482,6 +490,7 @@ export function CaptureBar({ label }: { label?: string }) {
     const key = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !event.defaultPrevented) {
         event.preventDefault();
+        byKey.current = true;
         latestClose.current();
         (
           opening.current ??
@@ -827,7 +836,10 @@ export function CaptureBar({ label }: { label?: string }) {
               variant="ghost"
               className="notes-close-capture"
               disabled={busy}
-              onClick={() => void finish()}
+              onClick={(event) => {
+                byKey.current = event.detail === 0;
+                void finish();
+              }}
             >
               Close
             </Button>
