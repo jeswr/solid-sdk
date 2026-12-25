@@ -871,6 +871,11 @@ body > .wallet-show[data-slot="dialog-content"] {
   max-height: 60dvh;
   border-radius: 10px;
 }
+.wallet-show-body > .su-preview-pane {
+  width: min(100% - 2rem, 60rem);
+  color: var(--foreground);
+  background: var(--surface);
+}
 .wallet-show-note {
   max-width: 34rem;
   padding: 0 var(--space-4);

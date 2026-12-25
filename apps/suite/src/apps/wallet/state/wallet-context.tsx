@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { WalletUnsupportedError } from "@jeswr/solid-wallet";
 import { ErrorState, LoadingSkeleton, toast } from "@jeswr/suite-ui";
@@ -10,6 +11,7 @@ import {
   type ReactNode,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -60,10 +62,10 @@ function useWalletCopy(session: PodSession, outOfReach: { current: boolean }) {
       }),
     [session, outOfReach],
   );
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (keep !== null) copy.setEnabled(keep);
   }, [copy, keep]);
-  return copy;
+  return { copy, files: keep ? copy.files : undefined };
 }
 
 /** The wallet on the screen. `saved` when it is only the copy kept on this device. */
@@ -73,7 +75,11 @@ interface Opened {
   error?: unknown;
   failure?: LoadFailure;
 }
-const WalletContext = createContext<{ session: PodSession; state: WalletState } | null>(null);
+const WalletContext = createContext<{
+  session: PodSession;
+  state: WalletState;
+  files: WalletCopy["files"] | undefined;
+} | null>(null);
 export function WalletProvider({
   session,
   children,
@@ -86,7 +92,7 @@ export function WalletProvider({
   opened.current = result;
   const [attempt, setAttempt] = useState(0);
   const { outOfReach, latest, recheck } = useOutOfReach();
-  const copy = useWalletCopy(session, latest);
+  const { copy, files } = useWalletCopy(session, latest);
   const restart = () => {
     setAttempt((value) => value + 1);
     void recheck?.();
@@ -224,7 +230,7 @@ export function WalletProvider({
         retry={restart}
       />
     );
-  return <WalletContext value={{ session, state: result.state }}>{children}</WalletContext>;
+  return <WalletContext value={{ session, state: result.state, files }}>{children}</WalletContext>;
 }
 
 /** An extension account switch rejects with "stale", possibly wrapped by storage-client. */

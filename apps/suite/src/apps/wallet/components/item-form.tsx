@@ -42,14 +42,13 @@ import { drawCode } from "../lib/code-engine";
 import { addYears, localDay, renewsFrom, storedDay } from "../lib/dates";
 import { whyFileStays } from "../lib/files";
 import { type PassCard, readPassFile } from "../lib/pass-file";
+import { FILE_TYPES, MAX_FILE_BYTES } from "../state/offline-files";
 import { useWallet } from "../state/wallet-context";
 import { useBlobUrl } from "./attached-file";
 import { CardIcon, cardColour } from "./card-face";
 import { CodeField } from "./code-field";
 import { PassButton, PassList, passType, passWarnings } from "./pass-list";
 
-const FILE_TYPES = ["image/jpeg", "image/png", "image/webp", "application/pdf"];
-const MAX_FILE_BYTES = 10_485_760;
 const conflicted = (error: unknown) =>
   error instanceof Error && "code" in error && error.code === "precondition-failed";
 

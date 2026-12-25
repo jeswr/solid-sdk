@@ -30,7 +30,7 @@ import {
   CACHE_PREFIX as TASKS_CACHE_PREFIX,
 } from "@/apps/tasks/state/offline-cache-key";
 import { SAVED_TRIPS_PREFIX } from "@/apps/trips/lib/data/saved";
-import { WALLET_CACHE_PREFIX } from "@/apps/wallet/state/offline-cache-key";
+import { removeWalletCopy, WALLET_CACHE_PREFIX } from "@/apps/wallet/state/offline-cache-key";
 import { AGREEMENTS_PREFIX, forgetAgreements } from "@/lib/other-pods/agreements";
 import type { SuiteAccount } from "@/shell/session/types";
 
@@ -210,6 +210,7 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
     shared: "storage",
     atSignOut: "delete",
     copy: "offline",
+    remove: removeWalletCopy,
   },
   {
     prefix: HOME_TODAY_PREFIX,
@@ -629,8 +630,11 @@ export function clearOfflineCopies(
   eachKey(
     storage,
     (entry) => entry.atSignOut === "delete" && entry.copy === "offline",
-    (_entry, key, rest) => {
-      if (rest === webIdAndStorage(account)) storage?.removeItem(key);
+    (entry, key, rest) => {
+      if (!storage || rest !== webIdAndStorage(account)) return;
+      const { remove } = entry as Deleted;
+      if (remove) remove(storage, key);
+      else storage.removeItem(key);
     },
   );
 }

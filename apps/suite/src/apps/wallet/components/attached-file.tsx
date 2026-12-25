@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import type { WalletRecord } from "@jeswr/solid-wallet";
 import { Button, ErrorState, LoadingSkeleton, PreviewPane } from "@jeswr/suite-ui";
@@ -10,7 +11,7 @@ import { usePodAccess } from "./use-pod-access";
 
 /** A local address for a picture, released when it changes or goes. */
 export function useBlobUrl(blob: Blob | undefined): string | undefined {
-  const [url, setUrl] = useState<string>();
+  const [shownUrl, setUrl] = useState<{ blob: Blob; url: string }>();
   useEffect(() => {
     if (!blob) return;
     let live = true;
@@ -19,7 +20,7 @@ export function useBlobUrl(blob: Blob | undefined): string | undefined {
       (next) => {
         if (!live) return URL.revokeObjectURL(next);
         shown = next;
-        setUrl(next);
+        setUrl({ blob, url: next });
       },
       () => {},
     );
@@ -29,34 +30,44 @@ export function useBlobUrl(blob: Blob | undefined): string | undefined {
       if (shown) URL.revokeObjectURL(shown);
     };
   }, [blob]);
-  return url;
+  return shownUrl?.blob === blob ? shownUrl?.url : undefined;
 }
 export function useAttachment(file: string | undefined) {
-  const { state } = useWallet();
+  const { state, files } = useWallet();
   const { online } = usePodAccess();
-  const [result, setResult] = useState<{ file?: string; blob?: Blob; error?: boolean }>({});
+  const [result, setResult] = useState<{
+    state: typeof state;
+    file: string;
+    blob?: Blob;
+    error?: boolean;
+    missing?: boolean;
+  }>();
+  const current = result?.state === state && result.file === file ? result : undefined;
   const [attempt, setAttempt] = useState(0);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt retries the authenticated read
+  const canRead = files && typeof indexedDB !== "undefined";
+  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt retries the read. Keep a loaded picture through loss of signal.
   useEffect(() => {
-    // A file never changes, so what has been read stays when the connection goes.
-    if (result.blob && result.file === file) return;
+    if (!file || (!online && current?.blob)) return;
     let live = true;
-    setResult({});
-    if (file && online)
-      state.repository.preview(file).then(
-        (blob) => live && setResult({ file, blob }),
-        () => live && setResult({ error: true }),
-      );
+    setResult(undefined);
+    const read = online
+      ? files
+        ? files.preview(file, state.repository.preview)
+        : state.repository.preview(file)
+      : files?.read(file);
+    read?.then(
+      (blob) => live && setResult({ state, file, ...(blob ? { blob } : { missing: true }) }),
+      () => live && setResult({ state, file, error: true }),
+    );
     return () => {
       live = false;
     };
-  }, [file, state, attempt, online]);
-  const { blob, error } = result;
+  }, [file, state, attempt, online, files]);
   return {
-    blob,
-    error,
+    blob: current?.blob,
+    error: current?.error,
     /** It has not been read, and there is no connection to read it with. */
-    needsConnection: !!file && !blob && !online,
+    needsConnection: !!file && !online && !current?.blob && (!canRead || current?.missing),
     retry: () => setAttempt((value) => value + 1),
   };
 }

@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import type { WalletItemData, WalletRecord, WalletRepository } from "@jeswr/solid-wallet";
 import { StorageError } from "@jeswr/storage-client";
 import { OFFLINE_REASON } from "@jeswr/suite-ui/sync";
@@ -160,7 +161,9 @@ export function createWalletState(
       );
       if (active && version === readVersion && snapshot.busy.length === 0) {
         const loadedAt = new Date();
-        copy?.save({ items, skippedRecords, savedAt: loadedAt });
+        copy?.save({ items, skippedRecords, savedAt: loadedAt }, (url) =>
+          active ? repository.preview(url) : undefined,
+        );
         publish({
           ...snapshot,
           phase: "ready",
@@ -240,6 +243,7 @@ export function createWalletState(
       if (!sameFile(existing?.file, fileUrl)) dropped = existing?.file;
       const saved = await repository.save({ ...data, file: fileUrl, credential }, existing);
       copy?.change(saved.url, saved);
+      if (copy && file && saved.file) await copy.files.save(saved.file, file);
       publish({
         ...snapshot,
         items: snapshot.items.map((item) => (item.url === url ? saved : item)),

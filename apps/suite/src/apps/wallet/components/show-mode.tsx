@@ -1,7 +1,15 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import type { WalletRecord } from "@jeswr/solid-wallet";
-import { Button, Dialog, DialogContent, DialogDescription, DialogTitle } from "@jeswr/suite-ui";
+import {
+  Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+  PreviewPane,
+} from "@jeswr/suite-ui";
 import type { CodedItem } from "../lib/card-code";
 import { cardType, issuerText } from "../lib/card-types";
 import { expiryAlert, expiryText } from "../lib/dates";
@@ -21,7 +29,7 @@ export function ShowMode({
   useWakeLock();
   const type = cardType(item);
   const { own, made } = useCardCode(item);
-  const { blob, needsConnection } = useAttachment(item.file);
+  const { blob, needsConnection, error, retry } = useAttachment(item.file);
   const photo = useBlobUrl(blob?.type.startsWith("image/") ? blob : undefined);
   const now = new Date();
   const expiry = expiryText(item, now);
@@ -82,9 +90,25 @@ export function ShowMode({
             // biome-ignore lint/performance/noImgElement: a private file held in memory, which the image optimiser cannot fetch
             <img src={photo} alt={`Attached to ${item.name}`} />
           )}
+          {blob?.type === "application/pdf" && (
+            <PreviewPane source={{ name: item.name, blob, contentType: blob.type }} />
+          )}
+          {error && (
+            <div role="alert" className="wallet-show-note">
+              <p>Couldn't open the attached file.</p>
+              <Button variant="outline" onClick={retry}>
+                Try again
+              </Button>
+            </div>
+          )}
           {needsConnection && (
             <p className="wallet-show-note">
               This card has an attached file, which needs a connection to open.
+            </p>
+          )}
+          {item.file && !needsConnection && !blob && !error && (
+            <p role="status" className="wallet-show-note">
+              Opening the attached file…
             </p>
           )}
           {made?.ok && (

@@ -928,3 +928,82 @@ test("renewal starts at Expires and its buttons have a solid background", async 
   await expect(form.getByLabel("Expires", { exact: true })).toBeInViewport({ ratio: 1 });
   await expect(form.getByLabel("Policy number")).toHaveValue("DEMO-INS-731");
 });
+
+for (const format of ["photo", "PDF"] as const)
+  test(`a card's ${format} opens offline after a reload and goes with its saved copy`, async ({
+    page,
+    context,
+  }) => {
+    const name = "Climbing cover";
+    await newCard(page).click();
+    const form = page.getByRole("dialog");
+    await form.getByRole("button", { name: /^Insurance/ }).click();
+    await form.getByLabel("Name for this card").fill(name);
+    const file =
+      format === "photo"
+        ? {
+            name: "cover.png",
+            mimeType: "image/png",
+            buffer: Buffer.from(
+              "iVBORw0KGgoAAAANSUhEUgAAACgAAAAoCAIAAAADnC86AAAAMklEQVR4nO3NAQ0AMAgAoPvSZrGCKY3h5qAAkV1vw19ZxWKxWCwWi8VisVgsFovFR+MBqi8CCmELqA0AAAAASUVORK5CYII=",
+              "base64",
+            ),
+          }
+        : {
+            name: "cover.pdf",
+            mimeType: "application/pdf",
+            buffer: Buffer.from(
+              "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF",
+            ),
+          };
+    await form.getByLabel("Choose a file").setInputFiles(file);
+    await form.getByRole("button", { name: "Add to wallet" }).click();
+    await expect(form).toBeHidden();
+    await saved(page);
+    const open = page.getByRole("button", { name, exact: true });
+    const detail = page.getByRole("dialog", { name, exact: true });
+    const preview = detail.getByRole("region", { name: "Attached file" });
+    if (format === "photo") {
+      await open.click();
+      await expect(preview.getByRole("img", { name })).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(detail).toBeHidden();
+    }
+    await page.evaluate(async () => {
+      await navigator.serviceWorker.ready;
+    });
+    await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+    await context.setOffline(true);
+    await page.reload();
+    await open.click();
+    if (format === "photo") {
+      await expect(preview.getByRole("img", { name })).toBeVisible();
+    } else {
+      await expect(preview.getByTitle(`PDF preview: ${name}`)).toBeVisible();
+    }
+    await detail.getByRole("button", { name: "Show full screen" }).press("Enter");
+    const show = page.locator(".wallet-show");
+    if (format === "photo") {
+      const photo = show.getByRole("img", { name: `Attached to ${name}` });
+      await expect(photo).toBeVisible();
+      await expect
+        .poll(() => photo.evaluate((image: HTMLImageElement) => image.naturalWidth))
+        .toBe(40);
+      await axe(page);
+    } else {
+      await expect(show.getByTitle(`PDF preview: ${name}`)).toBeVisible();
+      const pdf = await show
+        .getByRole("link", { name: `Download ${name}` })
+        .evaluate(async (link: HTMLAnchorElement) => (await fetch(link.href)).text());
+      expect(pdf).toBe(file.buffer.toString());
+    }
+    await context.setOffline(false);
+    await page.goto("/settings/offline");
+    const kept = () =>
+      page.evaluate(async () =>
+        (await indexedDB.databases()).some(({ name }) => name?.startsWith("suite.wallet.files.")),
+      );
+    await expect.poll(kept).toBe(true);
+    await page.getByRole("checkbox", { name: "Keep my recent items available offline" }).uncheck();
+    await expect.poll(kept).toBe(false);
+  });
