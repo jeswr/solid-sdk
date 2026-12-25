@@ -1,0 +1,189 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+// @vitest-environment jsdom
+import { afterEach, expect, it, vi } from "vitest";
+import type { Source } from "@/apps/insights/lib/sources";
+import { InsightsCopy } from "@/apps/insights/state/offline-cache";
+import { insightsCacheKey } from "@/apps/insights/state/offline-cache-key";
+import { MAX_CACHE_CHARS } from "@/lib/offline/read-cache";
+import { clearCopiedKeys, clearOfflineCopies, purgeDeviceKeys } from "@/lib/session/device-storage";
+
+const owner = {
+  webId: "https://a.test/card#id",
+  storageUrl: "https://a.test/",
+  kind: "solid",
+  id: "a",
+} as const;
+const now = new Date("2026-11-11T15:00:00Z");
+const cache = (zone = "Europe/London") => new InsightsCopy(owner, zone);
+const key = insightsCacheKey(owner);
+const health: Source = {
+  id: "health",
+  label: "Health",
+  status: "found",
+  days: 1,
+  series: [
+    {
+      id: "health.steps",
+      label: "Steps",
+      unit: "steps",
+      aggregation: "sum",
+      points: [
+        { at: new Date("2026-11-10T21:01:02Z"), value: 500 },
+        { at: new Date("2026-11-10T06:00Z"), value: 1500 },
+      ],
+    },
+    {
+      id: "health.weight",
+      label: "Weight",
+      unit: "kg",
+      weightUnit: "st",
+      aggregation: "last",
+      points: [{ at: new Date("2026-11-10T06:00Z"), value: 66 }],
+    },
+  ],
+};
+const money: Source = {
+  id: "money",
+  label: "Money",
+  status: "found",
+  days: 1,
+  series: [
+    {
+      id: "money.spending.GBP",
+      label: "Spending (GBP)",
+      unit: "GBP",
+      aggregation: "sum",
+      points: [{ at: "2026-11-10", value: 8 }],
+    },
+  ],
+};
+const snapshot = { now, sources: [health, money] };
+const stored = () => localStorage.getItem(key) as string;
+afterEach(() => {
+  vi.restoreAllMocks();
+  localStorage.clear();
+});
+
+it("persists only daily numbers, never record text, raw observations, access errors or URLs of records", () => {
+  const copy = cache();
+  const unsafe = {
+    ...health,
+    droppedPoints: 3,
+    message: "secret address",
+    label: "private",
+    series: health.series.map((s) => ({
+      ...s,
+      notes: "sensitive",
+      label: "private",
+      url: "https://a.test/file",
+    })),
+  };
+  copy.save({
+    now,
+    sources: [
+      unsafe,
+      money,
+      {
+        id: "calendar",
+        label: "Calendar",
+        status: "error",
+        days: 0,
+        message: "secret address",
+        series: [],
+      },
+    ],
+  });
+  expect(stored()).not.toMatch(/secret|sensitive|private|21:01|1500|https:\/\/a.test\/file/);
+  const result = cache().read();
+  expect(result?.now).toEqual(now);
+  expect(result?.sources[0]).toMatchObject({
+    droppedPoints: 3,
+    id: "health",
+    label: "Health",
+    days: 1,
+    series: [
+      { id: "health.steps", label: "Steps", points: [{ at: "2026-11-10", value: 2000 }] },
+      { id: "health.weight", weightUnit: "st", points: [{ at: "2026-11-10", value: 66 }] },
+    ],
+  });
+  expect(result?.sources[1]).toEqual(money);
+  expect(result?.sources[2]).toMatchObject({ status: "unread", series: [] });
+  expect(cache("Asia/Tokyo").read()).toBeUndefined();
+  const other = { ...owner, webId: `${owner.webId}b` };
+  localStorage.setItem(insightsCacheKey(other), stored());
+  expect(new InsightsCopy(other, "Europe/London").read()).toBeUndefined();
+});
+
+it("drops unselected sources even if the choice changed while the pod read was pending", () => {
+  const copy = cache();
+  copy.save(snapshot);
+  copy.save({ now, sources: [{ ...health, status: "off" }, money] });
+  expect(stored()).not.toContain("health.weight");
+  expect(copy.read()?.sources[0]).toMatchObject({ status: "off", days: 0, series: [] });
+  copy.save({ now, sources: [{ ...health, status: "empty", days: 0, series: [] }] });
+  expect(copy.read()?.sources[0]?.status).toBe("empty");
+});
+
+it.each(["sign-out", "clear", "off"])("clears this account's saved numbers on %s", (what) => {
+  const copy = cache();
+  copy.save(snapshot);
+  const other = { ...owner, webId: `${owner.webId}x`, storageUrl: "https://elsewhere.test/" };
+  const second = new InsightsCopy(other, "Europe/London");
+  second.save(snapshot);
+  expect(stored()).toBeTruthy();
+  if (what === "sign-out") purgeDeviceKeys(owner, [], [localStorage]);
+  if (what === "clear") clearCopiedKeys([owner.webId], localStorage);
+  if (what === "off") clearOfflineCopies(owner, localStorage);
+  expect(copy.read()).toBeUndefined();
+  expect(second.read()?.now).toEqual(now);
+});
+
+it("rejects a damaged, oversized or mislabelled copy as a whole", () => {
+  const copy = cache();
+  expect(copy.read()).toBeUndefined();
+  copy.save(snapshot);
+  const valid = stored();
+  for (const bad of [
+    "{",
+    " ".repeat(MAX_CACHE_CHARS + 1),
+    valid.replace("health.steps", "health.extra"),
+    valid.replace("health.steps", "calendar.events"),
+    valid.replace("2026-11-10", "2026-02-30"),
+    valid.replace("2000", '"0"'),
+    valid.replace("health", "unknown"),
+    valid.replace('"found"', '"unknown"'),
+    valid.replace('"found"', '"empty"'),
+    valid.replace('"money"', '"health"'),
+    valid.replace('"money"', '["money"]'),
+    valid.replace('"series":[', `"series":[${"{},".repeat(65)}`),
+    valid.replace("health.weight", "health.steps"),
+    valid.replace('["2026-11-10",2000]', '["2026-11-10",2000],["2026-11-10",4000]'),
+    valid.replace(String(now.getTime()), '"date"'),
+    valid.replace("2026-11-10", "1998-01-01"),
+  ]) {
+    expect(bad).not.toBe(valid);
+    localStorage.setItem(key, bad);
+    expect(copy.read()).toBeUndefined();
+  }
+});
+it("clears older data when a newer copy would exceed the offline limit", () => {
+  const copy = cache();
+  copy.save(snapshot);
+  expect(copy.save({ now, sources: [{ ...money, id: "x".repeat(MAX_CACHE_CHARS) }] })).toBe(false);
+  expect(stored()).toBeNull();
+});
+it("forgets a previous read if storage fills up, and survives storage being blocked", () => {
+  const copy = cache();
+  copy.save(snapshot);
+  const proto = Object.getPrototypeOf(localStorage);
+  const fail = () => {
+    throw new Error("blocked");
+  };
+  vi.spyOn(proto, "setItem").mockImplementation(fail);
+  expect(copy.save(snapshot)).toBe(false);
+  expect(stored()).toBeNull();
+  vi.spyOn(proto, "getItem").mockImplementation(fail);
+  vi.spyOn(proto, "removeItem").mockImplementation(fail);
+  expect(copy.read()).toBeUndefined();
+  expect(() => copy.clear()).not.toThrow();
+});

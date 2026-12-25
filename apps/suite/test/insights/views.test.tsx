@@ -630,6 +630,25 @@ describe("sources and refreshing", () => {
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(current.refresh).toHaveBeenCalledOnce();
   });
+  it("gives a single explanation when an offline device has no saved data", () => {
+    connection = "offline";
+    current.status = "error";
+    show(<Overview />);
+    expect(screen.getByText(/can read your apps once you're connected/)).toBeTruthy();
+    expect(
+      screen.queryByText(/couldn't read any of your apps|can't reach your storage/i),
+    ).toBeNull();
+    expect(screen.getByRole("heading", { name: "Overview" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(current.refresh).not.toHaveBeenCalled();
+  });
+  it("explains an access problem when every read was refused", () => {
+    current.status = "error";
+    current.sources = [{ ...empty("health", "Health"), status: "error", denied: true }];
+    show(<Overview />);
+    expect(screen.getByRole("alert").textContent).toContain("Check that this account has access");
+    expect(screen.queryByText(/check your connection/i)).toBeNull();
+  });
   it("doesn't claim anything is loaded when it opens offline", () => {
     connection = "offline";
     current.status = "loading";

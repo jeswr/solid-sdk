@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { calendarDay } from "@jeswr/suite-insights";
 import {
@@ -8,12 +9,17 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useSyncExternalStore,
 } from "react";
+import { registerOpenCopy } from "@/lib/session/open-copies";
 import type { PodSession } from "@/lib/session/pod-session";
 import { useDateRefresh } from "@/lib/use-date-format";
 import { useOptionalAccounts } from "@/shell/session/accounts-context";
+import { useOptionalPreferences } from "@/shell/settings/preferences";
 import { useConnectionState } from "@/shell/sync/connection-state";
+import { InsightsCopy } from "./offline-cache";
+import { insightsCacheKey } from "./offline-cache-key";
 import { createInsightsStore, type LastRead } from "./store";
 import { offKey } from "./switched-off";
 
@@ -24,9 +30,9 @@ const Context = createContext<{
 } | null>(null);
 /**
  * What was read last for each account, so coming back from another app shows it at once while it is
- * read again. Held by the account signed in, so it goes when they sign out, and never stored.
+ * read again. Held by the account signed in. The optional offline copy holds only daily values.
  */
-const lastReads = new WeakMap<object, LastRead & { timeZone: string }>();
+const lastReads = new WeakMap<object, LastRead & { timeZone: string; key: string }>();
 export function InsightsProvider({
   session,
   children,
@@ -36,21 +42,41 @@ export function InsightsProvider({
 }) {
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const account = useOptionalAccounts()?.active;
+  const preferences = useOptionalPreferences();
+  const keep = !preferences ? true : preferences.ready ? preferences.preferences.offline : null;
+  const enabled = useRef(false);
+  const copy = useMemo(() => new InsightsCopy(session, timeZone), [session, timeZone]);
   const store = useMemo(() => {
+    const key = insightsCacheKey(session);
     const last = account ? lastReads.get(account) : undefined;
     return createInsightsStore(
       session,
       timeZone,
       undefined,
-      last?.timeZone === timeZone ? last : undefined,
+      last?.timeZone === timeZone && last.key === key ? last : undefined,
       (read) => {
-        if (account) lastReads.set(account, { ...read, timeZone });
+        if (read.sources.some((s) => s.denied) && !read.sources.some((s) => s.status === "found")) {
+          if (account) lastReads.delete(account);
+          copy.clear();
+          return;
+        }
+        if (account) lastReads.set(account, { ...read, timeZone, key });
+        if (enabled.current) copy.save(read);
       },
     );
-  }, [session, timeZone, account]);
+  }, [session, timeZone, account, copy]);
   const connection = useConnectionState();
   useEffect(() => {
-    if (connection === "online" || store.getSnapshot().status === "loading") void store.refresh();
+    enabled.current = keep === true;
+    if (keep === false) copy.clear();
+    const online = connection === "online";
+    store.connection(online, !online && keep ? copy.read() : undefined);
+    if (online && keep !== null) void store.refresh();
+    const unregister = registerOpenCopy(session.webId, async () => {
+      enabled.current = false;
+      store.connection(false);
+      if (account) lastReads.delete(account);
+    });
     let timer: ReturnType<typeof setTimeout>;
     const unsubscribe = session.subscribe(() => {
       if (connection !== "online") return;
@@ -76,9 +102,10 @@ export function InsightsProvider({
       window.removeEventListener("focus", newDay);
       clearTimeout(timer);
       unsubscribe();
+      unregister();
       store.cancel();
     };
-  }, [session, store, connection, timeZone]);
+  }, [session, store, connection, timeZone, copy, keep, account]);
   return <Context value={{ store, session, timeZone }}>{children}</Context>;
 }
 export function useInsights() {

@@ -18,6 +18,7 @@ import { DOCS_LIST_PREFIX } from "@/apps/docs/lib/list-cache";
 import { DRIVE_LISTINGS_PREFIX } from "@/apps/drive/state/listings-key";
 import { GET_STARTED_PREFIX } from "@/apps/home/state/get-started";
 import { HOME_TODAY_PREFIX } from "@/apps/home/state/today-copy-key";
+import { INSIGHTS_CACHE_PREFIX } from "@/apps/insights/state/offline-cache-key";
 import { ENDINGS_PREFIX, FILES_PREFIX } from "@/apps/music/state/unfinished";
 import {
   CAPTURE_QUEUE_PREFIX,
@@ -199,6 +200,13 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
   },
   {
     prefix: CALENDAR_CACHE_PREFIX,
+    owns: byWebId,
+    shared: "storage",
+    atSignOut: "delete",
+    copy: "offline",
+  },
+  {
+    prefix: INSIGHTS_CACHE_PREFIX,
     owns: byWebId,
     shared: "storage",
     atSignOut: "delete",

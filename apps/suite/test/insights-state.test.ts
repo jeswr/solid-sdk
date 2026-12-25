@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Source } from "../src/apps/insights/lib/sources";
 import { createInsightsStore } from "../src/apps/insights/state/store";
@@ -215,6 +216,22 @@ describe("a refresh that fails, and sources turned off", () => {
     expect(store.getSnapshot()).toMatchObject({ now: time });
     expect(store.getSnapshot().stale).toBeUndefined();
   });
+  it("drops an older result on refusal, including when every source failed", async () => {
+    const load = vi.fn().mockResolvedValue([of("health")]);
+    const onRead = vi.fn();
+    const store = createInsightsStore(session, "UTC", dependencies(load), undefined, onRead);
+    await store.refresh();
+    load.mockResolvedValue([{ ...of("health", "error"), denied: true }]);
+    await store.refresh();
+    expect(store.getSnapshot()).toMatchObject({
+      status: "error",
+      sources: [{ id: "health", status: "error", denied: true }],
+    });
+    expect(onRead).toHaveBeenLastCalledWith({
+      sources: [expect.objectContaining({ denied: true })],
+      now,
+    });
+  });
   it("turns a source off at once, remembers it, and brings it back without reading again", async () => {
     const load = vi.fn().mockResolvedValue([of("health"), of("money")]);
     const store = createInsightsStore(session, "UTC", dependencies(load));
@@ -363,6 +380,24 @@ describe("a refresh that fails, and sources turned off", () => {
     expect(load).toHaveBeenLastCalledWith(expect.objectContaining({ off: ["health"] }));
     expect(store.getSnapshot().sources[0]?.status).toBe("off");
     set.mockRestore();
+  });
+  it("cancels seeding and pending reads when the connection drops", async () => {
+    const load = vi.fn().mockResolvedValue([of("health")]);
+    const store = createInsightsStore(session, "UTC", dependencies(load));
+    const pending = store.refresh();
+    store.connection(false);
+    await pending;
+    expect(load).not.toHaveBeenCalled();
+    store.connection(true);
+    await store.refresh();
+    const next = store.refresh();
+    store.connection(false);
+    await next;
+    expect(store.getSnapshot()).toMatchObject({
+      status: "ready",
+      refreshing: false,
+      sources: [of("health")],
+    });
   });
 });
 

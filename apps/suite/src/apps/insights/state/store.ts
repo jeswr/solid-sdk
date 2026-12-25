@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import type { PodSession } from "@/lib/session/pod-session";
 import { ensureSample } from "../demo/sample";
 import { loadSources, type Source } from "../lib/sources";
@@ -37,6 +38,7 @@ export function createInsightsStore(
   onRead?: (read: LastRead) => void,
 ) {
   let generation = 0;
+  let online = true;
   let off = readOff(session.webId);
   /** Whether what is stored is what was chosen, and so also what another tab chose. */
   let kept = true;
@@ -70,11 +72,13 @@ export function createInsightsStore(
     publish({ ...snapshot, status: "error", sources: shown(), refreshing: false });
   };
   const refresh = async () => {
+    if (!online) return;
     const captured = ++generation;
     publish({ ...snapshot, refreshing: true });
     try {
       const now = dependencies.now();
       await dependencies.seed(session, now);
+      if (captured !== generation) return;
       reread();
       const left = off;
       const sources = await dependencies.load({
@@ -84,12 +88,14 @@ export function createInsightsStore(
         ...(left.length > 0 && { off: left }),
       });
       if (captured !== generation) return;
+      reread();
       const wanted = sources.filter((source) => source.status !== "off");
-      if (wanted.length > 0 && wanted.every((source) => source.status === "error"))
-        return failed(sources);
+      const failedAll = wanted.length > 0 && wanted.every((source) => source.status === "error");
+      if (failedAll && !wanted.some((source) => source.denied)) return failed(sources);
       loaded = sources;
-      onRead?.({ sources, now });
-      publish({ status: "ready", sources: shown(), now, refreshing: false });
+      const visible = shown();
+      onRead?.({ sources: visible, now });
+      publish({ status: failedAll ? "error" : "ready", sources: visible, now, refreshing: false });
       // Turned on while the rest was being read without it.
       if (left.some((id) => !off.includes(id))) await refresh();
     } catch {
@@ -101,6 +107,9 @@ export function createInsightsStore(
     const before = off;
     change();
     publish({ ...snapshot, sources: shown() });
+    // A copy may lose a source immediately, but only a fresh read can add it back.
+    if (snapshot.status === "ready" && off.some((id) => !before.includes(id)))
+      onRead?.({ sources: snapshot.sources, now: snapshot.now });
     const wanted = before.filter((id) => !off.includes(id));
     if (loaded.some((source) => source.status === "off" && wanted.includes(source.id)))
       await refresh();
@@ -116,6 +125,22 @@ export function createInsightsStore(
     cancel() {
       generation++;
       if (snapshot.refreshing) publish({ ...snapshot, refreshing: false });
+    },
+    connection(connected: boolean, copy?: LastRead) {
+      online = connected;
+      if (online) return;
+      generation++;
+      if (snapshot.status === "ready") {
+        if (snapshot.refreshing) publish({ ...snapshot, refreshing: false });
+        return;
+      }
+      loaded = copy?.sources ?? [];
+      publish({
+        status: copy ? "ready" : "error",
+        sources: shown(),
+        now: copy?.now ?? snapshot.now,
+        refreshing: false,
+      });
     },
     refresh,
     /** Turns a source on or off here. One that was off when the rest was read is read now. */

@@ -418,3 +418,50 @@ test("a one-beat difference stays out of findings but can still be examined in C
   await expect(page.getByRole("figure", { name: "Sleep and Heart rate" })).toBeVisible();
   await noOverflow(page);
 });
+
+test("Insights opens its last daily values offline and honours turning copies off elsewhere", async ({
+  page,
+  context,
+}) => {
+  await open(page);
+  const week = page.getByRole("region", { name: "Last seven days" });
+  const steps = week.getByRole("listitem").filter({ hasText: "Steps" });
+  await expect(steps).toContainText("steps a day");
+  const text = await steps.innerText();
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready;
+  });
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  await context.setOffline(true);
+  await page.reload();
+  await expect(steps).toHaveText(text, { timeout: 15_000, useInnerText: true });
+  await expect(page.locator(".ins-page .ins-notice")).toHaveCount(1);
+  await expect(page.locator(".ins-page .ins-notice")).toContainText(/offline.*read at/i);
+  await expect(
+    page.getByText(/couldn't read any of your apps|can't reach your storage/i),
+  ).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Refresh", exact: true })).toBeDisabled();
+  await page.getByRole("button", { name: "Earlier" }).press("Enter");
+  await expect(page.getByRole("region", { name: "Seven earlier days" })).toBeVisible();
+  await accessible(page);
+  await context.setOffline(false);
+  await page.goto("/settings/offline");
+  await page.getByRole("checkbox", { name: "Keep my recent items available offline" }).uncheck();
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        Object.keys(localStorage).filter((key) => key.startsWith("suite.insights.cache.")),
+      ),
+    )
+    .toEqual([]);
+  await context.setOffline(true);
+  await page.goto("/insights");
+  await expect(page.locator(".ins-page .ins-notice")).toContainText(
+    /offline.*once you're connected/i,
+  );
+  await expect(week).toHaveCount(0);
+  await expect(
+    page.getByText(/couldn't read any of your apps|can't reach your storage/i),
+  ).toHaveCount(0);
+  await context.setOffline(false);
+});

@@ -78,6 +78,29 @@ beforeEach(() => {
   mock.range.mockResolvedValue({ events: [], warnings: [] });
 });
 describe("source adapters", () => {
+  it("keeps a refusal distinct from a connection problem even if the reader wraps the error", async () => {
+    const [source] = await loadSources(
+      {
+        ...context,
+        session: { ...session, fetch: async () => new Response(null, { status: 403 }) },
+      },
+      [
+        {
+          id: "health",
+          label: "Health",
+          read: async ({ session }) => {
+            await session.fetch("https://insights.test/health/");
+            throw new Error("private URL");
+          },
+        },
+      ],
+    );
+    expect(source).toMatchObject({
+      denied: true,
+      status: "error",
+      message: expect.stringContaining("access"),
+    });
+  });
   it("reads weight units only for a wanted Health source and keeps the series in kg", async () => {
     mock.health.mockResolvedValue([{ kind: "weight", value: 73, at: now }]);
     mock.units.mockResolvedValue({ weight: "st" });
