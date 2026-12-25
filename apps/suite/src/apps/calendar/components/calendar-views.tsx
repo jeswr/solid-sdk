@@ -73,26 +73,29 @@ import { DayTasks, TaskChip, TasksNotice } from "./task-chips";
 
 /** Scrolls to an event only when some of it is out of sight, past the hours and the days. */
 function bringIntoSight(target: HTMLElement) {
-  const grid = target.closest<HTMLElement>(".cal-time-scroll");
-  const area = (grid ?? document.querySelector("#main-content"))?.getBoundingClientRect();
-  const at = target.getBoundingClientRect();
-  const top = grid?.querySelector(".cal-all-day")?.getBoundingClientRect().bottom ?? area?.top ?? 0;
-  const left =
-    grid?.querySelector(".cal-hour-gutter")?.getBoundingClientRect().right ?? area?.left ?? 0;
-  const inBand = Boolean(target.closest(".cal-all-day"));
-  if (
-    (inBand || at.top >= top) &&
-    at.left >= left &&
-    at.bottom <= Math.min(area?.bottom ?? window.innerHeight, window.innerHeight) &&
-    at.right <= Math.min(area?.right ?? window.innerWidth, window.innerWidth)
-  )
-    return;
   const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  target.scrollIntoView({
-    block: inBand ? "nearest" : "center",
-    inline: "nearest",
-    behavior: still ? "auto" : "smooth",
-  });
+  const behavior = still ? "auto" : "smooth";
+  const at = target.getBoundingClientRect();
+  const edges = (selector: string) =>
+    document.querySelector<HTMLElement>(selector)?.getBoundingClientRect();
+  const page = edges("#main-content");
+  const bottom = Math.min(page?.bottom ?? window.innerHeight, window.innerHeight);
+  const grid = target.closest<HTMLElement>(".cal-time-scroll");
+  if (!grid) {
+    if (at.top < (page?.top ?? 0) || at.bottom > bottom)
+      target.scrollIntoView({ block: "center", inline: "nearest", behavior });
+    return;
+  }
+  // The grid alone moves, so that a phone's dates and views stay where they are.
+  const area = grid.getBoundingClientRect();
+  const left = edges(".cal-time-scroll .cal-hour-gutter")?.right ?? area.left;
+  const top = edges(".cal-time-scroll .cal-all-day")?.bottom ?? area.top;
+  const low = Math.min(area.bottom, bottom);
+  // The all-day row is always in sight.
+  const hidden = !target.closest(".cal-all-day") && (at.top < top || at.bottom > low);
+  const down = hidden ? Math.min(at.top - top, (at.top + at.bottom - top - low) / 2) : 0;
+  const across = at.left < left ? at.left - left : Math.max(0, at.right - area.right);
+  if (down || across) grid.scrollBy({ top: down, left: across, behavior });
 }
 export function EventButton({
   event,
@@ -1200,7 +1203,11 @@ export function CalendarScreen({
         const target = event ?? findReturnPlace(root.current, savedEvent);
         if (target) {
           bringIntoSight(target);
-          if (savedEvent.asked) target.focus({ preventScroll: true });
+          if (savedEvent.asked) {
+            target.focus({ preventScroll: true });
+            // The message it was asked from hands focus back to where it was as it loses it.
+            if (document.activeElement !== target) target.focus({ preventScroll: true });
+          }
         }
         setSavedEvent(undefined);
         return;

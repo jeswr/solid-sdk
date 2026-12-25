@@ -45,6 +45,10 @@ test("the week scrolls to an event just saved out of sight, with the keyboard on
   await expect(page).toHaveURL(/\/calendar\/week\?d=2026-11-01$/);
   await inSight(chip(page, "Early run"));
   await expect(chip(page, "Early run")).toBeFocused();
+  // Only the hours moved: the dates and the views above them are still there.
+  await expect(page.getByRole("button", { name: "Today", exact: true })).toBeInViewport({
+    ratio: 1,
+  });
   await expect(page.getByText("Event saved", { exact: true })).toHaveCount(0);
 
   await chip(page, "Early run").click();
@@ -119,7 +123,7 @@ test("a title that names a day and time sets them, and says so", async ({ page }
 
 test("the title can be kept as typed, and never moves a date set by hand", async ({ page }) => {
   const form = await openNew(page, "start=2026-11-05T09:00:00.000Z&end=2026-11-05T10:00:00.000Z");
-  await field(form, "Title").fill("Talk about tomorrow 11am");
+  await field(form, "Title").fill("Talk tomorrow 11am");
   await expect(field(form, "Start time")).toHaveValue("11:00");
   await form.getByRole("button", { name: "Keep as title", exact: true }).click();
   await expect(form.getByRole("status")).toHaveCount(0);
@@ -152,7 +156,9 @@ test("an address fills in a new event as plain text and saves nothing", async ({
   const title = await field(form, "Title").inputValue();
   expect(title).toHaveLength(500);
   expect(title).toMatch(/^Dinner tomorrow <b>x+$/);
-  await expect(field(form, "Description")).toHaveValue(/^Table for four\nhttps/);
+  await expect(form.getByRole("textbox", { name: /^Description/ })).toHaveValue(
+    /^Table for four\nhttps/,
+  );
   // The words of a link are only suggested: they move no date.
   await expect(field(form, "Start date")).toHaveValue("2026-11-05");
   // Untouched, there is nothing to discard and nothing was kept.

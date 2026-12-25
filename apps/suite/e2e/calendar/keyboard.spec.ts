@@ -147,7 +147,6 @@ test("saving an event puts the keyboard on it, moved or new; deleting goes to it
   await expect(form).toBeHidden();
   await expect(event(page, "Choir")).toBeFocused();
 
-  // In a month that has no room for it, or another view, the day stands for the event.
   await open(page, "/calendar/month?d=2026-11-01");
   await page.keyboard.press("c");
   form = eventEditor(page);
@@ -155,8 +154,8 @@ test("saving an event puts the keyboard on it, moved or new; deleting goes to it
   await form.getByLabel("Start date", { exact: true }).fill("2026-11-18");
   await form.getByRole("button", { name: "Save", exact: true }).press("Enter");
   await expect(form).toBeHidden();
-  if (wide(page)) await expect(event(page, "Swim")).toBeFocused();
-  else await expect(page.locator('.cal-month [data-day="2026-11-18"]')).toBeFocused();
+  // A phone lists the day of an event just saved under the month, and the event with it.
+  await expect(event(page, "Swim")).toBeFocused();
 });
 
 test("times and days say what is on them", async ({ page }) => {
