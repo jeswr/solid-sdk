@@ -136,7 +136,8 @@ function RepeatDialog({
           owner: session.webId,
           days: WEEKDAYS.filter((day) => days.includes(day)),
           time,
-          timeZone: here(),
+          // Other days for a time that was set elsewhere leave that time where it was.
+          timeZone: known && known.time === time ? known.timeZone : here(),
           // A new time counts from now, so that it is never answered for one already past.
           since: new Date().toISOString(),
         }),
@@ -177,7 +178,9 @@ function RepeatDialog({
               </ToggleGroupItem>
             ))}
           </ToggleGroup>
-          <Label htmlFor="agent-repeat-time">Time</Label>
+          <Label htmlFor="agent-repeat-time">
+            Time{known && known.time === time && known.timeZone !== here() && ` (${known.timeZone})`}
+          </Label>
           <Input
             id="agent-repeat-time"
             type="time"

@@ -322,6 +322,7 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
     return files;
   }
   /** Write the reply after the newest turn, unless a newer owner turn superseded it. */
+  const gone = new Set<string>();
   async function write(
     conversation: string,
     request: { n: number; turn: ConversationTurn },
@@ -342,7 +343,11 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
         return true;
       };
       // The owner deleted the conversation: a reply would bring it back with nothing else in it.
-      if (!numbered.some(({ n }) => n === request.n)) return done("skipped");
+      // The answer stays pending, for if they undo that.
+      if (!numbered.some(({ n }) => n === request.n)) {
+        gone.add(conversation);
+        return true;
+      }
       // An agent turn after the request (an earlier write whose bookkeeping was lost) answers it.
       if (after.some(({ turn }) => agent(turn))) return done("written");
       // A newer owner turn is answered instead, with this one as context.
@@ -381,7 +386,10 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
     const key = keyOf(turn);
     let result = await o.results.get(key);
     if (result) result = checkedProposalResult(result);
-    if (result?.reply && result.reply.state !== "pending") return true;
+    // An answer that was written but isn't there went with a conversation that was deleted while
+    // it was on its way, and has since been brought back without it.
+    const lost = result?.reply?.state === "written" && numbered.at(-1)?.n === request.n;
+    if (result?.reply && result.reply.state !== "pending" && !lost) return true;
     if (spent(key, o.now())) {
       attempt.spent = true;
       return true;
@@ -539,7 +547,7 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
     const kept = numbered.length === 0 || newest?.n === newestListed;
     settled.set(conversation, {
       ...seen,
-      newest: kept && !attempt.spent ? newestListed : Number.NaN,
+      newest: kept && !attempt.spent && !gone.delete(conversation) ? newestListed : Number.NaN,
     });
     return true;
   }
@@ -679,10 +687,13 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
       // Durable before any proposal, audit record or turn escapes, as for an ordinary answer.
       await o.results.put(key, result);
     }
-    // Stopped or deleted while the model ran: nothing is asked of the owner either.
-    if (!(await o.running())) return "waiting";
-    if (!(await o.workspace.turns(conversation)).some(({ url }) => url === question))
+    // Stopped or deleted while the model ran: nothing is asked of the owner either. The calls that
+    // were made are audited all the same.
+    const stopped = !(await o.running());
+    if (stopped || !(await o.workspace.turns(conversation)).some(({ url }) => url === question)) {
+      await o.recordCalls(result.calls, task);
       return "waiting";
+    }
     const published = await o.publish(key, result, task);
     return (await writeRepeat(repeat, key, result, published)) ? "answered" : "waiting";
   }
