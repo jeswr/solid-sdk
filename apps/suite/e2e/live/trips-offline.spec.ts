@@ -2,17 +2,19 @@
 // Trips at the airport: the pod can't be reached, and the bookings are needed all the same.
 
 import { type Page, test } from "@playwright/test";
-import { BROWSER_ARGS } from "./origins";
+import { BROWSER_ARGS, LIVE_BROWSER } from "./origins";
 import { expect, pageErrors, type SignedIn, settled, signedIn } from "./people";
 
-test.use({
-  launchOptions: {
-    ...(process.env.SUITE_E2E_CHROMIUM && { executablePath: process.env.SUITE_E2E_CHROMIUM }),
-    // The browser takes an offline worker only from a certificate it trusts, whatever a page may
-    // ignore, and the test server signs its own.
-    args: [...BROWSER_ARGS, "--ignore-certificate-errors"],
-  },
-});
+// Only Chromium knows these: the others keep what the configuration says.
+if (LIVE_BROWSER === "chromium")
+  test.use({
+    launchOptions: {
+      ...(process.env.SUITE_E2E_CHROMIUM && { executablePath: process.env.SUITE_E2E_CHROMIUM }),
+      // The browser takes an offline worker only from a certificate it trusts, whatever a page may
+      // ignore, and the test server signs its own.
+      args: [...BROWSER_ARGS, "--ignore-certificate-errors"],
+    },
+  });
 test.afterEach(() => expect(pageErrors.splice(0)).toEqual([]));
 
 let ana: SignedIn;
