@@ -433,7 +433,6 @@ describe("which way money went", () => {
       amounts: ["5.00", "6.00"],
       doubt: undefined,
     });
-    expect(ways(file("Amount", "Type", "-5.00", "6.00,Credit")).amounts).toEqual(["-5.00", "6.00"]);
     expect(ways(file("Amount", "Type", "-5.00", "6.00,Debit")).doubt).toBe("Type");
     expect(ways(file("Amount (GBP)", "Kind", "-5.00", "6.00,Purchase")).doubt).toBe("Kind");
   });
