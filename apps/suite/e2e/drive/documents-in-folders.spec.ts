@@ -115,6 +115,12 @@ test("a new document in a shared folder offers a choice and does not grant acces
   const share = page.getByRole("dialog", { name: /Share The secret route/ });
   await expect(share).toBeVisible();
   await expect(share.getByText("Bob Meadow")).toHaveCount(0);
+  const picker = share.getByRole("combobox", { name: "Add people", exact: true });
+  await picker.fill("bob");
+  await expect(share.getByRole("option")).toHaveCount(1);
+  await picker.press("Enter");
+  await expect(share.getByRole("list", { name: "Selected people" })).toContainText("Bob Meadow");
+  await expect(share.getByRole("alert")).toHaveCount(0);
 });
 
 test("a document is filed in a folder, renamed there, and taken out again", async ({ page }) => {

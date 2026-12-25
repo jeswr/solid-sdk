@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
@@ -352,8 +353,12 @@ export function PeoplePicker({
       !!result.person.emails &&
       unable.some(({ emails }) => emails?.some((email) => email.toLowerCase() === sought));
     if (result.valid && !shared) return add(result.person);
-    const only = options.length === 1 ? options[0]?.without : undefined;
-    if (only) return explain(only);
+    const only = options.length === 1 ? options[0] : undefined;
+    if (only?.without) return explain(only.without);
+    // Enter on a typed name can take its one visible match. If a highlighted
+    // person just disappeared during a profile update, never substitute another.
+    if (only?.person && expanded && activeKey === null && !result.valid && result.code === "noContact")
+      return add(only.person);
     const code = result.valid ? "choosePerson" : result.code;
     const several = code === "chooseContact" || options.length > 0;
     const listed = code === "noContact" || code === "noEmail";
