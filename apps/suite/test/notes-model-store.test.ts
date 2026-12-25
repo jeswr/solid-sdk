@@ -320,6 +320,26 @@ describe("notes store", () => {
     expect(s.calls).toHaveLength(1);
   });
 
+  it("lists notes from a server that writes their size as text, and reads each once", async () => {
+    // Community Solid Server does. The size counts only once a note is over a minute old.
+    const s = await fixture();
+    const note = await s.store.create({ title: "Shop", body: "<p>Milk</p>" });
+    const listing = `<${ROOT}> <http://www.w3.org/ns/ldp#contains> <${note.url}>.
+<${note.url}> <http://purl.org/dc/terms/modified>
+    "2020-01-01T00:00:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime>;
+  <http://www.w3.org/ns/posix/stat#size> "1046".`;
+    let reads = 0;
+    s.intercept(async (url) => {
+      if (url === note.url) reads++;
+      return url === ROOT
+        ? new Response(listing, { headers: { "content-type": "text/turtle" } })
+        : undefined;
+    });
+    expect((await s.store.list("active")).map(({ title }) => title)).toEqual(["Shop"]);
+    expect((await s.store.list("active")).map(({ title }) => title)).toEqual(["Shop"]);
+    expect(reads).toBe(1);
+  });
+
   it("keeps both changes when a note was changed elsewhere, unless they are to the same words", async () => {
     const s = await fixture();
     const start = await s.store.create({ title: "Shop", body: "<p>Milk</p>", labels: ["home"] });

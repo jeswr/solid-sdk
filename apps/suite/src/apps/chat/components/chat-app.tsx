@@ -39,7 +39,7 @@ import {
   useRoom,
   useRooms,
 } from "../state/chat-context";
-import { unreachable } from "../state/remembered";
+import { subscribeRemembered, unreachable } from "../state/remembered";
 import { searchItems } from "../state/search-items";
 import { useChatPreferences } from "../state/settings";
 import { useArrivals } from "./arrival";
@@ -242,11 +242,24 @@ function HeaderSearch() {
   const { client, session, remote, blocked } = useChat();
   const hidden = useHiddenRoom();
   const [found, setFound] = useState<{ client: ChatClient; items: LocalSearchItem[] }>();
-  useSearchFocus(() => {
+  const gather = () => {
     const items = searchItems(client, remote, hidden, blocked.ids);
     if (items) setFound({ client, items });
     return !!items;
+  };
+  useSearchFocus(gather);
+  const latest = useRef(gather);
+  useEffect(() => {
+    latest.current = gather;
   });
+  // What Chat reads while someone is in the box is found too, such as a message sent just before.
+  useEffect(
+    () =>
+      subscribeRemembered(() => {
+        if (document.activeElement?.matches("input[data-global-search]")) latest.current();
+      }),
+    [],
+  );
   useAppSearchItems(session.webId, "chat", found?.client === client ? found.items : undefined);
   return null;
 }

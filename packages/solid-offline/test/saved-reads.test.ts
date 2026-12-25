@@ -829,7 +829,28 @@ it('drops the shared copy when reading back finds a refusal', async () => {
   await vi.waitFor(async () => {
     await vi.advanceTimersByTimeAsync(READ_BACK_MS);
     expect(await h.shared()).toEqual([]);
+    // The check of the shared copy finds it too: wait for the reading back as well.
+    const heads = (await h.rows()).filter(({ method }) => method === 'HEAD');
+    expect(heads.map(({ status }) => status)).toEqual([403]);
   });
+});
+
+it('keeps an answer to be read back when the network fails at that moment', async () => {
+  const h = phone();
+  h.pod.set(url, { body: 'old' });
+  const cache = h.open();
+  await cache.fetch(url, fresh);
+  await h.kept(1);
+  await cache.fetch(url, { method: 'PUT', body: 'new' });
+  await vi.waitFor(async () => expect((await h.rows())[0]?.due).toBe(true));
+  h.fetch.mockClear();
+  h.fetch.mockRejectedValue(new TypeError('Load failed'));
+  await vi.waitFor(async () => {
+    await vi.advanceTimersByTimeAsync(READ_BACK_MS);
+    expect(h.fetch).toHaveBeenCalled();
+  });
+  await vi.waitFor(() => expect(h.fetch.mock.settledResults[0]?.type).toBe('rejected'));
+  expect((await h.rows())[0]).toMatchObject({ due: true, status: 200 });
 });
 
 it('hears of what a closed app was still saving, and rests until something is tried again', async () => {

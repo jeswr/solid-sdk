@@ -97,6 +97,7 @@ export function ImportScreen() {
   const [mapping, setMapping] = useState<Mapping>();
   /** A column of a bank's file that may say which way money went. */
   const [unclear, setUnclear] = useState<string>();
+  const [bySign, setBySign] = useState(false);
   const [options, setOptions] = useState<CsvOptions>({
     columns: { date: 0, description: 1, amount: 2 },
   });
@@ -173,6 +174,7 @@ export function ImportScreen() {
     );
     return () => {
       setAnswers(given);
+      setBySign(found.bySign === true);
       if (found.kind === "bank") {
         setBank(found.statement);
         setUnclear(found.unclear);
@@ -213,6 +215,7 @@ export function ImportScreen() {
       setMapping(undefined);
       setBank(undefined);
       setUnclear(undefined);
+      setBySign(false);
       cantRead(failure, file.source, id);
     } finally {
       if (request === generation.current) setBusy(false);
@@ -248,6 +251,7 @@ export function ImportScreen() {
     setMapping(undefined);
     setBank(undefined);
     setUnclear(undefined);
+    setBySign(false);
     setPartKey(undefined);
     setMatching(false);
     setBusy(true);
@@ -357,10 +361,22 @@ export function ImportScreen() {
   );
   const signHint = unclear !== undefined && (
     <p className="mon-hint">
-      “{unclear}” may say which payments are money in and which are money out. Check that they come
-      in the right way round.
+      {unclear ? `“${unclear}”` : "A column without a name"} may say which payments are money in and
+      which are money out. Check that they come in the right way round.
     </p>
   );
+  const received = rows.filter(({ row }) => !row.amount.startsWith("-")).length;
+  // Card statements often count spending as positive, and nothing in the file tells.
+  const cardHint = bySign &&
+    unclear === undefined &&
+    !options.flip &&
+    received * 2 >= rows.length && (
+      <p className="mon-hint">
+        {received === 1 ? "1 row comes" : `${received.toLocaleString()} rows come`} in as money
+        received. If those are payments you made, tick “Money in and money out are the wrong way
+        round”.
+      </p>
+    );
   const unsorted = rows.filter((row) => row.include && !row.category).length;
   /** What was just imported and still has no category, as the ledger has it now. */
   const imported = new Set(made?.transactions.map((row) => row.id));
@@ -768,6 +784,7 @@ export function ImportScreen() {
             )}
             {!recover && transferHint}
             {!recover && signHint}
+            {!recover && cardHint}
             {bank && bank.skipped > 0 && (
               <p className="mon-hint">
                 {bank.skipped === 1 ? "1 line was" : `${bank.skipped.toLocaleString()} lines were`}{" "}

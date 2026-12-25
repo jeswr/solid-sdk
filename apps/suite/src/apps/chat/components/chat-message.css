@@ -138,8 +138,11 @@
   font-size: var(--text-xs);
   line-height: var(--lh-xs);
 }
+/* As wide as the ticks that take its place, so that nothing moves under a finger just then. */
 .chat-delivery {
   display: inline-flex;
+  justify-content: center;
+  width: 14px;
 }
 .chat-message:focus-visible .chat-bubble,
 .chat-message[data-highlighted] .chat-bubble {

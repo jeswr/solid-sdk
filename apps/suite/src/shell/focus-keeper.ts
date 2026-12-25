@@ -106,6 +106,16 @@ function elementBefore(node: Node | null): Element | null {
   return at;
 }
 
+/** What this gave focus to, until the person presses a key or a button. */
+let given: Element | undefined;
+/**
+ * Whether the person has put focus somewhere themselves. An app that has a better place, but had to
+ * wait for its data to show it, may take focus as long as they haven't.
+ */
+export function movedOn(): boolean {
+  return !nothingFocused() && document.activeElement !== given;
+}
+
 export function keepFocus(): () => void {
   let places: Place[] = [];
   /** The pages that led here, for telling a return from a first visit. */
@@ -133,6 +143,7 @@ export function keepFocus(): () => void {
     if (!usable(el) || (input === "touch" && el.matches(TYPED))) return false;
     el.focus({ preventScroll: true });
     if (document.activeElement !== el) return false;
+    given = el;
     if (scroll) el.scrollIntoView?.({ block: "nearest" });
     return true;
   };
@@ -448,7 +459,7 @@ export function keepFocus(): () => void {
     if (opener?.el.isConnected) opener.later = address();
   };
   const onPointerDown = (event: PointerEvent) => {
-    fellBack = undefined;
+    fellBack = given = undefined;
     stillHere();
     input = event.pointerType === "touch" ? "touch" : "mouse";
     following = false;
@@ -462,7 +473,7 @@ export function keepFocus(): () => void {
     popped = address();
   };
   const onKeyDown = ({ key }: KeyboardEvent) => {
-    fellBack = undefined;
+    fellBack = given = undefined;
     stillHere();
     // Page Down scrolls on, as a wheel does.
     input = key.startsWith("Page") ? "mouse" : "key";
@@ -496,7 +507,7 @@ export function keepFocus(): () => void {
   return () => {
     clearTimeout(timer);
     clearTimeout(leaving);
-    moved = undefined;
+    moved = given = undefined;
     observer.disconnect();
     document.removeEventListener("focusin", onFocusIn, true);
     document.removeEventListener("pointerdown", onPointerDown, true);

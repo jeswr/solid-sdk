@@ -11,9 +11,9 @@ import {
   type ImportedTransaction,
   importCsv,
   importOfx,
-  isDebit,
   isMarker,
   parseCsv,
+  saysOut,
   sniffDateFormat,
   sniffDelimiter,
 } from "../import";
@@ -32,14 +32,6 @@ export function detectFormat(name: string, text: string): "csv" | "ofx" {
 /** An amount that says itself which way it went. */
 const isNegative = (value: string) => /^\(|[-−]|dr\.?$/i.test(value.trim());
 export const hasSigns = (values: readonly string[]) => values.some(isNegative);
-const OUTWARDS = /\b(debit(s|ed)?|withdraw(als?|n)|dr|(paid|money) out)\b/i;
-const INWARDS = /\b(credit(s|ed)?|deposit(s|ed)?|cr|(paid|money) in)\b/i;
-/** Whether a cell's words say that money went out, if they say anything. */
-function saysOut(value: string): boolean | undefined {
-  if (isMarker(value)) return isDebit(value);
-  const out = OUTWARDS.test(value);
-  return out === INWARDS.test(value) ? undefined : out;
-}
 /** How the signs that amounts have, if any, go with the words beside them. */
 export function signsBeside(says: readonly string[], amounts: readonly string[]) {
   if (!hasSigns(amounts)) return "none";
@@ -63,6 +55,7 @@ export const cellsOf = (rows: readonly string[][], at: number) =>
 function directions(
   rows: readonly string[][],
   amount: number,
+  description: number,
 ): {
   readonly marker?: number;
   readonly unclear?: number;
@@ -83,12 +76,19 @@ function directions(
       ways: new Set(column.says.map(saysOut).filter((out) => out !== undefined)).size,
       signs: signsBeside(column.says, amounts),
     }));
-  const marked = all.filter(({ says }) => says.length > 0 && says.every(isMarker));
+  // The words of a description are about the payment, not about the row.
+  const marked = all.filter(
+    ({ at, says }) =>
+      says.length > 0 &&
+      says.every((value) => (at === description ? isMarker(value) : saysOut(value) !== undefined)),
+  );
   // Only one with both words tells payments apart. One word on every row can be the card's kind.
   const both = marked.filter(({ ways }) => ways > 1);
   const [first] = both;
   if (first) {
-    const sure = both.length === 1 && ["none", "with"].includes(first.signs);
+    // Direct debits and credits can still be kinds of payment, but not if the signs say the same.
+    const plain = first.signs === "with" || (first.signs === "none" && first.says.every(isMarker));
+    const sure = both.length === 1 && plain;
     return { marker: first.at, tells: true, ...(!sure && { unclear: first.at }) };
   }
   if (hasSigns(amounts)) {
@@ -96,7 +96,7 @@ function directions(
     const unclear = against.find(({ ways }) => ways > 1);
     if (unclear) return { unclear: unclear.at, twoWay: true };
     // Spending counted as positive, or only the kind of the card.
-    const every = marked.find(({ signs }) => signs === "against");
+    const every = marked.find(({ signs, says }) => signs === "against" && says.every(isMarker));
     if (every) return { unclear: every.at };
     return against[0] ? { doubted: against[0].at } : {};
   }
@@ -127,7 +127,7 @@ export function suggestMapping(text: string) {
     tells = false,
     twoWay = false,
     doubted = unclear,
-  } = directions(rows, hasHeader ? amount : -1);
+  } = directions(rows, hasHeader ? amount : -1, description);
   const columns = !hasHeader
     ? { date: 0, description: 1, amount: 2 }
     : {

@@ -11,6 +11,7 @@ import { wacAllowOf } from "@jeswr/storage-client";
 import { NamedNodeAs, NamedNodeFrom, SetFrom } from "@rdfjs/wrapper";
 import { AclResource, Container } from "@solid/object";
 import { DataFactory, Store } from "n3";
+import { listedSize } from "../../../../lib/listed-size";
 import { mapConcurrent } from "../../../../lib/parallel";
 import { wacView } from "../../../../lib/wac-view";
 import { wacOnlyFetch } from "../../../../shell/share/verified-wac-adapter";
@@ -286,7 +287,8 @@ export class NotesStore {
         const url = child.id;
         const modified = child.modified?.getTime() ?? Number.NaN;
         // Without a time in the listing, nothing says whether the note changed.
-        const stamp = modified < settled ? JSON.stringify([modified, child.size ?? null]) : "";
+        const stamp =
+          modified < settled ? JSON.stringify([modified, listedSize(child) ?? null]) : "";
         const copy = known.get(url);
         // Also when it is not read now: the open note is, and is compared with this.
         if (copy && !this.seen.has(url)) this.seen.set(url, copy.note);

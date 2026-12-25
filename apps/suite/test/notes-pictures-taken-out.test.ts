@@ -281,7 +281,7 @@ it("knows when a list leaves out a note that couldn't be read", async () => {
   await stray.list("active");
   expect(stray.incomplete).toBe(1);
   at.setHook(() => undefined);
-  await stray.deleteLabel("None");
+  await stray.deleteLabelEverywhere("None");
   expect(stray.incomplete).toBe(1);
   at.setHook((call) =>
     call.url === `${POD}notes/` ? new Response(null, { status: 404 }) : undefined,

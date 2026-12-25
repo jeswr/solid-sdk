@@ -121,7 +121,14 @@ const OUT = /^(d|dr|db|dbit|debit|withdrawal|out|money out)\.?$/i;
 const IN = /^(c|cr|crdt|credit|deposit|in|money in)\.?$/i;
 /** Whether a cell says that its row's amount is a debit or a credit. */
 export const isMarker = (value: string) => OUT.test(value) || IN.test(value);
-export const isDebit = (value: string) => OUT.test(value);
+const OUTWARDS = /\b(debit(s|ed)?|withdraw(als?|n)|dr|(paid|money) out)\b/i;
+const INWARDS = /\b(credit(s|ed)?|deposit(s|ed)?|cr|(paid|money) in)\b/i;
+/** Whether a cell's words, "Direct Debit" for one, say that money went out, if they say anything. */
+export function saysOut(value: string): boolean | undefined {
+  if (isMarker(value)) return OUT.test(value);
+  const out = OUTWARDS.test(value);
+  return out === INWARDS.test(value) ? undefined : out;
+}
 /** Fail atomically on malformed rows, mappings or ambiguous dates. Only `options.only` leaves rows out. */
 export function importCsv(text: string, options: CsvOptions): ImportedTransaction[] {
   const rows = parseCsv(text, options.delimiter ?? sniffDelimiter(text));
@@ -179,11 +186,11 @@ export function importCsv(text: string, options: CsvOptions): ImportedTransactio
     if (amountIndex !== undefined) {
       amount = parseAmount(cell(amountIndex), separator);
       if (markerIndex !== undefined) {
-        const marker = cell(markerIndex);
-        if (!isMarker(marker)) throw new Error("Expected debit or credit beside each amount");
+        const out = saysOut(cell(markerIndex));
+        if (out === undefined) throw new Error("Expected debit or credit beside each amount");
         // Some banks give a debit its minus as well.
         const size = amount.replace("-", "");
-        amount = OUT.test(marker) && size !== "0" ? `-${size}` : size;
+        amount = out && size !== "0" ? `-${size}` : size;
       }
     } else {
       const debit = debitIndex === undefined ? "" : cell(debitIndex);
