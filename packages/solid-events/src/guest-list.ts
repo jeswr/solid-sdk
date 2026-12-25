@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 /**
  * The guest list that people who open an event by its link can see. It is one public document that
  * the organiser writes beside the invitation: each guest's name and answer, as schema:RsvpAction,
@@ -9,7 +10,7 @@
 import { fetchRdf } from "@jeswr/fetch-rdf";
 import type { DataFactory, DatasetCore } from "@rdfjs/types";
 import { entities, eventDocumentUrl, RDF, RSVP_RESPONSE, type RsvpData } from "./model.js";
-import { dayDate, dayKey, eventDates, repeatOf, repliesOn } from "./repeat.js";
+import { dayDate, dayKey, eventDates, lastDate, repeatOf, repliesOn } from "./repeat.js";
 import { type Reply, summariseRsvps } from "./summary.js";
 
 const LIST_NAME = "guest-list.ttl";
@@ -66,7 +67,7 @@ export const sameGuests = (a: readonly ListedGuest[], b: readonly ListedGuest[])
 };
 
 /** What the list says, from the replies: everyone's latest answer, if it was sent after the list
- * was opened. When the event repeats, that is said for each of its next dates. */
+ * was opened. When the event repeats, that is said for each of its next dates, or its last. */
 export function listedGuests(
   replies: readonly Reply[],
   event: Parameters<typeof summariseRsvps>[1] & Partial<Parameters<typeof eventDates>[0]>,
@@ -86,9 +87,12 @@ export function listedGuests(
   };
   const timing = event as Parameters<typeof eventDates>[0];
   if (!repeatOf(timing)) return listed(replies, MAX_LISTED);
-  return eventDates(timing, { from: now, most: LISTED_DATES }).flatMap(({ day }) =>
-    listed(repliesOn(replies, day), MAX_LISTED_A_DATE, day),
-  );
+  const dates = eventDates(timing, { from: now, most: LISTED_DATES });
+  if (!dates.length) {
+    const last = lastDate(timing);
+    if (last) dates.push(last);
+  }
+  return dates.flatMap(({ day }) => listed(repliesOn(replies, day), MAX_LISTED_A_DATE, day));
 }
 
 /** The document, through the generated accessors: each guest is an RsvpAction that says its

@@ -53,8 +53,9 @@ as an `xsd:date` and given in the data as midnight UTC of that day, so a reply t
 - `repeatRule` writes a rule and `repeatOf` reads one. It understands `FREQ=DAILY`, `WEEKLY` or `MONTHLY` with
   `INTERVAL` (up to 99), `COUNT` (up to 730) or `UNTIL` (UTC, inclusive), and for a month `BYDAY` with one numbered weekday that
   the first date is on, such as `2TU` or `-1FR`. An event with any other rule, or a time zone that the device doesn't know, is shown as its first date only.
-- `eventDates(event, { from, most, skipped })` lists dates, `nextDate` gives the one that is on or comes next, and `currentDate`
-  gives the event as it is on that one, or on its last. `onDate` gives the event as it is on a given date. Each date keeps the
+- `eventDates(event, { from, most, skipped })` lists dates. `nextDate` gives the one that is on or comes next.
+  `lastDate` finds the last date, leaving out those called off unless given `{ skipped: true }`.
+  `currentDate` gives the event as it is on its next date, or on its last. `onDate` gives the event as it is on a given date. Each date keeps the
   clock time, the length and the reply deadline of the first. A time that the clocks skip moves on by as much as they do; one that comes twice is the first.
 - A month without the day (the 31st) has no date. `COUNT` includes dates that are skipped.
 - No event is followed for more than 20,000 dates, or past the year 9998.
@@ -236,8 +237,8 @@ link. It is off unless asked for. `events/<id>/guest-list.ttl` is then a public,
 the organiser's app writes: `dct:created`, and one `schema:RsvpAction` for each guest with the event
 (`schema:object`), the answer and a name. It has no WebID, email address, note, number of extra guests, reply
 address or time of an answer. When the event repeats, the list says who comes on each of its next four dates (at most 300
-guests each), and an entry also has the day it is about (`ev:onDate`, `day` in `ListedGuest`); an event that doesn't
-repeat lists at most 500. A name that looks like an address is left out (`publicName`). It uses the generated
+guests each), or the last date that went ahead when the series is over. Each entry has the day it is about
+(`ev:onDate`, `day` in `ListedGuest`). An event that doesn't repeat lists at most 500. A name that looks like an address is left out (`publicName`). It uses the generated
 accessors and no terms of its own. Terms are made with the `factory` option (an RDF/JS `DataFactory`, such as n3's);
 without one there are no such lists, and a requested one is stored hidden.
 

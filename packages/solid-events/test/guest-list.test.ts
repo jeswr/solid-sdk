@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 // The guest list that people with an event's link can see, on the memory pod through the real
 // pod-access code.
 import { createRequire } from "node:module";
@@ -218,8 +219,35 @@ describe("what the list of an event that repeats says", () => {
     const again = reply({ guestKey: "one", onDate: dayDate("2027-01-07") });
     expect(on([before, again])).toEqual([{ name: "Cleo", response: yes, day: "2027-01-07" }]);
   });
-  it("has nobody once every date is over", () => {
-    expect(on([reply()], { repeats: "FREQ=WEEKLY;COUNT=1" })).toEqual([]);
+  it("shows the last date once every date is over, with nobody from another date", () => {
+    const one = { repeats: "FREQ=WEEKLY;COUNT=1" };
+    expect(on([reply()], one)).toEqual([{ name: "Cleo", response: yes, day: "2026-12-31" }]);
+    expect(on([reply({ onDate: dayDate("2027-01-07") })], one)).toEqual([]);
+    expect(on([reply()], { ...one, skippedDates: [dayDate("2026-12-31")] })).toEqual([]);
+  });
+  it("uses the last date that went ahead in the host's zone and the newest answer for it", () => {
+    const last = "2027-01-08";
+    expect(
+      on(
+        [
+          reply({ guestKey: "a" }),
+          reply({
+            guestKey: "a",
+            onDate: dayDate(last),
+            repliedAt: new Date(+SINCE + 2000),
+            response: no,
+          }),
+          reply({ guestKey: "b", onDate: dayDate("2027-01-15") }),
+          reply({ guestKey: "c", receivedAt: SINCE }),
+        ],
+        {
+          repeats: "FREQ=WEEKLY;COUNT=3",
+          timeZone: "Pacific/Auckland",
+          skippedDates: [dayDate("2027-01-15")],
+        },
+        new Date("2028-01-01"),
+      ),
+    ).toEqual([{ name: "Cleo", response: no, day: last }]);
   });
   it("is as for one that doesn't repeat when the rule isn't understood", () => {
     expect(on([reply()], { repeats: "FREQ=YEARLY" })).toEqual([{ name: "Cleo", response: yes }]);

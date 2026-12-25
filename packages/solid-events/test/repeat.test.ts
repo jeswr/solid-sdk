@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import { describe, expect, it } from "vitest";
 import {
   currentDate,
@@ -6,6 +7,7 @@ import {
   dayKey,
   type EventData,
   eventDates,
+  lastDate,
   MAX_REPEATS,
   nextDate,
   onDate,
@@ -49,6 +51,13 @@ const quickly = <Result>(work: () => Result): Result => {
   expect(performance.now() - began).toBeLessThan(500);
   return result;
 };
+
+it("finds the last actual date without expanding every occurrence", () => {
+  const many = event({ repeats: "FREQ=DAILY;COUNT=730", skippedDates: [dayDate("2029-01-05")] });
+  expect(quickly(() => lastDate(many))?.day).toBe("2029-01-04");
+  expect(lastDate(many, { skipped: true })).toMatchObject({ day: "2029-01-05", skipped: true });
+  expect(lastDate(single())).toEqual(eventDates(single())[0]);
+});
 
 describe("rules", () => {
   it.each<[string, Repeat, string, string[]]>([

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 /**
  * Events that repeat. One document holds them all: it says when the first date is, how it repeats
  * (an iCalendar rule), by which time zone's clock, and which days are left out. Every date is known
@@ -260,6 +261,17 @@ export function eventDates(
 export const nextDate = (event: Timing, now = new Date()): EventDate | undefined =>
   eventDates(event, { from: now, most: 1 })[0];
 
+/** The last date, ignoring called-off dates unless asked for. Only that date needs to be
+ * converted from the event's local clock to an instant. */
+export function lastDate(event: Timing, { skipped = false } = {}): EventDate | undefined {
+  const repeat = repeatOf(event);
+  if (!repeat) return eventDates(event)[0];
+  const left = new Set(event.skippedDates?.map(dayKey));
+  let last: { day: string; wall: number } | undefined;
+  for (const each of daysOf(event, repeat)) if (skipped || !left.has(each.day)) last = each;
+  return last && { ...dateAt(event, last), skipped: left.has(last.day) };
+}
+
 /** The event as it is on one of its dates. */
 export function onDate<Event extends Timing>(event: Event, date: EventDate): Event {
   const { endDate: _end, rsvpDeadline: _deadline, ...rest } = event;
@@ -272,14 +284,9 @@ export function onDate<Event extends Timing>(event: Event, date: EventDate): Eve
 }
 /** The event on the date that is on or comes next, or on its last when all are over. */
 export function currentDate<Event extends Timing>(event: Event, now = new Date()): Event {
-  const repeat = repeatOf(event);
-  if (!repeat) return event;
-  const next = nextDate(event, now);
-  if (next) return onDate(event, next);
-  const left = new Set(event.skippedDates?.map(dayKey));
-  let last: { day: string; wall: number } | undefined;
-  for (const each of daysOf(event, repeat)) if (!left.has(each.day)) last = each;
-  return last ? onDate(event, { ...dateAt(event, last), skipped: false }) : event;
+  if (!repeatOf(event)) return event;
+  const date = nextDate(event, now) ?? lastDate(event);
+  return date ? onDate(event, date) : event;
 }
 
 /** The replies that count for one date: those about every date, and those about this one. The
