@@ -572,3 +572,39 @@ test("monthly review links to a shortfall, then to just the payments left out of
   await expect(rows(page)).toHaveCount(4);
   await noSidewaysScroll(page);
 });
+test("an assignment lost to a concurrent change can be restored, retried and undone", async ({
+  page,
+}) => {
+  await openMoney(page, "/money/budget");
+  const amount = page.getByRole("textbox", { name: "Assigned to Fun (GBP)" });
+  await expect(amount).toHaveValue("80.00");
+  await amount.fill("27.4");
+  // Simulate another client clearing this month's plan on this test's private demo pod.
+  await page.evaluate(async () => {
+    const pod = window.__suiteDemoPod;
+    if (!pod) throw new Error("Missing demo pod");
+    const url = new URL("money/budgets/2026-11.ttl", pod.root).href;
+    const etag = (await pod.fetch(url)).headers.get("etag");
+    if (!etag) throw new Error("No demo budget");
+    const removed = await pod.fetch(url, { method: "DELETE", headers: { "if-match": etag } });
+    if (!removed.ok) throw new Error("Could not clear the demo budget");
+  });
+  await amount.press("Enter");
+  const restore = page.getByRole("button", { name: "Restore 27.4 for Fun (GBP)" });
+  await expect(restore).toBeVisible();
+  await expect(amount).toHaveValue("0.00");
+  await noSidewaysScroll(page);
+  await restore.press("Enter");
+  await expect(amount).toBeFocused();
+  await expect(amount).toHaveValue("27.4");
+  await amount.press("Enter");
+  const undo = page.getByRole("button", { name: "Undo assignment for Fun (GBP)" });
+  await expect(undo).toBeEnabled();
+  await expect(amount).toHaveValue("27.40");
+  await undo.press("Enter");
+  await saved(page);
+  await expect(amount).toHaveValue("0.00");
+  await page.reload();
+  await expect(amount).toHaveValue("0.00");
+  await noSidewaysScroll(page);
+});

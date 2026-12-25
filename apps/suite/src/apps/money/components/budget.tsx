@@ -4,7 +4,7 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
-import { Button, EmptyState, ErrorState, IconButton, Input } from "@jeswr/suite-ui";
+import { Button, EmptyState, ErrorState, IconButton } from "@jeswr/suite-ui";
 import {
   ArrowLeftRight,
   ChevronLeft,
@@ -13,16 +13,15 @@ import {
   Plus,
   TriangleAlert,
 } from "lucide-react";
-import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { type ReactNode, useMemo, useState } from "react";
+import { ShellLink as Link, useShellNavigate } from "@/shell/shell-link";
 import {
   type Allocation,
   money as amountOf,
   type CurrencyBudget,
   type Envelope as EnvelopeRow,
   formatMoney,
-  parseMoney,
 } from "../lib/budget";
 import { isOpen } from "../lib/data/accounts";
 import {
@@ -37,10 +36,11 @@ import { reportCurrencies, reportRows } from "../lib/data/reports";
 import { type Category, type CategoryNode, categoryTree } from "../lib/model";
 import { useIncompleteFigures, useMoney } from "../state/money-context";
 import { useAddTransaction } from "./add-transaction";
+import { AssignmentInput, assignedId } from "./budget-assignment";
 import { progressFor, TargetControl, TargetDialog, type TargetEdit } from "./budget-target";
 import { CategoryIcon, categoryLook } from "./category-look";
 import { monthTitle } from "./format";
-import { Amount, amountText, typedAmount } from "./money-forms";
+import { Amount, amountText } from "./money-forms";
 import { focusMoneyHeading, IncompleteNotice, WithheldBalance } from "./money-states";
 import { MoveMoney } from "./move-money";
 import { useNewCategories } from "./new-categories";
@@ -52,9 +52,6 @@ function adjacent(month: string, offset: number) {
   return date.toISOString().slice(0, 7);
 }
 const decimal = (currency: string, minor: number) => formatMoney(amountOf(currency, minor));
-const assignedId = (currency: string, category: Category) =>
-  `mon-assigned-${currency}-${encodeURIComponent(category.id)}`;
-
 function useBudget(month: string) {
   const state = useMoney();
   return useMemo(() => {
@@ -83,112 +80,6 @@ function useBudget(month: string) {
     state.today,
     month,
   ]);
-}
-
-function AssignmentInput({
-  category,
-  currency,
-  month,
-  assigned,
-}: {
-  category: Category;
-  currency: string;
-  month: string;
-  assigned: number;
-}) {
-  const state = useMoney();
-  const id = assignedId(currency, category);
-  const [draft, setDraft] = useState(decimal(currency, assigned));
-  const [error, setError] = useState("");
-  const focused = useRef(false);
-  const editGeneration = useRef(0);
-  const before = useRef<readonly Allocation[]>([]);
-  useEffect(() => {
-    if (!focused.current) setDraft(decimal(currency, assigned));
-  }, [assigned, currency]);
-  const save = () => {
-    focused.current = false;
-    let amount: Allocation["amount"];
-    try {
-      const read = typedAmount(currency, draft.trim() || "0", {
-        known: decimal(currency, assigned),
-        anySign: true,
-      });
-      if (read.message !== undefined) return setError(read.message);
-      amount = parseMoney(currency, read.value);
-    } catch {
-      setError(`Enter an exact amount in ${currency}.`);
-      return;
-    }
-    setError("");
-    if (amount.minor === (before.current[0]?.amount.minor ?? 0)) {
-      setDraft(decimal(currency, assigned));
-      return;
-    }
-    const changes = [{ categoryId: category.id, amount }];
-    const expected = before.current;
-    const attempt = ++editGeneration.current;
-    void state
-      .mutate(
-        () => saveBudgetAssignments(state.session, month, changes, expected),
-        (snapshot) => ({
-          ...snapshot,
-          budgets: withAssignments(snapshot.budgets, month, changes),
-        }),
-      )
-      .then((success) => {
-        if (!success && attempt === editGeneration.current)
-          setError("Couldn't save this assignment. Review the refreshed amount and try again.");
-      });
-  };
-  return (
-    <div className="mon-budget-input">
-      <Input
-        id={id}
-        aria-label={`Assigned to ${category.label} (${currency})`}
-        inputMode="decimal"
-        value={draft}
-        aria-invalid={!!error}
-        aria-describedby={error ? `${id}-error` : undefined}
-        onFocus={() => {
-          ++editGeneration.current;
-          focused.current = true;
-          before.current =
-            state.budgets
-              .find((file) => file.month === month)
-              ?.assignments.filter(
-                (row) => row.categoryId === category.id && row.amount.currency === currency,
-              ) ?? [];
-        }}
-        onChange={(event) => {
-          ++editGeneration.current;
-          setDraft(event.target.value);
-          setError("");
-        }}
-        onBlur={() => {
-          if (focused.current) save();
-        }}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") {
-            event.preventDefault();
-            event.currentTarget.blur();
-          }
-          if (event.key === "Escape") {
-            event.preventDefault();
-            focused.current = false;
-            setError("");
-            setDraft(decimal(currency, assigned));
-            event.currentTarget.blur();
-          }
-        }}
-      />
-      {error && (
-        <span id={`${id}-error`} className="mon-rules-error" role="alert">
-          {error}
-        </span>
-      )}
-    </div>
-  );
 }
 
 type Row = { readonly category: Category; readonly children: number };
@@ -457,7 +348,7 @@ export function BudgetScreen() {
   // Amounts available to spend are balance-like: withhold them, as balances are, while partial.
   const withheld = useIncompleteFigures().budgets;
   const params = useSearchParams();
-  const router = useRouter();
+  const navigate = useShellNavigate();
   const selected = params.get("m");
   const bounds = budgetMonthBounds(state.budgets, state.transactions, state.today.slice(0, 7));
   const accepted =
@@ -515,7 +406,7 @@ export function BudgetScreen() {
             label="Previous month"
             variant="outline"
             disabled={month <= bounds.min}
-            onClick={() => router.push(`/money/budget?m=${adjacent(month, -1)}`)}
+            onClick={() => navigate(`/money/budget?m=${adjacent(month, -1)}`)}
           >
             <ChevronLeft aria-hidden="true" />
           </IconButton>
@@ -524,7 +415,7 @@ export function BudgetScreen() {
             label="Next month"
             variant="outline"
             disabled={month >= bounds.max}
-            onClick={() => router.push(`/money/budget?m=${adjacent(month, 1)}`)}
+            onClick={() => navigate(`/money/budget?m=${adjacent(month, 1)}`)}
           >
             <ChevronRight aria-hidden="true" />
           </IconButton>

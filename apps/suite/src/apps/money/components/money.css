@@ -1790,6 +1790,22 @@ button.mon-chip:not(:disabled):hover {
   font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
 }
+.mon-budget-input {
+  display: flex;
+  flex-wrap: wrap;
+  max-width: 100%;
+  align-items: center;
+  gap: var(--space-1);
+}
+.mon-budget-input .mon-rules-error {
+  flex-basis: 100%;
+}
+.mon-budget-input .mon-actions [data-button] {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  height: auto;
+  min-height: 44px;
+}
 .mon-budget-input input {
   width: 5.5rem;
   height: 32px;
