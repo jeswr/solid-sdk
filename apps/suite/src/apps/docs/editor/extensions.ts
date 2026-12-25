@@ -11,14 +11,26 @@ import Superscript from "@tiptap/extension-superscript";
 import { TableCell, TableHeader, TableKit } from "@tiptap/extension-table";
 import TextAlign from "@tiptap/extension-text-align";
 import { CharacterCount, Placeholder } from "@tiptap/extensions";
+import { DOMSerializer } from "@tiptap/pm/model";
 import { Plugin } from "@tiptap/pm/state";
-import { type Attribute, Extension, type Node } from "@tiptap/react";
+import {
+  type Attribute,
+  Extension,
+  type Mark,
+  type MarkViewRenderer,
+  type Node,
+} from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import type { Doc } from "yjs";
 import { codeWhitespaceTextblocks, compatibleCodeExtensions } from "../lib/editor/code-mark";
 import { CommentDecorations, CommentMark } from "../lib/editor/comment-decorations";
 import { normaliseDestination, normaliseImageDestination } from "../lib/editor/destination";
-import { footnotesFromHtml, noteExtensions, takeFootnotes } from "../lib/editor/footnotes";
+import {
+  footnoteId,
+  footnotesFromHtml,
+  noteExtensions,
+  takeFootnotes,
+} from "../lib/editor/footnotes";
 import { normaliseHtmlLists } from "../lib/editor/html-lists";
 import { itemName } from "../lib/editor/item-name";
 import { editorShortcut, validLink } from "../lib/editor/logic";
@@ -67,7 +79,20 @@ const SafeStarterKit = StarterKit.extend({
             : extension.name === "codeBlock"
               ? extension.extend({ marks: "suggestionInsert suggestionDelete" })
               : extension.name === "link"
-                ? extension.extend({
+                ? (extension as Mark).extend({
+                    // Register alongside the node views. Adding this through a later plugin
+                    // redraws every node on startup, including pictures already loading.
+                    addMarkView(): MarkViewRenderer {
+                      return ({ mark, view, inline }) => {
+                        const id = footnoteId(mark.attrs.href);
+                        const doc = view.dom.ownerDocument;
+                        if (!id && mark.type.spec.toDOM)
+                          return DOMSerializer.renderSpec(doc, mark.type.spec.toDOM(mark, inline));
+                        const dom = doc.createElement("span");
+                        if (id) dom.dataset.footnote = id;
+                        return { dom };
+                      };
+                    },
                     addAttributes(this: { parent: (() => Record<string, Attribute>) | undefined }) {
                       const attrs = this.parent?.() ?? {};
                       return {

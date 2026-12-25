@@ -271,16 +271,6 @@ export const Footnotes = Extension.create<{ document: Doc | null }, FootnoteStor
         },
         props: {
           decorations: (state) => footnoteKey.getState(state)?.decorations,
-          markViews: {
-            // Any other link is drawn as it always was.
-            link: ((mark: Mark) => {
-              const id = footnoteId(mark.attrs.href);
-              if (!id) return undefined;
-              const dom = globalThis.document.createElement("span");
-              dom.dataset.footnote = id;
-              return { dom };
-            }) as never,
-          },
           clipboardSerializer: new FootnoteSerializer(this.editor.schema, document),
           clipboardTextSerializer: (slice) =>
             signed(slice.content) ? copiedText(slice.content, "\n\n", document) : "",
