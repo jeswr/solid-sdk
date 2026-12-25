@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
@@ -392,6 +393,7 @@ export function LedgerScreen({ accountId }: { accountId: string }) {
       <Modal
         open={renaming}
         onOpenChange={setRenaming}
+        unsaved={name !== account.label}
         title="Rename account"
         description="Choose a name for this account."
       >
@@ -439,7 +441,7 @@ export function LedgerScreen({ accountId }: { accountId: string }) {
               {!account.closed && (
                 <Button
                   variant="outline"
-                  disabled={money.saving || incomplete.balances}
+                  disabled={money.saving || incomplete.balances || name !== account.label}
                   onClick={() => {
                     setRenaming(false);
                     setClosing(true);
@@ -452,7 +454,7 @@ export function LedgerScreen({ accountId }: { accountId: string }) {
           ) : (
             <Button
               variant="ghost"
-              disabled={money.saving || incomplete.balances}
+              disabled={money.saving || incomplete.balances || name !== account.label}
               onClick={() => void remove()}
             >
               <Trash2 size={16} aria-hidden="true" />

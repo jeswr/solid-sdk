@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { compareAmounts, type Transaction } from "@jeswr/solid-money";
@@ -10,7 +11,15 @@ import { useForm } from "react-hook-form";
 import { z } from "zod";
 import type { PodSession } from "@/lib/session/pod-session";
 import { type AccountSummary, isOpen } from "../lib/data/accounts";
-import { isTransfer, matchMerchants, merchants, noteOf, titleOf } from "../lib/data/figures";
+import {
+  isTransfer,
+  matchMerchants,
+  merchants,
+  noteOf,
+  QUICK_EXPENSE,
+  titleOf,
+  unnamedExpense,
+} from "../lib/data/figures";
 import {
   addTransaction,
   createTransfer,
@@ -48,6 +57,7 @@ const KINDS: readonly { id: EntryKind; label: string }[] = [
 /** `readAmount` reads an amount in the chosen account's currency, when that is known. */
 const entrySchema = (
   readAmount: (typed: string, account: string) => { message?: string | undefined },
+  optionalPayee: boolean,
 ) =>
   z
     .object({
@@ -66,7 +76,7 @@ const entrySchema = (
       if (input.kind === "transfer") {
         if (!input.to)
           context.addIssue({ code: "custom", path: ["to"], message: "Choose where it went" });
-      } else if (!input.description)
+      } else if (!input.description && (input.kind === "in" || !optionalPayee))
         context.addIssue({
           code: "custom",
           path: ["description"],
@@ -110,6 +120,7 @@ export function TransactionDialog({
   kind?: EntryKind;
 }) {
   const money = useMoney();
+  const optionalPayee = !transaction || unnamedExpense(transaction);
   const id = useId();
   const operation = useRef<string | null>(null);
   const generation = useRef(0);
@@ -144,9 +155,9 @@ export function TransactionDialog({
               transaction?.currency ??
               latest.current.accounts.find((row) => row.id === id)?.currency;
             return currency ? readAmount(currency, typed, transaction) : {};
-          }),
+          }, optionalPayee),
         ),
-      [transaction],
+      [transaction, optionalPayee],
     ),
   });
   const undoable = useUndoable();
@@ -161,7 +172,7 @@ export function TransactionDialog({
       const start: Entry = {
         kind: transaction ? (transaction.amount.startsWith("-") ? "out" : "in") : startKind,
         date: transaction?.postingTime.slice(0, 10) ?? latest.current.today,
-        description: transaction ? titleOf(transaction) : "",
+        description: transaction && !unnamedExpense(transaction) ? titleOf(transaction) : "",
         note: transaction ? noteOf(transaction) : "",
         amount: transaction?.amount.replace("-", "") ?? "",
         category: transaction?.category ?? "",
@@ -264,6 +275,7 @@ export function TransactionDialog({
     operation.current ??= crypto.randomUUID();
     const key = operation.current;
     const again = another.current;
+    const description = input.description || QUICK_EXPENSE;
     let saved: boolean;
     if (input.kind === "transfer") {
       const to = others.find((row) => row.id === input.to);
@@ -278,9 +290,7 @@ export function TransactionDialog({
           transaction && input.date === transaction.postingTime.slice(0, 10)
             ? transaction.postingTime
             : input.date,
-        description: input.note.trim()
-          ? `${input.description}\n${input.note.trim()}`
-          : input.description,
+        description: input.note.trim() ? `${description}\n${input.note.trim()}` : description,
         amount: signed(amount),
         currency: own.currency,
       };
@@ -313,7 +323,7 @@ export function TransactionDialog({
       toast(
         input.kind === "transfer"
           ? `Moved ${amountText(amount, own.currency)}`
-          : `Added ${amountText(amount, own.currency)} · ${input.description}`,
+          : `Added ${amountText(amount, own.currency)} · ${description}`,
       );
     }
     if (!again) return onOpenChange(false);
@@ -337,6 +347,22 @@ export function TransactionDialog({
     setSplitError("");
     setSplit(lines);
   };
+  const formErrors = (
+    <FormErrors
+      errors={{
+        ...errors,
+        ...(errors.amount &&
+          !typed.amount &&
+          kind === "out" &&
+          optionalPayee &&
+          !typed.description && {
+            payeeHint: { message: "Enter who you paid now or add a name later." },
+          }),
+        ...(splitError && { split: { message: splitError } }),
+      }}
+      id={errorId}
+    />
+  );
   // A new one has nothing to lose until something is typed: the rest is chosen again in a moment.
   const unsaved = transaction
     ? split !== splitAsOpened.current ||
@@ -391,6 +417,7 @@ export function TransactionDialog({
             {...register("amount")}
           />
         </label>
+        {errors.amount && formErrors}
         {kind === "transfer" ? (
           <>
             <MoneySelect
@@ -418,12 +445,14 @@ export function TransactionDialog({
             <MerchantField
               id={`${id}-description`}
               label={kind === "in" ? "Received from" : "Paid to"}
+              optional={kind === "out" && optionalPayee}
               value={watch("description") ?? ""}
               onChange={describe}
               suggestions={matchMerchants(known, watch("description") ?? "", kind)}
               errorId={errorId}
               invalid={Boolean(errors.description)}
             />
+            {!errors.amount && errors.description && formErrors}
             {split && reading && currency ? (
               <SplitEditor
                 id={id}
@@ -497,10 +526,7 @@ export function TransactionDialog({
         {transaction?.derivedFrom && (
           <p className="mon-hint">This came from a statement, so its account can&apos;t change.</p>
         )}
-        <FormErrors
-          errors={{ ...errors, ...(splitError && { split: { message: splitError } }) }}
-          id={errorId}
-        />
+        {!errors.amount && !errors.description && formErrors}
         <div className="mon-entry-actions">
           <Button
             type="submit"
@@ -547,6 +573,7 @@ export function TransactionDialog({
 function MerchantField({
   id,
   label,
+  optional,
   value,
   onChange,
   suggestions,
@@ -555,6 +582,7 @@ function MerchantField({
 }: {
   id: string;
   label: string;
+  optional: boolean;
   value: string;
   onChange: (value: string) => void;
   suggestions: ReturnType<typeof matchMerchants>;
@@ -598,6 +626,8 @@ function MerchantField({
         aria-activedescendant={shown[active] ? `${id}-${active}` : undefined}
         aria-describedby={errorId}
         aria-invalid={invalid}
+        placeholder={optional ? "Optional" : undefined}
+        aria-required={!optional}
         autoComplete="off"
         value={value}
         onChange={(event) => {

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
@@ -341,6 +342,8 @@ export function CategoriesScreen() {
       </section>
       <Modal
         open={Boolean(dialog)}
+        unsaved={dialog?.kind === "add" && Boolean(name)}
+        discard="Discard this category?"
         onOpenChange={(value) => {
           if (!value) setDialog(undefined);
         }}

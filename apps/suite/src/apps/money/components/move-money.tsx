@@ -1,8 +1,15 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, Input, toast } from "@jeswr/suite-ui";
 import { useId, useState } from "react";
-import { money as amountOf, type CurrencyBudget, formatMoney, parseMoney } from "../lib/budget";
+import {
+  money as amountOf,
+  type CurrencyBudget,
+  formatMoney,
+  type Money,
+  parseMoney,
+} from "../lib/budget";
 import {
   type BudgetFile,
   budgetMove,
@@ -63,6 +70,8 @@ export function MoveMoney({
   const filled = (source: string) =>
     over ? formatMoney(amountOf(currency, Math.min(over, leftIn(source)))) : "";
   const start = filled(from);
+  const [initial] = useState({ from, to, start });
+  const [pending, setPending] = useState(false);
   const [typed, setTyped] = useState(start);
   const [error, setError] = useState("");
   const save = async () => {
@@ -71,7 +80,12 @@ export function MoveMoney({
       : { message: "Enter an amount, such as 12.50" };
     if (read.message !== undefined || read.value === undefined) return setError(read.message ?? "");
     if (!from || !to) return setError("Choose where the money comes from and where it goes.");
-    const amount = parseMoney(currency, read.value);
+    let amount: Money;
+    try {
+      amount = parseMoney(currency, read.value);
+    } catch {
+      return setError("Enter a smaller amount.");
+    }
     if (amount.minor > leftIn(from))
       return setError(
         `${nameOf(from)} has ${say(leftIn(from))} left. Move less, or choose another.`,
@@ -83,12 +97,15 @@ export function MoveMoney({
       budgets: withAssignments(snapshot.budgets, month, changes),
     });
     const { mutate, session } = money;
-    onClose();
-    const saved = await mutate(
-      () => saveBudgetAssignments(session, month, move.changes, move.was),
-      show(move.changes),
+    // Keep the draft in the sheet until the pod has accepted the change.
+    setPending(true);
+    setError("");
+    const saved = await mutate(() =>
+      saveBudgetAssignments(session, month, move.changes, assignments, "unchanged"),
     );
-    if (!saved) return;
+    setPending(false);
+    if (!saved) return setError("Couldn't move the money. Check the amounts and try again.");
+    onClose();
     toast.success(`Moved ${say(amount.minor)} from ${nameOf(from)} to ${nameOf(to)}`, {
       duration: 8000,
       action: {
@@ -105,7 +122,11 @@ export function MoveMoney({
   const still = () => {
     if (!over || to !== startTo) return 0;
     const { value } = typedAmount(currency, typed, { known: start });
-    return value === undefined ? 0 : over - parseMoney(currency, value).minor;
+    try {
+      return value === undefined ? 0 : over - parseMoney(currency, value).minor;
+    } catch {
+      return 0;
+    }
   };
   const stays = still();
   const option = (categoryId: string) => ({
@@ -117,8 +138,9 @@ export function MoveMoney({
     <Modal
       open
       onOpenChange={(open) => {
-        if (!open) onClose();
+        if (!open && !pending) onClose();
       }}
+      unsaved={typed !== initial.start || from !== initial.from || to !== initial.to}
       title={startTo ? `Cover ${nameOf(startTo)}` : "Move money"}
       description={
         startTo
@@ -127,7 +149,7 @@ export function MoveMoney({
       }
       initialFocus={`${id}-amount`}
     >
-      {sources.length ? (
+      {sources.length || initial.from ? (
         <form
           className="mon-form"
           onSubmit={(event) => {
@@ -139,6 +161,7 @@ export function MoveMoney({
             Amount ({currency})
             <Input
               id={`${id}-amount`}
+              disabled={pending}
               inputMode="decimal"
               autoComplete="off"
               placeholder="0.00"
@@ -153,6 +176,7 @@ export function MoveMoney({
           </label>
           <MoneySelect
             label="From"
+            disabled={pending}
             value={from}
             onChange={(value) => {
               setFrom(value);
@@ -164,6 +188,7 @@ export function MoveMoney({
           />
           <MoneySelect
             label="To"
+            disabled={pending}
             placeholder="Choose a category"
             value={to}
             onChange={(value) => {

@@ -13,7 +13,7 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(navigation.query),
 }));
 
-import { Toaster, toast } from "@jeswr/suite-ui";
+import { BackLayerProvider, Toaster, toast } from "@jeswr/suite-ui";
 import { AddTransactionProvider } from "../src/apps/money/components/add-transaction";
 import { BudgetScreen, BudgetSummary } from "../src/apps/money/components/budget";
 import { CategoriesScreen } from "../src/apps/money/components/categories";
@@ -24,6 +24,7 @@ import { OverviewScreen } from "../src/apps/money/components/overview";
 import { RecurringScreen } from "../src/apps/money/components/recurring";
 import { ReportsScreen } from "../src/apps/money/components/reports";
 import { notBackText } from "../src/apps/money/components/take-category";
+import { TransactionDialog } from "../src/apps/money/components/transaction-dialog";
 import { money as amountOf } from "../src/apps/money/lib/budget";
 import {
   ACCOUNT_NOT_CHECKED,
@@ -1363,4 +1364,138 @@ it("updates a monthly target and removes it without changing assignments, with U
   press("Undo");
   await waitFor(() => expect(state.targets?.[0]?.amount.minor).toBe(1500));
   await settled();
+});
+it("saves an expense from just the amount, preserves a note and still asks who sent income", async () => {
+  await open(() => <TransactionsScreen />);
+  press("Add transaction");
+  const sheet = screen.getByRole("dialog", { name: "Add transaction" });
+  const amount = () => within(sheet).getByLabelText("Amount (GBP)");
+  fireEvent.change(amount(), { target: { value: "3.20" } });
+  press("Save and add another", sheet);
+  await waitFor(() => expect(state.transactions).toHaveLength(1));
+  expect(state.transactions[0]).toMatchObject({ description: "Expense", amount: "-3.20" });
+  fireEvent.change(amount(), { target: { value: "5" } });
+  fireEvent.change(within(sheet).getByLabelText("Note (optional)"), {
+    target: { value: "Coins for the meter" },
+  });
+  fireEvent.click(within(sheet).getByRole("radio", { name: "Received" }));
+  press("Add transaction", sheet);
+  await shows("Enter who it came from");
+  expect(state.transactions).toHaveLength(1);
+  fireEvent.click(within(sheet).getByRole("radio", { name: "Spent" }));
+  press("Add transaction", sheet);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(state.transactions).toHaveLength(2);
+  expect(state.transactions.find(({ amount }) => amount === "-5")?.description).toBe(
+    "Expense\nCoins for the meter",
+  );
+});
+
+it("doesn't offer to group unnamed expenses when one is filed", async () => {
+  await open(() => <TransactionsScreen />, {
+    paid: [
+      ["Expense", "-3"],
+      ["Expense", "-8"],
+    ],
+  });
+  fireEvent.click(
+    screen.getAllByRole("button", { name: "Category for Expense: none" })[0] as HTMLElement,
+  );
+  const picker = screen.getByRole("dialog", { name: "Choose a category" });
+  press("Food", picker);
+  await settled();
+  expect(screen.queryByRole("button", { name: "File 1 more" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "File Expense under Food" })).toBeNull();
+  expect(state.transactions.filter((row) => row.category)).toHaveLength(1);
+});
+it("puts a dirty shortcut expense on the Back stack even when nothing was pressed on the page", async () => {
+  let back: (() => void) | undefined;
+  const closed = vi.fn();
+  await open(() => (
+    <BackLayerProvider
+      value={(close, { always }) => {
+        if (!always) return;
+        back = close;
+        return () => {
+          back = undefined;
+        };
+      }}
+    >
+      <TransactionDialog open onOpenChange={closed} />
+    </BackLayerProvider>
+  ));
+  expect(back).toBeUndefined();
+  const amount = screen.getByLabelText<HTMLInputElement>("Amount (GBP)");
+  fireEvent.change(amount, { target: { value: "3.20" } });
+  expect(back).toBeTypeOf("function");
+  act(() => back?.());
+  await screen.findByRole("alertdialog", { name: "Discard this transaction?" });
+  press("Keep editing");
+  expect(amount.value).toBe("3.20");
+  expect(closed).not.toHaveBeenCalled();
+  act(() => back?.());
+  press("Discard");
+  expect(closed).toHaveBeenCalledWith(false);
+});
+it("keeps both categories and the amount when a budget move fails, then saves once on retry", async () => {
+  const f = await open(() => <BudgetScreen />, { paid: [["Pay", "100"]], budget: { Food: 4000 } });
+  const { fetch } = f.session;
+  let block = true;
+  const intercept: typeof fetch = (input, init) =>
+    block && String(input).endsWith("budgets/2026-12.ttl") && init?.method === "PUT"
+      ? Promise.resolve(new Response(null, { status: 503 }))
+      : fetch(input, init);
+  Object.assign(f.session, { fetch: intercept });
+  press("Move money");
+  const dialog = screen.getByRole("dialog", { name: "Move money" });
+  const amount = within(dialog).getByLabelText<HTMLInputElement>("Amount (GBP)");
+  fireEvent.change(amount, { target: { value: "15.53" } });
+  await pick("From", /^Food/);
+  await pick("To", /^Fun/);
+  press("Move money", dialog);
+  await settled();
+  expect(dialog.isConnected).toBe(true);
+  expect(amount.value).toBe("15.53");
+  expect(within(dialog).getByRole("combobox", { name: "From" }).textContent).toContain("Food");
+  expect(within(dialog).getByRole("combobox", { name: "To" }).textContent).toContain("Fun");
+  expect(within(dialog).getByRole("alert").textContent).toContain("Couldn't move");
+  expect(state.budgets[0]?.assignments[0]?.amount.minor).toBe(4000);
+  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  fireEvent.keyDown(document, { key: "Escape" });
+  await screen.findByRole("alertdialog");
+  press("Keep editing");
+  block = false;
+  press("Move money", dialog);
+  await screen.findByText("Moved £15.53 from Food to Fun");
+  await settled();
+  expect(dialog.isConnected).toBe(false);
+  expect(state.budgets[0]?.assignments.map((row) => row.amount.minor).sort()).toEqual([1553, 2447]);
+});
+
+it("asks before discarding a typed category name", async () => {
+  await open(() => <CategoriesScreen />);
+  press("Add category");
+  const name = screen.getByLabelText<HTMLInputElement>("Category name");
+  fireEvent.change(name, { target: { value: "Train pass" } });
+  fireEvent.keyDown(document, { key: "Escape" });
+  await screen.findByRole("alertdialog");
+  press("Keep editing");
+  expect(name.value).toBe("Train pass");
+  press("Create category");
+  await waitFor(() => expect(state.categories.some((c) => c.label === "Train pass")).toBe(true));
+  await settled();
+});
+
+it("keeps a new account name on Escape in Rename", async () => {
+  await open((id) => <LedgerScreen accountId={id} />, { paid: [["Shop", "-3"]] });
+  press("Rename account");
+  const field = screen.getByLabelText<HTMLInputElement>("Account name");
+  fireEvent.change(field, { target: { value: "Everyday" } });
+  fireEvent.keyDown(document, { key: "Escape" });
+  await screen.findByRole("alertdialog");
+  press("Keep editing");
+  expect(field.value).toBe("Everyday");
+  press("Save name");
+  await settled();
+  expect(state.accounts[0]?.label).toBe("Everyday");
 });

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
@@ -266,7 +267,13 @@ export function Modal({
   const { close, question } = useDiscardQuestion(losing, discard, () => onOpenChange(false));
   useEffect(() => (losing ? warnBeforeLeaving() : undefined), [losing]);
   return (
-    <Dialog open={open} onOpenChange={(next) => (next ? onOpenChange(true) : close())}>
+    // A shortcut may have opened this sheet without a press on the page. Once there is a
+    // draft, Back must ask in the sheet just as Escape does, including on that first visit.
+    <Dialog
+      open={open}
+      backLayer={losing || undefined}
+      onOpenChange={(next) => (next ? onOpenChange(true) : close())}
+    >
       <DialogContent
         className="mon-dialog"
         onOpenAutoFocus={(event) => {
