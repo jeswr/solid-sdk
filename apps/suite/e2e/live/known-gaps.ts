@@ -12,8 +12,7 @@ const server = {
   browser: LIVE_BROWSER,
 };
 
-const GAPS: { on: (at: typeof server) => boolean; reason: string; titles: string[] }[] = [
-];
+const GAPS: { on: (at: typeof server) => boolean; reason: string; titles: string[] }[] = [];
 
 /** Marks the running test as expected to fail when it is a known gap on this server or browser. */
 export function markKnownGap(info: TestInfo) {

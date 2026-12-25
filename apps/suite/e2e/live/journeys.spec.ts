@@ -270,12 +270,6 @@ test.describe("two people", () => {
     await page.close();
   });
 
-  /** Enter starts a new line on a phone, as people expect there; the button sends. */
-  const send = (on: Page) =>
-    PHONE
-      ? on.getByRole("button", { name: "Send message", exact: true }).click()
-      : on.keyboard.press("Enter");
-
   test("a room in Alice's pod takes messages from both, once Bob agrees to open it", async () => {
     const page = await alice.context.newPage();
     await page.goto("/chat/new");
