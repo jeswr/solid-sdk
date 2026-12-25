@@ -17,7 +17,9 @@ export function keepKeyboard(container: HTMLElement): {
   allow(give: () => void): void;
   dispose(): void;
 } {
-  const page = container.ownerDocument;
+  const page: Document | undefined = container.ownerDocument;
+  // The engine also runs without a page, where there is no keyboard to keep.
+  if (!page) return { allow: (give) => give(), dispose() {} };
   let allowed = false;
   /** Whether the last press was on the grid, with nothing else reached since. */
   let pressed = false;
