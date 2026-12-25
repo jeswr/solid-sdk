@@ -763,20 +763,29 @@ export const jabs: Answerer = (context) => {
 };
 
 const METRICS: readonly (readonly [title: string, pattern: RegExp])[] = [
-  ["weight", /\b(?:weigh(?:t|ed|s|ing)?(?: myself)?|heav(?:y|ier|iest)|light(?:er|est))\b/gu],
+  [
+    "weight",
+    /\b(?:how many (?:stones?|kilos?|kgs?|pounds|lbs?) (?:am i|have i (?:lost|gained|put on)|did i (?:lose|gain|put on))|weigh(?:t|ed|s|ing)?(?: myself)?|heav(?:y|ier|iest)|light(?:er|est))\b/gu,
+  ],
   ["blood pressure", /\b(?:blood pressure|bp|systolic|diastolic)\b/gu],
   ["heart rate", /\b(?:heart ?(?:rate|beat)|pulse|bpm)\b/gu],
   ["sleep", /\b(?:sleep|sleeping|slept|asleep)\b/gu],
   ["steps", /\b(?:steps?)\b/gu],
   [
     "blood glucose",
-    /\b(?:(?:blood sugars?|blood glucose|glucose|my sugars?)(?: levels?)?|sugar levels?)\b/gu,
+    /\b(?:(?:blood sugars?|blood glucose|glucose)(?: levels?)?|my sugars|sugar levels?)\b/gu,
   ],
   // Without "my" or "body", it is the weather's, an oven's or a freezer's.
   ["body temperature", /(?:(?<=\bmy (?:[a-z]+ ){0,2})(?:body )?|\bbody )temperature\b/gu],
   ["blood oxygen", /\b(?:blood oxygen|oxygen|spo2|sats)(?: (?:levels?|saturation))?\b/gu],
   ["height", /\b(?:height|how tall|tall)\b/gu],
 ];
+/**
+ * A word is a unit only after "in", "how many" or a number: there are people called Miles, and
+ * stones that weigh something.
+ */
+const asUnit = (names: string) =>
+  new RegExp(`(?:\\b(?:in|how many) |(?<=\\d) ?)(?:${names})\\b`, "gu");
 /** Units that a reading may be asked for in, each as so many of the measure's own. */
 const UNITS: readonly {
   readonly unit: string;
@@ -785,27 +794,25 @@ const UNITS: readonly {
   readonly per: number;
   readonly from?: number;
 }[] = [
-  { unit: "kg", of: "weight", pattern: /\b(?:in )?(?:kg|kgs|kilos?|kilograms?)\b/gu, per: 1 },
+  { unit: "kg", of: "weight", pattern: asUnit("kgs?|kilos?|kilograms?"), per: 1 },
   {
     unit: "st",
     of: "weight",
-    pattern: /\b(?:in )?(?:stones?(?: and pounds| and lbs?)?)\b/gu,
+    pattern: asUnit("stones?(?: and (?:pounds|lbs?))?"),
     per: 0.45359237,
   },
-  { unit: "lb", of: "weight", pattern: /\b(?:in )?(?:pounds?|lbs?)\b/gu, per: 0.45359237 },
-  { unit: "cm", of: "height", pattern: /\b(?:in )?(?:cm|centimet(?:re|er)s?)\b/gu, per: 1 },
-  {
-    unit: "ft",
-    of: "height",
-    pattern: /\b(?:in )?(?:(?:feet|foot|ft)(?: and inches)?|inches)\b/gu,
-    per: 2.54,
-  },
-  { unit: "°C", of: "warmth", pattern: /\b(?:in )?(?:celsius|centigrade)\b/gu, per: 1 },
-  { unit: "°F", of: "warmth", pattern: /\b(?:in )?fahrenheit\b/gu, per: 5 / 9, from: 32 },
+  { unit: "lb", of: "weight", pattern: asUnit("pounds?|lbs?"), per: 0.45359237 },
+  { unit: "cm", of: "height", pattern: asUnit("cm|centimet(?:re|er)s?"), per: 1 },
+  { unit: "ft", of: "height", pattern: asUnit("(?:feet|foot|ft)(?: and inches)?"), per: 2.54 },
+  { unit: "in", of: "height", pattern: asUnit("inch(?:es)?"), per: 2.54 },
+  { unit: "°C", of: "warmth", pattern: asUnit("celsius|centigrade"), per: 1 },
+  { unit: "°F", of: "warmth", pattern: asUnit("fahrenheit"), per: 5 / 9, from: 32 },
 ];
-const UNIT_WORDS = stemmed(
-  "kg kgs kilo kilos kilogram kilograms stone stones pound pounds lb lbs cm centimetre centimetres centimeter centimeters feet foot ft inch inches celsius centigrade fahrenheit",
-);
+/** The words of a question that name a unit, as its subject has them. */
+const unitWords = (full: string) =>
+  stemmed(UNITS.flatMap(({ pattern }) => full.match(pattern) ?? []).join(" "));
+const MILES = asUnit("miles?");
+const KILOMETRES = asUnit("km|kilomet(?:er|re)s?");
 /** What a value in one unit is in another, or nothing when they don't measure the same. */
 function converted(value: number, from: string, to: string): number | undefined {
   const [a, b] = [from, to].map((name) => UNITS.find(({ unit }) => unit === name));
@@ -831,7 +838,7 @@ interface Value {
 }
 /** Words that ask what a reading means. Health does not say, and the answer has to say so. */
 const JUDGED = stemmed(
-  "resting normal healthy unhealthy good bad fine high low higher lower ideal target goal safe dangerous deep rem light fasting enough okay right",
+  "resting normal healthy unhealthy good bad fine high low higher lower ideal target goal safe dangerous deep rem light fasting enough okay ok right",
 );
 const seriesOf = new WeakMap<Entry, readonly Value[]>();
 const mean = (values: readonly number[]) =>
@@ -840,7 +847,11 @@ export const readings: Answerer = (context) => {
   const { corpus, reading, claims } = context;
   const { full, past } = reading;
   const all = ofType(context, "reading");
-  if (!all.length || ELSEWHERE.test(full) || /\b(?:next|will|sleeps|appointments?)\b/u.test(full))
+  if (
+    !all.length ||
+    ELSEWHERE.test(full) ||
+    /\b(?:next|will|should|ought|supposed|sleeps|appointments?)\b/u.test(full)
+  )
     return undefined;
   const { calendar } = corpus;
   const { today } = calendar;
@@ -901,13 +912,23 @@ export const readings: Answerer = (context) => {
   }
   const [title, pattern] = metric;
   // "How much does my suitcase weigh?", "How did I sleep at the hotel?", "the steps to renew my passport".
-  if (
-    terms.some((term) => !JUDGED.has(term) && !UNIT_WORDS.has(term) && !/^[\d.,]+k?$/u.test(term))
-  )
+  const unitTerms = unitWords(full);
+  if (terms.some((term) => !JUDGED.has(term) && !unitTerms.has(term) && !/^[\d.,]+k?$/u.test(term)))
     return undefined;
   // "Do I have a temperature?" asks whether it is a fever, which Health does not say.
   const short = brief(reading);
   if (!OWN.test(full) && !short) return undefined;
+  // "How tall is it?", "How heavy are they?" and "What is the height?" are not about the owner.
+  if (
+    !OWN.test(full) &&
+    (/\b(?:it|this|that|these|those|they|them|you|your|we|us|our|heavy|tall)\b/u.test(full) ||
+      (title === "height" && !/^(?:(?:current|latest) )?height\W*$/u.test(full)))
+  )
+    return undefined;
+  // "How long did I walk at body temperature?", "What height did I walk to?"
+  if (title !== "steps" && /\bwalk(?:ed)?\b/u.test(full)) return undefined;
+  // Health does not say what somebody was doing: "my blood sugar after lunch".
+  if (!reading.period && /\b(?:before|after|during|while)\b/u.test(full)) return undefined;
   if (
     title === "steps" &&
     !short &&
@@ -917,7 +938,9 @@ export const readings: Answerer = (context) => {
   // Neither when sleep began nor how often something was measured is in the answers below.
   if (
     (nightly(title) && /\b(?:when|what time)\b(?!.*(?:est|most|least)\b)/u.test(full)) ||
-    /\bhow (?:often|many (?!steps|hours|kg|kilos?\b))/u.test(full)
+    /\bhow (?:often|many (?!steps|hours|kgs?\b|kilos?\b|stones?\b|pounds\b|lbs?\b|cm\b|feet\b|inches\b))/u.test(
+      full,
+    )
   )
     return undefined;
   const entry = all.find(({ item }) => item.title.toLowerCase() === title) as Entry;
@@ -952,9 +975,19 @@ export const readings: Answerer = (context) => {
   const period: Period | undefined = lastNight
     ? { from: today, to: today, label: "last night" }
     : reading.period;
-  const inside = period
-    ? values.filter(({ day, at, time }) => inPeriod({ day, at, ...(time ? { time } : {}) }, period))
-    : values;
+  // Of what is measured at a moment, last night is the evening before and the small hours.
+  const overnight = !series.daily && !nightly(title) && /\blast night\b(?! shift)/u.test(full);
+  if (overnight) claims.says(/\blast night\b/gu);
+  const yesterday = addDays(today, -1);
+  const inside = overnight
+    ? values.filter(({ day, time = "" }) =>
+        day === today ? time !== "" && time < "08:00" : day === yesterday && time >= "18:00",
+      )
+    : period
+      ? values.filter(({ day, at, time }) =>
+          inPeriod({ day, at, ...(time ? { time } : {}) }, period),
+        )
+      : values;
   const understood = `${nameOf(entry)} in Health${during(period)}`;
   const answer = (kind: PodAnswer["kind"], text: string) => result(kind, text, [entry], understood);
   /** So that "Did I do more than 10,000 steps?" gets a yes or a no. */
@@ -965,16 +998,22 @@ export const readings: Answerer = (context) => {
     claims.says(/\b(?:averages?|highest|lowest|most|least|longest|shortest)\b/gu);
     return answer(
       "fact",
-      `Health has no ${title === "steps" ? "steps" : `${title} reading`} for ${(period?.label ?? "").replace(/^(?:in|on|for) /u, "")}. ${latest}`,
+      `Health has no ${title === "steps" ? "steps" : `${title} reading`} for ${(overnight ? "last night" : (period?.label ?? "")).replace(/^(?:in|on|for) /u, "")}. ${latest}`,
     );
   }
   const final = inside.at(-1) as Value;
   const first = inside[0] as Value;
   const when = period ? ` ${period.label}` : "";
 
-  if (/\b(?:los[et]|gain|gained|put on|chang\w*|going|gone|trend)\b/u.test(full)) {
+  if (
+    /\b(?:los[et]|gain|gained|put on|chang\w*|going|gone|trend|(?:go|went) (?:up|down)|risen|rose|dropped|fell|fallen)\b/u.test(
+      full,
+    )
+  ) {
     if (series.daily) return undefined;
-    claims.says(/\b(?:los[et]|gain|gained|put on|chang\w*|going|gone|up|down|trend|any)\b/gu);
+    claims.says(
+      /\b(?:los[et]|gain|gained|put on|chang\w*|go|went|going|gone|up|down|trend|any|risen|rose|dropped|fell|fallen)\b/gu,
+    );
     if (inside.length < 2)
       return answer(
         "fact",
@@ -1113,6 +1152,8 @@ export const workouts: Answerer = (context) => {
     )
   )
     return undefined;
+  // "When am I running with Miles?"
+  if (/\bmiles\b/u.test(full.replace(MILES, ""))) return undefined;
   const activity = activityIn(full, every);
   const { terms, called } = named(
     context,
@@ -1149,9 +1190,9 @@ export const workouts: Answerer = (context) => {
   const found = all.filter(({ date }) => !period || inPeriod(date, period));
   const understood = `${capital(noun)}s in Health${terms.length ? ` about ${quote(terms.join(" "), 60)}` : ""}${during(period)}`;
   // In the unit that is asked for, or else the one that Health shows.
-  const unit = /\bmiles?\b/u.test(full)
+  const unit = claims.says(MILES)
     ? "mi"
-    : /\b(?:km|kilomet(?:er|re)s?)\b/u.test(full)
+    : claims.says(KILOMETRES)
       ? "km"
       : (all[0]?.item.effort?.unit ?? "km");
   const describe = ({ item, date }: Entry) => {
@@ -1205,7 +1246,7 @@ export const workouts: Answerer = (context) => {
   claims.says(/\b(?:last|latest|most recent)\b/gu);
   const counts = claims.says(/\bhow (?:many(?: times)?|often)\b/gu);
   const total = claims.says(
-    /\b(?:how (?:far|long|much)|how many (?:km|miles|kilomet(?:er|re)s)|in (?:km|miles|kilomet(?:er|re)s)|km|miles|distance|total)\b/gu,
+    /\b(?:how (?:far|long|much)|how many (?:km|miles|kilomet(?:er|re)s)|km|distance|total)\b/gu,
   );
   if (
     (found.length === 1 && !!period) ||

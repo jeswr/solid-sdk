@@ -23,13 +23,9 @@ const payments = (corpus: Corpus, income: boolean) =>
   whole(
     corpus.entries.filter(
       (entry) =>
-        entry.item.kind === "transaction" &&
-        entry.date &&
-        entry.item.amount &&
-        !isTransfer(entry) &&
-        value(entry) > 0 === income,
+        entry.item.kind === "transaction" && entry.date && entry.item.amount && !isTransfer(entry),
     ),
-  );
+  ).filter((entry) => value(entry) > 0 === income);
 
 interface Regular {
   readonly last: Entry;

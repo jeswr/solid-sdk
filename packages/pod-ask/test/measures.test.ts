@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { PodItem } from "../src/index.js";
 import { measureText } from "../src/phrases.js";
 import { make } from "./pod.js";
-import { answer, holds, pay } from "./rows.js";
+import { answer, contact, event, holds, pay, task } from "./rows.js";
 
 const measured = (title: string, unit: string, ...values: [at: string, value: number][]) =>
   make("health", title, {
@@ -94,6 +94,75 @@ describe("the unit that is asked for", () => {
     expect(measureText("ft", 71.97)).toBe("6 ft");
     expect(measureText("st", 3)).toBe("3 lb");
     expect(measureText("ft", 0)).toBe("0 in");
+  });
+});
+
+// A reviewer's questions: words for units and measures were taken for that wherever they stood.
+describe("words that are not a unit, or not about the owner", () => {
+  const items = [
+    ...metric,
+    contact("Miles Carter"),
+    event("Run with Miles", "2026-12-27T09:00:00Z", "2026-12-27T10:00:00Z"),
+    make("note", "Garden stone", { text: "The stone weighs 40 kg." }),
+    task("Buy sugar"),
+  ];
+  it("knows a person called Miles", () => {
+    expect(answer("When am I running with Miles?", items).text).toContain("27 December");
+    for (const question of [
+      "When did I last run with Miles?",
+      "Did I run with Miles this month?",
+      "How often do I run with Miles?",
+      "Did Miles run this month?",
+    ])
+      expect(answer(question, items).text).not.toMatch(/3\.1 mi|Morning run/u);
+  });
+  it.each([
+    "How tall is it?",
+    "How tall are they?",
+    "How tall are you?",
+    "What is the height?",
+    "How heavy is it?",
+    "How much does my stone weigh?",
+    "How heavy is the stone?",
+    "How heavy is a pound?",
+    "What is the height of my foot?",
+    "How much is my sugar?",
+    "Did I get my sugar?",
+    "What should my temperature be?",
+    "What should my blood sugar be?",
+    "What should my weight be?",
+    "What is my blood sugar after lunch?",
+    "How long did I walk at body temperature?",
+    "What height did I walk to?",
+  ])("gives no reading of the owner for “%s”", (question) => {
+    expect(answer(question, items).text).not.toMatch(
+      /172\.5|5 ft|Your weight|154\.3|11 st|38\.2|37\.5|6\.1|5\.6/u,
+    );
+  });
+  holds(
+    [
+      ["How tall am I in inches?", "67.9 in"],
+      ["What was my longest run in miles?", "3.1 mi"],
+      ["How many pounds do I weigh?", "154.3 lb"],
+      ["How many pounds have I lost?", "4.4 lb less"],
+      ["How many stone am I?", "11 st"],
+      ["How much did my blood sugar go up?", "5.6 mmol/L", "0.5 mmol/L more"],
+    ],
+    items,
+  );
+  it("gives no reading of the morning for last night", () => {
+    const readings = [
+      measured(
+        "Body temperature",
+        "°C",
+        ["2026-12-22T08:00:00Z", 37],
+        ["2026-12-22T22:00:00Z", 38.5],
+      ),
+    ];
+    expect(answer("What was my temperature last night?", readings).text).toContain("38.5 °C");
+    expect(answer("What was my temperature last night?", metric).text).toContain(
+      "no body temperature reading for last night",
+    );
   });
 });
 

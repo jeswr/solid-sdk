@@ -48,7 +48,7 @@ export function money(value: number, currency: string): string {
 export const timesText = (count: number): string =>
   count === 1 ? "once" : count === 2 ? "twice" : amountOf(count, "time");
 /** Rounded to a whole number, 37.5 °C would read as a fever. */
-const TO_A_TENTH = new Set(["kg", "km", "cm", "°C", "°F", "mmol/L", "lb", "mi"]);
+const TO_A_TENTH = new Set(["kg", "km", "cm", "°C", "°F", "mmol/L", "lb", "in", "mi"]);
 /** Units that people give in two parts. The value counts the smaller one. */
 const IN_TWO_PARTS: Record<string, readonly [whole: string, rest: string, per: number]> = {
   st: ["st", "lb", 14],
