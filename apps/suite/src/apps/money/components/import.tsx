@@ -95,6 +95,8 @@ export function ImportScreen() {
   const [matching, setMatching] = useState(false);
   const [balanceColumn, setBalanceColumn] = useState("none");
   const [mapping, setMapping] = useState<Mapping>();
+  /** A column of a bank's file that may say which way money went. */
+  const [unclear, setUnclear] = useState<string>();
   const [options, setOptions] = useState<CsvOptions>({
     columns: { date: 0, description: 1, amount: 2 },
   });
@@ -173,6 +175,7 @@ export function ImportScreen() {
       setAnswers(given);
       if (found.kind === "bank") {
         setBank(found.statement);
+        setUnclear(found.unclear);
         setMapping(undefined);
         setMatching(false);
         setOptions(found.options);
@@ -181,6 +184,7 @@ export function ImportScreen() {
       const { mapping: suggested, sure } = found;
       const next = rowsOf(suggested.options, suggested, id);
       setBank(undefined);
+      setUnclear(suggested.unclear);
       setMapping(suggested);
       setOptions(next);
       setMatching(!sure || (suggested.fileAccounts.length > 1 && !next.only));
@@ -208,6 +212,7 @@ export function ImportScreen() {
       setFile(undefined);
       setMapping(undefined);
       setBank(undefined);
+      setUnclear(undefined);
       cantRead(failure, file.source, id);
     } finally {
       if (request === generation.current) setBusy(false);
@@ -242,6 +247,7 @@ export function ImportScreen() {
     setFile(undefined);
     setMapping(undefined);
     setBank(undefined);
+    setUnclear(undefined);
     setPartKey(undefined);
     setMatching(false);
     setBusy(true);
@@ -349,14 +355,12 @@ export function ImportScreen() {
       or money in.
     </p>
   );
-  const signHint = !bank &&
-    mapping?.unclear !== undefined &&
-    options.columns.marker === undefined && (
-      <p className="mon-hint">
-        “{mapping.unclear}” says debit or credit on some rows only, and no amount has a minus. Check
-        which payments are money in and which are money out.
-      </p>
-    );
+  const signHint = unclear !== undefined && (
+    <p className="mon-hint">
+      “{unclear}” may say which payments are money in and which are money out. Check that they come
+      in the right way round.
+    </p>
+  );
   const unsorted = rows.filter((row) => row.include && !row.category).length;
   /** What was just imported and still has no category, as the ledger has it now. */
   const imported = new Set(made?.transactions.map((row) => row.id));

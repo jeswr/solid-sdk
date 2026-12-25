@@ -413,10 +413,78 @@ describe("a column that says debit or credit beside each amount", () => {
       ),
     ).toEqual(["-5", "-6"]);
   });
-  it("is read although the columns were matched without it before", async () => {
+  const look = async (text: string) => {
+    const { mapping, sure } = columns(await read(text));
+    const rows = await previewImport(client, account, "GBP", text, "csv", mapping.options);
+    return { sure, unclear: mapping.unclear, amounts: rows.map(({ row }) => row.amount) };
+  };
+  it.each([
+    ["-3.00", "Debit"],
+    ["(3.00)", "Debit"],
+    ["-3.00", "Credit"],
+  ])("is to be looked at when one amount, %s %s, says otherwise", async (amount, kind) => {
+    // One minus used to bring every debit in as money received.
+    const text = `Date,Description,Amount,Type\n2026-07-01,Shop,5.00,Debit\n2026-07-02,Pay,100.00,Credit\n2026-07-03,Back,${amount},${kind}\n`;
+    const found = await look(text);
+    expect(found).toMatchObject({ sure: false, unclear: "Type" });
+    expect(found.amounts.slice(0, 2)).toEqual(["-5", "100"]);
+  });
+  it("is still read when next month has a minus as well", async () => {
+    await take(
+      "Date,Description,Amount,Type\n2026-07-01,Shop,5.00,Debit\n2026-07-02,Pay,100.00,Credit\n",
+      { columns: { date: 0, description: 1, amount: 2, marker: 3 } },
+    );
+    const text =
+      "Date,Description,Amount,Type\n2026-08-01,Shop,6.00,Debit\n2026-08-02,Back,-3.00,Debit\n";
+    expect(await look(text)).toEqual({ sure: true, unclear: undefined, amounts: ["-6", "-3"] });
+  });
+  it("is the card's kind in a month without a minus too, once the amounts had signs", async () => {
+    await take(
+      "Date,Description,Amount,Card\n2026-07-01,Shop,-5.00,Debit\n2026-07-02,Pay,100.00,Debit\n",
+      { columns: { date: "Date", description: "Description", amount: "Amount" } },
+    );
+    expect(await amounts("Date,Description,Amount,Card\n2026-08-01,Refund,101.00,Debit\n")).toEqual(
+      ["101"],
+    );
+  });
+  it("is to be looked at when it says the same on every row", async () => {
     const text = (day: string) => `Date,Description,Amount,Type\n${day},Shop,5.00,Debit\n`;
+    const asks = { sure: false, unclear: "Type", amounts: ["-5"] };
+    expect(await look(text("2026-07-01"))).toEqual(asks);
+    // Columns from before the debits and credits were read don't settle it.
     await take(text("2026-07-01"), { columns: { date: 0, description: 1, amount: 2 } });
-    expect(await amounts(text("2026-08-01"))).toEqual(["-5"]);
+    expect(await look(text("2026-08-01"))).toEqual(asks);
+  });
+  it.each([
+    ["Direct Debit", "Direct Credit"],
+    ["Cash Withdrawal", "Bank Credit"],
+    ["Debited", "Credited"],
+    ["Withdrawals", "Deposits"],
+    ["Paid out", "Paid in"],
+  ])("is to be looked at when it says %s and %s", async (out, into) => {
+    const text = `Date,Description,Amount,Type\n2026-07-01,Shop,5.00,${out}\n2026-07-02,Pay,100.00,${into}\n`;
+    expect(await look(text)).toMatchObject({ sure: false, unclear: "Type" });
+  });
+  it("is the column with both words, not one with the card's kind", async () => {
+    expect(
+      await amounts(
+        "Date,Description,Amount,Card,Type\n2026-07-01,Shop,5.00,Debit,Debit\n2026-07-02,Pay,100.00,Debit,Credit\n",
+      ),
+    ).toEqual(["-5", "100"]);
+  });
+  it("leaves a file that its columns can't read to the bank's reader, with a word of doubt", async () => {
+    const found = await read(
+      "Date,Description,Amount,Type\n2026-07-01,Shop,£5.00,Debit\n2026-07-02,Pay,£100.00,Credit\n2026-07-03,Bank,£2.00,\n",
+    );
+    expect(found).toMatchObject({ kind: "bank", unclear: "Type" });
+  });
+  it("isn't asked about again for a file that was started", async () => {
+    const text = "Date,Description,Amount,Type\n2026-07-01,Shop,5.00,Debit\n";
+    await take(text, { columns: { date: 0, description: 1, amount: 2, marker: 3 } });
+    expect(
+      columns(await readBankFile(client, new File([text], "statement.csv"), text, account, []))
+        .sure,
+    ).toBe(true);
   });
 });
 

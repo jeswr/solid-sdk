@@ -24,6 +24,7 @@ import {
 } from "../import";
 import { type MoneyClient, readOnce } from "./container";
 import {
+  hasSigns,
   importStatus,
   otherNames,
   type PreviewRow,
@@ -39,7 +40,13 @@ export type Mapping = Omit<Suggested, "options"> & { readonly options: CsvOption
 export type BankFile =
   /** `sure` when nothing about the columns has to be asked. */
   | { readonly kind: "columns"; readonly mapping: Mapping; readonly sure: boolean }
-  | { readonly kind: "bank"; readonly statement: Statement; readonly options: CsvOptions };
+  | {
+      readonly kind: "bank";
+      readonly statement: Statement;
+      readonly options: CsvOptions;
+      /** A column that may say which way money went, which the bank's reader can't settle. */
+      readonly unclear?: string | undefined;
+    };
 
 /** How the text of a bank's part is read: these are Connect's own lines, whatever the bank wrote. */
 export const PART_OPTIONS = {
@@ -70,7 +77,7 @@ async function matchedBefore(
   account: string,
   transactions: readonly Transaction[],
   headers: readonly string[],
-): Promise<CsvOptions | undefined> {
+): Promise<{ readonly options: CsvOptions; readonly signed: boolean } | undefined> {
   const latest = new Map<string, string>();
   for (const { account: own, derivedFrom, postingTime } of transactions)
     if (
@@ -88,16 +95,19 @@ async function matchedBefore(
       if (!response.ok || previous?.format !== "csv" || previous.options.hasHeader === false)
         return undefined;
       const { only: _only, currency: _currency, ...options } = previous.options;
-      const [names = []] = parseCsv(await response.text(), options.delimiter);
+      const [names = [], ...rows] = parseCsv(await response.text(), options.delimiter);
       const same =
         names.length === headers.length && names.every((name, at) => name === headers[at]);
-      return same ? options : undefined;
+      const { amount } = options.columns;
+      const at = typeof amount === "string" ? names.indexOf(amount) : amount;
+      const signed = at !== undefined && hasSigns(rows.map((row) => row[at] as string));
+      return same ? { options, signed } : undefined;
     } catch {
       // What an earlier file says only saves a step.
       return undefined;
     }
   };
-  return (await Promise.all(sources.map(read))).find((options) => options);
+  return (await Promise.all(sources.map(read))).find((found) => found);
 }
 
 /** Says what a CSV is; rejects with a sentence a person can act on when it is no statement. */
@@ -121,14 +131,21 @@ export async function readBankFile(
   if (mapping) {
     const before = await matchedBefore(once, account, transactions, mapping.headers);
     // The same names can come with dates written another way, as from another bank.
-    // Nor can columns from before the debits and credits beside the amounts were read.
+    // Nor can columns that leave out debits and credits, unless a person said so or the amounts had
+    // signs of their own.
+    const { unclear, ...rest } = mapping;
     const { columns }: CsvOptions = mapping.options;
-    const signs = before?.unmarked || columns.marker === before?.columns.marker;
-    if (before && signs && readable(text, before) === "yes")
-      return { kind: "columns", mapping: { ...mapping, options: before }, sure: true };
+    const settled =
+      before &&
+      (before.signed ||
+        before.options.unmarked ||
+        before.options.columns.marker !== undefined ||
+        (columns.marker === undefined && unclear === undefined));
+    if (settled && readable(text, before.options) === "yes")
+      return { kind: "columns", mapping: { ...rest, options: before.options }, sure: true };
     // Nothing in the file says for sure which way its money went, so somebody has to look.
-    if (mapping.unclear !== undefined && !isKnownBankCsv(text))
-      return { kind: "columns", mapping, sure: false };
+    if (unclear !== undefined && !isKnownBankCsv(text) && readable(text, mapping.options) !== "no")
+      return { kind: "columns", mapping, sure: (await importStatus(once, text)) !== "new" };
     // A bank's own file can have these names too, with pending payments and lines without a payee.
     if (named && !isKnownBankCsv(text) && readable(text, mapping.options) !== "no")
       return { kind: "columns", mapping, sure: true };
@@ -143,7 +160,8 @@ export async function readBankFile(
     return {
       kind: "bank",
       statement,
-      options: { ...PART_OPTIONS, ...(before?.flip && { flip: true }) },
+      options: { ...PART_OPTIONS, ...(before?.options.flip && { flip: true }) },
+      ...(!isKnownBankCsv(text) && { unclear: mapping?.unclear }),
     };
   } catch (cause) {
     // Matching columns can't help a file that has nothing in them.

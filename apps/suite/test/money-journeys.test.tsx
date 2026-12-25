@@ -888,10 +888,12 @@ it("says that it can't tell money in from money out, and takes a column away for
   );
   press("Continue");
   await screen.findByRole("heading", { name: "Map columns" });
-  await shows("“Type” says debit or credit on some rows only");
+  await shows("“Type” may say which payments are money in");
   press("Back");
   await choose("Date,Description,Amount,Card\n2026-12-01,Refund,5,Debit\n");
   press("Continue");
+  await shows("“Card” may say which payments are money in");
+  press("Preview transactions");
   await shows("Read from the columns Date, Description, Amount and Card.");
   expect(document.querySelector(".mon-preview-list")?.textContent).toContain("-£5.00");
   press("Change columns");
