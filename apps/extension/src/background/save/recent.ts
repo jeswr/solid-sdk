@@ -136,8 +136,11 @@ export class RecentReads {
       if (rule || held.url.startsWith(url) || url.startsWith(held.url)) this.held.delete(key);
   }
 
-  /** `send` is one operation's own fetch, with its token, its checks and its limits. */
-  view(root: string, send: typeof fetch): PodView {
+  /**
+   * `send` is one operation's own fetch, with its token, its checks and its limits. A `fresh`
+   * view uses only what was asked for since it began.
+   */
+  view(root: string, send: typeof fetch, fresh = false): PodView {
     const began = Date.now();
     const ahead = (from: string, older = false) => {
       const since = older ? 0 : began;
@@ -150,8 +153,7 @@ export class RecentReads {
           if (wanted && !this.recent(wanted, since))
             this.ask(send, 'GET', at + suffix, new Headers({ accept: ACCESS_ACCEPT }));
         };
-        const head =
-          this.recent(`HEAD ${at}`, since) ?? this.ask(send, 'HEAD', at, new Headers());
+        const head = this.recent(`HEAD ${at}`, since) ?? this.ask(send, 'HEAD', at, new Headers());
         if (this.suffix) access(this.suffix);
         else head.answer.then(() => access(this.suffix)).catch(() => {});
         if (at === root) return;
@@ -191,7 +193,7 @@ export class RecentReads {
       );
       if (!plain) return send(input, init);
       const accept = request.headers.get('accept') ?? '';
-      const known = this.recent(`${method} ${url}`);
+      const known = this.recent(`${method} ${url}`, fresh ? began : 0);
       const held = known ?? this.ask(send, method, url, request.headers);
       const answer = await untilAborted(held.answer, request.signal);
       return answer && suits(answer, held.accept, accept) ? give(answer) : send(input, init);

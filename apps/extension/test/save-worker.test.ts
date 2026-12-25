@@ -2,6 +2,7 @@
 /** The worker side of a save: who may ask, what it keeps, and what it opens. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SavePod } from '../src/background/save/pod';
+import { RecentReads } from '../src/background/save/recent';
 import { isSaveSurface, SaveWorker } from '../src/background/save/worker';
 import {
   type SaveCalendarsResponse,
@@ -26,6 +27,7 @@ let accounts: (ReturnType<typeof profile> & { addedByPage?: boolean })[];
 let defaultProfileId: string;
 /** Ends the account's current operation, as signing out or a cancelled grant does. */
 let operation: AbortController;
+let reads: RecentReads;
 let worker: SaveWorker;
 let windows: ReturnType<typeof vi.fn>;
 let tabMessages: ReturnType<typeof vi.fn>;
@@ -57,6 +59,7 @@ beforeEach(() => {
   accounts = [profile('1')];
   defaultProfileId = '1';
   operation = new AbortController();
+  reads = new RecentReads();
   result = { description: 'About', selection: '', blocks: [] };
   windows = vi.fn(async () => ({}));
   tabMessages = vi.fn();
@@ -90,6 +93,7 @@ beforeEach(() => {
             storageUrl: POD,
             fetch: pod.fetch,
             signal: operation.signal,
+            reads,
           } satisfies SavePod).catch((error) => {
             if (operation.signal.aborted) return null;
             throw error;
@@ -352,6 +356,57 @@ describe('saving and undoing', () => {
     expect(await check()).toEqual({ ok: true, checked: true });
     await commit();
     expect(await check()).toMatchObject({ saved: { openUrl: expect.any(String) } });
+  });
+});
+
+describe('what waits for a save, and what does not', () => {
+  const index = `${POD}settings/privateTypeIndex.ttl`;
+  const open = () =>
+    ask<SaveCheckResponse>({
+      type: 'SOLID_SAVE_CHECK',
+      kind: 'bookmark',
+      profileId: '1',
+      url: PAGE,
+    });
+
+  it('only reads while the form is open, then starts writing as soon as Save is pressed', async () => {
+    await commit();
+    await vi.waitFor(() => expect(pod.files.get(index)?.body).toContain('bookmarks/'));
+    reads = new RecentReads();
+    pod.requests.length = 0;
+    await open();
+    expect(pod.requests.every(({ method }) => /^(?:GET|HEAD|OPTIONS)$/.test(method))).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    pod.requests.length = 0;
+    await commit({ title: 'Second' });
+    expect(pod.requests[0]).toMatchObject({ method: 'POST', url: `${POD}bookmarks/` });
+  });
+
+  it('says it is saved before the folder is listed for other apps, and lists it after', async () => {
+    const reply = await commit();
+    expect(reply.ok).toBe(true);
+    expect(pod.files.get(index)?.body ?? '').not.toContain('bookmarks/');
+    await vi.waitFor(() => expect(pod.files.get(index)?.body).toContain('bookmarks/'));
+  });
+
+  it('is still saved, and can be undone, when listing the folder fails', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let refused = 0;
+    pod.intercept = ({ method, url }) => {
+      if (method !== 'PUT' || !url.startsWith(`${POD}settings/`)) return undefined;
+      refused++;
+      return new Response(null, { status: 500 });
+    };
+    const reply = await commit();
+    await vi.waitFor(() => expect(refused).toBeGreaterThan(0));
+    expect(reply).toMatchObject({ ok: true, undoId: expect.any(String) });
+    // The next save tries again.
+    pod.intercept = undefined;
+    await commit({ title: 'Second' });
+    await vi.waitFor(() => expect(pod.files.get(index)?.body).toContain('bookmarks/'));
+    expect(await ask({ type: 'SOLID_SAVE_UNDO', undoId: reply.undoId as string })).toEqual({
+      ok: true,
+    });
   });
 });
 

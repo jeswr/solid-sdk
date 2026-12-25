@@ -12,6 +12,7 @@ import {
   calendarEvent,
   findSaved,
   listCalendars,
+  registerSaved,
   type Seen,
   saveItem,
   splitTags,
@@ -261,7 +262,14 @@ describe('what is saved', () => {
       '<> a <http://www.w3.org/ns/solid/terms#TypeIndex>, <http://www.w3.org/ns/solid/terms#UnlistedDocument>.',
     );
     await saveItem(target, bookmark(), settings);
+    // Not part of the save: the worker does it once the person has been told.
+    expect(pod.files.get(index)?.body).not.toContain(`${POD}bookmarks/`);
+    await registerSaved(target, 'bookmark', settings);
     expect(pod.files.get(index)?.body).toContain(`${POD}bookmarks/`);
+    await saveItem(target, recipe(), settings);
+    expect(pod.files.get(index)?.body).not.toContain(`${POD}recipes/`);
+    await registerSaved(target, 'recipe', settings);
+    expect(pod.files.get(index)?.body).toContain(`${POD}recipes/`);
   });
 
   it('makes a first calendar and writes an event the Calendar app shows on both days', async () => {

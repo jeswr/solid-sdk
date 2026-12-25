@@ -265,7 +265,8 @@ export class SaveWorker {
 
   private async calendars(profileId: string): Promise<SaveCalendarsResponse> {
     const result = await this.deps.withPod(profileId, async (account) => {
-      const pod = quickly(account);
+      // What the form says about who can see a calendar is read as it is asked.
+      const pod = quickly(account, true);
       const { calendars, incomplete } = await listCalendars(pod);
       return {
         ok: true,

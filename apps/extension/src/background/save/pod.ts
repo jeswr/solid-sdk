@@ -31,9 +31,9 @@ export interface SavePod {
   readonly ahead?: PodView['ahead'];
 }
 
-/** The same pod, with `fetch` answering from what was just read. */
-export function quickly(pod: SavePod): SavePod {
-  return pod.reads ? { ...pod, ...pod.reads.view(pod.storageUrl, pod.fetch) } : pod;
+/** The same pod, with `fetch` answering from what was just read, or read from now on. */
+export function quickly(pod: SavePod, fresh = false): SavePod {
+  return pod.reads ? { ...pod, ...pod.reads.view(pod.storageUrl, pod.fetch, fresh) } : pod;
 }
 
 export interface SavePodOptions {
