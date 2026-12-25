@@ -174,6 +174,7 @@ test("PDF document (.pdf) offers help and the print stylesheet hides the shell",
   }));
   expect(widths.page).toBeCloseTo(widths.parent ?? 0, 0);
   await page.emulateMedia({ media: "screen" });
+  await expect(page).toHaveURL(/\/docs\/d\//);
   await audit(page);
 });
 
