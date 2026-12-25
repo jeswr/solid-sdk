@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { expect, type Page, test } from "@playwright/test";
+import { tinyVideo } from "../../test/fixtures/photos-tiny-video";
 import { seedDemoSession } from "../demo-session";
-import { tinyVideo } from "./video";
 
 test.use({ locale: "en" });
 

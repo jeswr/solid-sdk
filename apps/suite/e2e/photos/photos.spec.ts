@@ -6,9 +6,9 @@ import { buildAlbum, buildPhoto } from "@jeswr/solid-photos";
 import { expect, type Page, type TestInfo, test } from "@playwright/test";
 import type { Quad } from "@rdfjs/types";
 import { Writer } from "n3";
+import { tinyVideo } from "../../test/fixtures/photos-tiny-video";
 import { scenes } from "../../test/photos-scenes";
 import { seedDemoSession } from "../demo-session";
-import { tinyVideo } from "./video";
 
 test.use({ locale: "en" });
 test.beforeEach(async ({ page }) => {

@@ -2,7 +2,7 @@
 // What people do most with their photos, on a real server: several are uploaded, found again after
 // a reload in the same order, put in an album, deleted and brought back.
 import type { Page } from "@playwright/test";
-import { tinyVideo } from "../photos/video";
+import { tinyVideo } from "../../test/fixtures/photos-tiny-video";
 import { markKnownGap } from "./known-gaps";
 import { expect, settled, test } from "./people";
 

@@ -1,7 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
-import { expect } from "@playwright/test";
-import { scenes } from "../../test/photos-scenes";
+import { scenes } from "../photos-scenes";
 
 /** One existing WebP's VP8 keyframe muxed into a two-second WebM; no binary fixture or codec dependency.
  * `padding` empty bytes between its two pictures make it a long file. */
@@ -25,7 +24,7 @@ export function tinyVideo(padding = 0): Buffer {
   };
   const string = (id: number[], value: string) => element(id, Buffer.from(value));
   const webp = Buffer.from(scenes[0][1], "base64");
-  expect(webp.toString("ascii", 12, 16)).toBe("VP8 ");
+  if (webp.toString("ascii", 12, 16) !== "VP8 ") throw new Error("Not a plain VP8 picture");
   const frame = webp.subarray(20, 20 + webp.readUInt32LE(16));
   const header = element(
     [0x1a, 0x45, 0xdf, 0xa3],
