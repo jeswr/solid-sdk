@@ -203,3 +203,21 @@ for (const role of ["view", "none"] as const)
       expect(await writes(page)).toBe(1);
     },
   );
+
+test("returns the editor’s packing text if the owner closes the trip during entry", async ({
+  page,
+}) => {
+  await editor(page);
+  await page.getByText("Packing list", { exact: true }).click();
+  const input = page.getByLabel("Add to the packing list", { exact: true });
+  const line = "  Tickets for the ferry  ";
+  await input.fill(line);
+  await permission(page, "none");
+  await input.press("Enter");
+  await expect(page.getByLabel("Unsaved packing items")).toHaveValue(line);
+  await expect(page.getByRole("heading", { name: "Along the coast" })).toHaveCount(0);
+  expect(await writes(page)).toBe(0);
+  await button(page, "Discard packing text").press("Enter");
+  await button(page, "Keep editing").press("Enter");
+  await expect(page.getByLabel("Unsaved packing items")).toHaveValue(line);
+});

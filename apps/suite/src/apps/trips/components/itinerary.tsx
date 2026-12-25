@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 /** The days of a trip in order, for its owner and for whoever it is shared with. */
 import {
@@ -13,10 +14,10 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { plainTextLinks } from "@/lib/plain-text-links";
 import { placeOf } from "../lib/calendar-entries";
 import { money, tripCost } from "../lib/cost";
-import { readWords, type Written } from "../lib/packing";
+import { readWords } from "../lib/packing";
 import { clock, countdown, localDay, longDay, shortDay, upcoming } from "../lib/when";
 import { BookingCard, Confirmation, MapLink, NEXT_ID } from "./booking-card";
-import { PackingList } from "./packing-list";
+import { type PackingChange, type PackingDraft, PackingList } from "./packing-list";
 
 export function Itinerary({
   trip,
@@ -28,6 +29,7 @@ export function Itinerary({
   actions,
   add,
   write,
+  packingDraft,
   addIdea,
   disabled = false,
 }: {
@@ -41,7 +43,8 @@ export function Itinerary({
   /** Add a booking on a day. */
   add?: (day: string) => void;
   /** Change what is written on the trip. Hands over what makes the change to the latest of it. */
-  write?: (change: (now: Written) => Written) => void;
+  write?: PackingChange;
+  packingDraft?: PackingDraft;
   /** Add something that has no date yet. */
   addIdea?: () => void;
   /** Nothing can be changed just now. */
@@ -82,7 +85,7 @@ export function Itinerary({
           )}
         </p>
       )}
-      <PackingList trip={trip} disabled={disabled} change={write} />
+      <PackingList trip={trip} disabled={disabled} change={write} draft={packingDraft} />
     </>
   );
   // Someone on their way looks for today. A journey that began yesterday is still under way.

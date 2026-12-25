@@ -391,7 +391,7 @@ export function createTripsState(
    * Changes part of a trip's notes or packing list. `change` is handed the trip that the pod holds
    * when it is saved, so that whatever else was written there meanwhile stays.
    */
-  function editWords(id: string, change: (now: Words) => Words) {
+  function editWords(id: string, change: (now: Words) => Words, onRefused?: Refused) {
     const at = ++order;
     /** What was last sent, which may have arrived even if no answer did. */
     let sent: Words | undefined;
@@ -425,6 +425,7 @@ export function createTripsState(
     enqueue({
       of: { what: tripName(id) },
       about: () => [id],
+      onRefused,
       apply: (snapshot) => ({
         ...snapshot,
         trips: snapshot.trips.map((trip) => (is(trip, id) ? { ...trip, ...next(trip) } : trip)),

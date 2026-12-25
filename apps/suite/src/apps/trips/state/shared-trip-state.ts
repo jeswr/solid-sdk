@@ -275,8 +275,9 @@ export function createSharedTripState(
         },
       });
     },
-    editWords(_id: string, change: (now: Written) => Written) {
+    editWords(_id: string, change: (now: Written) => Written, onRefused?: Refused) {
       enqueue({
+        onRefused,
         apply: (now) => {
           const { notes, checklist } = change({ notes: now.notes, checklist: now.checklist });
           return notes === now.notes && checklist === now.checklist

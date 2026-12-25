@@ -627,3 +627,58 @@ it("shares only the bookings listed when the dialog opened, even after removing 
   expect(await kit.who(id)).toEqual(["https://ben.example/profile#me"]);
   expect(await kit.who(item)).toEqual([]);
 });
+
+it("returns a packing item to its owner after a refused save", async () => {
+  await openOwn();
+  const input = screen.getByLabelText("Add to the packing list");
+  const text = "  Buy a day pass  ";
+  fireEvent.change(input, { target: { value: text } });
+  kit.wire.refuse = (method, url) =>
+    method === "PUT" && url === documentOf(id) ? new Response(null, { status: 403 }) : undefined;
+  await press("Add");
+  const copy = await screen.findByLabelText("Unsaved packing items");
+  expect((copy as HTMLTextAreaElement).value).toBe(text);
+  await press("Discard packing text");
+  await press("Discard");
+  expect(screen.queryByLabelText("Unsaved packing items")).toBeNull();
+});
+
+it("returns the full pasted list after the editor loses access, even with a line already started", async () => {
+  await editor();
+  const input = screen.getByLabelText("Add to the packing list") as HTMLInputElement;
+  fireEvent.change(input, { target: { value: "Bring this too" } });
+  input.setSelectionRange(6, 10);
+  await kit.allow(id, ANNA, null);
+  mayWrite.clear();
+  fireEvent.paste(input, { clipboardData: { getData: () => "socks\nPassport" } });
+  await screen.findByText("You don't have access to this trip");
+  expect((screen.getByLabelText("Unsaved packing items") as HTMLTextAreaElement).value).toBe(
+    "Bring socks\nPassport too",
+  );
+  expect(screen.queryByRole("heading", { name: "Lisbon" })).toBeNull();
+});
+
+it("keeps the line an editor was still typing when access changes", async () => {
+  await editor();
+  const text = "Pick up a ticket";
+  fireEvent.change(screen.getByLabelText("Add to the packing list"), { target: { value: text } });
+  mayWrite.clear();
+  await act(async () => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  const copy = await screen.findByLabelText("Unsaved packing items");
+  expect((copy as HTMLTextAreaElement).value).toBe(text);
+});
+
+it("never silently shortens a long packing line on paste", async () => {
+  await openOwn();
+  const pasted = "Hat\n" + "P".repeat(250);
+  fireEvent.paste(screen.getByLabelText("Add to the packing list"), {
+    clipboardData: { getData: () => pasted },
+  });
+  expect((screen.getByLabelText("Unsaved packing items") as HTMLTextAreaElement).value).toBe(
+    pasted,
+  );
+  expect(screen.getByText(/200 characters/)).toBeDefined();
+  expect((await kit.store.load()).trips[0]?.checklist).toBeUndefined();
+});

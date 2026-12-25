@@ -52,6 +52,7 @@ import { createSharedTripState } from "../state/shared-trip-state";
 import { SharedTripProvider } from "../state/trips-context";
 import { BookingEditor, TripEditor } from "./editors";
 import { Itinerary } from "./itinerary";
+import { type PackingChange, usePackingDraft } from "./packing-list";
 import { useNow } from "./use-now";
 import { ViewLinks } from "./view-links";
 import { WaitingEdits } from "./waiting-edits";
@@ -153,6 +154,7 @@ export function SharedTripPage({
   const waiting = edits.changes.read();
   const paused = !!waiting?.paused;
   const canEdit = !!found?.editable && !paused && (!offline || keep);
+  const packing = usePackingDraft(canEdit && !problem);
   const wasOffline = useRef(offline);
   useEffect(() => {
     if (wasOffline.current && !offline) {
@@ -221,6 +223,7 @@ export function SharedTripPage({
       }
     >
       <div className="tr-page">
+        {packing.notice}
         {refused.length > 0 && (
           <div className="tr-notice" role="alert">
             <p>{refused[0]?.unkept?.message}</p>
@@ -408,8 +411,8 @@ export function SharedTripPage({
         {...(canEdit && {
           add: (day: string) => setForm({ day }),
           addIdea: () => setForm({ idea: true }),
-          write: (change: Parameters<typeof state.editWords>[1]) =>
-            state.editWords(trip.id, change),
+          packingDraft: packing.draft,
+          write: (...args: Parameters<PackingChange>) => state.editWords(trip.id, ...args),
           actions: (item: Reservation) =>
             state.editable(item) && (
               <>

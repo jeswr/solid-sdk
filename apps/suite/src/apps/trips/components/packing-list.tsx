@@ -1,8 +1,11 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 /** What to pack for a trip, ticked off as it goes in the bag. Read only without `change`. */
-import { Button, Checkbox, IconButton, Input, Label, toast } from "@jeswr/suite-ui";
+import { Button, Checkbox, IconButton, Input, Label, Textarea, toast } from "@jeswr/suite-ui";
 import { X } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { useDiscardQuestion } from "@/components/discard-question";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import {
   addItems,
   MAX_ITEM,
@@ -13,26 +16,67 @@ import {
   tickItem,
   type Written,
 } from "../lib/packing";
+import type { Refused } from "../state/trips-state";
+
+export type PackingChange = (next: (now: Written) => Written, onRefused?: Refused) => void;
+export type PackingDraft = {
+  value: string;
+  setValue: (value: string) => void;
+  recover: (value: string) => Refused;
+};
+
+/** The page owns this text because a change of access may hide the entire itinerary. */
+export function usePackingDraft(editable: boolean) {
+  const [value, setValue] = useState("");
+  const [failed, setFailed] = useState<{ text: string; message: string }[]>([]);
+  const recover = (text: string) => (message: string) =>
+    setFailed((before) => [...before, { text, message }]);
+  const hidden = !editable && value;
+  const copy = [...failed.map((item) => item.text), ...(hidden ? [value] : [])].join("\n");
+  const question = useDiscardQuestion(!!copy, "Discard your packing text?", () => {
+    setFailed([]);
+    if (hidden) setValue("");
+  });
+  useEffect(() => warnBeforeLeaving(() => !!value || !!failed.length), [value, failed]);
+  const notice = copy && (
+    <div className="tr-notice">
+      <p role="alert">
+        {failed[0]?.message ?? "You can’t add to this packing list now."} Copy what you want to
+        keep.
+      </p>
+      <Textarea readOnly aria-label="Unsaved packing items" rows={3} value={copy} />
+      <Button variant="outline" size="sm" onClick={question.close}>
+        Discard packing text
+      </Button>
+      {question.question}
+    </div>
+  );
+  return { draft: { value, setValue, recover }, notice };
+}
 
 export function PackingList({
   trip,
   change,
+  draft,
   disabled = false,
 }: {
   trip: Written;
   /** Hands over what changes the list as it is by the time it is saved. */
-  change?: ((next: (now: Written) => Written) => void) | undefined;
+  change?: PackingChange | undefined;
+  draft?: PackingDraft | undefined;
   disabled?: boolean;
 }) {
   const ids = useId();
-  const [typed, setTyped] = useState("");
+  const [local, setLocal] = useState("");
+  const typed = draft?.value ?? local;
+  const setTyped = draft?.setValue ?? setLocal;
   const input = useRef<HTMLInputElement>(null);
   const items = readWords(trip).packing;
   if (!change && !items.length) return null;
   const packed = items.filter(({ done }) => done).length;
   const add = (text: string) => {
     const more = packingFrom(text);
-    if (more.length) change?.((now) => addItems(now, more));
+    if (more.length) change?.((now) => addItems(now, more), draft?.recover(text));
     setTyped("");
   };
   /** Which item it is, however far the list has moved by the time it is saved. */
@@ -112,10 +156,20 @@ export function PackingList({
             onChange={(event) => setTyped(event.target.value)}
             onPaste={(event) => {
               const text = event.clipboardData.getData("text/plain");
+              const { value, selectionStart, selectionEnd } = event.currentTarget;
+              const pasted =
+                value.slice(0, selectionStart ?? 0) + text + value.slice(selectionEnd ?? 0);
+              if (pasted.split(/\r?\n/).some((line) => line.length > MAX_ITEM)) {
+                event.preventDefault();
+                draft?.recover(text)(
+                  `Keep each packing item to ${MAX_ITEM} characters. Nothing was added.`,
+                );
+                return;
+              }
               if (packingFrom(text).length < 2) return;
               // A list copied from somewhere else becomes one item for each of its lines.
               event.preventDefault();
-              add(text);
+              add(pasted);
             }}
           />
           <Button type="submit" variant="outline" disabled={disabled || !typed.trim()}>

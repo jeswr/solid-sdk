@@ -34,6 +34,7 @@ import { usePodAway, useReadOnly, useTrips } from "../state/trips-context";
 import { BookingActions, Unverified } from "./booking-actions";
 import { Itinerary } from "./itinerary";
 import { offerUndo } from "./offer-undo";
+import { usePackingDraft } from "./packing-list";
 import { ShareTrip, SharingNotice } from "./share-trip";
 import { TicketButton } from "./tickets";
 
@@ -71,6 +72,7 @@ export function TripPage({
   // Access is changed on what the pod holds, so a change on its way there goes first.
   const busy = saving > 0 || trip.id.startsWith("pending:");
   const connection = useReadOnly();
+  const packing = usePackingDraft(!connection.disabled);
   const pod = usePodAway();
   const share = {
     disabled: busy || pod.disabled,
@@ -173,8 +175,10 @@ export function TripPage({
         </div>
       </header>
       <SharingNotice trip={trip} busy={busy} openShare={() => setSharing(true)} />
+      {packing.notice}
       <Itinerary
         trip={trip}
+        packingDraft={packing.draft}
         bookings={reservations}
         now={now}
         reader={session.displayName}
@@ -186,7 +190,7 @@ export function TripPage({
         add={(day) => book({ day })}
         addIdea={() => book({ idea: true })}
         disabled={connection.disabled}
-        write={(change) => state.editWords(trip.id, change)}
+        write={(change, refused) => state.editWords(trip.id, change, refused)}
       />
       {mapping && (
         <TripMap
