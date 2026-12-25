@@ -45,7 +45,8 @@ export function TrashView() {
     try {
       const kept = await eraseForm(library, form);
       if (kept) {
-        restore({ ...form, ...kept });
+        const access = await library.access.read(kept.model.shape).catch(() => "unknown" as const);
+        restore({ ...form, ...kept, access });
         toast(`“${nameOf(form)}” was restored somewhere else, so it was kept.`);
       } else toast(`Deleted “${nameOf(form)}” for good`);
     } catch {

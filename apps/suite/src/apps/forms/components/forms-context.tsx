@@ -14,7 +14,7 @@ import type { PodSession } from "@/lib/session/pod-session";
 import { useAppSearchItems } from "@/shell/search/search-context";
 import type { FormAccess } from "../lib/data/access";
 import { type FormsLibrary, openForms } from "../lib/data/open-store";
-import { eraseForm, hasExpired } from "../lib/data/remove";
+import { eraseExpired } from "../lib/data/remove";
 import type { StoredForm } from "../lib/data/store";
 import { formHref } from "../lib/form-url";
 import { type FormModel, hasClosedEverywhere } from "../lib/questions";
@@ -51,11 +51,11 @@ const FormsContext = createContext<FormsValue | undefined>(undefined);
  * Who can answer a form. Once the last day its author chose has ended everywhere, a form that is
  * still open is closed on the storage too: until then only the answer page turned people away.
  */
-async function readAccess({ access }: FormsLibrary, model: FormModel) {
+async function readAccess({ access, store }: FormsLibrary, { url, model }: StoredForm) {
   try {
     const found = await access.read(model.shape);
-    // Deleted here while another tab or device was opening it.
-    if (model.deleted && found.status !== "closed") {
+    // Deleted while another tab or device was opening it, and not brought back since.
+    if (model.deleted && found.status !== "closed" && (await store.read(url)).model.deleted) {
       await access.close(model.shape);
       return { status: "closed" as const };
     }
@@ -94,9 +94,9 @@ export function FormsProvider({ session, children }: { session: PodSession; chil
       setLibrary(opened);
       const { forms, skipped } = await opened.store.list();
       if (!live) return;
-      const newest = forms
-        .filter((form) => !hasExpired(form))
-        .sort((a, b) => (b.modified?.getTime() ?? 0) - (a.modified?.getTime() ?? 0));
+      const newest = forms.sort(
+        (a, b) => (b.modified?.getTime() ?? 0) - (a.modified?.getTime() ?? 0),
+      );
       setState((current) => ({
         status: "ready",
         // What is already known about a form stays while it is checked again.
@@ -108,10 +108,11 @@ export function FormsProvider({ session, children }: { session: PodSession; chil
           })),
         skipped: skipped.length,
       }));
-      for (const { url, model } of newest) {
+      for (const form of newest) {
+        const { url, model } = form;
         if (!live) return;
         const [access, arrivals] = await Promise.all([
-          readAccess(opened, model),
+          readAccess(opened, form),
           opened.store.arrivals(model).catch(() => undefined),
         ]);
         if (!live) return;
@@ -132,8 +133,14 @@ export function FormsProvider({ session, children }: { session: PodSession; chil
         }));
       }
       // One that can't be deleted now is tried again the next time Forms opens.
-      for (const form of forms)
-        if (live && hasExpired(form)) await eraseForm(opened, form).catch(() => {});
+      for (const form of newest) {
+        if (!live) return;
+        if (!(await eraseExpired(opened, form).catch(() => false))) continue;
+        setState((current) => ({
+          ...current,
+          entries: current.entries.filter(({ url }) => url !== form.url),
+        }));
+      }
     };
     load().catch(() => {
       // A list that is already showing stays; only a first load that fails has nothing to show.

@@ -18,8 +18,8 @@ export interface Moved {
 /** When a form in the trash is deleted for good. */
 export const erasedAfter = (deleted: string) => new Date(Date.parse(deleted) + TRASH_DAYS * DAY_MS);
 /**
- * Whether a form's time in the trash is over. The storage has to agree that nothing touched it for
- * as long, so that a device whose clock was wrong when it was deleted takes nothing away early.
+ * Whether a form's time in the trash seems to be over: nothing touched it for as long either, in
+ * case the clock was wrong on the device where it was deleted.
  */
 export function hasExpired(
   { model: { deleted }, modified }: Pick<StoredForm, "model" | "modified">,
@@ -119,4 +119,18 @@ export async function eraseForm(
   await close(library, now);
   await library.store.remove(now);
   return undefined;
+}
+
+/**
+ * Delete a form whose time in the trash is over. Nobody is asked, so this device's clock is not
+ * enough: the storage has to say that it is that late. Resolves with whether it is gone.
+ */
+export async function eraseExpired(library: FormsLibrary, listed: StoredForm): Promise<boolean> {
+  if (!hasExpired(listed)) return false;
+  const form = await library.store.read(listed.url);
+  const { deleted } = form.model;
+  if (deleted !== listed.model.deleted) return false;
+  const now = await library.store.storageTime(form);
+  if (!now || now < erasedAfter(deleted as string)) return false;
+  return !(await eraseForm(library, form));
 }

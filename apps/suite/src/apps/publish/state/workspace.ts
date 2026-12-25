@@ -227,6 +227,7 @@ export function createPublishWorkspace(
           baseline = replaceSite(baseline, await repository.refreshPublic(current, reopen));
           // It also finishes an unpublish that stopped, which makes that page a draft.
           await rereadPages(siteUrl).catch(() => {});
+          if (reopen) setShut(siteUrl, false);
           await lookAgain(siteUrl);
         }
         outdated.delete(siteUrl);

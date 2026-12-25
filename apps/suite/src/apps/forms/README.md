@@ -139,8 +139,8 @@ Deleting closes the form and writes `schema:dateDeleted` in its own document. No
 answers keep the dates they arrived. Undo opens it again to the same people; Restore in Trash
 (`/forms?view=trash`) leaves it closed. When a write fails, the document is read again before the
 form is opened again: a form in Trash must never take answers. "Delete forever" asks first, and what
-has been in Trash for 30 days is deleted when Forms opens, if the storage also says that nothing
-changed the form for as long. Both read the form again, and keep it if it was restored elsewhere.
+has been in Trash for 30 days is deleted when Forms opens, if the storage says that it is that late
+too (`storageTime`), because a device's clock can be wrong. Both read the form again, and keep it if it was restored elsewhere.
 
 ## Demo
 

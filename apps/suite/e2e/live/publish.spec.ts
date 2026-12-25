@@ -202,12 +202,12 @@ test("a site made private in Permissions stays private until it is opened again"
   const site = new URL(page.url());
 
   await page.goto("/permissions/a/public");
-  await button(page, "Make private").click();
+  await page.getByRole("switch", { name: /family-news/ }).click();
   await button(page, "Remove access").click();
   await expect.poll(() => status(visitor, address), { timeout: 30_000 }).toBe(401);
 
   await page.goto("/publish");
-  await expect(page.getByRole("listitem").filter({ hasText: "Family news" })).toContainText(
+  await expect(page.getByRole("article").filter({ hasText: "Family news" })).toContainText(
     "Closed",
   );
   await page.goto(`${site.pathname}${site.search}`);

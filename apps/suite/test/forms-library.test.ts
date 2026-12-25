@@ -13,7 +13,13 @@ import {
 } from "../src/apps/forms/lib/data/access";
 import { type FillError, isOwnForm, openForm, sendAnswer } from "../src/apps/forms/lib/data/fill";
 import { openForms } from "../src/apps/forms/lib/data/open-store";
-import { eraseForm, hasExpired, restoreForm, trashForm } from "../src/apps/forms/lib/data/remove";
+import {
+  eraseExpired,
+  eraseForm,
+  hasExpired,
+  restoreForm,
+  trashForm,
+} from "../src/apps/forms/lib/data/remove";
 import {
   ANSWERS_PER_PAGE,
   createFormsStore,
@@ -546,6 +552,30 @@ describe("deleting a form", () => {
     await expect(eraseForm({ store: { ...store, read }, access }, again)).rejects.toThrow(
       "offline",
     );
+  });
+  it("goes by itself only when the storage says that its time is over", async () => {
+    // The device's clock alone used to decide. One that is a month ahead emptied the trash.
+    const { store, access, make, pod } = await setup();
+    const form = await make();
+    await make("Another");
+    const old = new Date(Date.now() - 31 * 86_400_000);
+    const { stored } = await trashForm({ store, access }, form, old);
+    const at = (now: Date | null) => ({
+      store: { ...store, storageTime: async () => now },
+      access,
+    });
+    expect(await eraseExpired({ store, access }, stored)).toBe(false);
+    const listed = { ...stored, modified: old };
+    const late = new Date();
+    for (const now of [null, new Date(old.getTime() + 29 * 86_400_000)])
+      expect(await eraseExpired(at(now), listed)).toBe(false);
+    // Restored since the list was read.
+    await restoreForm({ store, access }, stored);
+    expect(await eraseExpired(at(late), listed)).toBe(false);
+    expect((await store.read(form.url)).model).toEqual(form.model);
+    await trashForm({ store, access }, form, old);
+    expect(await eraseExpired({ store, access }, listed)).toBe(true);
+    expect(pod.has(form.url)).toBe(false);
   });
   it("stops when the form can't be closed, unless it could never have been open", async () => {
     const { store, access, make } = await setup();

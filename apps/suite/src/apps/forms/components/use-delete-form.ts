@@ -22,10 +22,14 @@ export function useDeleteForm(done: () => void) {
       const name = nameOf(form);
       if (typeof access === "object" && access.status === "open")
         toast.success(`${name} is back`, { description: "People can answer it again." });
+      else if (
+        access === "unknown" ||
+        was === "unknown" ||
+        (typeof was === "object" && was.status === "custom")
+      )
+        toast(`${name} is back. Check in Share who can answer it.`);
       else if (typeof was === "object" && was.status === "open")
         toast.error(`${name} is back, but it isn't open. Use Share to open it again.`);
-      else if (was === "unknown" || (typeof was === "object" && was.status === "custom"))
-        toast(`${name} is back. Check in Share who can answer it.`);
       else toast.success(`${name} is back`, { description: "Use Share to open it for answers." });
     } catch (error) {
       if (error instanceof StorageError && error.code === "not-found") {

@@ -188,6 +188,11 @@ export interface FormsStore {
   read(url: string): Promise<StoredForm>;
   create(draft: FormModel, name?: string): Promise<StoredForm>;
   save(stored: StoredForm, model: FormModel, keepalive?: boolean): Promise<StoredForm>;
+  /**
+   * What time the storage says it is: the form is written again as it is, and the storage notes
+   * when. Null when it doesn't say.
+   */
+  storageTime(stored: StoredForm): Promise<Date | null>;
   /** Deletes the form and every answer to it. Close it first. */
   remove(stored: StoredForm): Promise<void>;
   /** How many answers are in the folder, without reading them. */
@@ -421,6 +426,13 @@ export function createFormsStore(options: {
       attempts.delete(url);
       attempts.delete(keyUrl(url));
       return { ...saved, modified: new Date() };
+    },
+    async storageTime({ url, etag, model }) {
+      await put(url, etag, await serialize(documentOf(model)), false);
+      let time: Date | null = null;
+      for await (const entry of storage.listAll(formsFolder, { revalidate: true }))
+        if (entry.url === url) time = entry.modified;
+      return time;
     },
     async remove({ url, model }) {
       let folder: string | undefined;

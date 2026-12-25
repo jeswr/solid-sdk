@@ -160,16 +160,34 @@ it("brings a form back from Trash, or deletes it for good after asking", async (
   expect(pod.has(answersFolder(form.model.shape))).toBe(false);
 });
 
-it("clears out what was deleted over 30 days ago when Forms opens", async () => {
-  const { session, form, pod, store, access } = await setup();
-  await trashForm({ store, access }, form, new Date(Date.now() - 31 * 86_400_000));
+it("clears out what was deleted over 30 days ago, by the storage's clock, when Forms opens", async () => {
+  const { session, form, pod, requests, store, access } = await setup();
+  await trashForm({ store, access }, form);
   at.query = "view=trash";
-  // The storage says that the form changed just now, so the device's clock was wrong.
-  const page = show(session);
-  await screen.findByRole("heading", { name: "Tea" });
-  page.unmount();
-  vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 32 * 86_400_000 });
+  // This device is a month ahead of the storage.
+  const started = Date.now();
+  const writes = () => requests.filter(({ method, url }) => method === "PUT" && url === form.url);
+  const before = writes().length;
+  vi.useFakeTimers({ toFake: ["Date"], now: started + 32 * 86_400_000 });
+  let asking = 0;
+  const fetch: PodSession["fetch"] = async (input, init) => {
+    asking++;
+    vi.setSystemTime(started);
+    try {
+      return await session.fetch(input, init);
+    } finally {
+      if (!--asking) vi.setSystemTime(started + 32 * 86_400_000);
+    }
+  };
   try {
+    const ahead = show({ ...session, fetch });
+    await screen.findByRole("heading", { name: "Tea" });
+    await waitFor(() => expect(writes().length).toBeGreaterThan(before));
+    await screen.findByText(/^0 answers/);
+    expect(pod.has(form.url)).toBe(true);
+    ahead.unmount();
+    // Now it really is that late.
+    vi.setSystemTime(started + 64 * 86_400_000);
     show(session);
     await screen.findByText("Trash is empty");
     await waitFor(() => expect(pod.has(form.url)).toBe(false));
@@ -184,6 +202,27 @@ it("closes a form in Trash that was opened somewhere else", async () => {
   await access.open(form.model.shape, { kind: "anyone" });
   show(session);
   await waitFor(async () => expect((await access.read(form.model.shape)).status).toBe("closed"));
+});
+
+it("leaves a form open that was restored and shared while its access was being checked", async () => {
+  const { session, form, store, access } = await setup();
+  const { stored } = await trashForm({ store, access }, form);
+  // Every read of who can answer waits until the form is back.
+  let back: Promise<unknown> | undefined;
+  const fetch: PodSession["fetch"] = async (input, init) => {
+    if (String(input) === `${form.url}.acl`) {
+      back ??= restoreForm({ store, access }, stored, {
+        status: "open",
+        audience: { kind: "anyone" },
+      });
+      await back;
+    }
+    return session.fetch(input, init);
+  };
+  at.query = "view=trash";
+  show({ ...session, fetch });
+  await screen.findByText(/^0 answers/);
+  expect((await access.read(form.model.shape)).status).toBe("open");
 });
 
 it("closes a form that was opened somewhere else since the list was read", async () => {
