@@ -73,6 +73,7 @@ it("gives it to the cells when the app says so, also if that fails", () => {
 
 it("follows the editor when the engine draws it again, and lets go at the end", async () => {
   cells().remove();
+  await new Promise((resolve) => setTimeout(resolve));
   const again = document.createElement("div");
   again.id = CELL_EDITOR;
   again.tabIndex = -1;
