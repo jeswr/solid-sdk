@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ChatClient, type Room } from "../src/apps/chat/lib/client";
 import { ChatProvider, type ChatSession, useMessages } from "../src/apps/chat/state/chat-context";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
-import { click, h, key, mount } from "./drive-ui-dom";
+import { act, click, h, key, mount } from "./drive-ui-dom";
 
 vi.mock("@/lib/refs", async () => import("../src/lib/refs"));
 vi.mock("next/navigation", () => ({
@@ -135,6 +135,37 @@ it("deletes one's own picture from the viewer and goes on to the next", async ()
     expect(document.querySelector(".chat-viewer h2")?.textContent).toBe("also.png"),
   );
   expect(await me.files(room.url)).not.toContain(mine);
+  await view.unmount();
+});
+
+// Pictures are listed newest first, so one that arrives moves the others along. The viewer went by
+// position: the one on screen changed, and Delete took a picture the reader had not chosen.
+it("stays with the picture on screen, and deletes that one, when another arrives", async () => {
+  const room = await me.createRoom({ name: "Garden", members: [BOB] });
+  const chosen = await me.attach(room.url, made("chosen.png"));
+  await me.send(room.url, chosen);
+  const view = await show(await me.room(room.url));
+  await vi.waitFor(() => expect(button("Open image chosen.png")).toBeDefined());
+  await click(button("Open image chosen.png"));
+  await click(button("Delete chosen.png"));
+  await new Promise((done) => setTimeout(done, 5));
+  const later = await me.attach(room.url, made("later.png"));
+  await act(() => me.send(room.url, later));
+  await vi.waitFor(() =>
+    expect(document.querySelector(".chat-viewer-place")?.textContent).toBe("2 / 2"),
+  );
+  expect(document.querySelector(".chat-viewer h2")?.textContent).toBe("chosen.png");
+  const question = document.querySelector('[role="alertdialog"]') as HTMLElement;
+  expect(question.querySelector("h2")?.textContent).toBe("Delete chosen.png?");
+  await click(
+    [...question.querySelectorAll("button")].find(
+      (node) => node.textContent === "Delete",
+    ) as Element,
+  );
+  await vi.waitFor(async () => expect(await me.files(room.url)).toEqual([later]));
+  await vi.waitFor(() =>
+    expect(document.querySelector(".chat-viewer h2")?.textContent).toBe("later.png"),
+  );
   await view.unmount();
 });
 

@@ -249,12 +249,14 @@ function HeaderSearch() {
   };
   useSearchFocus(gather);
   const latest = useRef(gather);
-  latest.current = gather;
-  // A message sent or received just before is read while someone types already.
+  useEffect(() => {
+    latest.current = gather;
+  });
+  // What Chat reads while someone is in the box is found too, such as a message sent just before.
   useEffect(
     () =>
       subscribeRemembered(() => {
-        if (document.activeElement?.matches("[data-global-search]")) latest.current();
+        if (document.activeElement?.matches("input[data-global-search]")) latest.current();
       }),
     [],
   );
