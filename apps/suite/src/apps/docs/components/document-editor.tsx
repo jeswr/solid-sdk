@@ -1084,7 +1084,9 @@ function HydratedEditor({
             close={() => setResolveAll(null)}
           />
         )}
-        {link && editor && <LinkPopover editor={editor} close={() => setLink(false)} />}
+        {link && editor && (
+          <LinkPopover editor={editor} session={runtime.session} close={() => setLink(false)} />
+        )}
         {count && editor && (
           <CountPopover
             editor={editor}

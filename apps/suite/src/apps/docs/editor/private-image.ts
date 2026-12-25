@@ -192,11 +192,7 @@ export function privateImage(
           present();
           offerResize();
           const upload = pictureUpload(src);
-          void (
-            upload
-              ? displayImageBlob(upload.file)
-              : readPodImage(src, fetchImpl, abort.signal)
-          )
+          void (upload ? displayImageBlob(upload.file) : readPodImage(src, fetchImpl, abort.signal))
             .then((blob) => {
               if (alive) {
                 objectUrl = rasterBlobUrl(blob);

@@ -11,6 +11,7 @@ import {
 } from "@jeswr/suite-ui";
 import type { Editor } from "@tiptap/react";
 import {
+  AtSign,
   CalendarDays,
   CheckSquare,
   Heading1,
@@ -43,6 +44,7 @@ const ICONS: Record<SlashItem, LucideIcon> = {
   "Code block": SquareCode,
   Table: Table2,
   Image: ImagePlus,
+  "Link to an item": AtSign,
   "Horizontal rule": Minus,
   "Page break": SeparatorHorizontal,
   "Table of contents": TableOfContents,

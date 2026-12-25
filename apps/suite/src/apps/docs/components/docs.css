@@ -979,6 +979,34 @@
   font-weight: 600;
   font-size: 16px;
 }
+.docs-link-items {
+  display: grid;
+  max-height: 200px;
+  overflow-y: auto;
+}
+.docs-link-items > button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 40px;
+  padding: 4px 8px;
+  border-radius: var(--radius-md);
+  font-size: 14px;
+  text-align: start;
+}
+.docs-link-items > button > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.docs-link-items > button:hover,
+.docs-link-items > button[aria-selected="true"] {
+  background: var(--surface-2);
+}
+.docs-link-items small {
+  color: var(--foreground-muted);
+}
 .docs-form-note {
   color: var(--foreground-muted);
   font-size: 13px;

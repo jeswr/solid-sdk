@@ -302,6 +302,7 @@ export function EditorMenubar(props: EditorMenubarProps) {
           "Insert image",
           "Insert table",
           "Link",
+          "Link to an item",
           "Horizontal rule",
           "Page break",
           "Table of contents",

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // AUTHORED-BY Claude Opus 5.6
 // A picture is in the document at once. Its bytes are saved, and its description asked for, after.
-import { Editor } from "@tiptap/react";
+import { Editor, type JSONContent } from "@tiptap/react";
 import { useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Doc } from "yjs";
@@ -55,7 +55,9 @@ afterEach(() => {
 });
 const shape = () =>
   (editor.getJSON().content ?? []).map((node) =>
-    node.type === "image" ? "picture" : (node.content?.map(({ text }) => text).join("") ?? ""),
+    node.type === "image"
+      ? "picture"
+      : ((node.content as JSONContent[] | undefined)?.map(({ text }) => text).join("") ?? ""),
   );
 const altOf = () => {
   let alt: unknown;

@@ -53,6 +53,7 @@ export const slashItems = [
   "Code block",
   "Table",
   "Image",
+  "Link to an item",
   "Horizontal rule",
   "Page break",
   "Table of contents",

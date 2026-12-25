@@ -8,6 +8,9 @@ import { focusDocument } from "../editor/focus";
 import { displayImageBlob } from "../editor/image-blob";
 import { newUndoStep, picturePosition, type UndescribedPicture } from "../editor/insert-pictures";
 
+/** The card, and the bars that a phone has along the bottom. */
+const CARD_HEIGHT = 310;
+
 /**
  * Asks, beside a picture that is already in the document, what it shows. The cursor stays in the
  * text: going on writing, clicking elsewhere or pressing Escape leaves the picture as it is.
@@ -27,12 +30,20 @@ export function PictureDescription({
   const [decorative, setDecorative] = useState(false);
   const [preview, setPreview] = useState<string>();
   const { src, file } = pictures[index] as UndescribedPicture;
-  const anchor = useRef({ getBoundingClientRect: () => new DOMRect() });
+  const anchor = useRef({
+    getBoundingClientRect: () => new DOMRect(),
+    // Follows the picture as the page is scrolled.
+    contextElement: editor.view.dom,
+  });
   anchor.current.getBoundingClientRect = () => {
     const position = picturePosition(editor, src);
     const node = position === undefined ? undefined : editor.view.nodeDOM(position);
     const picture = node instanceof HTMLElement ? (node.querySelector("img") ?? node) : undefined;
-    return picture?.getBoundingClientRect() ?? new DOMRect(window.innerWidth / 2, 100, 1, 1);
+    if (!picture) return new DOMRect(window.innerWidth / 2, 100, 1, 1);
+    // Under the picture, or over the end of a tall one: never over the toolbar or the text before.
+    const { left, top, width, bottom } = picture.getBoundingClientRect();
+    const room = (window.visualViewport?.height ?? window.innerHeight) - CARD_HEIGHT;
+    return new DOMRect(left, Math.max(top, Math.min(bottom, room)), width, 0);
   };
   useEffect(() => {
     let url: string | undefined;
