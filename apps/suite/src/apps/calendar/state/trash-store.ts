@@ -1,10 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
 import { fetchRdf } from "@jeswr/fetch-rdf";
 import { createPodScopedFetch, podScopedUrl } from "@jeswr/guarded-fetch";
-import { ModelNode, serializeDataset } from "@jeswr/solid-scheduling/events";
-import { NS } from "@jeswr/suite-vocab";
-import type { DatasetCore, Term } from "@rdfjs/types";
-import { DataFactory, Store } from "n3";
+import { serializeDataset } from "@jeswr/solid-scheduling/events";
+import type { DatasetCore } from "@rdfjs/types";
+import { DataFactory } from "n3";
 import { isomorphic } from "rdf-isomorphic";
 import { containerExists } from "@/lib/existing-container";
 import { createConcurrentMapper } from "@/lib/parallel";
@@ -177,48 +176,32 @@ export async function loadTrash(
   };
 }
 
-/** The statements of one document as another one's. */
-function moved(dataset: DatasetCore, from: string, to: string): Store {
-  const at = <T extends Term>(term: T): T =>
-    term.termType === "NamedNode" && (term.value === from || term.value.startsWith(`${from}#`))
-      ? (DataFactory.namedNode(to + term.value.slice(from.length)) as unknown as T)
-      : term;
-  return new Store(
-    [...dataset].map(({ subject, predicate, object }) =>
-      DataFactory.quad(at(subject) as never, predicate as never, at(object) as never),
-    ),
-  );
-}
 /**
- * Puts an event back in a calendar, just as it was, and then takes it out of Trash. It has the
- * access that calendar gives now: what the event itself had is not kept, so it can't come back.
+ * Puts an event back in a calendar and then takes it out of Trash. In its own calendar it is just
+ * as it was; elsewhere it is moved as any event is. It has the access that calendar gives now:
+ * what the event itself had is not kept, so it can't come back.
  */
 export async function restoreEvent(
   account: CalendarAccount,
-  { url, original }: Pick<DeletedEvent, "url" | "original">,
+  { url, original, calendar: before }: Pick<DeletedEvent, "url" | "original" | "calendar">,
   { url: calendar, container }: Pick<CalendarInfo, "url" | "container">,
 ): Promise<void> {
   const { io, read, create, remove } = pod(account);
   const event = trashedStatements(url, await read(url));
-  const named = (name: string) => {
-    const target = new URL(name, container).href;
-    const dataset = moved(event, original, target);
-    if (calendar !== calendarOf(original))
-      new ModelNode(`${target}#it`, dataset, DataFactory).setIri(
-        `${NS.SCHEDULING}inCalendar`,
-        `${calendar}#it`,
-      );
-    return { target, dataset };
+  const elsewhere = async () => {
+    const data = {
+      ...(parseEvent(original, event) as CalendarEvent),
+      inCalendar: `${calendar}#it`,
+      retainFrom: original,
+    };
+    const target = new URL(`${crypto.randomUUID()}.ttl`, container).href;
+    await io.saveEvent(target, data, { create: true }, { stored: async () => event });
   };
-  const first = named(original.slice(original.lastIndexOf("/") + 1));
-  if ((await create(first.target, first.dataset)) === "taken") {
-    const there = await io.stored(first.target);
+  if (calendar !== before) await elsewhere();
+  else if ((await create(original, event)) === "taken") {
+    const there = await io.stored(original);
     // The event never went, or was put back before: its copy is all there is to deal with.
-    if (!there || !isomorphic([...there], [...first.dataset])) {
-      const other = named(`${crypto.randomUUID()}.ttl`);
-      if ((await create(other.target, other.dataset)) === "taken")
-        throw new CalendarHttpError(412, null);
-    }
+    if (!there || !isomorphic([...there], [...event])) await elsewhere();
   }
   // It is back. Should its copy stay, restoring it again only takes the copy away.
   await remove(url).catch(() => undefined);

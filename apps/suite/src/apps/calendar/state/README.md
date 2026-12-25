@@ -116,7 +116,7 @@ address and one made offline is kept too. The copy comes first and the deletion 
 deletion is refused, the copy goes again only once the event has been seen to be still there. Undo puts
 the event back, then takes the copy away.
 
-Restoring writes the event into its calendar, or into one the person picks when that is gone, and then
+Restoring writes the event into its calendar as it was, or moves it into one the person picks when that is gone, and then
 takes the copy away. It has the access the calendar gives now; what the event had of its own is not
 kept. It never overwrites: when something else has the address, the event gets a new one, and when
 the same event is there already only the copy goes. Copies that are too old go when Trash is opened and once a

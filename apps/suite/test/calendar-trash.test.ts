@@ -170,6 +170,12 @@ describe("deleting an event", () => {
     expect(await on.text(url)).toBe(BODY);
     expect(on.inTrash()).toEqual([]);
   });
+  it("keeps it too when who could see it isn't known, which leaves no Undo", async () => {
+    on.net.hook = (at, method) =>
+      method === "HEAD" && at === url ? new Response(null, { status: 503 }) : undefined;
+    expect(await on.remove()).toEqual({ undo: undefined, kept: true });
+    await only();
+  });
   it("keeps nothing of a repeat taken out of its series", async () => {
     const io = calendarIO(on.pod.fetch, DEMO_ROOT);
     await io.saveEvent(url, plan, { etag: (await io.loadEvent(url))?.etag as string });
@@ -320,7 +326,9 @@ describe("who can see Trash", () => {
   it("is only the owner when every calendar is shared", async () => {
     const { account, readers } = await sharing(`${DEMO_ROOT}calendar/`);
     const address = `${folder}one.ttl`;
-    await keepCopy(account, url, address);
+    // An account that doesn't say what kind it is, is held to what a real pod says.
+    const { mode: _, ...unnamed } = account;
+    await keepCopy(unnamed, url, address);
     expect(await readers(address)).toEqual({ state: "private" });
   });
   it("gets nothing while others can see the folder, which stays as someone set it", async () => {
@@ -457,12 +465,18 @@ describe("restoring an event", () => {
   it("puts it in another calendar when its own is gone", async () => {
     await on.remove();
     const personal = calendarAt("personal");
+    const before = await on.io.listResources(personal.container);
     await restoreEvent(on.account, await only(), personal);
-    expect((await on.io.loadEvent(`${personal.container}plan.ttl`))?.data).toMatchObject({
+    const [added, ...more] = (await on.io.listResources(personal.container)).filter(
+      (at) => !before.includes(at),
+    );
+    expect(more).toEqual([]);
+    expect((await on.io.loadEvent(added as string))?.data).toMatchObject({
       name: "Plan",
       inCalendar: `${personal.url}#it`,
     });
-    expect(await on.text(`${personal.container}plan.ttl`)).toContain("123");
+    expect(await on.text(added as string)).toContain("123");
+    expect(on.inTrash()).toEqual([]);
     expect(await on.text(url)).toBe(404);
   });
   it("overwrites nothing that has its address now", async () => {
