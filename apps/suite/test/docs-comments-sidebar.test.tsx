@@ -1030,3 +1030,62 @@ it("distinguishes readers and commenters from the current folder response", asyn
   await waitFor(() => expect(hook.result.current.canPost).toBeUndefined());
   expect(hook.result.current.reason).toBeUndefined();
 });
+
+it("keeps an edit based on the version the writer actually opened", async () => {
+  const list = vi.spyOn(DocumentCommentStore.prototype, "list").mockResolvedValue([thread]);
+  const edit = vi
+    .spyOn(DocumentCommentStore.prototype, "edit")
+    .mockRejectedValue(new ResourceWriteError(root.url, 412));
+  render(<Harness />);
+  fireEvent.click(await screen.findByRole("button", { name: "Comments, 1 open" }));
+  await act(async () =>
+    openMenu(screen.getAllByRole("button", { name: "Comment options" })[0] as HTMLElement),
+  );
+  fireEvent.click(menuItem("Edit"));
+  const field = await screen.findByRole("textbox", { name: "Edit comment" });
+  fireEvent.change(field, { target: { value: "My words" } });
+  const newer = { ...root, text: "Later words", etag: '"two"' };
+  list.mockResolvedValue([{ root: newer, replies: [] }]);
+  fireEvent.focus(window);
+  await waitFor(() => expect(screen.queryByText("Another opinion")).toBeNull());
+  fireEvent.click(button("Save"));
+  await waitFor(() => expect(edit).toHaveBeenCalledWith(root, "My words", webId));
+  expect((field as HTMLTextAreaElement).value).toBe("My words");
+  expect(screen.getByText("Later words")).toBeTruthy();
+  fireEvent.click(button("Cancel"));
+  expect(screen.getByText("Later words")).toBeTruthy();
+});
+it("keeps a reply with its conversation as other people resolve it", async () => {
+  const list = vi.spyOn(DocumentCommentStore.prototype, "list").mockResolvedValue([thread]);
+  render(<Harness />);
+  fireEvent.click(await screen.findByRole("button", { name: "Comments, 1 open" }));
+  fireEvent.click(button("Reply to thread"));
+  fireEvent.change(screen.getByLabelText("Reply"), { target: { value: "These words stay" } });
+  list.mockResolvedValue([{ ...thread, root: { ...root, resolved: true } }]);
+  fireEvent.focus(window);
+  await screen.findByRole("button", { name: "Comments, 0 open" });
+  expect((screen.getByLabelText("Reply") as HTMLTextAreaElement).value).toBe("These words stay");
+  fireEvent.click(button("Cancel"));
+  await screen.findByText("No open comments");
+});
+
+it("uses a refreshed version only after the writer checks it", async () => {
+  const list = vi.spyOn(DocumentCommentStore.prototype, "list").mockResolvedValue([thread]);
+  const edit = vi.spyOn(DocumentCommentStore.prototype, "edit").mockResolvedValue(undefined);
+  render(<Harness />);
+  fireEvent.click(await screen.findByRole("button", { name: "Comments, 1 open" }));
+  await act(async () =>
+    openMenu(screen.getAllByRole("button", { name: "Comment options" })[0] as HTMLElement),
+  );
+  fireEvent.click(menuItem("Edit"));
+  const field = await screen.findByRole("textbox", { name: "Edit comment" });
+  fireEvent.change(field, { target: { value: "My words" } });
+  const newer = { ...root, text: "Later words", etag: '"two"' };
+  list.mockResolvedValue([{ root: newer, replies: [] }]);
+  fireEvent.focus(window);
+  await screen.findByText("Later words");
+  fireEvent.click(button("I have checked this version"));
+  expect((field as HTMLTextAreaElement).value).toBe("My words");
+  fireEvent.click(button("Save"));
+  await waitFor(() => expect(edit).toHaveBeenCalledWith(newer, "My words", webId));
+});

@@ -203,11 +203,12 @@ function CommentMessage({
   actions: CommentActions;
 }) {
   const changes = (own || actions.owner) && actions.change !== false;
-  const [editing, setEditing] = useState(false);
+  // Keep the validator the writer saw. A refreshed thread may have a newer one.
+  const [editing, setEditing] = useState<DocumentComment>();
   const message = useRef<HTMLDivElement>(null);
   const reasonId = useId();
   const closeEdit = () => {
-    setEditing(false);
+    setEditing(undefined);
     message.current?.querySelector<HTMLElement>("header button")?.focus();
   };
   const item = (label: ReactNode, onSelect: () => void) => (
@@ -236,8 +237,8 @@ function CommentMessage({
                     Copy link
                   </DropdownMenuItem>
                 )}
-                {changes && own && (
-                  <DropdownMenuItem onSelect={choose(() => setEditing(true))}>
+                {changes && own && !editing && (
+                  <DropdownMenuItem onSelect={choose(() => setEditing(comment))}>
                     Edit
                   </DropdownMenuItem>
                 )}
@@ -264,13 +265,24 @@ function CommentMessage({
         )}
       </header>
       {editing ? (
-        <CommentComposer
-          label="Edit comment"
-          initial={comment.text}
-          reason={reason}
-          submit={(text) => actions.edit(comment, text)}
-          cancel={closeEdit}
-        />
+        <>
+          {editing.etag !== comment.etag && (
+            <div role="status">
+              <p>This comment has changed. Here is the latest version.</p>
+              <p>{comment.text}</p>
+              <Button type="button" variant="outline" size="sm" onClick={() => setEditing(comment)}>
+                I have checked this version
+              </Button>
+            </div>
+          )}
+          <CommentComposer
+            label="Edit comment"
+            initial={editing.text}
+            reason={reason}
+            submit={(text) => actions.edit(editing, text)}
+            cancel={closeEdit}
+          />
+        </>
       ) : (
         <p>{comment.text}</p>
       )}

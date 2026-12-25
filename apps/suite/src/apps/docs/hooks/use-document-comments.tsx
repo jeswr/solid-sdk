@@ -100,6 +100,7 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
   // The `#comment=<uuid>` deep link still waiting for its thread to load.
   const [linked, setLinked] = useState<{ id: string }>();
   const [composer, setComposer] = useState<CommentAnchor>();
+  const [replying, setReplying] = useState<string>();
   const [error, setError] = useState<string>();
   const [loadError, setLoadError] = useState<string>();
   const [filter, setFilter] = useState<CommentFilter>("open");
@@ -300,9 +301,10 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
       if (range) anchors.set(root, range.from);
     }
   const position = (comment: DocumentComment) => anchors.get(comment) ?? Number.MAX_SAFE_INTEGER;
-  const visible = filterThreads(threads, filter).sort(
-    (a, b) => position(a.root) - position(b.root),
-  );
+  // A newly resolved conversation stays on screen until the writer finishes the reply.
+  const visible = threads
+    .filter((thread) => thread.root.url === replying || filterThreads([thread], filter).length)
+    .sort((a, b) => position(a.root) - position(b.root));
   useEffect(() => {
     if (!editor) return;
     const decorate = () => {
@@ -352,6 +354,7 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
   }, [editor]);
   const close = () => {
     setOpen(false);
+    setReplying(undefined);
     setComposer(undefined);
     origin.current?.focus();
   };
@@ -470,6 +473,7 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
     sidebar: open ? (
       <CommentsSidebar
         threads={visible}
+        onReplying={setReplying}
         authorName={authorName}
         active={active}
         focusRequest={focusRequest}
