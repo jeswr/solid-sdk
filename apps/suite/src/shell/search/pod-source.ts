@@ -359,6 +359,13 @@ export function createPodSearchSource(
   /** The last look at the pod failed and no search has said so yet. */
   let broken = false;
   const changes = new Set<string>();
+  /** Changes that could not be read the last time. */
+  const unreadable = new Set<string>();
+  /**
+   * Only such changes are being tried again. Whoever waits for a finished index would ask for ever
+   * if one of them never answers in time, so this counts as an index with something missing.
+   */
+  let retrying = false;
 
   /** False when it has to be tried again; until then the old entry stays. */
   const reread = async (pod: StorageClient, url: string): Promise<boolean> => {
@@ -411,8 +418,11 @@ export function createPodSearchSource(
       () => undefined,
     );
     if (changes.size > MAX_CHANGES) builtAt = undefined;
-    if (builtAt === undefined || Date.now() - builtAt >= SEARCH_MAX_AGE_MS) {
+    const look = builtAt === undefined || Date.now() - builtAt >= SEARCH_MAX_AGE_MS;
+    retrying = !look && changes.size > 0 && [...changes].every((url) => unreadable.has(url));
+    if (look) {
       changes.clear();
+      unreadable.clear();
       const started = Date.now();
       ({ partial } = await walkPod(pod, sink, fetch, signal, SEARCH_WALK));
       builtAt = started;
@@ -421,7 +431,11 @@ export function createPodSearchSource(
     const failed: string[] = [];
     for (const url of changes) {
       changes.delete(url);
-      if (!(await reread(pod, url))) failed.push(url);
+      if (await reread(pod, url)) unreadable.delete(url);
+      else {
+        unreadable.add(url);
+        failed.push(url);
+      }
     }
     for (const url of failed) changes.add(url);
   };
@@ -472,16 +486,21 @@ export function createPodSearchSource(
       return {
         ...found,
         results: rankResults(query, found.results),
-        ...(updating ? { indexing: true } : {}),
+        ...(updating && !retrying ? { indexing: true } : {}),
         // A pod that could not be reached leaves the index as it was, which may be empty.
-        ...(partial || failed || changes.size || index.cut ? { partial: true } : {}),
+        ...(partial || failed || changes.size || index.cut || (updating && retrying)
+          ? { partial: true }
+          : {}),
       };
     },
     changed(url) {
       const address = url.split("#")[0] as string;
       // Before the first search there is nothing to correct.
       if ((builtAt === undefined && !updating) || !address.startsWith(storageUrl)) return;
-      if (!index.skips(address)) changes.add(index.workbook(address)?.index ?? address);
+      if (index.skips(address)) return;
+      const found = index.workbook(address)?.index ?? address;
+      changes.add(found);
+      unreadable.delete(found);
     },
     expire() {
       if (builtAt !== undefined) builtAt = 0;
@@ -489,6 +508,7 @@ export function createPodSearchSource(
     dispose() {
       controller.abort();
       changes.clear();
+      unreadable.clear();
       index = new PodIndex(storageUrl);
     },
   };
