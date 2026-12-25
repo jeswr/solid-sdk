@@ -755,7 +755,7 @@ it("takes every colour the page uses from the theme on a dark screen", () => {
 it("marks chosen colours for the screen and leaves them out of the document's HTML", () => {
   const editor = create();
   const red = `rgb${"("}192, 0, 0)`;
-  const html = `<p><span style="color: ${red}">Red</span> <span style="background-color: #ffe678">Lit</span> <span style="background-color: #fff">Pasted</span> <span style="font-size: 20pt">Big</span></p>`;
+  const html = `<p><span style="color: ${red}">Red</span> <span style="background-color: rgb${"("}255, 230, 120)">Lit</span> <span style="background-color: rgb${"("}255, 255, 255)">Pasted</span> <span style="font-size: 20pt">Big</span></p>`;
   editor.commands.setContent(html);
   const [ink, lit, pasted, big] = editor.view.dom.querySelectorAll<HTMLElement>("span");
   expect(ink?.style.getPropertyValue("--docs-ink")).toBe(red);

@@ -793,7 +793,7 @@
   }
   /* A chosen colour keeps its hue and gets light enough to read, dark ones most of all. */
   html.dark .docs-page:not([data-paper="light"]) [data-docs-ink] {
-    color: oklch(from var(--docs-ink) max(l, 0.95 - 0.35 * l) c h) !important;
+    color: oklab(from var(--docs-ink) max(l, 0.95 - 0.35 * l) a b) !important;
   }
   /* Words on a chosen highlight look as they do on paper. */
   html.dark .docs-page:not([data-paper="light"]) [data-docs-fill="colour"] {

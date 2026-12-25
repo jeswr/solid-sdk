@@ -13,6 +13,7 @@ import { createChipExtension } from "@jeswr/suite-sdk/chips/tiptap";
 import { isOwnPodIri, podScopedFetch } from "@jeswr/suite-sdk/pod-scoped-fetch";
 import {
   Chip,
+  type ChipRange,
   ChipEditorTools as SharedChipEditorTools,
   ChipText as SharedChipText,
   ChipTextarea as SharedChipTextarea,
@@ -228,13 +229,28 @@ export function ChipEditorTools({
   }, [editor, session]);
   const adapter = useMemo(() => {
     let asked = false;
+    /**
+     * Where the words being completed are now. The cursor stays after them while the list is open,
+     * whatever other people write meanwhile, but their position in the document doesn't.
+     */
+    const completed = (editor: Editor, range: ChipRange) => {
+      const { doc, selection } = editor.state;
+      if (range.asked) return { from: selection.from, to: selection.to };
+      const { to } = selection;
+      const from = to - (range.to - range.from);
+      const words =
+        selection.empty &&
+        from >= selection.$to.start() &&
+        doc.textBetween(from, to, "\n", "\ufffc") === `@${range.query}`;
+      return { from: words ? from : to, to };
+    };
     return editor
       ? {
           query() {
             if (asked && editor.isEditable) {
               asked = false;
               const { from, to } = editor.state.selection;
-              return { query: "", from, to };
+              return { query: "", from, to, asked: true };
             }
             if (
               !editor.isFocused ||
@@ -269,17 +285,22 @@ export function ChipEditorTools({
           focus() {
             editor.commands.focus();
           },
-          place(position: number) {
-            if (editor.isDestroyed || position > editor.state.doc.content.size) return undefined;
-            const { left, top, bottom } = editor.view.coordsAtPos(position);
+          place(range: ChipRange) {
+            if (editor.isDestroyed) return undefined;
+            const { left, top, bottom } = editor.view.coordsAtPos(completed(editor, range).from);
             return new DOMRect(left, top, 0, bottom - top);
           },
-          insert(range: { from: number; to: number }, reference: ChipRef) {
-            if (editor.isEditable)
+          insert(range: ChipRange, reference: ChipRef) {
+            if (!editor.isEditable) return;
+            const { from, to } = completed(editor, range);
+            // Selected words stay as they are and lead to the item, as they do from the Link box.
+            if (range.asked && from !== to)
+              editor.chain().focus().setLink({ href: reference.iri }).run();
+            else
               editor
                 .chain()
                 .focus()
-                .insertContentAt(range, [
+                .insertContentAt({ from, to }, [
                   { type: "chip", attrs: reference },
                   { type: "text", text: " " },
                 ])

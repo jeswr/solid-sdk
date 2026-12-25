@@ -118,6 +118,63 @@ it("sends a picture again when the connection returns", async () => {
   expect(fetchImpl).toHaveBeenCalledTimes(2);
 });
 
+const holdsThePage = () => {
+  const leaving = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(leaving);
+  return leaving.defaultPrevented;
+};
+// Only a picture that could be seen used to hold the page, so going to the list first lost it.
+it("goes on asking before the only copy of a picture is lost, until it is taken out", async () => {
+  fetchImpl.mockImplementation(async () => new Response(null, { status: 503 }));
+  const [picture] = (await insertPictures(editor, runtime, png())) as [UndescribedPicture];
+  await vi.waitFor(() => expect(pictureUpload(picture.src)?.failed).toBe(true));
+  editor.commands.undo();
+  await vi.waitFor(() => expect(holdsThePage()).toBe(false));
+  editor.commands.redo();
+  expect(holdsThePage()).toBe(true);
+  editor.destroy();
+  await Promise.resolve();
+  expect(holdsThePage()).toBe(true);
+  fetchImpl.mockResolvedValue(new Response(null, { status: 201 }));
+  window.dispatchEvent(new Event("online"));
+  await vi.waitFor(() => expect(holdsThePage()).toBe(false));
+});
+
+it("sends a picture again by itself, without announcing each try", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    fetchImpl.mockImplementation(async () => new Response(null, { status: 503 }));
+    const [picture] = (await insertPictures(editor, runtime, png())) as [UndescribedPicture];
+    await vi.advanceTimersByTimeAsync(0);
+    expect(pictureUpload(picture.src)?.failed).toBe(true);
+    const gate = Promise.withResolvers<Response>();
+    fetchImpl.mockReturnValue(gate.promise);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(pictureUpload(picture.src)?.failed).toBe(true);
+    gate.resolve(new Response(null, { status: 503 }));
+    await vi.advanceTimersByTimeAsync(0);
+    // One that was taken out is not sent any more.
+    editor.commands.undo();
+    await vi.advanceTimersByTimeAsync(400_000);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(holdsThePage()).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("saves a new document again when a letter put the first save off", async () => {
+  let saves = 0;
+  Object.assign(runtime, {
+    stored: undefined,
+    flush: vi.fn(async () => {
+      if (++saves === 2) Object.assign(runtime, { stored });
+    }),
+  });
+  expect(await insertPictures(editor, runtime, png())).toHaveLength(1);
+});
+
 it("pastes text and its pictures as one step, and asks only about the undescribed ones", async () => {
   const asked = await insertPictures(
     editor,

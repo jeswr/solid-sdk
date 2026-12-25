@@ -17,10 +17,11 @@ import type { ImageConsent } from "./document-fetch";
 import { displayImageBlob } from "./image-blob";
 import { imageHandle } from "./image-handle";
 import { imageLinkFromHtml, normaliseImageLink } from "./image-link";
-import { pictureUpload, watchPictureUpload } from "./picture-uploads";
+import { picturePosition } from "./insert-pictures";
+import { pictureInDocument, pictureUpload, watchPictureUpload } from "./picture-uploads";
 
 /** When a picture is asked for again. A co-author can see it before all of it has been saved. */
-const READ_AGAIN = [2_000, 8_000, 30_000];
+const READ_AGAIN = [2_000, 8_000, 30_000, 60_000, 120_000, 300_000];
 
 /** Names the host before anything is requested from it. */
 function imagePrompt(src: string, alt: string, images: ImageConsent): HTMLElement {
@@ -232,6 +233,7 @@ export function privateImage(
           present();
         };
         const unwatch = src ? watchPictureUpload(src, showUpload) : undefined;
+        if (src) pictureInDocument(src, true);
         showUpload();
         if (src && images && !pictureUpload(src) && !images.allowed(src)) {
           prompt = imagePrompt(src, String(node.attrs.alt ?? ""), images);
@@ -275,6 +277,12 @@ export function privateImage(
             alive = false;
             clearTimeout(again);
             unwatch?.();
+            // Closing the document takes the picture off the page as well, and it is still in it.
+            if (src && pictureUpload(src))
+              queueMicrotask(() => {
+                if (!editor.isDestroyed)
+                  pictureInDocument(src, picturePosition(editor, src) !== undefined);
+              });
             handle.hide();
             window.removeEventListener("online", reconnect);
             unsubscribe?.();

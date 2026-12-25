@@ -112,15 +112,17 @@ export async function readMargins(
   skipped: SkippedItem[],
 ): Promise<PageSetup> {
   const ordinary = new Map<string, string>();
+  const special = new Set<string>();
   for (const [tag, kind] of document.matchAll(/<w:(header|footer)Reference\b[^>]*>/g)) {
     const path = parts.part(/\br:id="([^"]*)"/.exec(tag)?.[1] ?? "");
     // The last section's, which earlier ones usually share.
-    if (path && !/w:type="(?:first|even)"/.test(tag)) ordinary.set(kind as string, path);
+    if (/w:type="(?:first|even)"/.test(tag)) special.add(path as string);
+    else if (path) ordinary.set(kind as string, path);
   }
   const read = async (kind: "header" | "footer", all: string[]) => {
     const margins = new Map<string, Margin>();
     for (const path of new Set(all)) margins.set(path, await readMargin(archive, path));
-    const margin = margins.get(ordinary.get(kind) ?? (all[0] as string));
+    const margin = margins.get(ordinary.get(kind) ?? all.find((path) => !special.has(path)) ?? "");
     for (const other of margins.values())
       if (other.picture || (other.line.trim() && other.line !== margin?.line))
         reportSkipped(skipped, "Headers and footers");

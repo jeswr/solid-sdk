@@ -333,7 +333,11 @@ describe("chip composer controls", () => {
   });
   it("shares rich editor dismissal, insertion and focus handling through a small adapter", async () => {
     let listener = () => {};
-    let query: { from: number; to: number; query: string } | null = { from: 1, to: 2, query: "" };
+    let query: { from: number; to: number; query: string; asked?: boolean } | null = {
+      from: 1,
+      to: 2,
+      query: "",
+    };
     const unsubscribe = vi.fn();
     const editor = {
       query: () => query,
@@ -350,6 +354,12 @@ describe("chip composer controls", () => {
     expect(editor.focus).toHaveBeenCalledTimes(1);
     act(listener);
     expect(screen.queryByRole("combobox")).toBeNull();
+    // A menu that offers items opens the list even there; it used to do nothing.
+    query = { from: 1, to: 1, query: "", asked: true };
+    act(listener);
+    fireEvent.keyDown(await screen.findByRole("combobox"), { key: "Escape" });
+    editor.focus.mockClear();
+    editor.focus();
     query = null;
     act(listener);
     query = { from: 1, to: 2, query: "" };
@@ -399,7 +409,7 @@ describe("where the mention list opens", () => {
           },
           focus: () => {},
           insert: () => {},
-          place: (position) => (position === 4 ? words : undefined),
+          place: ({ from }) => (from === 4 ? words : undefined),
         }}
       />,
     );

@@ -45,6 +45,7 @@ import {
   type DocsStore,
   docContainerUrls,
   documentUpdateLocation,
+  ResourceReadError,
   ResourceWriteError,
   type StoredDocument,
   TitleConflictError,
@@ -69,6 +70,7 @@ import {
   pendingEditMetadata,
   pendingEdits,
 } from "./pending-edits";
+import { letGoOfPictures } from "./picture-uploads";
 import { DocumentProvider } from "./provider";
 import { DocumentUpdateStore, InactiveLogError } from "./update-store";
 
@@ -79,6 +81,7 @@ interface PendingRecovery {
   title: string;
   source: StoredDocument;
   json: JSONContent;
+  page?: PageSetup;
   reservation?: StoredDocument;
   update?: number[];
 }
@@ -762,6 +765,7 @@ export class DocumentPersistence {
           data: { ...source.data, title: `Recovered edits — ${this.title}`.slice(0, 190) },
         },
         json,
+        page: readPageSetup(this.doc),
         ...(prior?.reservation ? { reservation: prior.reservation } : {}),
         ...(prior?.update ? { update: prior.update } : {}),
       };
@@ -773,6 +777,7 @@ export class DocumentPersistence {
         });
       await remember();
       const copy = await copyDocument(this.store, recovery.source, this.session, recovery.json, {
+        ...(recovery.page ? { page: recovery.page } : {}),
         recovery: {
           update: recovery.update,
           onUpdate: async (update) => {
@@ -795,6 +800,7 @@ export class DocumentPersistence {
       if (this.title !== recovery.title) continue;
       if (JSON.stringify(yDocToProsemirrorJSON(this.doc)) !== JSON.stringify(recovery.json))
         continue;
+      if (JSON.stringify(readPageSetup(this.doc)) !== JSON.stringify(recovery.page)) continue;
       // Compare the persisted updates and clear the marker in one transaction;
       // a closed tab's late write must stay pending until it too is recovered.
       const copiedInstead = !!this.accessConflict || this.keeping;
@@ -804,6 +810,8 @@ export class DocumentPersistence {
       }
       if (this.version !== version) continue;
       this.pendingRecovery = undefined;
+      // The copy has its own of every picture that never got here.
+      letGoOfPictures(docContainerUrls(source.url).assets);
       await this.withMirror(async (mirror) => {
         await mirror.set(recovery.key, "");
         await mirror.set("activeRecovery", "");
@@ -2147,6 +2155,7 @@ export async function loadDocument(
     await runtime.open(resource);
     // List exports and ordinary copies represent the original document.
     // Only the conflict action may copy an unshared local draft.
+    if (runtime.closedToReader) throw new ResourceReadError(resource, 403);
     if (runtime.accessConflict) await runtime.resolveAccessConflict(false);
     if (expected && !sameIncarnation(expected, runtime.stored as StoredDocument))
       throw new DocumentReplacedError();

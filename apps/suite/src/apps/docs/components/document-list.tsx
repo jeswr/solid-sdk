@@ -43,7 +43,7 @@ import { useDialogFocus } from "../hooks/use-dialog-focus";
 import { useDocsStore } from "../hooks/use-docs-store";
 import { useListPlace } from "../hooks/use-list-place";
 import { useListView } from "../hooks/use-list-view";
-import { sharedWith, useSharedLabel } from "../hooks/use-shared-label";
+import { SHARED_UNKNOWN, sharedWith, useSharedLabel } from "../hooks/use-shared-label";
 import { useStarred } from "../hooks/use-starred";
 import { listDocuments, SORTS } from "../lib/list";
 import { keepListed, readListed } from "../lib/list-cache";
@@ -83,7 +83,11 @@ function SharedWith({
   }, []);
   const label = useSharedLabel(session, url, seen && settled);
   return (
-    <span ref={cell} className="docs-shared-with" data-shared={!!sharedWith(label)}>
+    <span
+      ref={cell}
+      className="docs-shared-with"
+      data-shared={label === SHARED_UNKNOWN ? "unknown" : !!sharedWith(label)}
+    >
       {sharedWith(label) && <Users size={14} aria-hidden="true" />}
       {label}
     </span>

@@ -427,14 +427,17 @@ export function ChipPickerAnchor({
 }
 
 export type ChipSearch = (query: string, signal: AbortSignal) => Promise<ChipRef[]>;
-type ChipRange = NonNullable<ReturnType<typeof chipQuery>>;
+export interface ChipRange extends NonNullable<ReturnType<typeof chipQuery>> {
+  /** The list was asked for from a menu, so it opens even where an "@" was dismissed. */
+  asked?: boolean;
+}
 export interface ChipEditorAdapter {
   query(): ChipRange | null;
   subscribe(listener: () => void): () => void;
   focus(): void;
   insert(range: ChipRange, ref: ChipRef): void;
-  /** Where a position in the text is on the screen, so that the picker opens beside it. */
-  place?(position: number): DOMRect | undefined;
+  /** Where the words being completed are on the screen, so that the picker opens beside them. */
+  place?(range: ChipRange): DOMRect | undefined;
 }
 /** Editor-specific transaction access stays in the caller's small adapter. */
 export function ChipEditorTools({
@@ -455,12 +458,12 @@ export function ChipEditorTools({
         dismissed.current = null;
         return;
       }
-      if (dismissed.current !== query.from) setRange(query);
+      if (query.asked || dismissed.current !== query.from) setRange(query);
     });
   }, [editor]);
   if (!range || !editor) return null;
   return (
-    <ChipPickerAnchor beside={editor.place && (() => editor.place?.(range.from))}>
+    <ChipPickerAnchor beside={editor.place && (() => editor.place?.(range))}>
       <ChipPicker
         initialQuery={range.query}
         search={search}

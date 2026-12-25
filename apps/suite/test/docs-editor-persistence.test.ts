@@ -9,10 +9,14 @@ import { getSchema, type JSONContent } from "@tiptap/react";
 import { prosemirrorJSONToYDoc } from "@tiptap/y-tiptap";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applyUpdate, Doc, encodeStateAsUpdate, XmlElement, XmlText } from "yjs";
+import { copyDocument } from "../src/apps/docs/editor/copy";
 import { rowExportJson } from "../src/apps/docs/editor/export-document";
 import { baseExtensions } from "../src/apps/docs/editor/extensions";
 import { deleteDocument } from "../src/apps/docs/editor/operations";
-import { DocumentPersistence } from "../src/apps/docs/editor/persistence";
+import { DocumentPersistence, loadDocumentContent } from "../src/apps/docs/editor/persistence";
+import { savePicture } from "../src/apps/docs/editor/picture-uploads";
+import { embeddedPageSetup, writePageSetup } from "../src/apps/docs/lib/editor/page-setup";
+import { docContainerUrls } from "../src/apps/docs/lib/model/layout";
 import { createSolidDriveClient } from "../src/apps/drive/lib/client/client";
 import { listTrash, restoreItems } from "../src/apps/drive/lib/operations/operations";
 import { trashIndexFrom } from "../src/apps/drive/lib/operations/trash-index";
@@ -1043,6 +1047,9 @@ describe("a document that no longer takes its writer's changes", () => {
   const intoDocs = (url: string, method: string) =>
     ["PUT", "POST", "PATCH"].includes(method) && url.includes("/docs/harbour-plan");
 
+  const intoDocsOf = (url: string) => (address: string, method: string) =>
+    method !== "GET" && (address === url || address.startsWith(url.replace(/\.ttl$/, "/")));
+
   it("keeps the words on the device, asks only now and then, and saves once it may", async () => {
     const { runtime, pod, intercept, url } = await open();
     const asked: string[] = [];
@@ -1109,4 +1116,61 @@ describe("a document that no longer takes its writer's changes", () => {
       "Words to keep",
     );
   });
+
+  // The copy used to take these from the last version the pod accepted, or from the pod alone.
+  it("keeps the header and the pictures the document didn't take in the copy", async () => {
+    const { runtime, pod, session, intercept, url } = await open();
+    intercept(refusing(pod, [], intoDocsOf(url)));
+    const src = `${docContainerUrls(url).assets}quay.png`;
+    const picture = new NodeBlob(["pixels"], { type: "image/png" }) as Blob;
+    savePicture(src, picture, async () => {
+      throw new Error("Upload failed");
+    });
+    const content = {
+      type: "doc",
+      content: [...json("Words to keep").content, { type: "image", attrs: { src } }],
+    };
+    const seed = prosemirrorJSONToYDoc(getSchema(baseExtensions(vi.fn())), content);
+    applyUpdate(runtime.doc, encodeStateAsUpdate(seed));
+    writePageSetup(runtime.doc, { header: "Draft for the board" });
+    runtime.change("", content);
+    await runtime.flush();
+    expect(runtime.refused).toBe(true);
+    const leaving = () => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(leaving()).toBe(true);
+    const copy = (await runtime.keepChangesAsCopy()) as string;
+    const kept = await new DocumentPersistence(session).store.read(copy);
+    expect(embeddedPageSetup(kept?.data.body ?? "")).toEqual({ header: "Draft for the board" });
+    expect(kept?.data.body).not.toContain("Image unavailable");
+    const saved = await pod.fetch(`${docContainerUrls(copy).assets}quay.png`);
+    expect(await saved.text()).toBe("pixels");
+    expect(leaving()).toBe(false);
+  });
+
+  it("doesn't export or copy what may no longer be read as if it were current", async () => {
+    const { runtime, pod, session, intercept, url } = await open();
+    intercept(refusing(pod, [], (address) => /\/docs\/harbour-plan(\.ttl|\/)/.test(address)));
+    await words(runtime, "Words to keep");
+    await runtime.destroy();
+    await expect(loadDocumentContent(url, session)).rejects.toMatchObject({ status: 403 });
+  });
+});
+it("copies a document with a picture that never reached the pod", async () => {
+  const { runtime, session } = await fixture();
+  runtimes.push(runtime);
+  await runtime.open();
+  runtime.rename("Quay plan");
+  await runtime.flush();
+  const stored = runtime.stored as NonNullable<typeof runtime.stored>;
+  const src = `${docContainerUrls(stored.url).assets}quay.png`;
+  const copy = await copyDocument(runtime.store, stored, session, {
+    type: "doc",
+    content: [...json("Words").content, { type: "image", attrs: { src, alt: "The quay" } }],
+  });
+  expect(copy.data.body).toContain("Words");
+  expect(copy.data.body).toContain("[Image unavailable: The quay]");
 });

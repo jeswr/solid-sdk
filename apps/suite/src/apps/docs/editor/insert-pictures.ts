@@ -68,6 +68,8 @@ export async function insertPictures(
     if (!runtime.stored) {
       runtime.change(editor.getHTML(), editor.getJSON());
       await runtime.flush();
+      // A letter typed while that began puts it off until the next pause.
+      if (!runtime.stored && !editor.isDestroyed) await runtime.flush();
     }
     if (editor.isDestroyed) return [];
     if (!runtime.stored) {

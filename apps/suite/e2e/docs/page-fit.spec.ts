@@ -201,7 +201,7 @@ const lightness = (locator: Locator) =>
       return 0.2126 * r + 0.7152 * g + 0.0722 * b;
     };
     let behind: Element | null = element;
-    while (behind && getComputedStyle(behind).backgroundColor === "rgba(0, 0, 0, 0)")
+    while (behind && /, 0\)$/.test(getComputedStyle(behind).backgroundColor))
       behind = behind.parentElement;
     const ink = read(getComputedStyle(element).color);
     const ground = read(getComputedStyle(behind as Element).backgroundColor);
@@ -219,7 +219,7 @@ test("in dark mode the page is dark and every colour on it can be read; a light 
       const data = new DataTransfer();
       data.setData(
         "text/html",
-        `<p>Plain words</p><p><span style="color:${red}">Red words</span></p><p><span style="color:#1f1f1f">Nearly black words</span></p><p><span style="background-color:${yellow}">Highlighted words</span></p><p><span style="background-color:#ffffff">Pasted words</span></p>`,
+        `<p>Plain words</p><p><span style="color:${red}">Red words</span></p><p><span style="color:rgb${"("}31, 31, 31)">Nearly black words</span></p><p><span style="background-color:${yellow}">Highlighted words</span></p><p><span style="background-color:rgb${"("}255, 255, 255)">Pasted words</span></p>`,
       );
       document.activeElement?.dispatchEvent(
         new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),

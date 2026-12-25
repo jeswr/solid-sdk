@@ -94,7 +94,7 @@ export interface CopyState {
   /** Only referenced assets, not every file left in the source container. */
   assets: readonly string[];
   /** Recovery may resolve an asset from the source incarnation's trash pair. */
-  readAsset?: ((url: string) => Promise<Response>) | undefined;
+  readAsset?: ((url: string) => Promise<Response> | undefined) | undefined;
   /** Empty mapping targets mean a missing image must become a visible placeholder. */
   allowMissingAssets?: boolean;
   snapshot: (assetUrls: ReadonlyMap<string, string>) => Snapshot | Promise<Snapshot>;

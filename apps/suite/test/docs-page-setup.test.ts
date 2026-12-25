@@ -178,10 +178,11 @@ it("takes the header of ordinary pages, and says when others or pictures are lef
       '<w:headerReference w:type="first" r:id="rId6"/><w:headerReference w:type="default"/><w:footerReference w:type="default" r:id="rIdNone"/>',
     ),
   );
-  // A part nothing points to by name is still the only one there is.
+  // A part nothing points to by name is still the only one there is. The first page's own header
+  // used to be printed on every page.
   expect(result).toEqual({
-    page: { header: "Cover", footer: "Logo" },
-    lost: [{ label: "Headers and footers", count: 1 }],
+    page: { footer: "Logo" },
+    lost: [{ label: "Headers and footers", count: 2 }],
   });
 });
 
