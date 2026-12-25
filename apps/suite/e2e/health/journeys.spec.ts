@@ -123,7 +123,7 @@ test("a measure's page says how it went over a month and a year", async ({ page 
 
 test("a goal is set, changed and taken away", async ({ page }) => {
   await ready(page, "/health", "Summary");
-  const sheet = page.getByRole("dialog", { name: "Daily goals", exact: true });
+  const sheet = page.getByRole("dialog", { name: "Goals", exact: true });
   const goals = page.getByRole("button", { name: /^(Set goals|Goals)$/ });
   for (const steps of ["30,000", "25,000"]) {
     await goals.click();

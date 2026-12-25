@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { mapConcurrent } from "@/lib/parallel";
@@ -242,6 +243,8 @@ export function summarizeMetric(
   return {
     entries: sorted.reverse(),
     buckets,
+    /** Day totals before averaging a week, so goal counts never compare a week to a day. */
+    days,
     /** Days of a daily total that more than one source recorded. */
     overlapping: total?.overlapping ?? 0,
     latest: sorted[0],

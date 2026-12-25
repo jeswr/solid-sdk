@@ -50,7 +50,7 @@ test("a medication shows how the last week went, and a missed day can be filled 
 test("daily goals are kept and progress is measured against them", async ({ page }) => {
   await ready(page, "/health", "Summary");
   await page.getByRole("button", { name: /^(Set goals|Goals)$/ }).click();
-  const sheet = page.getByRole("dialog", { name: "Daily goals", exact: true });
+  const sheet = page.getByRole("dialog", { name: "Goals", exact: true });
   await sheet.getByLabel("Steps a day", { exact: true }).fill("4");
   await sheet.getByRole("button", { name: "Save goals", exact: true }).click();
   await expect(sheet.getByText("Enter a whole number from 500 to 100,000.")).toBeVisible();
@@ -61,6 +61,41 @@ test("daily goals are kept and progress is measured against them", async ({ page
   await expect(page.getByText(/to go to 30,000/)).toBeVisible();
   await page.reload();
   await expect(page.getByText(/to go to 30,000/)).toBeVisible({ timeout: 30000 });
+});
+
+test("goals follow a measure through its chart, table and different periods", async ({ page }) => {
+  await ready(page, "/health/m/steps", "Steps");
+  await page.getByRole("button", { name: /^(Edit goals|Set goals)$/ }).press("Enter");
+  const sheet = page.getByRole("dialog", { name: "Goals", exact: true });
+  await sheet.getByLabel("Steps a day", { exact: true }).fill("8000");
+  await sheet.getByLabel("Hours of sleep").fill("7");
+  await sheet.getByLabel("Minutes of sleep").fill("30");
+  await sheet.getByLabel("Weight (kg)", { exact: true }).fill("71.5");
+  await sheet.getByRole("button", { name: "Save goals" }).press("Enter");
+  await expect(sheet).toBeHidden();
+  for (const [metric, title, goal] of [
+    ["steps", "Steps", "Daily goal 8,000 steps"],
+    ["sleep", "Sleep", "Daily goal 7 h 30 min"],
+    ["weight", "Weight", "Target weight 71.5 kg"],
+  ] as const) {
+    await ready(page, `/health/m/${metric}`, title);
+    await page.getByRole("button", { name: "Week", exact: true }).click();
+    await expect(page.getByText(goal, { exact: true })).toBeVisible();
+    if (metric !== "weight") await expect(page.getByText(/Reached on \d of 7 days/)).toBeVisible();
+    await expect(page.locator(".hlt-chart-goal")).toHaveCount(1);
+    await page.getByRole("button", { name: "Year", exact: true }).click();
+    await expect(page.getByText(/Readings from/)).toBeVisible();
+    await accessible(page);
+    await page.getByRole("button", { name: "Show as table" }).click();
+    await expect(page.getByText(goal, { exact: true })).toBeVisible();
+  }
+  await page.getByRole("button", { name: "Edit goals" }).click();
+  await sheet.getByLabel("Weight (kg)", { exact: true }).clear();
+  await sheet.getByRole("button", { name: "Save goals" }).click();
+  await expect(sheet).toBeHidden();
+  await expect(page.locator(".hlt-chart-goal")).toHaveCount(0);
+  await ready(page, "/health/m/weight", "Weight");
+  await expect(page.getByText(/Target weight/)).toHaveCount(0);
 });
 
 test("a usual meal is logged again in one tap, undone, and an entry opens to be deleted", async ({

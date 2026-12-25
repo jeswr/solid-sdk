@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
@@ -16,6 +17,7 @@ import { ChevronLeft, ChevronRight, MoreHorizontal, Plus } from "lucide-react";
 import Link from "next/link";
 import { useRef, useState } from "react";
 import { average } from "../lib/data/dashboard";
+import type { StoredGoals } from "../lib/data/goals";
 import { CATALOGUE, metricRange } from "../lib/data/metrics";
 import { periodChange } from "../lib/data/period-change";
 import { canChange } from "../lib/data/readings";
@@ -26,15 +28,19 @@ import {
   chartValueText,
   isTotal,
   monthsLabel,
+  reachesHours,
   readingText,
+  shortDay,
   spanLabel,
   unitText,
   valueText,
   whenLabel,
 } from "../lib/format";
 import type { Measurement, MetricKind } from "../lib/model";
+import { useGoals } from "../state/goals";
 import { useHealth, useMetric } from "../state/health-context";
 import { BucketTable, TrendChart } from "./charts";
+import { GoalsSheet } from "./goals-sheet";
 import { useMeasurement } from "./health-app";
 import { UnitNote } from "./unit-note";
 import { UnitsButton } from "./units-button";
@@ -152,6 +158,17 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
   const [table, setTable] = useState(false);
   const [shown, setShown] = useState(PAGE);
   const kind: MetricKind = card.kinds[0];
+  const hasGoal = kind === "steps" || kind === "sleep" || kind === "weight";
+  const { goals, stored, load, save } = useGoals(hasGoal);
+  const [editing, setEditing] = useState<StoredGoals | null>(null);
+  const target = hasGoal ? goals[kind] : undefined;
+  const goal =
+    target === undefined
+      ? undefined
+      : {
+          value: kind === "sleep" ? target / 3600 : target,
+          label: `${kind === "weight" ? "Target weight" : "Daily goal"} ${readingText(kind, target)}`,
+        };
   /** How many periods before the current one. */
   const [back, setBack] = useState(0);
   const primary = useMetric(kind, range, back);
@@ -226,6 +243,15 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
   );
   const entries = entriesOf(kind, primaryData?.entries ?? [], secondaryData?.entries ?? []);
   const latest = entries[0];
+  const first = entries.at(-1);
+  const days = weekly ? 365 : range === "7d" ? 7 : 30;
+  const reached =
+    goal && kind !== "weight" && primaryData
+      ? primaryData.days.filter(({ value }) =>
+          kind === "sleep" ? reachesHours(value, goal.value) : value >= goal.value,
+        ).length
+      : undefined;
+  const missing = days - (primaryData?.days.length ?? 0);
   const leftOut = new Set([...(primaryData?.leftOut ?? []), ...(secondaryData?.leftOut ?? [])]);
   const sources = new Set(entries.map(({ source }) => source));
   return (
@@ -280,6 +306,31 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
           <ChevronRight size={20} aria-hidden="true" />
         </Button>
       </section>
+      {hasGoal && (
+        <div className="hlt-metric-goal">
+          <div>
+            {goal && (
+              <p>
+                <strong>{goal.label}</strong>
+              </p>
+            )}
+            {reached !== undefined && (
+              <p className="hlt-small hlt-muted">
+                Reached on {reached} of {days} days.
+                {missing > 0 && ` ${missing} ${missing === 1 ? "day" : "days"} without readings.`}
+              </p>
+            )}
+          </div>
+          <button
+            type="button"
+            className="hlt-text-button"
+            disabled={!stored}
+            onClick={() => setEditing(stored)}
+          >
+            {goal ? "Edit goals" : "Set goals"}
+          </button>
+        </div>
+      )}
       {primary.status === "loading" || secondary.status === "loading" ? (
         <LoadingSkeleton preset="detail" label="Loading metric history" />
       ) : primary.status === "error" || secondary.status === "error" ? (
@@ -307,6 +358,11 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
               <strong>{latest.text}</strong>{" "}
               <span className="hlt-muted">{whenLabel(latest.readings[0] as Measurement, now)}</span>
             </p>
+            {weekly && first && (
+              <p className="hlt-muted hlt-small">
+                Readings from {shortDay(first.at, now)}. Each week shows its average.
+              </p>
+            )}
             {table ? (
               <BucketTable
                 series={series}
@@ -316,6 +372,8 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
               />
             ) : (
               <TrendChart
+                bounds={[diaryDay(period.start), diaryDay(lastDay)]}
+                goal={goal}
                 series={series}
                 unit={axis.unit}
                 scale={axis.of}
@@ -414,6 +472,9 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
             )}
           </section>
         </>
+      )}
+      {editing && (
+        <GoalsSheet stored={editing} load={load} save={save} onClose={() => setEditing(null)} />
       )}
     </div>
   );

@@ -172,7 +172,7 @@ const kindsOf = (metric: MetricId): readonly MetricKind[] =>
 const tenths = (value: number) => Math.round(value * 10) / 10;
 type Amount = Pick<Measurement, "kind" | "value">;
 /** A stored value as the form shows it, in one part or two. Saving it untouched keeps the exact one. */
-function shown({ kind, value }: Amount, unit: string): [first: string, second: string] {
+export function shown({ kind, value }: Amount, unit: string): [first: string, second: string] {
   const split = splitOf(unit);
   if (!split) return [String(Math.round(valueIn(kind, value, unit) * 100) / 100), ""];
   const whole = unit === "h" ? Math.round(value / 60) : tenths(valueIn(kind, value, split.unit));

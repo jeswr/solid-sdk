@@ -26,7 +26,15 @@ import type { Goals, StoredGoals } from "../lib/data/goals";
 import { highlights } from "../lib/data/highlights";
 import { loadSummaryReadings } from "../lib/data/opening";
 import { diaryDay } from "../lib/diary-time";
-import { changeText, dayLabel, durationText, unitText, valueText, whenLabel } from "../lib/format";
+import {
+  changeText,
+  dayLabel,
+  durationText,
+  readingText,
+  unitText,
+  valueText,
+  whenLabel,
+} from "../lib/format";
 import type { WorkoutSummary } from "../lib/model";
 import { useDiaryMode } from "../state/diary-mode-context";
 import { useGoals } from "../state/goals";
@@ -253,6 +261,9 @@ function TrendCard({ card, goals, now }: { card: DashboardCard; goals: Goals; no
             <Reading card={card} />
           </p>
           <p className="hlt-muted hlt-small">{caption(card, now)}</p>
+          {card.id === "weight" && goals.weight && (
+            <p className="hlt-small">Target weight {readingText("weight", goals.weight)}</p>
+          )}
           <Chart card={card} goals={goals} now={now} />
           {text && <p className="hlt-trend-copy">{text}</p>}
         </>
@@ -327,7 +338,7 @@ export function Dashboard() {
               onClick={() => setEditingGoals(stored)}
             >
               <Target size={16} aria-hidden="true" />
-              {goals.steps || goals.sleep ? "Goals" : "Set goals"}
+              {goals.steps || goals.sleep || goals.weight ? "Goals" : "Set goals"}
             </button>
           </div>
           {state.status === "loading" ? (

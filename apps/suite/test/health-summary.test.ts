@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { describe, expect, it } from "vitest";
 import { buildDashboard, type DashboardCard } from "../src/apps/health/lib/data/dashboard";
 import type { DiaryEntry } from "../src/apps/health/lib/data/diary";
@@ -290,6 +291,40 @@ describe("goals", () => {
     expect(validGoal("steps", 499)).toBe(false);
     await expect(goals.save({ steps: 8000.5 }, { create: true })).rejects.toThrow("Invalid goal");
     expect(await goals.read()).toEqual({ steps: 9000 });
+  });
+  it("keeps a target weight in kilograms, separate from the steps and sleep minimums", async () => {
+    const { goals, pod } = setup();
+    await goals.save({ steps: 7500, weight: 72.35 }, { create: true });
+    expect(await goals.read()).toEqual({ steps: 7500, weight: 72.35 });
+    const text = await (await pod.fetch(goals.url)).text();
+    expect(text).toContain("29463-7");
+    expect(text).toContain('"kg"');
+    expect(text.match(/minValue/g)).toHaveLength(1);
+    expect(text).toMatch(/[:/]value[>\s]/);
+    const { version } = await goals.load();
+    for (const weight of [0, -52, Number.NaN, Number.POSITIVE_INFINITY]) {
+      await expect(goals.save({ weight }, version)).rejects.toThrow("Invalid goal");
+    }
+    await goals.save({ steps: 7500 }, version);
+    expect(await goals.read()).toEqual({ steps: 7500 });
+    expect(await (await pod.fetch(goals.url)).text()).not.toContain("29463-7");
+  });
+  it("leaves a weight another app stored in unfamiliar units alone", async () => {
+    const { goals, pod } = setup();
+    await goals.save({ weight: 71 }, { create: true });
+    const read = async () => (await pod.fetch(goals.url)).text();
+    await pod.fetch(goals.url, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle" },
+      body: (await read()).replace('"kg"', '"lb"'),
+    });
+    expect(await goals.read()).toEqual({});
+    await goals.save({ steps: 8000 }, (await goals.load()).version);
+    expect(await read()).toContain('"lb"');
+    await expect(goals.save({ weight: 71 }, (await goals.load()).version)).rejects.toThrow(
+      "unknown measure or unit",
+    );
+    expect(await read()).toContain('"lb"');
   });
   it("refuses to replace goals that changed since they were shown", async () => {
     const { goals } = setup();
