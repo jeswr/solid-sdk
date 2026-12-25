@@ -23,6 +23,7 @@ import { LedgerScreen, TransactionsScreen } from "../src/apps/money/components/l
 import { OverviewScreen } from "../src/apps/money/components/overview";
 import { RecurringScreen } from "../src/apps/money/components/recurring";
 import { ReportsScreen } from "../src/apps/money/components/reports";
+import { RulesScreen } from "../src/apps/money/components/rules";
 import { notBackText } from "../src/apps/money/components/take-category";
 import { TransactionDialog } from "../src/apps/money/components/transaction-dialog";
 import { money as amountOf } from "../src/apps/money/lib/budget";
@@ -40,7 +41,7 @@ import { saveRules } from "../src/apps/money/lib/data/rules";
 import { MoneyProvider, useMoney } from "../src/apps/money/state/money-context";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import type { PodSession } from "../src/lib/session/pod-session";
-import { answerLeaving } from "../src/shell/lib/leave-warning";
+import { answerLeaving, leavingNeedsWarning } from "../src/shell/lib/leave-warning";
 
 const TODAY = "2026-12-24";
 beforeAll(() => {
@@ -1917,4 +1918,99 @@ it("shows the result of copying for each currency without an exchange rate", asy
       .find((file) => file.month === "2026-12")
       ?.assignments.map((row) => row.amount.minor),
   ).toEqual([0, 0]);
+});
+async function startCategory(label: string, value: string) {
+  await pick(label, "New category…");
+  const input = await screen.findByRole<HTMLInputElement>("textbox", {
+    name: new RegExp(`^${label}: ?New category$`),
+  });
+  fireEvent.change(input, { target: { value } });
+  return input;
+}
+
+it("keeps a category draft until the expense can be saved with that category", async () => {
+  await open(() => <TransactionsScreen />);
+  press("Add transaction");
+  const sheet = screen.getByRole("dialog");
+  const name = await startCategory("Category", "Train pass");
+  expect(leavingNeedsWarning()).toBe(true);
+  const amount = within(sheet).getByLabelText<HTMLInputElement>("Amount (GBP)");
+  fireEvent.change(amount, { target: { value: "3.20" } });
+  for (const button of ["Add transaction", "Save and add another", "Split between categories"]) {
+    expect(within(sheet).getByRole("button", { name: button }).matches(":disabled")).toBe(true);
+  }
+  expect(within(sheet).getByRole("radio", { name: "Transfer" }).matches(":disabled")).toBe(true);
+  fireEvent.submit(amount.form as HTMLFormElement);
+  await settled();
+  expect(state.transactions).toHaveLength(0);
+  expect(name.value).toBe("Train pass");
+  fireEvent.keyDown(name, { key: "Enter" });
+  await waitFor(() =>
+    expect(screen.getByRole("combobox", { name: "Category" }).textContent).toBe("Train pass"),
+  );
+  press("Add transaction", sheet);
+  await waitFor(() => expect(state.transactions).toHaveLength(1));
+  expect(state.transactions[0]?.category).toBe(
+    state.categories.find((c) => c.label === "Train pass")?.id,
+  );
+  await settled();
+});
+
+it("keeps both category drafts on a split until each is settled", async () => {
+  await open(() => <TransactionsScreen />);
+  press("Add transaction");
+  const sheet = screen.getByRole("dialog");
+  press("Split between categories");
+  const main = await startCategory("Category of part 1", "Trip");
+  const other = await startCategory("Category of part 2", "Taxi");
+  const finish = within(sheet).getByRole("button", { name: "Add transaction" });
+  expect(finish.matches(":disabled")).toBe(true);
+  expect(screen.getByRole("button", { name: "Don't split" }).matches(":disabled")).toBe(true);
+  const remove = screen.getByRole("button", { name: "Remove part 2" });
+  expect(remove.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(remove);
+  expect(other.isConnected).toBe(true);
+  fireEvent.keyDown(other, { key: "Escape" });
+  expect(main.value).toBe("Trip");
+  expect(finish.matches(":disabled")).toBe(true);
+  fireEvent.keyDown(main, { key: "Escape" });
+  expect(finish.matches(":disabled")).toBe(false);
+});
+
+it("keeps a category draft on the import preview when the person goes to import or change columns", async () => {
+  await open(() => <ImportScreen />);
+  await choose(SIMPLE);
+  press("Continue");
+  await shows("2 of 2 transactions selected");
+  const name = await startCategory("Category for Vet, row 1", "Pets");
+  expect(leavingNeedsWarning()).toBe(true);
+  const change = ["Import 2 transactions", "Back", "Change columns"].map((label) =>
+    screen.getByRole("button", { name: label }),
+  );
+  expect(change.every((button) => button.matches(":disabled"))).toBe(true);
+  fireEvent.keyDown(name, { key: "Escape" });
+  expect(change.every((button) => !button.matches(":disabled"))).toBe(true);
+  expect(leavingNeedsWarning()).toBe(false);
+});
+
+it("keeps a category draft on a valid rule instead of saving the category it used to have", async () => {
+  await open(() => <RulesScreen />);
+  fireEvent.click(screen.getAllByRole("button", { name: "Add rule" })[0] as HTMLElement);
+  const text = screen.getByLabelText<HTMLInputElement>("Text");
+  fireEvent.change(text, { target: { value: "Railway" } });
+  await pick("File under", "Coffee");
+  const name = await startCategory("File under", "Transport");
+  const save = screen.getByRole("button", { name: "Save rule" });
+  expect(save.matches(":disabled")).toBe(true);
+  fireEvent.submit(text.form as HTMLFormElement);
+  await settled();
+  expect(state.rules).toHaveLength(0);
+  fireEvent.keyDown(name, { key: "Enter" });
+  await waitFor(() =>
+    expect(screen.getByRole("combobox", { name: "File under" }).textContent).toBe("Transport"),
+  );
+  press("Save rule");
+  await waitFor(() => expect(state.rules).toHaveLength(1));
+  expect(state.rules[0]?.category).toBe(state.categories.find((c) => c.label === "Transport")?.id);
+  await settled();
 });

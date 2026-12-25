@@ -205,3 +205,59 @@ test("Escape keeps the draft when adding a category and when moving money", asyn
   await button(page, "Discard").click();
   await expect(dialog).toBeHidden();
 });
+async function newCategory(page: Page, label: string, text: string) {
+  await page.getByRole("dialog").getByRole("combobox", { name: label, exact: true }).click();
+  await page.getByRole("option", { name: "New category…", exact: true }).click();
+  const field = page.getByRole("textbox", { name: new RegExp(`^${label}: ?New category$`) });
+  await expect(field).toBeFocused();
+  await field.fill(text);
+  return field;
+}
+
+test("a split protects each unfinished category name until added or cancelled", async ({
+  page,
+}) => {
+  await openMoney(page, "/money/transactions?create=transaction");
+  await amount(page).fill("21.30");
+  const dialog = sheet(page);
+  await button(dialog, "Split between categories").click();
+  await dialog.getByLabel("Amount of part 1", { exact: true }).fill("20");
+  const train = await newCategory(page, "Category of part 1", "Rail pass");
+  const taxi = await newCategory(page, "Category of part 2", "Taxi");
+  await expect(button(dialog, "Remove part 1")).toBeDisabled();
+  await expect(button(dialog, "Don't split")).toBeDisabled();
+  await expect(button(dialog, "Add transaction")).toBeDisabled();
+  await taxi.press("Escape");
+  await expect(taxi).toHaveCount(0);
+  await expect(train).toHaveValue("Rail pass");
+  await expect(button(dialog, "Add transaction")).toBeDisabled();
+  await train.press("Enter");
+  await expect(dialog.getByRole("combobox", { name: "Category of part 1" })).toHaveText(
+    "Rail pass",
+  );
+  await dialog.getByRole("combobox", { name: "Category of part 2" }).click();
+  await page.getByRole("option", { name: "Fun", exact: true }).click();
+  await button(dialog, "Add transaction").press("Enter");
+  await expect(dialog).toBeHidden();
+  await expect(
+    page.locator(".mon-tx").filter({ hasText: "Expense" }).filter({ hasText: "-£21.30" }),
+  ).toHaveCount(1);
+});
+
+test("a rule waits for a new category instead of saving the earlier choice", async ({ page }) => {
+  await openMoney(page, "/money/rules");
+  await button(page, "Add rule").click();
+  const dialog = page.getByRole("dialog", { name: "Add rule" });
+  await dialog.getByLabel("Text", { exact: true }).fill("Rail ticket");
+  await dialog.getByRole("combobox", { name: "File under" }).click();
+  await page.getByRole("option", { name: "Fun", exact: true }).click();
+  const train = await newCategory(page, "File under", "Rail pass");
+  await expect(button(dialog, "Save rule")).toBeDisabled();
+  await train.press("Enter");
+  await expect(dialog.getByRole("combobox", { name: "File under" })).toHaveText("Rail pass");
+  await button(dialog, "Save rule").press("Enter");
+  await expect(dialog).toBeHidden();
+  await expect(page.locator(".mon-rule").filter({ hasText: "Rail ticket" })).toContainText(
+    "Rail pass",
+  );
+});

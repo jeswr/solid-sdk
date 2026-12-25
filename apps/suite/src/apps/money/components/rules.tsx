@@ -18,7 +18,7 @@ import {
   saveRules,
 } from "../lib/data/rules";
 import { useMoney } from "../state/money-context";
-import { CategorySelect, FormActions, Modal, MoneySelect } from "./money-forms";
+import { CategorySelect, FormActions, Modal, MoneySelect, useCategoryDrafts } from "./money-forms";
 import { focusMoneyHeading } from "./money-states";
 
 const MATCH_LABELS: Record<RuleMatch, string> = {
@@ -43,6 +43,7 @@ export function RulesScreen() {
   const money = useMoney();
   const valueId = useId();
   const [draft, setDraft] = useState<Draft>();
+  const drafts = useCategoryDrafts();
   const [asOpened, setAsOpened] = useState("");
   const [error, setError] = useState<{ field: "value" | "category"; text: string }>();
   const [announcement, setAnnouncement] = useState("");
@@ -276,7 +277,7 @@ export function RulesScreen() {
         onOpenChange={(open) => {
           if (!open) setDraft(undefined);
         }}
-        unsaved={Boolean(draft) && JSON.stringify(draft) !== asOpened}
+        unsaved={drafts.editing || (Boolean(draft) && JSON.stringify(draft) !== asOpened)}
         discard={draft?.isNew ? "Discard this rule?" : "Discard your changes?"}
         title={draft?.isNew === false ? "Edit rule" : "Add rule"}
         description="Rules apply to new imports. Existing transactions can be categorised from this page."
@@ -286,6 +287,7 @@ export function RulesScreen() {
             className="mon-form"
             onSubmit={async (event) => {
               event.preventDefault();
+              if (drafts.editing) return;
               setError(undefined);
               let rule: SavedRule;
               try {
@@ -332,7 +334,7 @@ export function RulesScreen() {
               </p>
             )}
             <CategorySelect
-              canAdd
+              drafts={drafts}
               label="File under"
               value={draft.category}
               onChange={(category) => setDraft({ ...draft, category })}
@@ -343,7 +345,7 @@ export function RulesScreen() {
               </p>
             )}
             <FormActions>
-              <Button type="submit" disabled={money.saving}>
+              <Button type="submit" disabled={drafts.editing || money.saving}>
                 Save rule
               </Button>
             </FormActions>

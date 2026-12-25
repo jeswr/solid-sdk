@@ -51,6 +51,12 @@ test("a bank's own file goes from choosing it to the preview, and a missing cate
   const { violations } = await new AxeBuilder({ page }).include(".mon-import-panel").analyze();
   expect(violations).toEqual([]);
   await page.keyboard.type("Pets");
+  await expect(
+    page.getByRole("button", { name: "Import 2 transactions", exact: true }),
+  ).toBeDisabled();
+  await expect(
+    page.locator(".mon-wizard-actions").getByRole("button", { name: "Back", exact: true }),
+  ).toBeDisabled();
   await page.keyboard.press("Enter");
   const picker = page.getByRole("combobox", {
     name: "Category for Hilltop Vets, row 1",
@@ -136,8 +142,13 @@ test("a category is made while adding a payment, and Escape gives up only the ne
   await category.click();
   await page.getByRole("option", { name: "New category…", exact: true }).click();
   await name.fill("Pets");
+  await expect(sheet.getByRole("button", { name: "Add transaction", exact: true })).toBeDisabled();
+  await expect(
+    sheet.getByRole("button", { name: "Split between categories", exact: true }),
+  ).toBeDisabled();
   await sheet.getByRole("button", { name: "Add", exact: true }).click();
   await expect(category).toHaveText("Pets");
+  await expect(sheet.getByRole("button", { name: "Add transaction", exact: true })).toBeEnabled();
   await fits(page);
 });
 test("a lone card payment needs a choice, then a month of purchases and a payment reopens correctly", async ({

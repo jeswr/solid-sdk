@@ -43,6 +43,7 @@ import {
   Modal,
   MoneySelect,
   typedAmount,
+  useCategoryDrafts,
 } from "./money-forms";
 import { linesOf, newLines, readSplit, SplitEditor, type SplitLine } from "./split-editor";
 import { TransferDialog } from "./transfer-dialog";
@@ -126,6 +127,7 @@ export function TransactionDialog({
   const operation = useRef<string | null>(null);
   const generation = useRef(0);
   const chosenCategory = useRef(false);
+  const drafts = useCategoryDrafts();
   const another = useRef(false);
   const asOpened = useRef<Entry | null>(null);
   const [split, setSplit] = useState<SplitLine[]>();
@@ -241,6 +243,7 @@ export function TransactionDialog({
     });
   };
   const submit = async (input: Entry) => {
+    if (drafts.editing) return;
     const chosen = money.accounts.find((row) => row.id === input.account);
     // An edit keeps its currency, and its account unless another was chosen, also when that
     // account can't be read.
@@ -375,7 +378,7 @@ export function TransactionDialog({
     <Modal
       open={open}
       onOpenChange={onOpenChange}
-      unsaved={unsaved}
+      unsaved={unsaved || drafts.editing}
       discard={transaction ? "Discard your changes?" : "Discard this transaction?"}
       title={transaction ? "Edit transaction" : "Add transaction"}
       description={
@@ -386,7 +389,7 @@ export function TransactionDialog({
       initialFocus={transaction ? undefined : `${id}-amount`}
     >
       <form className="mon-form mon-entry" onSubmit={handleSubmit(submit)}>
-        <fieldset className="mon-segmented mon-entry-kind">
+        <fieldset className="mon-segmented mon-entry-kind" disabled={drafts.editing}>
           <legend className="sr-only">Kind</legend>
           {KINDS.filter((item) => !transaction || item.id !== "transfer").map((item) => (
             <label key={item.id}>
@@ -457,6 +460,7 @@ export function TransactionDialog({
             {split && reading && currency ? (
               <SplitEditor
                 id={id}
+                drafts={drafts}
                 lines={split}
                 onChange={editSplit}
                 onWhole={(category) => {
@@ -480,7 +484,7 @@ export function TransactionDialog({
             ) : (
               <div className="mon-entry-category">
                 <CategorySelect
-                  canAdd
+                  drafts={drafts}
                   value={watch("category")}
                   onChange={(value) => {
                     chosenCategory.current = true;
@@ -493,6 +497,7 @@ export function TransactionDialog({
                     variant="ghost"
                     size="sm"
                     id={`${id}-split`}
+                    disabled={drafts.editing}
                     onClick={() => {
                       editSplit(newLines(typed.category));
                       requestAnimationFrame(() => document.getElementById(`${id}-part-0`)?.focus());
@@ -510,6 +515,7 @@ export function TransactionDialog({
           {kind !== "transfer" && (accounts.length > 1 || stranded) && (
             <MoneySelect
               label="Account"
+              disabled={drafts.editing}
               value={watch("account") ?? ""}
               onChange={(value) => setValue("account", value)}
               options={accounts.map((row) => ({ value: row.id, label: row.label }))}
@@ -531,7 +537,7 @@ export function TransactionDialog({
         <FormActions>
           <Button
             type="submit"
-            disabled={isSubmitting || (kind === "transfer" && !others.length)}
+            disabled={isSubmitting || drafts.editing || (kind === "transfer" && !others.length)}
             onClick={() => {
               another.current = false;
             }}
@@ -542,7 +548,7 @@ export function TransactionDialog({
             <Button
               type="button"
               variant="ghost"
-              disabled={isSubmitting}
+              disabled={isSubmitting || drafts.editing}
               onClick={(event) => {
                 another.current = true;
                 event.currentTarget.form?.requestSubmit();
@@ -555,7 +561,7 @@ export function TransactionDialog({
             <Button
               type="button"
               variant="ghost"
-              disabled={isSubmitting}
+              disabled={isSubmitting || drafts.editing}
               onClick={() => {
                 onOpenChange(false);
                 void remove(transaction);

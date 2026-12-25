@@ -12,6 +12,7 @@ import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { formatDay } from "@/lib/dates";
 import { encodeRef } from "@/lib/refs";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { isOpen } from "../lib/data/accounts";
 import {
   type BankFile,
@@ -45,7 +46,13 @@ import { MAX_STATEMENT_BYTES, readStatementText } from "../lib/import/statement-
 import { MoneyIoError } from "../lib/model";
 import { useIncompleteFigures, useMoney } from "../state/money-context";
 import { BankCheck } from "./bank-check";
-import { AccountDialog, Amount, CategorySelect, MoneySelect } from "./money-forms";
+import {
+  AccountDialog,
+  Amount,
+  CategorySelect,
+  MoneySelect,
+  useCategoryDrafts,
+} from "./money-forms";
 
 type Step = "choose" | "map" | "preview" | "import" | "done";
 const STEPS: readonly { id: Step; label: string }[] = [
@@ -115,6 +122,8 @@ export function ImportScreen() {
   const account = accounts.find((a) => a.id === accountId);
   const names = accountNames(money.accounts);
   const [step, setStep] = useState<Step>("choose");
+  const drafts = useCategoryDrafts();
+  useEffect(() => (drafts.editing ? warnBeforeLeaving() : undefined), [drafts.editing]);
   const [add, setAdd] = useState(false);
   const [file, setFile] = useState<{
     source: File;
@@ -522,6 +531,7 @@ export function ImportScreen() {
             <p>{error}</p>
             <Button
               variant="outline"
+              disabled={drafts.editing}
               onClick={() => {
                 setError("");
                 if (retry) retry();
@@ -826,6 +836,7 @@ export function ImportScreen() {
                 <Button
                   variant="ghost"
                   size="sm"
+                  disabled={drafts.editing}
                   onClick={() => {
                     setMatching(true);
                     back("map");
@@ -849,7 +860,8 @@ export function ImportScreen() {
                 <input
                   type="checkbox"
                   checked={options.flip ?? false}
-                  aria-disabled={busy}
+                  disabled={drafts.editing}
+                  aria-disabled={busy || drafts.editing}
                   onChange={(event) => {
                     // Not disabled meanwhile, as that would leave the keyboard nowhere.
                     if (!busy) flip(event.target.checked);
@@ -928,7 +940,7 @@ export function ImportScreen() {
                         <CategorySelect
                           label={`Category for ${entry.row.description}, row ${index + 1}`}
                           value={entry.category}
-                          canAdd={!recover}
+                          drafts={recover ? undefined : drafts}
                           disabled={recover}
                           onChange={(value) =>
                             setRows((current) =>
@@ -970,11 +982,16 @@ export function ImportScreen() {
               </label>
             )}
             <div className="mon-wizard-actions">
-              <Button variant="outline" onClick={() => back(matching ? "map" : "choose")}>
+              <Button
+                variant="outline"
+                disabled={drafts.editing}
+                onClick={() => back(matching ? "map" : "choose")}
+              >
                 Back
               </Button>
               <Button
                 disabled={
+                  drafts.editing ||
                   (checkDirection && !direction) ||
                   (!recover && !rows.some((row) => row.include)) ||
                   money.saving ||

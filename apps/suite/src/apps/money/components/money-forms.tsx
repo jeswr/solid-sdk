@@ -17,7 +17,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@jeswr/suite-ui";
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { useDiscardQuestion } from "@/components/discard-question";
@@ -91,6 +91,16 @@ export function MoneySelect({
   );
 }
 const NEW = "new";
+/** A split or a statement can have several unfinished names. Don't let the
+ * surrounding form save the old categories while any of them is still open. */
+export function useCategoryDrafts() {
+  const [count, setCount] = useState(0);
+  const start = useCallback(() => {
+    setCount((n) => n + 1);
+    return () => setCount((n) => n - 1);
+  }, []);
+  return { start, editing: count > 0 };
+}
 export function CategorySelect({
   value,
   onChange,
@@ -99,7 +109,7 @@ export function CategorySelect({
   disabled,
   id,
   invalid,
-  canAdd = false,
+  drafts,
 }: {
   id?: string | undefined;
   invalid?: boolean | undefined;
@@ -110,7 +120,7 @@ export function CategorySelect({
   none?: string;
   disabled?: boolean | undefined;
   /** Offers to make one that is missing, without leaving what is being filled in. */
-  canAdd?: boolean;
+  drafts?: ReturnType<typeof useCategoryDrafts> | undefined;
 }) {
   const { categories } = useMoney();
   const own = useId();
@@ -125,9 +135,10 @@ export function CategorySelect({
     if (was.current && !adding) document.getElementById(control)?.focus();
     was.current = adding;
   }, [adding, control]);
-  if (adding)
+  if (adding && drafts)
     return (
       <NewCategory
+        start={drafts.start}
         label={label}
         onDone={(made) => {
           setAdding(false);
@@ -152,7 +163,7 @@ export function CategorySelect({
           label: c.label,
           look: categoryLook(c.id, categories),
         })),
-        ...(canAdd ? [{ value: NEW, label: "New category…" }] : []),
+        ...(drafts ? [{ value: NEW, label: "New category…" }] : []),
       ]}
     />
   );
@@ -161,8 +172,10 @@ export function CategorySelect({
 function NewCategory({
   label,
   onDone,
+  start,
 }: {
   label: string;
+  start: () => () => void;
   /** With the new category's id, or that of one that has this name already; or without any. */
   onDone: (id?: string) => void;
 }) {
@@ -172,6 +185,7 @@ function NewCategory({
   const [busy, setBusy] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const id = useId();
+  useEffect(start, [start]);
   useEffect(() => {
     // After the list it was chosen from has let go of the focus.
     const frame = requestAnimationFrame(() => input.current?.focus());
@@ -207,6 +221,7 @@ function NewCategory({
         <Input
           ref={input}
           id={id}
+          aria-describedby={`${id}-hint`}
           value={name}
           readOnly={busy}
           placeholder="Such as Pets"
@@ -234,6 +249,9 @@ function NewCategory({
           Cancel
         </Button>
       </div>
+      <span className="mon-hint" id={`${id}-hint`}>
+        Add or cancel this category to continue.
+      </span>
     </div>
   );
 }
