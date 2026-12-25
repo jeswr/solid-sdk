@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
@@ -336,7 +337,8 @@ const ProjectRow = memo(function ProjectRow({
                   Archive
                 </DropdownMenuItem>
                 <DropdownMenuItem
-                  disabled={!project.etag}
+                  disabled={!project.etag || connection.disabled}
+                  title={connection.disabled ? "Deleting a project needs a connection" : undefined}
                   onSelect={() => {
                     setChildChoice("promote");
                     setConfirm(true);
@@ -409,7 +411,7 @@ const ProjectRow = memo(function ProjectRow({
             <AlertDialogTitle>Delete {name}?</AlertDialogTitle>
             <AlertDialogDescription>
               {tasks.cache.isOwnProject(project.url)
-                ? "The project and its tasks go to Trash, where you can restore them for 30 days."
+                ? "The project and its tasks go to Trash, where you can restore them for 30 days. If a private copy can't be kept, this can't be undone."
                 : "This deletes the project and its tasks. This can't be undone."}
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -425,6 +427,7 @@ const ProjectRow = memo(function ProjectRow({
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
+              disabled={connection.disabled}
               onClick={() => {
                 void tasks.deleteProject(project, childChoice).then(afterRemoval);
               }}

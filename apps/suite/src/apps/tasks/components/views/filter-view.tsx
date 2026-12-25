@@ -1,26 +1,24 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
 import { Filter } from "lucide-react";
-import { filterTasks, savedFilters } from "../../lib/views/filter-query";
-import { queryProjects } from "../../lib/views/query-projects";
-import { useMemberNames } from "../../lib/views/use-member-names";
-import { useNow } from "../../state/clock";
+import { savedFilters } from "../../lib/views/filter-query";
 import { useTasks } from "../../state/tasks-context";
 import { useSearchedViews } from "../../state/view-search";
+import { useFilterResults } from "../filters";
 import { CrossProjectView } from "./cross-project-view";
 import { ProjectError } from "./project-error";
 
 export function FilterView({ slug }: { slug: string }) {
   const tasks = useTasks();
-  const now = useNow();
   const searched = useSearchedViews();
-  const nameOf = useMemberNames([...new Set(searched.map((task) => task.assignee))]);
   const inbox = tasks.projects.find((project) => project.url === tasks.inboxUrl);
   const filter = savedFilters(inbox?.tracker.savedViews ?? []).find(
     (filter) => filter.iri === `${tasks.inboxUrl}#view-${slug}`,
   );
+  const { rows } = useFilterResults(searched, filter?.query);
   if (!filter)
     return (
       <div className="tsk-content">
@@ -39,8 +37,6 @@ export function FilterView({ slug }: { slug: string }) {
         )}
       </div>
     );
-  const projects = queryProjects(tasks.projects);
-  const rows = filterTasks(searched, filter.query, projects, now, tasks.webId, nameOf);
   return (
     <CrossProjectView
       title={filter.name}

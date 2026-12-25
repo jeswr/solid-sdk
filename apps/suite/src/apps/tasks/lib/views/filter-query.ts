@@ -1,8 +1,15 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3 Astra
 import { requireHttp } from "../model/rdf";
 import { addDays, localDayKey } from "./days";
 import { labelUnion } from "./labels";
-import { parseQuery, type QueryProject, quoteName } from "./query";
+import {
+  type ParsedQuery,
+  parseQuery,
+  type QueryContext,
+  type QueryProject,
+  quoteName,
+} from "./query";
 import { matchesText } from "./search";
 import { taskDayKey } from "./today";
 import type { PriorityLevel, TaskView } from "./types";
@@ -41,7 +48,9 @@ export function parseFilterQuery(payload: string): AnyFilter | undefined {
   try {
     const value = JSON.parse(payload);
     if (value?.v === 2)
-      return typeof value.text === "string" && !parseQuery(value.text).error
+      return Object.keys(value).length === 2 &&
+        typeof value.text === "string" &&
+        !parseQuery(value.text).error
         ? { v: 2, text: value.text }
         : undefined;
     if (
@@ -95,6 +104,17 @@ export function savedFilters(
   });
 }
 
+/** Share the parsed filter between the preview, profile lookups and the list. */
+export function writtenMatches(
+  tasks: readonly TaskView[],
+  parsed: ParsedQuery,
+  context: QueryContext,
+): TaskView[] {
+  if (parsed.error !== undefined) return [];
+  const matches = parsed.matches(context);
+  return tasks.filter((task) => task.state === "open" && matches(task));
+}
+
 /** AND across fields, OR within each list. Next 7 days includes today through day + 6. */
 export function filterTasks(
   tasks: readonly TaskView[],
@@ -104,12 +124,8 @@ export function filterTasks(
   webId: string,
   nameOf?: (webId: string) => string,
 ): TaskView[] {
-  if (query.v === 2) {
-    const parsed = parseQuery(query.text);
-    if (parsed.error !== undefined) return [];
-    const matches = parsed.matches({ now, webId, projects, nameOf });
-    return tasks.filter((task) => task.state === "open" && matches(task));
-  }
+  if (query.v === 2)
+    return writtenMatches(tasks, parseQuery(query.text), { now, webId, projects, nameOf });
   const today = localDayKey(now);
   const end = localDayKey(addDays(now, 7));
   const labels = labelUnion(projects, tasks).filter((label) =>
@@ -172,7 +188,10 @@ export function writeFilter(query: FilterQuery, projects: readonly QueryProject[
     ...any(
       (query.projects ?? []).flatMap((url) => {
         const project = projects.find((project) => project.url === url);
-        return project ? [`#${quoteName(project.title)}`] : [];
+        if (!project) return [];
+        // A leading # in a literal name must not turn this into a sub-project search.
+        const name = quoteName(project.title.trim());
+        return [name.startsWith("#") ? `# ${name}` : `#${name}`];
       }),
     ),
     ...any((query.labels ?? []).map((name) => `@${quoteName(name)}`)),

@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
-import { describe, expect, it } from "vitest";
+// AUTHORED-BY GPT-6.3 Astra
+import { describe, expect, it, vi } from "vitest";
 import {
   filterTasks,
   parseFilterQuery,
@@ -7,7 +8,7 @@ import {
   unwritten,
   writeFilter,
 } from "../../src/apps/tasks/lib/views/filter-query";
-import { MAX_QUERY, parseQuery, quoteName } from "../../src/apps/tasks/lib/views/query";
+import { addExample, MAX_QUERY, parseQuery, quoteName } from "../../src/apps/tasks/lib/views/query";
 import { queryProjects } from "../../src/apps/tasks/lib/views/query-projects";
 import { webId } from "./pod";
 import { view } from "./tasks-views-fixtures";
@@ -119,6 +120,11 @@ describe("filters written as text", () => {
     ["created on: 25 December", ["Later"]],
     ["created before: -30 days", ["Expenses", "Later"]],
     ["created before: 30 days ago", ["Expenses", "Later"]],
+    ["created before:-30 days", ["Expenses", "Later"]],
+    ["created   before  :   -30 DAYS", ["Expenses", "Later"]],
+    ["date before:2026-10-26", ["Rent", "Expenses"]],
+    ["assigned   to :me", ["Rent"]],
+    ["assigned to:others", ["Train"]],
     ["created after: 1 September 2026", ["Rent", "Train"]],
     ["created: tomorrow", []],
     ["assigned to: https://other.test/#me", ["Train"]],
@@ -155,6 +161,10 @@ describe("filters written as text", () => {
     ["/ ", "section name after /"],
     ["##", "project name after ##."],
     ["created before: whenever", '"whenever" is not a date'],
+    ["created before:", "Write a date after"],
+    ["date:", "Write a date after"],
+    ["assigned to:", "Write a name after"],
+    ["assigned to", "Write a name after"],
     ["completed", 'doesn\'t know "completed"'],
     ["assigned by: me", "doesn't know"],
     ["milk", 'search: milk"'],
@@ -182,6 +192,96 @@ describe("filters written as text", () => {
     expect(parseFilterQuery(payload)).toEqual({ v: 2, text: "today & p1" });
     expect(parseFilterQuery('{"v":2,"text":"today &"}')).toBeUndefined();
     expect(parseFilterQuery('{"v":2,"text":4}')).toBeUndefined();
+    expect(parseFilterQuery('{"v":2,"text":"all","projects":[]}')).toBeUndefined();
+  });
+
+  it.each([
+    ["", "no time"],
+    ["p1 & ", "p1 & no time"],
+    ["p1 |", "p1 | no time"],
+    ["p1 & !", "p1 & !no time"],
+    ["(", "(no time"],
+    ["(p1 | p2)", "(p1 | p2) & no time"],
+    ["p1 | p2", "(p1 | p2) & no time"],
+    ["#R\\&", "#R\\& & no time"],
+    ["#A\\|B", "#A\\|B & no time"],
+  ])("adds a word after %j without replacing the draft or duplicating an operator", (draft, expected) => {
+    expect(addExample(draft, "no time")).toBe(expected);
+  });
+
+  it("matches whole creation days across the end of British Summer Time", () => {
+    // 9 October to 8 November is 30 calendar days, including a 25-hour day.
+    const clock = new Date(2026, 10, 8, 23, 45);
+    const rows = [
+      view("Earlier", { created: new Date(2026, 9, 8, 23, 59) }),
+      view("Start", { created: new Date(2026, 9, 9, 0, 0) }),
+      view("End", { created: new Date(2026, 9, 9, 23, 59) }),
+      view("Later", { created: new Date(2026, 9, 10, 0, 0) }),
+      view("Missing", { created: undefined }),
+      view("Unreadable", { created: new Date(Number.NaN) }),
+    ];
+    const created = (text: string) =>
+      filterTasks(rows, { v: 2, text }, projects, clock, webId).map((task) => task.title);
+    expect(created("created before: -30 days")).toEqual(["Earlier"]);
+    expect(created("created on: 30 days ago")).toEqual(["Start", "End"]);
+    expect(created("created after: -30 days")).toEqual(["Later"]);
+  });
+
+  it("uses the last leap day when a creation date has no year", () => {
+    const rows = [
+      view("Leap", { created: new Date(2024, 1, 29) }),
+      view("Ordinary", { created: new Date(2025, 2, 1) }),
+    ];
+    expect(filterTasks(rows, { v: 2, text: "created: 29 February" }, projects, now, webId)).toEqual(
+      [rows[0]],
+    );
+    const leap = view("Next leap", { allDay: "2028-02-29" });
+    for (const from of [new Date(2024, 2, 1), now, new Date(2028, 1, 29)])
+      expect(filterTasks([leap], { v: 2, text: "date: Feb 29" }, projects, from, webId)).toEqual([
+        leap,
+      ]);
+    expect(() =>
+      filterTasks([leap], { v: 2, text: "date: Feb 29" }, projects, new Date(Number.NaN), webId),
+    ).toThrow("Invalid date.");
+  });
+
+  it("negates a whole example, including its second condition", () => {
+    expect(addExample("p1 & !", "#Work & no date")).toBe("p1 & !(#Work & no date)");
+  });
+
+  it("does not confuse midnight with an all-day task, or match closed tasks", () => {
+    const rows = [
+      view("Midnight", { due: new Date(2026, 9, 25, 0) }),
+      view("All day", { due: new Date(2026, 9, 25, 0), allDay: "2026-10-25" }),
+      view("Later", { due: undefined }),
+      view("Done", { state: "closed", due: undefined }),
+    ];
+    expect(filterTasks(rows, { v: 2, text: "no time" }, projects, now, webId)).toEqual(
+      rows.slice(1, 3),
+    );
+    expect(filterTasks(rows, { v: 2, text: "!no time" }, projects, now, webId)).toEqual([rows[0]]);
+  });
+
+  it("keeps sections local to a project when two trackers use the same identifier", () => {
+    const id = `${work}#next`;
+    const rows = [home, work].map((url) => view(url, { projectUrl: url, sectionId: id }));
+    expect(filterTasks(rows, { v: 2, text: "/Up next" }, projects, now, webId)).toEqual([rows[1]]);
+  });
+
+  it("looks up each person once, and only for a filter that needs a name", () => {
+    const mira = "https://other.test/#me";
+    const nameOf = vi.fn(() => "Mira  Patel");
+    const rows = ["Train", "Bus"].map((title) => view(title, { assignee: mira }));
+    for (const text of ["no time", "assigned to: me", "assigned to others", `assigned to:${mira}`])
+      expect(parseQuery(text).usesNames).toBe(false);
+    expect(
+      filterTasks(rows, { v: 2, text: `assigned to:${mira}` }, projects, now, webId, nameOf),
+    ).toEqual(rows);
+    expect(nameOf).not.toHaveBeenCalled();
+    const text = "no time & assigned   TO:MIRA Patel";
+    expect(parseQuery(text).usesNames).toBe(true);
+    expect(filterTasks(rows, { v: 2, text }, projects, now, webId, nameOf)).toEqual(rows);
+    expect(nameOf).toHaveBeenCalledExactlyOnceWith(mira);
   });
 
   it("turns ticked choices into text that finds the same tasks", () => {
@@ -259,6 +359,9 @@ describe("filters written as text", () => {
     expect(found("##Life")).toEqual(["Bathroom", "House", "Life", "#Life"]);
     expect(found("##house & !#house")).toEqual(["Bathroom"]);
     expect(found("##A")).toEqual(["A", "B"]);
+    const literal = writeFilter({ v: 1, projects: [at("hash")] }, nested);
+    expect(literal).toBe("# #Life");
+    expect(found(literal)).toEqual(["#Life"]);
   });
 
   it("knows which project each one is inside", () => {

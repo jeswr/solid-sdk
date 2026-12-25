@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 import { wacUserAllow } from "@jeswr/storage-client";
 import { isDirectChild } from "../../../docs/lib/model/layout";
 import { ModelError } from "./errors";
@@ -8,6 +9,7 @@ import { RdfIO, type Resource } from "./io";
 import type { ResourceCopy } from "./move";
 import { DataFactory, type Node, NS, node, requireHttp, Store } from "./rdf";
 import type { StoredTask } from "./store";
+import type { DeletedDocument } from "./trash";
 
 const OA = "http://www.w3.org/ns/oa#";
 const FORMAT = "http://purl.org/dc/elements/1.1/format";
@@ -92,6 +94,24 @@ function readComment(resource: Resource): TaskComment {
     deleted: annotation.nodes(`${NS.PROV}invalidatedAtTime`).size > 0,
   };
 }
+/** A document in comments/ can have been put there by any editor. Only keep and
+ * restore an actual comment on this task or project, or a reply in this folder. */
+export function isProjectComment(
+  resource: Pick<Resource, "url" | "dataset">,
+  folder: string,
+  task?: string,
+) {
+  try {
+    const { kind, target } = readComment({ ...resource, etag: null });
+    if (!target.endsWith(".ttl#it")) return false;
+    const url = target.slice(0, -3);
+    if (kind === "reply") return isDirectChild(url, `${folder}comments/`);
+    return task ? url === task : isDirectChild(url, folder);
+  } catch {
+    return false;
+  }
+}
+
 function checkLength(value: string) {
   if (value.trim().length > MAX_COMMENT_LENGTH)
     throw new TypeError(
@@ -214,7 +234,11 @@ export class TaskCommentStore {
         .map(({ comment }) => comment.id),
     );
   }
-  private async resources(strict = false, listed = new Set<string>()) {
+  private async resources(
+    mode: "display" | "strict" | "trash" = "display",
+    listed = new Set<string>(),
+  ) {
+    const strict = mode !== "display";
     const entries: (Resource & { comment: TaskComment })[] = [];
     const failed = new Set<string>();
     if (!strict) this.failed = failed;
@@ -242,6 +266,9 @@ export class TaskCommentStore {
       try {
         resource = strict ? await this.io.read(url) : undefined;
       } catch (error) {
+        // A partial snapshot can move other threads safely. The unreadable root stays
+        // listed, so none of its replies are mistaken for orphans.
+        if (mode === "trash") continue;
         if (error instanceof ModelError && (error.status === 404 || error.status === 410)) continue;
         throw error;
       }
@@ -305,17 +332,7 @@ export class TaskCommentStore {
    * itself is deleted. Throws on the first failure; removing an already-absent resource is fine.
    */
   async removeAll(): Promise<void> {
-    const listed = new Set<string>();
-    const entries = await this.resources(true, listed);
-    const orphans = this.orphans(entries, listed);
-    const roots = new Set(
-      entries
-        .filter(({ comment }) => comment.kind === "root" && comment.target === this.target)
-        .map(({ comment }) => comment.id),
-    );
-    for (const entry of entries) {
-      const { id, target } = entry.comment;
-      if (!(roots.has(id) || roots.has(target) || orphans.has(id))) continue;
+    for (const entry of await this.snapshot()) {
       try {
         await this.io.remove(entry.url, entry.etag);
       } catch (error) {
@@ -323,14 +340,10 @@ export class TaskCommentStore {
       }
     }
   }
-  /** Capture full RDF revisions, including tombstones, before a recoverable task move. */
-  async prepareMove(
-    container: string,
-    taskId: string,
-    previous: ResourceCopy[] = [],
-  ): Promise<ResourceCopy[]> {
+  /** Full revisions of this task's threads, including tombstones and orphan replies. */
+  async snapshot(previous: ResourceCopy[] = [], mode: "strict" | "trash" = "strict") {
     const listed = new Set<string>();
-    const entries = await this.resources(true, listed);
+    const entries = await this.resources(mode, listed);
     const orphans = this.orphans(entries, listed);
     const roots = new Set(
       entries.filter(({ comment }) => comment.kind === "root").map(({ comment }) => comment.id),
@@ -339,10 +352,42 @@ export class TaskCommentStore {
       const comment = readComment(original);
       if (comment.kind === "root") roots.add(comment.id);
     }
-    const selected = entries.filter(
+    return entries.filter(
       ({ comment }) =>
         comment.kind === "root" || roots.has(comment.target) || orphans.has(comment.id),
     );
+  }
+  /** Capture full RDF revisions, including tombstones, before a recoverable task move. */
+  async prepareMove(
+    container: string,
+    taskId: string,
+    previous: ResourceCopy[] = [],
+  ): Promise<ResourceCopy[]> {
+    const selected = await this.snapshot(previous);
+    const name = taskName(taskId.replace(/#it$/, ""));
+    return this.relocate(selected, taskId, () => container + commentFile(name), previous);
+  }
+  /** The same copy always restores the same threads, even after a lost answer or a reload. */
+  restored(documents: DeletedDocument[], taskUrl: string) {
+    const selected = documents.map(({ url, dataset }) =>
+      this.parse({ url, dataset: new Store([...dataset]), etag: null }),
+    );
+    const folder = new URL("comments/", taskUrl).href;
+    const name = taskName(taskUrl);
+    let index = 0;
+    return this.relocate(
+      selected,
+      `${taskUrl}#it`,
+      () => `${folder}${name}.${index++}.ttl`,
+      [],
+    ).map(({ destination }) => destination);
+  }
+  private relocate(
+    selected: (Resource & { comment: TaskComment })[],
+    taskId: string,
+    address: () => string,
+    previous: ResourceCopy[],
+  ) {
     const targets = new Map(
       previous.map(({ original, destination }) => [`${original.url}#it`, `${destination.url}#it`]),
     );
@@ -354,12 +399,11 @@ export class TaskCommentStore {
           iri(node(`${destination.url}#it`, destination.dataset), `${OA}hasTarget`),
         );
     }
-    const name = taskName(taskId.replace(/#it$/, ""));
     // Replies to one missing comment stay one conversation: they share an address that, like the
     // comment they answered, holds nothing.
     for (const { comment } of selected)
       for (const id of comment.kind === "root" ? [comment.id] : [comment.target, comment.id])
-        if (!targets.has(id)) targets.set(id, `${container}${commentFile(name)}#it`);
+        if (!targets.has(id)) targets.set(id, `${address()}#it`);
     return selected.map((original) => {
       const id = targets.get(original.comment.id) as string;
       const url = id.slice(0, -3);

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { serialize } from "@jeswr/rdf-serialize";
 import { Authorization } from "@solid/object";
 import { DataFactory, Store } from "n3";
@@ -161,6 +162,41 @@ async function realPod() {
 }
 
 describe("owner access verification in a signed-in pod", () => {
+  it.each([
+    "private",
+    "shared folder",
+    "shared copy",
+  ])("checks the effective access to Trash before copying (%s)", async (policy) => {
+    const { session, put, rules, folder, pod } = await realPod();
+    await put(`${storageUrl}profile`);
+    const store = new TaskStore({
+      storage: storageUrl,
+      webId,
+      fetch: session.fetch,
+      typeIndex: false,
+      uuid: () => "copy",
+      ensurePrivateTasksAccess: (...target) => ensurePrivateTasksAccess(session, ...target),
+    });
+    const inbox = await store.bootstrapInbox();
+    const task = await store.createTask(inbox, { title: "Private notes", state: "open" });
+    const bin = `${storageUrl}tasks/.trash/`;
+    const copy = `${bin}copy.ttl`;
+    if (policy !== "private") {
+      await folder(bin);
+      if (policy === "shared folder") await rules(bin, "default");
+      else await rules(copy, "accessTo");
+    }
+    const onSkipped = vi.fn();
+    await store.deleteTask(task, { trash: true, onSkipped });
+    expect((await pod.fetch(task.url)).status).toBe(404);
+    if (policy === "private") {
+      expect(onSkipped).not.toHaveBeenCalled();
+      expect((await store.loadTrash()).items).toMatchObject([{ title: "Private notes" }]);
+    } else {
+      expect(onSkipped).toHaveBeenCalledWith(403);
+      expect((await pod.fetch(copy)).status).toBe(404);
+    }
+  });
   it("accepts a folder, its documents and names still to be created under owner-only rules", async () => {
     const { session, folder, put } = await realPod();
     await folder(`${storageUrl}tasks/`);

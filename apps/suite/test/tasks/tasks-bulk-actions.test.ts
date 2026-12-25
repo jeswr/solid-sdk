@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 import { toast } from "@jeswr/suite-ui";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { StoredProject, StoredTask } from "../../src/apps/tasks/lib/model/store";
@@ -258,6 +259,51 @@ describe("bulk writes", () => {
     expect(error).toHaveBeenCalledWith("Labelled @Bills on 0 of 1 — 1 failed", expect.anything());
   });
 
+  it("explains a refused delete and the tasks left out of Trash in one batch summary", async () => {
+    const { cache, pod, views } = await seeded(["One", "Two", "Keep"]);
+    const selected = views();
+    const last = selected[2]?.url;
+    pod.intercept = ({ method, url }) => {
+      if (method === "PUT" && url.includes("/.trash/")) return new Response(null, { status: 507 });
+      if (method === "DELETE" && url === last) return new Response(null, { status: 403 });
+    };
+    expect(deleteTasks(selected, context(cache))).toBe(3);
+    lastOptions(success).onAutoClose?.();
+    await vi.waitFor(() => expect(error).toHaveBeenCalledOnce());
+    expect(error).toHaveBeenCalledWith(
+      "Deleted 2 of 3 — 1 failed",
+      expect.objectContaining({
+        description:
+          "2 tasks aren't in Trash. Your storage is full. This can't be undone. You don't have access. Failed: Keep",
+      }),
+    );
+    expect(cache.getSnapshot().views.map((task) => task.title)).toEqual(["Keep"]);
+    pod.intercept = undefined;
+    lastOptions(error).action?.onClick();
+    await vi.waitFor(() => expect(cache.getSnapshot().views).toEqual([]));
+    expect((await cache.loadTrash()).items.map((item) => item.title)).toEqual(["Keep"]);
+  });
+
+  it("says when neither task could be kept even though both deletions succeeded", async () => {
+    const { cache, pod, views } = await seeded(["One", "Two"]);
+    pod.intercept = ({ method, url }) =>
+      method === "PUT" && url.includes("/.trash/")
+        ? new Response(null, { status: 413 })
+        : undefined;
+    expect(deleteTasks(views(), context(cache))).toBe(2);
+    lastOptions(success).onAutoClose?.();
+    await vi.waitFor(() =>
+      expect(success).toHaveBeenLastCalledWith(
+        "Deleted 2 tasks",
+        expect.objectContaining({
+          description: "2 tasks aren't in Trash. They're too large to keep. This can't be undone.",
+        }),
+      ),
+    );
+    expect(cache.getSnapshot().views).toEqual([]);
+    expect((await cache.loadTrash()).items).toEqual([]);
+  });
+
   it("deletes a batch behind one delayed toast with a single Undo", async () => {
     const { cache, store, inbox, views } = await seeded(["a", "b", "c"]);
     const batch = views().slice(0, 2);
@@ -272,6 +318,7 @@ describe("bulk writes", () => {
         .sort(),
     ).toEqual(["a", "b", "c"]);
     expect(await store.listTasks(inbox.tracker.stateStore as string)).toHaveLength(3);
+    expect((await cache.loadTrash()).items).toEqual([]);
 
     const first = views().slice(0, 1);
     expect(deleteTasks(first, context(cache))).toBe(1);
@@ -281,6 +328,7 @@ describe("bulk writes", () => {
     lastOptions(success).onAutoClose?.();
     await vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([]));
     expect(await store.listTasks(inbox.tracker.stateStore as string)).toHaveLength(2);
+    expect((await cache.loadTrash()).items.map((item) => item.title)).toEqual(["a"]);
     expect(toast.dismiss).toHaveBeenCalled();
     expect(deleteTasks([{ ...batch[0], url: "missing" } as TaskView], context(cache))).toBe(0);
   });

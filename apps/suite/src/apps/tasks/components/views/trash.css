@@ -1,7 +1,24 @@
 /* AUTHORED-BY Claude Opus 5.6 */
+/* AUTHORED-BY GPT-6.3 Astra */
 .tsk-trash {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
   gap: 16px;
+}
+.tsk-trash-dialog {
+  overflow-wrap: anywhere;
+  max-height: 90dvh;
+  overflow-y: auto;
+}
+.tsk-trash-dialog [role="alert"] {
+  margin: 0;
+  color: var(--destructive);
+  font-size: var(--text-sm);
+}
+.tsk-trash-dialog select {
+  min-width: 0;
+  max-width: 100%;
 }
 .tsk-trash > .tsk-view-header {
   margin-bottom: 0;
@@ -68,7 +85,9 @@
   gap: 8px;
 }
 @media (max-width: 639px) {
-  .tsk-trash button {
+  .tsk-trash button,
+  .tsk-trash-dialog button,
+  .tsk-trash-dialog select {
     min-height: 44px;
   }
 }

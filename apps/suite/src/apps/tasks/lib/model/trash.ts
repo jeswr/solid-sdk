@@ -1,6 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import type { DatasetCore } from "@rdfjs/types";
-import { DataFactory, type Node, NS, node, parse, Store, serialize } from "./rdf";
+import { isDirectChild } from "../../../docs/lib/model/layout";
+import { isProjectComment } from "./comments";
+import { DataFactory, Node, NS, node, parse, Store, serialize } from "./rdf";
 import { TaskItem } from "./task";
 import { TaskTracker } from "./tracker";
 
@@ -21,6 +24,8 @@ export interface DeletedDocument {
 export interface DeletedItem {
   /** The copy's own address. */
   url: string;
+  /** Never restore or purge a replacement for the copy the person saw. */
+  etag?: string | null;
   kind: "task" | "project";
   title: string;
   /** Where it was. */
@@ -40,7 +45,28 @@ export class TooLargeForTrash extends Error {
   }
 }
 const partOf = (record: Node) => record.nodes(`${NS.DCT}hasPart`);
-const isComment = (url: string) => new URL(".", url).pathname.endsWith("/comments/");
+export const trashFolder = (projects: string) => new URL("../.trash/", projects).href;
+/** Direct, canonical Turtle documents only. A project called 'comments' is valid too. */
+export const documentIn = (url: string, folder: string) =>
+  url.startsWith(folder) &&
+  url.endsWith(".ttl") &&
+  !/%25/i.test(url.slice(folder.length)) &&
+  isDirectChild(url, folder) &&
+  new URL(url).href === url;
+
+/** Derive the owning tracker from the path, never from a link supplied in the document. */
+export function originalProject(original: string, projects: string): string | undefined {
+  if (!original.startsWith(projects)) return;
+  const folder = new URL(".", original).href;
+  const project = folder === projects ? original : `${folder.slice(0, -1)}.ttl`;
+  if (
+    !documentIn(original, folder) ||
+    !documentIn(project, projects) ||
+    !isDirectChild(project.slice(0, -4), projects)
+  )
+    return;
+  return project;
+}
 
 /**
  * One document for everything a deletion takes away: the task or project first, then what
@@ -71,13 +97,16 @@ export async function trashCopy(
   let size = 0;
   for (const document of [main, ...rest]) {
     const text = await serialize(document.dataset);
-    size += text.length;
+    size += new TextEncoder().encode(text).length;
     if (text.length > MAX_PART || size > MAX_COPY) throw new TooLargeForTrash();
     const part = record.child();
     part.setIri(`${NS.DCT}source`, document.url);
     part.setText(`${NS.RDF}value`, text);
     partOf(record).add(part);
   }
+  // Escaping the embedded Turtle can grow it again. Leave room for the reader's byte limit.
+  if (size > MAX_COPY / 2 && new TextEncoder().encode(await serialize(dataset)).length > MAX_COPY)
+    throw new TooLargeForTrash();
   return dataset;
 }
 
@@ -93,36 +122,39 @@ export async function readTrashCopy(
   const record = node(url, dataset);
   const original = record.iri(`${NS.PROV}wasDerivedFrom`);
   const deletedAt = record.date(`${NS.PROV}invalidatedAtTime`);
-  if (!original?.startsWith(projects) || !original.endsWith(".ttl")) return undefined;
-  if (new URL(original).href !== original) return undefined;
+  const projectUrl = original && originalProject(original, projects);
+  if (!original || !projectUrl || !record.types.has(`${NS.PROV}Entity`)) return undefined;
   if (!deletedAt || Number.isNaN(+deletedAt)) return undefined;
   const parts = new Map<string, string>();
   for (const part of partOf(record)) {
     const source = part.iri(`${NS.DCT}source`);
     const text = part.text(`${NS.RDF}value`);
-    if (source && text !== undefined) parts.set(source, text);
+    if (!source || text === undefined || parts.has(source)) return undefined;
+    parts.set(source, text);
   }
   const text = parts.get(original);
   if (text === undefined) return undefined;
   const main = { url: original, dataset: await parse(original, text) };
-  const project = new URL(".", original).href === projects;
-  const folder = project ? original.replace(/\.ttl$/, "/") : new URL(".", original).href;
-  const inFolder = new RegExp(project ? "^(comments/)?[^/?#]+\\.ttl$" : "^comments/[^/?#]+\\.ttl$");
+  const project = projectUrl === original;
+  const folder = `${projectUrl.slice(0, -4)}/`;
   const rest: DeletedDocument[] = [];
-  for (const [source, body] of parts)
-    if (
-      source !== original &&
-      source.startsWith(folder) &&
-      new URL(source).href === source &&
-      inFolder.test(source.slice(folder.length))
-    )
-      rest.push({ url: source, dataset: await parse(source, body) });
-  const comments = rest.filter((document) => isComment(document.url)).length;
+  let comments = 0;
+  // RDF sets are unordered. A stable order also gives replies stable names on a retry.
+  for (const [source, body] of [...parts].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    if (source === original) continue;
+    const comment = documentIn(source, `${folder}comments/`);
+    if (!comment && (!project || !documentIn(source, folder))) return undefined;
+    const doc = { url: source, dataset: await parse(source, body) };
+    if (comment) {
+      if (!isProjectComment(doc, folder, project ? undefined : original)) return undefined;
+      comments++;
+    } else if (!new TaskItem(`${source}#it`, doc.dataset, DataFactory).isTask) return undefined;
+    rest.push(doc);
+  }
   const title = project
     ? new TaskTracker(`${original}#this`, main.dataset, DataFactory)
     : new TaskItem(`${original}#it`, main.dataset, DataFactory);
   if (title instanceof TaskTracker ? !title.isTracker : !title.isTask) return undefined;
-  const projectUrl = project ? original : folder.replace(/\/$/, ".ttl");
   return {
     main,
     rest,
@@ -141,6 +173,21 @@ export async function readTrashCopy(
 }
 export const isExpired = (deletedAt: Date, now = Date.now()) => now - +deletedAt > TRASH_DAYS * DAY;
 
+/** Move this document's subjects and links together, including named reminders and metadata. */
+export function restoredTask(main: DeletedDocument, url: string, project: string) {
+  const dataset = new Store();
+  const relocate = (value: Node) =>
+    value.termType === "NamedNode" && value.value.startsWith(`${main.url}#`)
+      ? node(url + value.value.slice(main.url.length), dataset)
+      : value;
+  for (const { subject, predicate, object } of main.dataset) {
+    const from = relocate(new Node(subject, dataset, DataFactory));
+    from.nodes(predicate.value).add(relocate(new Node(object, dataset, DataFactory)));
+  }
+  new TaskItem(`${url}#it`, dataset, DataFactory).project = project;
+  return { url, dataset };
+}
+
 /** A project's name is part of its copy's: a new project then never takes the same address. */
 export function trashName(original: string, projects: string, uuid: string): string {
   const name = new URL(".", original).href === projects ? original.slice(projects.length, -4) : "";
@@ -148,4 +195,4 @@ export function trashName(original: string, projects: string, uuid: string): str
 }
 /** The names of deleted projects, from the addresses of their copies. */
 export const trashedProjectNames = (urls: readonly string[]): string[] =>
-  urls.flatMap((url) => /([^/.]+)\.[^/.]+\.ttl$/.exec(url)?.[1] ?? []);
+  urls.flatMap((url) => /([^/]+)\.[^/.]+\.ttl$/.exec(url)?.[1] ?? []);

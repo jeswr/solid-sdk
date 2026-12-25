@@ -1,8 +1,10 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import "../helpers/british-dates";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { DeletedItem } from "../../src/apps/tasks/lib/model/trash";
 import type { TasksCache } from "../../src/apps/tasks/state/tasks-cache";
+import type { TasksContextValue } from "../../src/apps/tasks/state/tasks-context";
 import { encodeRef } from "../../src/lib/refs";
 import { act, click, h, mount } from "../drive-ui-dom";
 import { now } from "./pod";
@@ -35,6 +37,7 @@ vi.mock("../../src/apps/tasks/state/tasks-context", async () =>
 
 import { TasksSidebar } from "../../src/apps/tasks/components/sidebar";
 import { TrashView } from "../../src/apps/tasks/components/views/trash-view";
+import { deleteTask, pendingDeletes } from "../../src/apps/tasks/state/actions";
 
 let frame: Awaited<ReturnType<typeof frameCache>>;
 let bin: DeletedItem[];
@@ -92,6 +95,74 @@ const press = async (name: string) => {
   await click(find(name) as HTMLButtonElement);
 };
 const failure = (status: number) => Object.assign(new Error("Refused"), { status });
+
+it("retries a lost reply in the chosen project through the real cache without making a second task", async () => {
+  const real = await frameCache();
+  cache = real.cache;
+  const source = await cache.createProject("Flat");
+  const target = await cache.createProject("Home");
+  if (!source || !target) throw new Error("Missing project");
+  await cache.loadTasks(source);
+  const item = await cache.createTask(source, { title: "Read meter" });
+  const view = cache.getSnapshot().views.find((row) => row.url === item?.url);
+  if (!item || !view) throw new Error("Missing task");
+  await real.store.comments(source, item).create("Record both numbers");
+  await mount(h(TrashView));
+  await until(() => expect(text()).toContain("Trash is empty"));
+  await act(() => deleteTask(view, { cache } as TasksContextValue));
+  expect((await cache.loadTrash()).items).toHaveLength(0);
+  await act(() => pendingDeletes(cache).finish(item.url));
+  await until(() => expect(text()).toContain("Task in Flat · 1 comment"));
+  await act(() => cache.archiveProject(source));
+  await press("Restore Read meter");
+  const select = document.querySelector("select") as HTMLSelectElement;
+  await act(() => {
+    select.value = target.url;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  const folder = target.tracker.stateStore as string;
+  real.pod.intercept = ({ method, url, body }) => {
+    if (method === "PUT" && url.startsWith(folder) && url.endsWith(".ttl")) {
+      real.pod.seed(url, body);
+      throw new TypeError("The reply was lost");
+    }
+  };
+  await press("Restore");
+  await until(() =>
+    expect(document.querySelector('[role="dialog"] [role="alert"]')?.textContent).toContain(
+      "It is still in Trash.",
+    ),
+  );
+  expect(document.activeElement?.getAttribute("role")).toBe("alert");
+  expect(select.value).toBe(target.url);
+  expect(await real.store.listTasks(folder)).toHaveLength(1);
+  real.pod.intercept = undefined;
+  await press("Restore");
+  await until(() => expect(text()).toContain("Trash is empty"));
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  const tasks = await real.store.listTasks(folder);
+  expect(tasks).toHaveLength(1);
+  expect(tasks[0]?.task.title).toBe("Read meter");
+  if (!tasks[0]) throw new Error("Missing restored task");
+  const threads = await real.store.comments(target, tasks[0]).list();
+  expect(threads.map((thread) => thread.root.text)).toEqual(["Record both numbers"]);
+  expect(await real.store.listTasks(real.inbox.tracker.stateStore as string)).toEqual([]);
+  expect(trash.restoreFromTrash).not.toHaveBeenCalled();
+});
+
+it("shows the real pod's access refusal instead of an empty Trash", async () => {
+  const real = await frameCache();
+  cache = real.cache;
+  const folder = new URL("../.trash/", real.store.projects).href;
+  real.pod.intercept = ({ url }) =>
+    url === folder ? new Response(null, { status: 403 }) : undefined;
+  await mount(h(TrashView));
+  await until(() => expect(text()).toContain("You don't have access"));
+  expect(text()).not.toContain("Trash is empty");
+  real.pod.intercept = undefined;
+  await press("Retry");
+  await until(() => expect(text()).toContain("Trash is empty"));
+});
 
 it("lists what was deleted and gives a task back to the project it was in", async () => {
   bin = [
@@ -180,6 +251,32 @@ it("asks for a project when the task's own is gone or archived", async () => {
     expect(mocks.toast.success.mock.calls[0]?.[0]).toBe("Restored 'Pay rent' to Home"),
   );
   expect(trash.restoreFromTrash.mock.calls[0]?.[1]?.url).toBe(home.url);
+});
+
+it.each([
+  403, 503,
+])("doesn't offer another destination when the original project is unreadable (%s)", async (status) => {
+  const missing = await frame.store.createProject("Flat");
+  frame.pod.intercept = ({ url }) =>
+    url === missing.url ? new Response(null, { status }) : undefined;
+  await cache.refreshProjects();
+  bin = [deleted("Pay rent", { projectUrl: missing.url, projectTitle: "Flat" })];
+  await mount(h(TrashView));
+  const message = status === 403 ? "You don't have access" : "This project couldn't be read";
+  await until(() => expect(text()).toContain(message));
+  expect(text()).not.toContain("no longer there");
+  await press("Restore Pay rent");
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(mocks.toast.error).toHaveBeenCalledWith(
+    status === 403
+      ? "You don't have access"
+      : "The project it was in couldn't be read. Please try again.",
+  );
+  expect(trash.restoreFromTrash).not.toHaveBeenCalled();
+  frame.pod.intercept = undefined;
+  await act(() => cache.refreshProjects());
+  await press("Restore Pay rent");
+  await until(() => expect(trash.restoreFromTrash).toHaveBeenCalledOnce());
 });
 
 it("says why something couldn't be restored, and keeps it", async () => {
@@ -288,4 +385,70 @@ it("is linked from the sidebar, with nothing archived", async () => {
   const link = host.querySelector('a[href="/tasks/trash"]');
   expect(link?.textContent).toBe("Trash");
   expect(link?.getAttribute("aria-current")).toBe("page");
+});
+
+it("says when access is refused, and distinguishes a missing project document from a missing copy", async () => {
+  bin = [deleted("Pay rent")];
+  await mount(h(TrashView));
+  for (const [error, message] of [
+    [failure(403), "You don't have access. 'Pay rent' is still in Trash."],
+    [failure(507), "Your storage is full. 'Pay rent' is still in Trash."],
+    [
+      Object.assign(failure(404), { url: frame.inbox.url }),
+      "Couldn't restore 'Pay rent'. It is still in Trash.",
+    ],
+    [
+      failure(409),
+      "Couldn't restore 'Pay rent', because another task now has its address. It is still in Trash.",
+    ],
+  ] as const) {
+    trash.restoreFromTrash.mockRejectedValueOnce(error);
+    await press("Restore Pay rent");
+    await until(() => expect(mocks.toast.error).toHaveBeenLastCalledWith(message));
+  }
+  trash.deleteForever.mockRejectedValueOnce(failure(403));
+  await press("Delete forever Pay rent");
+  await press("Delete forever");
+  await until(() => expect(mocks.toast.error).toHaveBeenLastCalledWith("You don't have access"));
+  expect(find("Restore Pay rent")).toBeDefined();
+});
+
+it("allows only listed items to be deleted when some cannot be read", async () => {
+  bin = [deleted("Mend gate")];
+  trash.loadTrash.mockResolvedValueOnce({ items: bin, incomplete: true });
+  await mount(h(TrashView));
+  await press("Delete listed items");
+  expect(text()).toContain("Items that couldn't be read will stay in Trash.");
+  expect(find("Empty trash")).toBeUndefined();
+  await press("Delete listed items");
+  await until(() =>
+    expect(trash.deleteForever).toHaveBeenCalledWith([
+      expect.objectContaining({ title: "Mend gate" }),
+    ]),
+  );
+});
+
+it("updates a page already open when a copy reaches the pod on replay", async () => {
+  await mount(h(TrashView));
+  await until(() => expect(text()).toContain("Trash is empty"));
+  bin = [deleted("Pay rent")];
+  await act(() => cache.invalidate(new URL("../.trash/abc.ttl", frame.store.projects).href));
+  await until(() => expect(find("Restore Pay rent")).toBeDefined());
+});
+
+it("keeps the user's choices in view while offline and checks again on reconnect", async () => {
+  bin = [deleted("Pay rent")];
+  await mount(h(TrashView));
+  await until(() => expect(find("Restore Pay rent")?.disabled).toBe(false));
+  const online = vi.spyOn(navigator, "onLine", "get");
+  online.mockReturnValue(false);
+  await act(() => window.dispatchEvent(new Event("offline")));
+  expect(text()).toContain("Reconnect to use Trash.");
+  expect(find("Restore Pay rent")?.disabled).toBe(true);
+  expect(find("Delete forever Pay rent")?.disabled).toBe(true);
+  expect(find("Empty trash")?.disabled).toBe(true);
+  bin = [deleted("Call mum")];
+  online.mockReturnValue(true);
+  await act(() => window.dispatchEvent(new Event("online")));
+  await until(() => expect(find("Restore Call mum")?.disabled).toBe(false));
 });

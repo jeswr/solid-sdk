@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 /** Deleted tasks and projects: found in Trash, given back, or deleted for good. */
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
@@ -144,6 +145,53 @@ test("a deleted project comes back with its tasks", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1 })).toContainText("Garden");
   await expect(row(page, "Mend gate")).toHaveCount(1);
   await expect(row(page, "Sweep yard")).toHaveCount(1);
+});
+
+test("Undo brings the project and its tasks back at the same address", async ({ page }) => {
+  await page.goto("/tasks/inbox");
+  await newProject(page, "Garden");
+  const original = page.url();
+  await add(page, "Order seeds");
+  await removeProject(page, "Garden");
+  await page
+    .locator("[data-sonner-toast]")
+    .filter({ hasText: "Deleted 'Garden'" })
+    .getByRole("button", { name: "Undo", exact: true })
+    .click();
+  await expect(page.getByText("Project restored privately.", { exact: true })).toBeVisible();
+  await openTrash(page);
+  await expect(trash(page)).toContainText("Trash is empty");
+  await page.reload();
+  await (await sidebar(page)).getByRole("link", { name: /^Garden/ }).click();
+  await expect(page).toHaveURL(original);
+  await expect(row(page, "Order seeds")).toHaveCount(1);
+  await accessible(page);
+});
+
+test("a new project with the same name cannot take a deleted task", async ({ page }) => {
+  await page.goto("/tasks/inbox");
+  await newProject(page, "Garden");
+  const original = page.url();
+  await add(page, "Order seeds");
+  await removeTask(page, "Order seeds");
+  await openTrash(page);
+  await expect(rows(page)).toHaveCount(1, kept);
+  await (await sidebar(page)).getByRole("link", { name: /^Garden/ }).click();
+  await expect(page).toHaveURL(original);
+  await removeProject(page, "Garden");
+  await newProject(page, "Garden");
+  await expect(page).not.toHaveURL(original);
+  await openTrash(page);
+  await expect(rows(page)).toHaveCount(2);
+  await trash(page).getByRole("button", { name: "Restore Order seeds", exact: true }).click();
+  const choose = page.getByRole("dialog", { name: "Restore 'Order seeds'", exact: true });
+  await expect(choose).toContainText("The project it was in is no longer there.");
+  await choose.getByLabel("Project", { exact: true }).selectOption({ label: "Inbox" });
+  await choose.getByRole("button", { name: "Restore", exact: true }).click();
+  await expect(rows(page)).toHaveCount(1);
+  await expect(rows(page)).toContainText("Garden");
+  await page.goto("/tasks/inbox");
+  await expect(row(page, "Order seeds")).toHaveCount(1);
 });
 
 test("a task whose project is archived asks where to go", async ({ page }) => {
