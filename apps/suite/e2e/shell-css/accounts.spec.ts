@@ -7,6 +7,7 @@ import type { Page } from "@playwright/test";
 import { LiteralFrom, RequiredAs, TermWrapper } from "@rdfjs/wrapper";
 import { DataFactory, Writer } from "n3";
 import { encodeRef } from "../../src/lib/refs";
+import { historySettled } from "../history";
 import {
   type AccountName,
   accessible,
@@ -194,9 +195,8 @@ test("scenario 5: sequential sign-ins isolate Drive and Home", async ({ page }) 
 test("scenario 5: switch Alice/Bob with isolated data and keep Bob signed in when Alice signs out", async ({
   page,
 }) => {
-  // Two OIDC logins, several account-scoped reloads and axe checks: up to two minutes, and twice
-  // that when the development server is still building the pages.
-  test.setTimeout(420_000);
+  // Two OIDC logins, several account-scoped reloads and axe checks.
+  test.setTimeout(240_000);
   const issuer = cssAccount("alice").issuer;
   const auth = { alice: await accountAuth("alice", issuer), bob: await accountAuth("bob", issuer) };
   try {
@@ -222,6 +222,8 @@ test("scenario 5: switch Alice/Bob with isolated data and keep Bob signed in whe
     await accountButton(page, "bob").click();
     await expect(page.getByRole("region", { name: "Switch account", exact: true })).toHaveCount(0);
     await page.keyboard.press("Escape");
+    // On a narrow window the menu's step in the history goes first, or it stops the reload.
+    await historySettled(page);
     await page.reload();
     await isolated(page, fixture, "bob");
     await accountButton(page, "bob").click();
