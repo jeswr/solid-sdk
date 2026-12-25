@@ -45,7 +45,7 @@ export function ShareTrip({ trip, close }: { trip: Trip; close: () => void }) {
       // Taking someone's access away covers these too.
       apart: found.own.filter((item) => !own.includes(item)),
       elsewhere: found.elsewhere,
-      adapter: new TripSharingAdapter(session, trip, found.own, store, undefined, state.added),
+      adapter: new TripSharingAdapter(session, trip, found.own, store, undefined, state.added, own),
     };
   });
   const url = documentOf(trip.id);

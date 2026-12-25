@@ -167,7 +167,10 @@ export class TripSharingAdapter extends DependentSharingAdapter {
     private readonly files: SharingAdapter = new VerifiedWacSharingAdapter(session),
     /** Whether the owner put this booking on the trip on this page. */
     added: (id: string, tripId: string) => boolean = () => false,
+    /** The list the owner saw when the dialog opened. Other bookings are for removal only. */
+    listed: readonly Reservation[] = bookings,
   ) {
+    const shown = new Set(listed.map((item) => documentOf(item.id)));
     const records = new Map(bookings.map((item) => [documentOf(item.id), item]));
     const addedHere = new Set(
       bookings.flatMap(({ id }) => (added(id, trip.id) ? [documentOf(id)] : [])),
@@ -183,6 +186,7 @@ export class TripSharingAdapter extends DependentSharingAdapter {
         dependentAllowed: (url) => childOf(kept, url),
         noun: "Booking",
         mayWiden: async (url, { target, next, dependent }) => {
+          if (!shown.has(url)) return false;
           if (
             [...target.people, ...next.people].some(({ role }) => role === "editor") &&
             !addedHere.has(url) &&

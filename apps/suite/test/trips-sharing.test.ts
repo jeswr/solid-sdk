@@ -392,3 +392,17 @@ it("upgrades only a trip's viewer on undo and never grants write access to a boo
   expect(kit.store.readers(first)?.editors).toEqual([ANNA]);
   expect(kit.store.readers(item.id)).toEqual({ people: [ANNA], editors: [], link: false });
 });
+
+it.each([
+  true,
+  false,
+])("only treats a link as shared with an existing reader when the trip had link access (%s)", async (link) => {
+  const kit = await tripsPod();
+  const id = await kit.make("Lisbon", [stay]);
+  const item = kit.trip(id).reservations[0] as string;
+  await kit.open(item);
+  if (link) await kit.open(id);
+  const { adapter, url } = await dialog(kit, id);
+  await adapter.setPerson(url, ANNA, "editor");
+  expect(await kit.who(item)).toEqual(link ? [ANNA, "link"] : ["link"]);
+});

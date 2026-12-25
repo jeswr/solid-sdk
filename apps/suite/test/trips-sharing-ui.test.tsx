@@ -610,3 +610,20 @@ it("does not leave a shared trip or a refused draft on screen for another accoun
   expect(screen.queryByRole("heading", { name: "Lisbon" })).toBeNull();
   mayWrite.clear();
 });
+
+it("shares only the bookings listed when the dialog opened, even after removing the last editor", async () => {
+  const [item] = kit.trip(id).reservations as [string];
+  await kit.allow(id, ANNA, "editor");
+  await openOwn();
+  await press("Share");
+  const list = screen.getByRole("list", { name: "Bookings you haven't shared" });
+  expect(list.textContent).toContain("Casa Azul");
+  const { url, adapter } = dialogProps();
+  await act(async () => {
+    await adapter.load(url, new AbortController().signal);
+    await adapter.setPerson(url, ANNA, null);
+    await adapter.setPerson(url, "https://ben.example/profile#me", "viewer");
+  });
+  expect(await kit.who(id)).toEqual(["https://ben.example/profile#me"]);
+  expect(await kit.who(item)).toEqual([]);
+});
