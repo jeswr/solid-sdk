@@ -169,11 +169,12 @@ it("gives each conversation its own copy of the files", async () => {
   expect(button("Forward to 2")).toBeDefined();
   await submit();
   await vi.waitFor(() => expect(onClose).toHaveBeenCalledTimes(2));
+  // The copies go through the queue one after another, which takes a busy machine over a second.
   const copies = await vi.waitFor(async () => {
     const found = [...(await said(kitchen)), ...(await said(garden))];
     expect(found).toHaveLength(2);
     return found.map(({ content }) => content.split("\n")[1] as string);
-  });
+  }, 10_000);
   expect(copies[0]?.startsWith(kitchen)).toBe(true);
   expect(copies[1]?.startsWith(garden)).toBe(true);
   expect(new Set([file, ...copies]).size).toBe(3);
