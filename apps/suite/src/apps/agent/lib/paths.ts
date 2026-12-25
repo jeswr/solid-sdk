@@ -1,7 +1,10 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
 import { type DatasetCore, parseRdf } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, createPodScopedFetch, normalizePodBase } from "@jeswr/guarded-fetch";
+import { parseLinkHeaders } from "@jeswr/storage-capabilities";
+import { NS } from "@jeswr/suite-vocab";
 import {
   DatasetWrapper,
   LiteralAs,
@@ -11,6 +14,8 @@ import {
   OptionalAs,
   OptionalFrom,
   SetFrom,
+  TermAs,
+  TermFrom,
   TermWrapper,
 } from "@rdfjs/wrapper";
 import { Agent } from "@solid/object";
@@ -148,10 +153,34 @@ export async function discoverWorkspace(
     : await getFrom(selectedStorage ?? new URL("/", profileUrl).href, io)(profileUrl.href);
   const storages = [...new Agent(webId, profile, DataFactory).storageUrls];
   const storage = selectedStorage ?? (storages.length === 1 ? storages[0] : undefined);
-  if (!storage || !storages.includes(storage)) throw new Error("Choose a storage for your agent");
+  if (!storage) throw new Error("Choose a storage for your agent");
+  const owner = metadataNode(profile, webId);
+  if (!storages.includes(storage)) {
+    // A sign-in may have learned the selected root from the server (CSS 8).
+    // Only confirm that exact selection, never infer a root or override a claim.
+    const stated = SetFrom.subjectPredicate(
+      owner,
+      `${NS.PIM}storage`,
+      TermAs.term,
+      TermFrom.itself,
+    );
+    if (webId !== `${storage}profile/card#me` || stated.size)
+      throw new Error("Choose a storage for your agent");
+    const head = await createPodScopedFetch(storage, { fetch: io, maxRedirects: 0 })(storage, {
+      method: "HEAD",
+      cache: "no-store",
+    });
+    if (
+      !head.ok ||
+      !parseLinkHeaders(head.headers.get("link"), storage, { onOverflow: "throw" }).some(
+        ({ context, rel, target }) =>
+          context === storage && rel.includes("type") && target === `${NS.PIM}Storage`,
+      )
+    )
+      throw new Error("Choose a storage for your agent");
+  }
   if (!offStorage) assertWithinPodScope(storage, profileUrl.href);
   const get = getFrom(storage, io);
-  const owner = metadataNode(profile, webId);
   let index = owner.iri(`${SOLID}privateTypeIndex`);
   if (!index) {
     const preferences = owner.iri("http://www.w3.org/ns/pim/space#preferencesFile");
