@@ -27,6 +27,15 @@ export interface Trip {
   archived?: boolean | undefined;
   etag?: string | null | undefined;
 }
+/** A file shown at the gate, such as a boarding pass. */
+export interface TicketFile {
+  /** What the person calls it. */
+  name: string;
+  /** The address of the file. */
+  url: string;
+}
+/** A booking has no more tickets than this. */
+export const MAX_TICKETS = 10;
 export interface ReservationInput {
   kind: ReservationKind;
   reservationNumber?: string | undefined;
@@ -51,6 +60,8 @@ export interface ReservationInput {
   price?: number | undefined;
   /** An ISO 4217 code, such as "EUR". */
   currency?: string | undefined;
+  /** At most {@link MAX_TICKETS}, in the order they are shown. */
+  tickets?: TicketFile[] | undefined;
   source?: string | undefined;
   trust?: "verified" | "unverified" | undefined;
 }

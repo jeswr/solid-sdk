@@ -20,6 +20,7 @@ import {
 } from "./model.js";
 import { groupIntoTrips } from "./planning.js";
 import { includes, NOBODY } from "./readers.js";
+import { MAX_TICKET_BYTES, ticketBlob, ticketName, ticketTypes } from "./tickets.js";
 import { TypeIndexSetupError, tripsTypeIndex } from "./type-index.js";
 import {
   type ExtractMarkup,
@@ -28,6 +29,7 @@ import {
   type Reservation,
   type ReservationInput,
   reservationKinds,
+  type TicketFile,
   type Trip,
   type TripSnapshot,
 } from "./types.js";
@@ -774,6 +776,78 @@ export function createTripsStore(ports: StorePorts) {
     if (!reservation.etag) throw new Error("A version is required to remove a booking safely");
     await storage.delete(url, { ifMatch: reservation.etag });
   }
+  const tickets = () => new URL("tickets/", base).href;
+  /** Whether an address is a ticket's file in `trips/tickets/`. No other is ever asked for. */
+  const ownsTicket = (url: string) => childOf(tickets(), url);
+  /** Keep the file of a ticket, owner-only. Nothing names it until a booking with it is saved. */
+  async function addTicket(file: Blob & { readonly name?: string }): Promise<TicketFile> {
+    const ticket = await ticketBlob(file);
+    await requirePrivate(base);
+    const container = tickets();
+    if (await exists(container)) await requirePrivate(container);
+    else if ((await folder(base, "tickets", Promise.resolve(false))) !== container)
+      throw new Error("The server chose another place for tickets");
+    const created = await storage.create(container, null, {
+      name: `${crypto.randomUUID()}.${ticketTypes[ticket.type]}`,
+      contentType: ticket.type,
+    });
+    const url = assertWithinPodScope(container, created.url, { allowRoot: false });
+    let cleanupTag = created.etagSource === "response" ? created.etag : null;
+    try {
+      if (!ownsTicket(url)) throw new Error("The server chose another place for this ticket");
+      await protect(url, false, true);
+      const fresh = await storage.read(url);
+      if ((await fresh.bytes()).length) throw new Error("New ticket is no longer empty");
+      cleanupTag = fresh.etag;
+      if (!fresh.etag) throw new Error("A version is required to save safely");
+      await storage.write(url, ticket, { contentType: ticket.type, ifMatch: fresh.etag });
+    } catch (error) {
+      await cleanup(url, cleanupTag);
+      throw error;
+    }
+    return { name: ticketName(file.name ?? ""), url };
+  }
+  /** The file of a ticket, under the type its first bytes say it is. */
+  async function readTicket(url: string, signal?: AbortSignal): Promise<Blob> {
+    if (!ownsTicket(url)) throw new TypeError("This ticket is kept somewhere else");
+    const response = await storage.read(url, { signal, maxBytes: MAX_TICKET_BYTES });
+    return ticketBlob(new Blob([new Uint8Array(await response.bytes())]));
+  }
+  /**
+   * Delete those of these files that no booking names now, read afresh. Returns the ones that are
+   * settled: deleted, or named by a booking. When a booking can't be read, none is deleted.
+   */
+  async function removeUnusedTickets(urls: readonly string[]): Promise<string[]> {
+    const own = [...new Set(urls)].filter(ownsTicket);
+    if (!own.length) return [...urls];
+    await requirePrivate(tickets());
+    const notice: ReadNotice = { skipped: 0, capped: false };
+    const signal = AbortSignal.timeout(budget.timeoutMs);
+    const bookings = await documents(manual, notice, signal, Infinity, budget.maxPages);
+    const used = new Set<string>();
+    await mapLimited(bookings, LOAD_CONCURRENCY, async (url) => {
+      try {
+        const { dataset } = await read(url, signal, { "Cache-Control": "no-cache" });
+        // In whatever way it is named: not every booking is one that Trips can show.
+        for (const { object } of dataset) used.add(object.value);
+      } catch (error) {
+        if (!(error instanceof StorageError && error.code === "not-found")) notice.skipped++;
+      }
+    });
+    if (notice.skipped) return [];
+    const settled = await mapLimited([...new Set(urls)], LOAD_CONCURRENCY, async (url) => {
+      if (used.has(url) || !ownsTicket(url)) return [url];
+      try {
+        const { etag } = await storage.head(url, { signal });
+        if (!etag) return [];
+        await remove(url, etag);
+        return [url];
+      } catch (error) {
+        return error instanceof StorageError && error.code === "not-found" ? [url] : [];
+      }
+    });
+    return settled.flat();
+  }
   async function scan(existing: Trip[], known: Reservation[] = []) {
     const signal = AbortSignal.timeout(30000);
     let found: Map<string, string[]>;
@@ -879,6 +953,10 @@ export function createTripsStore(ports: StorePorts) {
     bookingsInUse,
     sharedElsewhere,
     owns,
+    ownsTicket,
+    addTicket,
+    readTicket,
+    removeUnusedTickets,
     /**
      * Who else could open a trip or booking when it was last looked at. Undefined when that isn't
      * known, or when someone may do more than read it.

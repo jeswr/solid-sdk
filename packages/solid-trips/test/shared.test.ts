@@ -145,3 +145,12 @@ it("names a booking by its file name only", () => {
   for (const name of ["", "..", ".", "a/b", "a?b", "a#b", "a\\b", "a b"])
     expect(bookingBeside(url, name)).toBeUndefined();
 });
+it("leaves out the tickets of a booking, which only its owner can open", async () => {
+  const tickets = [{ name: "Seat 1", url: "https://alice.example/trips/tickets/one.pdf" }];
+  const { fetch, asked } = await pod(
+    { reservations: [`${beside("a")}#it`] },
+    { [beside("a")]: await serializeReservation(beside("a"), { ...stay, tickets }) },
+  );
+  expect((await readSharedTrip(fetch, url)).bookings[0]).not.toHaveProperty("tickets");
+  expect(asked).toEqual([url, beside("a")]);
+});

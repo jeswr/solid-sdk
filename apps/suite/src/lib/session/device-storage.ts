@@ -29,6 +29,7 @@ import {
   CACHE_PREFIX as TASKS_CACHE_PREFIX,
 } from "@/apps/tasks/state/offline-cache-key";
 import { SAVED_TRIPS_PREFIX } from "@/apps/trips/lib/data/saved";
+import { SPARE_TICKETS_PREFIX } from "@/apps/trips/lib/data/tickets";
 import { WALLET_CACHE_PREFIX } from "@/apps/wallet/state/offline-cache-key";
 import { AGREEMENTS_PREFIX, forgetAgreements } from "@/lib/other-pods/agreements";
 import type { SuiteAccount } from "@/shell/session/types";
@@ -292,6 +293,8 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
     atSignOut: "delete",
     copy: true,
   },
+  // Files of tickets that may be on no booking any more (`trips/lib/data/tickets.ts`).
+  { prefix: SPARE_TICKETS_PREFIX, owns: byWebId, shared: "storage", atSignOut: "delete" },
   // Other people's trips and presentations opened here (`lib/other-pods/opened-items.ts`).
   { prefix: "trips:shared:", owns: byWebId, shared: true, atSignOut: "delete" },
   { prefix: "solid-slides:shared:", owns: byKindAndWebId, shared: true, atSignOut: "delete" },

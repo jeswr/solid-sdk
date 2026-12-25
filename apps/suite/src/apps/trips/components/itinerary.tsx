@@ -24,6 +24,7 @@ export function Itinerary({
   now,
   reader,
   mark,
+  tickets,
   actions,
   add,
   write,
@@ -35,6 +36,7 @@ export function Itinerary({
   now: Date;
   reader?: string | undefined;
   mark?: (item: Reservation) => ReactNode;
+  tickets?: (item: Reservation) => ReactNode;
   actions?: (item: Reservation) => ReactNode;
   /** Add a booking on a day. */
   add?: (day: string) => void;
@@ -59,6 +61,7 @@ export function Itinerary({
       reader={reader}
       highlight={next?.moment === moment ? (next.now ? "Now" : "Next") : undefined}
       mark={mark?.(moment.item)}
+      tickets={tickets?.(moment.item)}
       actions={actions?.(moment.item)}
     />
   );

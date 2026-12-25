@@ -44,6 +44,9 @@ const opened = (name = "Porto") =>
       saveTrip: vi.fn(async (value: object) => ({ ...value })),
       updateReservation: vi.fn(async (item: object, input: object) => ({ ...item, ...input })),
       readers: () => undefined,
+      ownsTicket: () => true,
+      readTicket: vi.fn(async () => new Blob(["seat"], { type: "application/pdf" })),
+      removeUnusedTickets: vi.fn(async () => []),
     },
     snapshot: { trips: [{ ...trip, name, etag: "1" }], reservations: [booking] },
   }) as unknown as Opened;

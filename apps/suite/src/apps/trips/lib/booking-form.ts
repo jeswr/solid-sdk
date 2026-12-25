@@ -11,6 +11,7 @@ import {
   parseReservationTime,
   type ReservationInput,
   type ReservationKind,
+  type TicketFile,
   type Trip,
   zonedTime,
   zoneOfPlace,
@@ -137,6 +138,7 @@ export interface BookingDraft {
   price: string;
   currency: string;
   notes: string;
+  tickets: readonly TicketFile[];
 }
 type Dates = Pick<Trip, "startDate" | "endDate" | "destination">;
 export const KEPT = "kept";
@@ -227,6 +229,7 @@ export function newDraft(
     price: "",
     currency,
     notes: "",
+    tickets: [],
   };
 }
 /**
@@ -264,6 +267,7 @@ export function draftOf(
     undated: !item.start && !item.end && !checking,
     price: item.price === undefined ? "" : String(item.price),
     notes: item.notes ?? "",
+    tickets: item.tickets ?? [],
     startDay,
     startTime,
     endDay,
@@ -374,6 +378,7 @@ export function bookingOf(
     price: cost.price,
     currency: cost.price === undefined ? undefined : draft.currency,
     notes: draft.notes.trim() || undefined,
+    tickets: draft.tickets.length ? [...draft.tickets] : undefined,
   };
   return { booking };
 }

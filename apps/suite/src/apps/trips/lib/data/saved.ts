@@ -99,5 +99,12 @@ export function savedStore(storageUrl: string): TripsStore {
     bookingsInUse: refuse,
     sharedElsewhere: refuse,
     retryRegistration: refuse,
+    ownsTicket: (url) => {
+      const folder = new URL("tickets/", base).href;
+      return url.startsWith(folder) && !url.slice(folder.length).includes("/");
+    },
+    addTicket: refuse,
+    readTicket: refuse,
+    removeUnusedTickets: refuse,
   };
 }

@@ -5,7 +5,14 @@ import type { DatasetCore } from "@jeswr/fetch-rdf";
 import { LiteralAs, NamedNodeAs, OptionalAs, OptionalFrom, TermWrapper } from "@rdfjs/wrapper";
 import { DataFactory, Store } from "n3";
 import { entities } from "./generated/model.js";
-import { type Reservation, type ReservationInput, reservationKinds, type Trip } from "./types.js";
+import {
+  MAX_TICKETS,
+  type Reservation,
+  type ReservationInput,
+  reservationKinds,
+  type TicketFile,
+  type Trip,
+} from "./types.js";
 export const SCHEMA = "http://schema.org/";
 export { entities } from "./generated/model.js";
 export function parseTrip(id: string, dataset: DatasetCore): Trip | undefined {
@@ -137,6 +144,15 @@ function providerName(subject: TermWrapper, predicate = "provider"): string | un
     return undefined;
   });
 }
+const MAX_TICKET_NAME = 200;
+/** The tickets a booking names, in the order they were written. */
+function ticketsOf(nodes: readonly string[], dataset: DatasetCore): TicketFile[] | undefined {
+  const tickets = [...nodes].sort().flatMap((node) => {
+    const { name, file } = entities.Ticket.parse(node, dataset) ?? {};
+    return file ? [{ name: name?.trim().slice(0, MAX_TICKET_NAME) || "Ticket", url: file }] : [];
+  });
+  return tickets.length ? tickets.slice(0, MAX_TICKETS) : undefined;
+}
 export interface ParseReservationsOptions {
   /**
    * The document is in the user's own owner-only manual bookings container. Only the
@@ -179,6 +195,7 @@ export function parseReservations(
       const underName = root.underName
         ? new entities.Person.Wrapper(root.underName, dataset, DataFactory).name
         : undefined;
+      const tickets = ticketsOf(root.tickets ?? [], dataset);
       const item: Reservation = {
         id,
         kind,
@@ -194,6 +211,7 @@ export function parseReservations(
         source: root.source,
         notes: root.notes,
         ...(isPrice(root.price, root.currency) && { price: root.price, currency: root.currency }),
+        ...(tickets && { tickets }),
         modified:
           root.modified?.toISOString() ??
           (() => {
@@ -264,6 +282,13 @@ export function prepareReservation(url: string, input: ReservationInput) {
     !isPrice(input.price, input.currency)
   )
     throw new TypeError("A price needs an amount and a three-letter currency");
+  const tickets = input.tickets ?? [];
+  if (
+    tickets.length > MAX_TICKETS ||
+    tickets.some(({ name }) => name !== name.trim() || !name || name.length > MAX_TICKET_NAME)
+  )
+    throw new TypeError(`A booking has at most ${MAX_TICKETS} tickets, each with a name`);
+  const ticketNode = (at: number) => `${url}#ticket-${String(at + 1).padStart(2, "0")}`;
   const id = `${url}#it`,
     booking = `${url}#booking`,
     provider = `${url}#provider`,
@@ -277,6 +302,7 @@ export function prepareReservation(url: string, input: ReservationInput) {
     end: input.end,
     modified: input.modified ? new Date(input.modified) : undefined,
     booking,
+    tickets: tickets.map((_, at) => ticketNode(at)),
     provider: input.provider ? provider : undefined,
     underName: input.underName ? underName : undefined,
     from: input.from || input.fromCode || input.fromAddress ? from : undefined,
@@ -288,6 +314,8 @@ export function prepareReservation(url: string, input: ReservationInput) {
     graph.addQuads([...store]);
   };
   add(entities[target[input.kind]].build(booking, data));
+  for (const [at, ticket] of tickets.entries())
+    add(entities.Ticket.build(ticketNode(at), { name: ticket.name, file: ticket.url }));
   if (input.provider) add(entities.Organization.build(provider, { name: input.provider }));
   if (input.underName) add(entities.Person.build(underName, { name: input.underName }));
   for (const [node, name, code, address] of [

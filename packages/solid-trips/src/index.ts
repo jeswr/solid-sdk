@@ -21,5 +21,6 @@ export * from "./planning.js";
 export * from "./readers.js";
 export * from "./shared.js";
 export * from "./store.js";
+export * from "./tickets.js";
 export { TypeIndexSetupError } from "./type-index.js";
 export * from "./types.js";

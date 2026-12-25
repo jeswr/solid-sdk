@@ -44,6 +44,7 @@ export interface BusReservationData {
   "booking"?: string;
   "reservationNumber"?: string;
   "status"?: string;
+  "tickets"?: string[];
   "price"?: number;
   "underName"?: string;
   "source"?: string;
@@ -59,6 +60,7 @@ export interface BusReservationWrapper extends EntityWrapper {
   "booking"?: string;
   "reservationNumber"?: string;
   "status"?: string;
+  readonly "tickets": Set<string>;
   "price"?: number;
   "underName"?: string;
   "source"?: string;
@@ -190,6 +192,7 @@ export interface EventReservationData {
   "booking"?: string;
   "reservationNumber"?: string;
   "status"?: string;
+  "tickets"?: string[];
   "price"?: number;
   "underName"?: string;
   "source"?: string;
@@ -205,6 +208,7 @@ export interface EventReservationWrapper extends EntityWrapper {
   "booking"?: string;
   "reservationNumber"?: string;
   "status"?: string;
+  readonly "tickets": Set<string>;
   "price"?: number;
   "underName"?: string;
   "source"?: string;
@@ -276,6 +280,7 @@ export interface FlightReservationData {
   "booking"?: string;
   "reservationNumber"?: string;
   "status"?: string;
+  "tickets"?: string[];
   "price"?: number;
   "underName"?: string;
   "source"?: string;
@@ -291,6 +296,7 @@ export interface FlightReservationWrapper extends EntityWrapper {
   "booking"?: string;
   "reservationNumber"?: string;
   "status"?: string;
+  readonly "tickets": Set<string>;
   "price"?: number;
   "underName"?: string;
   "source"?: string;
@@ -357,6 +363,7 @@ export interface FoodEstablishmentReservationData {
   "booking"?: string;
   "reservationNumber"?: string;
   "status"?: string;
+  "tickets"?: string[];
   "start"?: string;
   "price"?: number;
   "underName"?: string;
@@ -374,6 +381,7 @@ export interface FoodEstablishmentReservationWrapper extends EntityWrapper {
   "booking"?: string;
   "reservationNumber"?: string;
   "status"?: string;
+  readonly "tickets": Set<string>;
   "start"?: string;
   "price"?: number;
   "underName"?: string;
@@ -442,6 +450,7 @@ export interface LodgingReservationData {
   "booking"?: string;
   "reservationNumber"?: string;
   "status"?: string;
+  "tickets"?: string[];
   "price"?: number;
   "underName"?: string;
   "source"?: string;
@@ -459,6 +468,7 @@ export interface LodgingReservationWrapper extends EntityWrapper {
   "booking"?: string;
   "reservationNumber"?: string;
   "status"?: string;
+  readonly "tickets": Set<string>;
   "price"?: number;
   "underName"?: string;
   "source"?: string;
@@ -584,6 +594,7 @@ export interface RentalCarReservationData {
   "booking"?: string;
   "reservationNumber"?: string;
   "status"?: string;
+  "tickets"?: string[];
   "price"?: number;
   "underName"?: string;
   "source"?: string;
@@ -603,6 +614,7 @@ export interface RentalCarReservationWrapper extends EntityWrapper {
   "booking"?: string;
   "reservationNumber"?: string;
   "status"?: string;
+  readonly "tickets": Set<string>;
   "price"?: number;
   "underName"?: string;
   "source"?: string;
@@ -629,6 +641,36 @@ export interface RentalCarReservationEntity {
   ): Promise<RentalCarReservationData | undefined>;
 }
 
+export interface TicketData {
+  "name"?: string;
+  "file"?: string;
+}
+
+export interface TicketWrapper extends EntityWrapper {
+  "name"?: string;
+  "file"?: string;
+}
+
+export interface TicketEntity {
+  readonly name: "Ticket";
+  readonly typeIri: string;
+  readonly Wrapper: new (
+    term: string | Term,
+    dataset: DatasetCore,
+    factory: DataFactory,
+  ) => TicketWrapper;
+  subject(resourceUrl: string): string;
+  build(resourceUrl: string, data: TicketData): Store;
+  parse(resourceUrl: string, dataset: DatasetCore, options?: ParseOptions): TicketData | undefined;
+  serialize(resourceUrl: string, data: TicketData): Promise<string>;
+  storeToTurtle(store: Store): Promise<string>;
+  parseDocument(
+    resourceUrl: string,
+    body: string,
+    contentType?: string | null,
+  ): Promise<TicketData | undefined>;
+}
+
 export interface TrainReservationData {
   "modified"?: Date;
   "notes"?: string;
@@ -638,6 +680,7 @@ export interface TrainReservationData {
   "booking"?: string;
   "reservationNumber"?: string;
   "status"?: string;
+  "tickets"?: string[];
   "price"?: number;
   "underName"?: string;
   "source"?: string;
@@ -653,6 +696,7 @@ export interface TrainReservationWrapper extends EntityWrapper {
   "booking"?: string;
   "reservationNumber"?: string;
   "status"?: string;
+  readonly "tickets": Set<string>;
   "price"?: number;
   "underName"?: string;
   "source"?: string;
@@ -785,6 +829,7 @@ export interface GeneratedModel {
   readonly Person: PersonEntity;
   readonly Place: PlaceEntity;
   readonly RentalCarReservation: RentalCarReservationEntity;
+  readonly Ticket: TicketEntity;
   readonly TrainReservation: TrainReservationEntity;
   readonly TrainTrip: TrainTripEntity;
   readonly Trip: TripEntity;

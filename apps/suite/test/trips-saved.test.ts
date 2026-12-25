@@ -125,3 +125,9 @@ it("refuses every request, and says whose a booking is", async () => {
   await expect(store.deleteTrip(snapshot.trips[0] as never)).rejects.toThrow("only be read");
   expect(fetch).not.toHaveBeenCalled();
 });
+it("knows which tickets are Trips' own while the pod can't be reached", () => {
+  const { ownsTicket } = savedStore("https://pod.example/");
+  expect(ownsTicket("https://pod.example/trips/tickets/a.pdf")).toBe(true);
+  expect(ownsTicket("https://pod.example/trips/tickets/a/b.pdf")).toBe(false);
+  expect(ownsTicket("https://pod.example/trips/a.pdf")).toBe(false);
+});

@@ -55,6 +55,7 @@ import { currencies, likelyCurrency } from "../lib/cost";
 import { readWords, unticked, writeText } from "../lib/packing";
 import { useTrips } from "../state/trips-context";
 import { bookingInput } from "../state/trips-state";
+import { TicketField } from "./tickets";
 
 /** Takes the keyboard to a field, also when the part of the form it is in was closed. */
 function goTo(form: HTMLFormElement | null, name: string) {
@@ -397,6 +398,8 @@ export function BookingForm({
   useLayoutEffect(() => onDirty?.(dirty), [dirty, onDirty]);
   const [error, setError] = useState<{ message: string; field?: string }>();
   const form = useRef<HTMLFormElement>(null);
+  /** A ticket is on its way to the pod. */
+  const sending = useRef(false);
   const list = useId();
   const problemId = `${list}-problem`;
   const invalid = (field: string) =>
@@ -487,6 +490,8 @@ export function BookingForm({
       className="tr-form"
       onSubmit={(event) => {
         event.preventDefault();
+        if (sending.current)
+          return setError({ message: "Wait for your ticket to be added, then save." });
         const { submitter } = event.nativeEvent as SubmitEvent;
         const another = (submitter as HTMLButtonElement | null)?.value === "another";
         const result = bookingOf(draft, trip, original);
@@ -516,6 +521,7 @@ export function BookingForm({
                     text: draft.text,
                     price: draft.price,
                     notes: draft.notes,
+                    tickets: draft.tickets,
                     undated: draft.undated && canWait(kind),
                   });
                 }}
@@ -540,6 +546,14 @@ export function BookingForm({
         </p>
       )}
       {text(["reservationNumber", "Confirmation number"])}
+      <TicketField
+        tickets={draft.tickets}
+        onBusy={(busy) => {
+          sending.current = busy;
+          if (!busy) setError(undefined);
+        }}
+        onChange={(next) => setDraft((old) => ({ ...old, tickets: next(old.tickets) }))}
+      />
       <details
         className="tr-more"
         open={!!shown.price || !!shown.notes || layout.more.some(([field]) => !!shown.text[field])}

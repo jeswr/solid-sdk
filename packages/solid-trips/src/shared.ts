@@ -94,8 +94,15 @@ export async function readSharedTrip(
           manual: true,
         }).find(({ id }) => id === `${document}#it`);
         if (!found) throw new TypeError("No booking");
+        // Tickets are only for the person whose booking it is.
         // Its own warning is passed on. Its word that it is right is not.
-        const { origin: _origin, source: _source, trust, ...rest } = clipped(found, "notes");
+        const {
+          origin: _origin,
+          source: _source,
+          tickets: _tickets,
+          trust,
+          ...rest
+        } = clipped(found, "notes");
         bookings.push({ ...rest, ...(trust === "unverified" && { trust }) });
       } catch (error) {
         signal?.throwIfAborted();
