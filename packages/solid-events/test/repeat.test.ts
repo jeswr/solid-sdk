@@ -117,6 +117,15 @@ describe("rules", () => {
     expect(days(event({ repeats: rule }), { most: 3 })).toEqual(dates);
     expect(() => validateEvent(event({ repeats: rule }))).not.toThrow();
   });
+  it("keeps the right day and clock time for monthly events begun before 1970", () => {
+    for (const [by, next] of [
+      ["", "1969-02-07"],
+      [";BYDAY=1TU", "1969-02-04"],
+    ]) {
+      const dates = from("1969-01-07T19:00:00Z", `FREQ=MONTHLY${by};COUNT=2`, { timeZone: "UTC" });
+      expect(starts(dates)).toEqual(["1969-01-07T19:00Z", `${next}T19:00Z`]);
+    }
+  });
   it("leaves out months without a 31st", () => {
     expect(days(from("2027-01-31T19:00:00Z", "FREQ=MONTHLY;COUNT=4"))).toEqual([
       "2027-01-31",
@@ -162,6 +171,16 @@ describe("rules", () => {
       true,
       false,
     ]);
+  });
+  it("refuses a last day or time which would roll into the next one", () => {
+    for (const until of ["20270229T200000Z", "20270331T240000Z", "20270431T000000Z"]) {
+      const invalid = event({ repeats: `FREQ=DAILY;UNTIL=${until}` });
+      expect(repeatOf(invalid)).toBeUndefined();
+      expect(() => validateEvent(invalid)).toThrow("Choose how the event repeats");
+    }
+    expect(repeatOf(event({ repeats: "FREQ=DAILY;UNTIL=20280229T200000Z" }))?.until).toEqual(
+      new Date("2028-02-29T20:00Z"),
+    );
   });
   it("includes a date that starts at the last moment, and none after it", () => {
     expect(days(event({ repeats: "FREQ=WEEKLY;UNTIL=20270121T190000Z" }))).toHaveLength(3);

@@ -95,6 +95,7 @@ export const dayDate = (day: string): Date => new Date(`${day}T00:00:00Z`);
 const WEEKDAYS = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
 /** Which of its weekdays in the month a day is: 1 to 4, or -1 for the last. */
 const ordinalOf = (date: number) => (date > 28 ? -1 : Math.ceil(date / 7));
+const ruleInstant = (date: Date) => date.toISOString().replace(/[-:]|\.\d+/g, "");
 
 /** The rule for an event that starts at `start`. */
 export function repeatRule(repeat: Repeat, start: Date, zone: string): string {
@@ -107,9 +108,7 @@ export function repeatRule(repeat: Repeat, start: Date, zone: string): string {
       repeat.by === "weekday" &&
       `BYDAY=${ordinalOf(first.getUTCDate())}${WEEKDAYS[first.getUTCDay()]}`,
     repeat.count !== undefined && `COUNT=${repeat.count}`,
-    repeat.count === undefined &&
-      repeat.until &&
-      `UNTIL=${repeat.until.toISOString().replace(/[-:]|\.\d+/g, "")}`,
+    repeat.count === undefined && repeat.until && `UNTIL=${ruleInstant(repeat.until)}`,
   ]
     .filter(Boolean)
     .join(";");
@@ -141,8 +140,15 @@ export function repeatOf(event: Timing): Repeat | undefined {
   if (parts.has("COUNT") && (!count || parts.has("UNTIL"))) return undefined;
   for (const date of [event.startDate, event.endDate, event.rsvpDeadline])
     if (date && !(+date >= EARLIEST && +date < LATEST)) return undefined;
-  // A rule has whole seconds.
-  if (parts.has("UNTIL") && !(last && +last >= Math.floor(+event.startDate / 1000) * 1000))
+  // A rule has whole seconds. Don't accept a date that JavaScript normalized into another day.
+  if (
+    parts.has("UNTIL") &&
+    !(
+      last &&
+      +last >= Math.floor(+event.startDate / 1000) * 1000 &&
+      ruleInstant(last) === parts.get("UNTIL")
+    )
+  )
     return undefined;
   let first: Date;
   try {
@@ -170,7 +176,8 @@ export function repeatOf(event: Timing): Repeat | undefined {
 /** The clock times of its dates in order, as `wallOf` gives them. */
 function* walls(first: number, repeat: Repeat): Generator<number> {
   const at = new Date(first);
-  const time = first % DAY;
+  // The remainder of a negative timestamp would move every monthly date one day back.
+  const time = first - Math.floor(first / DAY) * DAY;
   for (let step = 0; step < MAX_DATES; step++) {
     if (repeat.every !== "month") {
       yield first + step * repeat.interval * (repeat.every === "week" ? 7 : 1) * DAY;
