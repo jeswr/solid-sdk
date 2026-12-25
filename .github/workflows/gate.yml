@@ -327,7 +327,12 @@ jobs:
         if: matrix.config && matrix.name != 'suite-visual'
         env:
           BROWSER: ${{ matrix.browser || 'chromium' }}
-        run: pnpm --filter @jeswr/app-suite exec playwright install --with-deps "$BROWSER"
+        # The runner's image has Chromium's system libraries; waiting for the package mirrors has
+        # taken seven minutes.
+        run: |
+          deps=()
+          if [ "$BROWSER" != chromium ]; then deps=(--with-deps); fi
+          pnpm --filter @jeswr/app-suite exec playwright install "${deps[@]}" "$BROWSER"
       - name: Run Suite browser scenarios
         if: matrix.config
         shell: bash

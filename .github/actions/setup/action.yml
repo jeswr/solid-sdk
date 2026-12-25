@@ -14,12 +14,15 @@ runs:
       with:
         node-version: 24
         cache: pnpm
-    # The nightly run (gate.yml) saves these; pull requests only read them.
+    # The builds of this pull request's last push (saved by `suite-types` in checks.yml), or
+    # else of the last nightly run (gate.yml).
     - uses: actions/cache/restore@v4
       with:
         path: .turbo/cache
         key: turbo-rest-${{ github.sha }}
-        restore-keys: turbo-rest-
+        restore-keys: |
+          turbo-pr-${{ github.event.pull_request.number || 'none' }}-
+          turbo-rest-
     - shell: bash
       run: pnpm install --frozen-lockfile
     # Without `--with-deps`: the runner's image has Chromium's system libraries, and waiting

@@ -32,7 +32,7 @@ jobs:
       parts: ${{ steps.plan.outputs.parts }}
     steps:
       # A pull request is checked out as its merge with the base, so the base is HEAD^1. The
-      # recorded traces are a gigabyte that only agent-reference's own tests read.
+      # recorded traces are 1.4 GB that only agent-reference and the agent explorer read.
       - &checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -43,6 +43,8 @@ jobs:
           sparse-checkout: |
             /*
             !/packages/agent-reference/traces/
+            !/apps/agent-explorer/traces/
+            !/apps/agent-explorer/media/
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
@@ -63,7 +65,8 @@ jobs:
           if [ -s "$RUNNER_TEMP/changed" ]; then
             xargs -a "$RUNNER_TEMP/changed" -d '\n' pnpm exec biome check --no-errors-on-unmatched
           fi
-      # guide-examples' tests, which Turbo puts before these, run with the packages.
+      # Some of these tests type check examples against the packages that they import.
+      - run: pnpm exec turbo run build --filter='@jeswr/guide-examples...' --concurrency=4
       - run: pnpm run test:root
 
   packages:
@@ -99,6 +102,11 @@ jobs:
       - *checkout
       - uses: ./.github/actions/setup
       - run: pnpm exec turbo run build --filter='@jeswr/app-suite^...' --concurrency=4
+      # The next push to this pull request then builds only what that push changes.
+      - uses: actions/cache/save@v4
+        with:
+          path: .turbo/cache
+          key: turbo-pr-${{ github.event.pull_request.number }}-${{ github.run_id }}
       - run: pnpm --filter @jeswr/app-suite run typecheck
 
   suite-unit:

@@ -16,6 +16,9 @@ import { suiteTests } from "./suite-tests.mjs";
 
 const SUITE = "@jeswr/app-suite";
 const REFERENCE = "@jeswr/agent-reference";
+const EXPLORER = "@jeswr/app-agent-explorer";
+/** Tested in whole parts of gate.yml instead. */
+const ELSEWHERE = new Set([SUITE, REFERENCE, EXPLORER]);
 /** Documents and pictures: no check but the root ones reads them. */
 const UNCHECKED = /\.mdx?$|\/__screenshots__\/|\/screenshots\//;
 
@@ -142,7 +145,7 @@ export function plan(files, root = process.cwd()) {
   );
 
   // Packages and other apps: the changed ones and their direct users.
-  const other = [...changed, ...users].filter((name) => name !== SUITE && name !== REFERENCE);
+  const other = [...changed, ...users].filter((name) => !ELSEWHERE.has(name));
   const packageRows = (other.length > 0 ? share(other, packageSeconds, PACKAGE_RUNNERS) : []).map(
     (group, index) => ({
       name: `${index + 1}`,
@@ -176,6 +179,8 @@ export function plan(files, root = process.cwd()) {
   const under = (...folders) => checked.some((file) => folders.some((f) => file.startsWith(f)));
   const parts = [
     changed.has(REFERENCE) && "agent-reference-",
+    // Its tests read the traces that the other jobs do not check out.
+    changed.has(EXPLORER) && "rest$",
     changed.has("@jeswr/app-notification-relay") && "relay-",
     changed.has("@jeswr/app-pod-migrator") && "migrator-live$",
     under(...VISUAL_INPUTS) && "suite-visual$",
