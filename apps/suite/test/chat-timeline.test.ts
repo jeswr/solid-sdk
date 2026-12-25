@@ -228,17 +228,21 @@ describe("active reaction aggregation", () => {
       Object.freeze({ emoji: "❤️", actorId: mira }),
     ]);
     const expected = [
-      { emoji: "❤", count: 1, reactedByMe: false },
-      { emoji: "❤️", count: 1, reactedByMe: true },
-      { emoji: "👍", count: 1, reactedByMe: false },
-      { emoji: "👍🏽", count: 2, reactedByMe: true },
-      { emoji: "👩‍💻", count: 1, reactedByMe: true },
+      { emoji: "❤", count: 1, reactedByMe: false, people: [noel] },
+      { emoji: "❤️", count: 1, reactedByMe: true, people: [mira] },
+      { emoji: "👍", count: 1, reactedByMe: false, people: [noel] },
+      { emoji: "👍🏽", count: 2, reactedByMe: true, people: [mira, noel] },
+      { emoji: "👩‍💻", count: 1, reactedByMe: true, people: [mira] },
     ];
     expect(aggregateReactions(reactions, mira)).toEqual(expected);
     expect(aggregateReactions([...reactions].reverse(), mira)).toEqual(expected);
+    // The reader comes first, whatever the order of the addresses.
+    expect(aggregateReactions(reactions, noel)[3]?.people).toEqual([noel, mira]);
+    // To somebody who chose nothing, the same order whatever was read first.
+    expect(aggregateReactions([...reactions].reverse(), roomId)[3]?.people).toEqual([mira, noel]);
     expect(aggregateReactions([], mira)).toEqual([]);
     expect(aggregateReactions([{ emoji: "__proto__", actorId: mira }], noel)).toEqual([
-      { emoji: "__proto__", count: 1, reactedByMe: false },
+      { emoji: "__proto__", count: 1, reactedByMe: false, people: [mira] },
     ]);
     expect(reactions).toHaveLength(7);
   });

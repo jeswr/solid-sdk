@@ -87,9 +87,10 @@ describe("delivery plan", () => {
     expect(acp).toEqual({
       name: "suite-live-acp",
       access: "acp",
-      specs: "e2e/live/accounts.spec.ts",
+      specs: "e2e/live/accounts.spec.ts e2e/live/chat-access.spec.ts",
     });
-    expect(existsSync(new URL(`../apps/suite/${acp.specs}`, import.meta.url))).toBe(true);
+    for (const spec of acp.specs.split(" "))
+      expect(existsSync(new URL(`../apps/suite/${spec}`, import.meta.url)), spec).toBe(true);
   });
 
   it("runs the specs of the apps a pull request touches, on a desktop and on a phone", () => {

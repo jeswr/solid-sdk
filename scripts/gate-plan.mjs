@@ -174,7 +174,11 @@ export function deliveryJobs({ full, suite, relay, migrator, changed, browser })
       // Then the other access-control system, over the ways an account can be set up.
       {
         ...liveJourneys,
-        second: { name: "suite-live-acp", access: "acp", specs: "e2e/live/accounts.spec.ts" },
+        second: {
+          name: "suite-live-acp",
+          access: "acp",
+          specs: "e2e/live/accounts.spec.ts e2e/live/chat-access.spec.ts",
+        },
       },
     );
   }
