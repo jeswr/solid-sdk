@@ -295,6 +295,54 @@ export async function shareAddedPictures(
   return true;
 }
 
+/** The pictures that `before` showed, now or in a kept version, and `after` doesn't any more. */
+export function droppedPictures(
+  before: PicturedNote,
+  after: PicturedNote,
+  storageUrl: string,
+): string[] {
+  const left = bodies(after);
+  const path = new URL(notesMediaContainer(storageUrl)).pathname;
+  // Every save asks this, so only text that went and can hold a picture is looked through.
+  const went = bodies(before).filter((body) => body.includes(path) && !left.includes(body));
+  return [...new Set(went.flatMap((body) => sources(body, storageUrl)))].filter(
+    (src) =>
+      isDirectChild(src, notesMediaContainer(storageUrl)) &&
+      !left.some((body) => sources(body, storageUrl).includes(src)),
+  );
+}
+
+/**
+ * A picture was taken out of `noteUrl`, and no kept version of the note shows it: take back the
+ * view access it had from the note, except from those who have it from another note of `notes`.
+ * The note is read again first, as the picture may be back. `taking` is told right before the
+ * first change and can still stop it. Resolves to false when there was nothing to take away.
+ */
+export async function closeDroppedPicture(
+  picture: string,
+  noteUrl: string,
+  read: () => Promise<PicturedNote | undefined>,
+  notes: readonly PicturedNote[],
+  session: SharingSession & { mode: string },
+  taking: () => boolean = () => true,
+  access: SharingAdapter = new VerifiedWacSharingAdapter(session),
+): Promise<boolean> {
+  // Without rules of its own it is as private as its folder, and there is nothing to change.
+  if (!(await hasOwnRules(picture, session))) return false;
+  const note = await read();
+  if (note && shows(note, picture, session.storageUrl)) return false;
+  const state = await access.load(picture, new AbortController().signal);
+  const others = await accessElsewhere(picture, noteUrl, notes, session, readOnlyAccess(session));
+  // A note gives view access only: an editor was let in somewhere else, on purpose.
+  const people = state.people.filter(({ webId, role }) => role === "viewer" && !others.has(webId));
+  const link = state.general.mode !== "restricted" && !others.has(ANYONE);
+  if ((!people.length && !link) || !taking()) return false;
+  for (const { webId } of people)
+    await access.setPerson(picture, webId, null, { narrowOnly: true });
+  if (link) await access.setGeneral(picture, { mode: "restricted" }, { narrowOnly: true });
+  return true;
+}
+
 /** Read-only discovery: no ACL creation, four concurrent reads, unknown stays unmarked. */
 export async function discoverNoteShares(
   urls: readonly string[],

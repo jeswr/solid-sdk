@@ -13,14 +13,17 @@ vi.mock("../src/apps/notes/lib/live-note", async (original) => ({
   ...(await original<object>()),
   listenToNote: mocks.listen,
 }));
-vi.mock("../src/apps/notes/lib/sharing", () => ({ shareAddedPictures: mocks.share }));
+vi.mock("../src/apps/notes/lib/sharing", async (original) => ({
+  ...(await original<object>()),
+  shareAddedPictures: mocks.share,
+}));
 vi.mock("@jeswr/suite-ui", () => ({ toast: { error: mocks.error } }));
 vi.mock("../src/lib/profile/use-display-names", () => ({
   useDisplayNames: () => (webId: string) => webId.replace(/^.*\/(\w+)#me$/, "$1"),
 }));
 const { LOOK_WITHIN, useLiveNote } = await import("../src/apps/notes/state/use-live-note");
 const { NEWS_SHOWN, NoteNews, NotePeople } = await import("../src/apps/notes/components/note-news");
-const { picturesShared, sharePictureOnceSaved } = await import(
+const { notePicturesChanged, picturesShared, sharePictureOnceSaved } = await import(
   "../src/apps/notes/state/share-pictures"
 );
 const { getPendingDrafts } = await import("../src/apps/notes/state/draft-registry");
@@ -145,7 +148,10 @@ it("listens to nothing for a note that isn't shared", async () => {
   expect(mocks.listen).not.toHaveBeenCalled();
 });
 
-const session = { webId: "https://pod.example/me#me" } as unknown as PodSession;
+const session = {
+  webId: "https://pod.example/me#me",
+  storageUrl: "https://pod.example/",
+} as unknown as PodSession;
 const person = (name: string) => `https://people.example/${name}#me`;
 it("says once that somebody is at work, and stops saying it when they do", async () => {
   const news = () => document.querySelector(".notes-news")?.textContent;
@@ -186,8 +192,13 @@ it("shares a picture once the note is saved with it, and offers to try again", a
   const image = "https://pod.example/notes/media/a.png";
   const note = { url, title: "A", body: "", labels: [], revisions: [] } as unknown as StoredNote;
   const pending = getPendingDrafts(session.webId);
-  const save = async (body: string, title = "A") => {
-    const store = async (stored: StoredNote, input: object) => ({ ...stored, ...input });
+  const save = async (body: string, title = "A", as = session) => {
+    const store = async (stored: StoredNote, input: { body?: string }) => {
+      const saved = { ...stored, ...input };
+      const work = { session: as, read: async () => saved, notes: () => [] };
+      notePicturesChanged(work, stored, saved, input.body);
+      return saved;
+    };
     pending.change(note, { title, body, labels: [] }, store);
     await pending.flush(note, store);
   };
@@ -220,8 +231,9 @@ it("shares a picture once the note is saved with it, and offers to try again", a
   expect(mocks.share).toHaveBeenCalledTimes(2);
   // Signed out meanwhile: there is nobody left to tell.
   mocks.share.mockRejectedValueOnce(new Error("signed out"));
-  sharePictureOnceSaved(url, image, { ...session, active: () => false } as unknown as PodSession);
-  await save(`<img src="${image}">`, "C");
+  const ended = { ...session, active: () => false } as unknown as PodSession;
+  sharePictureOnceSaved(url, image, ended);
+  await save(`<img src="${image}">`, "C", ended);
   await pass(0);
   expect(mocks.error).toHaveBeenCalledOnce();
 });

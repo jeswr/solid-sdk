@@ -846,7 +846,7 @@ async function reopened(at: Awaited<ReturnType<typeof followed>>, stranger = 401
     grant: vi.fn(async () => ({ revoke: vi.fn() })),
     fetch: at.answer as typeof fetch,
   };
-  await mount(
+  const { unmount } = await mount(
     h(SharedNote, { reference: encodeRef(at.url), podRoot: session.storageUrl, account }),
   );
   await vi.waitFor(() => expect(document.body.textContent).toMatch(/your account/i));
@@ -855,7 +855,7 @@ async function reopened(at: Awaited<ReturnType<typeof followed>>, stranger = 401
     podRoot: session.storageUrl,
     webId: session.webId,
   });
-  return { own: () => store.list("active") };
+  return { unmount, own: () => store.list("active") };
 }
 
 // The two choices were only in the editor, which isn't shown once the access is gone.
@@ -884,13 +884,13 @@ it("offers refused words before the account is asked, and discards them when tol
   for (const stranger of [401, 200]) {
     const at = await followed();
     keptWords(at.url, "read-only");
-    const { own } = await reopened(at, stranger);
+    const { own, unmount } = await reopened(at, stranger);
     await vi.waitFor(() => expect(document.body.textContent).toContain(keptText));
     await click(button("Discard"));
     await vi.waitFor(() => expect(document.body.textContent).not.toContain(keptText));
     expect(keptKeys()).toEqual([]);
     expect(await own()).toEqual([]);
-    document.body.replaceChildren();
+    await unmount();
   }
 });
 
@@ -929,6 +929,23 @@ it("lets a look that answers late change nothing once the account has opened the
   expect(revoke).not.toHaveBeenCalled();
 });
 
+/** Takes somebody off the note in the open Share dialog. */
+async function chooseRemove(webId: string) {
+  const label = [...document.querySelectorAll("label")].find(
+    (item) => item.textContent === `Role for ${webId}`,
+  );
+  await act(() =>
+    document
+      .getElementById(label?.htmlFor ?? "")
+      ?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })),
+  );
+  await click(
+    [...document.querySelectorAll('[role="option"]')].find(
+      (item) => item.textContent === "Remove access",
+    ) as Element,
+  );
+}
+
 it("counts the pictures that wait for Share pictures", async () => {
   const adapter = memory();
   await adapter.setPerson(note.url, "https://pod.example/bob/#me", "viewer");
@@ -949,10 +966,10 @@ it("names the notes through which someone removed can still open a picture", asy
   const kept = vi.spyOn(NoteSharingAdapter.prototype, "kept", "get");
   const show = async (webId: string | undefined, ...titles: string[]) => {
     kept.mockReturnValue({ webId, notes: titles.map((title) => ({ ...note, title })) });
-    await mount(h(ShareNote, { note, session, adapter: memory(), onClose: vi.fn() }));
+    const ui = await mount(h(ShareNote, { note, session, adapter: memory(), onClose: vi.fn() }));
     await loaded();
     const said = [...document.querySelectorAll('p[role="status"]')].map((p) => p.textContent);
-    document.body.replaceChildren();
+    await ui.unmount();
     return said.join();
   };
   expect(await show("https://bob.example/#me", "Shopping")).toMatch(
@@ -962,6 +979,27 @@ it("names the notes through which someone removed can still open a picture", asy
     "Anyone with a link can still open a picture of this note, because “A”, “Untitled note” show it",
   );
   kept.mockRestore();
+});
+
+it("takes back a picture that left the note, when closing it had failed", async () => {
+  const adapter = memory();
+  const bob = "https://pod.example/bob/#me";
+  const image = `${session.storageUrl}notes/media/left.png`;
+  for (const url of [note.url, image]) await adapter.setPerson(url, bob, "viewer");
+  localStorage.setItem(
+    `suite.notes.picture-access.v1:${session.webId}`,
+    JSON.stringify([{ note: note.url, picture: image, want: "close", at: 1 }]),
+  );
+  const take = vi.spyOn(NoteSharingAdapter.prototype, "setPerson");
+  await mount(h(ShareNote, { note, session, adapter, onClose: vi.fn() }));
+  await loaded();
+  await chooseRemove(bob);
+  await vi.waitFor(() => expect(take).toHaveBeenCalled());
+  await vi.waitFor(async () => {
+    const { people } = await adapter.load(image, new AbortController().signal);
+    expect(people.map((person) => person.webId)).not.toContain(bob);
+  });
+  take.mockRestore();
 });
 
 it("asks the other notes with the same picture before taking it away from someone", async () => {
@@ -987,19 +1025,7 @@ it("asks the other notes with the same picture before taking it away from someon
   expect([...document.querySelectorAll("button")].map((b) => b.textContent)).not.toContain(
     "Share pictures",
   );
-  const label = [...document.querySelectorAll("label")].find(
-    (item) => item.textContent === `Role for ${bob}`,
-  );
-  await act(() =>
-    document
-      .getElementById(label?.htmlFor ?? "")
-      ?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })),
-  );
-  await click(
-    [...document.querySelectorAll('[role="option"]')].find(
-      (item) => item.textContent === "Remove access",
-    ) as Element,
-  );
+  await chooseRemove(bob);
   await vi.waitFor(() => expect(document.querySelector(`li[aria-label="${bob}"]`)).toBeNull());
   // The other note's rules were asked for. They were none, so the picture goes too.
   await vi.waitFor(() => expect(acl).toHaveBeenCalledWith(`${other.url}.acl`, expect.anything()));

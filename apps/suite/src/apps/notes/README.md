@@ -19,7 +19,14 @@ Images under the owner's `notes/media/` referenced by the note are listed in the
 Share dialog. Saving sharing changes grants read-only access to only those listed
 images; opening the dialog never grants anything. An image the owner uploads into a note that is
 already shared is given to the same people, to look at only, once a save of the note contains it
-(`state/share-pictures.ts`, `shareAddedPictures`). An image address that merely stands in the
+(`state/share-pictures.ts`, `shareAddedPictures`). What is still to be done about an image is kept
+on the device (`suite.notes.picture-access.v1:`), so a page that closes before the save, a refusal
+or a lost connection forgets nothing: the next save, start or reconnection takes it up. An image
+that leaves a note, and that no kept version shows, is closed to the people who had it from the
+note (`closeDroppedPicture`), whether the owner took it out here or a list finds it gone. A note
+keeps a version only every ten minutes, so the pod itself has no record of such an image. If the
+owner puts it back, whoever has the note gets it back; if a co-writer does, it waits for Share
+pictures. An image address that merely stands in the
 text (pasted, or written by a collaborator) is never shared by itself, because anyone who may edit
 the note could name another of the owner's images: it waits for Share pictures, and the dialog
 counts those that some people can't see yet. If somebody is taken off the note while its new
@@ -29,7 +36,9 @@ lowering a role or restricting general access also narrows access to the listed 
 those only the note's earlier versions show. A person (or everyone with the link) who has the
 same image from another of the owner's shared notes keeps it; when that note's access can't be
 read, the image is left as it is and the dialog names it. So a collaborator who may edit two
-shared notes can keep an image they already had by writing its address into the other one.
+shared notes can keep an image they already had by writing its address into the other one; after
+the removal the dialog names the notes through which they still have it. While a note has readers,
+adding someone or raising a role leaves out the images that some reader can't see yet.
 These revocations save the note first and continue across image failures, reporting
 images that could not be updated. An unreadable image policy never blocks opening
 Share or revoking note access. It disables granting controls until all listed image
@@ -89,7 +98,10 @@ somebody typing without a pause saves every three seconds.
 When two people change the same words, Keep mine keeps one's own there and every other change of
 both; texts that can't be compared are replaced whole and the other stays in the history. Load latest
 drops what isn't saved. When a note can't be changed or opened any more, words that wait for it
-can be saved as a note of one's own (without the other pod's pictures) or discarded.
+can be saved as a note of one's own (without the other pod's pictures) or discarded: in the
+editor, on the page that says why the note doesn't open or is only to look at, and, once the
+note refused them, in the list of what is kept on this device (`components/kept-words.tsx`). A note
+of one's own that was deleted or moved elsewhere offers the same two choices.
 
 An explicit `WAC-Allow` without Write opens an own-pod note as View only. A 403 on
 autosave switches the mounted editor to View only and stops debounce, reconnect,

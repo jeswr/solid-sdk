@@ -10,7 +10,7 @@ import type { StoredNote } from "../lib/model/store";
 import { noteHref } from "../lib/shared-note";
 import { NoteSharingAdapter } from "../lib/sharing";
 import { useNotesContext } from "../state/notes-context";
-import { picturesShared } from "../state/share-pictures";
+import { picturesShared, picturesToClose } from "../state/share-pictures";
 
 export function ShareNote({
   note,
@@ -35,7 +35,15 @@ export function ShareNote({
   const nameOf = useDisplayNames([looked?.kept?.webId], session);
   const adapter = useMemo(() => {
     const sharing = new NoteSharingAdapter(
-      { url, body, revisions },
+      {
+        url,
+        body,
+        // A picture that just left the note, if it couldn't be taken back from its people yet.
+        revisions: [
+          ...revisions,
+          ...picturesToClose(session.webId, url).map((src) => ({ body: `<img src="${src}">` })),
+        ],
+      },
       session,
       supplied,
       () => all.current,
@@ -100,7 +108,8 @@ export function ShareNote({
           <p>
             A picture you add to this note later is shared with the same people, and with nobody
             else. While people have this note, any other picture put in it waits until you choose
-            Share pictures here.
+            Share pictures here. One you take out stays open to them only while an earlier version,
+            or another note they have, shows it.
           </p>
           <p>
             Everyone with access sees the labels, reminder and earlier versions, including words
