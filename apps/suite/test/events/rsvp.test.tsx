@@ -64,6 +64,7 @@ it("hydrates its scoped guest receipt, submits optimistically and rolls back on 
     pending.resolve(new Response(null, { status: 403 }));
   });
   await vi.waitFor(() => expect(notices.error).toHaveBeenCalled());
+  expect(notices.error.mock.lastCall?.[0]).toContain("You don't have access");
   expect(onReply).not.toHaveBeenCalled();
   expect(view.host.textContent).toContain("You replied: Maybe");
   expect(view.host.textContent).toContain("Update reply");
@@ -171,4 +172,44 @@ it("limits additional guests to twenty in the RSVP form", async () => {
   expect(view.host.querySelector<HTMLInputElement>('input[name="additionalGuests"]')?.max).toBe(
     "20",
   );
+});
+
+// AUTHORED-BY GPT-6.3 Astra
+it("orders replies in two tabs and keeps a single guest even when both tabs started without a receipt", async () => {
+  localStorage.clear();
+  const pending = deferred<Response>();
+  const fetch = vi
+    .fn(async (input: RequestInfo | URL) => sent(input))
+    .mockReturnValueOnce(pending.promise);
+  const onReply = vi.fn();
+  const first = await mount(h(RsvpPanel, { event, fetch, onReply }));
+  const second = await mount(h(RsvpPanel, { event, fetch, onReply }));
+  await act(() => {
+    for (const view of [first, second]) {
+      const name = view.host.querySelector("input") as HTMLInputElement;
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set?.call(
+        name,
+        "Tavi",
+      );
+      name.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  });
+  const maybe = second.host.querySelectorAll("button")[1] as HTMLButtonElement;
+  await act(() => maybe.click());
+  await act(() => submit(first.host.querySelector("form") as HTMLFormElement));
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+  await act(() => submit(second.host.querySelector("form") as HTMLFormElement));
+  expect(fetch).toHaveBeenCalledTimes(1);
+  await act(async () => pending.resolve(sent(fetch.mock.calls[0]?.[0] as string)));
+  await vi.waitFor(() => expect(onReply).toHaveBeenCalledTimes(2));
+  const one = onReply.mock.calls[0]?.[0];
+  expect(one.guestKey).toBeTruthy();
+  expect(one.response).toBe(RSVP_RESPONSE.yes);
+  expect(onReply.mock.calls[1]?.[0]).toMatchObject({
+    guestKey: one.guestKey,
+    response: RSVP_RESPONSE.maybe,
+  });
+  expect(
+    JSON.parse(localStorage.getItem(`events:reply:anonymous:${event.url}`) as string),
+  ).toMatchObject({ guestKey: expect.any(String), response: RSVP_RESPONSE.maybe });
 });

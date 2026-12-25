@@ -1,30 +1,57 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { podScopedUrl } from "@jeswr/guarded-fetch";
 import { encodeRef } from "../../../lib/refs";
 import { entryDocumentName } from "./add-to-calendar";
 
-/** Where the Events app keeps an event in its host's pod: `events/<id>/<document>`. */
-const EVENT_PATH = /\/events\/[^/]+\/[^/]+$/;
+/** The invitation subject the suite writes. A calendar file can give an event any UID.
+ * Keep this check local so opening Calendar doesn't load the Events repository. */
+export function invitationDocument(uid: string | undefined): string | undefined {
+  if (!uid || uid.length > 2000 || uid.includes("?") || !URL.canParse(uid)) return undefined;
+  const event = new URL(uid);
+  if (
+    event.href !== uid ||
+    !/^https?:$/.test(event.protocol) ||
+    event.username ||
+    event.password ||
+    event.hash !== "#it" ||
+    !/\/events\/[^/]+\/[^/]+$/.test(event.pathname)
+  )
+    return undefined;
+  event.hash = "";
+  return event.href;
+}
 
-/**
- * The invitation, in the Events app, that an entry in the person's calendar came from; opening it
- * there also brings the entry up to date. Undefined for anything else. An event from a calendar
- * file says its `uid` itself, so only an entry that the suite made for that `uid` counts.
- */
+/** Only a local entry made for this exact subject can lead back to an invitation. */
+export function linkedInvitation(
+  { url, uid }: { url: string; uid: string | undefined },
+  storageUrl: string,
+): string | undefined {
+  const invitation = invitationDocument(uid);
+  if (
+    !invitation ||
+    !podScopedUrl(storageUrl, url) ||
+    /[?#]/.test(url) ||
+    !url.endsWith(`/${entryDocumentName(uid as string)}`)
+  )
+    return undefined;
+  return invitation;
+}
+
 export function invitationHref(
   entry: { url: string; uid: string | undefined },
   storageUrl: string,
 ): string | undefined {
-  const { url, uid } = entry;
-  if (!uid || !url.endsWith(`/${entryDocumentName(uid)}`) || !URL.canParse(uid)) return undefined;
-  const event = new URL(uid);
-  event.hash = "";
-  if (
-    !/^https?:$/.test(event.protocol) ||
-    event.search ||
-    !EVENT_PATH.test(event.pathname) ||
-    podScopedUrl(storageUrl, event.href)
-  )
-    return undefined;
-  return `/events?${new URLSearchParams({ show: "invited", invitation: encodeRef(event.href) })}`;
+  const invitation = linkedInvitation(entry, storageUrl);
+  if (!invitation || podScopedUrl(storageUrl, invitation)) return undefined;
+  return `/events?${new URLSearchParams({ show: "invited", invitation: encodeRef(invitation) })}`;
+}
+
+/** An invitation the signed-in account may host. Ownership is checked again on the document. */
+export function hostedInvitation(
+  entry: { url: string; uid: string | undefined },
+  storageUrl: string,
+): string | undefined {
+  const document = linkedInvitation(entry, storageUrl);
+  return document && podScopedUrl(new URL("events/", storageUrl).href, document);
 }

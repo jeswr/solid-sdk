@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { PrivateContainerError } from "@/lib/private-container-error";
 import { CalendarHttpError } from "../lib/model";
 import { isNetworkUnavailable, networkUnavailable } from "./outbox";
@@ -63,7 +64,7 @@ function watched(account: CalendarAccount) {
 export function createTrash(
   /** Rejects with `networkUnavailable` when the pod can't be reached. */
   asker: CalendarAccount,
-  on: {
+  on?: {
     /** A deletion nobody waits for any more was sent, and its event isn't in Trash. */
     notKept: (name: string | undefined) => void;
     /** An event stays, because no copy could be made just now. */
@@ -138,7 +139,7 @@ export function createTrash(
               }
             }
             // Whoever waits for the deletion speaks of any other failure.
-            if (!asked.has(keep) || cause instanceof CalendarHttpError) on.failed();
+            if (!asked.has(keep) || cause instanceof CalendarHttpError) on?.failed();
             throw cause;
           },
         );
@@ -160,7 +161,7 @@ export function createTrash(
         throw error;
       }
       if (asked.has(keep)) asked.set(keep, kept);
-      else if (!kept) on.notKept(name);
+      else if (!kept) on?.notKept(name);
       if (kept) sweep();
       return result;
     },

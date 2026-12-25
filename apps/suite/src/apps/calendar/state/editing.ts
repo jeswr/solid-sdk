@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3 Astra
 import { podScopedUrl } from "@jeswr/guarded-fetch";
 import { asDate, validateEvent } from "@jeswr/solid-scheduling/events";
 import { decodeRef, encodeRef } from "../../../lib/refs";
@@ -14,7 +15,7 @@ import {
   wallClock,
 } from "../lib/model";
 import { EventQuickAddError, namesClock, parseEventQuickAdd } from "../lib/quickadd";
-import { isEntryDocument } from "./add-to-calendar";
+import { entryDocumentName, isEntryDocument } from "./add-to-calendar";
 import type { WrittenChange } from "./outbox";
 import type { CalendarAccount, EventWrite } from "./repository";
 import { accountOf, type CalendarInfo, dateKey, type Occurrence } from "./view";
@@ -313,6 +314,7 @@ export async function applySeriesPlan({
   target,
   mutations,
   replacement,
+  invitation,
   newId = () => crypto.randomUUID(),
 }: {
   plan: SeriesPlan;
@@ -321,8 +323,10 @@ export async function applySeriesPlan({
   target: CalendarInfo;
   mutations: SeriesMutations;
   replacement: SeriesReplacement;
+  /** Save a single event under its invitation's identity, confirmed before anyone is invited. */
+  invitation?: string;
   newId?: () => string;
-}): Promise<void> {
+}): Promise<string | undefined> {
   // Finish a failed compensation before retrying, so a retry cannot duplicate replacements.
   await removeReplacement(mutations, replacement);
   // A document split off a stored series keeps the series' Place or IRI location (sst-j7vy).
@@ -330,27 +334,36 @@ export async function applySeriesPlan({
   const moving =
     source.url &&
     plan.original &&
-    plan.original.inCalendar !== source.data.inCalendar &&
+    (plan.original.inCalendar !== source.data.inCalendar ||
+      (invitation && source.data.uid !== invitation)) &&
     mode === "all";
   // An event added from another app keeps its name and source when it moves to another calendar,
   // so that adding it again there finds it instead of making a second. In someone else's calendar
   // nothing says where in the person's own storage it came from.
   const added = moving && !target.shared && isEntryDocument(source.url);
-  const createUrl = () =>
-    new URL(added ? (source.url.split("/").at(-1) as string) : `${newId()}.ttl`, target.container)
-      .href;
-  const newUid = () => (added ? source.data.uid : newId());
+  const createUrl = () => {
+    const name = invitation
+      ? entryDocumentName(invitation)
+      : added
+        ? (source.url.split("/").at(-1) as string)
+        : `${newId()}.ttl`;
+    return new URL(name, target.container).href;
+  };
+  const newUid = () => invitation ?? (added ? source.data.uid : newId());
   const create = async (event: CalendarEvent, compound: boolean) => {
     const url = createUrl();
-    await mutations.create(url, { ...event, uid: newUid(), ...retained }, compound);
+    await mutations.create(url, { ...event, uid: newUid(), ...retained }, compound || !!invitation);
     if (compound) {
       replacement.current = { url, etag: null };
       replacement.current.etag = await mutations.resolve(url, null);
     }
+    return url;
   };
   const compound = Boolean(plan.created || moving);
   // Compound operations require confirmed prerequisites; ordinary edits can stay queued offline.
-  const etag = source.url ? await mutations.resolve(source.url, source.etag, compound) : "";
+  const etag = source.url
+    ? await mutations.resolve(source.url, source.etag, compound || !!invitation)
+    : "";
   // The replacement is written before the series changes; preview the series change at once
   // so the old occurrence doesn't sit beside its replacement while that write confirms.
   const release =
@@ -385,14 +398,15 @@ export async function applySeriesPlan({
       throw error;
     }
   }
+  let created: string | undefined;
   try {
     if (moving && plan.original) await create(plan.original, true);
     else if (plan.created) await create(plan.created, true);
     if (source.url) {
       if (plan.original && !moving)
-        await mutations.update(source.url, plan.original, etag, compound);
+        await mutations.update(source.url, plan.original, etag, compound || !!invitation);
       else await mutations.delete(source.url, etag, compound);
-    } else if (plan.original) await create(plan.original, false);
+    } else if (plan.original) created = await create(plan.original, false);
   } catch (failure) {
     // Compensate before the preview goes, so the old occurrence never shows beside a
     // replacement; if that delete fails, `replacement` keeps it for the caller to retry.
@@ -402,6 +416,8 @@ export async function applySeriesPlan({
     release?.();
   }
   replacement.current = undefined;
+  // The Invite shortcut can reopen a newly created appointment using its actual address.
+  return created;
 }
 /**
  * The latest local intent for an event: its item, null while its deletion is under way, undefined

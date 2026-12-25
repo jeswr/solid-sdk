@@ -5,9 +5,11 @@ import { calendarEntry } from "../../src/apps/events/lib/calendar";
 import { count, hostOf, moment, nameList, period } from "../../src/apps/events/lib/format";
 import {
   changeText,
+  hostOffered,
   planOf,
   readReceipt,
   receiptKey,
+  rememberHostOffer,
   writeOffered,
   writeReceipt,
 } from "../../src/apps/events/lib/invitations";
@@ -311,4 +313,108 @@ it("keeps what the calendar last got beside the reply, and reads nothing broken 
   }
   kept.set(receiptKey("me", event.url), "{");
   expect(() => writeOffered("me", event.url, entry)).not.toThrow();
+});
+
+// AUTHORED-BY GPT-6.3 Astra
+it("never treats somebody else's or a partially readable calendar entry as the last offer", () => {
+  const entry = calendarEntry(plan());
+  const getItem = vi.fn();
+  vi.stubGlobal("localStorage", { getItem });
+  for (const patch of [
+    { source: "https://other.example/events/e/index.ttl#it" },
+    { start: "01/02/2027" },
+    { end: null },
+    { end: "never" },
+    { end: entry.start },
+    { location: false },
+    { description: [] },
+    { name: " " },
+  ]) {
+    getItem.mockReturnValue(JSON.stringify({ offered: { ...entry, ...patch } }));
+    expect(readReceipt("me", event.url)?.offered, JSON.stringify(patch)).toBeUndefined();
+  }
+  getItem.mockReturnValue("[]");
+  expect(readReceipt("me", event.url)).toBeUndefined();
+});
+
+it("bounds the whole receipt without cutting a note or mistaking partial text for a baseline", () => {
+  let raw = "";
+  vi.stubGlobal("localStorage", {
+    getItem: () => raw,
+    setItem: (_: string, text: string) => {
+      raw = text;
+    },
+  });
+  const reply = {
+    event: `${event.url}#it`,
+    response: RSVP_RESPONSE.yes,
+    additionalGuests: 0,
+    comment: "🥝".repeat(1000),
+    displayName: "Mae",
+    repliedAt: new Date(),
+  };
+  const read = () => readReceipt("me", event.url);
+  const huge = "🌴".repeat(12_000);
+  const big = { ...event, description: huge };
+  writeReceipt("me", event.url, reply, big);
+  writeOffered("me", event.url, calendarEntry(big));
+  expect(new TextEncoder().encode(raw).length).toBeLessThanOrEqual(16_384);
+  expect(read()).toMatchObject({
+    comment: reply.comment,
+    response: reply.response,
+    plan: planOf(big),
+  });
+  expect(read()?.offered).toBeUndefined();
+  writeReceipt("me", event.url, reply, { ...event, location: huge });
+  expect(read()?.plan).toBeUndefined();
+  expect(read()?.comment).toBe(reply.comment);
+  expect(new TextEncoder().encode(raw).length).toBeLessThanOrEqual(16_384);
+  raw = JSON.stringify({ offered: calendarEntry(big) });
+  expect(read()?.offered).toBeUndefined();
+});
+
+it("doesn't leave a stale receipt when even the answer alone exceeds the limit", () => {
+  const removeItem = vi.fn();
+  vi.stubGlobal("localStorage", { getItem: () => "{}", removeItem });
+  writeReceipt(
+    "me",
+    event.url,
+    {
+      event: event.url,
+      response: RSVP_RESPONSE.no,
+      additionalGuests: 0,
+      comment: "a".repeat(16_384),
+      repliedAt: new Date(),
+    },
+    event,
+  );
+  expect(removeItem).toHaveBeenCalledWith(receiptKey("me", event.url));
+});
+
+it("remembers only the version of an invitation a host actually put in this calendar", () => {
+  const host = { webId: event.organizer, storageUrl: "https://host.example/" };
+  const kept = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => kept.get(key) ?? null,
+    setItem: (key: string, value: string) => kept.set(key, value),
+    removeItem: (key: string) => kept.delete(key),
+  });
+  rememberHostOffer(host, event, true);
+  expect([...kept.values()]).toEqual([event.etag]);
+  expect([...kept.keys()][0]).toMatch(/^events:reply:/);
+  expect(hostOffered(host, event)).toBe(true);
+  expect(hostOffered({ ...host, storageUrl: "https://different.example/" }, event)).toBe(false);
+  expect(hostOffered({ ...host, webId: "another" }, event)).toBe(false);
+  expect(hostOffered(host, { ...event, etag: '"two"' })).toBe(false);
+  rememberHostOffer(host, event, false);
+  expect(kept.size).toBe(0);
+  for (const etag of [null, "*", 'W/"weak"', "x".repeat(513)]) {
+    const unconfirmed = { ...event, etag };
+    rememberHostOffer(host, unconfirmed, true);
+    expect(hostOffered(host, unconfirmed)).toBe(false);
+    expect(kept.size).toBe(0);
+  }
+  vi.stubGlobal("localStorage", undefined);
+  rememberHostOffer(host, event, true);
+  expect(hostOffered(host, event)).toBe(false);
 });

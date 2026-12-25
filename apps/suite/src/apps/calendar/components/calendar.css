@@ -1,5 +1,12 @@
 /* AUTHORED-BY Codex GPT-6.1-Sol */
 /* AUTHORED-BY Codex GPT-6 */
+/* AUTHORED-BY GPT-6.3 Astra */
+@media (max-width: 639px) {
+  .cal-guest-review button,
+  .cal-guests button {
+    min-height: 44px;
+  }
+}
 .cal-sidebar {
   padding: 20px 12px;
   display: flex;
@@ -1442,5 +1449,48 @@
   .cal-trash .cal-tall,
   .cal-invite .cal-tall {
     min-height: 44px;
+  }
+}
+
+/* AUTHORED-BY GPT-6.3 Astra */
+.cal-guests,
+.cal-guest-summary {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cal-guests > ul > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+  gap: 8px;
+}
+/* The picker's live regions are ready as soon as someone enters the field. */
+.cal-guests:not(:focus-within) [role="status"]:empty {
+  display: none;
+}
+.cal-email-guest {
+  justify-self: start;
+  white-space: normal;
+  max-width: 100%;
+  height: auto;
+}
+.cal-guest-review {
+  max-height: 90dvh;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+.cal-guest-summary {
+  overflow-y: auto;
+  grid-auto-rows: max-content;
+}
+.cal-guest-review .cal-actions {
+  justify-content: flex-end;
+}
+@media (max-height: 440px) {
+  .cal-guest-review {
+    padding: 12px;
+    gap: 8px;
   }
 }

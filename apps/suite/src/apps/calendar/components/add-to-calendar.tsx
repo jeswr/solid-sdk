@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { Button, Popover, PopoverContent, PopoverTrigger } from "@jeswr/suite-ui";
 import { CalendarPlus, Check, Download } from "lucide-react";
@@ -17,7 +18,7 @@ import {
   resultMessage,
   usualCalendar,
 } from "../state/add-to-calendar";
-import { mayStillLoad } from "../state/first-calendar";
+import { isGone } from "../state/first-calendar";
 import { CalendarPrivacyError, createCalendar, discoverCalendars } from "../state/repository";
 import { type CalendarInfo, PALETTE } from "../state/view";
 import "./add-to-calendar.css";
@@ -66,9 +67,11 @@ export function AddToCalendar({
       show({
         step: "failed",
         message:
-          error instanceof CalendarPrivacyError
-            ? error.message
-            : "Couldn't reach your calendar. Check your connection and try again.",
+          (error as { status?: number }).status === 403
+            ? "You don't have access to this calendar."
+            : error instanceof CalendarPrivacyError
+              ? error.message
+              : "Couldn't reach your calendar. Check your connection and try again.",
         retry: () => void attempt(work),
       });
     }
@@ -89,8 +92,8 @@ export function AddToCalendar({
       show({ step: "working", label: "Finding your calendars…" });
       const { calendars, warnings } = await discoverCalendars(session);
       const [only] = calendars;
-      const unread = warnings.some(({ error }) => mayStillLoad(error));
-      if (!only && unread) throw new Error("Calendars could not be read");
+      const unread = warnings.find(({ error }) => !isGone(error));
+      if (unread) throw unread.error;
       if (!only) show({ step: "none" });
       else if (calendars.length === 1) void add(calendars, only);
       else {
@@ -181,7 +184,11 @@ export function AddToCalendar({
             )}
             {state.result.failed.length > 0 && (
               <div role="alert">
-                <p>Couldn't add {state.result.failed.join(", ")}.</p>
+                <p>
+                  {state.result.denied
+                    ? "You don't have access to this calendar."
+                    : `Couldn't add ${state.result.failed.join(", ")}.`}
+                </p>
                 <Button
                   type="button"
                   variant="outline"

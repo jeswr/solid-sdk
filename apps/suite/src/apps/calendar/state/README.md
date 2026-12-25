@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
+<!-- AUTHORED-BY GPT-6.3 Astra -->
 
 # Calendar compound recovery
 
@@ -86,12 +87,23 @@ brings in, after the first view has its events. Nobody who hosts nothing sees a 
 failure is one line above the calendar. An event with the same `uid` in one of the person's own
 calendars, which is what "Add to calendar" and publishing write, is shown there and not twice.
 
+When the host changes an invitation, Events can follow the change in Calendar if the previous
+offer is known. For the next visit, the device keeps just the version of the invitation that
+reached the calendar, scoped to the account, storage and event. A sign-out clears it. When it
+is missing, the host can check both times in Events, as a guest can.
+
 Answers to other people's events are not in the person's pod: Events sends them to the host and
 keeps a receipt on the device. A yes or maybe also puts the event in the person's usual calendar, as
 the entry that "Add to calendar" makes (`invitedCalendar` in `events/state/own-calendar.ts`). The
-receipt keeps what the calendar last got. The host's pod is never asked for news, so a change or a
-cancellation reaches the calendar when the invitation is opened again; `invitation.ts` links to it
-from the event.
+receipt keeps what the calendar last got. The whole receipt is limited to 16 KiB of UTF-8, keeping
+the reply first and leaving out large snapshots in full. A change or cancellation reaches Calendar
+when the person opens the invitation again. `invitation.ts` links to it only from a matching entry.
+
+After sign-out or on another device there may be no record of what the calendar last got.
+Opening the invitation compares the times without guessing the person's reply. If they differ,
+the person can keep their time or update just the start and end. Events checks the invitation,
+the reply and the calendar entry's version again before changing it. Tabs use the same Web Lock
+for replying and updating the calendar. Conditional writes also protect edits made on other devices.
 
 ## Calendars at a web address
 
@@ -143,9 +155,20 @@ and the events of a calendar that is deleted whole are not kept.
 
 ## Inviting people
 
-`invite.ts` opens the form of the Events app with an event's details in the address. Nothing is saved
-there until the person does, and the event in the calendar stays. It is offered in the details, and in
-the message about a new event saved out of sight.
+For a single timed appointment, the Invite shortcut opens Guests in the same Calendar editor.
+The person checks who can see the details before sharing. An email address needs a link anyone
+can open and a separate email draft. Account invitations can be limited to the invited accounts.
+The host can keep later edits in their calendar only. Manage replies and cancellations in Events.
+For a whole day or a series, `invite.ts` still offers a separate timed event.
+
+`guest-event.ts` asks Events for a private draft to get its actual address. It confirms the calendar
+entry under the invitation's identity before publishing that draft. An existing appointment is
+copied before the original is removed. Retrying in the same form reuses the draft and any confirmed
+entry. If a save is abandoned, a draft may remain in Events.
+
+`new-event.ts` accepts editable `title`, `people` and `text` suggestions from Mail, including the
+existing `name` and `description` spellings. People can be repeated, separated by commas or supplied
+as a JSON list of account IDs and email addresses. Opening the form sends nobody an invitation.
 
 ## Settings
 

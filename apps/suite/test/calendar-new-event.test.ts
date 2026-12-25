@@ -3,7 +3,12 @@ import "./helpers/british-dates";
 import { describe, expect, it } from "vitest";
 import { directionsTo } from "../src/apps/calendar/state/directions";
 import { readTitle } from "../src/apps/calendar/state/editing";
-import { MAX_DESCRIPTION, MAX_NAME, suggestedText } from "../src/apps/calendar/state/new-event";
+import {
+  MAX_DESCRIPTION,
+  MAX_NAME,
+  suggestedGuests,
+  suggestedText,
+} from "../src/apps/calendar/state/new-event";
 
 const now = new Date("2026-10-18T09:00:00Z");
 const zone = "Europe/London";
@@ -89,5 +94,95 @@ describe("directions to an event's place", () => {
       `${"a".repeat(299)}\u{1f3b5}`,
     );
     expect(directionsTo("\ud800")[0]?.href).toContain("%EF%BF%BD");
+  });
+});
+
+// AUTHORED-BY GPT-6.3 Astra
+describe("suggestions for a calendar event from Mail", () => {
+  const owner = "https://me.example/profile#me";
+  const sam = "https://sam.example/profile#me";
+  const parse = (...rows: string[]) => {
+    const query = new URLSearchParams();
+    for (const row of rows) query.append("people", row);
+    return suggestedGuests(query, owner);
+  };
+  it("takes the title and lines of text as written, alongside Mail's existing fields", () => {
+    expect(
+      suggestedText(
+        new URLSearchParams({ title: "  Meet\ntomorrow at 4  ", text: "Welcome,\r\nSam." }),
+      ),
+    ).toEqual({ name: "Meet tomorrow at 4", description: "Welcome,\nSam." });
+    expect(
+      suggestedText(
+        new URLSearchParams({
+          name: "Subject",
+          title: "Other",
+          description: "Existing\ntext",
+          text: "Other",
+        }),
+      ),
+    ).toEqual({ name: "Subject", description: "Existing\ntext" });
+  });
+  it("accepts addresses and account IDs, once each, leaving out the organiser", () => {
+    expect(parse()).toEqual({ people: [], emails: [], omitted: false });
+    expect(
+      parse(
+        sam,
+        "Noel Hart <noel+test@example.org>,Lee@example.org",
+        owner,
+        sam,
+        "mailto:LEE@example.org",
+      ),
+    ).toEqual({
+      people: [{ webId: sam }],
+      emails: ["noel+test@example.org", "Lee@example.org"],
+      omitted: false,
+    });
+    expect(
+      suggestedGuests(
+        new URLSearchParams({ guest: sam, guests: "a@example.org;b@example.org" }),
+        owner,
+      ),
+    ).toEqual({
+      people: [{ webId: sam }],
+      emails: ["a@example.org", "b@example.org"],
+      omitted: false,
+    });
+  });
+  it("keeps account IDs in preference to email links when both are handed over", () => {
+    const list = JSON.stringify([
+      { webId: sam, email: "sam@example.org", name: "Sam" },
+      { address: "lee@example.org" },
+      { email: "noel@example.org" },
+      "g@example.org",
+    ]);
+    expect(parse(list)).toEqual({
+      people: [{ webId: sam }],
+      emails: ["lee@example.org", "noel@example.org", "g@example.org"],
+      omitted: false,
+    });
+  });
+  it("discards malformed and unsafe suggestions and says when some were left out", () => {
+    for (const value of [
+      "[bad",
+      "[null,42,{}]",
+      "bad",
+      "file://me",
+      "https://name:secret@example.org/",
+      "https://me.example/private.ics?token=secret",
+      "http://[bad",
+      "https://sam.example/a b",
+      "https://sam.example/\\other",
+      `https://sam.example/${"z".repeat(2048)}`,
+    ])
+      expect(parse(value, sam)).toEqual({ people: [{ webId: sam }], emails: [], omitted: true });
+    expect(parse("", ";")).toEqual({ people: [], emails: [], omitted: false });
+    const many = Array.from({ length: 60 }, (_, i) => `sam${i}@example.org`);
+    expect(parse(...many)).toEqual({ people: [], emails: many.slice(0, 50), omitted: true });
+    expect(parse(sam, "a".repeat(20_000))).toEqual({
+      people: [{ webId: sam }],
+      emails: [],
+      omitted: true,
+    });
   });
 });

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   AlertDialog,
@@ -53,6 +54,7 @@ import {
   type StoredItem,
   validateEvent,
 } from "../lib/model";
+import { isEntryDocument, sameEntry } from "../state/add-to-calendar";
 import { useAudience, useCalendarState, useEventMutations } from "../state/calendar-context";
 import { useDefaultReminder, withDefaultReminder } from "../state/default-reminder";
 import {
@@ -73,11 +75,13 @@ import {
   withSourceCalendar,
 } from "../state/editing";
 import { FIRST_CALENDAR, FIRST_CHOICE, NOT_LOADED } from "../state/first-calendar";
+import type { GuestEvent, Hosting } from "../state/guest-event";
+import { hostedInvitation, invitationDocument } from "../state/invitation";
 import { inviteHref, inviteNote } from "../state/invite";
-import { suggestedText } from "../state/new-event";
+import { type GuestList, suggestedGuests, suggestedText } from "../state/new-event";
 import { placeOf, type ReturnPlace, savedEventOf } from "../state/return-focus";
 import { sharedRow } from "../state/selection";
-import { sharedProblem } from "../state/shared";
+import { SharedSaveError, sharedProblem } from "../state/shared";
 import { audienceText } from "../state/sharing";
 import { editedInstant, fieldDay, localZone, zoneFieldDate } from "../state/time-zone";
 import {
@@ -96,6 +100,7 @@ import { useCalendarNavigation } from "./calendar-app";
 import { CalendarScreen } from "./calendar-views";
 import { DeleteSharedEvent, NO_UNDO } from "./delete-shared-event";
 import { useDeleteEvent } from "./event-actions";
+import { EventGuests, ReviewGuests } from "./event-guests";
 import { ReminderFields } from "./event-reminders";
 import { EventTimeZoneField } from "./event-time-zone";
 import { SeriesScopeDialog } from "./series-scope-dialog";
@@ -563,8 +568,8 @@ export function CalendarEditorRoute({ eventRef }: { eventRef: string }) {
   const start = params.get("start");
   const end = params.get("end");
   const cal = params.get("cal");
-  const suggested = params.get("name") ?? "";
-  const about = params.get("description") ?? "";
+  const suggested = params.get("name") ?? params.get("title") ?? "";
+  const about = params.get("description") ?? params.get("text") ?? "";
   const date =
     params.get("d") ??
     params.get("return")?.match(/[?&]d=(\d{4}-\d{2}-\d{2})/)?.[1] ??
@@ -619,7 +624,13 @@ export function CalendarEditorRoute({ eventRef }: { eventRef: string }) {
               if (item) setLoaded(prepare(item));
               else setError("This event is no longer here.");
             },
-            () => live && setError("Couldn't load this event. Return to the calendar and retry."),
+            (failure) =>
+              live &&
+              setError(
+                failure?.status === 403
+                  ? "You don't have access to this event."
+                  : "Couldn't load this event. Return to the calendar and retry.",
+              ),
           );
       }
     } catch {
@@ -659,10 +670,11 @@ function EventEditor({
   const router = useRouter();
   const params = useSearchParams();
   const large = useLarge();
+  const focusGuests = Boolean(item.url) && params.get("focus") === "guests";
   const titleInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    titleInput.current?.focus();
-  }, []);
+    if (!focusGuests) titleInput.current?.focus();
+  }, [focusGuests]);
   const zone = item.data.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
   const [snapshot] = useState(() => {
     if (!occurrence || !item.data.recurrence) return { data: item.data, error: "" };
@@ -694,7 +706,7 @@ function EventEditor({
   // the form and is saved, until the person sets the date by hand or keeps the title as typed.
   const [readsTitle, setReadsTitle] = useState(false);
   const datedByHand = useRef(false);
-  const keptTitle = useRef(false);
+  const keptTitle = useRef(params.has("title") || params.has("name"));
   const read =
     readsTitle && !item.url
       ? readTitle(
@@ -733,6 +745,43 @@ function EventEditor({
   const [discard, setDiscard] = useState(false);
   const [scope, setScope] = useState<"save" | "delete">();
   const [busy, setBusy] = useState(false);
+  const [suggested] = useState(() =>
+    item.url ? { people: [], emails: [], omitted: false } : suggestedGuests(params, session.webId),
+  );
+  const [guests, setGuests] = useState<GuestList>(suggested);
+  const [query, setQuery] = useState("");
+  const [review, setReview] = useState<CalendarEvent>();
+  const host = hostedInvitation({ url: item.url, uid: initial.uid }, session.storageUrl);
+  const invitations = useRef<GuestEvent>(undefined);
+  const [hosting, setHosting] = useState<Hosting>();
+  const [hostNote, setHostNote] = useState<string | undefined>(host ? undefined : "");
+  const checking = hostNote === undefined;
+  useEffect(() => {
+    if (!host) return;
+    let live = true;
+    const local = "Changes here only affect your calendar.";
+    void import("../state/guest-event").then(
+      async ({ GuestEvent, guestProblem }) => {
+        try {
+          const editor = new GuestEvent(session);
+          const current = await editor.open(host, initial);
+          if (!live) return;
+          invitations.current = editor;
+          setHosting(current);
+          setHostNote(current ? "" : `${local} Edit the invitation in Events.`);
+        } catch (error) {
+          if (live) setHostNote(`${guestProblem(error, "open")} ${local}`);
+        }
+      },
+      () => {
+        if (live) setHostNote(`Couldn't check the invitation. ${local}`);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [host, initial, session]);
+  const inviting = guests.people.length > 0 || guests.emails.length > 0;
   const mutations = useEventMutations();
   const remove = useDeleteEvent();
   const originalSignature = useRef(
@@ -741,6 +790,8 @@ function EventEditor({
   // A calendar the field picked by itself is not an edit (#616 F5).
   const autoCalendar = useRef<string | undefined>(undefined);
   const dirty =
+    Boolean(query) ||
+    (guests !== suggested && (inviting || suggested.people.length + suggested.emails.length > 0)) ||
     JSON.stringify({
       data:
         own.inCalendar && own.inCalendar === autoCalendar.current
@@ -749,7 +800,7 @@ function EventEditor({
       when: ownWhen,
       rule: ownRule,
     }) !== originalSignature.current;
-  useEffect(() => (dirty && !busy ? warnBeforeLeaving() : undefined), [dirty, busy]);
+  useEffect(() => (dirty ? warnBeforeLeaving() : undefined), [dirty]);
   const leaving = useRef(false);
   /** Back to the calendar, with the keyboard on the event or on where it was. */
   const close = (place: ReturnPlace | undefined = item.url ? placeOf(initial) : undefined) => {
@@ -768,6 +819,17 @@ function EventEditor({
   const calendar = writable.find((c) => `${c.url}#it` === data.inCalendar);
   /** The person whose calendar an existing event is in, when it isn't theirs. */
   const holder = item.url ? calendarHolding(known, item.url)?.shared : undefined;
+  const canInvite =
+    !holder &&
+    !item.data.recurrence &&
+    (host || (!isEntryDocument(item.url) && !invitationDocument(initial.uid)));
+  const guestNote = calendar?.shared
+    ? "Choose a calendar of your own to invite people."
+    : allDay
+      ? "Choose a start and end time to invite people."
+      : data.recurrence
+        ? "Choose a single date without repeats to invite people."
+        : (hostNote ?? "Checking the invitation…");
   const [asking, setAsking] = useState(false);
   const chooseCalendar = (inCalendar: string) => {
     const reminders = (into: string) =>
@@ -827,34 +889,56 @@ function EventEditor({
   }
   /** Set at the first press, so that a second one before anything is redrawn saves nothing more. */
   const working = useRef(false);
-  async function persist(action: "save" | "delete", mode: SeriesMode) {
+  async function persist(action: "save" | "delete", mode: SeriesMode, shared?: CalendarEvent) {
     if (working.current) return;
     working.current = true;
+    setBusy(true);
     try {
-      const source = confirmed.current;
+      await invitations.current?.confirm();
+      const source = invitations.current?.stored ?? confirmed.current;
       if (action === "delete") {
-        setBusy(true);
         setScope(undefined);
         await remove(source, initial.start, mode);
         close(placeOf(initial, true));
         return;
       }
-      const edited = assembled();
-      setBusy(true);
+      const edited = shared ?? assembled();
       setScope(undefined);
       setError("");
       const target: CalendarInfo = calendar ?? (await createFirst());
-      const plan = planSeriesEdit(
-        source.data,
-        initial.start,
-        { ...edited, inCalendar: `${target.url}#it` },
-        mode,
-        zone,
-      );
-      await applySeriesPlan({ plan, source, mode, target, mutations, replacement });
+      let created: string | undefined;
+      if (shared) {
+        const { GuestEvent } = await import("../state/guest-event").catch(() => {
+          throw new Error("Couldn't load invitations. Your changes are still here. Try again.");
+        });
+        invitations.current ??= new GuestEvent(session);
+        await invitations.current.save({
+          source,
+          target,
+          edited,
+          guests,
+          hosting,
+          mutations,
+          replacement,
+        });
+      } else {
+        const plan = planSeriesEdit(
+          source.data,
+          initial.start,
+          { ...edited, inCalendar: `${target.url}#it` },
+          mode,
+          zone,
+        );
+        created = await applySeriesPlan({ plan, source, mode, target, mutations, replacement });
+      }
       // A new event never starts in someone else's calendar by itself.
       if (!target.shared) editing?.remember(target.url);
-      const invite = item.url ? undefined : inviteHref(edited, target, session.storageUrl);
+      const invite =
+        created &&
+        inviteHref(edited, target, session.storageUrl, {
+          url: created,
+          back: calendarHref("week", dateKey(edited.start)),
+        });
       const note = inviteNote(edited);
       setSavedEvent({
         ...savedEventOf(edited, target.url),
@@ -869,7 +953,20 @@ function EventEditor({
       // applySeriesPlan already tried to remove any replacement; one left means that failed.
       if (replacement.current)
         message = "Couldn't finish saving. Save again to retry cleanup; your draft is still here.";
-      if (failure instanceof Error && "status" in failure && failure.status === 412) {
+      if (shared && invitations.current) {
+        const { guestProblem } = await import("../state/guest-event");
+        const stored = invitations.current.stored;
+        if (stored) {
+          confirmed.current = stored;
+          setOwn((current) => ({ ...current, uid: stored.data.uid }));
+        }
+        message = (stored ? "The calendar entry was saved. " : "") + guestProblem(failure);
+      } else if (failure instanceof Error && "status" in failure && failure.status === 403) {
+        message =
+          failure instanceof SharedSaveError
+            ? `You don't have access. ${failure.message}`
+            : "You don't have access to this calendar.";
+      } else if (failure instanceof Error && "status" in failure && failure.status === 412) {
         const { fetch, storageUrl } = accountHolding(session, known, item.url);
         const latest = await calendarIO(fetch, storageUrl)
           .loadEvent(item.url)
@@ -883,12 +980,22 @@ function EventEditor({
     }
   }
   function request(action: "save" | "delete") {
+    if (action === "save" && checking) return;
     if (snapshot.error) {
       setError(snapshot.error);
       return;
     }
     try {
-      if (action === "save") assembled();
+      if (action === "save") {
+        const edited = assembled();
+        if (query.trim()) throw new Error("Add the guest or clear the Guests field before saving.");
+        if (inviting && guestNote) throw new Error(guestNote);
+        if (inviting || (hosting && !guestNote && !sameEntry(edited, initial))) {
+          setError("");
+          setReview(edited);
+          return;
+        }
+      }
     } catch (failure) {
       setError((failure as Error).message);
       const wrong = failure instanceof EndError;
@@ -907,7 +1014,7 @@ function EventEditor({
   );
   const buttons = (
     <>
-      <Button type="submit" form={FORM_ID} disabled={busy}>
+      <Button type="submit" form={FORM_ID} disabled={busy || checking}>
         Save
       </Button>
       <Button type="button" variant="outline" onClick={cancel}>
@@ -924,6 +1031,7 @@ function EventEditor({
     <div className="cal-form">
       <form
         id={FORM_ID}
+        inert={busy}
         onSubmit={(e) => {
           e.preventDefault();
           request("save");
@@ -1007,6 +1115,24 @@ function EventEditor({
             onChange={(e) => setOwn({ ...own, description: e.target.value })}
           />
         </label>
+        {suggested.omitted && (
+          <p className="cal-muted" role="status">
+            Some people couldn't be added. Check the guest list before saving.
+          </p>
+        )}
+        {canInvite && (
+          <EventGuests
+            session={session}
+            guests={guests}
+            setGuests={setGuests}
+            query={query}
+            setQuery={setQuery}
+            host={host}
+            hosting={hosting}
+            focusGuests={focusGuests}
+            message={guestNote}
+          />
+        )}
         <details
           className="cal-options"
           open={options}
@@ -1076,6 +1202,9 @@ function EventEditor({
           <SheetContent
             className="cal-editor"
             showCloseButton={false}
+            onOpenAutoFocus={(event) => {
+              if (focusGuests) event.preventDefault();
+            }}
             onCloseAutoFocus={(event) => {
               // The calendar takes focus as it comes back (CalendarScreen).
               if (leaving.current) event.preventDefault();
@@ -1083,7 +1212,7 @@ function EventEditor({
           >
             <SheetTitle>{item.url ? "Edit event" : "New event"}</SheetTitle>
             <SheetDescription className="sr-only">
-              Title, dates, calendar, place, description, repeat and reminders.
+              Title, dates, calendar, place, description, guests, repeat and reminders.
             </SheetDescription>
             {form}
             <div className="cal-editor-end">
@@ -1108,6 +1237,26 @@ function EventEditor({
           {form}
           {deletion && <div className="cal-actions">{deletion}</div>}
         </section>
+      )}
+      {review && (
+        <ReviewGuests
+          event={review}
+          guests={guests}
+          hosting={hosting}
+          onCancel={() => setReview(undefined)}
+          onPrivate={
+            hosting && !inviting && !invitations.current?.stored
+              ? () => {
+                  setReview(undefined);
+                  void persist("save", "all");
+                }
+              : undefined
+          }
+          onConfirm={() => {
+            setReview(undefined);
+            void persist("save", "all", review);
+          }}
+        />
       )}
       <AlertDialog open={discard} onOpenChange={setDiscard}>
         <AlertDialogContent>

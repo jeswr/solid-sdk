@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { PeoplePicker, type PersonWithoutAccount, type SharingPerson } from "@jeswr/suite-ui";
 import { type ReactNode, useState } from "react";
@@ -19,6 +20,7 @@ export function GuestPicker({
   onChange,
   exclude = [],
   label = "Guests",
+  search,
   instead,
 }: {
   session: PodSession;
@@ -27,11 +29,15 @@ export function GuestPicker({
   /** People already invited, left out of the suggestions. */
   exclude?: readonly (string | undefined)[];
   label?: string;
+  /** An enclosing form can keep unfinished input and check it before saving. */
+  search?: { query: string; change(query: string): void };
   /** How to invite somebody who has no account, and so can't be a guest here. */
   instead(person: PersonWithoutAccount): ReactNode;
 }) {
   const contacts = useContacts(session, true);
-  const [query, setQuery] = useState("");
+  const [localQuery, setLocalQuery] = useState("");
+  const query = search?.query ?? localQuery;
+  const setQuery = search?.change ?? setLocalQuery;
   const [pasting, setPasting] = useState("");
   return (
     <div
@@ -80,7 +86,7 @@ export function GuestPicker({
       </p>
       {contacts.status === "error" && (
         <p className="ev-muted">
-          Your contacts couldn't be loaded. You can still add someone by pasting their WebID.
+          Your contacts couldn't be loaded. You can still paste an account ID.
         </p>
       )}
     </div>

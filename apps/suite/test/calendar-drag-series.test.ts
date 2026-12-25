@@ -314,7 +314,8 @@ describe("applySeriesPlan", () => {
   it("creates a new event without resolving a source", async () => {
     const data = { ...series, recurrence: undefined };
     const { value, calls } = mutations();
-    await applySeriesPlan({
+    // AUTHORED-BY GPT-6.3 Astra
+    const created = await applySeriesPlan({
       plan: { original: data },
       source: { url: "", etag: null, data },
       mode: "all",
@@ -323,6 +324,7 @@ describe("applySeriesPlan", () => {
       replacement: { current: undefined },
       newId: () => "fresh",
     });
+    expect(created).toBe(`${work.container}fresh.ttl`);
     expect(calls).toEqual([
       ["create", `${work.container}fresh.ttl`, { ...data, uid: "fresh" }, false],
     ]);

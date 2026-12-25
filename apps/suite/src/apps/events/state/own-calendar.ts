@@ -1,225 +1,319 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { EVENT_STATUS, type Invitation, RSVP_RESPONSE, type RsvpData } from "@jeswr/solid-events";
+import { withJournalLock } from "@jeswr/solid-offline/journal";
 import { toast } from "@jeswr/suite-ui";
+import { type CalendarEvent, CalendarHttpError, calendarIO } from "@/apps/calendar/lib/model";
 import {
+  type AddedEntry,
   addEntries,
+  addedHref,
   type CalendarEntry,
+  type EntryVersion,
+  entryEvent,
   removeAdded,
   removeEntry,
   usualCalendar,
 } from "@/apps/calendar/state/add-to-calendar";
+import { isGone } from "@/apps/calendar/state/first-calendar";
 import { discoverCalendars, isPrivateCalendar } from "@/apps/calendar/state/repository";
-import type { CalendarInfo } from "@/apps/calendar/state/view";
 import type { PodSession } from "@/lib/session/pod-session";
 import { calendarEntry } from "../lib/calendar";
-import { readReceipt, writeOffered } from "../lib/invitations";
+import {
+  hostOffered,
+  readReceipt,
+  receiptKey,
+  rememberHostOffer,
+  writeOffered,
+} from "../lib/invitations";
 
 const live = (event: Invitation | undefined) =>
   event?.publication === "published" && event.eventStatus !== EVENT_STATUS.cancelled;
-
-type Found = Awaited<ReturnType<typeof discoverCalendars>>;
+const alike = (a: CalendarEntry, b: CalendarEntry) => JSON.stringify(a) === JSON.stringify(b);
+const denied = (error: unknown) => (error as { status?: number })?.status === 403;
+const NO_ACCESS = "You don't have access to this calendar.";
 
 /** An event as it is now, and whether it belongs in the person's calendar. */
 interface Version {
   event: Invitation;
   wanted: boolean;
 }
+interface Decision {
+  addTo?: string;
+  remove?: EntryVersion;
+}
+type Retry = (decision?: Decision) => void;
 
-/**
- * Keeps events in the person's own calendar for as long as they are wanted there. It is the same
- * entry that "Add to calendar" makes, so there is never a second. One that the person took out
- * stays out, what they changed there stays as they left it, and someone without a calendar is not
- * given one. Calendars are only ever looked for in the person's own pod, and one that other
- * people may be able to see gets a new entry only when the person says so.
- *
- * `was` is what the calendar last got; `settled` hears of each version that it got since.
- */
-function follower(
+function failed(error: unknown, { event, wanted }: Version, adding: boolean, retry: Retry) {
+  toast.warning(
+    denied(error)
+      ? NO_ACCESS
+      : wanted
+        ? `Couldn't ${adding ? "put" : "update"} '${event.name}' in your calendar.`
+        : `Couldn't take '${event.name}' out of your calendar.`,
+    { action: { label: "Try again", onClick: () => retry() } },
+  );
+}
+
+/** Refuse partial discovery: a second calendar may already hold this very entry. */
+async function ownCalendars(session: PodSession) {
+  const { calendars, warnings } = await discoverCalendars(session);
+  const unread = warnings.find(({ error }) => !isGone(error));
+  if (unread) throw unread.error;
+  return calendars;
+}
+
+/** The same operation for the host and a guest. Never look outside this person's calendars. */
+async function follow(
   session: PodSession,
-  settled: (version: Version, removed: boolean) => void = () => {},
-) {
-  const latest = new Map<string, Version>();
-  /** What each entry still shows, while a change to it has not been saved. */
-  const shown = new Map<string, CalendarEntry>();
-  let queue: Promise<void> = Promise.resolve();
-
-  async function put(
-    event: Invitation,
-    was: CalendarEntry | undefined,
-    { calendars, warnings }: Found,
-    target: CalendarInfo | undefined,
-  ) {
-    const { entries, failed } = await addEntries(session, calendars, target, [
-      // Unknown, any difference may be the person's own and is kept.
-      { ...calendarEntry(event), was: was ?? calendarEntry(event) },
-    ]);
-    if (failed.length) throw new Error("The entry was not saved");
-    if (entries[0]?.outcome === "added")
-      toast.success(`'${event.name}' is in your ${entries[0].calendar.title} calendar`, {
+  { event, wanted }: Version,
+  was: CalendarEntry | undefined,
+  adding: boolean,
+  retry: Retry,
+  decision?: Decision,
+): Promise<{ entry?: AddedEntry; removed?: boolean }> {
+  const calendars = await ownCalendars(session);
+  const next = calendarEntry(event);
+  if (!wanted) {
+    const result = await removeEntry(session, calendars, next, was, decision?.remove);
+    if (result === "none") return {};
+    if ("changed" in result) {
+      const why = was
+        ? ", because you changed it there"
+        : result.differs
+          ? ", with other details than the event has"
+          : "";
+      toast.info(`'${event.name}' is still in your calendar${why}.`, {
+        action: { label: "Take it out", onClick: () => retry({ remove: result.changed }) },
+      });
+      return {};
+    }
+    const { undo } = result.removed;
+    const { deletionNote } = await import("@/apps/calendar/state/deletion");
+    toast.success(`'${event.name}' is no longer in your calendar`, {
+      description: deletionNote(result.removed),
+      ...(undo && {
+        duration: 10_000,
         action: {
           label: "Undo",
           onClick: () =>
-            void removeAdded(session, entries).catch(() =>
-              toast.error(`Couldn't take '${event.name}' out of your calendar.`),
+            void undo().catch((error) =>
+              toast.error(denied(error) ? NO_ACCESS : "Couldn't bring the event back."),
             ),
         },
-      });
-    if (!entries.length) complete(warnings);
-    return entries.length > 0;
+      }),
+    });
+    return { removed: true };
   }
-  async function takeOut(
-    event: Invitation,
-    was: CalendarEntry | undefined,
-    { calendars, warnings }: Found,
-    sure: boolean,
-  ) {
-    const { source } = calendarEntry(event);
-    const expected = sure ? undefined : (was ?? calendarEntry(event));
-    const found = await removeEntry(session, calendars, source, expected);
-    if (found === "none") complete(warnings);
-    else if (found === "removed") toast.success(`'${event.name}' is no longer in your calendar`);
-    else
+
+  const chosen = adding ? usualCalendar(session.webId, calendars) : undefined;
+  const visible =
+    chosen && decision?.addTo !== chosen.url && !(await isPrivateCalendar(session, chosen));
+  const result = await addEntries(session, calendars, visible ? undefined : chosen, [
+    { ...next, was: was ?? null },
+  ]);
+  if (result.denied) throw new CalendarHttpError(403, null);
+  if (result.failed.length) throw new Error("Couldn't save the entry");
+  const [entry] = result.entries;
+  if (!entry) {
+    if (visible)
       toast.info(
-        `'${event.name}' is still in your calendar, ${was ? "because you changed it there" : "with other details than the event has"}.`,
-        { action: { label: "Take it out", onClick: () => void run(event.url, false, true) } },
+        `'${event.name}' isn't in your calendar. Other people may be able to see your ${chosen.title} calendar.`,
+        { action: { label: "Add it anyway", onClick: () => retry({ addTo: chosen.url }) } },
       );
-    return found === "removed";
+    return {};
   }
-  /** It may be in a calendar that couldn't be read; one that was deleted holds nothing. */
-  function complete(warnings: Found["warnings"]) {
-    if (warnings.some(({ error }) => (error as { status?: number }).status !== 404))
-      throw new Error("A calendar could not be read");
-  }
-  /** `sure`: the person has answered the question this would otherwise ask. */
-  async function follow(url: string, adding: boolean, sure: boolean) {
-    const version = latest.get(url) as Version;
-    const { event, wanted } = version;
-    const was = shown.get(url);
-    const found = await discoverCalendars(session);
-    let removed = false;
-    if (!wanted) removed = await takeOut(event, was, found, sure);
-    else {
-      let target: CalendarInfo | undefined;
-      let visible: CalendarInfo | undefined;
-      if (adding) {
-        target = usualCalendar(
-          session.webId,
-          found.calendars.filter(({ imported }) => !imported),
-        );
-        if (target && !sure && !(await isPrivateCalendar(session, target))) {
-          visible = target;
-          target = undefined;
-        }
+  if (entry.outcome === "added")
+    toast.success(`'${event.name}' is in your ${entry.calendar.title} calendar`, {
+      action: {
+        label: "Undo",
+        onClick: () =>
+          void removeAdded(session, [entry]).catch((error) =>
+            toast.error(
+              denied(error) ? NO_ACCESS : `Couldn't take '${event.name}' out of your calendar.`,
+            ),
+          ),
+      },
+    });
+  return { entry };
+}
+
+/** Publishing adds an entry. An edit changes only the fields the person left alone. */
+export function ownCalendar(session: PodSession) {
+  const latest = new Map<string, Version>();
+  // Keep the last successful offer through an interrupted save in this editor.
+  const shown = new Map<string, CalendarEntry | undefined>();
+  let queue: Promise<void> = Promise.resolve();
+
+  function run(url: string, adding: boolean, decision?: Decision) {
+    queue = queue.then(async () => {
+      const version = latest.get(url) as Version;
+      const retry = (answer?: Decision) => {
+        if (latest.get(url) === version) void run(url, adding, answer);
+      };
+      try {
+        await withJournalLock(receiptKey(session.webId, url), async () => {
+          const { entry } = await follow(session, version, shown.get(url), adding, retry, decision);
+          const offered = entry && !entry.existing ? calendarEntry(version.event) : undefined;
+          shown.set(url, offered);
+          rememberHostOffer(session, version.event, !!offered);
+        });
+      } catch (error) {
+        failed(error, version, adding, retry);
       }
-      const there = await put(event, was, found, target);
-      if (visible && !there)
-        toast.info(
-          `'${event.name}' isn't in your calendar. Other people may be able to see your ${visible.title} calendar.`,
-          { action: { label: "Add it anyway", onClick: () => void run(url, true, true) } },
-        );
-    }
-    // A newer version can have been saved meanwhile: its turn starts from what this one wrote.
-    if (latest.get(url) === version) shown.delete(url);
-    else shown.set(url, calendarEntry(event));
-    settled(version, removed);
-  }
-  function run(url: string, adding: boolean, sure = false): Promise<void> {
-    queue = queue
-      .then(() => follow(url, adding, sure))
-      .catch(() => {
-        const { event, wanted } = latest.get(url) as Version;
-        toast.warning(
-          wanted
-            ? `Couldn't ${adding ? "put" : "update"} '${event.name}' in your calendar.`
-            : `Couldn't take '${event.name}' out of your calendar.`,
-          { action: { label: "Try again", onClick: () => void run(url, adding, sure) } },
-        );
-      });
+    });
     return queue;
   }
-  return {
-    /** Starts from this version. `adding`: make the entry if there is none. */
-    change(version: Version, was: CalendarEntry | undefined, adding: boolean): Promise<void> {
-      const { url } = version.event;
-      if (was && !shown.has(url)) shown.set(url, was);
-      latest.set(url, version);
-      return run(url, adding);
-    },
-    /** Takes note of a version that changes nothing the entry shows. */
-    keep(version: Version): Promise<void> {
-      latest.set(version.event.url, version);
-      return queue;
-    },
-  };
-}
-/** Whether two entries show the same. */
-const alike = (a: CalendarEntry, b: CalendarEntry) => JSON.stringify(a) === JSON.stringify(b);
 
-/**
- * Keeps the events a person hosts in their own calendar. Publishing puts one there; an edit
- * changes that entry; cancelling or no longer sharing takes it out.
- *
- * Call the result with each version that is saved, and the one before it.
- */
-export function ownCalendar(session: PodSession) {
-  const { change, keep } = follower(session);
   return (event: Invitation, before?: Invitation): Promise<void> => {
     const version = { event, wanted: live(event) };
-    const was = before && calendarEntry(before);
-    if (!version.wanted && !live(before)) return keep(version);
-    // Nothing the entry shows has changed.
-    if (version.wanted && live(before) && was && alike(calendarEntry(event), was))
-      return keep(version);
-    return change(version, was ?? calendarEntry(event), !live(before));
+    const was = before && live(before) ? calendarEntry(before) : undefined;
+    latest.set(event.url, version);
+    if (!version.wanted && !live(before)) return queue;
+    const confirmed = before && was && hostOffered(session, before);
+    if (version.wanted && was && alike(calendarEntry(event), was)) {
+      if (confirmed) rememberHostOffer(session, event, true);
+      return queue;
+    }
+    if (confirmed || !shown.has(event.url)) shown.set(event.url, confirmed ? was : undefined);
+    return run(event.url, !live(before));
   };
 }
 
 const accepts = (response: RsvpData["response"] | undefined) =>
   response === RSVP_RESPONSE.yes || response === RSVP_RESPONSE.maybe;
 
-/**
- * Keeps other people's events in the person's calendar once they have said yes or maybe. The host
- * is never asked for news: a change of the event reaches the calendar when the person opens the
- * invitation again. What the calendar last got is kept beside the reply on this device, so that a
- * change can be told from what the person wrote there.
- */
-function answeredCalendar(session: PodSession) {
-  const { change, keep } = follower(session, ({ event, wanted }, removed) =>
-    writeOffered(session.webId, event.url, wanted ? calendarEntry(event) : undefined, removed),
-  );
-  let queue: Promise<void> = Promise.resolve();
-  /** One after another, so that each starts from what the one before it left in the calendar. */
-  function next(event: Invitation, response?: RsvpData["response"]): Promise<void> {
-    queue = queue.then(async () => {
-      const receipt = readReceipt(session.webId, event.url);
-      const offered = receipt?.offered;
-      const wanted = live(event) && accepts(response ?? receipt?.response);
-      // Opened again: only what an answer put there, or still has to, is brought up to date.
-      if (!response && !offered && !(receipt?.due && wanted)) return;
-      if (offered && wanted && alike(calendarEntry(event), offered)) {
-        // Also what a "Try again" from before then goes by.
-        await keep({ event, wanted });
-        // Such a try may have been under way, and have taken the entry out.
-        if (readReceipt(session.webId, event.url)?.offered)
-          writeOffered(session.webId, event.url, offered);
-        else await change({ event, wanted }, undefined, true);
-      } else await change({ event, wanted }, offered, !offered);
-    });
-    return queue;
-  }
+export interface TimeReview {
+  before: CalendarEvent;
+  after: CalendarEvent;
+  href: string;
+  /** The person has checked both times. Refuse a newer invitation, reply or calendar edit. */
+  update(checked: Invitation): Promise<boolean>;
+}
+
+function review(
+  session: PodSession,
+  event: Invitation,
+  entry: AddedEntry,
+  revision: string | undefined,
+): TimeReview | undefined {
+  const item = entry.existing;
+  if (!item || item.data.recurrence) return undefined;
+  const before = item.data;
+  const after = entryEvent(calendarEntry(event));
+  if (+before.start === +after.start && Number(before.end) === Number(after.end)) return undefined;
   return {
-    /** The person has just answered. */
-    answered: (event: Invitation, response: RsvpData["response"]) => next(event, response),
-    /** The event as it is now, read again after an earlier answer. */
-    opened: (event: Invitation) => next(event),
+    before,
+    after,
+    href: addedHref([entry]),
+    update: (checked) =>
+      withJournalLock(receiptKey(session.webId, event.url), async () => {
+        if (
+          !live(checked) ||
+          checked.url !== event.url ||
+          checked.organizer !== event.organizer ||
+          !alike(calendarEntry(checked), calendarEntry(event)) ||
+          readReceipt(session.webId, event.url)?.revision !== revision
+        )
+          return false;
+        const io = calendarIO(session.fetch, session.storageUrl);
+        // Only the two times the person saw, against precisely the version they saw.
+        await io.saveEvent(
+          item.url,
+          { ...before, start: after.start, end: after.end },
+          { etag: item.etag as string },
+        );
+        return true;
+      }),
   };
 }
-const answered = new WeakMap<PodSession, ReturnType<typeof answeredCalendar>>();
-/** One for each session, so that changes stay in order when an invitation is left and reopened. */
-export function invitedCalendar(session: PodSession): ReturnType<typeof answeredCalendar> {
-  const existing = answered.get(session);
-  if (existing) return existing;
-  const made = answeredCalendar(session);
-  answered.set(session, made);
-  return made;
+
+/** A host opening Events after a fresh sign-in can check the same two times as a guest.
+ * No reply or change is implied by opening their own invitation. */
+export function hostedTime(
+  session: PodSession,
+  event: Invitation,
+): Promise<TimeReview | undefined> {
+  const key = receiptKey(session.webId, event.url);
+  return withJournalLock(key, async () => {
+    if (hostOffered(session, event)) return;
+    const calendars = await ownCalendars(session);
+    const { entries, denied } = await addEntries(session, calendars, undefined, [
+      { ...calendarEntry(event), was: null },
+    ]);
+    if (denied) throw new CalendarHttpError(403, null);
+    if (entries[0])
+      return review(session, event, entries[0], readReceipt(session.webId, event.url)?.revision);
+  });
+}
+
+/** Serialise the read, conditional change and receipt together across tabs, including a retry.
+ * A missing receipt can prompt a comparison but never authorises a write or supplies an answer. */
+export function invitedCalendar(session: PodSession) {
+  function next(event: Invitation, response?: RsvpData["response"]) {
+    const { webId, storageUrl } = session;
+    const { url } = event;
+    const key = receiptKey(webId, url);
+    const revision = readReceipt(webId, url)?.revision;
+    const run = (decision?: Decision): Promise<TimeReview | undefined> =>
+      withJournalLock(key, async () => {
+        const receipt = readReceipt(webId, url);
+        if (
+          receipt?.revision !== revision ||
+          (response && receipt?.response && response !== receipt.response)
+        )
+          return;
+        const samePod = !receipt?.calendar || receipt.calendar.storage === storageUrl;
+        const progress = samePod ? receipt?.calendar : undefined;
+        if (progress && progress.modified > event.modified) return;
+        // An incomplete reply is never permission to take an entry out. A cancellation
+        // that was already applied stays due until the event is on again.
+        const was = samePod && receipt?.response ? receipt.offered : undefined;
+        const wanted = live(event) && accepts(response ?? receipt?.response);
+        const checking =
+          !decision?.remove && !response && !was && !(samePod && receipt?.due && wanted);
+        if (
+          checking &&
+          (!live(event) || progress?.leftOut || receipt?.response === RSVP_RESPONSE.no)
+        )
+          return;
+        if (wanted && was && alike(calendarEntry(event), was)) {
+          writeOffered(webId, url, was, false, {
+            revision,
+            calendar: { storage: storageUrl, modified: event.modified, leftOut: false },
+          });
+          return;
+        }
+        const version = { event, wanted: checking || wanted };
+        const adding = !checking && !was && !progress?.leftOut;
+        const retry = (answer?: Decision) => void run(answer);
+        try {
+          const { entry, removed } = await follow(session, version, was, adding, retry, decision);
+          if (!checking)
+            writeOffered(
+              webId,
+              url,
+              entry && !entry.existing ? calendarEntry(event) : undefined,
+              removed,
+              {
+                revision,
+                calendar: {
+                  storage: storageUrl,
+                  modified: event.modified,
+                  leftOut: wanted && !entry && !!(was || progress?.leftOut),
+                },
+              },
+            );
+          if (entry) return review(session, event, entry, revision);
+        } catch (error) {
+          failed(error, version, adding, retry);
+        }
+      }).catch(() => {
+        // The browser can refuse the lock before the calendar operation even starts.
+        toast.warning("Couldn't check your calendar. Open the invitation again to try again.");
+        return undefined;
+      });
+    return run();
+  }
+  return { opened: (event: Invitation) => next(event), answered: next };
 }

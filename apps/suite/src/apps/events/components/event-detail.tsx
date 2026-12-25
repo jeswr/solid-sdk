@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   EVENT_STATUS,
@@ -65,10 +66,12 @@ import { replyOverview } from "../lib/overview";
 import { EventDeletionError, explain } from "../state/controller";
 import { useEvents } from "../state/events-context";
 import { useHostedList } from "../state/guest-list";
+import { hostedTime, type TimeReview } from "../state/own-calendar";
 import { allRead, useReplies } from "../state/replies";
 import { ownEventFetch } from "../state/transport";
 import { EventForm, type GuestChanges } from "./event-form";
 import { EventHeader } from "./event-view";
+import { CalendarTime } from "./guest-invitation";
 import { GuestListSwitch } from "./guest-list";
 import { GuestsDialog, guestName } from "./guests-dialog";
 import { RepliesPanel } from "./replies-panel";
@@ -103,6 +106,40 @@ function shareInviteLink(event: Invitation) {
 type Confirm = "publish" | "unshare" | "open" | "cancel" | "delete";
 /** Names that fit under a heading. All of them are in the dialog that changes them. */
 const NAMES_SHOWN = 12;
+
+function HostCalendarTime({ event }: { event: Invitation }) {
+  const { session, controller } = useEvents();
+  const [review, setReview] = useState<TimeReview>();
+  const [problem, setProblem] = useState("");
+  useEffect(() => {
+    let current = true;
+    void hostedTime(session, event).then(
+      (result) => {
+        if (current) setReview(result);
+      },
+      (error) => {
+        if (current)
+          setProblem(
+            error?.status === 403
+              ? "You don't have access to this calendar."
+              : "Couldn't check the time in your calendar.",
+          );
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [session, event]);
+  if (problem) return <p role="status">{problem}</p>;
+  if (!review) return null;
+  return (
+    <CalendarTime
+      review={review}
+      check={() => controller.repository.read(event.url)}
+      dismiss={() => setReview(undefined)}
+    />
+  );
+}
 
 export function OrganiserDetail({
   event,
@@ -386,6 +423,9 @@ export function OrganiserDetail({
   return (
     <div className="ev-detail">
       {back}
+      {live && stored && !saving && (
+        <HostCalendarTime key={JSON.stringify([event.url, event.etag])} event={event} />
+      )}
       <EventHeader
         event={event}
         own
@@ -403,7 +443,9 @@ export function OrganiserDetail({
                 Edit
               </Button>
             )}
-            {live && <AddToCalendar session={session} entries={[calendarEntry(event)]} />}
+            {live && (
+              <AddToCalendar session={session} entries={[{ ...calendarEntry(event), was: null }]} />
+            )}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button variant="outline" disabled={busy} aria-label="More actions">

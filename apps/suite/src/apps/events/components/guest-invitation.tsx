@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   EVENT_STATUS,
@@ -10,9 +11,11 @@ import {
 } from "@jeswr/solid-events";
 import { Button, EmptyState, ErrorState, LoadingSkeleton, toast } from "@jeswr/suite-ui";
 import { CalendarPlus, LockKeyhole } from "lucide-react";
+import Link from "next/link";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AddToCalendar } from "@/apps/calendar/components/add-to-calendar";
 import { entriesICal } from "@/apps/calendar/state/add-to-calendar";
+import { eventDateRange } from "@/apps/calendar/state/view";
 import { OpenWithAccount } from "@/components/open-with-account";
 import { isDemoAddress } from "@/lib/demo-pod/constants";
 import { saveBlob } from "@/lib/native/save-file";
@@ -23,7 +26,7 @@ import { hostOf } from "../lib/format";
 import { changeText, inOrganisersPod, type Receipt, readReceipt } from "../lib/invitations";
 import { calendarFileName } from "../lib/links";
 import { useSeenList } from "../state/guest-list";
-import { invitedCalendar } from "../state/own-calendar";
+import { invitedCalendar, type TimeReview } from "../state/own-calendar";
 import { useReplies } from "../state/replies";
 import { invitationFetch } from "../state/transport";
 import { EventHeader } from "./event-view";
@@ -62,7 +65,14 @@ export function GuestInvitation({
 }) {
   const fetch = useMemo(() => invitationFetch(session, url), [session, url]);
   const [state, setState] = useState<State>({ step: "loading" });
-  const read = useCallback(async () => readInvitation(fetch, eventDocumentUrl(url)), [fetch, url]);
+  const read = useCallback(
+    async () =>
+      readInvitation(
+        (input, init) => fetch(input, { ...init, cache: "no-store" }),
+        eventDocumentUrl(url),
+      ),
+    [fetch, url],
+  );
   const show = useCallback(
     (event: Invitation) => {
       setState({ step: "ready", event });
@@ -72,13 +82,10 @@ export function GuestInvitation({
   );
   /** The event as it is now, never a copy the browser kept. */
   const again = useCallback(async () => {
-    const event = await readInvitation(
-      (input, init) => fetch(input, { ...init, cache: "no-store" }),
-      eventDocumentUrl(url),
-    );
+    const event = await read();
     show(event);
     return event;
-  }, [fetch, url, show]);
+  }, [read, show]);
   const [attempt, setAttempt] = useState(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt explicitly retries the read
   useEffect(() => {
@@ -103,6 +110,7 @@ export function GuestInvitation({
         event={state.event}
         fetch={fetch}
         session={session}
+        check={read}
         again={again}
         onReplied={onReplied}
         notice={notice?.(state.event)}
@@ -130,8 +138,8 @@ export function GuestInvitation({
         title="This invitation is only for invited guests"
         body={
           session
-            ? "This account can't open it. Ask the host to invite your account ID, or sign in with the account they invited."
-            : "Sign in with the account that was invited to see it and reply."
+            ? "You don't have access. This account can't open it. Ask the host to invite your account ID, or sign in with the account they invited."
+            : "You don't have access. Sign in with the account that was invited to see it and reply."
         }
         primaryAction={session ? undefined : signIn}
       />
@@ -141,6 +149,7 @@ export function GuestInvitation({
   return (
     <section className="ev-panel ev-consent">
       <h1>This invitation is only for invited guests</h1>
+      <p>You don't have access yet.</p>
       <OpenWithAccount
         url={addresses}
         kind="invitation"
@@ -152,7 +161,9 @@ export function GuestInvitation({
           } catch (error) {
             const status = (error as { status?: number }).status;
             if (status === 401 || status === 403)
-              toast.error("The host hasn't invited this account.");
+              toast.error("The host hasn't invited this account.", {
+                description: "You don't have access.",
+              });
             throw error;
           }
         }}
@@ -166,12 +177,14 @@ function ReadyInvitation({
   fetch,
   session,
   again,
+  check,
   onReplied,
   notice,
   focus,
 }: {
   event: Invitation;
   again(): Promise<Invitation>;
+  check(): Promise<Invitation>;
   fetch: typeof globalThis.fetch;
   session: PodSession | undefined;
   onReplied: ((event: Invitation) => void) | undefined;
@@ -192,12 +205,21 @@ function ReadyInvitation({
     () => (session && !own ? invitedCalendar(session) : undefined),
     [session, own],
   );
-  // A reply reads the event again first, and what it then said is what the calendar gets.
-  const latest = useRef(event);
+  const [review, setReview] = useState<TimeReview>();
+  const pending = useRef(0);
+  const compare = useCallback((reading: Promise<TimeReview | undefined> | undefined) => {
+    const mine = ++pending.current;
+    setReview(undefined);
+    void reading?.then((found) => {
+      if (mine === pending.current) setReview(found);
+    });
+  }, []);
   useEffect(() => {
-    latest.current = event;
-    void calendar?.opened(event);
-  }, [calendar, event]);
+    compare(calendar?.opened(event));
+    return () => {
+      ++pending.current;
+    };
+  }, [calendar, event, compare]);
   const [receipt, setReceipt] = useState<Receipt>();
   useEffect(() => setReceipt(readReceipt(session?.webId, event.url)), [session, event.url]);
   const changed = changeText(receipt?.plan, event);
@@ -205,6 +227,9 @@ function ReadyInvitation({
   return (
     <div className="ev-detail">
       {notice}
+      {review && (
+        <CalendarTime review={review} check={check} dismiss={() => setReview(undefined)} />
+      )}
       {changed && event.eventStatus === EVENT_STATUS.scheduled && (
         <div className="ev-notice ev-changed" role="status">
           <strong>{changed.title}</strong>
@@ -221,7 +246,7 @@ function ReadyInvitation({
         }
         actions={
           session ? (
-            <AddToCalendar session={session} entries={[entry]} />
+            <AddToCalendar session={session} entries={[{ ...entry, was: null }]} />
           ) : (
             <Button
               variant="outline"
@@ -255,14 +280,73 @@ function ReadyInvitation({
           fetch={fetch}
           session={session}
           again={again}
-          onReply={(reply) => {
+          onReply={(reply, now) => {
             replies.add(reply);
             setReceipt(readReceipt(session?.webId, event.url));
-            void calendar?.answered(latest.current, reply.response);
-            onReplied?.(event);
+            compare(calendar?.answered(now, reply.response));
+            onReplied?.(now);
           }}
         />
       </div>
     </div>
+  );
+}
+
+export function CalendarTime({
+  review,
+  check,
+  dismiss,
+}: {
+  review: TimeReview;
+  check(): Promise<Invitation>;
+  dismiss(): void;
+}) {
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [problem, setProblem] = useState("");
+  const changed = "The invitation or your calendar changed. Open the invitation again to check.";
+  async function update() {
+    setSaving(true);
+    setProblem("");
+    try {
+      const fresh = await check();
+      if (await review.update(fresh)) setSaved(true);
+      else setProblem(changed);
+    } catch (error) {
+      const status = (error as { status?: number }).status;
+      setProblem(
+        status === 403
+          ? "You don't have access."
+          : status === 412
+            ? changed
+            : "Couldn't update the time. Try again.",
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+  if (saved)
+    return (
+      <p className="ev-notice" role="status">
+        Time updated in your calendar.
+      </p>
+    );
+  return (
+    <section className="ev-notice ev-changed" aria-label="Calendar time">
+      <strong>Your calendar has a different time.</strong>
+      <span>In your calendar · {eventDateRange(review.before)}</span>
+      <span>On the invitation · {eventDateRange(review.after)}</span>
+      <span>Only the time will change. Your notes and reminders will stay.</span>
+      {problem && <span role="alert">{problem}</span>}
+      <div className="ev-actions">
+        <Button type="button" disabled={saving} onClick={update}>
+          {saving ? "Updating…" : "Update time"}
+        </Button>
+        <Button type="button" variant="outline" disabled={saving} onClick={dismiss}>
+          Keep my time
+        </Button>
+        <Link href={review.href}>Open in Calendar</Link>
+      </div>
+    </section>
   );
 }
