@@ -1474,12 +1474,17 @@ describe("sorting without scrambling a table", () => {
   });
 
   it("sorts by several columns, keeping whole rows, the header and the total, in one undo step", async () => {
-    const f = await mount(
-      costs(
-        "What,Who,Amount,Share\nFlights,Maya,408,\nFlat,Alice,330,\nTaxi,,20,\nTrain,Maya,13.5,\nLunch,Alice,330,\nCar,Alice,95,\nTotal,,,",
-        { D2: "=C2*2", D7: "=C7*F1", C8: "=SUM(C2:C7)" },
-      ),
+    const data = costs(
+      "What,Who,Amount,Share\nFlights,Maya,408,\nFlat,Alice,330,\nTaxi,,20,\nTrain,Maya,13.5,\nLunch,Alice,330,\nCar,Alice,95,\nTotal,,,",
+      { D2: "=C2*2", D7: "=C7*F1", C8: "=SUM(C2:C7)" },
     );
+    // Numbers as a template saves them, without a type: 95 used to come after 330.
+    const { cellData } = (data as unknown as IWorkbookData).sheets.data as {
+      cellData: Record<number, Record<number, ICellData>>;
+    };
+    for (const row of Object.values(cellData))
+      if (Number(row[2]?.v)) row[2] = { v: Number(row[2]?.v) };
+    const f = await mount(data);
     try {
       const before = f.engine.exportCsv();
       select(f, "B2");
