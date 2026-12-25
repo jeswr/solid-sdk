@@ -56,10 +56,9 @@ test("fills in a new task or event from a message, with the way back to it", asy
     await menu(page);
     await page.getByRole("menuitem", { name: item, exact: true }).click();
     await expect(page).toHaveURL((url) => url.pathname === path);
-    const form = path.startsWith("/tasks") ? page.getByRole("dialog") : page.getByRole("main");
-    const title = form.getByRole("textbox", { name: /^(?:Task name|Title)/ }).first();
+    const title = page.getByRole("textbox", { name: /^(?:Task title|Title)/ }).first();
     await expect(title).toHaveValue(/aturday at the garden/);
-    await expect(form.getByRole("textbox", { name: /^Description/ })).toHaveValue(
+    await expect(page.getByRole("textbox", { name: /^Description/ })).toHaveValue(
       `From this email: ${back}`,
     );
   }
