@@ -20,6 +20,7 @@ import {
 } from "@jeswr/agent-model-gateway";
 import type { TaskContext } from "./instrumentation.js";
 import { scrubLog } from "./logging.js";
+import { createProgressWriter } from "./progress.js";
 import { checkedProposalResult } from "./proposal-results.js";
 import { checkRememberFact, MAX_REMEMBER_FACT_LENGTH, rememberClaim } from "./remember-command.js";
 import type { ConversationReply, ProposalResult, ProposalResults } from "./types.js";
@@ -179,6 +180,8 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
     return current;
   };
   const spent = (key: string, at: number) => (budget(key, at)?.count ?? 0) >= MAX_ATTEMPTS;
+  const progress = createProgressWriter(o);
+  let cleared = false;
   /** Conversations checked in this process, for the order of unchanged ones. */
   let checks = 0;
   /** Conversations with nothing left to do, by container URL. */
@@ -305,6 +308,8 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
     giveUp?: AuditRecord;
     /** Set when the owner turn's budget is spent: it is read again once the budget is renewed. */
     spent?: boolean;
+    /** What the owner sees meanwhile. */
+    progress?: ReturnType<typeof progress.follow>;
   }
   /**
    * Answer the owner turn `request`, the newest kept turn of `numbered`. True when nothing is
@@ -404,8 +409,13 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
           })),
           ...(files.length && { files }),
         };
+        const follow = progress.follow(turn.id);
+        attempt.progress = follow;
         try {
-          generated = await o.converse(input, o.proposerContext);
+          generated = await o.converse(input, {
+            ...o.proposerContext,
+            onProgress: (doing) => follow.report(doing),
+          });
         } catch (error) {
           // A failed model call writes no turn and no partial result; its counters are audited.
           if (!(error instanceof GatewayError)) throw error;
@@ -502,6 +512,10 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
      */
     async pass(): Promise<void> {
       const observed = o.now();
+      if (!cleared) {
+        cleared = true;
+        await progress.clear();
+      }
       const newestFirst = (a: { at?: number }, b: { at?: number }) =>
         (b.at ?? Number.MIN_SAFE_INTEGER) - (a.at ?? Number.MIN_SAFE_INTEGER);
       // Only settled conversations are unchanged, so `memo` is set for both.
@@ -543,6 +557,9 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
           settled.delete(url);
           if (await giveUp(attempt, "Conversation pass failed; left for the next pass"))
             settled.set(url, { ...seen, newest: Number.NaN });
+        } finally {
+          // Only now: until then the reply so far stands in for the one being saved.
+          await attempt.progress?.finish();
         }
       }
     },

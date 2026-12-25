@@ -6,6 +6,7 @@ export { ORIGINS } from "./transport.js";
 export {
   type ConversationFile,
   type ConversationInput,
+  type ConversationProgress,
   type Gateway,
   GatewayError,
   type GatewayFailure,

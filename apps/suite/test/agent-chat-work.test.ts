@@ -8,6 +8,7 @@ import {
 } from "@jeswr/agent-model";
 import { exampleRecords } from "@jeswr/agent-model/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { DraftFile } from "../src/apps/agent/lib/attachments";
 import {
   asChange,
   backInBox,
@@ -111,13 +112,25 @@ describe("what is being written in a conversation", () => {
     expect(turnTime({ ...state, saved }, now)).toBe("2026-12-24T09:00:00.006Z");
     expect(Date.parse(turnTime(state))).toBeGreaterThan(Date.now() - 60_000);
   });
+  it("puts files back once, in front of others that wait", () => {
+    const [garden, plan] = ["garden", "plan"].map((key) => ({ key, name: `${key}.png` })) as [
+      DraftFile,
+      DraftFile,
+    ];
+    const box = { text: "", files: [plan], pending: [], saved: [] };
+    const back = takenBack(box, "", undefined, [garden]);
+    expect(back).toEqual({ text: "", about: undefined, files: [garden, plan] });
+    expect(takenBack({ ...box, ...back }, "", undefined, [garden]).files).toEqual([garden, plan]);
+    // A message without words leaves those in the box as they are.
+    expect(takenBack({ ...box, text: "Yes" }, "", undefined, [garden]).text).toBe("Yes");
+  });
   it("keeps typed words when a change is asked for, or a message comes back", () => {
     expect(asChange("make it shorter")).toBe("Change: make it shorter");
     expect(asChange("Change: make it shorter")).toBe("Change: make it shorter");
     expect(withoutChange("Change: make it shorter")).toBe("make it shorter");
     expect(backInBox("First", " ")).toBe("First");
     expect(backInBox("First", "Second")).toBe("First\n\nSecond");
-    const box = { pending: [], saved: [] };
+    const box = { files: [], pending: [], saved: [] };
     const one = { id: "one" } as ActionProposal;
     const two = { id: "two" } as ActionProposal;
     // With nothing else written, the message brings its own request, or none.
@@ -125,12 +138,14 @@ describe("what is being written in a conversation", () => {
       expect(takenBack({ ...box, text, about: two }, "Hi", one)).toEqual({
         text: "Hi",
         about: one,
+        files: [],
       });
       expect(takenBack({ ...box, text, about: two }, "Hi", undefined).about).toBeUndefined();
     }
     expect(takenBack({ ...box, text: "Yes", about: two }, "Hi", one)).toEqual({
       text: "Hi\n\nYes",
       about: two,
+      files: [],
     });
     expect(takenBack({ ...box, text: "Yes" }, "Hi", one).about).toBe(one);
     // Asked for twice, it is there once.

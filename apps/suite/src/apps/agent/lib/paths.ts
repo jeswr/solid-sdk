@@ -86,6 +86,8 @@ export function agentPaths(workspace: string) {
     // Archive controls live apart from control/, so authority reads never page through them.
     archive: at("archive/"),
     heartbeat: at("control/heartbeat.ttl"),
+    /** What the agent is doing for the message it is answering. */
+    progress: at("progress.ttl"),
     outbox: at("outbox/"),
     audit: at("audit/"),
     auditChain: at("audit/chain.ttl"),

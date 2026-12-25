@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import type { ActionProposal, ConversationTurn } from "@jeswr/agent-model";
+import type { DraftFile } from "./attachments";
 import type { TurnAttempt } from "./conversation";
 
 /** A message on its way to the pod. */
@@ -11,9 +12,12 @@ export interface PendingTurn extends TurnAttempt {
   failed: boolean;
   /** The request it is about, such as the draft it changes. */
   about?: ActionProposal | undefined;
+  files?: readonly DraftFile[] | undefined;
 }
 export interface ChatState {
   text: string;
+  /** The pictures and files that go with it. */
+  files: readonly DraftFile[];
   about?: ActionProposal | undefined;
   pending: readonly PendingTurn[];
   /** Messages saved from here, shown until the pod's own listing holds them. */
@@ -39,7 +43,7 @@ export interface ChatWork {
 }
 
 export function createChatWork(slug?: string): ChatWork {
-  let state: ChatState = { text: "", pending: [], saved: [] };
+  let state: ChatState = { text: "", files: [], pending: [], saved: [] };
   let tail = Promise.resolve();
   const listeners = new Set<() => void>();
   return {
@@ -107,12 +111,14 @@ export const takeFocusNew = (session: object) => refocus.delete(session);
 
 /** The box with an earlier message in it. What it was about comes along, unless other words wait. */
 export function takenBack(
-  { text, about }: ChatState,
+  { text, about, files }: ChatState,
   words: string,
   request: ActionProposal | undefined,
-): Pick<ChatState, "text" | "about"> {
-  if (!withoutChange(text).trim()) return { text: words, about: request };
-  return { text: backInBox(words, text), about: about ?? request };
+  brought: readonly DraftFile[] = [],
+): Pick<ChatState, "text" | "about" | "files"> {
+  const all = [...brought, ...files.filter(({ key }) => !brought.some((file) => file.key === key))];
+  if (!withoutChange(text).trim()) return { text: words, about: request, files: all };
+  return { text: backInBox(words, text), about: about ?? request, files: all };
 }
 
 /** The time to save a message under: later than any other from here, so each can be told apart. */
@@ -132,5 +138,6 @@ export const withoutChange = (text: string) => text.replace(CHANGE, "");
 /** Put a message back in the box, once, above anything written since. */
 export const backInBox = (words: string, text: string) => {
   if (!text.trim()) return words;
+  if (!words.trim()) return text;
   return text === words || text.startsWith(`${words}\n\n`) ? text : `${words}\n\n${text}`;
 };

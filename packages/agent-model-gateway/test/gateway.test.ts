@@ -18,6 +18,7 @@ import {
   type GatewayOptions,
   ORIGINS,
 } from "../src/index.js";
+import { textSoFar } from "../src/progress.js";
 import { fakeFetch } from "../src/testing.js";
 import { REPLY_TEXT_LIMIT } from "../src/types.js";
 
@@ -1370,6 +1371,65 @@ describe("Proposer conversation input", () => {
     );
     expect(r?.reply).toBe("First");
     expect(r?.calls).toHaveLength(1);
+  });
+  describe("while the answer is on its way", () => {
+    const stream = (event: object) => ({ type: "stream_event", event });
+    const start = (name: string) =>
+      stream({ type: "content_block_start", content_block: { type: "tool_use", name } });
+    const part = (partialJson: string) =>
+      stream({
+        type: "content_block_delta",
+        delta: { type: "input_json_delta", partial_json: partialJson },
+      });
+    it("shows what an Anthropic model does, and its reply as it is written", async () => {
+      sdk.query.mockImplementation(async function* () {
+        yield stream({ type: "content_block_start", content_block: { type: "thinking" } });
+        yield stream({ type: "content_block_start" });
+        yield start("mcp__gateway__pod_search");
+        yield part('{"query":"text');
+        yield start("mcp__gateway__unknown");
+        yield start("mcp__gateway__reply");
+        for (const json of ['{"te', 'xt": " ', "Hel", 'lo \\"you\\', '" \\ud83d', "\\ude00", '"}'])
+          yield part(json);
+        yield stream({ type: "content_block_delta", delta: { type: "input_json_delta" } });
+        yield stream({ type: "content_block_delta", delta: { type: "thinking_delta" } });
+        const reply = sdk.tool.mock.results.map((r) => r.value).find((t) => t.name === "reply");
+        await reply.handler({ text: "Hello" });
+        yield assistant("msg-1");
+        yield success;
+      });
+      const { gateway } = setup({ provider: "anthropic" });
+      const onProgress = vi.fn();
+      await gateway.proposer.converse?.(input(), { ...context(), onProgress });
+      const text = (words: string) => ({ step: "writing", text: words });
+      expect(onProgress.mock.calls.map(([progress]) => progress)).toEqual([
+        { step: "looking" },
+        { step: "writing" },
+        text(" Hel"),
+        text(" Hel" + 'lo "you'),
+        text(' Hello "you" '),
+        text(' Hello "you" \u{1f600}'),
+        text(' Hello "you" \u{1f600}'),
+        text(' Hello "you" \u{1f600}'),
+      ]);
+      expect(sdk.query.mock.calls[0]?.[0].options.env).toMatchObject({
+        CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING: "1",
+      });
+    });
+    it("shows what an OpenAI model does, a step at a time", async () => {
+      const s = setup({}, [
+        response([call("memory_recall", { query: "tea" })]),
+        response([call("reply", { text: "Hi" })]),
+        response(),
+      ]);
+      const onProgress = vi.fn();
+      await s.gateway.proposer.converse?.(input(), { ...context(), onProgress });
+      expect(onProgress.mock.calls).toEqual([[{ step: "remembering" }], [{ step: "writing" }]]);
+    });
+    it("shows nothing of what is not a reply yet", () => {
+      for (const json of ["", "{", '{"other":"x', '{"text": 1', '{"text":"\t'])
+        expect(textSoFar(json)).toBeUndefined();
+    });
   });
   describe("with pictures and files", () => {
     const png = new Uint8Array([1, 2, 3]);

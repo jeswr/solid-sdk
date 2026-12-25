@@ -62,7 +62,7 @@ export function createAgentClient(options: {
   };
   const write = async (
     url: string,
-    body: string,
+    body: string | Blob,
     contentType: string,
     condition: Record<string, string>,
   ) => {
@@ -125,7 +125,15 @@ export function createAgentClient(options: {
         verified: "unchecked",
       };
     },
-    create: (url: string, body: string, contentType = "text/turtle") =>
+    /** What is stored there, if it is no longer than `limit`. */
+    async bytes(url: string, limit: number): Promise<Uint8Array<ArrayBuffer>> {
+      const response = await scoped(check(url), { headers: { accept: "*/*" } });
+      if (!response.ok) throw new AgentReadError(response.status);
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      if (bytes.byteLength > limit) throw new Error("This file is too large");
+      return bytes;
+    },
+    create: (url: string, body: string | Blob, contentType = "text/turtle") =>
       write(url, body, contentType, { "if-none-match": "*" }),
     createContainer: (url: string) =>
       write(url, "", "text/turtle", {

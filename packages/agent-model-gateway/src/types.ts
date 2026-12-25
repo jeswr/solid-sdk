@@ -48,6 +48,12 @@ export class GatewayError extends Error {
     this.name = "GatewayError";
   }
 }
+/** What the model is doing for the owner right now, to show while they wait. */
+export interface ConversationProgress {
+  readonly step: "looking" | "remembering" | "proposing" | "writing";
+  /** The reply as far as it is written. What is sent in the end may differ. */
+  readonly text?: string;
+}
 export interface ProposerContext {
   readonly pod: PodPort;
   readonly memoryRecall: (query: string) => Promise<unknown>;
@@ -58,6 +64,8 @@ export interface ProposerContext {
    * `propose` tool, so it cannot claim to have proposed something nobody can approve.
    */
   readonly proposals?: false;
+  /** Conversations only. Called often: it must return at once, and never throw. */
+  readonly onProgress?: (progress: ConversationProgress) => void;
 }
 export interface GatewayOptions {
   readonly provider: Provider;

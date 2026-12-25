@@ -443,6 +443,69 @@ it("bounds the context to the last 20 kept turns, each earlier one shortened", a
   expect(input.turns.at(-1)?.text).toBe(`latest ${"y".repeat(5000)}`);
 });
 
+describe("showing what the agent is doing", () => {
+  const Progress = `${ROOT}agent/progress.ttl`;
+  const shown = (h: ReturnType<typeof harness>) => h.pod.resources.get(Progress)?.body ?? "";
+  it("shows it while the owner waits, and leaves nothing behind", async () => {
+    const h = harness();
+    await h.workspace.progress({ turn: `${OTHER}4.ttl`, step: "writing", text: "Left behind" });
+    const turn = await h.turn(0, "How is my week?");
+    const seen: string[] = [];
+    h.converse.mockImplementation(async (_, { onProgress }) => {
+      seen.push(shown(h));
+      onProgress?.({ step: "looking" });
+      await vi.waitFor(() => expect(shown(h)).toContain("looking"));
+      seen.push(shown(h));
+      // Only the newest is worth writing.
+      onProgress?.({ step: "writing" });
+      onProgress?.({ step: "writing", text: "You have two" });
+      await vi.waitFor(() => expect(shown(h)).toContain("You have two"), 3000);
+      onProgress?.({ step: "writing", text: "You have two meetings" });
+      return { reply: "You have two meetings.", proposals: [], calls: [] };
+    });
+    const w = watcher(h);
+    await w.pass();
+    expect(seen[0]).not.toContain("Left behind");
+    expect(seen[1]).toContain(turn.id);
+    expect((await h.turns()).at(-1)?.text).toBe("You have two meetings.");
+    expect(shown(h)).toContain("Progress");
+    expect(shown(h)).not.toMatch(/answering|two/);
+    const writes = () => h.pod.requests.filter(({ url }) => url === Progress).length;
+    const before = writes();
+    // A stream that is still running after the answer shows nothing more.
+    h.converse.mock.calls[0]?.[1].onProgress?.({ step: "writing", text: "Late" });
+    await w.pass();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(writes()).toBe(before);
+  });
+  it("shows nothing once the agent is stopped, and answers all the same when it can't", async () => {
+    const h = harness();
+    await h.turn(0, "Hello");
+    const progress = vi.spyOn(h.workspace, "progress");
+    let running = true;
+    h.converse.mockImplementationOnce(async (_, { onProgress }) => {
+      running = false;
+      onProgress?.({ step: "looking" });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return { reply: "Hello.", proposals: [], calls: [] };
+    });
+    const w = watcher(h, { running: async () => running });
+    await w.pass();
+    expect(progress.mock.calls).toEqual([[]]);
+    running = true;
+    progress.mockRejectedValue(new Error("Pod write failed"));
+    await h.turn(1, "And now?");
+    h.converse.mockImplementationOnce(async (_, { onProgress }) => {
+      onProgress?.({ step: "looking" });
+      await vi.waitFor(() => expect(progress.mock.calls.length).toBeGreaterThan(1));
+      return { reply: "Here.", proposals: [], calls: [] };
+    });
+    w.invalidate();
+    await w.pass();
+    expect((await h.turns()).at(-1)?.text).toBe("Here.");
+  });
+});
+
 describe("pictures and files in a message", () => {
   const Png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
   const bytes = (start: number[], size = start.length) => {

@@ -126,6 +126,8 @@ agent:agreedEvent rdfs:comment "The schema:Event (meeting slot) fixed by the agr
     rdfs:label "agreedEvent".
 agent:amount rdfs:comment "Declared spend, represented by a value and currency.";
     rdfs:label "amount".
+agent:answering rdfs:comment "The owner's conversation turn that the agent is working on an answer to.";
+    rdfs:label "answering".
 agent:appliedControl rdfs:comment "Newest control statement for an account that the agent had read when it wrote a heartbeat.";
     rdfs:label "appliedControl".
 agent:approval rdfs:comment "The owner approval relied on.";
@@ -372,6 +374,8 @@ agent:organisation rdfs:comment "Organisation label associated with an account."
     rdfs:label "organisation".
 agent:outcome rdfs:comment "The outcome recorded on a receipt (sent / rejected / failed).";
     rdfs:label "outcome".
+agent:partialReply rdfs:comment "The reply as far as it is written. It is not a conversation turn and may still change.";
+    rdfs:label "partialReply".
 agent:parameters rdfs:comment "Consequential action parameters as bounded canonical JSON.";
     rdfs:label "parameters".
 agent:perDay rdfs:comment "Maximum transmissions per day.";
@@ -446,6 +450,8 @@ agent:statement rdfs:comment "The representation statement relied on.";
     rdfs:label "statement".
 agent:status rdfs:comment "Transmission state: attempting, sent, not-sent, uncertain or refused.";
     rdfs:label "status".
+agent:step rdfs:comment "What the agent is doing now for the turn it is answering: looking, remembering, proposing or writing.";
+    rdfs:label "step".
 agent:structuredPart rdfs:comment "Ordered extracted structured data, represented as a sequence of rdf:JSON literals.";
     rdfs:label "structuredPart".
 agent:structuredPayload rdfs:comment "Whether a binding can carry a structured agent envelope.";

@@ -1,8 +1,11 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+import { serialize } from "@jeswr/rdf-serialize";
 import { expect, type Page, test } from "@playwright/test";
+import { Store } from "n3";
 import { isLoaded } from "../../src/apps/agent/lib/client";
+import { AGENT, metadataNode } from "../../src/apps/agent/lib/paths";
 import {
   loadedRecords,
   readApprovals,
@@ -55,6 +58,49 @@ test("a daemon's reply shows within two seconds of arriving, and read state pers
   const welcome = conversationRow(page, "Plan my week");
   await expect(welcome).toBeVisible();
   await expect(welcome.getByRole("img", { name: "Unread conversation" })).toHaveCount(0);
+});
+test("an answer can be read while it is being written", async ({ page }, info) => {
+  await openAgent(page, "chat/c/welcome");
+  const daemon = daemonDouble(page);
+  const composer = page.getByRole("textbox", { name: "Message your agent" });
+  await composer.fill("How is my week?");
+  await composer.press("Enter");
+  const log = page.getByRole("log");
+  await expect(page.getByRole("status", { name: "Your agent is thinking" })).toBeVisible();
+  const [turn] = loadedRecords(await readTurns(daemon.client, "welcome"));
+  const show = async (step: string, text?: string, answering = turn?.id as string) => {
+    const store = new Store();
+    const node = metadataNode(store, daemon.client.paths.progress);
+    node.setIri(`${AGENT}answering`, answering);
+    node.setText(`${AGENT}step`, step);
+    node.setText(`${AGENT}partialReply`, text);
+    const body = await serialize([...store], { format: "text/turtle" });
+    const url = daemon.client.paths.progress;
+    await page.evaluate(
+      ([address, turtle]) =>
+        window.__suiteDemoPod?.fetch(address as string, {
+          method: "PUT",
+          headers: { "content-type": "text/turtle" },
+          body: turtle as string,
+        }),
+      [url, body],
+    );
+  };
+  // What it did for an earlier message is not about this one.
+  await show("writing", "An old answer", `${daemon.client.paths.conversations}welcome/0.ttl`);
+  await show("looking");
+  await expect(log.getByText("Looking through your pod")).toBeVisible();
+  await expect(log.getByText("An old answer")).toHaveCount(0);
+  await agentScreenshot(page, info, "answer-looking");
+  await show("writing", "You have two");
+  await expect(log.getByText("You have two", { exact: true })).toBeVisible();
+  await show("writing", "You have two meetings on Monday, and the rest of the week is free.");
+  await expect(log.getByText("You have two meetings on Monday")).toBeInViewport();
+  await agentScreenshot(page, info, "answer-writing");
+  expect(await daemon.answerOwnerTurn("welcome")).toBe(true);
+  await expect(log.getByText("I have read your message.")).toBeVisible();
+  // What was shown on the way gives its place to the answer.
+  await expect(log.getByText("You have two meetings on Monday")).toHaveCount(0);
 });
 test("inline proposal uses the signed P2 path and Change focuses the composer", async ({
   page,

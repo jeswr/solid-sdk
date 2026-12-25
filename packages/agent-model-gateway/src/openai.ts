@@ -1,9 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { z } from "zod";
 import { openaiContent, type Prompt } from "./files.js";
+import { stepOf } from "./progress.js";
 import { executeTool, type Tool } from "./tools.js";
 import { type Configuration, transport } from "./transport.js";
-import type { GatewayOptions, ModelCall } from "./types.js";
+import type { GatewayOptions, ModelCall, ProposerContext } from "./types.js";
 
 const item = z.discriminatedUnion("type", [
   z
@@ -32,6 +33,7 @@ export async function openaiPropose(
   tools: Tool[],
   calls: ModelCall[],
   provenance: Map<string, string>,
+  onProgress?: ProposerContext["onProgress"],
 ) {
   const request = transport(options, config);
   const input: unknown[] = [{ role: "user", content: openaiContent(prompt) }];
@@ -61,6 +63,8 @@ export async function openaiPropose(
     if (toolCalls.length === 0) return;
     input.push(...response.output);
     for (const call of toolCalls) {
+      const progress = onProgress && stepOf(call.name);
+      if (progress) onProgress(progress);
       const args: unknown = JSON.parse(call.arguments);
       const result = await executeTool(tools, call.name, args);
       if (call.name === "propose") {

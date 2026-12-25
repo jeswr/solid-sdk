@@ -8,6 +8,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { z } from "zod";
 import { anthropicPrompt, type Prompt } from "./files.js";
+import { followStream } from "./progress.js";
 import type { Tool } from "./tools.js";
 import {
   anthropicInputTokens,
@@ -17,7 +18,13 @@ import {
   type Usage,
   usageSchema,
 } from "./transport.js";
-import { GatewayError, type GatewayFailure, type GatewayOptions, type ModelCall } from "./types.js";
+import {
+  GatewayError,
+  type GatewayFailure,
+  type GatewayOptions,
+  type ModelCall,
+  type ProposerContext,
+} from "./types.js";
 
 /** SDK error categories the owner can act on; every other one is `unavailable`. */
 const failures = new Map<unknown, GatewayFailure>([
@@ -51,6 +58,7 @@ export async function anthropicPropose(
   tools: Tool[],
   calls: ModelCall[],
   provenance: Map<string, string>,
+  onProgress?: ProposerContext["onProgress"],
 ) {
   const now = options.now ?? Date.now;
   const start = now();
@@ -93,6 +101,7 @@ export async function anthropicPropose(
       usage: Usage;
     };
     const seen = new Map<string, Entry>();
+    const follow = onProgress && followStream(onProgress);
     let streaming: Entry | undefined;
     let timing: Entry | undefined;
     function entryFor(id: string, usage: Usage): Entry {
@@ -173,6 +182,8 @@ export async function anthropicPropose(
             ANTHROPIC_BASE_URL: config.origin,
             CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(config.maxTokens),
             CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+            // Otherwise a reply is held back until the whole of it is written.
+            ...(follow && { CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING: "1" }),
             DISABLE_AUTOUPDATER: "1",
             DISABLE_TELEMETRY: "1",
             DISABLE_ERROR_REPORTING: "1",
@@ -194,6 +205,7 @@ export async function anthropicPropose(
           }
         }
         if (event.type === "stream_event") {
+          follow?.(event.event);
           if (event.event.type === "message_start") {
             const message = assistant.pick({ id: true, usage: true }).parse(event.event.message);
             streaming = entryFor(message.id, message.usage);

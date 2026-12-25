@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Claude Opus 5.5 (L2 S1)
 // AUTHORED-BY Claude Opus 5.6
+
 import {
   type Account,
   type ActionProposal,
@@ -13,6 +14,7 @@ import {
   MAX_ATTACHMENT_BYTES,
   recordToTurtle,
 } from "@jeswr/agent-model";
+import type { ConversationProgress } from "@jeswr/agent-model-gateway";
 import { buildOwnerOnlyAclTurtle, messageSlug } from "@jeswr/agentic-legacy-bridge";
 import { parseRdf } from "@jeswr/fetch-rdf";
 import type { PodAuth } from "@jeswr/pod-auth";
@@ -45,6 +47,7 @@ const MEMORY_CONTAINERS = ["memory/", "memory/pending/"];
 const DESCRIPTORS = "descriptors/";
 const AGENT_DESCRIPTOR = `${DESCRIPTORS}agent.ttl`;
 const HEARTBEAT = "control/heartbeat.ttl";
+const PROGRESS = "progress.ttl";
 /** Listing bounds for the conversation watcher (bytes per page, members kept). */
 const LISTING_BYTES = 1024 * 1024;
 const MAX_LISTED = 4096;
@@ -265,9 +268,15 @@ export class PodWorkspace {
   async initialize(): Promise<void> {
     const reserved = new Set([
       new URL(this.index).href,
-      ...["", ...CONTAINERS, ...MEMORY_CONTAINERS, DESCRIPTORS, AGENT_DESCRIPTOR, HEARTBEAT].map(
-        (path) => this.url(path).replace(/\/$/, ""),
-      ),
+      ...[
+        "",
+        ...CONTAINERS,
+        ...MEMORY_CONTAINERS,
+        DESCRIPTORS,
+        AGENT_DESCRIPTOR,
+        HEARTBEAT,
+        PROGRESS,
+      ].map((path) => this.url(path).replace(/\/$/, "")),
     ]);
     // The first nonempty write locks the workspace, before any inbox or audit content.
     await this.ownerOnlyContainer(this.url(""), reserved);
@@ -480,6 +489,18 @@ export class PodWorkspace {
     resource.text("http://www.w3.org/ns/prov#generatedAtTime", at.toISOString());
     resource.text(`${AGENT}state`, state);
     for (const control of applied) resource.iris(`${AGENT}appliedControl`).add(control);
+    await this.put(resource.value, await turtle(store));
+  }
+  /** What the agent is doing for the owner turn it answers now; nothing at all without one. */
+  async progress(now?: ConversationProgress & { readonly turn: string }): Promise<void> {
+    const store = new Store();
+    const resource = node(store, this.url(PROGRESS));
+    resource.iri(`${RDF}type`, `${AGENT}Progress`);
+    if (now) {
+      resource.iri(`${AGENT}answering`, now.turn);
+      resource.text(`${AGENT}step`, now.step);
+      if (now.text) resource.text(`${AGENT}partialReply`, now.text);
+    }
     await this.put(resource.value, await turtle(store));
   }
   private async register(reserved: ReadonlySet<string>) {

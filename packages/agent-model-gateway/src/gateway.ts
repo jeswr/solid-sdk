@@ -71,9 +71,18 @@ export function createGateway(options: GatewayOptions): Gateway {
       const tools = [...proposerTools(ctx, proposals), ...extra];
       const prompt = { text: dataBlock(data), media };
       const instructions = `${base}\n${ctx.instructions}`;
-      if (config.provider === "anthropic")
-        await anthropicPropose(settings, config, prompt, instructions, tools, calls, provenance);
-      else await openaiPropose(settings, config, prompt, instructions, tools, calls, provenance);
+      const args = [
+        settings,
+        config,
+        prompt,
+        instructions,
+        tools,
+        calls,
+        provenance,
+        ctx.onProgress,
+      ] as const;
+      if (config.provider === "anthropic") await anthropicPropose(...args);
+      else await openaiPropose(...args);
       return {
         proposals: proposals.map((proposal) => {
           const source = provenance.get(proposal.id);
