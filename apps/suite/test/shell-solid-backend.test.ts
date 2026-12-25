@@ -8,6 +8,8 @@ import {
   IssuerNotAuthorizedError,
   type PodAuth,
   type PodAuthOptions,
+  ProviderNotIdentifiedError,
+  UnboundTokenError,
 } from "@jeswr/pod-auth";
 import { type AccountManager, UnknownAccountError } from "@jeswr/pod-auth/accounts";
 import { NotALoginAddressError, type resolveLoginTarget } from "@jeswr/pod-auth/directory";
@@ -2113,6 +2115,9 @@ describe("Solid shell over the account manager", () => {
 
   it.each([
     [new IssuerNotAuthorizedError(alice.webId, alice.issuer), "issuer-not-authorized"],
+    [new ProviderNotIdentifiedError(alice.issuer, "missing"), "provider-unconfirmed"],
+    [new ProviderNotIdentifiedError(alice.issuer, "different"), "provider-mismatch"],
+    [new UnboundTokenError(alice.issuer), "provider-unsupported"],
     [new AmbiguousIssuerError(), "ambiguous-issuer"],
     [new DOMException("cancel", "AbortError"), "cancelled"],
     // Pressing Cancel on the provider's own page used to read as "We couldn't sign you in".

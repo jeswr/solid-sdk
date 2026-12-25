@@ -65,8 +65,8 @@ function looksLikeIri(value: string): boolean {
   return /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(value);
 }
 
-/** Resolve a (possibly relative) credential type to an absolute IRI. */
-function typeIri(type: string): string {
+/** Resolve a (possibly relative) credential type to an absolute IRI. Package-internal. */
+export function typeIri(type: string): string {
   if (type === "VerifiableCredential") return VC_CREDENTIAL;
   // Preserve the signed pre-image of historical bare type names.
   if (type === "AgentAuthorizationCredential") return `${LEGACY_SVC_NS}${type}`;
@@ -603,8 +603,12 @@ export function buildAgentAuthorizationCredential(auth: AgentAuthorization): Cre
  *  - each base-free IRI is absolute or a fragment reference;
  *  - the base-free graph, with each `#x` read against a fresh sentinel base, is
  *    exactly the graph read against that base (nothing merged or dropped).
+ * Issue and verify both apply it, so a digest never vouches for such content.
  */
-async function refuseNonFragmentRelativeIris(content: string, contentType: string): Promise<void> {
+export async function refuseNonFragmentRelativeIris(
+  content: string,
+  contentType: string,
+): Promise<void> {
   const refuse = (): never => {
     throw new Error(
       "@jeswr/solid-vc: refusing to bind policyContent with a relative IRI other than a fragment " +

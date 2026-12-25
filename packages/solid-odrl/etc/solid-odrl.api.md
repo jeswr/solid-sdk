@@ -356,6 +356,7 @@ export function policyFromRdf(dataset: DatasetCore, options?: PolicyReadOptions)
 // @public
 export interface PolicyReadOptions {
     readonly allowedActionIris?: readonly string[];
+    readonly handledTerms?: readonly string[];
 }
 
 // @public
@@ -435,7 +436,7 @@ export interface RequestContext {
 }
 
 // @public
-export function requestContextFromA2AIntent(intent: A2AIntentLike, attributes?: RequestContext["attributes"]): RequestContext;
+export function requestContextFromA2AIntent(intent: A2AIntentLike, attributes?: RequestContext["attributes"]): RequestContext | undefined;
 
 // @public
 export function requestContextFromWac(agent: string | undefined, mode: AclMode, target: string, attributes?: RequestContext["attributes"]): RequestContext;

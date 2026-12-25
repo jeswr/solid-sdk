@@ -2,10 +2,10 @@
 // AUTHORED-BY Claude Opus 5.6
 import { extractMediaType, fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, createPodScopedFetch } from "@jeswr/guarded-fetch";
+import { containedResources } from "@jeswr/ldp-container";
 import { currentFolderIri, currentFolderNames } from "@jeswr/pod-connectors/mail";
 import { parseMailbox } from "@jeswr/solid-mail";
 import type { DatasetCore, Quad } from "@rdfjs/types";
-import { ContainerDataset } from "@solid/object";
 import { DataFactory, Store } from "n3";
 import { mapConcurrent } from "@/lib/parallel";
 import { type KeptDocument, KeptDocuments, type Listed } from "./kept.js";
@@ -176,8 +176,7 @@ export class MailStore {
   /** What a container's listing says about its documents. */
   private async describe(url: string): Promise<Listed[]> {
     const { dataset } = await fetchRdf(url, { fetch: this.fetch });
-    const container = new ContainerDataset(dataset, DataFactory).container;
-    return [...(container?.contains ?? [])].map((child) => ({
+    return containedResources(dataset, url).map((child) => ({
       url: child.value,
       modified: child.modified,
       size: child.size,
@@ -336,8 +335,7 @@ export class MailStore {
       if (!spare) throw error;
       return spare;
     }
-    const container = new ContainerDataset(dataset, DataFactory).container;
-    const children = [...(container?.contains ?? [])].map((resource) => resource.value);
+    const children = containedResources(dataset, url).map((resource) => resource.value);
     if (!url.endsWith("/folders/")) return children;
     const listed = new Set(children);
     const older = new Map<string, { url: string; both: boolean }>();

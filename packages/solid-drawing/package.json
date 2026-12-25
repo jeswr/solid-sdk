@@ -77,7 +77,7 @@
     "@types/n3": "^1.26.1",
     "@types/node": "^20",
     "typescript": "^5",
-    "vitest": "^3.2.6",
+    "vitest": "^4.1.12",
     "@jeswr/rdf-engine": "workspace:*",
     "@jeswr/concord-models": "workspace:*",
     "@jeswr/federation-codegen": "workspace:*"

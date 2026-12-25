@@ -3,12 +3,13 @@
 // AUTHORED-BY Claude Opus 5.5
 import { parseRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { normalizePodBase, refuseRedirects } from "@jeswr/guarded-fetch";
+import { containedResources } from "@jeswr/ldp-container";
 import { documentSubject, type Revision } from "@jeswr/solid-docs/document";
 import { isDirectChild, toSlug } from "@jeswr/solid-docs/layout";
 import { DOCUMENT_CLASS, NS, PREFIXES } from "@jeswr/solid-docs/vocab";
 import { wacAllowOf } from "@jeswr/storage-client";
 import { NamedNodeAs, NamedNodeFrom, SetFrom } from "@rdfjs/wrapper";
-import { AclResource, Container, ContainerDataset } from "@solid/object";
+import { AclResource, Container } from "@solid/object";
 import { DataFactory, Store } from "n3";
 import { mapConcurrent } from "../../../../lib/parallel";
 import { wacView } from "../../../../lib/wac-view";
@@ -199,15 +200,15 @@ export class NotesStore {
     this.known ??= this.loadCopies();
     const known = await this.known;
     const container = this.containers[location];
-    let listing: ContainerDataset;
+    let listing: ReturnType<typeof containedResources>;
     try {
       const { dataset } = await readRdf(container, this.fetchImpl);
-      listing = new ContainerDataset(dataset, DataFactory);
+      listing = containedResources(dataset, container);
     } catch (error) {
       if (error instanceof RdfFetchError && error.status === 404) return [];
       throw error;
     }
-    const children = [...(listing.container?.contains ?? [])].filter(
+    const children = listing.filter(
       (resource) => isDirectChild(resource.id, container) && !resource.isContainer,
     );
     const settled = Date.now() - SETTLED_MS;

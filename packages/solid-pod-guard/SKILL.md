@@ -111,10 +111,15 @@ of your credential shapes).
   loopback addresses to the DNS-pinned profile fetch. With only loopback issuers
   trusted, the verifier downgrades its WebID-to-issuer check to a warning. The
   guard answers 503 if the flag is set with any non-loopback trusted issuer.
-- `MYAPP_TRUST_FORWARDED_HEADERS=1` (auto-on under `VERCEL=1`) — REQUIRED
-  behind a TLS-terminating proxy so the DPoP `htu` binding reconstructs the
-  public URL; anywhere else forwarded headers are attacker-controlled, leave
-  it off. `vercel env pull` writes `VERCEL=1` into local `.env` files, so set
+- `MYAPP_PUBLIC_ORIGIN=https://app.example` — the address people reach the app
+  at. Callers' DPoP proofs must be made for it; `Host` and forwarded headers are
+  ignored. REQUIRED for a self-hosted app behind a proxy, and right wherever the
+  address is fixed. Anything but a plain https origin ⇒ 503.
+- `MYAPP_TRUST_FORWARDED_HEADERS=1` (auto-on under `VERCEL=1`) — without a
+  public origin, take the host from `X-Forwarded-Host`. Only for a proxy that
+  replaces the header a client sends, as Vercel does; a proxy that passes it on
+  or appends to it does not qualify, and more than one host is a 401. Leave it
+  off anywhere else. `vercel env pull` writes `VERCEL=1` into local `.env` files, so set
   `MYAPP_TRUST_FORWARDED_HEADERS=0` to force it off outside Vercel.
 
 Next.js `basePath` note: the framework strips the basePath from

@@ -3,6 +3,7 @@
 // CRUD and LDP listing ported from apps/pod-docs/src/store.ts.
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { refuseRedirects } from "@jeswr/guarded-fetch";
+import { containedResources } from "@jeswr/ldp-container";
 import {
   type BuildDocumentInput,
   buildDocument,
@@ -22,7 +23,7 @@ import { DOCUMENT_CLASS, NS, PREFIXES } from "@jeswr/solid-docs/vocab";
 import { wacAllowOf } from "@jeswr/storage-client";
 import { termsEqual } from "@jeswr/suite-vocab";
 import { OptionalFrom } from "@rdfjs/wrapper";
-import { Container, ContainerDataset, type Resource } from "@solid/object";
+import { Container, type Resource } from "@solid/object";
 import { DataFactory, Store } from "n3";
 import { applyUpdate, Doc } from "yjs";
 import {
@@ -291,12 +292,12 @@ export class DocsStore {
     }
     const out: DocumentEntry[] = [];
     for (const url of containers) {
-      let listing: ContainerDataset;
+      let listing: ReturnType<typeof containedResources>;
       let now: number;
       try {
         const { dataset, response } = await readRdf(url, this.fetchImpl);
         now = Date.parse(response.headers.get("date") ?? "") || Date.now();
-        listing = new ContainerDataset(dataset, DataFactory);
+        listing = containedResources(dataset, url);
       } catch (e) {
         // Only a missing container proves absence. An inaccessible canonical
         // or registered legacy container must fail the whole listing.
@@ -304,7 +305,7 @@ export class DocsStore {
         throw e;
       }
       const legacy = url === this.legacyContainer;
-      const waiting = [...(listing.container?.contains ?? [])].filter(
+      const waiting = listing.filter(
         (resource) => isDirectChild(resource.id, url) && !resource.isContainer,
       );
       const read = async () => {

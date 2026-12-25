@@ -27,6 +27,10 @@ The public entry points remain `.`, `./elements`, `./registerElements`, and `./s
   Its optional `allows(URL)` predicate rejects resource URLs before buffering and before each resource send (including retries); without it there is no
   resource boundary. Discovery/exchange use `fetch`; profiles use `profileFetch` separately.
   `lws: true` requires `trustAuthorizationServer`; reject missing policies before discovery.
+- An authorization code must arrive with `iss` equal to the issuer the sign-in was started with, before any token
+  request. Never read an excuse from that issuer's metadata. Exceptions are exact issuers in `serverQuirks.ts`,
+  each with evidence in `docs/protocols.md`. `fixedAuthorizationServer` is only for `OAuthCodeSource`.
+- With DPoP on, refuse token responses that are not bound (`assertTokenBound`), for every grant type.
 - Keep credentials within verified storage boundaries; reject stale operations after logout or account changes.
 - Revalidate the captured fence generation after credential-store reads. `OidcSession.identity()` reports
   `undefined` when logout supersedes a pending read, while unrelated store errors still propagate.

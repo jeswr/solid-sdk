@@ -53,6 +53,7 @@
   "homepage": "https://github.com/jeswr/federation-client#readme",
   "dependencies": {
     "@jeswr/federation-registry": "workspace:*",
+    "@jeswr/ldp-container": "workspace:*",
     "@rdfjs/types": "^2.0.1",
     "@rdfjs/wrapper": "^0.34.0",
     "@solid/object": "^0.6.0",
@@ -69,10 +70,10 @@
     "@microsoft/api-extractor": "^7.58.9",
     "@types/n3": "^1.16.0",
     "@types/node": "^22.0.0",
-    "@vitest/coverage-v8": "^3.2.6",
+    "@vitest/coverage-v8": "^4.1.12",
     "esbuild": "^0.28.1",
     "typescript": "^5.6.0",
-    "vitest": "^3.2.6"
+    "vitest": "^4.1.12"
   },
   "engines": {
     "node": ">=24"

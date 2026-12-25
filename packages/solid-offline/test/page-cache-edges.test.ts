@@ -7,8 +7,9 @@ import {
 } from '@jeswr/pod-notifications';
 import { createSolidBackend } from '@jeswr/storage-client/solid';
 import { IDBFactory } from 'fake-indexeddb';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cacheProvenance } from '../src/cache-policy.js';
+import { MetadataStore } from '../src/metadata-store.js';
 import { createPageCache, type PageCache } from '../src/page-cache.js';
 
 vi.mock('@jeswr/storage-client', async (original) => ({
@@ -116,5 +117,83 @@ it('builds its own notifications client over the authenticated transport', async
   expect(createNotifications).toHaveBeenCalledWith({
     storage: expect.objectContaining({ read: expect.any(Function) }),
     fetch: expect.any(Function),
+  });
+});
+
+/** A subscription whose events the test raises by hand. */
+function wired(close = vi.fn(async () => {})) {
+  const handlers = new Map<string, (event: unknown) => void>();
+  const opened = {
+    on: (event: string, handler: (event: unknown) => void) => {
+      handlers.set(event, handler);
+      return () => {};
+    },
+    close,
+  } as unknown as Subscription;
+  return { opened, close, raise: (name: string, event?: unknown) => handlers.get(name)?.(event) };
+}
+
+describe('background work that fails', () => {
+  // Vitest fails the run on an unhandled rejection, so these also prove each one is contained.
+  it('keeps serving when event handling cannot read the store', async () => {
+    const live = wired();
+    const subscribe = vi.fn(async () => live.opened);
+    const { cache } = make({ client: { subscribe } as unknown as NotificationsClient });
+    const rows = MetadataStore.prototype.getAll;
+    const getAll = vi.spyOn(MetadataStore.prototype, 'getAll');
+    // The start reads its rows, then its first sweep fails; so does each event's sweep.
+    getAll
+      .mockImplementationOnce(function (this: MetadataStore) {
+        return rows.call(this);
+      })
+      .mockRejectedValue(new Error('store unavailable'));
+    await cache.start();
+    expect(getAll).toHaveBeenCalledTimes(2);
+    live.raise('resync');
+    await vi.waitFor(() => expect(getAll).toHaveBeenCalledTimes(3));
+    await expect(cache.resync()).rejects.toThrow('store unavailable');
+    const calls = getAll.mock.calls.length;
+    live.raise('state', 'live');
+    await vi.waitFor(() => expect(getAll.mock.calls.length).toBeGreaterThan(calls));
+    await expect(cache.resync()).rejects.toThrow('store unavailable');
+    expect(await (await cache.fetch(url)).text()).toBe('body');
+  });
+
+  it('ignores a change that arrives after the cache closed', async () => {
+    const live = wired();
+    const subscribe = vi.fn(async () => live.opened);
+    const { cache, fetch } = make({ client: { subscribe } as unknown as NotificationsClient });
+    await cache.start();
+    cache.close();
+    live.raise('change', { type: 'Update', object: url });
+    await Promise.resolve();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('closes every subscription even when closing them fails', async () => {
+    const refuse = () => vi.fn(() => Promise.reject(new Error('close refused')));
+    const root = wired(refuse());
+    const resource = wired(refuse());
+    const subscribe = vi.fn().mockResolvedValueOnce(root.opened).mockResolvedValue(resource.opened);
+    const { cache } = make({ client: { subscribe } as unknown as NotificationsClient });
+    await cache.start();
+    await cache.fetch(url);
+    // The resource is retained once its own sweep has started.
+    await vi.waitFor(() => expect(subscribe).toHaveBeenCalledTimes(2));
+    await cache.resync();
+    cache.close();
+    expect(root.close).toHaveBeenCalledOnce();
+    expect(resource.close).toHaveBeenCalledOnce();
+  });
+
+  it('closes and purges an account whose database never opened', async () => {
+    const idb = new IDBFactory();
+    vi.spyOn(idb, 'open').mockImplementationOnce(() => {
+      throw new Error('Unavailable');
+    });
+    const { cache } = make({ idb });
+    await cache.fetch(url);
+    await expect(cache.logout()).resolves.toBeDefined();
+    await expect(cache.fetch(url)).rejects.toThrow('Sign in to continue');
   });
 });

@@ -251,6 +251,11 @@ function isPublicIpv6(addr: ipaddr.IPv6, allowLoopback: boolean): boolean {
     const v4 = embeddedV4(addr, 12);
     return v4 !== undefined && isPublicIpv4(v4, allowLoopback);
   }
+  // IPv4-compatible (`::a.b.c.d`, `::/96`, deprecated by RFC 4291 §2.5.5.1): no public host has
+  // one, and `ipaddr.js` reports it as `unicast`, so refuse the block whatever v4 it embeds.
+  if (addr.parts.slice(0, 6).every((part) => part === 0)) {
+    return false;
+  }
   return PUBLIC_IPV6_RANGES.has(range);
 }
 

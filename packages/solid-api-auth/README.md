@@ -40,6 +40,17 @@ const credentials = await verifyRequest(
 Construct one verifier per process so discovery, JWKS, and replay state are reused. Failures throw
 `ApiAuthError` with an HTTP status and `WWW-Authenticate` challenge.
 
+### The app's public address
+
+A caller's proof is made for one URL, so the verifier has to know the address people reach the app at.
+By default it uses `request.url`. Behind a proxy that is an internal address; set `publicOrigin`
+(`PSS_PUBLIC_ORIGIN` for `optionsFromEnv`) to the public one, such as `https://app.example`. Proofs and
+the same-origin check are then compared with it alone, whatever `Host` and the forwarded headers say.
+
+`trustForwardedHeaders` (`PSS_TRUST_FORWARDED_HEADERS`) takes the address from `X-Forwarded-Host`
+instead, for deployments without a fixed address. Use it only behind a proxy that replaces the header a
+client sends, as Vercel does. A header with more than one host is refused with 401.
+
 For Next.js App Router, wrap handlers with `withOwnerAuth` from
 `@jeswr/solid-api-auth/next`.
 

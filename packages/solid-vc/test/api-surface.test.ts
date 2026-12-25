@@ -123,6 +123,7 @@ const RUNTIME_SURFACE: ReadonlyArray<readonly [string, string]> = [
   ["verifyCredential", "function"],
   ["verifyRelatedResources", "function"],
   ["withStatusBit", "function"],
+  ["withoutEmptyMembers", "function"],
   ["wrapVc", "function"],
 ];
 
@@ -157,6 +158,7 @@ const TYPE_NAMES: readonly string[] = [
   "PublishVerificationMethodInput",
   "PublishedVerificationMethod",
   "RelatedResource",
+  "ResolveOneWebIdKeyOptions",
   "ResolveWebIdKeyOptions",
   "ResolvedWebIdKey",
   "SuiteKeyType",
