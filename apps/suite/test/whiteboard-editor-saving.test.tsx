@@ -672,6 +672,21 @@ it.each([
   expect(drafts()).toEqual([]);
 });
 
+it("keeps a board's menu open when the board gets its address", async () => {
+  // It used to close by itself, a moment after the page opened with a board still to be sent.
+  pod.list.mockResolvedValue([]);
+  const settle = await newBoard();
+  fireEvent.click(screen.getByRole("button", { name: "All boards" }));
+  const menu = screen.getByRole("button", { name: "Actions for Fresh" });
+  menu.focus();
+  fireEvent.keyDown(menu, { key: "Enter" });
+  const remove = screen.getByRole("menuitem", { name: "Delete" });
+  expect(remove.getAttribute("aria-disabled")).toBe("true");
+  await settle();
+  expect(screen.getByRole("menuitem", { name: "Delete" })).toBe(remove);
+  expect(remove.getAttribute("aria-disabled")).toBeNull();
+});
+
 it("keeps strokes on a new board in this browser when sending them fails", async () => {
   pod.list.mockResolvedValue([]);
   const settle = await newBoard();

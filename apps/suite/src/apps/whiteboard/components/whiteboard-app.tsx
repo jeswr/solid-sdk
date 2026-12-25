@@ -1000,6 +1000,7 @@ function Boards({ session }: { session: PodSession }) {
             <BoardList
               boards={boards}
               ready={!!repository}
+              keyOf={({ id }) => firstIds.current.get(id) ?? id}
               query={query}
               onSearch={search}
               onOpen={(b) => show(b.id)}

@@ -682,6 +682,7 @@ it("memoises thumbnail SVGs across unrelated list rerenders and regenerates edit
   const props: ComponentProps<typeof BoardList> = {
     boards: [board],
     ready: true,
+    keyOf: ({ id }: Board) => id,
     query: "",
     onSearch() {},
     onNew() {},
