@@ -241,6 +241,26 @@ describe("a refresh that fails, and sources turned off", () => {
     expect(load.mock.calls.at(-1)?.[0]).not.toHaveProperty("year");
     expect(store.getSnapshot().year).toBeUndefined();
   });
+  it("keeps a year in Trends when a shorter refresh was already in flight on reopening", async () => {
+    const short = Promise.withResolvers<Source[]>();
+    const renewed = { ...source("found"), label: "Read this year" };
+    const load = vi.fn().mockReturnValueOnce(short.promise).mockResolvedValue([renewed]);
+    const store = createInsightsStore(
+      session,
+      "UTC",
+      { load, seed: async () => {}, now: () => now },
+      { sources: [source("found")], now, year: true },
+    );
+    const first = store.refresh();
+    await Promise.resolve();
+    expect(load.mock.calls[0]?.[0]).not.toHaveProperty("year");
+    await store.setYear(true);
+    short.resolve([source("empty")]);
+    await first;
+    expect(load.mock.calls.at(-1)?.[0]).toMatchObject({ year: true });
+    expect(store.getSnapshot().year).toEqual([renewed]);
+    expect(store.getSnapshot().refreshing).toBe(false);
+  });
   it("can read a saved year on a disconnected phone without a request and drops it after a refusal", async () => {
     const old: Source = {
       id: "health",

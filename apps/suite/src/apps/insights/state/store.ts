@@ -199,8 +199,10 @@ export function createInsightsStore(
     refresh,
     /** Shorter periods can reuse the year already read. Only ask for more while it is wanted. */
     async setYear(wanted: boolean) {
+      // An in-flight refresh for Overview would replace even a cached year with 150 days.
+      const readingShorter = snapshot.refreshing && !yearRequested;
       yearRequested = wanted;
-      if (wanted && !snapshot.year) await refresh();
+      if (wanted && (!snapshot.year || readingShorter)) await refresh();
     },
     /** Turns a source on or off here. One that was off when the rest was read is read now. */
     setOn: (id: string, on: boolean) =>
