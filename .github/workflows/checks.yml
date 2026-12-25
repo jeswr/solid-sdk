@@ -51,7 +51,7 @@ jobs:
       - id: plan
         run: TURBO_SCM_BASE=$(git rev-parse HEAD^1) node scripts/check-plan.mjs
 
-  # The guards, the lint of what changed and the tests of the repository's own scripts.
+  # The guards and the tests of the repository's own scripts.
   root:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -59,15 +59,14 @@ jobs:
       - *checkout
       - uses: ./.github/actions/setup
       - run: pnpm run lint:root
-      # Projects with a Biome configuration that isn't nested lint themselves, in `packages`.
-      - name: Lint what changed
+      # A changed project lints itself, in `packages` or `suite-types`: not all of them use Biome.
+      # Except agent-reference, whose tests run as parts of gate.yml that don't lint it.
+      - name: Lint every project when the shared rules change
         run: |
           if ! git diff --quiet HEAD^1 HEAD -- biome.json; then
             pnpm exec turbo run lint --only --concurrency=4
-          fi
-          git diff --name-only --diff-filter=d HEAD^1 HEAD -- '*.ts' '*.tsx' '*.mts' '*.js' '*.mjs' '*.json' '*.css' ':!apps/extension' ':!apps/access-manager' > "$RUNNER_TEMP/changed"
-          if [ -s "$RUNNER_TEMP/changed" ]; then
-            xargs -a "$RUNNER_TEMP/changed" -d '\n' pnpm exec biome check --no-errors-on-unmatched
+          elif ! git diff --quiet HEAD^1 HEAD -- packages/agent-reference; then
+            pnpm --filter @jeswr/agent-reference run lint
           fi
       # Some of these tests type check examples against the packages that they import.
       - run: pnpm exec turbo run build --filter='@jeswr/guide-examples...' --concurrency=4
@@ -113,6 +112,7 @@ jobs:
         with:
           path: .turbo/cache
           key: turbo-pr-${{ github.event.pull_request.number }}-${{ github.run_id }}
+      - run: pnpm --filter @jeswr/app-suite run lint
       - run: pnpm --filter @jeswr/app-suite run typecheck
 
   suite-unit:
