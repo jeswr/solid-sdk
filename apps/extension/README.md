@@ -49,6 +49,20 @@ one could not be loaded.
 When a write leaves without a usable answer, or the worker stops, the form says that the save can't
 be confirmed and looks in the pod before offering to save again.
 
+A save is quick because most of its reading is done while the form is open: finding the pod, whether
+the folder is there and who can see it, and for an event the calendars. `recent.ts` keeps those
+answers in memory for at most 60 seconds, per account and sign-in key. A write forgets whatever it
+may have changed, and a failed save, signing out or a stopped worker forgets everything. The answers
+from before Save only decide whether an empty file may be made in the folder. Who can see that file
+and its folder is read again, side by side, before anything the person wrote is sent; for an event,
+who can see the chosen calendar is read again at the save too.
+
+Listing the bookmark or recipe folder in the person's Type Index happens after the form says that
+the page is saved, because it only helps other apps find the folder. It gets 25 seconds, less than
+the 30 Chrome gives an idle worker. If it fails or is cut short the save stands, **Undo** still
+works, and the next save of that kind tries again. A first calendar is still listed before its event
+is saved.
+
 How it stays safe (`src/background/save/`):
 
 - `extract.ts` reads the page once, in the isolated world, when the person asks. It takes the
