@@ -641,6 +641,12 @@ it("asks for the account again when it is no longer let in", async () => {
   allowed = true;
   await click(named("Open with your account"));
   await until(() => expect(named("Play First")).toBeTruthy());
+  // A list that closes while it is open says so, rather than ask for the account once more.
+  allowed = false;
+  for (let look = 0; look < 2; look++) {
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    await until(() => expect(words(view.host)).toContain("You can’t open this music"));
+  }
   readWithAccount({ webId: `${storage}profile#me` }, theirs, false);
 });
 

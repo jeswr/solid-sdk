@@ -42,8 +42,9 @@ export function useSharedList(session: PodSession, folder: string) {
       );
       busy = false;
       if (!live) return;
-      if ("error" in next && next.error.reason === "denied" && canAsk) {
-        // Signing out ended what was allowed here, so they are asked again.
+      // Signing out ended what was allowed here, so they are asked again. A list that was open
+      // on this page until now has been closed to them instead.
+      if ("error" in next && next.error.reason === "denied" && canAsk && !latest.current) {
         readWithAccount(session, folder, false);
         setRead({ error: new SharedListError("private") });
         return;
