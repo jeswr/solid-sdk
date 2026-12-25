@@ -147,7 +147,9 @@ export async function readDayOne(file: Blob): Promise<DayOneFile> {
           ? [{ path: at.path, mime }]
           : [];
       });
-      if (!text.trim() && !pictures.length && !title?.trim()) {
+      // Journal keeps an entry of only a mood or a place. Day One's own always have words.
+      const noted = ours && Boolean(mood || place || sky.length || item.tags?.length);
+      if (!text.trim() && !pictures.length && !title?.trim() && !noted) {
         result.skipped++;
         continue;
       }

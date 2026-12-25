@@ -7,7 +7,7 @@ import { parseBookmark } from "@jeswr/solid-bookmark";
 import { BookmarkPrivacyError, createBookmarkRepository } from "@jeswr/solid-bookmark/pod";
 import { createMemoryCache } from "@jeswr/storage-capabilities/cache";
 import { createPodClient, StorageError } from "@jeswr/storage-client";
-import { ErrorState, toast } from "@jeswr/suite-ui";
+import { toast } from "@jeswr/suite-ui";
 import {
   createContext,
   type ReactNode,
@@ -55,9 +55,12 @@ function saveFailureMessage(error: unknown, { left, total }: Unsaved): string {
 export function BookmarksProvider({
   session,
   children,
+  fallback,
 }: {
   session: PodSession;
   children: ReactNode;
+  /** Shown when the storage can't be opened. */
+  fallback: (retry: () => void) => ReactNode;
 }) {
   const [store, setStore] = useState<LibraryStore | null>(null);
   const [error, setError] = useState(false);
@@ -204,14 +207,7 @@ export function BookmarksProvider({
       opened?.dispose();
     };
   }, [session, attempt]);
-  if (error)
-    return (
-      <div className="bkm-page">
-        <ErrorState error="unreachable" actions={{ retry: () => setAttempt((value) => value + 1) }}>
-          <p>Couldn't open your bookmark storage.</p>
-        </ErrorState>
-      </div>
-    );
+  if (error) return fallback(() => setAttempt((value) => value + 1));
   return <Context value={store}>{children}</Context>;
 }
 export function useBookmarks() {

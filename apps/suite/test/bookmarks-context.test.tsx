@@ -55,6 +55,14 @@ vi.mock("@jeswr/suite-ui", async () => {
       ),
   };
 });
+const fallback = (retry: () => void) => (
+  <p>
+    Couldn't open
+    <button type="button" onClick={retry}>
+      Retry
+    </button>
+  </p>
+);
 function Probe() {
   const state = useBookmarkSnapshot();
   const store = useBookmarks();
@@ -152,7 +160,7 @@ it("defers notification refreshes while an optimistic write is outstanding", asy
   try {
     await act(async () =>
       f.root.render(
-        <BookmarksProvider session={f.session}>
+        <BookmarksProvider session={f.session} fallback={fallback}>
           <Probe />
         </BookmarksProvider>,
       ),
@@ -177,7 +185,7 @@ it("ignores an initialisation failure after the account has closed", async () =>
   );
   await act(async () =>
     f.root.render(
-      <BookmarksProvider session={f.session}>
+      <BookmarksProvider session={f.session} fallback={fallback}>
         <Probe />
       </BookmarksProvider>,
     ),
@@ -191,7 +199,7 @@ it("loads the session, reconciles change events, reports save failures and unsub
   try {
     await act(async () =>
       f.root.render(
-        <BookmarksProvider session={f.session}>
+        <BookmarksProvider session={f.session} fallback={fallback}>
           <Probe />
         </BookmarksProvider>,
       ),
@@ -237,7 +245,7 @@ it("reports a privacy refusal and uses the shared verifier for real sessions", a
   try {
     await act(async () =>
       f.root.render(
-        <BookmarksProvider session={session}>
+        <BookmarksProvider session={session} fallback={fallback}>
           <Probe />
         </BookmarksProvider>,
       ),
@@ -263,7 +271,7 @@ it("uses the isolated demo policy only for the demo session", async () => {
   try {
     await act(async () =>
       f.root.render(
-        <BookmarksProvider session={session}>
+        <BookmarksProvider session={session} fallback={fallback}>
           <Probe />
         </BookmarksProvider>,
       ),
@@ -292,7 +300,7 @@ it.each([
   try {
     await act(async () =>
       f.root.render(
-        <BookmarksProvider session={f.session}>
+        <BookmarksProvider session={f.session} fallback={fallback}>
           <Probe />
         </BookmarksProvider>,
       ),
@@ -319,7 +327,7 @@ it("reads one bookmark's current version for a pod that gives none, and treats a
   try {
     await act(async () =>
       f.root.render(
-        <BookmarksProvider session={f.session}>
+        <BookmarksProvider session={f.session} fallback={fallback}>
           <Probe />
         </BookmarksProvider>,
       ),
@@ -345,7 +353,7 @@ it("keeps a bookmark on screen when its newer version cannot be read", async () 
   try {
     await act(async () =>
       f.root.render(
-        <BookmarksProvider session={f.session}>
+        <BookmarksProvider session={f.session} fallback={fallback}>
           <Probe />
         </BookmarksProvider>,
       ),
@@ -386,7 +394,7 @@ it("says when an edit fails after leaving Bookmarks, unless the account changed"
     await act(async () =>
       f.root.render(
         <AccountsContext value={shell as never}>
-          <BookmarksProvider session={{ ...f.session, active: () => false }}>
+          <BookmarksProvider session={{ ...f.session, active: () => false }} fallback={fallback}>
             <Edit />
           </BookmarksProvider>
         </AccountsContext>,
@@ -468,7 +476,7 @@ it("says how many bookmarks a partly failed change left", async () => {
   try {
     await act(async () =>
       f.root.render(
-        <BookmarksProvider session={f.session}>
+        <BookmarksProvider session={f.session} fallback={fallback}>
           <Rename />
         </BookmarksProvider>,
       ),
@@ -491,7 +499,7 @@ it("aborts pending discovery on teardown and ignores a late discovery result", a
   );
   await act(async () =>
     f.root.render(
-      <BookmarksProvider session={f.session}>
+      <BookmarksProvider session={f.session} fallback={fallback}>
         <Probe />
       </BookmarksProvider>,
     ),
@@ -516,7 +524,7 @@ it("times out hung discovery, aborts it and retries with a fresh signal", async 
   try {
     await act(async () =>
       f.root.render(
-        <BookmarksProvider session={f.session}>
+        <BookmarksProvider session={f.session} fallback={fallback}>
           <Probe />
         </BookmarksProvider>,
       ),
@@ -549,7 +557,7 @@ it("shows SDK discovery failures without falling back to a protocol-specific cli
   try {
     await act(async () =>
       f.root.render(
-        <BookmarksProvider session={f.session}>
+        <BookmarksProvider session={f.session} fallback={fallback}>
           <Probe />
         </BookmarksProvider>,
       ),
@@ -566,7 +574,7 @@ it("shows initialisation errors and retries without a page reload", async () => 
   try {
     await act(async () =>
       f.root.render(
-        <BookmarksProvider session={f.session}>
+        <BookmarksProvider session={f.session} fallback={fallback}>
           <Probe />
         </BookmarksProvider>,
       ),
@@ -588,7 +596,7 @@ it("ignores initialisation that completes after teardown", async () => {
   );
   await act(async () =>
     f.root.render(
-      <BookmarksProvider session={f.session}>
+      <BookmarksProvider session={f.session} fallback={fallback}>
         <Probe />
       </BookmarksProvider>,
     ),

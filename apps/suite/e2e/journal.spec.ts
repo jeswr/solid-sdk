@@ -638,3 +638,41 @@ test("a swipe turns to the entry before or after, and a scroll does not", async 
   await drag(120, 10);
   await expect(title).toHaveText("The map finally looks like a map");
 });
+
+test("a link reached with the keyboard is never behind the bar of a long entry", async ({
+  page,
+}) => {
+  await start(page);
+  await page.getByRole("button", { name: "New entry", exact: true }).click();
+  await editor(page).getByLabel("Title (optional)").fill("Things to read");
+  await editor(page)
+    .getByLabel("Your words")
+    .fill(
+      Array.from(
+        { length: 40 },
+        (_, line) => `[Page ${line + 1}](https://example.org/${line + 1})\n\nWorth it.`,
+      ).join("\n\n"),
+    );
+  await editor(page).getByRole("button", { name: "Save entry", exact: true }).click();
+  await saved(page);
+  await page.getByRole("button", { name: "Things to read", exact: true }).click();
+  const reader = page.locator(".jn-reader");
+  await reader.getByRole("link", { name: "Page 40", exact: true }).focus();
+  const bar = await reader.locator(".jn-reader-bar").boundingBox();
+  for (let link = 39; link > 20; link--) {
+    await page.keyboard.press("Shift+Tab");
+    const target = reader.getByRole("link", { name: `Page ${link}`, exact: true });
+    await expect(target).toBeFocused();
+    expect((await target.boundingBox())?.y).toBeGreaterThanOrEqual(
+      (bar?.y ?? 0) + (bar?.height ?? 0),
+    );
+  }
+});
+
+test("a draft of only a mood is named for it", async ({ page }) => {
+  await start(page);
+  await page.getByRole("button", { name: "New entry", exact: true }).click();
+  await editor(page).getByRole("button", { name: "Great", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("region", { name: "Unsaved draft" })).toContainText("Feeling great");
+});

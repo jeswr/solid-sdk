@@ -29,6 +29,7 @@ export function QuickAdd({
   const [details, setDetails] = useState<{ title: string; notes?: string }>();
   const [error, setError] = useState("");
   const [saved, setSaved] = useState<{ item: BookmarkItem; raw: string; given: typeof details }>();
+  const pasting = useRef(false);
   const latest = useRef(text);
   latest.current = text;
   const add = (raw: string, given?: typeof details, again = false) => {
@@ -62,14 +63,14 @@ export function QuickAdd({
     }
     setSaved(undefined);
     setError("");
-    const toastId = crypto.randomUUID();
-    toast(`Saved “${bookmarkTitle(item.data)}”`, {
-      id: toastId,
-      action: { label: "Add details", onClick: () => onEdit(item) },
-    });
     void store?.add([item]).then((ok) => {
-      if (ok) return;
-      toast.dismiss(toastId);
+      // Said only once it is true: it is in the list meanwhile, which shows that it is being saved.
+      if (ok) {
+        toast(`Saved “${bookmarkTitle(item.data)}”`, {
+          action: { label: "Add details", onClick: () => onEdit(item) },
+        });
+        return;
+      }
       // The link goes back in the box unless something else has been typed since.
       if (latest.current) return;
       setText(raw);
@@ -78,12 +79,17 @@ export function QuickAdd({
   };
   /** One press for a link copied elsewhere. Only a link is shown: anything else stays unseen. */
   const pasteAndSave = async () => {
+    // The browser may be asking for permission: a second press must not save it twice.
+    if (pasting.current) return;
+    pasting.current = true;
     let problem = "What you copied isn't a link. Paste a web address, such as example.com.";
     try {
       const copied = sharedLink((await navigator.clipboard.readText()).trim());
       if (parseQuickAdd(copied)) return add(copied);
     } catch {
       problem = "This browser didn't let us read what you copied. Paste the link into the box.";
+    } finally {
+      pasting.current = false;
     }
     setError(problem);
     input.current?.focus();

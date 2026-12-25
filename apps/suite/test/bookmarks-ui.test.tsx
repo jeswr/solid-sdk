@@ -201,7 +201,11 @@ it("adds typed tags, refuses text that is not a link and brings a failed link ba
     }),
   ]);
   expect(link.value).toBe("example.com/a #reading #weekend");
-  expect(toast.dismiss).toHaveBeenCalledOnce();
+  // Never "Saved" beside "Couldn't save your change".
+  expect(toast).not.toHaveBeenCalled();
+  vi.mocked(store.add).mockResolvedValueOnce(true);
+  await save();
+  expect(toast).toHaveBeenCalledExactlyOnceWith("Saved “example.com”", expect.anything());
 });
 
 it("fills in a link shared through the address but waits for Save", async () => {
@@ -765,6 +769,19 @@ it("saves a copied link with one press, and shows nothing else that was copied",
   expect(store.add).toHaveBeenCalledOnce();
   await type(field("Link to save"), "e");
   expect(host.querySelector(".bkm-paste")).toBeNull();
+  Reflect.deleteProperty(navigator, "clipboard");
+});
+
+it("saves a copied link once when Paste is pressed again while the browser asks", async () => {
+  let allow = (_text: string) => {};
+  const readText = vi.fn(() => new Promise<string>((resolve) => (allow = resolve)));
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { readText } });
+  await render();
+  await click(button("Paste and save the link you copied"));
+  await click(button("Paste and save the link you copied"));
+  await act(async () => allow("https://example.com/once"));
+  expect(readText).toHaveBeenCalledOnce();
+  expect(store.add).toHaveBeenCalledOnce();
   Reflect.deleteProperty(navigator, "clipboard");
 });
 

@@ -167,6 +167,25 @@ it("reads its own export back in just the words that were written", async () => 
   expect(entries.map(({ data }) => data.title)).toEqual([undefined, undefined, undefined]);
   expect(entries.map(({ data }) => sameEntry(data))).toEqual(written.map(sameEntry));
 });
+it("brings back its own entries that are only a mood, a place, the weather or tags", async () => {
+  const noted: Partial<JournalEntry>[] = [
+    { mood: "good" },
+    { location: "Ghent" },
+    { weather: "Rain" },
+    { tags: ["travel"] },
+  ];
+  const written = noted.map((rest, day) => ({
+    url: `https://pod.example/journal/${day}.ttl`,
+    etag: '"1"',
+    created: new Date(Date.UTC(2026, 0, day + 1)),
+    text: "",
+    ...rest,
+  }));
+  const { blob } = await exportArchive(written, vi.fn(), vi.fn());
+  const { entries, skipped } = await readDayOne(blob);
+  expect(skipped).toBe(0);
+  expect(entries.map(({ data }) => data)).toMatchObject(noted);
+});
 it("leaves out an empty photo, and refuses a file that unpacks to far too much", async () => {
   const { entries } = await readDayOne(
     zip({

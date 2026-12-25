@@ -171,6 +171,7 @@ export function Editor({
       !entry &&
       !next.mood &&
       !next.tags.length &&
+      !next.images.length &&
       ![next.title, next.text, next.location, next.weather].some((text) => text.trim());
     const stored = drafts.stored(draftId.current);
     if (stored && stored.updated !== written.current) {
