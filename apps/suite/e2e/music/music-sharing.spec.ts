@@ -78,7 +78,7 @@ test("a playlist is shared, follows its edits, and is closed again", async ({ pa
   const dialog = page.getByRole("dialog", { name: /^Share/ });
   await expect(dialog.getByText(/^They get copies of 1 song \(.+B\) to play/)).toBeVisible();
   await dialog.getByRole("combobox", { name: "Add people", exact: true }).fill(CAROL);
-  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await dialog.getByRole("button", { name: "Share", exact: true }).click();
   await expect(
     dialog.getByRole("listitem", { name: /^(Carol Wilder|https:\/\/carol\.demo\.pod\/)/ }),
   ).toBeVisible();
@@ -137,8 +137,8 @@ test("a playlist is shared and closed again with the keyboard alone", async ({ p
   await tabTo(page, dialog.getByRole("combobox", { name: "Add people", exact: true }));
   await page.keyboard.type(CAROL);
   await page.keyboard.press("Enter");
-  const add = dialog.getByRole("button", { name: "Add", exact: true });
-  await tabTo(page, add);
+  const send = dialog.getByRole("button", { name: "Share", exact: true });
+  await tabTo(page, send);
   await page.keyboard.press("Enter");
   await expect(dialog.getByRole("listitem", { name: /carol/i })).toBeVisible();
   await page.keyboard.press("Escape");
@@ -173,7 +173,7 @@ test("a long playlist is still copied in another app, which shows how far it is"
   await page.getByRole("button", { name: /^Share / }).click();
   const dialog = page.getByRole("dialog", { name: /^Share/ });
   await dialog.getByRole("combobox", { name: "Add people", exact: true }).fill(CAROL);
-  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await dialog.getByRole("button", { name: "Share", exact: true }).click();
   await expect(dialog.getByRole("listitem", { name: /carol/i })).toBeVisible();
   // The demo's songs, which are composed when they are read, wait until the person is in another app.
   await page.evaluate(() => {
@@ -221,7 +221,7 @@ test("Stop sharing closes the list at once, also while its songs are still being
   await page.getByRole("button", { name: /^Share / }).click();
   const dialog = page.getByRole("dialog", { name: /^Share/ });
   await dialog.getByRole("combobox", { name: "Add people", exact: true }).fill(CAROL);
-  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await dialog.getByRole("button", { name: "Share", exact: true }).click();
   await expect(dialog.getByRole("listitem", { name: /carol/i })).toBeVisible();
   // The songs are never composed, so the copying can't get on.
   await page.evaluate(() => {
@@ -308,7 +308,7 @@ test("all of a friend's playlist can be kept, also after sharing a long one", as
   await page.getByRole("button", { name: /^Share / }).click();
   const dialog = page.getByRole("dialog", { name: /^Share/ });
   await dialog.getByRole("combobox", { name: "Add people", exact: true }).fill(CAROL);
-  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await dialog.getByRole("button", { name: "Share", exact: true }).click();
   await expect(dialog.getByRole("listitem", { name: /carol/i })).toBeVisible();
   await dialog.getByRole("button", { name: "Done", exact: true }).click();
   await expect(sharing(page)).toContainText("Shared with 1 person");

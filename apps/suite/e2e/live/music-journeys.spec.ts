@@ -191,7 +191,7 @@ test.describe("two people", () => {
     const picker = dialog.getByRole("combobox", { name: "Add people", exact: true });
     await picker.fill(bob.person.webId);
     await picker.press("Enter");
-    await dialog.getByRole("button", { name: "Add", exact: true }).click();
+    await dialog.getByRole("button", { name: "Share", exact: true }).click();
     await expect(
       dialog
         .getByRole("region", { name: "People with access", exact: true })
