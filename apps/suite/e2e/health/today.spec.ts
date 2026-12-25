@@ -63,6 +63,31 @@ test("daily goals are kept and progress is measured against them", async ({ page
   await expect(page.getByText(/to go to 30,000/)).toBeVisible({ timeout: 30000 });
 });
 
+test("a weekly exercise target compares the same minutes on Summary and Workouts", async ({
+  page,
+}) => {
+  await ready(page, "/health", "Summary");
+  await page.getByRole("button", { name: /^(Set goals|Goals)$/ }).click();
+  const sheet = page.getByRole("dialog", { name: "Goals", exact: true });
+  await sheet.getByLabel("Minutes of exercise a week").fill("150");
+  await sheet.getByRole("button", { name: "Save goals" }).press("Enter");
+  const progress = page.getByRole("progressbar", { name: "Weekly exercise goal" });
+  await expect(progress).toHaveAttribute("aria-valuetext", /of 150 min/);
+  const minutes = await progress.getAttribute("aria-valuetext");
+  await page.locator(".hlt-weekly-goal").getByRole("link", { name: "Workouts" }).press("Enter");
+  await expect(page.getByRole("heading", { name: "Workouts", level: 1 })).toBeVisible();
+  await expect(progress).toHaveAttribute("aria-valuetext", minutes as string);
+  await accessible(page);
+  await page.getByRole("link", { name: "Edit goals" }).press("Enter");
+  const field = sheet.getByLabel("Minutes of exercise a week");
+  await expect(field).toHaveValue("150");
+  await field.clear();
+  await sheet.getByRole("button", { name: "Save goals" }).press("Enter");
+  await expect(sheet).toBeHidden();
+  await ready(page, "/health/workouts", "Workouts");
+  await expect(progress).toHaveCount(0);
+});
+
 test("goals follow a measure through its chart, table and different periods", async ({ page }) => {
   await ready(page, "/health/m/steps", "Steps");
   await page.getByRole("button", { name: /^(Edit goals|Set goals)$/ }).press("Enter");

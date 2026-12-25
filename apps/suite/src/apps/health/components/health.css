@@ -965,6 +965,14 @@
   border-radius: inherit;
   background: var(--app-health);
 }
+.hlt-today .hlt-weekly-goal {
+  margin-block-start: var(--space-4);
+}
+.hlt-weekly-goal a {
+  color: var(--app-health);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .hlt-quick {
   display: flex;
   flex-wrap: wrap;

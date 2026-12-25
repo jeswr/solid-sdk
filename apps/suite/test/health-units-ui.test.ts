@@ -312,6 +312,38 @@ it("previews a route file in the chosen units", async () => {
     ),
   );
 });
+it("sets minutes of exercise on the Goals sheet and compares them with this week's workouts", async ({
+  onTestFinished,
+}) => {
+  const { show, store } = await setup("weight", 72.1);
+  const goalStore = createGoalStore(store);
+  const metric = await show(h(MetricView, { metric: "weight" }));
+  await eventually(() => expect((control("Set goals") as HTMLButtonElement).disabled).toBe(false));
+  await click(control("Set goals"));
+  await fill(field("Minutes of exercise a week"), "1.5");
+  await submit();
+  await says(document.body, "Enter a whole number of minutes");
+  await fill(field("Minutes of exercise a week"), "40");
+  await submit();
+  await eventually(async () => expect(await goalStore.read()).toEqual({ weeklyExercise: 40 }));
+  await metric.unmount();
+  // A Friday afternoon keeps the whole workout within this week.
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-10-30T18:00:00") });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const { host } = await show(h(WorkoutsView));
+  await says(host, "0 of 40 min");
+  await click(control("Add workout"));
+  await fill(document.querySelector('[aria-label="Minutes"]') as HTMLElement, "40");
+  await submit();
+  await says(host, "40 of 40 min");
+  expect(host.textContent).toContain("Goal reached");
+  expect(
+    host.querySelector('[aria-label="Weekly exercise goal"]')?.getAttribute("aria-valuenow"),
+  ).toBe("100");
+});
+
 it("counts workouts in miles", async () => {
   const ui = await healthUi(ROOT);
   await saveUnits(ui.store, { distance: "mi" });

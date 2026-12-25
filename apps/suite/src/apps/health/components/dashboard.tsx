@@ -26,6 +26,7 @@ import type { DiaryDraft } from "../lib/data/diary";
 import type { Goals, StoredGoals } from "../lib/data/goals";
 import { highlights } from "../lib/data/highlights";
 import { loadSummaryReadings } from "../lib/data/opening";
+import { weeklyTotals } from "../lib/data/workout-stats";
 import { diaryDay } from "../lib/diary-time";
 import {
   changeText,
@@ -42,6 +43,7 @@ import { useGoals } from "../state/goals";
 import { useHealth, useHealthResource } from "../state/health-context";
 import { DiaryCard } from "./diary-card";
 import { DiarySheet } from "./diary-sheet";
+import { Progress, WeeklyExercise } from "./goal-progress";
 import { GoalsSheet } from "./goals-sheet";
 import { useMeasurement } from "./health-app";
 import { MedicationToday } from "./medication-today";
@@ -61,21 +63,6 @@ export function trendText(change: number | null) {
   return `${Math.abs(change).toFixed(0)}% ${change > 0 ? "higher" : "lower"} than the week before`;
 }
 
-function Progress({ value, goal, label }: { value: number; goal: number; label: string }) {
-  const percent = Math.min(100, (value / goal) * 100);
-  return (
-    <div
-      className="hlt-progress"
-      role="progressbar"
-      aria-label={label}
-      aria-valuenow={Math.round(percent)}
-      aria-valuemin={0}
-      aria-valuemax={100}
-    >
-      <span style={{ width: `${percent}%` }} />
-    </div>
-  );
-}
 function StepsToday({ card, goal }: { card: DashboardCard; goal: number | undefined }) {
   const add = useMeasurement();
   const steps = card.today;
@@ -346,7 +333,7 @@ export function Dashboard() {
               onClick={() => setEditingGoals(stored)}
             >
               <Target size={16} aria-hidden="true" />
-              {goals.steps || goals.sleep || goals.weight ? "Goals" : "Set goals"}
+              {Object.keys(goals).length ? "Goals" : "Set goals"}
             </button>
           </div>
           {state.status === "loading" ? (
@@ -359,6 +346,18 @@ export function Dashboard() {
           ) : (
             <p className="hlt-muted">Couldn't load today's readings.</p>
           )}
+          {goals.weeklyExercise &&
+            (workoutState.status === "ready" || workoutState.status === "empty" ? (
+              <WeeklyExercise
+                seconds={weeklyTotals(workouts, now, 1)[0]?.seconds ?? 0}
+                goal={goals.weeklyExercise}
+                summary
+              />
+            ) : (
+              workoutState.status === "error" && (
+                <p className="hlt-muted">Couldn't load this week's workouts.</p>
+              )
+            ))}
         </section>
       </div>
       <QuickLog />

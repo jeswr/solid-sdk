@@ -17,6 +17,10 @@ read aliases come from `@jeswr/suite-vocab`. The original deployable is unchange
   retain RDF terms, including blank nodes; resolution helpers accept terms or IRI strings.
   Dates and shard keys use UTC.
   Range end is exclusive. Steps and sleep sum; other metrics average. Weeks start Monday.
+- `../data/goals.ts` stores `schema:PropertyValue` entries in `goals.ttl`. The minimums are
+  steps and sleep seconds per day, and minutes of exercise per Monday–Sunday week at
+  `#weeklyExercise` (the same LOINC code and unit as the exercise duration in a Health export).
+  The target weight is a single `schema:value` in kilograms.
 - `addRecord`, `records`, `Reminder`: health records, conditions, medications and immunisations,
   with names/notes and `sched:Reminder` timestamps. Reminder delivery belongs to HLT-01.
 - `gpxToWorkout`, `workouts`: ordered route points and segment-aware distance; also read

@@ -46,9 +46,11 @@ import {
   spanLabel,
 } from "../lib/format";
 import type { WorkoutSummary } from "../lib/model";
+import { useGoals } from "../state/goals";
 import { useHealth, useHealthResource } from "../state/health-context";
 import { useRouteMap, useShownWorkouts, WORKOUTS_AT_ONCE } from "../state/workout-list";
 import { useSvgWidth } from "./charts";
+import { WeeklyExercise } from "./goal-progress";
 import { UnitsButton } from "./units-button";
 import { WorkoutSheet } from "./workout-sheet";
 
@@ -225,8 +227,11 @@ function WorkoutList({ workouts }: { workouts: WorkoutSummary[] }) {
 }
 export function WorkoutsView() {
   const { store, invalidate, clock } = useHealth();
+  const { goals } = useGoals();
   const loader = useCallback(() => listWorkouts(store), [store]);
   const state = useHealthResource(loader, noWorkouts);
+  const weeks =
+    state.status === "ready" || state.status === "empty" ? weeklyTotals(state.data, clock) : null;
   const [adding, setAdding] = useState(false);
   return (
     <div className="hlt-page hlt-narrow">
@@ -246,6 +251,11 @@ export function WorkoutsView() {
         </div>
       </header>
       {adding && <WorkoutSheet onClose={() => setAdding(false)} />}
+      {weeks && goals.weeklyExercise && (
+        <div className="hlt-panel">
+          <WeeklyExercise seconds={weeks.at(-1)?.seconds ?? 0} goal={goals.weeklyExercise} />
+        </div>
+      )}
       {state.status === "loading" ? (
         <LoadingSkeleton label="Loading workouts" />
       ) : state.status === "error" ? (
@@ -263,7 +273,7 @@ export function WorkoutsView() {
         />
       ) : (
         <>
-          <WeeklyDistance weeks={weeklyTotals(state.data, clock)} now={clock} />
+          {weeks && <WeeklyDistance weeks={weeks} now={clock} />}
           <WorkoutList workouts={state.data} />
         </>
       )}

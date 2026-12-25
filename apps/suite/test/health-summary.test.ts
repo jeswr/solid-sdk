@@ -309,6 +309,32 @@ describe("goals", () => {
     expect(await goals.read()).toEqual({ steps: 7500 });
     expect(await (await pod.fetch(goals.url)).text()).not.toContain("29463-7");
   });
+  it("stores weekly exercise in minutes, refuses other units and clears only that target", async () => {
+    const { goals, pod } = setup();
+    await goals.save({ weeklyExercise: 150, steps: 6000 }, { create: true });
+    expect(await goals.read()).toEqual({ weeklyExercise: 150, steps: 6000 });
+    const text = async () => (await pod.fetch(goals.url)).text();
+    expect(await text()).toContain("55411-3");
+    expect(await text()).toContain('"min"');
+    const { version } = await goals.load();
+    for (const weeklyExercise of [0, 1.5, 10081])
+      await expect(goals.save({ weeklyExercise }, version)).rejects.toThrow("Invalid goal");
+    await goals.save({ steps: 6000 }, version);
+    expect(await goals.read()).toEqual({ steps: 6000 });
+    expect(await text()).not.toContain("55411-3");
+    await goals.save({ weeklyExercise: 1 }, (await goals.load()).version);
+    await pod.fetch(goals.url, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle" },
+      body: (await text()).replace('"min"', '"h"'),
+    });
+    expect(await goals.read()).toEqual({});
+    await goals.save({ sleep: 28800 }, (await goals.load()).version);
+    expect(await text()).toContain('"h"');
+    await expect(goals.save({ weeklyExercise: 180 }, (await goals.load()).version)).rejects.toThrow(
+      "unknown measure or unit",
+    );
+  });
   it("leaves a weight another app stored in unfamiliar units alone", async () => {
     const { goals, pod } = setup();
     await goals.save({ weight: 71 }, { create: true });
