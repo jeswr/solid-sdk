@@ -6,7 +6,8 @@ import type { ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { serializeTurtle } from "../src/apps/docs/lib/model/rdf-io";
 import { buildNote } from "../src/apps/notes/lib/model/note";
-import type { StoredNote } from "../src/apps/notes/lib/model/store";
+import { createNotesStore, type StoredNote } from "../src/apps/notes/lib/model/store";
+import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { encodeRef } from "../src/lib/refs";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { MemorySharingAdapter } from "../src/shell/share/memory-adapter";
@@ -85,6 +86,7 @@ function button(text: string) {
   return element as HTMLButtonElement;
 }
 beforeEach(() => {
+  localStorage.clear();
   mock.pathname = "/notes";
   mock.session = session;
   for (const name of [
@@ -786,6 +788,89 @@ it("follows a private note with the account, up to becoming its editor and losin
   await look();
   await vi.waitFor(() => expect(document.body.textContent).toContain("Ask its owner"));
   expect(revoke).toHaveBeenCalledTimes(2);
+});
+
+/** Words this person typed in somebody else's note, kept by a tab that was closed since. */
+function keptWords(url: string, status: string) {
+  localStorage.setItem(
+    `suite.notes.pending-drafts.${session.webId}:${url}:closed-tab`,
+    JSON.stringify({
+      version: 3,
+      webId: session.webId,
+      tabId: "closed-tab",
+      updatedAt: 1,
+      revision: "one",
+      snapshot: {
+        note: { ...note, url, title: "Trip", body: "<p>Tent</p>" },
+        draft: { title: "Trip", body: "<p>Tent and rope</p>", labels: [] },
+        status,
+      },
+    }),
+  );
+}
+const keptText = "Your last changes can't be saved in this note";
+const keptKeys = () => Object.keys(localStorage).filter((key) => key.includes("closed-tab"));
+/** Opens the note with the account; the answers to that account and to a stranger may differ. */
+async function reopened(at: Awaited<ReturnType<typeof followed>>, stranger = 401) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: unknown, init?: RequestInit) =>
+      stranger === 200 ? at.answer(input, init) : new Response(null, { status: stranger }),
+    ),
+  );
+  const home = createDemoPod({ root: session.storageUrl });
+  const account = {
+    id: "alice",
+    session: { ...session, fetch: home.fetch } as unknown as PodSession,
+    grant: vi.fn(async () => ({ revoke: vi.fn() })),
+    fetch: at.answer as typeof fetch,
+  };
+  await mount(
+    h(SharedNote, { reference: encodeRef(at.url), podRoot: session.storageUrl, account }),
+  );
+  await vi.waitFor(() => expect(document.body.textContent).toMatch(/your account/i));
+  const store = createNotesStore({
+    fetch: home.fetch,
+    podRoot: session.storageUrl,
+    webId: session.webId,
+  });
+  return { own: () => store.list("active") };
+}
+
+// The two choices were only in the editor, which isn't shown once the access is gone.
+it.each([
+  ["may not open", { status: 403 }],
+  ["finds missing", { status: 404 }],
+  ["may only look at", {}],
+])("offers the words waiting for a note that this account %s", async (_, answer) => {
+  const at = await followed('user="read",public=""');
+  Object.assign(at.at, answer);
+  keptWords(at.url, "failed");
+  const { own } = await reopened(at);
+  // It may still open with the account, and then they can go into the note.
+  expect(document.body.textContent).not.toContain(keptText);
+  await click(button("Open with your account"));
+  await vi.waitFor(() => expect(document.body.textContent).toContain(keptText));
+  await click(button("Save as my own note"));
+  await vi.waitFor(async () =>
+    expect(await own()).toMatchObject([{ title: "Trip", body: "<p>Tent and rope</p>" }]),
+  );
+  await vi.waitFor(() => expect(document.body.textContent).not.toContain(keptText));
+  expect(keptKeys()).toEqual([]);
+});
+
+it("offers refused words before the account is asked, and discards them when told to", async () => {
+  for (const stranger of [401, 200]) {
+    const at = await followed();
+    keptWords(at.url, "read-only");
+    const { own } = await reopened(at, stranger);
+    await vi.waitFor(() => expect(document.body.textContent).toContain(keptText));
+    await click(button("Discard"));
+    await vi.waitFor(() => expect(document.body.textContent).not.toContain(keptText));
+    expect(keptKeys()).toEqual([]);
+    expect(await own()).toEqual([]);
+    document.body.replaceChildren();
+  }
 });
 
 it("names the person whose change came in, where the note says who", async () => {

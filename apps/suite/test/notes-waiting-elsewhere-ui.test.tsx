@@ -56,6 +56,15 @@ it("says which storage each thing waits for, and saves one here when asked", asy
   expect(toast.error).toHaveBeenCalledWith("Couldn't save this here. It is still kept.");
 });
 
+it("promises nothing for words that someone else's note no longer takes", async () => {
+  const refused = item({ kind: "words", refused: true });
+  const { host, render } = await mount(h(WaitingElsewhere, { waiting: [refused] }));
+  expect(host.textContent).toContain("can't be saved in someone else's note any more");
+  expect(host.textContent).not.toContain("saved when you open that storage again");
+  await render(h(WaitingElsewhere, { waiting: [refused, item({ id: "two" })] }));
+  expect(host.textContent).toContain("saved when you open that storage again");
+});
+
 it("asks before it discards", async () => {
   const discard = vi.fn(async () => {});
   await mount(h(WaitingElsewhere, { waiting: [item({ discard })] }));
