@@ -1715,3 +1715,38 @@ it("moves one card at a time, with the pointer that took it", async () => {
   expect(rows()).toEqual(["Beta", "Alpha", "Gamma"]);
   expect(document.querySelector("[data-dragged]")).toBeNull();
 });
+
+it("offers a back only for a photo and keeps both pictures when they can't be joined", async () => {
+  const save = vi.spyOn(state, "save").mockResolvedValue(passport);
+  await act(async () => root.render(<ItemForm type={ofType("insurance")} close={vi.fn()} />));
+  await fill("Name for this card", "Outdoors");
+  expect(document.body.textContent).not.toContain("Add back photo");
+  await choosePhoto("Choose a file", { state: "none" });
+  await choosePhoto("Add back photo", { state: "none" });
+  expect(document.body.textContent).toMatch(/Front.*card.png.*Back.*card.png/s);
+  await press("Add to wallet");
+  expect(alertText()).toMatch(/join these photos/);
+  expect(save).not.toHaveBeenCalled();
+  expect(field("Name for this card").value).toBe("Outdoors");
+  await press("Remove back");
+  await press("Add to wallet");
+  expect(save.mock.calls[0]?.[2]).toMatchObject({ name: "card.png", type: "image/png" });
+});
+it("locks changes while a save is pending and keeps the form after a failure", async () => {
+  const pending = Promise.withResolvers<WalletRecord>();
+  vi.spyOn(state, "save").mockReturnValue(pending.promise);
+  const close = vi.fn();
+  await act(async () => root.render(<ItemForm type={ofType("passport")} close={close} />));
+  await fill("Passport number", "KEEP");
+  await act(async () => button("Add to wallet").click());
+  expect(document.querySelector("form.wallet-form")?.getAttribute("aria-busy")).toBe("true");
+  expect(field("Passport number").matches(":disabled, [inert] *")).toBe(true);
+  await press("Cancel");
+  await press("Change");
+  expect(close).not.toHaveBeenCalled();
+  expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+  await act(async () => pending.reject(new Error("offline")));
+  expect(field("Passport number").matches(":disabled, [inert] *")).toBe(false);
+  expect(field("Passport number").value).toBe("KEEP");
+  expect(alertText()).toContain("Couldn't save");
+});

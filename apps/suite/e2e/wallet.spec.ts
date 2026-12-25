@@ -1083,3 +1083,58 @@ test("finds a boarding pass, a plane ticket and a license by everyday words", as
     await page.getByRole("button", { name: "Clear search" }).click();
   }
 });
+
+test("both sides of a saved card open together without a connection", async ({ page, context }) => {
+  const name = "Rock club cover";
+  await newCard(page).click();
+  const form = page.getByRole("dialog");
+  await form.getByRole("button", { name: /^Insurance/ }).click();
+  await form.getByLabel("Name for this card").fill(name);
+  const side = async (colour: string) => ({
+    name: `${colour}.png`,
+    mimeType: "image/png",
+    buffer: Buffer.from(
+      await page.evaluate((colour) => {
+        const canvas = document.createElement("canvas");
+        canvas.width = 240;
+        canvas.height = 130;
+        const context = canvas.getContext("2d");
+        if (!context) throw new Error("Canvas unavailable");
+        context.fillStyle = colour;
+        context.fillRect(0, 0, 240, 130);
+        return canvas.toDataURL().split(",")[1] as string;
+      }, colour),
+      "base64",
+    ),
+  });
+  await form.getByLabel("Choose a file").setInputFiles(await side("red"));
+  await form.getByLabel("Add back photo").setInputFiles(await side("blue"));
+  await expect(form).toContainText("one image");
+  await axe(page);
+  await form.getByRole("button", { name: "Remove back" }).press("Enter");
+  await expect(form).not.toContainText("blue.png");
+  await form.getByLabel("Add back photo").setInputFiles(await side("blue"));
+  await form.getByRole("button", { name: "Add to wallet" }).press("Enter");
+  await expect(form).toBeHidden();
+  await saved(page);
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  await context.setOffline(true);
+  await page.reload();
+  await page.getByRole("button", { name, exact: true }).press("Enter");
+  await page.getByRole("button", { name: "Show full screen" }).press("Enter");
+  const both = page.getByRole("img", { name: `Attached to ${name}` });
+  await expect(both).toBeVisible();
+  const colours = await both.evaluate(async (image: HTMLImageElement) => {
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = 50;
+    canvas.height = 60;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Canvas unavailable");
+    context.drawImage(image, 0, 0, 50, 60);
+    return [context.getImageData(25, 10, 1, 1).data[0], context.getImageData(25, 50, 1, 1).data[2]];
+  });
+  expect(colours[0]).toBeGreaterThan(240);
+  expect(colours[1]).toBeGreaterThan(240);
+  await axe(page);
+});

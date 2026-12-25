@@ -470,6 +470,7 @@
   align-content: center;
   color: var(--foreground-muted);
 }
+.wallet-attach > * + *,
 .wallet-check details > * + *,
 .wallet-form details > * + * {
   margin-top: var(--space-2);
@@ -546,6 +547,9 @@
 }
 
 /* Form */
+.wallet-form-fields {
+  display: contents;
+}
 .wallet-form label:not(.wallet-file) {
   display: block;
   margin-bottom: var(--space-1);
