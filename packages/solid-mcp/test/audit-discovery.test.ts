@@ -152,9 +152,8 @@ it("denies generic pod_write on the advertised memory and audit ACLs", async () 
   const registry = createPodToolRegistry(pod, false, { clientId: "urn:client" });
   const recall = registry.find((entry) => entry.name === "memory_recall");
   if (!recall) throw new Error("Missing memory_recall");
-  const denied = await recall.handler({ purpose: "ServiceProvision" });
-  expect(denied.isError).toBe(true);
-  expect(JSON.stringify(denied)).toContain("purpose denied: MedicalHealth");
+  const { content } = await recall.handler({ purpose: "ServiceProvision" });
+  expect(content).toEqual([{ type: "text", text: JSON.stringify({ facts: [], withheld: true }) }]);
   const aclUrls = writes().filter((url) => url.startsWith(`${personalDataRoot(pod)}permissions/`));
   expect(aclUrls.some((url) => url.endsWith(".trig"))).toBe(true);
   const tool = registry.find((entry) => entry.name === "pod_write");

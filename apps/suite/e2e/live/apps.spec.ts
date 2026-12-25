@@ -5,6 +5,7 @@
 
 import type { Page, Route } from "@playwright/test";
 import { strToU8, zipSync } from "fflate";
+import { PLAIN_SAMPLES } from "../../../../packages/pod-connectors/test/export-samples";
 import { powerPointFile, zip } from "../../test/slides/pptx-fixtures";
 import { markKnownGap } from "./known-gaps";
 import {
@@ -346,9 +347,7 @@ tx-1,${today},12:00:00,Card payment,Seed merchant,,Shopping,-5.25,GBP,-5.25,GBP
   await expect(main(page).getByText("Seed merchant").first()).toBeVisible();
   await dropped(page, "statement.csv", statement);
   await button(page, "Add 1 transaction").click();
-  await expect(
-    page.getByRole("heading", { name: "You already have everything in this file" }),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "You already have all of this" })).toBeVisible();
 });
 
 test("Connect turns saved links into bookmarks", async ({ page }) => {
@@ -360,6 +359,35 @@ test("Connect turns saved links into bookmarks", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Added 1 item to Bookmarks" })).toBeVisible();
   await reload(page, "/bookmarks");
   await expect(main(page).getByText("Growing leeks").first()).toBeVisible();
+});
+
+// Files that import without a complaint can still end up where no page shows them, so each row
+// follows the link that the result offers. One person adds them all, as somebody would.
+test("Connect puts each service's file where its result says, once", async ({ page }) => {
+  test.slow();
+  const services = [
+    ["Netflix", "Added 2 items to Media", "Open Media", "Paper Lanterns"],
+    ["Apple Health", "Added 1 item to Body & Health", "See in Body & Health", "30 min 30 sec"],
+    ["ChatGPT", "Added 1 item to Documents", "See in Documents", "Planning a garden"],
+    ["Uber", "Added 2 items to Mobility and Financial", "See in Mobility", "UberX in Exampleton"],
+  ] as const;
+  const result = (name: string) => page.getByRole("heading", { name, exact: true });
+  const add = async (label: string) => {
+    const sample = PLAIN_SAMPLES.find((one) => one.label === label);
+    if (!sample) throw new Error(`No sample file for ${label}`);
+    await dropped(page, sample.name, String(sample.content));
+  };
+  for (const [label, added, link, shown] of services)
+    await test.step(label, async () => {
+      await add(label);
+      await expect(result(added)).toBeVisible({ timeout: 45_000 });
+      await main(page).getByRole("link", { name: link, exact: true }).click();
+      await expect(main(page).getByText(shown).first()).toBeVisible();
+    });
+  await test.step("the same file again", async () => {
+    await add("Netflix");
+    await expect(result("You already have all of this")).toBeVisible({ timeout: 45_000 });
+  });
 });
 
 test("Contacts keeps a contact, and Ask answers from it", async ({ page }) => {

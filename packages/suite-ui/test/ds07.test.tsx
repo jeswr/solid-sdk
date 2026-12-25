@@ -280,6 +280,7 @@ describe("FilterChips", () => {
   it("toggles, clears, and announces result count changes", async () => {
     const user = userEvent.setup();
     render(<Filters />);
+    expect(screen.queryByRole("button", { name: "Clear" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Work" }));
     expect(screen.getByRole("button", { name: "Work" }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByRole("status").textContent).toBe("1 result");
@@ -287,9 +288,9 @@ describe("FilterChips", () => {
     expect(screen.getByRole("status").textContent).toBe("12 results");
     await user.click(screen.getByRole("button", { name: "Personal" }));
     await user.click(screen.getByRole("button", { name: "Clear" }));
-    expect((screen.getByRole("button", { name: "Clear" }) as HTMLButtonElement).disabled).toBe(
-      true,
-    );
+    // Nothing is left to clear, and the keyboard stays among the filters.
+    expect(screen.queryByRole("button", { name: "Clear" })).toBeNull();
+    expect(document.activeElement).toBe(screen.getAllByRole("button")[0]);
   });
 });
 
