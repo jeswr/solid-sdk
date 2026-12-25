@@ -415,18 +415,6 @@ it("gives the calendar the event as it is when the answer is sent, and never the
   await send(view.host);
   await vi.waitFor(() => expect(calendar.answered).toHaveBeenCalledWith(now, RSVP_RESPONSE.yes));
   expect(readReceipt(session.webId, event.url)?.response).toBe(RSVP_RESPONSE.yes);
-  // Somebody who leaves before the host's pod has answered has replied all the same.
-  calendar.answered.mockClear();
-  localStorage.clear();
-  const slow = deferred<typeof answered>();
-  read.append.mockReset().mockReturnValueOnce(slow.promise);
-  const leaving = await mount(h(GuestInvitation, { url: event.url, session }));
-  await vi.waitFor(() => expect(leaving.host.querySelector(".ev-rsvp form")).not.toBeNull());
-  await send(leaving.host);
-  await vi.waitFor(() => expect(read.append).toHaveBeenCalled());
-  await leaving.render(null);
-  slow.resolve(answered);
-  await vi.waitFor(() => expect(calendar.answered).toHaveBeenCalledOnce());
   calendar.opened.mockClear();
   read.invitation.mockResolvedValue({ ...first, organizer: session.webId });
   const own = await mount(h(GuestInvitation, { url: event.url, session }));

@@ -34,7 +34,10 @@ interface Version {
  *
  * `was` is what the calendar last got; `settled` hears of each version that it got since.
  */
-function follower(session: PodSession, settled: (version: Version) => void = () => {}) {
+function follower(
+  session: PodSession,
+  settled: (version: Version, removed: boolean) => void = () => {},
+) {
   const latest = new Map<string, Version>();
   /** What each entry still shows, while a change to it has not been saved. */
   const shown = new Map<string, CalendarEntry>();
@@ -47,7 +50,8 @@ function follower(session: PodSession, settled: (version: Version) => void = () 
     target: CalendarInfo | undefined,
   ) {
     const { entries, failed } = await addEntries(session, calendars, target, [
-      { ...calendarEntry(event), was },
+      // Unknown, any difference may be the person's own and is kept.
+      { ...calendarEntry(event), was: was ?? calendarEntry(event) },
     ]);
     if (failed.length) throw new Error("The entry was not saved");
     if (entries[0]?.outcome === "added")
@@ -79,6 +83,7 @@ function follower(session: PodSession, settled: (version: Version) => void = () 
         `'${event.name}' is still in your calendar, ${was ? "because you changed it there" : "with other details than the event has"}.`,
         { action: { label: "Take it out", onClick: () => void run(event.url, false, true) } },
       );
+    return found === "removed";
   }
   /** It may be in a calendar that couldn't be read; one that was deleted holds nothing. */
   function complete(warnings: Found["warnings"]) {
@@ -91,7 +96,8 @@ function follower(session: PodSession, settled: (version: Version) => void = () 
     const { event, wanted } = version;
     const was = shown.get(url);
     const found = await discoverCalendars(session);
-    if (!wanted) await takeOut(event, was, found, sure);
+    let removed = false;
+    if (!wanted) removed = await takeOut(event, was, found, sure);
     else {
       let target: CalendarInfo | undefined;
       let visible: CalendarInfo | undefined;
@@ -115,7 +121,7 @@ function follower(session: PodSession, settled: (version: Version) => void = () 
     // A newer version can have been saved meanwhile: its turn starts from what this one wrote.
     if (latest.get(url) === version) shown.delete(url);
     else shown.set(url, calendarEntry(event));
-    settled(version);
+    settled(version, removed);
   }
   function run(url: string, adding: boolean, sure = false): Promise<void> {
     queue = queue
@@ -178,8 +184,8 @@ const accepts = (response: RsvpData["response"] | undefined) =>
  * change can be told from what the person wrote there.
  */
 function answeredCalendar(session: PodSession) {
-  const { change, keep } = follower(session, ({ event, wanted }) =>
-    writeOffered(session.webId, event.url, wanted ? calendarEntry(event) : undefined),
+  const { change, keep } = follower(session, ({ event, wanted }, removed) =>
+    writeOffered(session.webId, event.url, wanted ? calendarEntry(event) : undefined, removed),
   );
   let queue: Promise<void> = Promise.resolve();
   /** One after another, so that each starts from what the one before it left in the calendar. */
@@ -193,7 +199,10 @@ function answeredCalendar(session: PodSession) {
       if (offered && wanted && alike(calendarEntry(event), offered)) {
         // Also what a "Try again" from before then goes by.
         await keep({ event, wanted });
-        writeOffered(session.webId, event.url, offered);
+        // Such a try may have been under way, and have taken the entry out.
+        if (readReceipt(session.webId, event.url)?.offered)
+          writeOffered(session.webId, event.url, offered);
+        else await change({ event, wanted }, undefined, true);
       } else await change({ event, wanted }, offered, !offered);
     });
     return queue;

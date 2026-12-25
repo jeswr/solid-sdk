@@ -87,7 +87,11 @@ failure is one line above the calendar. An event with the same `uid` in one of t
 calendars, which is what "Add to calendar" and publishing write, is shown there and not twice.
 
 Answers to other people's events are not in the person's pod: Events sends them to the host and
-keeps a receipt on the device. So an event somebody said yes to is shown once it is added to a calendar.
+keeps a receipt on the device. A yes or maybe also puts the event in the person's usual calendar, as
+the entry that "Add to calendar" makes (`invitedCalendar` in `events/state/own-calendar.ts`). The
+receipt keeps what the calendar last got. The host's pod is never asked for news, so a change or a
+cancellation reaches the calendar when the invitation is opened again; `invitation.ts` links to it
+from the event.
 
 ## Calendars at a web address
 

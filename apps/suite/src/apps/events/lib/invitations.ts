@@ -316,12 +316,17 @@ export function writeReceipt(
   }
 }
 /** Note beside the reply what the calendar now has, or that it has nothing. */
-export function writeOffered(webId: string, url: string, offered: CalendarEntry | undefined): void {
+export function writeOffered(
+  webId: string,
+  url: string,
+  offered: CalendarEntry | undefined,
+  removed = false,
+): void {
   try {
     const kept = JSON.parse(localStorage.getItem(receiptKey(webId, url)) ?? "null");
     if (!kept) return;
     // Taken out after a yes, it was the host who called it off: it returns if the event does.
-    const due = !offered && kept.response !== RSVP_RESPONSE.no;
+    const due = removed && kept.response !== RSVP_RESPONSE.no;
     localStorage.setItem(receiptKey(webId, url), JSON.stringify({ ...kept, offered, due }));
   } catch {
     /* A later change then finds no earlier version, and leaves the entry as it is. */

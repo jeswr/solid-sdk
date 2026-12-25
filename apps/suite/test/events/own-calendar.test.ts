@@ -391,8 +391,26 @@ it("finishes an answer that was cut off, and puts back an event the host called 
   expect(await entries()).toEqual([]);
   await later.opened(invitation());
   expect(await entries()).toHaveLength(1);
+  // One that the person took out doesn't come back that way.
+  press(success);
+  await vi.waitFor(async () => expect(await entries()).toEqual([]));
+  await later.opened(invitation({ eventStatus: EVENT_STATUS.cancelled }));
+  await later.opened(invitation());
+  expect(await entries()).toEqual([]);
 });
-it("takes the host's details, and claims no change of the person's, when it can't know of one", async () => {
+it("puts an event back when a second try at taking it out was under way at a new yes", async () => {
+  await answer(invitation(), RSVP_RESPONSE.yes);
+  refuse = (method, url) => (method === "DELETE" && url.includes("/calendar") ? 503 : undefined);
+  await answer(invitation(), RSVP_RESPONSE.no);
+  refuse = () => undefined;
+  // Once the second try reads the calendars, it goes by the no.
+  const before = asked.length;
+  press(warning);
+  await vi.waitFor(() => expect(asked.length).toBeGreaterThan(before));
+  await answer(invitation(), RSVP_RESPONSE.yes);
+  expect(await entries()).toHaveLength(1);
+});
+it("claims no change of the person's when it can't know of one, and never writes over it", async () => {
   await answer(invitation(), RSVP_RESPONSE.yes);
   localStorage.removeItem(receiptKey(DEMO_WEBID, invitation().url));
   const moved = invitation({ startDate: new Date("2027-01-01T20:00:00Z") });
@@ -401,5 +419,5 @@ it("takes the host's details, and claims no change of the person's, when it can'
     "'Launch drinks' is still in your calendar, with other details than the event has.",
   );
   await answer(moved, RSVP_RESPONSE.yes);
-  expect((await entry()).said.start).toEqual(moved.startDate);
+  expect((await entry()).said.start).toEqual(invitation().startDate);
 });
