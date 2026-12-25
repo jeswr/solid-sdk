@@ -602,6 +602,31 @@ test.describe("two people", () => {
     await page.close();
   });
 
+  test("a note with a public link tells its reader of a change by itself", async () => {
+    const { page, dialog } = await newNote("Open day", "Gates at ten");
+    await page.getByRole("button", { name: "Share note", exact: true }).click();
+    const share = page.getByRole("dialog", { name: /^Share / });
+    await share.getByRole("combobox", { name: "General access", exact: true }).click();
+    await page.getByRole("option", { name: /^Anyone with the link/ }).click();
+    const link = await copiedLink(page, share);
+    await settled(page);
+    const theirs = await bob.context.newPage();
+    const line = theirs.waitForEvent("websocket");
+    await theirs.goto(link);
+    await expect(theirs.getByText("Gates at ten")).toBeVisible();
+    // The pod's own notices: while they come, the page asks by itself only once a minute.
+    const socket = await line;
+    expect(new URL(socket.url()).host).toBe(new URL(POD_ORIGIN).host);
+    const notice = socket.waitForEvent("framereceived");
+    await noteBody(dialog).press("Control+End");
+    await page.keyboard.type(", tea at three");
+    await notice;
+    await expect(theirs.getByText("Gates at ten, tea at three")).toBeVisible({ timeout: 4_000 });
+    await expect(theirs.locator(".notes-news")).toHaveText(/\S/);
+    await theirs.close();
+    await page.close();
+  });
+
   test("a picture added after sharing opens for that person, until access is taken back", async () => {
     const { page, dialog } = await newNote("Greenhouse", "Panes to order");
     const link = await shareNote(page, "Viewer");
