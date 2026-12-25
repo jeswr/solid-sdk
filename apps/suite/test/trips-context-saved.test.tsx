@@ -4,10 +4,12 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { StorageNotice } from "../src/apps/trips/components/storage-notice";
+import { tripChangesKey } from "../src/apps/trips/lib/data/offline-key";
 import { openTrips } from "../src/apps/trips/lib/data/open";
 import { savedStore, savedTripsKey } from "../src/apps/trips/lib/data/saved";
 import { TripsProvider, useReadOnly, useTrips } from "../src/apps/trips/state/trips-context";
 import type { PodSession } from "../src/lib/session/pod-session";
+import { appQueueItems } from "../src/shell/lib/app-queues";
 import { ConnectionContext } from "../src/shell/sync/connection-state";
 
 vi.mock("../src/apps/trips/lib/data/open", () => ({ openTrips: vi.fn() }));
@@ -15,7 +17,7 @@ const chosen = vi.hoisted((): { settings: unknown } => ({ settings: null }));
 vi.mock("../src/shell/settings/preferences", () => ({
   useOptionalPreferences: () => chosen.settings,
 }));
-const toasts = vi.hoisted(() => ({ error: vi.fn() }));
+const toasts = vi.hoisted(() => ({ error: vi.fn(), dismiss: vi.fn() }));
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<typeof import("@jeswr/suite-ui")>()),
   toast: toasts,
@@ -133,18 +135,134 @@ it("shows the trips last read when the pod can't be reached, until it can", asyn
   connection = "offline";
   vi.mocked(openTrips).mockRejectedValue(gone);
   await show();
-  expect(text()).toBe("Porto saved read");
-  // A change made all the same is refused and told, and never sent.
-  await press("Rename");
-  expect(text()).toBe("Porto saved read");
-  expect(toasts.error).toHaveBeenCalledOnce();
+  expect(text()).toBe("Porto saved edit");
   // The copy stays on screen while another try fails.
   await press("Again");
-  expect(text()).toBe("Porto saved read");
+  expect(text()).toBe("Porto saved edit");
 
   vi.mocked(openTrips).mockResolvedValue(opened("Braga"));
   await setConnection("online");
   expect(text()).toBe("Braga live edit");
+});
+const changes = tripChangesKey(session.webId, session.storageUrl);
+const saved = (name = "Porto") =>
+  localStorage.setItem(
+    key,
+    JSON.stringify({ at: 1, trips: [{ ...trip, name, etag: "1" }], reservations: [booking] }),
+  );
+it("keeps a change made with no connection, also when closed, and saves it once back", async () => {
+  saved();
+  connection = "offline";
+  vi.mocked(openTrips).mockRejectedValue(gone);
+  await show();
+  await press("Rename");
+  expect(text()).toBe("Faro saved edit");
+  expect(appQueueItems()).toMatchObject([{ label: "Change the name of “Faro”", where: "Trips" }]);
+  await act(() => root.unmount());
+  expect(appQueueItems()).toEqual([]);
+
+  root = createRoot(host);
+  await show();
+  expect(text()).toBe("Faro saved edit");
+  const live = opened();
+  vi.mocked(openTrips).mockResolvedValue(live);
+  await setConnection("online");
+  await act(async () => {});
+  expect(text()).toBe("Faro live edit");
+  expect(live.store.saveTrip).toHaveBeenCalledOnce();
+  expect(localStorage.getItem(changes)).toBeNull();
+  expect(appQueueItems()).toEqual([]);
+  expect(toasts.error).not.toHaveBeenCalled();
+});
+it("shows the pod's version where both changed, and saves the person's if they choose it", async () => {
+  for (const choice of ["action", "cancel"] as const) {
+    saved();
+    connection = "offline";
+    vi.mocked(openTrips).mockRejectedValue(gone);
+    await show();
+    await press("Rename");
+    const live = opened("Braga");
+    vi.mocked(openTrips).mockResolvedValue(live);
+    await setConnection("online");
+    await act(async () => {});
+    expect(text()).toBe("Braga live edit");
+    expect(localStorage.getItem(changes)).not.toBeNull();
+    const [message, options] = toasts.error.mock.lastCall ?? [];
+    expect(message).toBe(
+      "While you were offline, the name of “Braga” changed somewhere else too. That version is shown now.",
+    );
+    await act(async () => options[choice].onClick());
+    await act(async () => {});
+    expect(text()).toBe(`${choice === "action" ? "Faro" : "Braga"} live edit`);
+    expect(localStorage.getItem(changes)).toBeNull();
+    await act(() => root.unmount());
+    root = createRoot(host);
+  }
+  expect(toasts.dismiss).toHaveBeenCalled();
+});
+it("tells of changes to what was deleted somewhere else, and of ones the pod refused", async () => {
+  saved();
+  connection = "offline";
+  vi.mocked(openTrips).mockRejectedValue(gone);
+  await show();
+  await press("Rename");
+  await press("Rebook");
+  const live = opened();
+  vi.mocked(openTrips).mockResolvedValue({
+    ...live,
+    snapshot: { trips: live.snapshot.trips, reservations: [] },
+  } as Opened);
+  vi.mocked(live.store.saveTrip).mockRejectedValue(new Error("No"));
+  await setConnection("online");
+  await act(async () => {});
+  const told = toasts.error.mock.calls.map(([message]) => message).join("\n");
+  expect(told).toContain("was deleted somewhere else: the booking “Tea”.");
+  expect(told).toContain("aren't in your pod yet: the name of “Porto”.");
+  expect(localStorage.getItem(changes)).toContain("Faro");
+});
+it("keeps a change that couldn't be sent when the connection drops while Trips is open", async () => {
+  const live = opened();
+  vi.mocked(live.store.saveTrip).mockRejectedValue(gone);
+  vi.mocked(openTrips).mockResolvedValue(live);
+  await show();
+  await press("Rename");
+  expect(text()).toBe("Faro saved edit");
+  expect(localStorage.getItem(changes)).toContain("Faro");
+  expect(toasts.error).not.toHaveBeenCalled();
+});
+it("takes changes from this device as soon as the connection has gone", async () => {
+  const live = opened();
+  let settle: (value: object) => void = () => {};
+  vi.mocked(live.store.saveTrip).mockImplementationOnce(
+    () => new Promise((done) => (settle = done as typeof settle)) as never,
+  );
+  vi.mocked(openTrips).mockResolvedValue(live);
+  await show();
+  await press("Rename");
+  await setConnection("offline");
+  expect(text()).toBe("Faro live read");
+  await act(async () => settle({ ...trip, name: "Faro", etag: "2" }));
+  expect(text()).toBe("Faro saved edit");
+  await press("Rebook");
+  expect(localStorage.getItem(changes)).toContain("Tea");
+});
+it("takes no changes offline with Settings > Offline off", async () => {
+  vi.mocked(openTrips).mockResolvedValue(opened());
+  await show({ ready: true, preferences: { offline: false } });
+  await setConnection("offline");
+  expect(text()).toBe("Porto live read");
+  vi.mocked(openTrips).mockResolvedValue({
+    ...opened(),
+    store: { ...opened().store, saveTrip: vi.fn().mockRejectedValue(gone) },
+  } as Opened);
+  await act(() => root.unmount());
+  root = createRoot(host);
+  connection = "online";
+  await show({ ready: true, preferences: { offline: false } });
+  await press("Rename");
+  expect(text()).toBe("Porto live edit");
+  expect(toasts.error).toHaveBeenCalledOnce();
+  expect(localStorage.getItem(changes)).toBeNull();
 });
 it("shows the page's notice about folders, with nothing in it, beside saved trips", async () => {
   await act(() => root.render(<StorageNotice store={savedStore(session.storageUrl)} />));

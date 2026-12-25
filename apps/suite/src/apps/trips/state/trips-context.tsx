@@ -109,11 +109,19 @@ export function TripsProvider({
     if (connection === "online") {
       if (now.savedAt !== undefined) retry();
     } else if (connection === "offline" && now.savedAt === undefined && keep && copies) {
-      const { trips, reservations, saving } = now.state.getSnapshot();
-      // What is still on its way fails by itself, and is then kept with the rest.
-      if (saving) return;
-      now.state.dispose();
-      showKept(over(changes.read(), { trips, reservations }), Date.now());
+      const { state } = now;
+      let stop = () => {};
+      const move = () => {
+        const { trips, reservations, saving } = state.getSnapshot();
+        // What is still on its way fails by itself, and is then kept with the rest.
+        if (saving) return;
+        stop();
+        state.dispose();
+        showKept(over(changes.read(), { trips, reservations }), Date.now());
+      };
+      stop = state.subscribe(move);
+      move();
+      return stop;
     }
   }, [connection, retry, session, keep, copies, changes, showKept]);
   useEffect(() => {
