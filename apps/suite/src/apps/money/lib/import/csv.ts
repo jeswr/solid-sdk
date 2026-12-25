@@ -121,6 +121,7 @@ const OUT = /^(d|dr|db|dbit|debit|withdrawal|out|money out)\.?$/i;
 const IN = /^(c|cr|crdt|credit|deposit|in|money in)\.?$/i;
 /** Whether a cell says that its row's amount is a debit or a credit. */
 export const isMarker = (value: string) => OUT.test(value) || IN.test(value);
+export const isDebit = (value: string) => OUT.test(value);
 /** Fail atomically on malformed rows, mappings or ambiguous dates. Only `options.only` leaves rows out. */
 export function importCsv(text: string, options: CsvOptions): ImportedTransaction[] {
   const rows = parseCsv(text, options.delimiter ?? sniffDelimiter(text));
