@@ -1,8 +1,12 @@
 // AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it, vi } from "vitest";
 import { gateRunProblems } from "../src/engine/gate-runs.js";
+import { TrustStore, type TrustStoreData } from "../src/mechanisms/trust.js";
+import { testKey } from "../src/reference/keys.js";
+import { craftSigned } from "../src/scenarios/common.js";
 import { outlineOf, type TraceEvent, type TraceEventInput } from "../src/trace/types.js";
-import { controlsFixture } from "./helpers/runtime-controls.js";
+import { signCompact } from "../src/wire/jws-compact.js";
+import { controlsFixture, principal } from "./helpers/runtime-controls.js";
 
 type Part = "inbound-gate" | "outbound-gate";
 const verdict = (
@@ -72,7 +76,6 @@ describe("the runtime's own guard on a gate run (CORE-C-2)", () => {
     ["P1", "fail"],
     ["source", "ask-more"],
     ["terms", "ask-more"],
-    ["fitness", "ask-more"],
     ["fitness", "ask-principal"],
   ])("a message cannot be admitted when %s gave %s", async (check, given) => {
     const { sink, trace, ledger } = await sinkFixture();
@@ -89,6 +92,7 @@ describe("the runtime's own guard on a gate run (CORE-C-2)", () => {
     ["source", "fail"],
     ["terms", "indeterminate"],
     ["fitness", "fail"],
+    ["fitness", "ask-more"],
     ["authority", "not-applicable"],
   ])("a message can be admitted when %s gave %s", async (check, given) => {
     const { sink, trace } = await sinkFixture();
@@ -183,7 +187,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 // a message that was being received, and took that message's verdicts into their own run (R4).
 it.each([
   "acceptJointSession",
-  "verifyInputAttestations",
+  "queueInputAttestations",
 ] as const)("%s waits for the message that is being received, and holds back the next", async (method) => {
   const f = await controlsFixture();
   const runtime = await f.make();
@@ -216,7 +220,7 @@ it.each([
   const called =
     method === "acceptJointSession"
       ? runtime.acceptJointSession({ session: { sessionId: "s" } } as never)
-      : runtime.verifyInputAttestations({} as never, [], undefined);
+      : runtime.queueInputAttestations({} as never, [], undefined);
   const next = runtime["exclusive"](async () => {
     order.push("next message");
   });
@@ -229,9 +233,83 @@ it.each([
   finish();
   await Promise.all([called, next]);
   expect(order.slice(3)).toEqual(["statements end", "next message"]);
-  // A handler that is evaluating a message checks its attestations in that message's turn.
-  const inside = () =>
-    runtime["exclusive"](async () => runtime[method]({ session: {} } as never, [], undefined));
-  if (method === "verifyInputAttestations") expect(await inside()).toMatchObject({ ok: false });
-  else await expect(inside()).rejects.toThrow(/re-entrant/);
+  await expect(
+    runtime["exclusive"](async () => runtime[method]({ session: {} } as never, [], undefined)),
+  ).rejects.toThrow(/re-entrant/);
+});
+
+// It used to ask whether it was inside a turn. The browser forgets that after the first await, so
+// the message waited for itself and the runtime never answered again.
+it("checks attestations in the turn of the message that needs them, in a browser too", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make();
+  vi.spyOn(runtime["inside"], "getStore").mockReturnValue(undefined);
+  vi.spyOn(runtime["inbound"], "checkInputAttestations").mockResolvedValue({
+    ok: false,
+    detail: "refused",
+  });
+  const answer = runtime["exclusive"](async () =>
+    runtime.verifyInputAttestations({} as never, [], undefined),
+  );
+  expect(await Promise.race([answer, settle().then(() => "waiting")])).toMatchObject({ ok: false });
+});
+
+// It used to throw, and the sender's next try was answered as a duplicate.
+it.each([
+  ["completeness", { completeness: "report.complete" }],
+  ["a second source", { corroboration: { sources: 2, independent: true } }],
+])("admits a message whose optional statement lacks %s, and leaves the statement out", async (_, needs) => {
+  const f = await controlsFixture();
+  const key = await testKey("gate-runs/source");
+  const source = "urn:party:source";
+  const base = f.cast.trust.get(principal.name) as TrustStoreData;
+  const trust = await TrustStore.load({
+    ...base,
+    keys: [
+      ...base.keys,
+      { kid: key.kid, alg: key.alg, publicJwk: key.publicJwk, role: "issuer", subject: source },
+    ],
+    sourceAuthority: [
+      ...base.sourceAuthority,
+      {
+        id: "urn:rule:source",
+        version: "1",
+        source,
+        claimTypes: ["report"],
+        subjects: ["urn:party:sender"],
+      },
+    ],
+  });
+  const rule = {
+    id: "urn:r:1",
+    claimType: "report",
+    methods: ["recorded-by-authority"],
+    maxAgeDays: 5,
+    text: "Reports.",
+    ...needs,
+  };
+  const runtime = await f.make({
+    trust,
+    gates: { sink: f.trace.sink("receiver"), reliance: { id: "urn:r", rules: [rule] } } as never,
+  });
+  const at = f.now().toISOString();
+  const value = await signCompact(key, "awp-statement+jws", {
+    id: "urn:report:1",
+    issuer: source,
+    subject: "urn:party:sender",
+    claimType: "report",
+    method: "recorded-by-authority",
+    asOf: at,
+    issuedAt: at,
+  });
+  const message = {
+    ...f.message(1),
+    evidence: [{ role: "credential", format: "jws-compact", value }],
+  };
+  const signed = await craftSigned(f.peer, message as never);
+  expect(await runtime.receive(signed)).toMatchObject({ disposition: "accepted" });
+  expect(f.trace.events().some((event) => "check" in event && event.verdict === "ask-more")).toBe(
+    true,
+  );
+  expect(gateRunProblems(f.trace.events())).toEqual([]);
 });

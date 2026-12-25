@@ -22,10 +22,13 @@ export function rulesOut(
 ): boolean {
   if (outcome === "go" || outcome === "admit") {
     if (verdict === "pass" || verdict === "not-applicable") return false;
+    if (part !== "inbound-gate" || !ITEM_CHECKS.has(check ?? "")) return true;
+    // A statement can also need more support, such as a second source. One that the operation needs
+    // has already ended the run in ask-more.
     return !(
-      part === "inbound-gate" &&
-      ITEM_CHECKS.has(check ?? "") &&
-      (verdict === "fail" || verdict === "indeterminate")
+      verdict === "fail" ||
+      verdict === "indeterminate" ||
+      (check === "fitness" && verdict === "ask-more")
     );
   }
   return (RULED_OUT[`${part} ${outcome}`] ?? []).includes(verdict ?? "");

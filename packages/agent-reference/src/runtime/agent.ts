@@ -4300,14 +4300,20 @@ export class AgentRuntime {
       throw new Error("unknown-key");
     return signCompact(key, TYP.statement, { ...statement, id: this.newId() });
   }
-  /** Runs in the turn of the message that needs it, or, called from outside, in its own. */
+  /**
+   * For callers that already have this runtime's turn, such as a message being received. The browser
+   * forgets after the first await that it is inside a turn, so a caller has to say so by its choice
+   * of method: `queueInputAttestations` would wait there for the turn it is in, for ever.
+   */
   verifyInputAttestations(...args: Parameters<InboundGate["checkInputAttestations"]>) {
-    const evaluate = () =>
-      this.inbound.evaluateStatements(
-        () => this.inbound.checkInputAttestations(...args),
-        (result) => result.ok,
-      );
-    return this.inside.getStore() ? evaluate() : this.exclusive(evaluate);
+    return this.inbound.evaluateStatements(
+      () => this.inbound.checkInputAttestations(...args),
+      (result) => result.ok,
+    );
+  }
+  /** For callers outside a turn: the check takes one of its own. */
+  queueInputAttestations(...args: Parameters<InboundGate["checkInputAttestations"]>) {
+    return this.exclusive(() => this.verifyInputAttestations(...args));
   }
   async newJointSession(
     method: string,
