@@ -60,7 +60,9 @@ export function ImportDialog({
     }
   };
   const formattingWarning = result?.skipped.some((item) => item.label === DOCX_FORMATTING_WARNING);
-  const skipped = result?.skipped.filter((item) => item.label !== DOCX_FORMATTING_WARNING) ?? [];
+  const notes = result?.skipped.filter((item) => item.label !== DOCX_FORMATTING_WARNING) ?? [];
+  const skipped = notes.filter((item) => !item.kept);
+  const kept = notes.filter((item) => item.kept);
   return (
     <Dialog
       open
@@ -107,6 +109,15 @@ export function ImportDialog({
         {result ? (
           <>
             {formattingWarning && <p role="status">{DOCX_FORMATTING_WARNING}</p>}
+            {kept.length > 0 && (
+              <ul aria-label="Imported in another form">
+                {kept.map((item) => (
+                  <li key={item.label}>
+                    {item.label} ({item.count})
+                  </li>
+                ))}
+              </ul>
+            )}
             {skipped.length > 0 && (
               <ul>
                 {skipped.map((item) => (

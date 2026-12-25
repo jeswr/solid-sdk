@@ -19,8 +19,10 @@ export interface SmartList {
   /** Absent for the ones Music makes, which cannot be changed. */
   saved?: SavedSmartPlaylist;
 }
+/** The key of the list of songs on this device. It is there once there are any. */
+export const DOWNLOADED = "downloaded";
 export function smartLists(snapshot: MusicSnapshot, storage: string): SmartList[] {
-  const { library, history, smart } = snapshot;
+  const { library, history, smart, downloaded } = snapshot;
   return [
     ...BUILT_IN.map((list: BuiltIn) => ({
       id: smartId(storage, list.key),
@@ -28,6 +30,18 @@ export function smartLists(snapshot: MusicSnapshot, storage: string): SmartList[
       description: list.description,
       tracks: builtInTracks(list.key, library, history),
     })),
+    ...(downloaded?.size
+      ? [
+          {
+            id: smartId(storage, DOWNLOADED),
+            name: "Downloaded",
+            description: "Songs on this device, which play without a connection.",
+            tracks: library.tracks.filter(({ contentUrl }) =>
+              Boolean(contentUrl && downloaded.has(contentUrl)),
+            ),
+          },
+        ]
+      : []),
     ...(smart?.playlists ?? []).map((saved) => ({
       id: smartId(storage, saved.id),
       name: saved.name,

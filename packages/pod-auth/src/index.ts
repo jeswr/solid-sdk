@@ -14,9 +14,9 @@ import {
   InvalidInjectedResponseError,
   injectedFetchFailure,
 } from "./injected-fetch.js";
-import { StorageFailure } from "./kv.js";
+import { StorageFailure, UnlockRefusedError } from "./kv.js";
 import { accountMatches, extraResourceOrigins, secureUrl, validateOptions } from "./options.js";
-import { AmbiguousIssuerError, createProviders } from "./providers.js";
+import { AmbiguousIssuerError, createProviders, RevocationPendingError } from "./providers.js";
 import { decideSilentRestore } from "./session-restore.js";
 import { type LoginOwnership, OwnershipChangedError } from "./sessions.js";
 import type {
@@ -34,7 +34,9 @@ import type {
 export {
   InteractionRequiredError,
   IssuerNotAuthorizedError,
+  ProviderNotIdentifiedError,
   ReplayBodyTooLargeError,
+  UnboundTokenError,
 } from "@jeswr/reactive-authentication";
 export type { ResourceGrant, ResourceGrantRefusal } from "./grants.js";
 export { ResourceGrantError, withinResourceGrants } from "./grants.js";
@@ -53,6 +55,7 @@ export type {
   KvStore,
   LoginHint,
   LoginOptions,
+  LogoutOptions,
   PodAuth,
   PodAuthOptions,
   RefreshTokenGrant,
@@ -65,6 +68,8 @@ export {
   InjectedFetchError,
   InvalidInjectedResponseError,
   OwnershipChangedError,
+  RevocationPendingError,
+  UnlockRefusedError,
 };
 
 /** How long {@link PodAuth.accessAboveStorage} waits for its answer. */
@@ -446,6 +451,10 @@ export function createPodAuth(options: PodAuthOptions): PodAuth {
       restoring = shared;
       return join(shared);
     },
+    unlock: async () => {
+      lifetime.signal.throwIfAborted();
+      await providers.unlock();
+    },
     logout: (logoutOptions) => {
       if (lifetime.signal.aborted) return Promise.reject(lifetime.signal.reason);
       if (logoutOptions?.scope === "session" && options.sessionScope === undefined)
@@ -455,7 +464,7 @@ export function createPodAuth(options: PodAuthOptions): PodAuth {
       current = null;
       durableSession = false;
       providers.boundary.clear();
-      const promise = providers.logout().finally(() => {
+      const promise = providers.logout(logoutOptions?.keepUnrevoked === true).finally(() => {
         observedFence = providers.fence.signal;
         current = null;
         emit("logout");
@@ -572,7 +581,10 @@ export function createPodAuth(options: PodAuthOptions): PodAuth {
       // Transient activation is read before any await; it is what a consent click provides.
       const activation = (globalThis.navigator as { userActivation?: { isActive: boolean } })
         ?.userActivation;
-      if (activation !== undefined && !activation.isActive)
+      // An agreement the app kept stands for the click, for one exact resource and never a container.
+      const agreed =
+        grantOptions?.agreedBefore === true && typeof url === "string" && !url.endsWith("/");
+      if (!agreed && activation !== undefined && !activation.isActive)
         throw new ResourceGrantError("no-user-activation");
       lifetime.signal.throwIfAborted();
       const signal = AbortSignal.any([
@@ -601,6 +613,7 @@ export function createPodAuth(options: PodAuthOptions): PodAuth {
           !expired &&
           loggingOut === undefined &&
           !retiring,
+        agreed || grantOptions?.exact === true,
       );
     },
     revokeResource: (grant) =>

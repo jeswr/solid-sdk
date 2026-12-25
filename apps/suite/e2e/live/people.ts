@@ -8,11 +8,13 @@ import {
   type BrowserContext,
   test as base,
   expect,
+  type Locator,
   type Page,
   type Request,
 } from "@playwright/test";
+import { longestChain, type Sent } from "../longest-chain";
 import { deleteCreated, HOST, hostedPerson, recordCreated } from "./hosted";
-import { POD_ORIGIN, podUrl, SUITE_ORIGIN } from "./origins";
+import { LIVE_BROWSER, POD_ORIGIN, podUrl, SUITE_ORIGIN } from "./origins";
 
 export interface Person {
   name: string;
@@ -25,6 +27,12 @@ export interface Person {
 /** Every uncaught exception since a test last emptied this. */
 export const pageErrors: string[] = [];
 const pending = new WeakMap<Page, Set<Request>>();
+/** What each page last asked of the pod, for a journey that fails where it can't be watched. */
+const history = new WeakMap<Page, string[]>();
+/** How many pod requests each page has begun. */
+const begun = new WeakMap<Page, number>();
+/** What each page has asked the pod since `podRequests` was last called for it. */
+const asked = new WeakMap<Page, Sent[]>();
 /** Whether an address is on a server under test, or a pod on its own hostname there. */
 const onServer = (url: string) =>
   HOST
@@ -32,24 +40,76 @@ const onServer = (url: string) =>
     : `.${new URL(url).host}`.endsWith(`.${new URL(POD_ORIGIN).host}`);
 /** Count each page's unfinished pod requests, for `settled`. */
 const track = (page: Page) => {
-  page.on("pageerror", (error) => pageErrors.push(`${page.url()} ${error.stack ?? error.message}`));
+  page.on("pageerror", (error) => {
+    // WebKit also reports each request that leaving a page cuts off, in these words, though the
+    // page handles the refusal. A request the server does refuse still fails its journey's steps.
+    if (LIVE_BROWSER === "webkit" && / due to access control checks\.?$/.test(error.message))
+      return;
+    pageErrors.push(`${page.url()} ${error.stack ?? error.message}`);
+  });
   const active = new Set<Request>();
+  const lines: string[] = [];
+  let reads = 0;
   pending.set(page, active);
+  history.set(page, lines);
+  asked.set(page, []);
+  const answered = new WeakMap<Request, Sent>();
+  // Recorded when it is answered: an answer whose body is never read, as after most saves, ends
+  // as a failed request. One that is read to its end ends then.
+  page.on("response", (response) => {
+    const request = response.request();
+    if (!onServer(request.url())) return;
+    const { startTime, responseStart } = request.timing();
+    const sent = {
+      start: startTime,
+      end: startTime + responseStart,
+      request: `${request.method()} ${request.url()}`,
+    };
+    answered.set(request, sent);
+    asked.get(page)?.push(sent);
+  });
+  page.on("requestfinished", (request) => {
+    const sent = answered.get(request);
+    const { responseEnd } = request.timing();
+    if (sent && responseEnd > 0) sent.end = sent.start + responseEnd;
+  });
   page.on("request", (request) => {
-    if (onServer(request.url())) active.add(request);
+    if (!onServer(request.url())) return;
+    active.add(request);
+    begun.set(page, (begun.get(page) ?? 0) + 1);
   });
   for (const event of ["requestfinished", "requestfailed"] as const)
-    page.on(event as "requestfinished", (request) => active.delete(request));
+    page.on(event as "requestfinished", async (request) => {
+      if (!active.delete(request)) return;
+      const time = new Date().toISOString().slice(11, 23);
+      const response =
+        event === "requestfailed" ? null : await request.response().catch(() => null);
+      // Addresses only: a sign-in's secrets are in queries, headers and bodies.
+      lines.push(
+        `${time} ${request.method()} ${new URL(request.url()).pathname} ${response?.status() ?? "failed"}`,
+      );
+      // Every write stays: a journey that misses something asks first whether it was ever sent.
+      if (/^(GET|HEAD|OPTIONS)$/.test(request.method()) && ++reads > 80)
+        lines.splice(
+          lines.findIndex((line) => / (GET|HEAD|OPTIONS) /.test(line)),
+          1,
+        );
+    });
 };
+
+/** The same journeys on a phone's screen, with touch: SUITE_E2E_PHONE=1. */
+export const PHONE = process.env.SUITE_E2E_PHONE === "1";
 
 export async function newContext(browser: Browser, options: { width?: number } = {}) {
   const context = await browser.newContext({
     baseURL: HOST?.suite ?? SUITE_ORIGIN,
-    permissions: ["clipboard-read", "clipboard-write"],
+    // Only Chromium asks before a page may use the clipboard, and only it has these names.
+    ...(LIVE_BROWSER === "chromium" ? { permissions: ["clipboard-read", "clipboard-write"] } : {}),
     // This machine's own certificate is self-signed.
     ignoreHTTPSErrors: (HOST?.suite ?? SUITE_ORIGIN) === SUITE_ORIGIN,
     reducedMotion: "reduce",
-    viewport: { width: options.width ?? 1280, height: 900 },
+    viewport: { width: options.width ?? (PHONE ? 390 : 1280), height: PHONE ? 844 : 900 },
+    ...(PHONE && { hasTouch: true, isMobile: true }),
   });
   // Tests that run side by side share the computer's clipboard, so one could paste another's link.
   await context.addInitScript(() => {
@@ -63,9 +123,45 @@ export async function newContext(browser: Browser, options: { width?: number } =
     };
     clipboard.readText = async () => copied;
   });
+  // `onWrite` stands here, in front of the page's own requests. So does a count of those still
+  // unanswered: Firefox and WebKit don't report every request of a page with a service worker.
+  await context.addInitScript(() => {
+    const direct = window.fetch;
+    const counted = window as { unanswered?: number };
+    counted.unanswered = 0;
+    const send: typeof fetch = async (input, init) => {
+      counted.unanswered = (counted.unanswered ?? 0) + 1;
+      try {
+        return await direct(input, init);
+      } finally {
+        counted.unanswered -= 1;
+      }
+    };
+    window.fetch = async (input, init) => {
+      const { answerWrite } = window as { answerWrite?: (write: object) => Promise<WriteAnswer> };
+      const request = input instanceof window.Request ? input : undefined;
+      const method = init?.method ?? request?.method ?? "GET";
+      if (!answerWrite || /^(get|head|options)$/i.test(method)) return send(input, init);
+      const url = request?.url ?? new URL(String(input), location.href).href;
+      const answer = await answerWrite({ method, url });
+      if (answer === "refuse") throw new TypeError("Failed to fetch");
+      return answer === "send" ? send(input, init) : send(input, { ...init, body: answer.body });
+    };
+  });
   context.on("page", track);
   return context;
 }
+
+type WriteAnswer = "send" | "refuse" | { body: string };
+/**
+ * Decide what becomes of each write `page` sends from now on: sent, sent with another body, or
+ * refused as if there were no connection. Playwright's own `route` misses some requests of a page
+ * with a service worker in WebKit, so this asks inside the page.
+ */
+export const onWrite = (
+  page: Page,
+  answer: (write: { method: string; url: string }) => WriteAnswer | Promise<WriteAnswer>,
+) => page.exposeFunction("answerWrite", answer);
 
 /**
  * Runs in a page of the identity provider: requests with client credentials and DPoP, as the
@@ -125,9 +221,8 @@ export async function requestAs(options: {
   return refused;
 }
 
-/** Creates an account through the server's account API, from a page on the server's own origin. */
-export async function register(page: Page, { email, password }: Person) {
-  await page.goto(`${POD_ORIGIN}/.account/login/password/register/`);
+/** The server's account API, asked from a page on the server's own origin. */
+function accountApi(page: Page) {
   const call = (url: string, body?: unknown) =>
     page.evaluate(
       async ({ url, body }: { url: string; body?: unknown }) => {
@@ -150,6 +245,37 @@ export async function register(page: Page, { email, password }: Person) {
     if (!ok) throw new Error(`Account API ${status}`);
     return answer;
   };
+  return { call, must };
+}
+
+/** Sends requests as `person`, outside the suite; answers which of them were refused. */
+export async function requestsAs(
+  browser: Browser,
+  person: Person,
+  requests: { method: string; url: string; body?: string }[],
+): Promise<string[]> {
+  const context = await newContext(browser);
+  try {
+    const page = await context.newPage();
+    await page.goto(`${POD_ORIGIN}/.account/login/password/`);
+    const { must } = accountApi(page);
+    await must("/.account/login/password/", { email: person.email, password: person.password });
+    const { controls } = await must("/.account/");
+    const { id, secret } = await must(controls.account.clientCredentials, {
+      name: "outside",
+      webId: person.webId,
+    });
+    const endpoint = `${POD_ORIGIN}/.oidc/token`;
+    return await page.evaluate(requestAs, { id, secret, endpoint, requests });
+  } finally {
+    await context.close();
+  }
+}
+
+/** Creates an account through the server's account API, from a page on the server's own origin. */
+export async function register(page: Page, { email, password }: Person) {
+  await page.goto(`${POD_ORIGIN}/.account/login/password/register/`);
+  const { call, must } = accountApi(page);
   await must("/.account/account/", {});
   const { controls } = await must("/.account/");
   await must(controls.password.create, { email, password });
@@ -160,6 +286,17 @@ export async function register(page: Page, { email, password }: Person) {
       const { answer } = await call(controls.account.webId, { webId });
       await publish(answer.details.quad);
       await must(controls.account.webId, { webId });
+    },
+    /** What the server refuses this WebID when it asks to read these addresses. */
+    async refusedTo(webId: string, urls: readonly string[]): Promise<string[]> {
+      const { id, secret } = await must(controls.account.clientCredentials, {
+        name: "reader",
+        webId,
+      });
+      return page.evaluate(requestAs, {
+        ...{ id, secret, endpoint: `${POD_ORIGIN}/.oidc/token` },
+        requests: urls.map((url) => ({ method: "GET", url })),
+      });
     },
     /** Creates documents as the WebID's owner, for state an app should find already there. */
     async put(webId: string, documents: Record<string, string>) {
@@ -177,7 +314,11 @@ export async function register(page: Page, { email, password }: Person) {
 }
 
 /** Create an account and a pod through the server's account API, in a throwaway browser context. */
-export async function createPerson(browser: Browser, label = "Robin"): Promise<Person> {
+export async function createPerson(
+  browser: Browser,
+  label = "Robin",
+  documents?: (person: Person) => Record<string, string>,
+): Promise<Person> {
   const id = randomUUID().slice(0, 8);
   const slug = `${label.toLowerCase()}-${id}`;
   const person: Person = {
@@ -192,11 +333,31 @@ export async function createPerson(browser: Browser, label = "Robin"): Promise<P
     const page = await context.newPage();
     const account = await register(page, person);
     await account.pod({ name: slug, settings: { name: person.name, linkStorage: true } });
+    if (documents) await account.put(person.webId, documents(person));
   } finally {
     await context.close();
   }
   return person;
 }
+
+/**
+ * An inbox that anyone may leave a notice in, named in the profile, as many servers give every
+ * account; this one's accounts have none. For a server that keeps access rules in `.acl` files.
+ */
+export const withInbox = ({ name, storage, webId }: Person): Record<string, string> => ({
+  [`${storage}inbox/`]: "",
+  [`${storage}inbox/.acl`]: `
+    @prefix acl: <http://www.w3.org/ns/auth/acl#>.
+    <#owner> a acl:Authorization; acl:agent <${webId}>; acl:accessTo <./>; acl:default <./>;
+      acl:mode acl:Read, acl:Write, acl:Control.
+    <#anyone> a acl:Authorization; acl:agentClass <http://xmlns.com/foaf/0.1/Agent>;
+      acl:accessTo <./>; acl:mode acl:Append.`,
+  [webId.split("#")[0] as string]: `
+    <#me> a <http://xmlns.com/foaf/0.1/Person>; <http://xmlns.com/foaf/0.1/name> "${name}";
+      <http://www.w3.org/ns/solid/terms#oidcIssuer> <${POD_ORIGIN}/>;
+      <http://www.w3.org/ns/pim/space#storage> <${storage}>;
+      <http://www.w3.org/ns/ldp#inbox> <${storage}inbox/>.`,
+});
 
 /** Complete the server's own login page, and its consent page when it asks. */
 export async function logIn(page: Page, start: () => Promise<void>, person: Person) {
@@ -270,17 +431,24 @@ export async function signedIn(browser: Browser, label?: string): Promise<Signed
  */
 export async function settled(page: Page) {
   let quiet = 0;
+  let seen = begun.get(page);
   await expect
     .poll(
       async () => {
         const answered = await page
-          .evaluate(() => new Promise<void>((done) => setTimeout(done)))
+          .evaluate(async () => {
+            await new Promise<void>((done) => setTimeout(done));
+            return !(window as { unanswered?: number }).unanswered;
+          })
           .then(
-            () => true,
+            (idle) => idle,
             // The page was replaced while it was asked: look again.
             () => false,
           );
-        quiet = answered && !pending.get(page)?.size ? quiet + 1 : 0;
+        // One that came and went between two looks counts too.
+        const same = seen === begun.get(page);
+        seen = begun.get(page);
+        quiet = answered && same && !pending.get(page)?.size ? quiet + 1 : 0;
         return quiet;
       },
       { intervals: [100], timeout: 45_000, message: "the page never stopped using the pod" },
@@ -288,10 +456,68 @@ export async function settled(page: Page) {
     .toBeGreaterThan(6);
 }
 
+/** Everything the page asked the pod since the last call, in order, once it has settled. */
+export async function podRequests(page: Page): Promise<Sent[]> {
+  await settled(page);
+  return (asked.get(page)?.splice(0) ?? []).sort((a, b) => a.start - b.start);
+}
+
+/**
+ * Do something that saves, and hold what it asks the pod to a budget. Each request that waits for
+ * the one before adds a journey to the server and back, which this machine hides and a pod in
+ * another country does not: twenty in a row is seconds before anything is saved. What the page
+ * reads after its last write holds up no save, and how much of that lines up is chance: those
+ * reads count only towards the total.
+ */
+export async function withinBudget(
+  page: Page,
+  budget: { chain: number; requests: number },
+  save: () => Promise<unknown>,
+) {
+  await podRequests(page);
+  await save();
+  const sent = await podRequests(page);
+  // Renewing a sign-in is a POST too, and saves nothing.
+  const lastWrite = sent.findLastIndex(
+    ({ request }) => !/^(GET|HEAD|OPTIONS) |\/\.(oidc|account)\//.test(request),
+  );
+  expect(lastWrite, "saves something").toBeGreaterThanOrEqual(0);
+  const chain = longestChain(sent.slice(0, lastWrite + 1));
+  const description = `${chain.length} in sequence, ${sent.length} requests`;
+  test.info().annotations.push({ type: "pod", description });
+  expect
+    .soft(chain.length, `waits for too many requests in turn:\n${chain.join("\n")}`)
+    .toBeLessThanOrEqual(budget.chain);
+  expect.soft(sent.length, "sends too many requests").toBeLessThanOrEqual(budget.requests);
+}
+
+/** What a wide window keeps beside the page: on a phone it opens from the button at the top. */
+export async function sidebar(page: Page) {
+  if (PHONE) await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
+}
+
+/** Types in the search box at the top, which a phone opens from a button. */
+export async function searchFor(page: Page, text: string) {
+  if (PHONE)
+    await page
+      .getByRole("button", { name: /^Search/ })
+      .first()
+      .click();
+  await page.locator("input[data-global-search]").fill(text);
+}
+
+/** Sends what is in a Chat composer. Enter starts a new line on a phone. */
+export async function sendMessage(page: Page, composer: Locator) {
+  if (PHONE) await page.getByRole("button", { name: "Send message", exact: true }).click();
+  else await composer.press("Enter");
+}
+
 /** The open spreadsheet as the CSV a person can download: its cells are drawn on a canvas. */
 export async function sheetCsv(page: Page): Promise<string> {
   await page.locator('canvas[id^="univer-sheet-main-canvas"]').first().waitFor();
-  await page.getByRole("button", { name: "File", exact: true }).click();
+  // A phone has one button for all the menus.
+  if (PHONE) await page.getByRole("button", { name: "Menu", exact: true }).click();
+  await page.getByRole(PHONE ? "menuitem" : "button", { name: "File", exact: true }).click();
   const [download] = await Promise.all([
     page.waitForEvent("download"),
     page.getByRole("menuitem", { name: "Download current sheet as CSV", exact: true }).click(),
@@ -313,7 +539,7 @@ export const test = base.extend<{ page: Page }, { me: SignedIn }>({
     },
     { scope: "worker" },
   ],
-  page: async ({ me }, use) => {
+  page: async ({ me }, use, info) => {
     const page = await me.context.newPage();
     const problems = pageErrors;
     problems.length = 0;
@@ -330,6 +556,8 @@ export const test = base.extend<{ page: Page }, { me: SignedIn }>({
         problems.push(`${response.status()} ${response.request().method()} ${response.url()}`);
     });
     await use(page);
+    if (info.status !== info.expectedStatus)
+      console.log(`The page's last pod requests:\n${history.get(page)?.join("\n")}`);
     await page.close();
     expect.soft(problems.splice(0)).toEqual([]);
   },

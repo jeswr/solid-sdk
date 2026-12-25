@@ -144,6 +144,30 @@ describe("buildDocument", () => {
     expect(afterSecond?.revisions[1]?.body).toBe("one");
   });
 
+  // Each entry repeats the whole text, so a long report grew by its own size every ten minutes
+  // until its file was too large to open.
+  it("keeps fewer automatic revisions of a long document, always the newest and named ones", () => {
+    const text = "x".repeat(900_000);
+    const at = (hour: number) => new Date(Date.UTC(2026, 5, 15, hour));
+    let revisions: Revision[] = [];
+    const save = (hour: number, body: string, label?: string) => {
+      const built = buildDocument(RES, {
+        title: "Report",
+        body,
+        priorRevisions: revisions,
+        revisionLabel: label,
+        now: at(hour),
+      });
+      revisions = parseDocument(RES, built)?.revisions ?? [];
+    };
+    save(0, `${text}first`, "Sent to the board");
+    for (let hour = 1; hour <= 8; hour++) save(hour, `${text}${hour}`);
+    expect(revisions.map(({ body }) => body.slice(900_000))).toEqual(["8", "7", "6", "5", "first"]);
+    // The one before the newest stays too: restoring an old version would lose what it replaced.
+    save(9, "y".repeat(5_000_000));
+    expect(revisions.map(({ body }) => body.length)).toEqual([5_000_000, 900_001, 900_005]);
+  });
+
   it("indexes the next revision past the highest existing one", () => {
     const prior: Revision[] = [
       {

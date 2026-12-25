@@ -452,9 +452,10 @@ describe("what a hostile file can put into an answer", () => {
 describe("what the model is told", () => {
   it("that some things can't be edited here, and which search to use", async () => {
     expect(serverInstructions(false)).toMatch(
-      /can't change or delete.*events, notes, links or contacts.*tell the person/i,
+      /can't make a new calendar.*invite people.*imported from Google.*tell the person/i,
     );
-    expect(serverInstructions(true)).not.toMatch(/tasks_update/);
+    expect(serverInstructions(false)).toMatch(/item_remove.*ask which one/s);
+    expect(serverInstructions(true)).not.toMatch(/tasks_update|item_remove/);
     const { client } = await connect(pod.port);
     const { tools } = await client.listTools();
     const about = (name: string) => tools.find((tool) => tool.name === name)?.description ?? "";

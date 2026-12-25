@@ -119,7 +119,7 @@ export async function signIn(page: Page, name: AccountName, options: SignInOptio
     if (options.method === "webid") {
       await typeInto(
         page,
-        page.getByRole("textbox", { name: "WebID", exact: true }),
+        page.getByRole("textbox", { name: "Account ID", exact: true }),
         account.webId,
         keyboardOnly,
       );
@@ -245,6 +245,8 @@ export { expect };
  * warm the routes they visit before signing in (browser authentication is not bypassed).
  */
 export async function warmLiveRoutes(request: APIRequestContext) {
+  // `next dev` compiles each route the first time, which takes a busy machine over a minute.
+  base.setTimeout(180_000);
   expect((await request.get("/missing-shell-page")).status()).toBe(404);
   for (const path of [
     "/settings/appearance",

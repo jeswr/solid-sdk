@@ -129,15 +129,58 @@ export async function parseIntent(
     reason:
       draft !== undefined
         ? "a verb matched but the extracted target/recipient was not a valid IRI, and no translate function was supplied."
-        : "no deterministic verb matched and no translate function was supplied.",
+        : "no plain request with a known verb was found and no translate function was supplied.",
   };
+}
+
+/** Words that turn a request around, limit it, or take something back. */
+const NEGATION = new RegExp(
+  `\\b(?:${[
+    "not|cannot|never|no|none|nobody|neither|nor|without|except|excluding|unless|instead|rather",
+    "(?:do|does|did|is|are|was|were|must|may|can|could|should|would|will|wo|ca|need|has|have)n['\u2019\u02bc\u2032`]?t",
+    "stop|stopp(?:ed|ing)|cease|avoid|refrain|refus(?:e|es|ed|ing)|den(?:y|ies|ied|ying)|declin(?:e|ed|ing)",
+    "forbid|forbidden|prohibit(?:s|ed|ing)?|prevent(?:s|ed|ing)?|disallow(?:s|ed|ing)?|block(?:s|ed|ing)?",
+    "revok(?:e|es|ed|ing)|rescind(?:s|ed|ing)?|withdraw(?:s|ing|n)?|withhold|cancel(?:s|led|ling|ed|ing)?|undo|unshare",
+    "ungrant|unsubscribe|unwatch|unauthori[sz]ed?",
+  ].join("|")})\\b`,
+  "i",
+);
+/** Taking access away is not deleting the resource it was for. */
+const REMOVES_ACCESS =
+  /\b(?:remove|delete|erase|destroy|take|strip|end)\b.*\b(?:access|permissions?|rights?)\b/is;
+
+/**
+ * Whether the prose says something other than a plain request to act: a negation, an
+ * exception or a revocation. The verb table cannot express those, so the text is left
+ * unresolved. `key=value` parameters are data, not prose.
+ */
+function negated(prose: string): boolean {
+  const words = prose.replace(/\b[a-zA-Z][\w-]*\s*=\s*("[^"]*"|[^\s,]+)/g, " ");
+  return NEGATION.test(words) || REMOVES_ACCESS.test(words);
+}
+
+/** The parties of a "grant <recipient> … access to <resource>" phrase, if it is one. */
+function granteeFirst(text: string): { recipient: string; target: string } | undefined {
+  const spans = iriSpans(text);
+  for (const [index, recipient] of spans.entries()) {
+    const target = spans[index + 1];
+    if (
+      target !== undefined &&
+      /\b(?:grant|give|authori[sz]e)\s+(?:to\s+)?<?$/i.test(text.slice(0, recipient.start)) &&
+      /\baccess\s+to\s+<?$/i.test(text.slice(recipient.end, target.start))
+    ) {
+      return { recipient: recipient.iri, target: target.iri };
+    }
+  }
+  return undefined;
 }
 
 /**
  * The deterministic verb classifier. Maps the common intent verbs (+ synonyms,
  * case-insensitive) to a structured draft, extracting an IRI target, grant
  * recipient/modes and simple `key=value` parameters from the text. Returns
- * `undefined` when no verb matches (→ the injected-translate fallback).
+ * `undefined` when no verb matches, or when the text negates, limits or takes back what
+ * its verb asks (→ the injected-translate fallback).
  */
 export function classifyDeterministic(nl: string): StructuredIntentDraft | undefined {
   const text = nl.trim();
@@ -147,12 +190,16 @@ export function classifyDeterministic(nl: string): StructuredIntentDraft | undef
   // Verbs and modes are read from the prose only, never from inside an IRI
   // (`…/write-ups/…`, `…/control#me`).
   const prose = maskIris(text);
-  const action = matchVerb(prose);
+  if (negated(prose)) {
+    return undefined;
+  }
+  const grantee = granteeFirst(text);
+  const action = grantee === undefined ? matchVerb(prose) : "grant";
   if (action === undefined) {
     return undefined;
   }
 
-  const target = iriSpans(text)[0]?.iri;
+  const target = grantee?.target ?? iriSpans(text)[0]?.iri;
   const parameters = extractParameters(text);
   const draft: {
     action: IntentAction;
@@ -169,7 +216,7 @@ export function classifyDeterministic(nl: string): StructuredIntentDraft | undef
   }
 
   if (action === "grant") {
-    const recipient = extractRecipient(text, target);
+    const recipient = grantee?.recipient ?? extractRecipient(text, target);
     if (recipient !== undefined) {
       draft.recipient = recipient;
     }

@@ -98,3 +98,6 @@ export function instantAt(day: string, at: string): Date | undefined {
   const value = new Date(`${day}T${at}:00`);
   return Number.isNaN(value.getTime()) ? undefined : value;
 }
+/** A name in a message, which a very long one would fill. */
+export const brief = (name: string) =>
+  name.length > 60 ? `${name.slice(0, 59).trimEnd()}…` : name;

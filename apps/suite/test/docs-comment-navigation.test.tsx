@@ -91,6 +91,7 @@ beforeEach(() => {
       displayName: "Alice",
       fetch: vi.fn().mockResolvedValue(new Response(null, { status: 404 })),
       publicFetch: vi.fn().mockResolvedValue(new Response(null, { status: 404 })),
+      subscribe: () => () => {},
     },
   } as unknown as DocumentPersistence;
   threads = [

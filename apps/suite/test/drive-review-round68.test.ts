@@ -243,9 +243,8 @@ it.each([
   const client = createSolidDriveClient({ storageUrl: ROOT, fetch: f.fetch, webId: OWNER });
   await expect(
     uploadFile(client, PRIVATE, new Blob(["secret contents"]), "report.txt"),
-  ).rejects.toMatchObject({
-    kind: "missing-validator",
-  });
+    // HEAD names another version than the weak receipt does, so that is a conflict.
+  ).rejects.toMatchObject({ kind: receipt === null ? "missing-validator" : "conflict" });
   expect(f.calls.filter(({ url, method }) => url === target && method === "PUT")).toHaveLength(1);
   expect(await (await f.pod.fetch(target)).text()).toBe("");
 });

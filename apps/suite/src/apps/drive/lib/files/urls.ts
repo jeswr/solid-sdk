@@ -6,9 +6,11 @@ import type { DriveItem } from "../client/client";
 import { documentHref } from "../documents/documents";
 
 /** The Drive URL that opens `item`: folders navigate, files preview. */
-export function hrefFor(item: Pick<DriveItem, "url" | "kind" | "workbook" | "app">): string {
+export function hrefFor(
+  item: Pick<DriveItem, "url" | "kind" | "workbook" | "app" | "target">,
+): string {
   if (item.workbook) return workbookHref(item.url);
-  if (item.app) return documentHref(item.app, item.url);
+  if (item.app) return documentHref(item.app, item.target ?? item.url);
   return drivePage(item);
 }
 

@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Doc, encodeStateAsUpdate } from "yjs";
 import { pinScope } from "../src/apps/drive/state/saved-items";
 import { openedWorkbooks, rememberWorkbook } from "../src/apps/sheets/lib/opened-shared";
+import { walletCacheKey } from "../src/apps/wallet/state/offline-cache-key";
 import { registerOpenCopy } from "../src/lib/session/open-copies";
 import {
   AccountsProvider,
@@ -297,6 +298,14 @@ it("removes only the signed-out account's history and retains its pending outbox
   expect(localStorage.getItem("suite.outbox.v1.one")).toBe(outbox);
 });
 
+it("says which account only waits to be unlocked", async () => {
+  const first = { ...backend(one), locked: (account: SuiteAccount) => account.id === one.id };
+  await mount(h(AccountsProvider, { backends: [first, backend(two)], children: h(Probe) }));
+  expect(accounts.isLockedAccount?.(one.id)).toBe(true);
+  expect(accounts.isLockedAccount?.(two.id)).toBe(false);
+  expect(accounts.isLockedAccount?.("someone else")).toBe(false);
+});
+
 it.each([
   "signOut",
   "signOutAll",
@@ -396,10 +405,11 @@ it("shows a repeated skipped-retirement notice once when sign-out-all removes se
   const notice = "Signed out here. A session in another tab may still be active.";
   vi.spyOn(first, "signOut").mockResolvedValue({ notice });
   vi.spyOn(second, "signOut").mockResolvedValue({ notice });
-  // Contacts' and Calendar's saved copies leave with every account.
+  // Contacts', Calendar's and Wallet's saved copies leave with every account.
   for (const account of [one, two]) {
     localStorage.setItem(contactsCacheKey(account), "cached");
     localStorage.setItem(calendarCacheKey(account), "cached");
+    localStorage.setItem(walletCacheKey(account.webId, account.storageUrl), "cached");
   }
   await mount(h(AccountsProvider, { backends: [first, second], children: h(Probe) }));
   await act(async () => {
@@ -407,7 +417,10 @@ it("shows a repeated skipped-retirement notice once when sign-out-all removes se
   });
   expect(
     Object.keys(localStorage).filter(
-      (key) => key.startsWith("suite.contacts.cache.v1.") || key.startsWith("suite.calendar."),
+      (key) =>
+        key.startsWith("suite.contacts.cache.v1.") ||
+        key.startsWith("suite.calendar.") ||
+        key.startsWith("suite.wallet."),
     ),
   ).toEqual([]);
   expect(first.signOut).toHaveBeenCalledWith(one);
@@ -436,7 +449,7 @@ it.each(
   if (callback === "observer") {
     await act(() => vi.advanceTimersByTime(0));
     expect(JSON.parse(localStorage.getItem("suite.recent.v1.one") ?? "[]")).toMatchObject([
-      { title: document.title, href: "/search" },
+      { title: "Search", href: "/search" },
     ]);
   }
   localStorage.setItem(pinScope(one), "one");
@@ -2824,6 +2837,10 @@ describe("what sign-out leaves on the device", () => {
       id: "1",
       inputs: { name: "Ash" },
     }),
+    [`recipes:list-changes:${one.webId}:${one.storageUrl}`]: JSON.stringify([
+      { id: "1", op: "addItem", text: "Milk" },
+      { id: "2", op: "addItem", text: "Tea" },
+    ]),
   };
   it.each([
     "signOut",
@@ -2835,7 +2852,7 @@ describe("what sign-out leaves on the device", () => {
     for (const key of Object.keys(appDrafts)) expect(localStorage.getItem(key), key).not.toBeNull();
     await vi.waitFor(() => expect(notice()).toBeDefined());
     expect(notice()?.[0]).toBe(
-      "2 whiteboards with unsaved changes, 1 presentation with unsaved changes, 1 Publish page with unsaved changes and 1 form with unsent answers are still waiting on this device. They will be there when you sign in again.",
+      "2 whiteboards with unsaved changes, 1 presentation with unsaved changes, 1 Publish page with unsaved changes, 1 form with unsent answers and 2 changes to your shopping list are still waiting on this device. They will be there when you sign in again.",
     );
     await act(async () => notice()?.[1].action.onClick());
     for (const key of Object.keys(appDrafts)) expect(localStorage.getItem(key), key).toBeNull();

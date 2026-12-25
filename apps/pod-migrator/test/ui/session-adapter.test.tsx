@@ -57,6 +57,8 @@ describe("two app-session cores", () => {
         clientId: "https://jeswr.github.io/solid-sdk/pod-migrator/clientid.jsonld",
         redirectUri: `https://jeswr.github.io/solid-sdk/pod-migrator/callback/${id}/`,
         allowInsecureLoopback: false,
+        // PodSpaces only reads the sign-in when it comes with the first request.
+        preemptive: true,
       });
       expect(configs[index]?.boundary).toBeUndefined();
     }
@@ -131,7 +133,7 @@ describe("two app-session cores", () => {
     );
     const connections = [connectionFor("source", auth), fakeConnections()[1]] as const;
     render(<App connections={connections} />);
-    const source = within(screen.getByRole("region", { name: "source connection" }));
+    const source = within(screen.getByRole("region", { name: "Your old pod" }));
     fireEvent.click(await source.findByRole("button", { name: /source.example/ }));
     expect(await source.findByText("Choose the provider for source.example")).toBeVisible();
     fireEvent.click(source.getByRole("button", { name: /one.example/ }));

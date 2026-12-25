@@ -111,8 +111,8 @@ because servers commonly publish the root itself, as Community Solid Server does
 name of a folder created there is then as visible as the root's listing, and the new folder is
 verified in full before anything is written into it. Its single client observes the run signal, so a cancellation
 can interrupt a dispatched container create. Without `acpDialect` (trusted deployment knowledge,
-as for `checkOwnerOnly`) an ACP pod's dialect is read from each access document (CSS `acl:*` or ESS
-`acp:*` modes). `acpDialect: 'detect'` runs every check through `checkOwnerOnlyAuto`, which reads
+as for `checkOwnerOnly`) an ACP pod's dialect is read from each access document or the nearest
+folder above that shows one (see `detectAccessControl` below). `acpDialect: 'detect'` runs every check through `checkOwnerOnlyAuto`, which reads
 the model there too. It stays fail closed: an undecided model, an
 ambiguous dialect or a document that changes between detection and check refuses, and a dialect
 read from a document only ever decides how that owner-controlled document's modes are read.
@@ -176,7 +176,7 @@ named the way its container names its own access document: the container's adver
 minus the container URL must be a suffix such as `.acl`, `.acr` or `?ext=acr`, else it refuses. An
 absent candidate (revalidated 404) passes. An existing one passes only when every rule naming the
 document is held by the exact owner, read under the vocabulary it shows: WAC, or ACP in
-`acpDialect` (`'detect'`: the dialect its modes show; without a dialect ACP refuses). The model
+`acpDialect` (`'detect'`: the dialect it shows; a document that shows none counts only under a stated dialect). The model
 it shows must be the pod's: the one `storage.features` names, else ACP when the container
 advertises an `acp:accessControl` relation or `acpDialect` is `'css'` or `'ess'` (so a WAC-shaped
 document on an ACP pod refuses). Empty, unreadable, unparseable or unexpected documents refuse. It only ever adds a refusal, and a server
@@ -205,6 +205,23 @@ a deadline (`confirmationTimeoutMs`, default 30 000) carried by its requests; at
 resolves `false` even if a request never settles. `confirmationTimeoutMs` must be an integer
 from 1 to 2 147 483 647; any other value throws a `RangeError` when the checks are created.
 Treat false or rejection as a refusal.
+
+One verification, or one confirmation, reads each policy once, although the document and its folder
+usually share most of them. Every write has a verification of its own before it and a confirmation
+of its own after it, and a verification starts reading afresh after each folder it makes. On WAC an
+existing document's own policy is read first, so the shared ones are read last, closest to the write;
+on ACP the policies of every folder above are asked for together with it.
+
+**Many documents side by side.** Each document is checked before and after its own write, however
+many are under way. But when sharing opens in the middle, every write already sent lands in a place
+that others can read until its confirmation fails: one document when a host stores them one by one,
+as many as are under way otherwise. A host that accepts that can pass `shareReads: true`. Checks
+that run together then share what they read, on one condition: every one of them had been asked for before the first of
+those reads began. So nothing a check rests on is ever older than the check itself. One that
+arrives later waits for the next round, for at most five seconds or a quarter of the confirmation
+deadline, and then reads for itself. Verifications never share with confirmations, and two checks of
+the same document never share. Checks that need the same missing folder wait for the one that
+makes it.
 
 **Rules above a CSS ACP pod.** CSS applies the member rules of every folder up to the server's
 root, above the pod as well. The public root that CSS's `default.json` creates gives everyone Read,
@@ -287,7 +304,7 @@ isOwnerOnlyConflictError(error: unknown): error is OwnerOnlyConflict
   `aspect` (`model` or `dialect`), `explicit` and `shown`, and only for callers that pass
   `accessModel`: when it contradicts positive discovered features, or what the access document
   shows (WAC authorizations versus ACP terms, an `acp:accessControl` link relation on an
-  explicit WAC resource, or acl:* versus acp:* modes against the stated `acpDialect`). It never
+  explicit WAC resource, or signs of the other server against the stated `acpDialect`). It never
   silently picks a side. A caller that does not pass `accessModel` never gets a throw: a
   discovered model or dialect the document contradicts stays a refusal
   (`unrepresentable`/`unknown`), as before. The message holds no
@@ -305,8 +322,10 @@ isOwnerOnlyConflictError(error: unknown): error is OwnerOnlyConflict
   `?ext=acr`); the one server-side signal it requires is `WAC-Allow` for WAC (above). A resource without its own access document walks to the nearest ancestor's; an
   `acp:accessControl` relation whose document is absent is `no-access-document`. The model is the vocabulary the document shows, with the WAC evidence rule (WAC
   `acl:Authorization` versus ACP terms; both, or an ACP relation on a WAC document, is
-  `mixed-models`). The ACP dialect is the vocabulary of the modes in `acp:allow`/`acp:deny`:
-  `acl:Read` etc. is `css`, `acp:Read` etc. is `ess`; none, unknown or both is
+  `mixed-models`). Both servers name modes `acl:*`, so an ordinary rule shows no ACP dialect. Who may change
+  the rules does: `acl:Control` in `acp:allow` is `css`; `acp:access`, `acp:memberAccess` or
+  `acp:accessMembers`, or an old `acp:Read`-style mode, is `ess`. When a document shows neither, the
+  nearest folder above that shows one decides; both in one document, or none up to the root, is
   `ambiguous-dialect`. Reasons: `unsupported-protocol`, `no-wac-evidence`, `out-of-scope`, `no-permission`
   (401/403 on the resource or its access document: never reported as private), `unreadable`,
   `no-access-link`, `ambiguous-link`, `no-access-document`, `invalid-document` (wrong content
@@ -336,9 +355,15 @@ access rules as WAC documents. On a server with WAC it changes nothing. Where th
 ACR (`Link: <x.acr>; rel="acl"`), the link becomes `x.acl` and that address answers with WAC:
 
 - **Reading** gives the resource's own rules together with what the pod's folders above pass on,
-  because ACP adds rules up. The ETag covers both, so an unchanged ETag means unchanged access.
+  because ACP adds rules up. The ETag covers both.
 - **Writing** needs an ETag the view has shown (or `If-None-Match: *`), answers 412 when the
   resource's rules or those of a folder above have changed since, and stores an ACR with the same meaning.
+- **Folder rules read a moment ago.** A reading may use what the folders above gave up to two seconds
+  before, because one action checks many resources in the same few folders. So a change made on another
+  device can show that much later, in the ETag too, and a check just before a content write can miss it:
+  check again after the write, as you must anyway, because access can change in between. Writing an access document always reads the folders again, and the
+  first reading after any write through the view does too. Pass `changes`, a counter of the writes
+  that go to the pod another way, to end it after those as well.
 - **Refusing.** What either model cannot say exactly is refused rather than approximated: ACP deny
   rules, client, issuer or credential conditions, WAC groups and origins, and removing access that a
   folder above gives. So are rules for a missing resource when nothing says where they belong. The
@@ -352,7 +377,7 @@ ACR (`Link: <x.acr>; rel="acl"`), the link becomes `x.acl` and that address answ
 
 ### Inheritance, as implemented
 
-A WAC resource's own ACL decides when it exists, and only a revalidated HEAD 404 means absent.
+A WAC resource's own ACL decides when it exists, and only a revalidated 404 for its address means absent.
 Otherwise the nearest ancestor ACL decides and only its `acl:default` rules apply; its
 `acl:accessTo`-only rules are ignored for descendants, and an ancestor ACL with no applicable
 `acl:default` refuses (`unknown`) rather than reporting private. This was already how
@@ -392,9 +417,9 @@ revalidated HEAD must advertise `Link: <http://www.w3.org/ns/pim/space#Storage>;
 otherwise the check refuses with `not-storage-root`. ACP always reaches the root, so ACP checks
 need a storage client rooted at the real pim:Storage. WAC reaches it only when no nearer ACL
 exists, because the nearest existing ACL is authoritative.
-Each access document needs a usable ETag matching a revalidated HEAD; missing or changed
+Each access document is read in one revalidated GET and needs a usable ETag; missing or unusable
 validators refuse with `unknown`, so stale cached RDF cannot establish privacy. Only a
-revalidated WAC HEAD 404 permits inheritance; a later GET 404 refuses instead.
+revalidated 404 on WAC permits inheritance.
 
 Every non-owner grant is refused, including partial modes such as Control-only, Write-only,
 Append-only and public Read+Append. Write implies Append in the offline readers' diagnostics.
@@ -448,8 +473,8 @@ targets: NSS can activate these inherited grants, and the sharing client has no 
 Legacy defaults for other targets are preserved. ACP requires an explicit trusted
 `acpDialect: 'css' | 'ess'` assertion; absent or unknown dialects return `unsupported` before I/O.
 Never infer the dialect from editable access RDF, hostname guesses, or capability diagnostics.
-Mode activation and serialization reuse the offline translation core: CSS uses `acl:*` modes,
-ESS uses `acp:*` modes. ACP uses one AccessControl, Policy and Matcher per grant,
+Mode activation and serialization reuse the offline translation core: CSS and
+ESS both use `acl:*` modes. ACP uses one AccessControl, Policy and Matcher per grant,
 with `acp:allOf` matching a single agent. ESS resource Control is inactive, so sharing Control
 on ESS is `unsupported`; its ACR access policies require a richer editor.
 Inheritance links the control through both `acp:accessControl` and `acp:memberAccessControl`.
@@ -640,7 +665,9 @@ supplies the current actor/fetch and resets the cache on identity changes.
 is a thin browser-safe reader wrapper. `inbox(webId)` discovers the owner's inbox or returns
 null (including LWS profiles). `list(inboxUrl, { signal? })` returns `InboxNotification[]`,
 newest first with undated items last and URL ties deterministic. Items carry `url`, `type`
-and optional `actor`, `object`, `target`, `summary`, `content`, `name`, `published` (ISO string).
+and optional `actor`, `object`, `target`, `summary`, `content`, `name`, `published` (ISO string, the
+sender's claim) and `received` (when the inbox's server recorded it). `inboxNotificationDate(item)`
+is the date to order and show an item by: `received`, else `published`, never later than now.
 The parser requires an ActivityStreams property (including actor, object, summary, content,
 published or legacy name) or an ActivityStreams/LDN type. Unrelated self-describing RDF is
 skipped; unknown types with recognizable properties remain readable, including blank-node
@@ -652,8 +679,8 @@ and `truncated` reports whether the listing exceeded the byte or item ceiling, e
 individual fetched members could not be read.
 
 Reads use the delivery transport's HTTPS, redirect, byte and deadline guards. At most
-`maxItems` direct children (default 50, non-negative safe integer up to the exported `MAX_INBOX_ITEMS` of 500) are fetched in listing
-order, with concurrency at most six. Foreign, outside-container, nested, query/fragment and
+`maxItems` direct children (default 50, non-negative safe integer up to the exported `MAX_INBOX_ITEMS` of 500) are fetched in listing order,
+or with `newestFirst: true` newest first by the listing's own dates, with concurrency at most six. Foreign, outside-container, nested, query/fragment and
 encoded-slash members are never dereferenced; unreadable members are skipped. Container
 404 or RDF parse failures return `[]`; 401/403 and other container failures reject. Abort rejects
 with `AbortError` and stops new work. `onTruncated(listed, read)` is called once per `list` or
@@ -683,6 +710,18 @@ if (inbox) {
   }
 }
 ```
+
+`findOld({ isRead, now?, signal? })` and `clear(urls, { signal? })` delete old news. `findOld` reads only the
+children `isRead` accepts and returns the assignments and mentions, worded as this suite sends them,
+whose date is over `OLD_NOTIFICATION_DAYS` (90) ago. Everything else is never returned: access
+requests, invitations, shares and answers in any app's words, anything with a message (`content`),
+and unknown or undated items. A new kind of notice stays until `isNews` recognises it. `clear` reads
+each one again, keeps it if it now names a policy, a request, an `Offer` or a second activity, and
+deletes the version it read (`If-Match`); it returns `{ cleared, kept }`. Give `isRead` the owner's own record, never a
+sidecar: a sender can create those. Deleting can't be undone, so ask first.
+
+`shareDetails(item)` gives the `role` (and the quoted `name`) of a share notice in either form the
+suite sends, or undefined; `notificationKind` uses it.
 
 Read state is advisory: a listed, exactly named same-container `<notification>.read.ttl`
 sidecar marks its notification read, whatever the sidecar contains. Contents are not fetched;
@@ -798,7 +837,16 @@ offline exports expose no reader or error classes, so one caller cannot alter an
 through exported state or helper prototypes. Returned policies and reports are caller-owned.
 Patching shared JavaScript built-ins or dependencies directly is outside this trust boundary.
 
-Server dialects are trusted caller assertions, never inferred from editable RDF. Source readers
+Server dialects are trusted caller assertions, never inferred from editable RDF. An ESS source is read
+as Inrupt's client writes it: `acl:*` modes, `acp:anyOf` matchers, management through `acp:access` on the
+ACR or on one of its access controls, and an ACR without a type or `acp:resource`. Policies nothing links
+to, and matchers that name nobody, have no effect; rules kept in another document, or on a node the ACR's
+own address does not lead to, refuse. `acp:accessMembers` counts for denials only and its grants are
+reported. Clauses that only
+an access grant can satisfy are reported with `accessGrant`, and conditions on the source or target owner's
+own access are dropped without a report item, because the owner has full access anyway. With
+`dropSourceOwner`, for a person who stops using the source WebID, that WebID gets nothing in the target.
+Source readers
 retain conservative permissions; target readers use the widest established interpretation and refuse
 unsupported restrictions. Non-CSS ACP targets must fit the closed target allowlist. Unsupported
 conditions and denials retain the migrator's narrowing decisions; group expansion needs an explicitly
@@ -947,10 +995,11 @@ odd/partial permissions are omitted, never rounded up. Conditional or richer pol
 refused instead of silently replaced. Comments are read via `commentsContainer` when supplied;
 a commenter that depends on inherited Append names that comments ancestor as its source.
 Round-tripping those inherited rows preserves explicit Read and sends no writes.
-`implementation` is a trusted caller assertion (default `css`; `ess` selects ACP mode
-vocabulary, ACR management and client activation; `nss` enables legacy WAC defaultForNew),
-never inferred from editable RDF. ACP mode vocabulary must match the implementation
-(`acl:*` for CSS, `acp:*` for ESS); inactive vocabulary is refused before normalization.
+`implementation` is a trusted caller assertion (default `css`; `ess` selects
+ACR management and client activation; `nss` enables legacy WAC defaultForNew),
+never inferred from editable RDF. Modes must be `acl:*`; the
+inactive `acp:*` names are refused before normalization, and so is management that Inrupt's client
+links from an access control (`acp:access` on it).
 CSS-inactive ESS management forms and CSS foreign member bindings are refused. Ancestor
 bindings back to the selected child are also refused rather than hiding effective access.
 CSS ACR-self access controls remain unrelated RDF and do not project as resource access.
@@ -1448,12 +1497,13 @@ can't be read as a request (readable requests go through `decide()`). The denial
 record in the sealed `settings/access-records/` folder, named from the records key and the member
 URL; the member is not changed, nobody is notified, and repeating the call returns the same
 `{ status: "denied", recordUrl }`. A listing that can't check the records keeps the item listed.
+Where the storage can't keep a private record it rejects, and `recordsRefused(error)` is true. It
+never deletes: the item can be an invitation or a message. The suite then hides it on the device.
 
 Requester side: `request(req, options)` (see **Sending a request** below) is the one sender. With
 a session `fetch` it reads storage discovery on the first target's origin and uses the session
 only inside the targets' described storage root; everything else goes through `publicFetch` or
-is refused with `no-inbox`. Known limit: `decide()` resolves data types through the owner's Type
-Index, so a single-resource request is listed and can be denied but not yet approved.
+is refused with `no-inbox`.
 
 ```ts
 import { listRequests, previewDecision, decide, accessModel } from "@jeswr/pod-access/requests-solid";
@@ -1473,14 +1523,63 @@ if (request) {
   const result = await decide(request, decision, { ...options, expected: preview });
   // result.status, grantUrl, receiptUrl, notified, expiryEnforced, choices
 }
-// Deny: await decide(request, { approve: false }, options).
+// Deny: await deny(request, options). It returns { status: "denied", receiptUrl?, notified }.
 // Detect: await accessModel({ fetch: authenticatedFetch, storage, target? }).
 ```
 
-`listRequests({ fetch, webId, storage, inbox?, profile?, publicFetch?, signal? })` discovers
+**Requests for one file or folder.** A request that declares no `accm:dataClass` and whose target
+lies inside the owner's `storage` asks for exactly that resource. It is listed under `resources`
+(and in `dataTypes`, with its own `modesByType`), resolves to itself and never through the Type
+Index, and every rule below applies to it unchanged. A request that declares any class keeps the
+class meaning: a resource named beside the class is shown, never granted. Beyond the refusals for
+every approval, such a request can never share a place that says who the owner is or who may open
+their things, anything in one, or a folder that holds one: the WebID document, the inbox holding the
+request, whatever the profile and its preferences file link to (`ldp:inbox`, Type Indexes,
+preferences, `rdfs:seeAlso`), and the suite's own `groups/`, `profile/`, `inbox/`, `inbox-<id>/`,
+`agent/`, `private/pkg/`, `wallet/`, `access-manager/`, `integrations/connections.json` and folders
+that start with a dot. A target that no longer exists
+(404 or 410) is refused with `RequestTargetMissingError` (`target` names it), in the preview and
+again before anything is written. A folder's role covers everything inside it, now and later: say so
+to the owner (`target.url` ends in `/`). A grant is for an address, so whatever the owner later keeps
+at that address is what the requester reads. Show the owner the file's name as *they* store it, never
+text from the request.
+
+**Never editable from a request.** Whatever is asked for, by address or as a kind of data, and
+whatever an app adds to it, an approval refuses to give Editor on a document that controls access or
+identity, wherever it is kept (`RequestControlDocumentError`): a group of people (`vcard:Group`,
+`foaf:Group`, or an untyped subject with `vcard:hasMember`), a Type Index, a profile, access rules, or
+RDF that doesn't parse. For a folder every document inside is looked at, up to 500 files and folders;
+more is refused. The people a tracker assigns tasks to (`wf:assigneeGroup`) and things with a type of
+their own, such as chat rooms, are not groups here. This is checked when the owner approves. An editor
+of a folder can still add such a document later, so never point `acl:agentGroup` at a folder that
+others can edit.
+
+**Mixed requests.** A request that declares no class and names both a resource in the storage and
+something else (`isMixedRequest`) is listed with everything it names and never approved
+(`MixedRequestError`), only denied.
+
+**Denying where nothing can be approved.** `deny(request, options)` is `decide()` with
+`approve: false`, except where the storage can keep no private record of a decision, so that no
+approval works either: an access model this can't write, rules above the storage that its owner can't
+read (a server whose root all its people share), or a records folder open to others. There it deletes
+the request (`If-Match`) and tells the requester; the result has no `receiptUrl`. A server that is
+only failing (5xx, 429) keeps the request. A request that says approving had started is deleted only
+when there is no records folder at all.
+
+An app may need more than the file itself to open it (a document's folder, a note's pictures).
+`options.companions(resource, role)` returns those as `{ url, role }[]`, from the owner's own code.
+Each passes the same checks as the resource, never gets a wider role than it, is listed in the
+preview and pinned with it, and is written to the grant and receipt, so revoking covers it. Ones that
+no longer exist are left out, and at most 100 targets are shared. It is not called when a recorded
+approval is resumed. `options.resourceName`, the owner's own name for the file, is sent to the
+requester with an approval and never with a denial.
+
+`listRequests({ fetch, webId, storage, inbox?, profile?, publicFetch?, signal?, onTruncated? })` discovers
 `ldp:inbox` unless supplied. A WebID profile inside `storage` is read with `fetch`; one hosted
-elsewhere is read only through `publicFetch` (never the session), and is skipped without it. It visits at most 100 inbox members and reads at most 256 KiB per RDF document,
-including streamed responses. Results can be incomplete at these caps. A malformed, oversized,
+elsewhere is read only through `publicFetch` (never the session), and is skipped without it. It reads the newest 100 inbox members, by the `dct:modified` dates
+in the inbox's listing (the server's order where it gives none), and at most 256 KiB per document (4 MiB
+for the listing), including streamed responses. When there are more, `onTruncated(listed, read)` says
+so: tell the owner. A malformed, oversized,
 missing, or non-request member becomes `{ id, status: "unreadable" }`; containers and ACLs are skipped.
 Other statuses are `pending`, `approving`, `approved`, and `denied`. Entries carry `requester`,
 notification-local `requesterName?`, `purpose?` (IRI or label), `message?` (the requester's
@@ -1502,8 +1601,8 @@ In mixed offers only declared classes enter `dataTypes`. Use `modesByTarget` to 
 the individual rules, `modesByType` for class permissions and `previewDecision` for the
 actual resolved grants. A Write rule
 on an explicit document cannot elevate a class with only Read. A class with no rule of
-its own receives no modes. Approving only such classes fails before any write. No listed
-URL is granted directly. The mixed-offer fix changes the decision key for in-flight
+its own receives no modes. Approving only such classes fails before any write. No URL listed
+beside a class is granted. The mixed-offer fix changes the decision key for in-flight
 approvals where a resource permission previously widened a declared class. Those
 approvals cannot resume under the narrower key. Existing grants are unchanged.
 
@@ -1517,7 +1616,8 @@ rejects unless the records folder is owner-only as `decide()` requires. It retur
 `{ findings, truncated }`, one `ApprovalAuditFinding` per approving or approved decision
 record (at most `MAX_AUDIT_RECORDS`, 300; `truncated` when there are more). Each record is
 matched to its request by recomputing the record's address under the old and the current
-projection, so `legacy: true` means it was pinned under the old rule. Each target reports
+projection (a record stamped with its projection, below, is instead checked from what it says it was
+asked, whatever became of the request since), so `legacy: true` means it was pinned under the old rule. Each target reports
 `grantedRole`, the `allowedRole` its classes' own rules give (null for none), the
 `excessModes`, the requester's `currentModes` from the roles layer, and `status`:
 `widened` (excess still held, or current access unreadable), `narrowed` (excess no longer
@@ -1527,7 +1627,7 @@ verified, unrevoked, completed (`approved`, not `approving`) approval for the sa
 on that URL (null: none needed); it does not consider shares made outside access requests,
 and still counts an approval whose access the owner removed outside History. A record that does not validate,
 whose request is gone, unreadable or changed, or a legacy record without per-target class
-provenance is `unverifiable` with a `reason`: all its granted modes count as excess. Records
+provenance is `unverifiable` with a `reason`: all its granted modes count as excess. Unstamped records
 keep the granted modes, their classes and the decision time, but not what each class asked (nor
 which projection produced it), so the old-or-current match and `allowedRole` rest on the request
 as it reads at audit time. The audit therefore trusts a request only while nobody but the owner
@@ -1650,7 +1750,8 @@ IP literals, single-label names, trailing dots, empty labels and local-name host
 only the URL: a public name can still resolve to a private address. On a server (Node), pass a DNS-checking fetch
 such as `createGuardedFetch()` from `@jeswr/guarded-fetch` as `publicFetch`; in a browser, where
 names cannot be resolved, the URL check is the only guard. Failures and a missing `publicFetch`
-return `notified: false` without rollback.
+return `notified: false` without rollback. The activity carries `as:published`, and `as:target` when the
+request was for one resource, since the requester can't read their request back.
 
 Grant records, consent receipts and each approval's pinned decision live in
 `<storage>settings/access-records/`. Before writing there, `decide` creates the folder with an
@@ -1691,6 +1792,11 @@ and never reuses the old decision. A pinned decision must name this requester, s
 its request maps to, and pass the same target checks as a new one. After 32 decisions at one
 request URL, `decide` refuses that URL.
 
+An approval's pinned snapshot is stamped with `projection` (`PROJECTION_VERSION`, the rule that read
+the request) and `asked` (the modes read per type). A stamp from an unknown rule, or modes that differ
+from the request's, make the record invalid. Records from before the stamp have neither and are read
+as before.
+
 One limit follows from the request status being requester-authored. If a new notification at a
 reused URL, asking for the same thing as an earlier approved one, itself claims `approved`, it
 matches the earlier `approved` record: `decide` returns that earlier grant and grants nothing new.
@@ -1719,7 +1825,15 @@ purpose and `requesterName` are capped at `MAX_PURPOSE_LENGTH` (500), `message` 
 `MAX_REQUEST_TARGETS` (100) classes plus targets. Everything, including a given `inbox`, is
 validated before any I/O. The inbox is `inbox`, else the single NamedNode `ldp:inbox` of the
 owner's profile (`owner`, else the targets' storage description's `solid:owner`), and must be a
-container without query or fragment. Transport: the session `fetch` (optional) reads storage
+container without query or fragment. Community Solid Server names no owner, and links no storage from
+a refusal: then `<root>profile/card#me` is read through `publicFetch` only, and is believed only when
+that profile itself names exactly that root as its `pim:storage`. The root is never assumed: it is the
+nearest folder above the first target, at most three deep, that the server types `pim:Storage` to
+anybody. Each folder on the way, and `<root>profile/`, must be shown not to be another storage, by
+being readable without that type or, when hidden, by having no `.well-known/solid` description on a
+server whose root has one. On a host that people share by path, somebody can be called "profile", so
+anything unclear is refused with `no-inbox`: ask the person to contact the owner themselves. Its inbox is reached without the
+session. Transport: the session `fetch` (optional) reads storage
 discovery only on the first target's origin, and reads the profile and POSTs only inside the
 targets' storage root as its storage description establishes it (an ancestor advertising
 `rel="type"` pim:Storage within the description walk, never an assumed origin root; every target
@@ -1785,7 +1899,7 @@ model recorded by the original approval (older records are WAC).
 CSS ACP uses `acl:*` modes and resource Control to protect its ACR. The request API uses this same
 CSS default as `./roles`; it does not infer ESS semantics from editable RDF. ESS `?ext=acr`
 endpoints are detected as ACP but refused because the roles writer cannot write query-addressed
-ACRs. ESS `acp:*` modes and `access`/`memberAccess` management forms are also unsupported here.
+ACRs. `acp:*` modes and the ESS `access`/`memberAccess` management forms are also unsupported here.
 
 For ACP records, verification reads raw ACRs through the roles layer's bounded discovery, without
 flattening policies into roles. Every reachable control, policy and matcher must be defined inside

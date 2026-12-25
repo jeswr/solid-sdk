@@ -1071,3 +1071,31 @@ test("a stale forbidden LWS response cannot close a newer online attempt", async
   expect(sub.state).toBe("live");
   await sub.close();
 });
+
+test.each([
+  404, 405, 410, 501,
+])("a topic the server cannot watch (%s) is asked about once more, then only every 15 minutes", async (status) => {
+  const f = fixture();
+  f.status(status);
+  const subscription = await f.client.subscribe([f.root]);
+  await f.timers.advanceBy(0);
+  expect(f.posts()).toHaveLength(1);
+  expect(subscription.state).toBe("degraded");
+  // A server that is starting can say so once, so it is asked again soon.
+  await f.timers.advanceBy(60_000);
+  expect(f.posts()).toHaveLength(2);
+  await f.timers.advanceBy(14 * 60_000 - 1);
+  expect(f.posts()).toHaveLength(2);
+  // The service may have come since.
+  f.status(201);
+  await f.timers.advanceBy(60_000);
+  expect(f.posts()).toHaveLength(3);
+  f.sockets[0]?.open();
+  expect(subscription.state).toBe("live");
+  // Another answer like it, later, is again a first one.
+  f.status(status);
+  f.sockets[0]?.close();
+  await f.timers.advanceBy(60_000);
+  expect(f.posts()).toHaveLength(5);
+  await subscription.close();
+});

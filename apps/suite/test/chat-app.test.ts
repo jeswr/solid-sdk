@@ -88,15 +88,12 @@ it("wires the actual session, frame, empty sidebar and empty main with valid hea
   await accessible(main);
   await accessible(sidebar);
 });
-it("renders the polling capability fallback once and keeps unread/read hooks in the actual frame", async () => {
+it("says nothing about how the room is kept up to date, and keeps unread/read hooks in the actual frame", async () => {
   const client = setup(false);
   const room = await client.createRoom({ name: "Polling room", members: [] });
   await client.send(room.url, "Hello");
   const view = await mount(h(ChatApp, { children: h(RoomView, { url: room.url }) }));
-  expect(view.host.querySelectorAll(".chat-room-header .chat-hint")).toHaveLength(1);
-  expect(view.host.querySelector(".chat-room-header .chat-hint")?.textContent).toBe(
-    "Updates every 30 s",
-  );
+  expect(view.host.textContent).not.toMatch(/Updates every/);
   expect(view.host.querySelector("main h1")?.textContent).toBe("Polling room");
   expect(view.host.querySelector('[data-slot="badge"]')).toBeNull();
   expect(view.host.textContent).not.toContain("Load earlier messages");
@@ -148,9 +145,16 @@ it("shows the conversation list as the page on narrow screens", async () => {
   const view = await mount(h(ChatApp, { children: h(ChatLanding) }));
   const main = view.host.querySelector("main") as HTMLElement;
   expect(main.querySelector("h1")?.textContent).toBe("Chat");
-  expect(main.querySelector('a[href="/chat/new"]')?.textContent).toBe("New conversation");
+  // The styles show one of the two: the round button on a phone, the wide one on a tablet.
+  const [wide, round] = main.querySelectorAll('a[href="/chat/new"]');
+  expect(wide?.textContent).toBe("New conversation");
+  expect(wide?.classList.contains("chat-new-room-page")).toBe(true);
+  expect(round?.classList.contains("create-button-phone")).toBe(true);
+  expect(round?.getAttribute("aria-label")).toBe("New conversation");
   expect(main.textContent).toContain("No conversations yet");
   expect(main.querySelector("input")).toBeNull();
+  // Where only the wide one is there, the drawer's own button stays as it is.
+  wide?.remove();
   await accessible(main);
 });
 

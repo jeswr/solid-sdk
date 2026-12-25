@@ -1,15 +1,22 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { DAYS, type RecipeRecord } from "@jeswr/solid-recipe";
+import type { RecipeRecord } from "@jeswr/solid-recipe";
 import { Button, EmptyState, IconButton } from "@jeswr/suite-ui";
-import { ChefHat, Clock, Heart, Plus, Users, X } from "lucide-react";
+import { BookOpen, ChefHat, Clock, Heart, Plus, Users, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { OpenedFromOthers } from "@/components/opened-from-others";
+import { withdrawAgreement } from "@/lib/other-pods/agreements";
+import { forgetOpenedItem, readOpenedItems } from "@/lib/other-pods/opened-items";
 import { AppHeading } from "@/shell/app-frame";
-import { HOME, type RecipesRoute, SORTS } from "../lib/address";
-import { facet, filterRecipes, isoDay, totalTime, weekDays } from "../lib/recipes";
-import { subjectOf } from "../lib/shopping";
+import { HOME, type RecipesRoute, routeHref, SORTS, TIMES } from "../lib/address";
+import { MEAL_NAMES, todaysDishes } from "../lib/meals";
+import { facet, filterRecipes, totalTime } from "../lib/recipes";
+import { openedKey } from "../lib/shared-recipe";
 import { useRecipes } from "../state/recipes-context";
 import { RecipeImage, useWebPictures } from "./recipe-image";
 import { type Go, RouteLink } from "./use-route";
+
+const device = () => localStorage;
 
 export function RecipeBox({
   route,
@@ -24,19 +31,27 @@ export function RecipeBox({
   onAdd: () => void;
   onImport: () => void;
 }) {
-  const { recipes, plans, actions, pictures } = useRecipes();
+  const { recipes, plans, actions, pictures, session } = useRecipes();
+  const key = openedKey(session.webId);
+  const [opened, setOpened] = useState(() => readOpenedItems(device, key));
   const [web, setWeb] = useWebPictures();
   const shown = filterRecipes(recipes, route);
-  const { query, category, cuisine, tag, favourites } = route;
-  const filtered = !!(query || category || cuisine || tag || favourites);
+  const { query, category, cuisine, tag, favourites, within } = route;
+  /** Where a card was that has just left the list. */
+  const [lost, setLost] = useState<number>();
+  const grid = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    if (lost === undefined) return;
+    setLost(undefined);
+    const hearts = grid.current?.querySelectorAll<HTMLElement>(".recipes-card > button") ?? [];
+    const next = hearts[Math.min(lost, hearts.length - 1)];
+    (next ?? document.querySelector<HTMLElement>("[data-filter=favourites]"))?.focus();
+  }, [lost]);
+  const filtered = !!(query || category || cuisine || tag || favourites || within);
   const filter = (change: Partial<RecipesRoute>) => go(change, { replace: true });
-  const clear = () => filter({ query: "", category: "", cuisine: "", tag: "", favourites: false });
-  const today = isoDay(new Date());
-  const days = weekDays(today);
-  const plan = plans.find((item) => item.data.name === days[0]);
-  const day = DAYS[days.indexOf(today)];
-  const subject = day && plan?.data[day];
-  const tonight = subject ? recipes.find((item) => subjectOf(item) === subject) : undefined;
+  const clear = () =>
+    filter({ query: "", category: "", cuisine: "", tag: "", favourites: false, within: 0 });
+  const today = todaysDishes(plans, recipes);
   const elsewhere = recipes.filter(({ data }) => data.image && !pictures.owned(data.image)).length;
   const menu = (
     key: "category" | "cuisine" | "tag",
@@ -58,6 +73,21 @@ export function RecipeBox({
         ))}
       </select>
     );
+  const others = opened.length > 0 && !filtered && (
+    <section className="recipes-others">
+      <h2>Opened from other people</h2>
+      <OpenedFromOthers
+        items={opened}
+        href={(recipe) => routeHref({ ...HOME, recipe })}
+        untitled="Untitled recipe"
+        icon={<BookOpen aria-hidden="true" />}
+        onForget={(url) => {
+          withdrawAgreement(session, url);
+          setOpened(forgetOpenedItem(device, key, url));
+        }}
+      />
+    </section>
+  );
   if (!recipes.length)
     return (
       <>
@@ -79,6 +109,7 @@ export function RecipeBox({
             </Button>
           }
         />
+        {others}
       </>
     );
   return (
@@ -91,20 +122,31 @@ export function RecipeBox({
           New recipe
         </Button>
       </header>
-      {tonight && !filtered && (
-        <div className="recipes-today">
-          <RouteLink route={route} to={{ recipe: tonight.url }} go={go}>
-            <RecipeImage recipe={tonight.data} />
-            <span>
-              <small>Planned for today</small>
-              {tonight.data.name}
-            </span>
-          </RouteLink>
-          <Button onClick={() => go({ recipe: tonight.url, cook: true })}>
-            <ChefHat aria-hidden="true" />
-            Cook
-          </Button>
-        </div>
+      {today.length > 0 && !filtered && (
+        <section className="recipes-today" aria-labelledby="recipes-today">
+          <h2 id="recipes-today">Planned for today</h2>
+          <ul>
+            {today.map(({ meal, recipe, record: { url, data } }) => (
+              <li key={`${meal} ${recipe}`}>
+                <RouteLink route={route} to={{ recipe: url }} go={go}>
+                  <RecipeImage recipe={data} />
+                  <span>
+                    {data.name}
+                    {(today.length > 1 || meal !== "dinner") && <small>{MEAL_NAMES[meal]}</small>}
+                  </span>
+                </RouteLink>
+                <Button
+                  variant={today.length > 1 ? "outline" : "default"}
+                  aria-label={`Cook ${data.name}`}
+                  onClick={() => go({ recipe: url, cook: true })}
+                >
+                  <ChefHat aria-hidden="true" />
+                  Cook
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
       {/* biome-ignore lint/a11y/useSemanticElements: these filter at once; there is no form to submit */}
       <div role="group" aria-label="Filters" className="recipes-filters">
@@ -121,11 +163,25 @@ export function RecipeBox({
         <Button
           variant={favourites ? "secondary" : "outline"}
           aria-pressed={favourites}
+          data-filter="favourites"
           onClick={() => filter({ favourites: !favourites })}
         >
           <Heart aria-hidden="true" fill={favourites ? "currentColor" : "none"} />
           Favourites
         </Button>
+        <select
+          aria-label="Time"
+          value={within}
+          data-active={!!within || undefined}
+          onChange={(event) => filter({ within: Number(event.target.value) })}
+        >
+          <option value={0}>Any time</option>
+          {Object.entries(TIMES).map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
         {menu("category", "Category", "All categories", facet(recipes, "category"))}
         {menu("cuisine", "Cuisine", "All cuisines", facet(recipes, "cuisine"))}
         {menu("tag", "Tag", "All tags", facet(recipes, "keywords"))}
@@ -157,7 +213,7 @@ export function RecipeBox({
           variant="filtered-empty"
         />
       ) : (
-        <ul className="recipes-grid">
+        <ul className="recipes-grid" ref={grid}>
           {shown.map((item) => (
             <RecipeCard
               key={item.url}
@@ -165,7 +221,11 @@ export function RecipeBox({
               route={route}
               go={go}
               disabled={offline || item.url.startsWith("local:")}
-              onFavourite={() => actions.favourite(item.url)}
+              onFavourite={() => {
+                // With only favourites shown, the card goes, and the focus with it.
+                if (favourites) setLost(shown.indexOf(item));
+                actions.favourite(item.url);
+              }}
             />
           ))}
         </ul>
@@ -180,6 +240,7 @@ export function RecipeBox({
           </Button>
         </p>
       )}
+      {others}
     </>
   );
 }

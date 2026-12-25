@@ -5,16 +5,14 @@ import { memo, type RefObject, useLayoutEffect, useRef, useSyncExternalStore } f
 import type { TaskView } from "../lib/views/types";
 import { completeTask } from "../state/actions";
 import { completionVisuals } from "../state/completion-visuals";
-import { useTasks } from "../state/tasks-context";
+import { useTasksNow } from "../state/tasks-context";
 import { reopenTask } from "../state/view-actions";
 
 /** Whether the task is mid-completion (the check fills, then the row fades). */
 export function useCompleting(task: TaskView) {
-  const tasks = useTasks();
-  const visuals = completionVisuals(tasks.cache);
-  return useSyncExternalStore(visuals.subscribe, visuals.getSnapshot, visuals.getSnapshot).has(
-    task.url,
-  );
+  const visuals = completionVisuals(useTasksNow()().cache);
+  const completing = () => visuals.getSnapshot().has(task.url);
+  return useSyncExternalStore(visuals.subscribe, completing, completing);
 }
 
 /** The completion circle shared by list rows and board cards: complete with Undo, or reopen. */
@@ -29,13 +27,13 @@ export function TaskCheck({
   completing: boolean;
   tabIndex?: number;
 }) {
-  const tasks = useTasks();
+  const now = useTasksNow();
   const toggle = useRef(() => {});
   useLayoutEffect(() => {
     toggle.current = () => {
       void (task.state === "closed"
-        ? reopenTask(task, tasks)
-        : completeTask(task, tasks, { animate: true }));
+        ? reopenTask(task, now())
+        : completeTask(task, now(), { animate: true }));
     };
   });
   return (

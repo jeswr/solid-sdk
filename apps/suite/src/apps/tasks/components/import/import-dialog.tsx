@@ -12,6 +12,7 @@ import {
   Input,
   toast,
 } from "@jeswr/suite-ui";
+import { Upload } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
@@ -63,6 +64,9 @@ const warnings: Record<ImportWarning["code"], string> = {
   UNRESOLVED_RESPONSIBLE:
     "A responsible person could not be matched to an account. The name will be kept as labelled text in the task description; no assignee will be set.",
   DURATION_TEXT: "Durations will be kept as labelled text in the task description.",
+  REPEAT_FROM_COMPLETION:
+    "A repeat counted from the day the task is done will count from its date instead. Its text will be kept in the task description.",
+  DEADLINE_TEXT: "Deadlines will be kept as labelled text in the task description.",
   DATE_LANGUAGE_TEXT: "Date language will be kept as labelled text in the task description.",
   NOTE_AUTHOR_TEXT:
     "Note authors will be kept as labelled text beside their notes in the task description.",
@@ -74,13 +78,41 @@ const warnings: Record<ImportWarning["code"], string> = {
   DEPTH_FLATTENED: "A nested sub-task will be imported under its top-level parent.",
 };
 
+/** How many rows a warning names before it counts the rest. */
+const PLACES = 5;
+/** One line for each kind of warning: the same one can hold for hundreds of rows. */
+function groupWarnings(found: readonly ImportWarning[]) {
+  const lines = new Map<ImportWarning["code"], number[]>();
+  const tasks = new Map<ImportWarning["code"], string[]>();
+  for (const warning of found)
+    if ("line" in warning)
+      lines.set(warning.code, [...(lines.get(warning.code) ?? []), warning.line]);
+    else
+      tasks.set(warning.code, [
+        ...(tasks.get(warning.code) ?? []),
+        `List ${warning.list}, task ${warning.task}`,
+      ]);
+  const some = (places: readonly (number | string)[], separator: string) =>
+    places.slice(0, PLACES).join(separator) +
+    (places.length > PLACES ? ` and ${places.length - PLACES} more` : "");
+  return [
+    ...[...lines].map(([code, places]) => ({
+      code,
+      places: `${places.length === 1 ? "Line" : "Lines"} ${some(places, ", ")}`,
+    })),
+    ...[...tasks].map(([code, places]) => ({ code, places: some(places, "; ") })),
+  ];
+}
+
 interface ImportSelection {
   id: string;
-  draft: ProjectImportDraft;
+  draft: ProjectImportDraft<ImportWarning>;
   name: string;
   checked: boolean;
   resume: ProjectImportState;
 }
+
+const counted = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
 
 export function TasksImportDialog() {
   const { cache } = useTasks();
@@ -105,7 +137,7 @@ export function TasksImportDialog() {
   );
   const busy = progress !== undefined;
   const previewWarnings = useMemo(
-    () => projects.flatMap(({ draft }) => importWarnings(draft)),
+    () => groupWarnings(projects.flatMap(({ draft }) => importWarnings(draft))),
     [projects],
   );
   const selected = projects.filter((project) => project.checked);
@@ -212,7 +244,8 @@ export function TasksImportDialog() {
           offset += draft.tasks.length;
         }
       }
-      const title = selected.length === 1 ? selected[0]?.name.trim() : `${created.length} projects`;
+      const title =
+        selected.length === 1 ? selected[0]?.name.trim() : counted(created.length, "project");
       const links = created.map(({ title, href }) => (
         <Link key={href} href={href}>
           Open {title}
@@ -222,15 +255,15 @@ export function TasksImportDialog() {
         links.length > 1 ? <div className="tsk-import-links">{links}</div> : links[0];
       if (failed || setupFailed)
         toast.error(
-          `Imported ${imported} tasks into ${title}.${failed ? ` ${failed} tasks failed.` : ""}${setupFailed ? ` ${setupFailed} projects failed.` : ""}`,
+          `Imported ${counted(imported, "task")} into ${title}.${failed ? ` ${counted(failed, "task")} failed.` : ""}${setupFailed ? ` ${counted(setupFailed, "project")} failed.` : ""}`,
           { description },
         );
       else if (job.signal.aborted)
         toast.info(
-          `Import cancelled. Imported ${imported} tasks into ${title}. Already-created tasks stay.`,
+          `Import cancelled. Imported ${counted(imported, "task")} into ${title}. Already-created tasks stay.`,
           { description },
         );
-      else toast.success(`Imported ${imported} tasks into ${title}`, { description });
+      else toast.success(`Imported ${counted(imported, "task")} into ${title}`, { description });
       if (controller.current !== job) return;
       if ((failed || setupFailed) && !job.signal.aborted) {
         // A retry must never create another project for a list already processed in this batch.
@@ -255,6 +288,7 @@ export function TasksImportDialog() {
     <Dialog open={open} onOpenChange={close}>
       <DialogTrigger asChild>
         <button type="button" className="tsk-ghost">
+          <Upload size={16} aria-hidden="true" />
           Import…
         </button>
       </DialogTrigger>
@@ -324,9 +358,11 @@ export function TasksImportDialog() {
               onChange={(event) => change(index, { name: event.target.value })}
             />
             <p>
-              {kind === "todoist" && `${draft.sections.length} sections · `}
-              {draft.tasks.length} tasks ·{" "}
-              {draft.tasks.filter((task) => task.parentId !== null).length} sub-tasks
+              {[
+                ...(kind === "todoist" ? [counted(draft.sections.length, "section")] : []),
+                counted(draft.tasks.length, "task"),
+                counted(draft.tasks.filter((task) => task.parentId !== null).length, "sub-task"),
+              ].join(" · ")}
             </p>
           </fieldset>
         ))}
@@ -337,14 +373,9 @@ export function TasksImportDialog() {
           <section className="tsk-import-warnings" aria-label="Import warnings">
             <p>Import warnings</p>
             <ul>
-              {previewWarnings.map((warning) => (
-                <li
-                  key={`${warning.code}-${"line" in warning ? warning.line : `${warning.list}-${warning.task}`}`}
-                >
-                  {"line" in warning
-                    ? `Line ${warning.line}`
-                    : `List ${warning.list}, task ${warning.task}`}
-                  : {warnings[warning.code]}
+              {previewWarnings.map(({ code, places }) => (
+                <li key={code}>
+                  {places}: {warnings[code]}
                 </li>
               ))}
             </ul>
@@ -370,7 +401,7 @@ export function TasksImportDialog() {
             }
             onClick={() => void start()}
           >
-            Import {count} tasks
+            Import {counted(count, "task")}
           </Button>
         </DialogFooter>
       </DialogContent>

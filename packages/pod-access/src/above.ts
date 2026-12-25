@@ -43,16 +43,18 @@ export async function publicFromAbove(
  * owner can tell. The owner's own request finds what the public's cannot: a rule for every signed-in
  * account (`acp:AuthenticatedAgent`). It has to be about a name beside the pod, because inside it
  * the owner may read anyway. An answer other than "closed" does not say who the rule is for, so it
- * is "unknown" and never "public". A pod at its origin's root has no folder above it.
+ * is "unknown" and never "public". `publicAbove` gives the public's answer (`publicFromAbove`), which
+ * the caller may have asked for ahead; the owner's request goes out only once that is "closed". A
+ * pod at its origin's root has no folder above it.
  */
 export async function fromAbove(
   root: string,
-  publicFetch: typeof globalThis.fetch,
-  signedInAbove: SignedInAbove | undefined,
+  publicAbove: () => Promise<AboveThePod>,
+  signedInAbove: SignedInAbove,
   signal: AbortSignal | undefined,
 ): Promise<AboveThePod> {
   if (new URL(root).pathname === "/") return "closed";
-  const above = await publicFromAbove(root, publicFetch, signal);
-  if (above !== "closed" || signedInAbove === undefined) return above;
+  const above = await publicAbove();
+  if (above !== "closed") return above;
   return (await signedInAbove(root, signal)) === "closed" ? "closed" : "unknown";
 }

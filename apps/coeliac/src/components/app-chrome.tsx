@@ -40,6 +40,8 @@ export function AppChrome({ children }: { children: ReactNode }) {
   const { webId, logout, reconcile } = useSession();
   const pathname = usePathname();
   const pendingWrites = usePendingWrites(pathname);
+  // The root page is on its way to the suite: no navigation to flash past.
+  if (pathname === "/") return <main className="app__main">{children}</main>;
   return (
     <div className="app">
       <header className="app__header">

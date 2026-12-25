@@ -71,9 +71,18 @@ const publicFetch = vi.fn<typeof fetch>(async (input) => {
   const inside = String(input).startsWith(ROOT);
   return new Response(null, { status: inside ? stranger : (beside ?? stranger) });
 });
+/** Moves the clock past the time for which a reading may use the folders' rules again. */
+let clock = 1_000_000;
+let running = 0;
+const later = () => {
+  clock += 2_000;
+  running += 2_000;
+};
 const view = (root = ROOT) => createWacView({ fetch: server, root, publicFetch });
 
 beforeEach(() => {
+  vi.spyOn(Date, "now").mockImplementation(() => clock);
+  vi.spyOn(performance, "now").mockImplementation(() => running);
   rules = new Map([
     [`${ROOT}.acr`, acr(ROOT, [owner, control("acp:PublicAgent", "acl:Read")], [owner])],
   ]);
@@ -254,6 +263,7 @@ describe("what the view shows", () => {
     expect(await get({ "if-match": "*" })).toBe(200);
     expect(await get({ "if-none-match": etag })).toBe(304);
     rules.set(`${FOLDER}.acr`, acr(FOLDER, [], [control("acp:PublicAgent", "acl:Read")]));
+    later();
     expect(await get({ "if-match": etag })).toBe(412);
     expect(await get({ "if-none-match": etag })).toBe(200);
   });
@@ -629,9 +639,199 @@ test("only the view's own refusals are named", () => {
   expect(wacViewRefusal(null)).toBeUndefined();
 });
 
-test("an abandoned request is abandoned at the pod too", async () => {
-  const { signal } = new AbortController();
-  await view()(`${ROOT}.acl`, { signal });
-  expect(publicFetch.mock.calls[0]?.[1]?.signal).toBe(signal);
-  expect(server.mock.calls.every(([, init]) => init?.signal === signal)).toBe(true);
+describe("what the folders above give is asked once for readings close together", () => {
+  const Sibling = `${FOLDER}other.txt`;
+  /** Requests about the pod's own rules, and questions to the folders above it. */
+  const asked = () => [
+    requests.filter((request) => request === `GET ${ROOT}.acr`).length,
+    publicFetch.mock.calls.length,
+  ];
+  const open = () => rules.set(`${ROOT}.acr`, acr(ROOT, [owner], [owner, bobReads]));
+  const readers = async (http: typeof fetch, url = `${FILE}.acl`) =>
+    (await (await http(url)).text()).includes(BOB);
+
+  beforeEach(() => {
+    rules.set(`${FILE}.acr`, acr(FILE, [owner]));
+    rules.set(`${Sibling}.acr`, acr(Sibling, [owner]));
+  });
+
+  test("one after the other or at the same time", async () => {
+    const http = view();
+    await Promise.all([http(`${FILE}.acl`), http(`${Sibling}.acl`)]);
+    await http(`${FILE}.acl`);
+    expect(asked()).toEqual([1, 1]);
+    // The resource's own rules are read every time.
+    expect(requests.filter((request) => request === `GET ${FILE}.acr`)).toHaveLength(2);
+    later();
+    await http(`${FILE}.acl`);
+    expect(asked()).toEqual([2, 2]);
+  });
+
+  test("another device's change is seen after two seconds, and by a write at once", async () => {
+    const http = view();
+    const etag = (await http(`${FILE}.acl`)).headers.get("etag") as string;
+    open();
+    expect(await readers(http)).toBe(false);
+    const change = { "content-type": "text/turtle", "if-match": etag };
+    const body = wac(FILE, ownerRule);
+    for (const init of [{ method: "PUT", body }, { method: "DELETE" }])
+      expect((await http(`${FILE}.acl`, { ...init, headers: change })).status).toBe(412);
+    expect(rules.get(`${FILE}.acr`)).toBe(acr(FILE, [owner]));
+    later();
+    expect(await readers(http)).toBe(true);
+  });
+
+  test("a change through the view is seen at once", async () => {
+    const http = view();
+    expect(await readers(http)).toBe(false);
+    const etag = (await http(`${ROOT}.acl`)).headers.get("etag") as string;
+    const put = await http(`${ROOT}.acl`, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle", "if-match": etag },
+      body: wac(ROOT, ownerRule, [`acl:agent <${BOB}>`, "acl:Read"]),
+    });
+    expect(put.ok).toBe(true);
+    expect(await readers(http)).toBe(true);
+  });
+
+  test.each([
+    ["an access document written as it is", `${FOLDER}.acr`, "PUT"],
+    ["a deleted folder", FOLDER, "DELETE"],
+  ])("%s ends it too, also when the change fails", async (_, url, method) => {
+    const http = view();
+    await http(`${FILE}.acl`);
+    await http(url, { method, body: method === "PUT" ? acr(FOLDER, [owner]) : null });
+    await http(`${FILE}.acl`);
+    expect(asked()).toEqual([2, 2]);
+    server.mockRejectedValueOnce(new TypeError("offline"));
+    await expect(http(url, { method })).rejects.toThrow("offline");
+    await http(`${FILE}.acl`);
+    expect(asked()).toEqual([3, 3]);
+  });
+
+  test("the first check after a save sees a folder shared meanwhile", async () => {
+    const http = view();
+    expect(await readers(http)).toBe(false);
+    open();
+    await http(FILE, { method: "PUT", body: "content" });
+    expect(await readers(http)).toBe(true);
+  });
+
+  test("a write that went another way ends it, once the view is told", async () => {
+    let writes = 0;
+    const http = createWacView({ fetch: server, root: ROOT, publicFetch, changes: () => writes });
+    expect(await readers(http)).toBe(false);
+    open();
+    expect(await readers(http)).toBe(false);
+    writes++;
+    expect(await readers(http)).toBe(true);
+  });
+
+  test("a clock set back does not make an old answer last", async () => {
+    const http = view();
+    expect(await readers(http)).toBe(false);
+    open();
+    clock -= 60_000;
+    expect(await readers(http)).toBe(true);
+    rules.set(`${ROOT}.acr`, acr(ROOT, [owner], [owner]));
+    // An hour passed, but the clock says one second.
+    clock += 1_000;
+    running += 3_600_000;
+    expect(await readers(http)).toBe(false);
+  });
+
+  test("nor does a device that slept", async () => {
+    const http = view();
+    expect(await readers(http)).toBe(false);
+    open();
+    clock += 3_600_000;
+    expect(await readers(http)).toBe(true);
+  });
+
+  test("a check after a save never uses what was read while it was sent", async () => {
+    const http = view();
+    let save = () => {};
+    server.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          save = () => resolve(new Response(null, { status: 205 }));
+        }),
+    );
+    const saving = http(FILE, { method: "PUT", body: "content" });
+    expect(await readers(http)).toBe(false);
+    open();
+    save();
+    await saving;
+    expect(await readers(http)).toBe(true);
+  });
+
+  test("a reading that was under way when the rules changed is not used again", async () => {
+    const http = view();
+    await http(`${FOLDER}.acl`);
+    later();
+    let answer = () => {};
+    const waiting = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    publicFetch.mockImplementationOnce(async () => {
+      await waiting;
+      return new Response(null, { status: 401 });
+    });
+    const before = http(`${FILE}.acl`);
+    await vi.waitFor(() => expect(publicFetch).toHaveBeenCalledTimes(2));
+    await http(FOLDER, { method: "DELETE" });
+    open();
+    expect(await readers(http)).toBe(true);
+    answer();
+    await before;
+    expect(await readers(http)).toBe(true);
+  });
+
+  test("a failure is not kept, and does not remove a newer answer", async () => {
+    const http = view();
+    publicFetch.mockRejectedValueOnce(new TypeError("offline"));
+    await expect(http(`${FILE}.acl`)).rejects.toThrow("could not be read");
+    expect((await http(`${FILE}.acl`)).status).toBe(200);
+    later();
+    let fail = (_: Error) => {};
+    publicFetch.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          fail = reject;
+        }),
+    );
+    const old = expect(http(`${FILE}.acl`)).rejects.toThrow("could not be read");
+    await vi.waitFor(() => expect(publicFetch).toHaveBeenCalledTimes(3));
+    later();
+    await http(`${FILE}.acl`);
+    fail(new TypeError("offline"));
+    await old;
+    await http(`${FILE}.acl`);
+    expect(publicFetch).toHaveBeenCalledTimes(4);
+  });
+
+  test("a caller that gives up stops waiting, and leaves the others their answer", async () => {
+    const http = view();
+    await http(FILE);
+    let answer = () => {};
+    publicFetch.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = () => resolve(new Response(null, { status: 401 }));
+        }),
+    );
+    const controller = new AbortController();
+    const first = http(`${FILE}.acl`, { signal: controller.signal });
+    const second = http(`${Sibling}.acl`);
+    await vi.waitFor(() => expect(publicFetch).toHaveBeenCalled());
+    controller.abort(new Error("gave up"));
+    await expect(first).rejects.toThrow("gave up");
+    answer();
+    expect((await second).status).toBe(200);
+    expect(asked()).toEqual([1, 1]);
+    // Nothing is asked for a caller that had given up already.
+    later();
+    await expect(http(`${FILE}.acl`, { signal: controller.signal })).rejects.toThrow("gave up");
+    expect(asked()).toEqual([1, 1]);
+  });
 });

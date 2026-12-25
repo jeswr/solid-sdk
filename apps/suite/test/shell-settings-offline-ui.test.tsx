@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Claude Opus 5.5
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -9,6 +10,7 @@ import {
 } from "../src/apps/contacts/state/offline-cache";
 import { CAPTURE_QUEUE_PREFIX, NOTES_SNAPSHOT_PREFIX } from "../src/apps/notes/lib/offline/keys";
 import { CACHE_PREFIX as TASKS_PREFIX } from "../src/apps/tasks/state/offline-cache-key";
+import { WALLET_CACHE_PREFIX } from "../src/apps/wallet/state/offline-cache-key";
 
 const ALICE = "https://alice.example/profile#me";
 const accounts = vi.hoisted(() => ({ value: null as null | { accounts: { webId: string }[] } }));
@@ -37,6 +39,7 @@ it("clears the signed-in account's app copies and says which offline notes stay"
   localStorage.setItem(`${CONTACTS_CACHE_PREFIX}${ALICE}\u0000s`, "{}");
   localStorage.setItem(`${NOTES_SNAPSHOT_PREFIX}${ALICE}\u0000s`, "{}");
   localStorage.setItem(`${CALENDAR_CACHE_PREFIX}${ALICE}\u0000s`, "{}");
+  localStorage.setItem(`${WALLET_CACHE_PREFIX}${ALICE}\u0000s`, "{}");
   localStorage.setItem(`${CAPTURE_QUEUE_PREFIX}${ALICE}\u0000one`, "{}");
   render(<OfflineSettings />);
   const dialog = await clear();

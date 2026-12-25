@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
 import { expect, it, vi } from "vitest";
+import { changesSoFar } from "../src/lib/session/pod-changes";
 import { usePodSessionState } from "../src/lib/session/pod-session";
 import { CLOSING_GRACE_MS, ShellPodSessionProvider } from "../src/lib/session/shell-pod-session";
 import type { PodSession } from "../src/lib/session/types";
@@ -81,6 +82,13 @@ it("binds the app session to its account's own fetch and ends it on a switch", a
   // One handle for the session, bound to Alice. (The provider's active-account fetch would
   // mint a new handle on every request.)
   expect(fetchFor.mock.calls.filter(([account]) => account.id === alice.id)).toHaveLength(1);
+  // A look caused by a notice of a change doesn't use access read before it.
+  const before = changesSoFar();
+  const seen: number[] = [];
+  const stop = asAlice.subscribe(() => seen.push(changesSoFar()));
+  window.dispatchEvent(new Event("focus"));
+  stop();
+  expect(seen).toEqual([before + 1]);
 
   await act(() => accounts.switchTo(bob.id));
   // Alice's retained session fails instead of sending, and never as Bob.

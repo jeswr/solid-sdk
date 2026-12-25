@@ -2,17 +2,22 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { Button, LoadingSkeleton } from "@jeswr/suite-ui";
+import { Button, Input, LoadingSkeleton } from "@jeswr/suite-ui";
+import { Star } from "lucide-react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
-import { type ReactNode, useCallback, useEffect } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { formatDateTime } from "@/lib/dates";
-import { encodeIdentifierRef, encodeRef } from "@/lib/refs";
+import { decodeRef, encodeRef } from "@/lib/refs";
 import { AppHeading } from "@/shell/app-frame";
 import type { ChatSearchRoom } from "../lib/client";
 import { SearchError, type SearchSnippet } from "../lib/search";
-import { useAsync, useChat } from "../state/chat-context";
+import { useAsync, useChat, useRooms } from "../state/chat-context";
+import { messageHref } from "../state/search-items";
 import { ChatFailure, PersonName } from "./chat-app";
+import { GoToDateButton } from "./past-messages";
+import { RoomLink } from "./room-link";
+import { starredHref } from "./starred";
 
 function Snippet({ snippet }: { snippet: SearchSnippet }) {
   const parts: ReactNode[] = [];
@@ -36,38 +41,111 @@ function SearchRoomName({ room, fallback }: { room: ChatSearchRoom; fallback: st
 }
 export function ChatSearchRoute() {
   const params = useSearchParams();
-  return <ChatSearchPage query={params.get("q") ?? ""} />;
-}
-function resultHref(room: string, message: string, reply: boolean) {
-  let href = "/chat";
+  let room: string | undefined;
   try {
-    href = `/chat/r/${encodeRef(room)}`;
-    // A reply lives in its thread, which the thread route opens from the reply itself.
-    if (reply) return `${href}/t/${encodeIdentifierRef(message)}`;
-    return `${href}?message=${encodeIdentifierRef(message)}`;
+    room = decodeRef(params.get("in") ?? "");
   } catch {
-    return href;
+    /* Not a conversation: every one of them is searched. */
   }
+  return <ChatSearchPage query={params.get("q") ?? ""} room={room} />;
 }
-export function ChatSearchPage({ query }: { query: string }) {
+export const roomSearchHref = (room: string, term = "") =>
+  `/chat/search?${new URLSearchParams({ ...(term ? { q: term } : {}), in: encodeRef(room) })}`;
+/** The furthest back a search goes, in days; a first look covers less, which is quicker. */
+const FURTHEST_DAYS = 366;
+/** The search box for one conversation: the one at the top of the page searches them all. */
+function RoomSearch({ room, term }: { room: string; term: string }) {
+  const router = useRouter();
+  const rooms = useRooms();
+  const found = rooms.data?.find(({ url }) => url === room);
+  const box = useRef<HTMLInputElement>(null);
+  // Nothing asked yet: the reader came here to type.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only on arrival
+  useEffect(() => {
+    if (!term) box.current?.focus();
+  }, []);
+  return (
+    <>
+      <AppHeading>
+        Search in{" "}
+        {found && !("error" in found) ? (
+          <SearchRoomName room={found} fallback="this conversation" />
+        ) : (
+          "this conversation"
+        )}
+      </AppHeading>
+      <search>
+        <form
+          className="chat-search-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            router.push(roomSearchHref(room, box.current?.value.trim()));
+          }}
+        >
+          <Input
+            key={term}
+            ref={box}
+            type="search"
+            aria-label="Search in this conversation"
+            defaultValue={term}
+            maxLength={500}
+          />
+          <Button type="submit">Search</Button>
+        </form>
+      </search>
+      <p className="chat-search-links">
+        <RoomLink href={`/chat/r/${encodeRef(room)}`}>Back to the conversation</RoomLink>
+        <Link href={`/chat/search${term ? `?${new URLSearchParams({ q: term })}` : ""}`}>
+          Search all conversations
+        </Link>
+      </p>
+      {found && !("error" in found) && (
+        <div className="chat-search-more">
+          <GoToDateButton room={found} />
+          <Button asChild variant="outline">
+            <Link href={starredHref(room)}>
+              <Star size={16} aria-hidden="true" />
+              Starred messages
+            </Link>
+          </Button>
+        </div>
+      )}
+    </>
+  );
+}
+export function ChatSearchPage({
+  query,
+  room,
+}: {
+  query: string;
+  /** Search only this conversation. */
+  room?: string | undefined;
+}) {
   const { client, setCurrentRoom } = useChat();
   const term = query.trim();
+  // Only one asked for an older look: another search starts with a quick one again.
+  const asked = `${room ?? ""} ${term}`;
+  const [further, setFurther] = useState<string>();
+  const days = further === asked ? FURTHEST_DAYS : undefined;
+  const status = useRef<HTMLParagraphElement>(null);
   const search = useAsync(
     useCallback(
       async (signal: AbortSignal) => {
         if (!term) return null;
+        const source = room ? `${term} in:"${room}"` : term;
+        const options = { signal, ...(days ? { days } : {}) };
         try {
-          return await client.search(term, {
+          return await client.search(source, {
             timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-            signal,
+            ...options,
           });
         } catch (error) {
           if (!(error instanceof SearchError && error.code === "INVALID_TIME_ZONE")) throw error;
           signal.throwIfAborted();
-          return client.search(term, { timeZone: "UTC", signal });
+          return client.search(source, { timeZone: "UTC", ...options });
         }
       },
-      [client, term],
+      [client, term, room, days],
     ),
     false,
   );
@@ -80,13 +158,19 @@ export function ChatSearchPage({ query }: { query: string }) {
   const roomCount = new Set(data?.results.map(({ room }) => room.url)).size;
   return (
     <div className="chat-search-page">
-      <AppHeading>{term ? `Messages with “${term}”` : "Search messages"}</AppHeading>
+      {room ? (
+        <RoomSearch room={room} term={term} />
+      ) : (
+        <AppHeading>{term ? `Messages with “${term}”` : "Search messages"}</AppHeading>
+      )}
       <p className="chat-hint">
-        {term
-          ? "To narrow it down, add from:name, in:room, on:YYYY-MM-DD or has:link."
-          : "Search messages across your conversations with the search at the top of the page. To narrow it down, add from:name, in:room, on:YYYY-MM-DD or has:link."}
+        {room
+          ? "To narrow it down, add from:name, on:YYYY-MM-DD or has:link."
+          : term
+            ? "To narrow it down, add from:name, in:room, on:YYYY-MM-DD or has:link."
+            : "Search messages across your conversations with the search at the top of the page. To narrow it down, add from:name, in:room, on:YYYY-MM-DD or has:link."}
       </p>
-      <p role="status" aria-atomic="true">
+      <p ref={status} role="status" aria-atomic="true" tabIndex={-1}>
         {term && search.status === "loading" ? (
           "Searching messages…"
         ) : term && search.status === "ready" && data ? (
@@ -146,10 +230,7 @@ export function ChatSearchPage({ query }: { query: string }) {
               <ul className="chat-search-results" aria-label="Search results">
                 {data.results.map(({ room, message, snippet }) => (
                   <li key={message.id}>
-                    <Link
-                      className="chat-search-result"
-                      href={resultHref(room.url, message.id, message.inReplyTo !== undefined)}
-                    >
+                    <RoomLink className="chat-search-result" href={messageHref(room.url, message)}>
                       <span className="chat-search-meta">
                         <strong>
                           <PersonName webId={message.author ?? ""} />
@@ -163,10 +244,23 @@ export function ChatSearchPage({ query }: { query: string }) {
                         </time>
                       </span>
                       <Snippet snippet={snippet} />
-                    </Link>
+                    </RoomLink>
                   </li>
                 ))}
               </ul>
+            )}
+            {data.truncationReasons.includes("days") && data.searchedDays < FURTHEST_DAYS && (
+              <Button
+                variant="outline"
+                className="chat-search-older"
+                onClick={() => {
+                  // The button goes while the search runs; what it found is said here.
+                  status.current?.focus();
+                  setFurther(asked);
+                }}
+              >
+                Search older messages
+              </Button>
             )}
           </>
         )

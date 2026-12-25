@@ -4,8 +4,8 @@ import type { PodCheck, PodItem, PodTable } from "@jeswr/pod-ask";
 import { serialize } from "@jeswr/rdf-serialize";
 import { parseBookmark } from "@jeswr/solid-bookmark";
 import { parseDocument } from "@jeswr/solid-docs/document";
-import { entryEntity } from "@jeswr/solid-journal";
-import { parseRecipe } from "@jeswr/solid-recipe";
+import { entryEntity, fromStored } from "@jeswr/solid-journal";
+import { parseMealPlan, parseRecipe } from "@jeswr/solid-recipe";
 import { readWorkbookDataset } from "@jeswr/solid-sheets";
 import { parseDeck } from "@jeswr/solid-slides";
 import { noteText } from "@/apps/notes/lib/model/text";
@@ -14,7 +14,15 @@ import { parseCsv, sniffDelimiter } from "@/apps/sheets/lib/csv";
 import { deckHref } from "@/apps/slides/lib/deck-link";
 import { encodeRef } from "@/lib/refs";
 import type { ItemReader } from "./plans";
-import { driveHref, fact, isoOf, item, type PodDocument, type PodSource } from "./source";
+import {
+  documentOf,
+  driveHref,
+  fact,
+  isoOf,
+  item,
+  type PodDocument,
+  type PodSource,
+} from "./source";
 
 /** Notes and Docs share one format; the folder says which app a document belongs to. */
 export const writing: ItemReader = ({ url, dataset, modified }, source) => {
@@ -129,8 +137,9 @@ export const deck: ItemReader = ({ url, dataset, modified }) => {
 };
 
 export const journal: ItemReader = ({ url, dataset, modified }) => {
-  const entry = entryEntity.parse(url, dataset);
-  if (!entry) return [];
+  const stored = entryEntity.parse(url, dataset);
+  if (!stored) return [];
+  const entry = fromStored(stored);
   return [
     item({
       url: `${url}#it`,
@@ -170,7 +179,7 @@ export const recipe: ItemReader = async ({ url, dataset, modified }) => {
       title: recipe.name,
       text: [
         recipe.description,
-        recipe.ingredients.length ? `Ingredients: ${recipe.ingredients.join(", ")}` : undefined,
+        recipe.ingredients.length ? `Ingredients: ${recipe.ingredients.join("; ")}` : undefined,
         ...recipe.instructions,
       ]
         .filter(Boolean)
@@ -186,6 +195,44 @@ export const recipe: ItemReader = async ({ url, dataset, modified }) => {
       modified: isoOf(recipe.modified) ?? modified,
     }),
   ];
+};
+
+const WEEK = [
+  "monday",
+  "tuesday",
+  "wednesday",
+  "thursday",
+  "friday",
+  "saturday",
+  "sunday",
+] as const;
+/** One item for each day that has a recipe. */
+export const mealPlan: ItemReader = async ({ url, dataset, modified }, source) => {
+  const plan = await parseMealPlan(url, await serialize([...dataset]));
+  // The reader takes it from the name of a plan that was made before the day was kept.
+  if (!plan?.startDate) return [];
+  const monday = plan.startDate.getTime();
+  const planned: PodItem[] = [];
+  for (const [index, day] of WEEK.entries()) {
+    const recipe = plan[day];
+    if (!recipe) continue;
+    const file = documentOf(recipe);
+    const kept = source.dataset(recipe);
+    const name = kept && (await parseRecipe(file, await serialize([...kept])))?.name;
+    planned.push(
+      item({
+        url: `${url}#${day}`,
+        kind: "other",
+        app: "recipes",
+        href: "/recipes",
+        title: name ?? "A recipe that isn't in your pod",
+        date: new Date(monday + index * 86_400_000).toISOString().slice(0, 10),
+        facts: fact("type", "planned meal"),
+        modified,
+      }),
+    );
+  }
+  return planned;
 };
 
 export const bookmark: ItemReader = ({ url, dataset, modified }) => {

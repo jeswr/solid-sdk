@@ -29,8 +29,11 @@ import {
   TabsList,
   TabsTrigger,
 } from "@jeswr/suite-ui";
-import { FileDown, MoreHorizontal, Plus, Presentation } from "lucide-react";
+import { FileDown, MoreHorizontal, Plus, Presentation, Trash2 } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
+import { withdrawAgreement } from "@/lib/other-pods/agreements";
+import { forgetOpenedItem, type OpenedItem, readOpenedItems } from "@/lib/other-pods/opened-items";
 import { AppHeading } from "@/shell/app-frame";
 import { useAppSearchItems } from "@/shell/search/search-context";
 import { deckHref } from "../lib/deck-link";
@@ -43,7 +46,6 @@ import {
   UNTITLED,
 } from "../lib/templates";
 import { whenChanged } from "../lib/when";
-import { forgetSharedDeck, readSharedDecks, type SharedDeck } from "../state/shared-decks";
 import { useSlides } from "../state/slides-context";
 import { deleteWithUndo } from "./delete-deck";
 import { ImportDialog } from "./import-dialog";
@@ -55,7 +57,13 @@ import { useCopyDeck } from "./use-copy-deck";
 const nameOf = (deck: Pick<Deck, "name">) => deck.name.trim() || UNTITLED;
 const deckText = (deck: Deck) =>
   deck.slides
-    .flatMap(({ title, body, secondBody, notes }) => [title, body, secondBody, notes])
+    .flatMap(({ title, body, secondBody, notes, objects = [] }) => [
+      title,
+      body,
+      secondBody,
+      ...objects.map(({ text }) => text),
+      notes,
+    ])
     .filter(Boolean)
     .join(" · ");
 const slideCount = (deck: Deck) =>
@@ -116,12 +124,14 @@ function DeckCard({
   onOpen,
   onRename,
   onShare,
+  onDelete,
 }: {
   item: StoredDeck;
   now: number;
   onOpen: (url: string) => void;
   onRename: () => void;
   onShare: () => void;
+  onDelete: () => void;
 }) {
   const { store, repository } = useSlides();
   const { copying, copy } = useCopyDeck();
@@ -132,7 +142,7 @@ function DeckCard({
   const later = useRef<(() => void) | undefined>(undefined);
   const trigger = useRef<HTMLButtonElement>(null);
   return (
-    <article className="sld-card">
+    <article className="sld-card" data-deck={url}>
       <div className="sld-card-picture" aria-hidden="true" inert>
         {cover ? (
           <SlideCanvas slide={cover} deck={deck} mode="thumbnail" />
@@ -172,6 +182,14 @@ function DeckCard({
         >
           <DropdownMenuItem onSelect={() => onOpen(url)}>Open</DropdownMenuItem>
           <DropdownMenuItem
+            disabled={!store.isSaved(url)}
+            onSelect={() => {
+              later.current = onShare;
+            }}
+          >
+            Share
+          </DropdownMenuItem>
+          <DropdownMenuItem
             onSelect={() => {
               later.current = onRename;
             }}
@@ -181,21 +199,16 @@ function DeckCard({
           <DropdownMenuItem disabled={copying} onSelect={() => void copy(url, deck)}>
             Make a copy
           </DropdownMenuItem>
-          <DropdownMenuItem
-            disabled={!store.isSaved(url)}
-            onSelect={() => {
-              later.current = onShare;
-            }}
-          >
-            Share
-          </DropdownMenuItem>
           {url.startsWith(repository.container) && (
             <>
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 variant="destructive"
                 onSelect={() => {
-                  deleteWithUndo(store, url, name);
+                  later.current = () => {
+                    deleteWithUndo(store, url, name);
+                    onDelete();
+                  };
                 }}
               >
                 Delete
@@ -213,7 +226,7 @@ function SharedList({
   onOpen,
   onForget,
 }: {
-  decks: SharedDeck[];
+  decks: OpenedItem[];
   now: number;
   onOpen: (url: string) => void;
   onForget: (url: string) => void;
@@ -250,11 +263,12 @@ export function DeckLibrary({ onOpen }: { onOpen: (url: string) => void }) {
   const { decks, broken, store, repository, session, sharedKey, device } = useSlides();
   const now = useNow();
   const id = useId();
+  const root = useRef<HTMLDivElement>(null);
   const [sort, setSort] = useState<"recent" | "name">("recent");
   const [importing, setImporting] = useState(false);
   const [dialog, setDialog] = useState<{ kind: "rename" | "share"; url: string }>();
-  const [shared, setShared] = useState<SharedDeck[]>([]);
-  useEffect(() => setShared(readSharedDecks(device, sharedKey)), [device, sharedKey]);
+  const [shared, setShared] = useState<OpenedItem[]>([]);
+  useEffect(() => setShared(readOpenedItems(device, sharedKey)), [device, sharedKey]);
   const own = decks.filter((entry) => repository.isOwn(entry.url));
   const shown = [...own].sort((a, b) =>
     sort === "name"
@@ -307,7 +321,7 @@ export function DeckLibrary({ onOpen }: { onOpen: (url: string) => void }) {
       )}
       {shown.length > 0 ? (
         <div className="sld-cards">
-          {shown.map((item) => (
+          {shown.map((item, at) => (
             <DeckCard
               key={item.url}
               item={item}
@@ -315,6 +329,19 @@ export function DeckLibrary({ onOpen }: { onOpen: (url: string) => void }) {
               onOpen={onOpen}
               onRename={() => setDialog({ kind: "rename", url: item.url })}
               onShare={() => setDialog({ kind: "share", url: item.url })}
+              onDelete={() => {
+                // On to the next card, or the one before; with none left, to starting a new one.
+                const next = (shown[at + 1] ?? shown[at - 1])?.url;
+                requestAnimationFrame(() =>
+                  (
+                    root.current?.querySelector<HTMLElement>(
+                      next
+                        ? `[data-deck="${CSS.escape(next)}"] h3 button`
+                        : ".sld-templates button",
+                    ) ?? undefined
+                  )?.focus(),
+                );
+              }}
             />
           ))}
         </div>
@@ -328,10 +355,16 @@ export function DeckLibrary({ onOpen }: { onOpen: (url: string) => void }) {
     </>
   );
   return (
-    <div className="sld-library">
+    <div ref={root} className="sld-library">
       <header>
         <AppHeading>Presentations</AppHeading>
         <SaveState quiet />
+        <Button asChild variant="ghost" className="sld-trash">
+          <Link href="/drive/trash">
+            <Trash2 aria-hidden="true" size={18} />
+            <span>Trash</span>
+          </Link>
+        </Button>
         <Button variant="outline" onClick={() => setImporting(true)}>
           <FileDown aria-hidden="true" size={18} />
           Import
@@ -358,7 +391,7 @@ export function DeckLibrary({ onOpen }: { onOpen: (url: string) => void }) {
                 <span aria-hidden="true" inert>
                   <SlideCanvas
                     slide={templateCover(template)}
-                    deck={{ theme: template.theme, aspectRatio: "16:9" }}
+                    deck={{ ...template.look, theme: template.theme, aspectRatio: "16:9" }}
                     mode="thumbnail"
                   />
                 </span>
@@ -380,7 +413,10 @@ export function DeckLibrary({ onOpen }: { onOpen: (url: string) => void }) {
               decks={shared}
               now={now}
               onOpen={onOpen}
-              onForget={(url) => setShared(forgetSharedDeck(device, sharedKey, url))}
+              onForget={(url) => {
+                withdrawAgreement(session, url);
+                setShared(forgetOpenedItem(device, sharedKey, url));
+              }}
             />
           </TabsContent>
         </Tabs>

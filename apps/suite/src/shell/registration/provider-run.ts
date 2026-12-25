@@ -43,6 +43,10 @@ export interface ProviderRunDeps {
   signIn(hint: SignInHint, options?: SignInOptions): Promise<SuiteAccount>;
   /** The signed-in account's authenticated fetch, used only for the profile write. */
   fetchFor(account: SuiteAccount): typeof fetch;
+  /** Show this name for the account now: its profile was read before the name was in it. */
+  showName?(account: SuiteAccount, name: string): void;
+  /** Write the name to the profile, for a sign-in that finished outside the normal run. */
+  saveName?(account: SuiteAccount, name: string): Promise<void>;
 }
 
 export interface ProviderRunState {
@@ -94,6 +98,7 @@ export class ProviderRegistration {
   #release: (() => void) | undefined;
   #account: SuiteAccount | undefined;
   #signInCode: string | undefined;
+  #name = "";
 
   constructor(deps: ProviderRunDeps) {
     this.#deps = deps;
@@ -115,8 +120,15 @@ export class ProviderRegistration {
   }
 
   /** Later renders hand in fresh session callbacks; the run always uses the newest. */
-  connect(deps: Pick<ProviderRunDeps, "signIn" | "fetchFor">): void {
-    this.#deps = { ...this.#deps, signIn: deps.signIn, fetchFor: deps.fetchFor };
+  connect(deps: Pick<ProviderRunDeps, "signIn" | "fetchFor" | "showName" | "saveName">): void {
+    const { signIn, fetchFor, showName, saveName } = deps;
+    this.#deps = {
+      ...this.#deps,
+      signIn,
+      fetchFor,
+      ...(showName && { showName }),
+      ...(saveName && { saveName }),
+    };
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -160,10 +172,16 @@ export class ProviderRegistration {
     this.#account = undefined;
     this.#signInCode = undefined;
     this.#set({ ...IDLE, phase: "running", username: request.username });
-    const { username, displayName } = request;
+    const { username, displayName, email } = request;
+    this.#name = displayName;
     void this.#client
       .register(
-        { username, displayName, password: request.password ?? "" },
+        {
+          username,
+          displayName,
+          password: request.password ?? "",
+          ...(email !== undefined && { email }),
+        },
         {
           signal: run.signal,
           onStep: (step, created) => {
@@ -174,7 +192,9 @@ export class ProviderRegistration {
       )
       .then(
         () => {
-          if (this.#run === run) this.#set({ phase: "done" });
+          if (this.#run !== run) return;
+          if (this.#account) this.#deps.showName?.(this.#account, displayName);
+          this.#set({ phase: "done" });
         },
         (error: unknown) => {
           if (this.#run !== run || run.signal.aborted) return;
@@ -206,7 +226,8 @@ export class ProviderRegistration {
 
   /**
    * Recovery when the pod and account ID exist but signing in failed: sign in
-   * again from this click. The display name may then still be the provider's default.
+   * again from this click. The run ended before it wrote the person's name, so that is done
+   * here; a name that cannot be saved never keeps them out, as the next page asks for it too.
    */
   async retrySignIn(): Promise<void> {
     const webId = this.#state.webId;
@@ -216,6 +237,12 @@ export class ProviderRegistration {
       const account = await this.#deps.signIn({ webId });
       if (account.webId !== webId) throw Object.assign(new Error(), { code: "mismatch" });
       this.#account = account;
+      try {
+        await this.#deps.saveName?.(account, this.#name);
+        this.#deps.showName?.(account, this.#name);
+      } catch {
+        /* The first-run page offers the name again. */
+      }
       this.#set({ phase: "done" });
     } catch (error) {
       const code = errorCode(error);

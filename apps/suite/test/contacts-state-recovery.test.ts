@@ -1,7 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it } from "vitest";
 import { ContactsModel } from "../src/apps/contacts/lib/model";
-import { ensureBook, ensurePrivateIndex } from "../src/apps/contacts/state/recovery";
+import { ensureBook, ensurePrivateIndex, listBook } from "../src/apps/contacts/state/recovery";
 import { BOOK, GROUPS, INDEX, MemoryPod, PEOPLE, ROOT, setup } from "./contacts-support";
 
 const WEBID = `${ROOT}profile/card#me`;
@@ -104,6 +105,42 @@ describe("Contacts private Type Index bootstrap", () => {
     pod.fail = undefined;
     expect(await ensurePrivateIndex(model, WEBID)).toBe(INDEX);
     expect(pod.files.get(PROFILE)?.body).toContain(PREFS);
+  });
+  it.each([
+    INDEX,
+    PREFS,
+    PROFILE,
+  ])("creates the address book when another app writes %s at the same moment", async (contested) => {
+    // Contacts said it "changed elsewhere" to someone opening it on a pod with nothing in it.
+    const pod = new MemoryPod();
+    pod.seed(PROFILE, "");
+    let refused = 0;
+    pod.fail = (url, method) =>
+      url === contested && method === "PUT" && refused++ === 0
+        ? new Response(null, { status: 412 })
+        : undefined;
+    const model = new ContactsModel(pod.fetch, ROOT);
+    await ensureBook(model, WEBID);
+    expect(await listBook(model, WEBID, BOOK)).toBe(INDEX);
+    expect(refused).toBeGreaterThan(1);
+    expect(pod.files.get(INDEX)?.body).toContain("AddressBook");
+    expect(pod.files.get(PROFILE)?.body).toContain(PREFS);
+  });
+  it("gives up on an index that keeps changing", async () => {
+    const pod = new MemoryPod();
+    pod.seed(PROFILE, "");
+    let refused = 0;
+    pod.fail = (url, method) => {
+      if (url !== INDEX || method !== "PUT") return undefined;
+      refused++;
+      return new Response(null, { status: 412 });
+    };
+    const model = new ContactsModel(pod.fetch, ROOT);
+    await ensureBook(model, WEBID);
+    await expect(listBook(model, WEBID, BOOK)).rejects.toMatchObject({ status: 412 });
+    expect(refused).toBeGreaterThan(1);
+    // The address book itself is there, and the next visit lists it.
+    expect(pod.files.has(BOOK)).toBe(true);
   });
   it("rejects off-pod preferences and indexes before fetching them", async () => {
     const pod = new MemoryPod();

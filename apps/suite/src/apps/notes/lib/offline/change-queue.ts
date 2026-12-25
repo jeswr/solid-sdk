@@ -301,6 +301,8 @@ function labelFingerprint(note: StoredNote, saving = false): unknown[] {
     note.previous ?? null,
     note.trashedAt ?? null,
     note.reminder ?? null,
+    // Absent when it doesn't repeat, so changes that waited before reminders repeated still match.
+    ...(note.repeat ? [note.repeat] : []),
     saving && note.reminder !== undefined && note.reminderId === undefined
       ? ANY
       : (note.reminderId ?? null),

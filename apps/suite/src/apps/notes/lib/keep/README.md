@@ -23,7 +23,7 @@ property names; conversion uses BigInt. Exact microseconds must lie within
 zero. Fractional/exponent spellings and malformed strings are rejected rather
 than rounded. Boolean/null/array/object timestamps are wrong field types.
 
-Annotation `url` is required; `title`, `description`, and `source` are optional
+Annotations without a `url` are skipped; `title`, `description`, and `source` are optional
 strings and remain plain text. Only valid absolute http(s) URLs without literal
 whitespace, controls, or backslashes survive. Other destinations produce an
 `UNSAFE_ANNOTATION_URL` warning. Accepted URLs retain their original spelling.
@@ -56,11 +56,11 @@ Byte counting stops at the limit before JSON parsing. The pre-parse token scan
 also counts the items of the top-level `listContent` and `labels` arrays, so
 oversized collections are rejected before `JSON.parse` materialises them; file
 names are length-checked before they are scanned; batch length
-is checked before iterating files. Nonobject/malformed JSON, wrong field types,
-unknown fields, and malformed Unicode fail with `INVALID_KEEP_NOTE`.
+is checked before iterating files. Nonobject/malformed JSON, wrong types of known fields
+and malformed Unicode fail with `INVALID_KEEP_NOTE`.
 Invalid/out-of-range timestamps use `INVALID_TIMESTAMP`; unsafe attachment
-references use `UNSAFE_ATTACHMENT_PATH`. Unsupported fields are rejected at
-every object level. These are plain TypeScript helpers with no dependencies.
+references use `UNSAFE_ATTACHMENT_PATH`. Fields this parser doesn't know are ignored, because
+Takeout adds new ones. These are plain TypeScript helpers with no dependencies.
 
 The import planner optionally receives the selected folder’s files keyed by
 relative path. It resolves each attachment relative to its JSON file and accepts
@@ -69,7 +69,12 @@ files remain in Takeout and are counted in the review. The folder import uploads
 accepted images to `notes/media/` before creating the note, marking them
 decorative because Takeout supplies no description. Descriptions can be edited
 in Notes. Attachment-only notes are included when image bytes are available.
-Choosing only JSON files cannot import the attachments.
+Choosing only JSON files cannot import the attachments. Takeout often names a `.jpeg` whose
+file is a `.jpg` (or another picture type): the file with the same stem is used, with its own type.
+
+`readKeepArchive` (`archive.ts`) reads the ZIP that Takeout gives, streaming it and unpacking only
+Keep's notes and pictures. Notes keep the dates Keep recorded; archived notes are created in the
+archive.
 
 Within one selection, duplicate detection compares the title, body, labels and
 attachment paths and file sizes. Notes with different attachments are imported

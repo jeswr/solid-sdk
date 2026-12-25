@@ -158,7 +158,10 @@ export async function discoverAgent(
   return {
     webId,
     pointers,
-    ...(verification.descriptor !== undefined && { descriptor: verification.descriptor }),
+    // A descriptor that failed any check stays out of reach here; what was read is on
+    // `verification.descriptor`, next to the issues that say why.
+    ...(verification.valid &&
+      verification.descriptor !== undefined && { descriptor: verification.descriptor }),
     verification,
     ...(ownerMatchesWebId !== undefined && { ownerMatchesWebId }),
   };

@@ -1,7 +1,8 @@
 /* AUTHORED-BY Codex GPT-6.1-Sol */
 /* AUTHORED-BY Claude Opus 5.6 */
 .con-app {
-  padding: 24px;
+  position: relative;
+  padding: var(--page-top) var(--page-inline) var(--space-6);
   min-width: 0;
 }
 .con-hidden {
@@ -44,18 +45,13 @@
 .con-nav-link {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
   flex: 1;
   width: 100%;
   min-width: 0;
-  min-height: var(--control-h);
-  padding: var(--space-2) var(--space-3);
   border: 0;
-  border-radius: var(--radius-full);
   background: transparent;
   color: var(--foreground);
   font: inherit;
-  font-size: var(--text-sm);
   text-align: start;
   text-decoration: none;
   cursor: pointer;
@@ -115,6 +111,20 @@
   background: var(--surface-2);
 }
 .con-icon[aria-pressed="true"] {
+  color: var(--app-contacts);
+}
+/* Forty bordered boxes down a list are noise: the star alone says it. */
+.suite-collection .con-star {
+  min-width: 40px;
+  min-height: 40px;
+  border: 0;
+  background: transparent;
+  color: var(--muted-foreground);
+}
+.suite-collection .con-star:hover {
+  background: var(--surface-2);
+}
+.suite-collection .con-star[aria-pressed="true"] {
   color: var(--app-contacts);
 }
 .con-app :focus-visible,
@@ -206,13 +216,16 @@
 .con-selection-count {
   font-weight: 600;
 }
+.con-selection-note {
+  font-size: 12px;
+}
 .con-selection-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   margin-inline-start: auto;
 }
-.con-selection-actions button {
+.con-selection-actions :is(button, a) {
   color: var(--foreground);
 }
 .con-birthdays {
@@ -229,6 +242,7 @@
 .con-birthdays ul {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 4px 16px;
   margin: 0;
   padding: 0;
@@ -250,14 +264,34 @@
   font-size: 13px;
   color: var(--muted-foreground);
 }
+/* In the space above the page, so that the list doesn't move when something is saved. */
 .con-save {
-  min-height: 20px;
+  position: absolute;
+  inset-block-start: 2px;
+  inset-inline-start: var(--page-inline);
   font-size: 12px;
   color: var(--muted-foreground);
 }
 .con-table {
   position: relative;
   --row-h: 64px;
+  /* The column of the tick boxes. */
+  --con-tick: 40px;
+}
+/* A finger gets 44px, around a box that is still drawn at 24px in the middle of it. */
+@media (pointer: coarse) {
+  .con-table {
+    --con-tick: 44px;
+  }
+  .con-table .suite-collection .suite-selection-checkbox {
+    border: 10px solid transparent;
+    border-radius: calc(10px + var(--radius-sm));
+    background-clip: padding-box;
+    box-shadow: inset 0 0 0 1px var(--input);
+  }
+  .con-table .suite-collection .suite-selection-checkbox:checked {
+    box-shadow: none;
+  }
 }
 .con-table .suite-collection-toolbar {
   display: none;
@@ -271,7 +305,7 @@
 }
 .con-table tr {
   /* biome-ignore lint/complexity/noImportantStyles: Overrides DataTable inline widths for the responsive Contacts layout. */
-  grid-template-columns: 40px minmax(200px, 1.5fr) minmax(150px, 1fr) 140px 120px 56px !important;
+  grid-template-columns: var(--con-tick) minmax(180px, 1.4fr) minmax(150px, 1fr) 160px 120px 56px !important;
 }
 .con-table table {
   /* biome-ignore lint/complexity/noImportantStyles: Overrides DataTable inline widths for the responsive Contacts layout. */
@@ -301,6 +335,17 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+/* Why a search found someone, when it isn't for their name. */
+.con-match {
+  overflow: hidden;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.con-name:has(+ .con-match) {
+  padding: 0;
+}
 .con-section-letter {
   width: 16px;
   flex: 0 0 16px;
@@ -324,6 +369,72 @@
 }
 .con-avatar-large [data-slot="avatar-fallback"] {
   font-size: 28px;
+}
+.con-photo {
+  display: grid;
+  gap: var(--space-3);
+}
+.con-photo-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+.con-photo-row .con-avatar-large {
+  margin: 0;
+}
+.con-photo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.con-photo-pick {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--control-h);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--input);
+  border-radius: var(--radius);
+  background: var(--surface);
+  font-weight: 500;
+  cursor: pointer;
+}
+.con-photo-pick:hover {
+  background: var(--surface-2);
+}
+.con-photo-pick:focus-within {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+@media (pointer: fine) {
+  .con-photo-camera {
+    display: none;
+  }
+}
+/* Round, because that is how every list and card shows it. */
+.con-crop-square {
+  justify-self: center;
+  width: min(320px, 100%);
+  height: auto;
+  aspect-ratio: 1;
+  border-radius: var(--radius-full);
+  cursor: grab;
+  touch-action: none;
+}
+.con-crop-square:active {
+  cursor: grabbing;
+}
+.con-crop-square:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.con-crop-zoom {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 44px;
 }
 .con-chips {
   display: flex;
@@ -368,12 +479,21 @@
   color: var(--muted-foreground);
   margin: 0;
 }
+/* Up to four in one row, however narrow the card. */
 .con-quick {
   display: flex;
-  flex-wrap: wrap;
   justify-content: center;
-  gap: 8px;
+  gap: 6px;
   margin-bottom: 16px;
+}
+.con-quick > [data-slot="button"] {
+  flex: 0 1 88px;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  height: auto;
+  padding: 8px 4px;
+  font-size: var(--text-sm);
 }
 .con-contact-points {
   display: grid;
@@ -550,7 +670,7 @@
     .con-table
     tr {
     /* biome-ignore lint/complexity/noImportantStyles: Overrides DataTable inline widths for the responsive Contacts layout. */
-    grid-template-columns: 40px minmax(180px, 1fr) 48px !important;
+    grid-template-columns: var(--con-tick) minmax(180px, 1fr) 48px !important;
   }
   :where(
       :is(
@@ -603,7 +723,7 @@
 @media (min-width: 640px) and (max-width: 899px) {
   .con-table tr {
     /* biome-ignore lint/complexity/noImportantStyles: Overrides DataTable inline widths for the responsive Contacts layout. */
-    grid-template-columns: 40px minmax(170px, 1fr) minmax(190px, 1fr) 110px 56px !important;
+    grid-template-columns: var(--con-tick) minmax(170px, 1fr) minmax(190px, 1fr) 110px 56px !important;
   }
   .con-table table {
     /* biome-ignore lint/complexity/noImportantStyles: Overrides DataTable inline widths for the responsive Contacts layout. */
@@ -614,9 +734,6 @@
   }
 }
 @media (max-width: 639px) {
-  .con-app {
-    padding: 12px;
-  }
   .con-only-narrow {
     display: inline-flex;
   }
@@ -640,7 +757,7 @@
   }
   .con-table[data-selecting] tr {
     /* biome-ignore lint/complexity/noImportantStyles: Overrides DataTable inline widths for the responsive Contacts layout. */
-    grid-template-columns: 40px minmax(0, 1fr) 44px !important;
+    grid-template-columns: var(--con-tick) minmax(0, 1fr) 44px !important;
   }
   .con-table table {
     /* biome-ignore lint/complexity/noImportantStyles: Overrides DataTable inline widths for the responsive Contacts layout. */
@@ -656,6 +773,49 @@
   }
   .con-section-letter {
     display: none;
+  }
+  /* Only letter sections need the band that holds their letter. */
+  .con-table:not([data-sections]) thead {
+    display: none;
+  }
+  .con-table:not([data-sections]) .con-sticky-letter {
+    display: none;
+  }
+  .con-table:not([data-sections]) .suite-table-viewport {
+    /* biome-ignore lint/complexity/noImportantStyles: Overrides DataTable's inline height, which counts the band. */
+    height: auto !important;
+  }
+  /* One row, each with its icon over its name, as on a card. */
+  .con-selection-actions > :is(button, a) {
+    flex-direction: column;
+    gap: 2px;
+    height: auto;
+    min-width: 0;
+    min-height: 52px;
+    padding: 6px 2px;
+    font-size: 12px;
+  }
+  .con-selection-actions {
+    display: grid;
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+    gap: 4px;
+    width: 100%;
+  }
+  .con-selection-actions > :is(button, a) {
+    border-color: transparent;
+    background: transparent;
+    line-height: 1.2;
+    text-align: center;
+    white-space: normal;
+  }
+  .con-only-roomy {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
   .con-table tr > :nth-child(3),
   .con-table tr > :nth-child(4),
@@ -731,6 +891,8 @@
   width: min(560px, 100vw);
   max-width: 560px;
   overflow-y: auto;
+  /* Clear of the bar with Save, which stays at the bottom, when the keyboard moves focus. */
+  scroll-padding-bottom: 96px;
   padding: 24px;
 }
 .con-point-row {
@@ -744,6 +906,17 @@
 }
 .con-form fieldset > button {
   justify-self: start;
+}
+/* A button in the same row as an input that has its label above both. */
+.con-field > .con-point-row > button {
+  margin-top: 0;
+}
+.con-field > .con-point-row > input {
+  flex: 1;
+  min-width: 0;
+}
+.con-to-note {
+  margin-top: 8px;
 }
 .con-point-row .con-field {
   flex: 1;
@@ -767,13 +940,54 @@
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
 }
 .con-select {
-  height: 36px;
+  height: var(--control-h);
   border: 1px solid var(--input);
-  border-radius: 6px;
-  background: var(--background);
+  border-radius: var(--radius-md);
+  background: var(--surface);
   color: var(--foreground);
   padding: 0 8px;
   font: inherit;
+}
+.con-point-row .con-kind-field {
+  flex: 0 0 128px;
+}
+.con-kind-field .con-select {
+  width: 100%;
+}
+/* On a phone an address needs the whole width, so what it is for goes below it. */
+@media (max-width: 639px) {
+  .con-point-row:has(.con-kind-field) {
+    flex-wrap: wrap;
+  }
+  .con-point-row:has(.con-kind-field) .con-field:not(.con-kind-field) {
+    flex-basis: calc(100% - 56px);
+  }
+  .con-point-row .con-kind-field {
+    order: 1;
+    flex: 0 0 calc(100% - 52px);
+  }
+  .con-kind-field label {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+}
+.con-birthday {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+}
+.con-birthday-day {
+  width: 64px;
+}
+.con-birthday-month {
+  flex: 1 1 130px;
+}
+.con-birthday-year {
+  width: 116px;
+}
+.con-point-text {
+  overflow-wrap: anywhere;
 }
 .con-select:focus-visible {
   outline: 2px solid var(--ring);
@@ -851,6 +1065,7 @@
 }
 .con-wizard .con-drop-help {
   max-width: 44ch;
+  margin-top: var(--space-2);
   color: var(--muted-foreground);
 }
 .con-import-table {
@@ -877,6 +1092,31 @@
 }
 .con-wizard progress {
   width: 100%;
+  height: 8px;
+  overflow: hidden;
+  appearance: none;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--muted);
+}
+.con-wizard progress::-webkit-progress-bar {
+  background: var(--muted);
+}
+.con-wizard progress::-webkit-progress-value {
+  background: var(--primary);
+}
+.con-wizard progress::-moz-progress-bar {
+  background: var(--primary);
+}
+/* Import stays in reach however many people the files hold. */
+.con-import-go {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  margin: 0;
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+  background: var(--background);
 }
 .con-form-sheet :focus-visible,
 .con-wizard :focus-visible {
@@ -990,6 +1230,12 @@
   background: var(--app-contacts-soft);
 }
 .con-dup-option [data-slot="radio-group-item"] {
+  /* The whole option is the target, so the circle needn't grow for a finger. */
+  flex: none;
+  width: 24px;
+  min-width: 24px;
+  height: 24px;
+  min-height: 24px;
   border-color: var(--muted-foreground);
 }
 .con-dup-option [data-slot="radio-group-item"][data-state="checked"] {
@@ -1005,6 +1251,18 @@
 }
 .con-dup-option .con-dup-meta {
   white-space: normal;
+}
+/* Notes keep their own lines. */
+.con-dup-value {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.con-dup-value strong {
+  display: block;
+}
+.con-merge-dialog {
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
 }
 .con-dup-summary {
   display: grid;
@@ -1231,24 +1489,77 @@
 .dark .con-form-sheet .con-form > .con-form-actions {
   background: var(--surface-3);
 }
-/* Phones: the suite's one floating button for a new item. */
-@media (max-width: 767px) {
-  .con-new-contact[data-slot] {
-    position: fixed;
-    right: var(--space-4);
-    bottom: calc(64px + var(--space-4));
-    z-index: 10;
-    width: 56px;
-    height: 56px;
-    padding: 0;
-    border-radius: var(--radius-full);
-    box-shadow: var(--shadow-2);
-  }
+/* Without the docked sidebar: the suite's one floating button for a new item. */
+@media (max-width: 1023px) {
   .con-new-label {
     position: absolute;
     width: 1px;
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
+  }
+}
+/* An empty list offers New contact in the middle as well: only phones keep the + there. */
+@media (min-width: 768px) {
+  .con-only-phone[data-slot] {
+    display: none;
+  }
+}
+.con-print {
+  display: none;
+}
+@media print {
+  /* Black on white paper, whatever theme is on the screen. */
+  .con-list,
+  .con-detail {
+    --foreground: black;
+    --muted-foreground: dimgray;
+    --primary-soft-foreground: black;
+    --border: silver;
+    color: black;
+  }
+  .con-list :is(.con-table, .con-list-tools, .con-selection, .con-birthdays),
+  .con-list .suite-async-state,
+  .con-migration,
+  .con-queued-bar,
+  .con-detail-bar,
+  .con-quick,
+  .con-copy,
+  .con-label-add,
+  .con-label-chip button,
+  .con-profile-lookup,
+  .con-sharing,
+  .con-recent {
+    display: none;
+  }
+  .con-print {
+    display: table;
+    width: 100%;
+    border-collapse: collapse;
+    color: black;
+    font-size: 11pt;
+  }
+  .con-print :is(th, td) {
+    padding: 2mm 4mm 2mm 0;
+    border-bottom: 1px solid silver;
+    text-align: start;
+    vertical-align: top;
+    white-space: pre-line;
+  }
+  .con-print tr {
+    break-inside: avoid;
+  }
+  /* An open card is what gets printed, not the list beside it. */
+  .suite-shell[data-app="contacts"][data-details-open="true"] .suite-main {
+    display: none;
+  }
+  .suite-shell[data-app="contacts"][data-details-open="true"] .suite-details-slot {
+    display: block;
+    position: static;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    border: 0;
+    color: black;
   }
 }

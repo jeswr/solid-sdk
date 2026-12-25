@@ -15,7 +15,7 @@
   max-width: 100%;
   min-height: 0;
   overflow: auto;
-  padding: var(--space-6) var(--space-8) var(--space-8);
+  padding: var(--page-top) var(--page-inline) var(--space-8);
   font-variant-numeric: tabular-nums;
 }
 .mus-content > * {
@@ -99,8 +99,17 @@
 .mus-add {
   width: 100%;
 }
+/* A line of no height between the page and the player, so the button is always above both. */
 .mus-fab-slot {
-  display: none;
+  position: relative;
+  flex: none;
+  height: 0;
+  z-index: 10;
+}
+.mus-fab.mus-fab {
+  position: absolute;
+  inset-block-end: var(--space-4);
+  inset-inline-end: var(--space-4);
 }
 .mus-sidebar ul {
   list-style: none;
@@ -110,13 +119,8 @@
 .mus-sidebar li a {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
-  min-height: 40px;
-  padding-inline: var(--space-3);
-  border-radius: var(--radius-md);
   color: var(--foreground);
   text-decoration: none;
-  font-size: var(--text-base);
 }
 .mus-sidebar li a:hover {
   background: var(--surface-2);
@@ -479,8 +483,54 @@
 .mus-row[data-state] .mus-track-name strong {
   font-weight: 650;
 }
-.mus-row[data-over] {
-  box-shadow: inset 0 0 0 2px var(--ring);
+.mus-row[data-selected] {
+  background: var(--primary-soft);
+}
+/* The line where a dragged song would land. */
+:is(.mus-row, .mus-queue li)[data-over="before"] {
+  box-shadow: inset 0 2px 0 var(--primary);
+}
+:is(.mus-row, .mus-queue li)[data-over="after"] {
+  box-shadow: inset 0 -2px 0 var(--primary);
+}
+:is(.mus-row, .mus-queue li)[data-dragging] {
+  position: relative;
+  z-index: 2;
+  background: var(--surface);
+  color: var(--foreground);
+  box-shadow: var(--shadow-3);
+  pointer-events: none;
+}
+.mus-rows[data-selecting] .mus-row-lead button {
+  opacity: 1;
+}
+.mus-rows[data-selecting] .mus-row > :is(.mus-like, .mus-more, .mus-handle) {
+  visibility: hidden;
+}
+.mus-selection {
+  position: sticky;
+  z-index: 5;
+  inset-block-end: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  width: fit-content;
+  max-width: 100%;
+  margin: var(--space-4) auto 0;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-3);
+}
+.mus-selection > p {
+  padding-inline: var(--space-1) var(--space-3);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.mus-arrange {
+  display: none;
 }
 .mus-row-lead {
   display: grid;
@@ -525,6 +575,56 @@
 .mus-track-name strong {
   font-weight: 500;
 }
+.mus-track-name > .mus-by {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.mus-track-name > .mus-by:empty {
+  display: none;
+}
+/* Next to the title where the artist is not named. */
+.mus-track-name:has(> .mus-by > .mus-mark:only-child) {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.mus-by a {
+  overflow: hidden;
+  min-height: 0;
+  text-overflow: ellipsis;
+}
+.mus-mark {
+  display: inline-flex;
+  flex: none;
+}
+.mus-mark:has([data-kept]),
+.mus-downloaded {
+  color: var(--primary);
+}
+.mus-downloading {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+}
+.mus-cover-field {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+.mus-cover-field > .mus-artwork {
+  width: 96px;
+  flex: none;
+}
+.mus-offline {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-4);
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+}
 .mus-track-name > :not(strong),
 .mus-row-album,
 .mus-duration {
@@ -556,6 +656,8 @@
 }
 .mus-handle {
   cursor: grab;
+  /* A finger on the handle moves the song, not the page. */
+  touch-action: none;
   color: var(--foreground-muted);
 }
 .mus-row .mus-handle {
@@ -673,6 +775,7 @@ a.mus-menu-link {
 }
 .mus-form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
 }
 .mus-form [data-slot="dialog-footer"] {
@@ -730,10 +833,25 @@ a.mus-menu-link {
 }
 .mus-playlist-picker {
   display: grid;
+  max-height: 45vh;
+  overflow-y: auto;
+}
+button.mus-new-list {
+  justify-self: start;
+}
+form.mus-new-list {
+  display: grid;
+  gap: var(--space-2);
+}
+form.mus-new-list > div {
+  display: flex;
   gap: var(--space-2);
 }
 .mus-playlist-picker button {
   justify-content: space-between;
+  min-width: 0;
+  min-height: 44px;
+  padding-inline: var(--space-3);
 }
 .mus-setting-row {
   display: flex;
@@ -1075,9 +1193,6 @@ a.mus-menu-link {
 .mus-queue li[data-played] strong {
   color: var(--foreground-muted);
 }
-.mus-queue li[data-over] {
-  box-shadow: inset 0 0 0 2px var(--ring);
-}
 .mus-queue-song {
   flex: 1;
   display: flex;
@@ -1226,26 +1341,8 @@ a.mus-menu-link {
   }
 }
 @media (max-width: 767px) {
-  /* A line of no height between the page and the player, so the button is always above both. */
   .mus-add {
     display: none;
-  }
-  .mus-fab-slot {
-    display: block;
-    position: relative;
-    flex: none;
-    height: 0;
-    z-index: 10;
-  }
-  .mus-fab.mus-fab {
-    position: absolute;
-    inset-block-end: var(--space-4);
-    inset-inline-end: var(--space-4);
-    width: 56px;
-    height: 56px;
-    padding: 0;
-    border-radius: var(--radius-lg);
-    box-shadow: var(--shadow-3);
   }
   .mus-content.mus-content {
     /* The last row can be scrolled clear of the button. */
@@ -1345,6 +1442,54 @@ a.mus-menu-link {
   .mus-rows:not([data-variant="album"]) .mus-row {
     position: relative;
   }
+  /* Choosing: the checkbox is where the cover was. */
+  .mus-rows[data-selecting]:not([data-variant="album"]) .mus-row-lead {
+    position: static;
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .mus-downloading > [role="status"] > span {
+    display: none;
+  }
+  .mus-rows[data-selecting] .mus-row > .mus-artwork {
+    display: none;
+  }
+  .mus-selection {
+    /* The page leaves room for the round button, which is away meanwhile. */
+    inset-block-end: -72px;
+    width: 100%;
+    gap: 0;
+    padding-inline: var(--space-1);
+    justify-content: space-between;
+  }
+  .mus-selection > p {
+    margin-inline-end: auto;
+    padding-inline-end: 0;
+  }
+  .mus-selection button {
+    min-width: 40px;
+    min-height: 44px;
+  }
+  .mus-content:has(.mus-selection, [data-arranging]) + .mus-fab-slot {
+    display: none;
+  }
+  /* Putting a playlist in order: a handle for the thumb in place of the heart and the menu. */
+  .mus-arrange {
+    display: block;
+    margin-bottom: var(--space-2);
+  }
+  .mus-rows[data-arranging] .mus-row.mus-row {
+    grid-template-columns: 48px minmax(0, 1fr) 48px;
+  }
+  .mus-rows[data-arranging] .mus-row > :is(.mus-like, .mus-more) {
+    display: none;
+  }
+  .mus-rows[data-arranging] .mus-row > .mus-handle {
+    display: inline-flex;
+    order: 1;
+    width: 48px;
+    min-height: 48px;
+  }
   .mus-row:focus-within:has(.mus-row-lead button:focus-visible) {
     box-shadow: inset 0 0 0 2px var(--ring);
   }
@@ -1384,6 +1529,10 @@ a.mus-menu-link {
   .mus-sort select {
     min-height: 44px;
   }
+  /* Beside Play and Shuffle there is room for the choice, not for its name. */
+  .mus-sort > span {
+    display: none;
+  }
   .mus-player-sheet {
     width: 100vw;
   }
@@ -1403,5 +1552,82 @@ a.mus-menu-link {
     scroll-behavior: auto;
     transition-duration: 0ms;
     animation-duration: 0ms;
+  }
+}
+
+/* Adding music */
+.mus-choose {
+  display: grid;
+  gap: var(--space-3);
+}
+.mus-choose-drop {
+  margin: 0;
+}
+.mus-dialog [data-slot="dialog-footer"] {
+  flex-wrap: wrap;
+}
+.mus-problems {
+  max-height: 32vh;
+  overflow-y: auto;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.mus-problems h3 {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.mus-problems ul {
+  margin: var(--space-1) 0 var(--space-3);
+  padding: 0;
+  list-style: none;
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}
+.mus-problems > :last-child ul {
+  margin-bottom: 0;
+}
+.mus-adding {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: 44px;
+  margin-bottom: var(--space-4);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--foreground);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: start;
+  cursor: pointer;
+}
+.mus-adding > span {
+  flex: none;
+}
+.mus-adding [data-slot="progress"] {
+  flex: 1;
+}
+.mus-drop {
+  position: fixed;
+  inset: var(--space-3);
+  z-index: 60;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: var(--space-3);
+  border: 2px dashed var(--primary);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--background) 88%, transparent);
+  font-size: var(--text-lg);
+  font-weight: 600;
+  pointer-events: none;
+}
+@media (max-width: 639px) {
+  .mus-choose-drop {
+    display: none;
   }
 }

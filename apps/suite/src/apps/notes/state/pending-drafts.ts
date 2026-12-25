@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
 import { ResourceWriteError } from "../../docs/lib/model/errors";
+import { mergeNotes } from "../lib/merge";
 import { NoteConflictError, NotePermissionError } from "../lib/model/errors";
 import type { NotesStore, StoredNote } from "../lib/model/store";
 
@@ -81,8 +82,19 @@ export function createPendingDrafts(seams: {
           } else {
             // A saved restore already kept the replaced content; later edits must not repeat it.
             const { preserveCurrent: _kept, restoredMentions: _restored, ...rest } = latest.draft;
-            const draft = snapshot.draft.preserveCurrent ? rest : latest.draft;
-            entries.set(note.url, { ...latest, draft, note: saved });
+            const typed = snapshot.draft.preserveCurrent ? rest : latest.draft;
+            // The save may have taken in changes made elsewhere: what was typed meanwhile was
+            // typed over the text without them, and must not take them out again.
+            const merged = mergeNotes(snapshot.draft, typed, saved);
+            entries.set(note.url, {
+              ...latest,
+              draft: merged ? { ...typed, ...merged } : typed,
+              note: saved,
+            });
+            if (!merged) {
+              changed(note.url, saved);
+              throw new NoteConflictError(note.url);
+            }
           }
           changed(note.url, saved);
         }

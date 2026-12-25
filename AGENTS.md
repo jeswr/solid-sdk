@@ -27,8 +27,10 @@ with full history (bead sst-ild.4; design of record `decisions/0003-domain-model
 `@jeswr/solid-listening` was imported with full history as codegen Phase M (bead sst-ild.7.3).
 `@jeswr/solid-scheduling` was imported with full history as codegen Phase S (bead sst-ild.7.5); its task and calendar build/parse run on a generated core.
 The browser extension (`apps/extension`, `@jeswr/app-extension`) was imported with full history
-from `jeswr/solid-suite-extension`. Mirror publishing has NOT run yet. Do not import further packages outside the phased
-package plan or explicit maintainer direction.
+from `jeswr/solid-suite-extension`. Mirror publishing first ran on
+2026-07-15 (`guarded-fetch`, `rdf-serialize` and `solid-vc`). A mirror was published from here only
+if its history has a commit with a `Mirror-Of:` trailer, so check that before relying on one. Do
+not import further packages outside the phased package plan or explicit maintainer direction.
 
 ## The model in four rules
 
@@ -69,13 +71,20 @@ package plan or explicit maintainer direction.
    and address findings.
 
 The CI gate also requires the live jobs selected by `scripts/gate-plan.mjs`. Suite changes
-run browser smoke tests against the production fixture build, the live journeys
+run browser tests against the production fixture build: always the smoke files, plus every spec of
+the apps the change reaches (`scripts/browser-specs.mjs`) on a desktop and a phone, or every spec on a
+desktop when shared code changes. A new app spec under `apps/suite/e2e` is picked up by its folder or
+by the addresses it opens, with no list to edit; a push to `main` runs the smoke files. They also run the live journeys
 (`apps/suite/e2e/live`: sign-up, every app that keeps data, and sharing, on a production build beside a real
 Community Solid Server over HTTPS), and the Tasks integration on a separate writable CSS root. Changes limited to
-the Tasks CSS harness select only `tasks-css` for delivery. Scheduled and manual runs
+the Tasks CSS harness select only `tasks-css` for delivery. Changes to the shared components or their
+pages compare pictures too; `.github/workflows/visual-baselines.yml` draws them again in the image
+that checks them, and `apps/suite/e2e/visual/__screenshots__/README.md` says how. Scheduled and manual runs
 cover all six width/theme combinations, the `next dev` CSS scenarios, visual checks in the pinned Playwright image
-and Home request capabilities. Relay changes run `test:redis-live` and `test:e2e` on
+and Home request capabilities. A manual run's `only` input, a pattern of job names, runs one part of
+that set. Relay changes run `test:redis-live` and `test:e2e` on
 separate CI runners. Local `pnpm run gate` and `pnpm run gate:full` omit both jobs.
+The `rest` shard also runs the Issues tests against a local CSS when Issues is affected.
 Run the [relay checks](apps/notification-relay/README.md#testing) separately.
 Each delivery job records counts and skipped scenarios in its summary and saves a
 `delivery-*` artifact. The extension workflow checks Home's writers on Suite changes
@@ -110,6 +119,12 @@ changes), and a drift test that runs `pnpm run codegen --out <tmp>` and compares
 generated file byte-for-byte. Fixture tests are in `test/check-codegen.test.mjs`.
 
 <!-- AUTHORED-BY Codex GPT-6 -->
+`pnpm run check:publish` builds the packages, packs each one that is not private and runs
+`publint --strict` and `attw` on the tarball (`scripts/check-publish.mjs`; about a minute after the
+build). It is not part of the gate: run it after changing a package's `exports`, `files` or build
+output, and before mirror publishing. Exceptions live in the script with a reason, and one that is
+no longer needed fails the run. Fixture tests are in `test/check-publish.test.mjs`.
+
 **Code-quality gates.** `pnpm run check:rdf-discipline` and `pnpm run check:app-duplication`
 run in `lint:root`. They ratchet hand-built RDF in app source and normalized logic copied
 across apps or between apps and libraries, using committed `scripts/*-baseline.json` files.
@@ -172,6 +187,14 @@ Packages carrying `"securityCritical": true` in their `package.json` (auth, toke
 verifiers, SSRF surfaces) keep the suite's stricter discipline: exhaustive tests, adversarial
 review, never auto-merged — the drive/verify-merge security exclusion maps to their
 `packages/<name>/**` path globs.
+
+Every package manifest states the flag, as `true` or `false`: `true` for packages that handle
+sign-in, tokens, trust, guarding or bridging, `false` otherwise. `pnpm run check:security-critical`
+(also part of `lint:root`) runs `scripts/check-security-critical.mjs`, which fails when the flag is
+missing or not a boolean, when it is `false` although a word of the package's name (`auth`, `dpop`,
+`token`, `trust`, `guard`, `bridge` and similar) says otherwise, or when a package-level `suite.json`
+disagrees. The flag sets the review rules; it does not claim test coverage. Fixture tests are in
+`test/check-security-critical.test.mjs`.
 
 ## Supply chain
 

@@ -25,9 +25,16 @@ test("deletes with Undo, reports spam, and empties Trash only after asking", asy
   await expect(page.getByText("Moved to Trash", { exact: true })).toBeVisible();
   await button(page, "Undo").click();
   await expect(dinner).toHaveCount(1);
+  // The list is drawn again once that is saved, which would take the focus from a row.
+  await expect(page.getByRole("status", { name: "Mail save status", exact: true })).toHaveText("");
 
   await openThread(page, "Dinner on Friday?");
   await button(page, "Delete").click();
+  // Beside its list the next conversation opens; a page of its own goes back to the list.
+  if ((page.viewportSize()?.width ?? 1280) >= 1024) {
+    await expect(page).toHaveURL(/\/mail\/inbox\?t=/);
+    await page.keyboard.press("u");
+  }
   await expect(page).toHaveURL(/\/mail\/inbox$/);
   await expect(dinner).toHaveCount(0);
   const invoice = rows(page).filter({ hasText: "Bicycle service invoice" });
@@ -55,6 +62,43 @@ test("deletes with Undo, reports spam, and empties Trash only after asking", asy
   await button(page, "Empty Trash").click();
   await question.getByRole("button", { name: "Empty Trash", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Nothing in Trash" })).toBeVisible();
+});
+
+test("files many conversations at once, with Undo while they are still being saved", async ({
+  page,
+}) => {
+  await importSampleMailbox(page);
+  const all = await rows(page).count();
+  for (let i = 0; i < all; i++) await rows(page).nth(i).getByRole("checkbox").check();
+  await button(page, "Archive").click();
+  // The rows go and Undo is offered at once; they used to go one by one as each was saved.
+  await expect(rows(page)).toHaveCount(0);
+  await button(page, "Undo").click();
+  await expect(rows(page)).toHaveCount(all);
+  await expect(page.getByRole("status", { name: "Mail save status", exact: true })).toHaveText("");
+  await page.reload();
+  await expect(rows(page)).toHaveCount(all);
+});
+
+test("renames a label, then deletes it and keeps its mail", async ({ page }) => {
+  await importSampleMailbox(page);
+  if ((page.viewportSize()?.width ?? 1280) < 1024) await button(page, "Toggle sidebar").click();
+  await page.getByRole("button", { name: "New label" }).filter({ visible: true }).click();
+  await page.getByLabel("Label name", { exact: true }).fill("Errands");
+  await button(page, "Create label").click();
+  await expect(page.getByRole("dialog", { name: "New label" })).toHaveCount(0);
+  await page.goto("/mail/label%3AErrands");
+  await button(page, "Label options").click();
+  await page.getByRole("menuitem", { name: "Rename label" }).click();
+  await page.getByLabel("Label name", { exact: true }).fill("Jobs");
+  await accessible(page);
+  await button(page, "Save name").click();
+  await expect(page.getByRole("heading", { name: "Jobs", exact: true, level: 1 })).toBeVisible();
+  await button(page, "Label options").click();
+  await page.getByRole("menuitem", { name: "Delete label" }).click();
+  await button(page, "Delete label").click();
+  await expect(page).toHaveURL(/\/mail\/inbox$/);
+  await expect(page.getByRole("link", { name: "Jobs" })).toHaveCount(0);
 });
 
 test("shows formatted mail at its full height with links that open in a new tab", async ({
@@ -91,8 +135,8 @@ test("shows formatted mail at its full height with links that open in a new tab"
   await expect(frame.getByText("Line 59", { exact: true })).toBeVisible();
   // The whole message shows; it used to scroll inside a 480 pixel box.
   await expect.poll(async () => (await element.boundingBox())?.height ?? 0).toBeGreaterThan(1200);
-  await expect(page.getByText("Images in this message aren't shown.")).toBeVisible();
-  await expect(page).toHaveTitle("Mail · Solid Suite");
+  await expect(page.getByText("Images from the web aren't shown.")).toBeVisible();
+  await expect(page).toHaveTitle(/^(.+ · )?Mail · Solid Suite$/);
   expect(requests.filter((url) => url.includes("tracker.example"))).toEqual([]);
   // Links in formatted mail used to do nothing.
   await page
@@ -143,4 +187,9 @@ test("answers with the keyboard, and phones have a button for a new message", as
   await page.getByRole("heading", { name: "Dinner on Friday?", exact: true }).click();
   await page.keyboard.press("r");
   await expect(page.getByLabel("To", { exact: true })).toHaveValue("lila@example.net");
+  // The cursor is above the quoted text.
+  const message = page.getByLabel("Message", { exact: true });
+  await expect(message).toBeFocused();
+  await page.keyboard.type("Seven works.");
+  await expect(message).toHaveValue(/^Seven works\./);
 });

@@ -83,6 +83,71 @@ afterEach(() => {
   history.replaceState(null, "", "/");
 });
 
+describe("verified storages", () => {
+  const Second = "https://second.example/alice/";
+  const Claimed = "https://claimed.example/alice/";
+
+  it("lists every storage the core verified, in order, and none the profile only claims", async () => {
+    const storages = [POD_ROOT, Second];
+    mount(fakePodAuth(), {
+      restored: { ...identity, storages },
+      readProfile: async (webId) => profileOf(webId, [Claimed, POD_ROOT]),
+    });
+    await signedIn();
+    expect(value.verifiedStorages).toEqual([POD_ROOT, Second]);
+    expect(value.verifiedStorages).not.toBe(storages);
+    expect(Object.isFrozen(value.verifiedStorages)).toBe(true);
+  });
+
+  it("is empty when the core verified none, even though the pod root comes from the profile", async () => {
+    mount(fakePodAuth(), {
+      restored: { ...identity, storages: [] },
+      readProfile: async (webId) => profileOf(webId, [Claimed]),
+    });
+    await signedIn();
+    expect(value.session?.podRoot).toBe(Claimed);
+    expect(value.verifiedStorages).toEqual([]);
+  });
+
+  it("is empty for an identity without a WebID", async () => {
+    const { webId: _none, ...anonymous } = identity;
+    mount(fakePodAuth(), { restored: { ...anonymous, webId: null } as unknown as Identity });
+    await waitFor(() => expect(value.restoringSession).toBe(false));
+    expect(value.verifiedStorages).toEqual([]);
+  });
+
+  it("is empty before sign-in and after sign-out", async () => {
+    const fake = mount(fakePodAuth(), { restored: null });
+    await waitFor(() => expect(value.ready).toBe(true));
+    expect(value.verifiedStorages).toEqual([]);
+    await act(async () => fake.emit("login", identity));
+    await signedIn();
+    expect(value.verifiedStorages).toEqual([POD_ROOT]);
+    await act(async () => value.logout());
+    expect(value.verifiedStorages).toEqual([]);
+  });
+
+  it("follows an account switch at once and keeps its identity across snapshots of one account", async () => {
+    const fake = mount();
+    await signedIn();
+    const before = value.verifiedStorages;
+    await act(async () => fake.emit("login", { ...identity, grantId: "next" }));
+    expect(value.verifiedStorages).toBe(before);
+    await act(async () => fake.emit("login", bob));
+    await signedIn(BOB);
+    expect(value.verifiedStorages).toEqual([BOB_ROOT]);
+  });
+
+  it("follows another tab's account switch", async () => {
+    const fake = mount();
+    await signedIn();
+    fake.auth.identity.mockResolvedValue(bob);
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    await signedIn(BOB);
+    expect(value.verifiedStorages).toEqual([BOB_ROOT]);
+  });
+});
+
 describe("account-pinned fetch", () => {
   it("is the public fetch while signed out and never asks the core for a handle", async () => {
     const fake = mount(fakePodAuth(), { restored: null });

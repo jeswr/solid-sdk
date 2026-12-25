@@ -49,6 +49,40 @@ export function takeTransaction(document: MoneyDocument, id: string, removed: Mo
   if (amount?.termType === "NamedNode" && dataset.match(null, null, amount).size === 0)
     for (const quad of [...dataset.match(amount)]) if (isMonetaryQuad(quad)) take(quad);
 }
+/** What a term says, for comparing: a blank node by all it leads to, whatever its label. */
+function meaningOf(document: MoneyDocument, term: Term, within: readonly string[] = []): string {
+  if (term.termType === "Literal")
+    return JSON.stringify([term.value, term.language, term.datatype.value]);
+  if (term.termType !== "BlankNode") return `<${term.value}>`;
+  const depth = within.indexOf(term.value);
+  if (depth >= 0) return `^${depth}`;
+  const said = [...document.dataset.match(term)].map(
+    ({ predicate, object }) =>
+      `${predicate.value} ${meaningOf(document, object, [...within, term.value])}`,
+  );
+  return JSON.stringify(said.sort());
+}
+/**
+ * What `from` says about records with a name and `document` doesn't, with the blank nodes that
+ * belong to it. `from` must have labels of its own, as a document has that was just read.
+ */
+export function missingFrom(document: MoneyDocument, from: MoneyDocument): Quad[] {
+  const missing = [...from.dataset].filter(
+    (quad) =>
+      quad.subject.termType !== "BlankNode" &&
+      ![...document.dataset.match(quad.subject, quad.predicate)].some(
+        ({ object }) => meaningOf(document, object) === meaningOf(from, quad.object),
+      ),
+  );
+  const seen = new Set<string>();
+  // Grows as blank nodes lead to others.
+  for (const { object } of missing) {
+    if (object.termType !== "BlankNode" || seen.has(object.value)) continue;
+    seen.add(object.value);
+    missing.push(...from.dataset.match(object));
+  }
+  return missing;
+}
 /**
  * Puts what `takeTransaction` removed into another month, where each record has a new ID.
  * Unlike writing the fields Money knows, this keeps statements other apps made.

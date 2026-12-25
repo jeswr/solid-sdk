@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+export { AskForAccess } from "./ask-for-access";
 export { ContactPicker } from "./contact-picker";
 export { DependentSharingAdapter, type DependentSharingOptions } from "./dependent-adapter";
 export { MemorySharingAdapter } from "./memory-adapter";

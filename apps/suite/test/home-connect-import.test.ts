@@ -165,7 +165,7 @@ describe("Connect uses the real package writer against the suite demo pod", () =
       }),
     ).rejects.toMatchObject({ name: "PrivateDestinationError" });
     const requests = fetch.mock.calls.map(([url, init]) => `${init?.method ?? "GET"} ${url}`);
-    expect(requests.at(-1)).toBe(`${issue === "public parent" ? "GET" : "HEAD"} ${parentAcl}`);
+    expect(requests.at(-1)).toBe(`GET ${parentAcl}`);
     expect(requests.filter((request) => request.startsWith("PUT "))).toEqual([]);
   });
 
@@ -733,7 +733,8 @@ describe("saved import transactions", () => {
     expect(body).toContain("Solid Community");
     expect(body).toContain("Sourdough Bakers");
     expect(body).not.toContain("Original guild");
-    expect(tab1.read(DEMO_WEBID).discord).toMatchObject({ added: 3, lastOutcome: "ok" });
+    // The account itself was there already; two servers are new.
+    expect(tab1.read(DEMO_WEBID).discord).toMatchObject({ added: 2, lastOutcome: "ok" });
   });
   it("loads the successful checkpoint after an overlapping run persists it", async () => {
     const [tab1, tab2] = preferencesPair();

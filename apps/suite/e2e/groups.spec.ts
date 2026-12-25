@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { expect, test } from "@playwright/test";
+import { DEMO_ROOT } from "../src/lib/demo-pod/constants";
 import { seedDemoSession } from "./demo-session";
+import { editSavedPod } from "./demo-storage";
 
 test.beforeEach(({ page }) => seedDemoSession(page));
 test("creates a group, shares a Drive file, and shows its members in Permissions", async ({
@@ -39,7 +41,8 @@ test("creates a group, shares a Drive file, and shows its members in Permissions
   await dialog.getByRole("combobox", { name: "Add people", exact: true }).fill("Book club");
   await dialog.getByRole("option", { name: /Book club/ }).click();
   await dialog.getByRole("button", { name: "Add", exact: true }).click();
-  await expect(groupSharing.getByText("Book club · viewer", { exact: true })).toBeVisible();
+  const shared = groupSharing.getByRole("listitem", { name: "Book club", exact: true });
+  await expect(shared.getByText("Viewer", { exact: true })).toBeVisible();
   await dialog.getByRole("button", { name: "Done", exact: true }).click();
   await page.goto("/permissions");
   await expect(page.getByRole("link", { name: "Book club", exact: true })).toBeVisible();
@@ -50,5 +53,32 @@ test("creates a group, shares a Drive file, and shows its members in Permissions
   await expect(
     group.getByText("https://bob.example.org/profile#me", { exact: true }),
   ).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+// AUTHORED-BY Claude Opus 5.6
+test("one group that can't be read is named, and the others work as usual (sst-bbsh C-24)", async ({
+  page,
+}) => {
+  await page.goto("/settings/groups");
+  await expect(page.getByRole("region", { name: "Garden team", exact: true })).toBeVisible();
+  const { etag, modified, created } = { etag: '"odd"', modified: Date.now(), created: Date.now() };
+  await expect(async () =>
+    editSavedPod(page, (snapshot) => ({
+      ...snapshot,
+      resources: [
+        ...snapshot.resources,
+        [
+          `${DEMO_ROOT}groups/book%20club.ttl`,
+          { body: new Uint8Array(), contentType: "text/turtle", etag, modified, created },
+        ],
+      ],
+    })),
+  ).toPass();
+  await page.reload();
+  await expect(page.getByText("book club.ttl couldn't be read.", { exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Family", exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Garden team", exact: true })).toBeVisible();
+  await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });

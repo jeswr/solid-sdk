@@ -106,7 +106,7 @@ it("move retains its source when the inherited destination disappears during fin
   let beforeDeletes = 0;
   let raced = false;
   f.after(async (url, method, response) => {
-    if (!raced && beforeDeletes === 3 && url === `${PRIVATE}.policy` && method === "GET") {
+    if (!raced && beforeDeletes === 2 && url === `${PRIVATE}.policy` && method === "GET") {
       raced = true;
       await f.pod.fetch(to, { method: "DELETE" });
     }

@@ -16,6 +16,7 @@ import {
   sceneBounds,
 } from "./geometry.js";
 import { shiftElements, updateElements } from "./operations.js";
+import { polygonOf } from "./shapes.js";
 import type { Bounds, Point, Revision, Scene, SceneElement } from "./types.js";
 
 export type Alignment = "left" | "centre" | "right" | "top" | "middle" | "bottom";
@@ -154,6 +155,96 @@ export function movePoint(
   return fitLabels(next, [id], measure, revision);
 }
 
+/** Adds a point to a line or arrow, after the point at `index`. */
+export function insertPoint(
+  scene: Scene,
+  id: string,
+  index: number,
+  to: Point,
+  revision: Revision = {},
+): Scene {
+  return updateElements(
+    scene,
+    [id],
+    (e) => pathThrough(absolutePoints(e).toSpliced(index + 1, 0, to)),
+    revision,
+  );
+}
+const TIDY_GAP = 20;
+/**
+ * Lays shapes out in even rows and columns, in the order they are read now. Shapes piled up in one
+ * row are given as many columns as rows.
+ */
+export function tidyElements(scene: Scene, ids: readonly string[], revision: Revision = {}): Scene {
+  const all = units(scene, ids).sort((a, b) => a.bounds.y - b.bounds.y || a.bounds.x - b.bounds.x);
+  const first = all[0];
+  if (!first || all.length < 2) return scene;
+  const rows: (typeof all)[] = [];
+  for (const unit of all) {
+    const row = rows.at(-1);
+    const top = row?.[0]?.bounds;
+    // A new row starts where a shape's middle is under the row's first one.
+    if (row && top && unit.bounds.y + unit.bounds.height / 2 <= top.y + top.height) row.push(unit);
+    else rows.push([unit]);
+  }
+  for (const row of rows) row.sort((a, b) => a.bounds.x - b.bounds.x);
+  const widest = Math.max(...rows.map((row) => row.length));
+  const piled =
+    rows.length === 1 &&
+    all.reduce((sum, unit) => sum + unit.bounds.width, 0) > sceneBounds(scene, ids).width;
+  const columns = piled ? Math.ceil(Math.sqrt(all.length)) : widest;
+  const order = rows.flat();
+  const lines = piled
+    ? Array.from({ length: Math.ceil(order.length / columns) }, (_, i) =>
+        order.slice(i * columns, (i + 1) * columns),
+      )
+    : rows;
+  const widths = Array.from({ length: columns }, (_, i) =>
+    Math.max(...lines.map((row) => row[i]?.bounds.width ?? 0)),
+  );
+  const left = Math.min(...all.map((unit) => unit.bounds.x));
+  let y = first.bounds.y;
+  const moves = new Map<string, Point>();
+  for (const row of lines) {
+    let x = left;
+    for (const [i, unit] of row.entries()) {
+      for (const id of unit.ids) moves.set(id, [x - unit.bounds.x, y - unit.bounds.y]);
+      x += (widths[i] as number) + TIDY_GAP;
+    }
+    y += Math.max(...row.map((unit) => unit.bounds.height)) + TIDY_GAP;
+  }
+  return shiftElements(scene, moves, revision);
+}
+/**
+ * Puts each of these shapes in the topmost section its middle is over, or in none. Changing a
+ * section itself looks at every shape again.
+ */
+export function settleFrames(scene: Scene, ids: readonly string[], revision: Revision = {}): Scene {
+  const frames = scene.elements.filter((e) => e.type === "frame" && isRenderable(e)).reverse();
+  if (!frames.length) return scene;
+  const chosen = new Set(ids);
+  const all = frames.some((e) => chosen.has(e.id));
+  const boxes = frames.map((e) => ({ id: e.id, box: elementBounds(e) }));
+  const homes = new Map<string, string | null>();
+  for (const e of scene.elements) {
+    if (!(all || chosen.has(e.id)) || e.type === "frame" || e.containerId || !isRenderable(e))
+      continue;
+    const b = elementBounds(e);
+    const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
+    const home = boxes.find(
+      ({ box }) => x >= box.x && y >= box.y && x <= box.x + box.width && y <= box.y + box.height,
+    );
+    if ((home?.id ?? null) !== (e.frameId ?? null)) homes.set(e.id, home?.id ?? null);
+  }
+  if (!homes.size) return scene;
+  return updateElements(
+    scene,
+    withLabels(scene, [...homes.keys()]),
+    (e) => ({ frameId: homes.get(homes.has(e.id) ? e.id : (e.containerId as string)) ?? null }),
+    revision,
+  );
+}
+
 /** A straight line on the board, at `at` on one axis and running from `from` to `to` on the other. */
 export interface Guide {
   axis: "x" | "y";
@@ -171,7 +262,10 @@ export function snapGuides(scene: Scene, moving: readonly string[], within?: Bou
       b.y < within.y + within.height &&
       b.y + b.height > within.y);
   return scene.elements
-    .filter((e: SceneElement) => !skip.has(e.id) && isRenderable(e) && !e.points && !e.containerId)
+    .filter(
+      (e: SceneElement) =>
+        !skip.has(e.id) && isRenderable(e) && (!e.points || polygonOf(e)) && !e.containerId,
+    )
     .map(elementBounds)
     .filter(overlaps)
     .flatMap((b) =>

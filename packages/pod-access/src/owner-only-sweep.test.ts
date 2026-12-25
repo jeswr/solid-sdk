@@ -65,8 +65,9 @@ test("a sweep reads the shared folder policy once and gives the same verdicts", 
   expect(head.mock.calls.filter(([url]) => url === FOLDER)).toHaveLength(1);
   // Each item is still examined itself: its own HEAD and its own access document.
   for (const url of items) expect(head.mock.calls.filter(([seen]) => seen === url)).toHaveLength(1);
-  // Three policy reads when checked one by one, two (folder, own document) in the sweep.
-  expect(storage.read).toHaveBeenCalledTimes(3 + 2);
+  // One by one: the shared item's own policy, and for each other item its own (absent) one, the
+  // folder's and the root's (absent). In the sweep: each of those five once.
+  expect(storage.read).toHaveBeenCalledTimes(1 + 2 * 3 + 5);
 });
 
 test("a sweep shares what detection reads too, and gives the same verdicts", async () => {
@@ -86,7 +87,8 @@ test("a sweep shares what detection reads too, and gives the same verdicts", asy
   // Nothing twice: detection and the walk of every item share one HEAD and one read each.
   const heads = head.mock.calls.map(([url]) => url);
   expect(new Set(heads).size).toBe(heads.length);
-  expect(storage.read).toHaveBeenCalledTimes(2);
+  const reads = vi.mocked(storage.read).mock.calls.map(([url]) => url);
+  expect(new Set(reads).size).toBe(reads.length);
 });
 
 test("checks waiting for the same failed read are all refused, never private", async () => {
@@ -159,14 +161,15 @@ test("a deep folder is judged in as few rounds as a shallow one, reading everyth
     result.private = (await checkOwnerOnlyAuto({ storage, url: deep, ownerWebId: OWNER })).private;
   });
   expect(result.private).toBe(true);
-  // Detection: item, its document, the folders, their documents, the policy. Then the judgement:
-  // all of those headers, their documents, the policy.
-  expect(chain).toBeLessThanOrEqual(8);
-  // Judging asks again for everything it rests on, the absence of an access document included,
-  // and reads only the policy that decides.
-  for (const url of [deep, `${deep}.missing`, `${FOLDER}a/`, `${FOLDER}a/.missing`, FOLDER])
-    expect(head.mock.calls.filter(([seen]) => seen === url)).toHaveLength(2);
-  expect(storage.read).toHaveBeenCalledTimes(2);
+  // Detection: item, its document, the folders, their documents. Then the judgement: all of
+  // those headers, then all of their documents.
+  expect(chain).toBeLessThanOrEqual(6);
+  // Judging asks again for everything it rests on, the absence of an access document included.
+  const asked = (calls: unknown[][]) => (url: string) => calls.filter(([seen]) => seen === url);
+  for (const url of [deep, `${FOLDER}a/`, FOLDER])
+    expect(asked(head.mock.calls)(url)).toHaveLength(2);
+  for (const url of [`${deep}.missing`, `${FOLDER}a/.missing`])
+    expect(asked(vi.mocked(storage.read).mock.calls)(url)).toHaveLength(2);
 });
 
 test("a folder above that cannot be reached does not matter below the policy that decides", async () => {
@@ -176,6 +179,16 @@ test("a folder above that cannot be reached does not matter below the policy tha
     if (url === ROOT) throw new StorageError("network", { url, method: "HEAD" });
     return answer(url);
   });
+  const url = `${FOLDER}a/item.ttl`;
+  expect((await checkOwnerOnlyAuto({ storage, url, ownerWebId: OWNER })).private).toBe(true);
+});
+
+test("a folder above the policy that decides may advertise no access rules at all", async () => {
+  const { storage, head } = await fixture();
+  const answer = head.getMockImplementation() as typeof head;
+  head.mockImplementation(async (url: string) =>
+    url === ROOT ? { ...(await answer(url)), links: new Map() } : answer(url),
+  );
   const url = `${FOLDER}a/item.ttl`;
   expect((await checkOwnerOnlyAuto({ storage, url, ownerWebId: OWNER })).private).toBe(true);
 });
@@ -212,7 +225,7 @@ test("a folder's own policy that appears after detection is judged, not its earl
 });
 
 test("an access document that appears where there was none is judged", async () => {
-  // Same address before and after, so only a second look at its headers can tell.
+  // Same address before and after, so only asking for it a second time can tell.
   const { storage, head, grant } = await fixture();
   const url = `${FOLDER}a/item.ttl`;
   const own = `${url}.missing`;
@@ -226,7 +239,6 @@ test("an access document that appears where there was none is judged", async () 
       const seen = await headOf(at);
       return { ...seen, links: new Map([["acl", [{ target: own, params: {} }]]]) };
     }
-    if (at === own && document) return { ...(await headOf(document)), url: own };
     return headOf(at);
   });
   vi.mocked(storage.read).mockImplementation(async (at, options) => {
@@ -248,15 +260,55 @@ test("a failure asking ahead is not kept for the next check of the sweep", async
     const type = [{ target: "http://www.w3.org/ns/pim/space#Storage", params: {} }];
     return url === ROOT ? { ...seen, links: new Map([...seen.links, ["type", type]]) } : seen;
   };
-  head.mockImplementation(async (url: string) => {
-    if (url === policy) throw new StorageError("network", { url, method: "HEAD" });
-    return answer(url);
+  head.mockImplementation(answer);
+  const read = vi.mocked(storage.read).getMockImplementation() as typeof storage.read;
+  vi.mocked(storage.read).mockImplementation(async (url, options) => {
+    if (url === policy) throw new StorageError("network", { url, method: "GET" });
+    return read(url, options);
   });
   const sweep = createOwnerOnlySweep();
   const check = (url: string) => checkOwnerOnlyAuto({ storage, url, ownerWebId: OWNER, sweep });
   // The folder's own policy decides; the root's, above it, fails unseen.
   expect((await check(items[0] as string)).private).toBe(true);
   await new Promise((resolve) => setTimeout(resolve, 5));
-  head.mockImplementation(answer);
+  vi.mocked(storage.read).mockImplementation(read);
   expect((await check(`${ROOT}other.ttl`)).private).toBe(true);
+});
+
+test("a private folder on an ACP pod is judged without waiting for each folder above in turn", async () => {
+  // Every rule up to the root counts there, so this took three more requests in a row per folder.
+  const Acp = "http://www.w3.org/ns/solid/acp#";
+  const deep = `${FOLDER}a/b/`;
+  const memory = createMemoryStorage({ root: ROOT });
+  const base = await memory.head(ROOT);
+  const folders = [ROOT, FOLDER, `${FOLDER}a/`, deep];
+  const head = vi.fn(async (url: string) => {
+    if (!folders.includes(url)) throw new StorageError("not-found", { url, status: 404 } as never);
+    const links = new Map<string, LinkTarget[]>([["acl", [{ target: `${url}.acr`, params: {} }]]]);
+    if (url === ROOT)
+      links.set("type", [{ target: "http://www.w3.org/ns/pim/space#Storage", params: {} }]);
+    return { ...base, url, kind: "container" as const, links };
+  });
+  const read = vi.fn(async (url: string) => {
+    const resource = url.slice(0, -".acr".length);
+    const policy = `<> <${Acp}resource> <${resource}>; <${Acp}accessControl> <#c>; <${Acp}memberAccessControl> <#c>.
+      <#c> <${Acp}apply> <#p>. <#p> <${Acp}allow> <${ACL}Read>, <${ACL}Write>, <${ACL}Control>; <${Acp}anyOf> <#m>.
+      <#m> <${Acp}agent> <${OWNER}>.`;
+    return { ...base, url, contentType: "text/turtle", body: new Response(policy).body };
+  });
+  const storage = { ...memory, head, read } as unknown as StorageClient;
+  let probed = 0;
+  const publicFetch = async () => {
+    probed++;
+    return new Response(null, { status: 401 });
+  };
+  const result = { private: false };
+  const chain = await rounds(storage, head as never, async () => {
+    const options = { storage, url: deep, ownerWebId: OWNER, publicFetch };
+    result.private = (await checkOwnerOnlyAuto(options)).private;
+  });
+  expect(result.private).toBe(true);
+  // Detection: the folder and its rules. The judgement: every folder, then every folder's rules.
+  expect(chain).toBeLessThanOrEqual(4);
+  expect(probed).toBe(1);
 });

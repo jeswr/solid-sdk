@@ -8,6 +8,10 @@ Pure RDF model and injected-fetch I/O for CHT-01. Ported from pod-chat's typed
 room/message model and Pod Manager's append discipline, using solid-chat-interop
 for AS2 and LongChat messages. No hooks, React, shell or suite-sdk imports.
 
+- `describeRoom` / `saveRoomAbout`: the room's `as:name` and `as:summary` (its description, left out
+  when empty) on `index.ttl#it`, by its creator only, with everything else in the document kept.
+  Written under `If-Match`, with one retry on 412. Direct conversations and SolidOS chats are
+  refused.
 - `buildRoom` / `readRoom`: `index.ttl#it`, canonical `pc:ChatRoom` +
   `as:Collection`, `vcard:hasMember`; reads legacy `pc:participant` and
   `as:attributedTo` membership too. `joinRoom` / `saveJoinedRoom` only update
@@ -61,9 +65,15 @@ for AS2 and LongChat messages. No hooks, React, shell or suite-sdk imports.
   errors propagate, and a retry never overwrites that room or an existing ACL.
   WAC ACL URLs are discovered from Link; unsupported/missing ACL links fail closed.
   On a pod that uses ACP (told by the rules at its root) the same rules are written as ACP
-  policies (`room-access.ts`). ACP adds up the rules of every folder above, so a removal there
-  also reads those, and rejects with `access-elsewhere` when one still lets that person in.
-  Rules above the pod's own root are the server's and are not read.
+  policies (`room-access.ts`). ACP adds up the rules of every folder above, so before a room is
+  made or people are added those are read, and the call rejects with `folder-shared`, having
+  changed nothing, when one lets in somebody who is not a member. `ChatModelError.openings` says
+  which folder and whom. Rules above the pod's own root are the server's and are not read. Under
+  WAC a room's own rules replace those above, so nothing more is read.
+- `mendRoomAccess`: rooms made on an ACP pod before Chat wrote ACP hold WAC rules, which let in
+  nobody but the owner. It writes them again as ACP, only when the people the old rules name are
+  exactly the member list, and resolves to `false` otherwise. `ChatClient.mendRooms` does this one
+  room at a time in the background and remembers it per account, room and device.
 - `readMessages` delegates to the interop hub, accepting arbitrary named message
   subjects, sorting by publication and ID, and including tombstones for reconciliation.
   Named graphs cannot override fields in the default graph. LongChat's native
@@ -86,6 +96,24 @@ text. It reads the index and at most four documents per member, and nothing for 
 than `MAX_LATEST_FOLDERS` members. A newest day holding only deleted messages is not looked past.
 `loadDayBefore(fetch, room, before, options)` finds the newest day up to `before` in the same way,
 so that paging back passes over a quiet time in a few reads.
+`loadDayAfter(fetch, room, after, options)` is its mirror image: the oldest day from `after` on. It is
+how a conversation opens at a date, or at an old message, without reading back from today
+(`state/past-messages.ts`).
+
+## Forwarded messages
+
+A message somebody passed on is also typed `as:Announce`. That activity's `as:object`, where it came
+from, is left out on purpose: the address of a private conversation says who has it, and often what
+it is called. Other apps show an ordinary message by its sender. The files it names are copied into
+the target room first (`lib/text/forward.ts`), because its readers can't open the first room's.
+
+## Starred messages
+
+`settings/chat-starred/messages.ttl` in the owner's pod: a `schema:BookmarkAction` for each star,
+with the message's address, room, author, time and a line of its text. The folder is shown to be the
+owner's alone before a star is added; where it can't be, nothing is written. The author is kept so
+that somebody blocked stays hidden without reading the room. Taking a star away also removes what
+was said of the message.
 
 ## Room layout v2 (sst-l5s6, sst-tgk5)
 
@@ -162,7 +190,10 @@ generated model under sst-m3nr.
 `removeRoomMembers` (v2, creator only, never the creator, never a DM) unlists people first under
 If-Match (rerun on 412), then runs the same access recheck as `addRoomMembers`, so the removed
 lose Read everywhere and Write on their folder; an unconfirmed recheck rejects with
-`access-unverified`. An add reads the descriptor again before each ACL sync and reruns on a
+`access-unverified`. The rules that the recheck read, the owner's own on the room and on each
+member folder included, and on ACP those of the folders above, are then looked at for a way in
+that is left: `access-elsewhere`, with `openings`. `repairRoomAccess` does the same for anyone who
+is not a member. Exclusions and denials count only when they are certain to apply. An add reads the descriptor again before each ACL sync and reruns on a
 changed version, so an add started from the list before a removal (another tab) cannot grant the
 removed person access again (review L3). Their folder stays described: `readRoomLayout` returns it in
 `formerContainers`, which only read paths use (`readableContainers`: messages, reactions,
@@ -194,3 +225,12 @@ others can read it: nothing is then written, except that unblocking is done in p
 under If-Match (or If-None-Match for the first), once more on a 412; unblocking removes every record
 of that person. A list at the old address, `settings/chat-blocked.ttl`, is still read, and moved and
 deleted by the next write (`former` says it is still there).
+
+## Read receipts ("Seen")
+
+`members/<key>/seen.ttl`, in the member's own folder of a v2 room: `<#it> a as:Read; as:actor
+<member>; as:object <room index#it>; as:updated; as:published`. `as:updated` is the time of the
+newest message by somebody else that they have read, `as:published` when they had read it. Only the
+folder's owner counts as the actor. A time in the future is read as now, and `saveSeen` moves the
+time forward only, under If-Match (once more on a 412). No lister of messages, files or previews
+reads the file. Rooms without member folders and SolidOS chats have no receipts.

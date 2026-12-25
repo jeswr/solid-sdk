@@ -1,10 +1,10 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import type { SharingPerson } from "@jeswr/suite-ui";
-import { useEffect, useState } from "react";
-import type { ChatClient } from "../lib/client";
+import { useCallback, useEffect, useState } from "react";
+import { type ChatClient, classifyChatError } from "../lib/client";
 import { useChat } from "./chat-context";
-import { type ContactPeople, loadNames, loadPeople } from "./contact-people";
+import { type ContactPeople, findContact, loadPeople } from "./contact-people";
 
 export { contactName, MAX_PICKER_CONTACTS } from "./contact-people";
 
@@ -22,43 +22,59 @@ export function matchingPeople(people: readonly SharingPerson[], query: string) 
   );
 }
 const NOBODY: ContactPeople = { people: [], withoutAccount: [] };
-/** People from Contacts for the pickers; empty while loading and when they can't be read. */
-export function useContactPeople(): ContactPeople {
+/** People from Contacts for the pickers; nobody while loading and when they can't be read. */
+export function useContactPeople(): ContactPeople & {
+  status: "loading" | "ready" | "error";
+  retry: () => void;
+} {
   const { client } = useChat();
-  const [state, setState] = useState<{ client: ChatClient; contacts: ContactPeople }>();
+  const [state, setState] = useState<{
+    client: ChatClient;
+    contacts: ContactPeople;
+    failed?: boolean;
+  }>();
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => {
+    setState(undefined);
+    setAttempt((count) => count + 1);
+  }, []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another attempt reads them again.
   useEffect(() => {
     let live = true;
     void loadPeople(client).then(
       (contacts) => live && setState({ client, contacts }),
-      () => {},
+      // Somebody who has no address book yet has no contacts; that is not a failure.
+      (error: unknown) =>
+        live &&
+        setState({ client, contacts: NOBODY, failed: classifyChatError(error) !== "not-found" }),
     );
     return () => {
       live = false;
     };
-  }, [client]);
-  return state?.client === client ? state.contacts : NOBODY;
+  }, [client, attempt]);
+  const known = state?.client === client ? state : undefined;
+  return {
+    ...(known?.contacts ?? NOBODY),
+    status: known ? (known.failed ? "error" : "ready") : "loading",
+    retry,
+  };
 }
 
 /**
- * Whether the address book lists someone by this name, looked up once `open`; undefined until
- * it is known. An address book that can't be read counts as not listing them.
+ * What the address book calls this person, or null when it doesn't list them; undefined until it
+ * is known. An address book that can't be read counts as not listing them.
  */
-export function useInContacts(name: string, open: boolean): boolean | undefined {
+export function useInContacts(webId: string, name: string): string | null | undefined {
   const { client } = useChat();
-  const [known, setKnown] = useState<{ name: string; listed: boolean }>();
+  const [known, setKnown] = useState<{ webId: string; name: string; listed: string | null }>();
   useEffect(() => {
-    if (!open) return;
     let live = true;
-    const wanted = name.trim().toLowerCase();
-    void loadNames(client)
-      .then(
-        (entries) => entries.some((entry) => entry.name.trim().toLowerCase() === wanted),
-        () => false,
-      )
-      .then((listed) => live && setKnown({ name, listed }));
+    void findContact(client, webId, name)
+      .catch(() => undefined)
+      .then((listed) => live && setKnown({ webId, name, listed: listed ?? null }));
     return () => {
       live = false;
     };
-  }, [client, name, open]);
-  return known?.name === name ? known.listed : undefined;
+  }, [client, webId, name]);
+  return known?.webId === webId && known.name === name ? known.listed : undefined;
 }

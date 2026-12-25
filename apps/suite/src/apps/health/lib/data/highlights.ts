@@ -1,10 +1,11 @@
 // AUTHORED-BY Claude Opus 5.6
 import { diaryDay, shift } from "../diary-time";
-import { durationText, valueText } from "../format";
+import { changeText, distanceText, durationText, readingText, valueText } from "../format";
 import type { WorkoutSummary } from "../model";
 import { average, type DashboardCard, dailyValues } from "./dashboard";
 import type { Goals } from "./goals";
 import type { MetricId } from "./metrics";
+import { countedWorkouts, secondsOf } from "./workout-stats";
 
 export interface Highlight {
   id: string;
@@ -61,32 +62,35 @@ export function highlights(
     const recent = average(values(dailyValues(weight, "weight", now, 7)));
     const monthAgo = average(values(dailyValues(weight, "weight", now, 11, -25)));
     if (recent !== null && monthAgo !== null) {
-      const difference = Number((recent - monthAgo).toFixed(1));
+      const difference = changeText("weight", recent - monthAgo);
       result.push({
         id: "weight",
         text: difference
-          ? `Your weight is ${valueText("weight", Math.abs(difference))} kg ${difference > 0 ? "higher" : "lower"} than a month ago`
+          ? `Your weight is ${difference} ${recent > monthAgo ? "higher" : "lower"} than a month ago`
           : "Your weight is the same as a month ago",
-        detail: `Averaging ${valueText("weight", recent)} kg this week and ${valueText("weight", monthAgo)} kg then.`,
+        detail: `Averaging ${readingText("weight", recent)} this week and ${readingText("weight", monthAgo)} then.`,
         href: "/health/m/weight",
       });
     }
   }
   const week = diaryDay(shift(now, -6));
-  const recentRuns = workouts.filter(
-    (workout) => workout.start && workout.start <= now && diaryDay(workout.start) >= week,
+  const recentRuns = countedWorkouts(
+    workouts.filter(({ start }) => start && start <= now && diaryDay(start) >= week),
   );
   if (recentRuns.length) {
     const metres = recentRuns.reduce(
       (total, { distance }) => total + (typeof distance === "number" ? distance : 0),
       0,
     );
+    const seconds = recentRuns.reduce((total, run) => total + (secondsOf(run) ?? 0), 0);
     result.push({
       id: "workouts",
       text: `${recentRuns.length} ${recentRuns.length === 1 ? "workout" : "workouts"} in the last 7 days`,
       detail: metres
-        ? `${(metres / 1000).toLocaleString(undefined, { maximumFractionDigits: 1 })} km in total.`
-        : "Open them to see your routes.",
+        ? `${distanceText(metres)} in total.`
+        : seconds
+          ? `${durationText(seconds)} in total.`
+          : "Open them to see your routes.",
       href: "/health/workouts",
     });
   }

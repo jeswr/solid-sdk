@@ -14,7 +14,7 @@ import { storyNotifications } from "../src/shell/notifications/demo-story";
 it("only notifies the demo about things that are in its pod, and links to each of them", async () => {
   const now = Date.now();
   const pod = createDemoPod({ root: DEMO_ROOT, snapshot: await buildDemoStory(now) });
-  const items = storyNotifications(new Date(now));
+  const items = storyNotifications(new Date(now), true);
   expect(items.filter((item) => !item.read)).toHaveLength(4);
   const known = new Set<string>(Object.values(PEOPLE).map(({ webId }) => webId));
   const announced = async (object: string) => {
@@ -44,8 +44,12 @@ it("only notifies the demo about things that are in its pod, and links to each o
     }
     if (item.actor) expect(known, item.title).toContain(item.actor.webId);
     if (item.kind === "shared") {
-      expect(url.pathname, item.title).toMatch(/^\/drive\/[fp]\//);
-      expect(url.search).toBe("?from=announced");
+      // A document opens in Docs; Drive checks a spreadsheet first and passes it on to Sheets.
+      if (item.id === "demo-share") expect(url.pathname).toMatch(/^\/docs\/d\//);
+      else {
+        expect(url.pathname, item.title).toMatch(/^\/drive\/f\//);
+        expect(url.search).toBe("?from=announced");
+      }
       expect(await announced(item.target?.id ?? ""), item.title).toEqual({
         actor: item.actor?.webId,
         content: item.body,
@@ -67,4 +71,10 @@ it("only notifies the demo about things that are in its pod, and links to each o
     );
     expect(texts.join("\n"), item.title).toContain(item.body);
   }
+});
+
+it("leaves the access request out where there is no page to answer it on", () => {
+  const kinds = storyNotifications(new Date()).map((item) => item.kind);
+  expect(kinds.length).toBeGreaterThan(0);
+  expect(kinds).not.toContain("access-request");
 });

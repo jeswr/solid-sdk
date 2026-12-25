@@ -12,6 +12,7 @@ import {
   WorkbookNotFoundError,
   WorkbookPartialSaveError,
   type WorkbookService,
+  type WorkbookVersion,
 } from "./contract";
 
 /** How many other people's saves one save merges before it asks the person. */
@@ -158,6 +159,11 @@ export function createPendingSaves() {
         }
       }
     }
+    /** What this screen showed, with as much of the log behind it as the file now says. */
+    const counted = (shown: Snapshot, { logged }: WorkbookVersion): Snapshot =>
+      logged && shown.collaboration
+        ? { ...shown, collaboration: { ...(shown.collaboration as object), stateVector: logged } }
+        : shown;
     async function publishOnce(
       shown: Snapshot,
       merged: MergedSnapshot | undefined,
@@ -178,7 +184,7 @@ export function createPendingSaves() {
         if (dropped) return;
         snapshotCurrent = false;
         opened = { ...opened, ...result, snapshot };
-        seen = shown;
+        seen = counted(shown, result.version);
         behind = merged?.adopted === true;
         acknowledge(shown, result.version.snapshotEtag);
         storedTitle = result.metadata.title;
@@ -195,7 +201,7 @@ export function createPendingSaves() {
           // confirmed snapshot write in this attempt acknowledges this value.
           if (!verifying && !error.version.pendingVerification?.snapshot) {
             opened = { ...opened, snapshot };
-            seen = shown;
+            seen = counted(shown, error.version);
             behind = merged?.adopted === true;
             acknowledge(shown, error.version.snapshotEtag);
           }

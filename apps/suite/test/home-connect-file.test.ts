@@ -10,12 +10,14 @@ import {
   zipOf,
 } from "../../../packages/pod-connectors/test/export-samples";
 import { demoResources } from "../src/apps/home/lib/connect/connection-state";
-import { takePendingFile } from "../src/apps/home/lib/connect/pending-file";
+import { setPendingFile, takePendingFile } from "../src/apps/home/lib/connect/pending-file";
+import { statementAccounts } from "../src/apps/home/lib/connect/statement";
 import { createConnectorPreferences } from "../src/apps/home/state/connectors";
 import { saveCategories } from "../src/apps/money/lib/data/categories";
 import { allTransactions } from "../src/apps/money/lib/data/ledger";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
+import { useHandedFile } from "../src/lib/handed-file";
 import { act, click, h, mount } from "./drive-ui-dom";
 
 let session: { webId: string; storageUrl: string; fetch: typeof fetch; mode: "demo" | "solid" };
@@ -54,6 +56,12 @@ const headingBecomes = (host: HTMLElement, text: string | RegExp) =>
   vi.waitFor(async () => {
     await act(() => {});
     expect(heading(host)).toMatch(text);
+  });
+const contents = (host: HTMLElement) => host.querySelector(".hm-connect-contents")?.textContent;
+const contentsBecome = (host: HTMLElement, text: string | RegExp) =>
+  vi.waitFor(async () => {
+    await act(() => {});
+    expect(contents(host)).toMatch(text);
   });
 function button(host: HTMLElement, label: string) {
   const found = [...host.querySelectorAll("button")].find((item) => item.textContent === label);
@@ -111,6 +119,46 @@ describe("dropping a file on Connect", () => {
     expect(writes).toHaveBeenCalled();
   });
 
+  it("says what is in the file before any of it is added", async () => {
+    const writes = vi.fn();
+    const real = session.fetch;
+    session.fetch = (async (input, init) => {
+      writes(String(input));
+      return real(input, init);
+    }) as typeof fetch;
+    const { host } = await mount(h(ConnectCatalogue));
+    writes.mockClear();
+    await drop(host, file("viewing.csv", NETFLIX_CSV));
+    await contentsBecome(host, /^In this file2 titles you watched \(.*2026\): “Harbour Lights/);
+    expect(writes).not.toHaveBeenCalled();
+  });
+
+  it("counts again for another choice, and never shows the count of the last one", async () => {
+    const { host } = await mount(h(ConnectCatalogue));
+    await drop(
+      host,
+      file("downloads.zip", zipOf({ "netflix.csv": NETFLIX_CSV, "books.csv": GOODREADS_CSV })),
+    );
+    await headingBecomes(host, "This file has more than one thing in it");
+    expect(contents(host)).toBe("");
+    const option = (value: string) =>
+      [...host.querySelectorAll("label")].find(({ textContent }) => textContent === value)
+        ?.firstElementChild as Element;
+    // A small file may be counted before the click settles, so keep everything that was shown.
+    let shown: (string | null | undefined)[] = [];
+    const watch = new MutationObserver(() => shown.push(contents(host)));
+    watch.observe(host, { childList: true, characterData: true, subtree: true });
+    await click(option("Goodreads"));
+    await contentsBecome(host, /1 book .*: “The Glass Orchard”/);
+    expect(shown[0]).toBe("Counting what is in it…");
+    shown = [];
+    await click(option("Netflix"));
+    await contentsBecome(host, /2 titles you watched/);
+    watch.disconnect();
+    expect(shown[0]).toBe("Counting what is in it…");
+    expect(shown.join()).not.toContain("book");
+  });
+
   it("asks which part of a download to add first", async () => {
     const { host } = await mount(h(ConnectCatalogue));
     await drop(
@@ -134,8 +182,18 @@ describe("dropping a file on Connect", () => {
     await headingBecomes(host, "Where is this file from?");
     await set(host.querySelector("select"), "goodreads");
     expect(heading(host)).toBe("Add this as Goodreads");
-    await click(button(host, "Add to my pod"));
-    expect(push).toHaveBeenCalledWith("/connect/goodreads");
+    await contentsBecome(host, "We found nothing in this file that can be added.");
+    expect(host.textContent).not.toContain("Add to my pod");
+    // Another service can be picked in the same list, as arrow keys do on their way down it.
+    expect(host.querySelector("select")?.value).toBe("goodreads");
+    await set(host.querySelector("select"), "netflix");
+    expect(heading(host)).toBe("Add this as Netflix");
+    await contentsBecome(host, "We found nothing in this file that can be added.");
+  });
+
+  it("ends an import that finds nothing in words, and records nothing", async () => {
+    const list = file("notes.txt", "a shopping list\nbread\n");
+    setPendingFile({ file: list, match: { adapterId: "goodreads" } });
     const flow = await mount(h(ConnectFlow, { service: "goodreads" }));
     await headingBecomes(flow.host, "Goodreads sync didn't finish");
     expect(flow.host.textContent).toContain("No importable records were found in that file.");
@@ -187,6 +245,45 @@ describe("dropping a file on Connect", () => {
     expect(host.querySelector(".hm-connect-actions a")?.getAttribute("href")).toBe(
       "/contacts/import",
     );
+    expect(host.textContent).toContain("It shows you what's inside first");
+  });
+
+  it("opens Contacts with the file, but not from a link opened in another tab", async () => {
+    const received = vi.fn();
+    function Contacts() {
+      useHandedFile("contacts", true, received);
+      return null;
+    }
+    const vcf = file("contacts.vcf", TAKEOUT_VCF);
+    const { host } = await mount(h(ConnectCatalogue));
+    await drop(host, vcf);
+    await headingBecomes(host, "This looks like contacts");
+    const link = host.querySelector(".hm-connect-actions a") as HTMLElement;
+    link.addEventListener("click", (event) => event.preventDefault());
+    const press = (ctrlKey: boolean) =>
+      act(() =>
+        link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey })),
+      );
+    await press(true);
+    await (await mount(h(Contacts))).unmount();
+    expect(received).not.toHaveBeenCalled();
+    await press(false);
+    await (await mount(h(Contacts))).unmount();
+    expect(received.mock.calls).toEqual([[vcf]]);
+  });
+
+  it("says what to do with a file Contacts can't open as it is", async () => {
+    const { host } = await mount(h(ConnectCatalogue));
+    await drop(host, file("contacts.zip", await zipOf({ "contacts.vcf": TAKEOUT_VCF })));
+    await headingBecomes(host, "This looks like contacts");
+    expect(host.textContent).toContain("Unzip this file on your device first.");
+    await click(button(host, "Cancel"));
+    await drop(
+      host,
+      file("contacts.csv", "First Name,Last Name,E-mail 1 - Value\nA,B,a@b.example\n"),
+    );
+    await headingBecomes(host, "This looks like contacts");
+    expect(host.textContent).toContain("Contacts reads vCard files, not CSV.");
   });
 
   it("moves a file added on the wrong service's page to the right one", async () => {
@@ -220,7 +317,20 @@ describe("adding a bank statement", () => {
     await click(button(host, "Add 2 transactions"));
     await headingBecomes(host, "Added 2 items to Money");
     expect((await allTransactions(session)).length).toBe(before + 2);
-    expect(host.textContent).not.toContain("opens on this month");
+    // Money starts at this month, so the link opens the days that were added.
+    const link = host.querySelector<HTMLAnchorElement>(".hm-connect-actions a");
+    expect(link?.textContent).toBe("Open Money");
+    const [pathname, search] = String(link?.getAttribute("href")).split("?");
+    expect(pathname).toBe("/money/transactions");
+    const account = (await statementAccounts(session, "2026-12-24")).find(
+      ({ label }) => label === "Tea money",
+    );
+    expect(Object.fromEntries(new URLSearchParams(search))).toEqual({
+      period: "custom",
+      from: "2026-01-02",
+      to: "2026-01-03",
+      account: account?.id,
+    });
     // Chosen by mistake: one press takes it all back, and the file can be added again.
     await click(button(host, "Undo this import"));
     await headingBecomes(host, "Import undone");
@@ -393,7 +503,7 @@ describe("GitHub with an access key", () => {
     await click(button(host, "Sync again"));
     service.fetch = answers("example", [repo(5, "garden")]);
     await submit(host, Token);
-    await headingBecomes(host, /^Added/);
+    await headingBecomes(host, "You already have all of this");
     expect(await text()).toContain("secret-shed");
     const before = await text();
     await click(button(host, "Sync again"));

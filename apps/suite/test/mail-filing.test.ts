@@ -10,7 +10,7 @@ import {
   type Placement,
   placesOf,
 } from "../src/apps/mail/lib/client";
-import { deleteForever, documentOf, MailError, type Place } from "../src/apps/mail/lib/model";
+import { deleteMessages, documentOf, MailError, type Place } from "../src/apps/mail/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 
 const root = "https://filing.example/";
@@ -195,9 +195,15 @@ it("deletes mail in Trash for good with its own files, and nothing else", async 
   expect([...label.mailbox.folder(folder("label:Garden")).messageIris]).toEqual([]);
   // Deleting again after a failure part way is harmless.
   expect((await client.deleteForever([message.iri], "trash")).failed).toEqual([]);
-  await expect(
-    deleteForever(client.store, client.root(account), row.iri, "trash", vi.fn()),
-  ).rejects.toThrow("Invalid mail resource");
+  const { failed, gone } = await deleteMessages(
+    client.store,
+    client.root(account),
+    [row.iri],
+    "trash",
+    vi.fn(),
+  );
+  expect(gone).toEqual([]);
+  expect(failed).toMatchObject([{ iri: row.iri, error: { message: "Invalid mail resource" } }]);
 });
 
 it("takes one message out of a conversation that has others, through a concurrent change", async () => {
@@ -353,6 +359,9 @@ it("builds a link for the email app, and one without the text when it is too lon
   expect(emailAppLink({ to: ["bob@example.org"], cc: [], subject: "", text: "" }).href).toBe(
     "mailto:bob%40example.org",
   );
+  expect(
+    emailAppLink({ to: [], cc: [], bcc: ["dee@example.org"], subject: "", text: "" }).href,
+  ).toBe("mailto:?bcc=dee%40example.org");
   const long = emailAppLink({ ...message, text: "é".repeat(MAILTO_LIMIT) });
   expect(long.paste).toEqual(["text"]);
   expect(long.href).not.toContain("body=");

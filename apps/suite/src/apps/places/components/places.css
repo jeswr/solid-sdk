@@ -89,7 +89,6 @@
 .pl-nav {
   flex-direction: column;
 }
-.pl-nav a,
 .pl-tabs a {
   display: flex;
   align-items: center;
@@ -146,10 +145,6 @@
   .pl-page {
     padding-bottom: calc(56px + var(--space-6));
   }
-  /* The floating button makes a new visit. */
-  .pl-new {
-    display: none;
-  }
   .pl-new-place > span {
     position: absolute;
     width: 1px;
@@ -186,8 +181,8 @@
   background-size: 64px 64px;
   cursor: grab;
   touch-action: none;
-  user-select: none;
   -webkit-user-select: none;
+  user-select: none;
 }
 .pl-map-frame:active {
   cursor: grabbing;
@@ -365,12 +360,56 @@
 .pl-map-credit:hover {
   text-decoration: underline;
 }
-.pl-map-consent {
+/* On the map, where the images are missed, but clear of its buttons. */
+.pl-map-invite {
+  position: absolute;
+  z-index: 4;
+  top: var(--space-2);
+  left: var(--space-2);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  max-width: calc(100% - var(--control-h) - 3 * var(--space-2));
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+  cursor: default;
+}
+.pl-map-invite[data-asking] {
   display: grid;
-  gap: var(--space-2);
-  color: var(--foreground-muted);
+  gap: var(--space-3);
+  width: 330px;
+  padding: var(--space-3);
   font-size: var(--text-sm);
   line-height: var(--lh-sm);
+}
+/* What to do with a pin, over the map's corner. */
+.pl-map-stage {
+  position: relative;
+  display: grid;
+  gap: var(--space-2);
+  align-content: start;
+  min-width: 0;
+}
+.pl-map-pinned {
+  position: absolute;
+  z-index: 5;
+  top: var(--space-2);
+  left: var(--space-2);
+  max-width: calc(100% - 72px);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-2);
+  padding-inline-start: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+  font-size: var(--text-sm);
 }
 .pl-map-view {
   display: grid;
@@ -398,6 +437,21 @@
   }
 }
 
+/* The floating button passes over the right edge as the page scrolls, so the map's own buttons
+   stand on the left. */
+@media (max-width: 767px) {
+  .pl-map-tools {
+    right: auto;
+    left: var(--space-2);
+  }
+  .pl-map[data-embedded] .pl-map-frame {
+    height: 240px;
+  }
+  .pl-map-invite {
+    left: calc(var(--control-h) + 2 * var(--space-2));
+  }
+}
+
 /* Lists */
 .pl-filters {
   display: flex;
@@ -412,27 +466,58 @@
 }
 .pl-filters > [data-slot="select-trigger"] {
   width: auto;
+  min-width: 0;
+  max-width: 15rem;
 }
-/* One row that scrolls sideways, to the edges of the screen. */
+/* The two choices share one row; the words searched for have their own. */
 @media (max-width: 767px) {
-  .pl-filters {
-    flex-wrap: nowrap;
-    margin-inline: calc(-1 * var(--space-4));
-    padding: 2px var(--space-4);
-    overflow-x: auto;
-    scrollbar-width: none;
+  .pl-filters > button:not([data-slot="select-trigger"]) {
+    flex: 1 0 100%;
+    justify-content: space-between;
   }
-  .pl-filters > * {
-    flex: none;
+  .pl-filters > [data-slot="select-trigger"] {
+    flex: 1 1 0;
+    max-width: none;
   }
+  /* The lists have the longest names. */
+  .pl-filters > [data-slot="select-trigger"][aria-label="Filter by list"] {
+    flex-basis: 100%;
+  }
+  .pl-filter-query {
+    max-width: none;
+  }
+}
+.pl-one-line {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .pl-count {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--control-h);
   margin: var(--space-2) 0;
   color: var(--foreground-muted);
   font-size: var(--text-sm);
 }
+.pl-count > p {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pl-count strong {
+  color: var(--foreground);
+  font-weight: 600;
+}
+.pl-count > [data-slot="select-trigger"] {
+  width: auto;
+  margin-inline-start: auto;
+}
+/* A long address is cut short, and never widens the page. */
 .pl-rows {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
 }
 .pl-rows > li {
   position: relative;
@@ -666,6 +751,7 @@
 /* Details */
 .pl-detail {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
   overflow-wrap: anywhere;
 }
@@ -694,6 +780,41 @@
 .pl-notes {
   white-space: pre-line;
 }
+.pl-detail h2:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+.pl-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.pl-chips li,
+.pl-chips button {
+  min-width: 0;
+  max-width: 100%;
+}
+.pl-menu {
+  max-width: min(300px, calc(100vw - 2 * var(--space-4)));
+}
+.pl-menu a {
+  display: flex;
+  justify-content: space-between;
+  color: inherit;
+}
+.pl-menu-note {
+  color: var(--foreground-muted);
+  font-size: var(--text-xs);
+  line-height: var(--lh-sm);
+  font-weight: 400;
+}
+/* A choice that stays in the background until it is needed. */
+.pl-quiet {
+  justify-self: start;
+  padding-inline: 0;
+  font-size: var(--text-sm);
+}
 .pl-link {
   display: inline-flex;
   align-items: center;
@@ -721,7 +842,12 @@
 }
 
 /* Forms */
+.pl-dialog[data-slot="dialog-content"] {
+  width: min(480px, calc(100vw - 32px));
+}
 .pl-dialog {
+  /* A field that takes the keyboard is not left behind the buttons. */
+  scroll-padding-bottom: 80px;
   max-height: calc(100dvh - 2rem);
   overflow-y: auto;
 }
@@ -742,10 +868,63 @@
 .pl-field > [data-slot="select-trigger"] {
   width: 100%;
 }
+/* Always in reach: a form is longer than the screen of a phone. */
+.pl-dialog .pl-form-end {
+  position: sticky;
+  z-index: 6;
+  bottom: calc(-1 * var(--space-6));
+  margin: 0 calc(-1 * var(--space-6)) calc(-1 * var(--space-6));
+  padding: var(--space-3) var(--space-6);
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+.dark .pl-dialog .pl-form-end {
+  background: var(--surface-3);
+}
 .pl-form-end {
   display: flex;
   justify-content: flex-end;
   gap: var(--space-2);
+}
+/* Saving stays in reach while the fields scroll under it. */
+.pl-dialog .pl-form-end {
+  position: sticky;
+  z-index: 5;
+  bottom: calc(-1 * var(--space-6));
+  margin: 0 calc(-1 * var(--space-6)) calc(-1 * var(--space-6));
+  padding: var(--space-3) var(--space-6);
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+.dark .pl-dialog .pl-form-end {
+  background: var(--surface-3);
+}
+.pl-search {
+  display: flex;
+  gap: var(--space-2);
+}
+.pl-search input {
+  flex: 1;
+  min-width: 0;
+}
+.pl-match {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.pl-match strong {
+  font-weight: 600;
+}
+.pl-match > span {
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+  line-height: var(--lh-sm);
+}
+.pl-matches li + li {
+  border-top: 1px solid var(--border);
+}
+.pl-matches svg {
+  color: var(--app-places);
 }
 .pl-matches {
   display: grid;
@@ -940,10 +1119,35 @@
 .pl-import-status {
   margin: var(--space-4) 0 var(--space-2);
 }
+.pl-import-status:empty {
+  margin-bottom: 0;
+}
+.pl-import-status ~ .pl-import {
+  margin-top: var(--space-6);
+}
 .pl-preview {
   display: grid;
   justify-items: start;
   gap: var(--space-3);
   max-width: 65ch;
   margin-top: var(--space-4);
+}
+.pl-preview h3 {
+  margin-top: var(--space-2);
+  font-weight: 600;
+}
+.pl-unplaced {
+  width: 100%;
+}
+.pl-unplaced li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: 48px;
+  border-bottom: 1px solid var(--border);
+}
+.pl-unplaced li > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }

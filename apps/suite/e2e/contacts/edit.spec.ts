@@ -120,8 +120,11 @@ test("imports only the two nonduplicate vCards with accessible source, preview a
     page.getByRole("checkbox", { name: "Include Import Cedar", exact: true }),
   ).toBeChecked();
   await accessible(page);
+  await expect(page.getByText("2 ready, 1 to check.", { exact: true })).toBeVisible();
+  await expect(page.getByText(/^1 person will be left out\./)).toBeVisible();
   await page.getByRole("button", { name: "Import 2 contacts", exact: true }).click();
-  await expect(page.getByText("2 contacts imported. 0 failed.", { exact: true })).toBeVisible();
+  await expect(page.getByText("2 contacts imported.", { exact: true })).toBeVisible();
+  await expect(page.getByText("1 person was left out.", { exact: true })).toBeVisible();
   await accessible(page);
   await page.getByRole("link", { name: "Done", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Imported contacts", exact: true })).toBeVisible();
@@ -162,11 +165,13 @@ test("closing the only Starred contact after unstarring focuses the empty-state 
     .click();
   const nav = await openSidebar(page);
   await nav.getByRole("link", { name: /^Starred/ }).click();
+  // Not the same person's row in the list being left.
+  await expect(page.getByRole("heading", { name: "Starred", exact: true })).toBeVisible();
   await page.getByRole("row", { name: "Ada Fern", exact: true }).press("Enter");
   const detail = page.getByRole("region", { name: "Contact details", exact: true });
   await detail.getByRole("button", { name: "Star Ada Fern", exact: true }).click();
   await detail.getByRole("button", { name: "Back to contacts", exact: true }).click();
   await expect(
-    page.locator(".con-list").getByRole("link", { name: "New contact", exact: true }),
+    page.locator(".suite-async-state").getByRole("link", { name: "New contact", exact: true }),
   ).toBeFocused();
 });

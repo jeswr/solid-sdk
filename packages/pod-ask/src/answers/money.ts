@@ -29,6 +29,24 @@ function sumOf(entries: readonly Entry[], exact: boolean): Measure | undefined {
   return currency && amount !== undefined && !other ? { amount, currency, exact } : undefined;
 }
 
+/**
+ * The payments that these are, or are parts of. Of one that is split between categories, the parts
+ * that are here are added up.
+ */
+export function payments(entries: readonly Entry[]): Entry[] {
+  const all = new Map<string, Entry[]>();
+  for (const entry of entries) {
+    const key = entry.item.part?.payment ?? entry.item.url;
+    all.set(key, [...(all.get(key) ?? []), entry]);
+  }
+  return [...all.values()].map((parts) => {
+    const [first] = parts as [Entry];
+    const { part, amount } = first.item;
+    if (!part || !amount) return first;
+    const sum = parts.reduce((sum, entry) => sum + Math.round(value(entry) * 10_000), 0) / 10_000;
+    return { ...first, item: { ...first.item, amount: { ...amount, value: sum } } };
+  });
+}
 /** Sums per currency, in ten-thousandths so that pennies add up exactly. */
 export function totals(entries: readonly Entry[]): Map<string, number> {
   const sums = new Map<string, number>();
@@ -41,7 +59,12 @@ export function totals(entries: readonly Entry[]): Map<string, number> {
 export const written = (sums: Map<string, number>) =>
   join([...sums].map(([currency, sum]) => money(sum, currency)));
 
-export function spent(entry: Entry, corpus: Corpus): string {
+export function spent(found: Entry, corpus: Corpus): string {
+  // Somebody who finds one part of a split payment asked about the payment.
+  const { part } = found.item;
+  const [entry = found] = part
+    ? payments(corpus.entries.filter(({ item }) => item.part?.payment === part.payment))
+    : [];
   const { amount } = entry.item;
   const day = entry.date ? ` ${onDay(entry.date.day, corpus.calendar.today)}` : "";
   if (!amount) return `${quote(titleOf(entry.item))}${day}.`;
@@ -185,13 +208,15 @@ function excluded(full: string): string | undefined {
   return match && full.slice(match.index + match[0].length);
 }
 export const MONEY_WORDS = new Set(
-  "first small smallest lowest least less more usual typic spend pay buy cost pric money total amount earn incom receiv cash pound euro dollar expens cheap biggest larg largest high highest top averag purchas payment transaction out altogether overall sum bill each per category sort type".split(
+  "first small smallest lowest least less more usual typic spend pay buy cost pric money total amount earn incom receiv cash pound euro dollar zloty swiss franc yen expens cheap biggest larg largest high highest top averag purchas payment transaction out altogether overall sum bill each per category sort type refund".split(
     " ",
   ),
 );
 
 interface Picked {
   readonly matches: readonly Entry[];
+  /** The same, with each category's part of a split payment by itself. */
+  readonly parts: readonly Entry[];
   /** What the payments have in common, for "on groceries" or "on “bakery”". */
   readonly filedAs: string;
   /** Set when a category of the pod decided. */
@@ -285,13 +310,41 @@ export function pick(
       : fact(inCategory[0].item, "part of")?.value
     : undefined;
   return {
-    matches,
+    matches: payments(matches),
+    parts: matches,
     filedAs:
       several ||
       (categoryName ? clean(categoryName, 60).toLowerCase() : quote(typed(reading, terms), 120)),
     ...(categoryName ? { category: clean(categoryName, 60) } : {}),
   };
 }
+
+const payeeOf = ({ item }: Entry) =>
+  item.title
+    .split(/ [·|–-] /u)[0]
+    ?.trim()
+    .toLowerCase() ?? "";
+const purse = (entry: Entry) => `${payeeOf(entry)}\u0000${entry.item.amount?.currency}`;
+/** Whether money is from somebody who was paid, no more than that, and later or on the same day. */
+export function cameBack(paid: readonly Entry[]): (entry: Entry) => boolean {
+  const byPayee = new Map<string, Entry[]>();
+  for (const entry of paid) {
+    const own = byPayee.get(purse(entry));
+    if (own) own.push(entry);
+    else byPayee.set(purse(entry), [entry]);
+  }
+  return (entry) =>
+    value(entry) > 0 &&
+    !!byPayee
+      .get(purse(entry))
+      ?.some(
+        (one) => (one.date?.day ?? "") <= (entry.date?.day ?? "") && -value(one) >= value(entry),
+      );
+}
+const allOut = (corpus: Corpus) =>
+  corpus.entries.filter((entry) => entry.item.kind === "transaction" && value(entry) < 0);
+const says = (entry: Entry, what: RegExp) =>
+  what.test(`${entry.item.title} ${entry.item.group ?? ""}`);
 
 export const spending: Answerer = (context) => {
   const { corpus, reading, claims } = context;
@@ -300,7 +353,7 @@ export const spending: Answerer = (context) => {
   if (reading.kind?.kinds.some((kind) => kind === "email" || kind === "chat")) return undefined;
   const cost = /\bcosts?\b|\bprice\b/u.test(full);
   const income =
-    /\b(?:earn\w*|income|receive\w*|get paid|got paid|been paid|salary|wages|(?:pay|pays|paid) me|(?:came|come|coming) in)\b/u.test(
+    /\b(?:earn\w*|income|receive\w*|get paid|got paid|been paid|refunds?|refunded|salary|wages|(?:pay|pays|paid) me|(?:came|come|coming) in)\b/u.test(
       full,
     );
   const spend =
@@ -335,7 +388,7 @@ export const spending: Answerer = (context) => {
     (spend && !/\bwhen\b|\bwho\b|\bwhere\b/u.test(full) && !/^(?:have|has|did|do)\b/u.test(full));
   if (!amounts) return undefined;
   claims.says(
-    /\b(?:spen[dt]|spending|pay|paid|buy|bought|costs?|pric\w*|money|total|amounts?|earn\w*|income|incoming|receive\w*|purchases?|payments?|transactions?|expenses?|outgoings|out|altogether|overall|in all|sum|bills?|salary|wages|cash|came in|come in|me|made|make|need|bought)\b/gu,
+    /\b(?:spen[dt]|spending|pay|paid|buy|bought|costs?|pric\w*|money|total|amounts?|earn\w*|income|incoming|receive\w*|purchases?|payments?|transactions?|expenses?|outgoings|out|altogether|overall|in all|sum|bills?|salary|wages|cash|refunds?|refunded|came in|come in|me|made|make|need|bought)\b/gu,
   );
   claims.period();
   const without = excluded(full);
@@ -350,13 +403,33 @@ export const spending: Answerer = (context) => {
       (!MONEY_WORDS.has(term) || (bills && term === "bill")) &&
       !(income && ["salary", "wage"].includes(term)),
   );
+  // "On the holiday" is a kind of thing in a calendar, and here it can be a category.
+  const holiday = [...reading.kindStems].filter(
+    (term) =>
+      reading.kind?.kinds.includes("trip") &&
+      !terms.length &&
+      corpus.entries.some(
+        ({ item }) => item.kind === "transaction" && stems(item.group ?? "").includes(term),
+      ),
+  );
+  if (holiday.length) {
+    terms.push(...holiday);
+    claims.says(/\b(?:holidays?|trips?|travel|travell?ing)\b/gu);
+  }
   const outsideOf =
     without === undefined ? [] : terms.filter((term) => stems(without).includes(term));
   if (without !== undefined && !outsideOf.length) return undefined;
   // "In euros" is about the payments in that currency, and not a sum that has none.
-  const [, currency = ""] = /\bin (euros?|pounds?|dollars?)\b/u.exec(full) ?? [];
-  const wanted = { e: "EUR", p: "GBP", d: "USD" }[currency[0] ?? ""];
-  if (wanted) claims.says(/\bin (?:euros?|pounds?|dollars?)\b/gu);
+  const [, currency = ""] =
+    /\bin (euros?|pounds?|dollars?|zlot(?:y|ys|ies)|(?:swiss )?francs?|yen|kron(?:a|or|e|er))\b/u.exec(
+      full,
+    ) ?? [];
+  const wanted = { e: "EUR", p: "GBP", d: "USD", z: "PLN", f: "CHF", s: "CHF", y: "JPY" }[
+    currency[0] ?? ""
+  ];
+  if (wanted) {
+    claims.says(/\bin (?:euros?|pounds?|dollars?|zlot(?:y|ys|ies)|(?:swiss )?francs?|yen)\b/gu);
+  }
   const pool = corpus.entries.filter(
     (entry) =>
       entry.item.kind === "transaction" &&
@@ -371,20 +444,39 @@ export const spending: Answerer = (context) => {
   // "Groceries, except at the grocer": the first words choose, and the others leave out of that.
   const both = outsideOf.length > 0 && kept.length > 0;
   const picked = pick(context, both ? kept : terms, pool);
-  let { matches } = picked;
+  let { parts } = picked;
   // "Anything but groceries": all of it without what these words found.
-  const unwanted = both ? pick(context, outsideOf, matches) : picked;
+  const unwanted = both ? pick(context, outsideOf, parts) : picked;
   if (both && !unwanted.matches.length) return undefined;
   const outside = without !== undefined && unwanted.matches.length > 0;
   if (outside) {
     claims.says(WITHOUT);
     claims.terms(terms);
-    const left = new Set(unwanted.matches);
-    matches = (both ? matches : pool).filter((entry) => !left.has(entry));
+    const left = new Set(unwanted.parts);
+    parts = (both ? parts : pool).filter((entry) => !left.has(entry));
   }
+  const matches = payments(parts);
   const out = matches.filter((entry) => value(entry) < 0);
   const back = matches.filter((entry) => value(entry) > 0);
-  const chosen = income ? back : out;
+  // "My wages" are filed as pay, and are not a refund or a gift.
+  const wages = income && !terms.length && /\b(?:salary|wages)\b/u.test(full);
+  const pay = wages
+    ? back.filter(({ item }) => /\b(?:salary|wages?|pay)\b/iu.test(item.group ?? ""))
+    : [];
+  // What is earned is not a present, and not what a shop gave back.
+  const earning = income && /\bearn/u.test(full);
+  const refunded = income && /\brefund/u.test(full);
+  const isBack = earning || refunded ? cameBack(allOut(corpus)) : () => false;
+  const unearned = new Set(
+    earning
+      ? back.filter((entry) => says(entry, /\b(?:gifts?|presents?|refunds?)\b/iu) || isBack(entry))
+      : [],
+  );
+  const earned = refunded
+    ? back.filter((entry) => says(entry, /\brefund/iu) || isBack(entry))
+    : back.filter((entry) => !unearned.has(entry));
+  const chosen = pay.length ? pay : income ? earned : out;
+  const leftOut = income && chosen === earned ? [...unearned] : [];
   const byDate = [...chosen].sort((a, b) => (b.date?.at ?? 0) - (a.date?.at ?? 0));
   const { today } = corpus.calendar;
   const topic = typed(reading, terms);
@@ -394,7 +486,16 @@ export const spending: Answerer = (context) => {
     : outside
       ? `${both ? ` on ${filedAs}` : ""}, leaving out ${unwanted.filedAs},`
       : ` on ${filedAs}`;
-  const understood = `${income ? "Money received" : "Spending"}${topic ? (outside ? `${both ? ` on ${filedAs}` : ""} that is not ${unwanted.filedAs}` : categoryName ? ` in ${categoryName}` : ` that mentions “${topic}”`) : ""}${during(period)}`;
+  const understood = `${refunded ? "Refunds" : income ? "Money received" : "Spending"}${topic ? (outside ? `${both ? ` on ${filedAs}` : ""} that is not ${unwanted.filedAs}` : categoryName ? ` in ${categoryName}` : ` that mentions “${topic}”`) : ""}${during(period)}`;
+  if (!chosen.length && leftOut.length)
+    return result(
+      "not-found",
+      `Nothing came in${say(period)} that looks like earnings. ${written(totals(leftOut))} came in that looks like gifts or refunds: ${listed(leftOut.map(({ item }) => quote(titleOf(item), 80)))}.`,
+      leftOut,
+      understood,
+    );
+  if (!chosen.length && refunded && !terms.length)
+    return result("not-found", `I found no refund${say(period)}.`, [], understood);
   if (!chosen.length) {
     // A word that is nowhere has its own answer.
     if (terms.length > 1 && !terms.every((term) => corpus.knows(term))) return undefined;
@@ -482,7 +583,7 @@ export const spending: Answerer = (context) => {
     );
     if (/\bon\b/u.test(full) && /\bmost\b/u.test(full) && !/\bmost expensive\b/u.test(full)) {
       const groups = new Map<string, Entry[]>();
-      for (const entry of chosen) {
+      for (const entry of parts.filter((part) => value(part) < 0)) {
         const name = `${entry.item.group ?? "No category"}\u0000${entry.item.amount?.currency}`;
         groups.set(name, [...(groups.get(name) ?? []), entry]);
       }
@@ -560,9 +661,22 @@ export const spending: Answerer = (context) => {
     );
   // Without a subject, what came in is a refund only when it is from somebody who was paid.
   const payees = new Set(chosen.map(({ item }) => item.title));
+  const isReturn = income ? () => false : cameBack(chosen);
   const refunds = terms.length ? back : back.filter(({ item }) => payees.has(item.title));
+  // "Peak & Pine · Refund" is money back for the shoes from Peak & Pine.
+  const alsoBack = income
+    ? []
+    : pool.filter((entry) => !refunds.includes(entry) && isReturn(entry));
   if (!income && !outside && refunds.length)
     text.push(`You also got ${written(totals(refunds))} back.`);
+  if (!income && !outside && alsoBack.length)
+    text.push(
+      `${listed(alsoBack.map((entry) => quote(titleOf(entry.item), 80)))} paid ${written(totals(alsoBack))} back.`,
+    );
+  if (leftOut.length)
+    text.push(
+      `That leaves out ${written(totals(leftOut))} that looks like gifts or refunds: ${listed(leftOut.map((entry) => quote(titleOf(entry.item), 80)))}.`,
+    );
   return measured(result("total", text.join(" "), byDate, understood), sumOf(chosen, !cost));
 };
 export function say(period: Period | undefined): string {

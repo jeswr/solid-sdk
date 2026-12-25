@@ -35,6 +35,8 @@ async function workerInControl(page: Page) {
   });
   await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
 }
+/** What says that the connection went or came back. The search in the header has a status of its own. */
+const announcer = (page: Page) => page.locator('span.sr-only[role="status"][aria-atomic="true"]');
 function savedPage(page: Page, path: string) {
   return page.evaluate(async (path) => {
     for (const name of await caches.keys())
@@ -64,7 +66,7 @@ test("offline: pill, one-time hint, reconnecting, saved pages and the /offline f
   await expect(offlinePill).toHaveCount(0);
   await context.setOffline(true);
   await expect(offlinePill).toBeVisible();
-  const announcement = page.locator('span.sr-only[role="status"]');
+  const announcement = announcer(page);
   await expect(announcement).toHaveText("You're offline");
   await expect(page.getByText(HINT)).toBeVisible();
   await accessible(page);
@@ -91,15 +93,18 @@ test("offline: pill, one-time hint, reconnecting, saved pages and the /offline f
     }),
   ).toBeVisible();
   const recent = page.getByRole("region", { name: "Recent items" });
-  await expect(recent.getByRole("link", { name: /^Notifications ·/ })).toHaveAttribute(
+  await expect(recent.getByRole("link", { name: "Notifications", exact: true })).toHaveAttribute(
     "href",
     "/notifications",
   );
-  await expect(recent.getByRole("link", { name: /^Search ·/ })).toHaveAttribute("href", "/search");
+  await expect(recent.getByRole("link", { name: "Search", exact: true })).toHaveAttribute(
+    "href",
+    "/search",
+  );
   await accessible(page);
 
   // Something viewed before opens from this device.
-  await recent.getByRole("link", { name: /^Search ·/ }).click();
+  await recent.getByRole("link", { name: "Search", exact: true }).click();
   await expect(page).toHaveURL(/\/search$/);
   await expect(offlinePill).toBeVisible();
   await context.setOffline(false);
@@ -174,8 +179,8 @@ test("sync sheet: waiting changes, Retry all and a conflict resolved with Keep b
   await context.setOffline(false);
   await pill.click();
   await expect(sheet.getByRole("button", { name: "Retry all" })).toBeDisabled();
-  await expect(page.locator('span.sr-only[role="status"]')).toHaveText("Reconnecting…");
-  await expect(page.locator('span.sr-only[role="status"]')).toHaveText("Back online");
+  await expect(announcer(page)).toHaveText("Reconnecting…");
+  await expect(announcer(page)).toHaveText("Back online");
   await expect(waiting.getByRole("listitem")).toHaveCount(1);
   await expect(waiting).toContainText("Save meeting notes");
   await sheet.getByRole("button", { name: "Retry all" }).click();
@@ -227,29 +232,29 @@ test("recent recording covers app routes, honours opt-out and only links saved p
 }) => {
   await signInDemo(page);
   await workerInControl(page);
-  for (const [path, title] of [
-    ["/drive/my", "Drive · Solid Suite"],
-    ["/docs", "Documents · Docs · Solid Suite"],
-    ["/tasks/today", null],
+  // The list leaves out the names that every page of the app shares.
+  for (const [path, title, name] of [
+    ["/drive/my", "My Drive · Drive · Solid Suite", "Drive"],
+    ["/docs", "Documents · Docs · Solid Suite", "Documents"],
+    ["/tasks/today", "Today · Tasks · Solid Suite", "Today"],
   ] as const) {
     await page.goto(path);
     await expect
       .poll(() =>
         page.evaluate(
-          ({ href, title }) => {
+          ({ href, name }) => {
             const items = JSON.parse(localStorage.getItem("suite.recent.v1.demo") ?? "[]");
             return items.some(
-              (item: { href: string; title: string }) =>
-                item.href === href && item.title === (title ?? document.title),
+              (item: { href: string; title: string }) => item.href === href && item.title === name,
             );
           },
-          { href: path, title },
+          { href: path, name },
         ),
       )
       .toBe(true);
     // A page loaded directly keeps its own title in the tab too.
-    if (title) await expect(page).toHaveTitle(title);
-    await expect(page.locator('span.sr-only[role="status"]')).toHaveCount(1);
+    await expect(page).toHaveTitle(title);
+    await expect(announcer(page)).toHaveCount(1);
     await expect.poll(() => savedPage(page, path)).toBe(true);
     await accessible(page);
   }

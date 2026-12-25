@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { oklchToHex, tokens } from "@jeswr/suite-ui/tokens";
@@ -63,6 +64,15 @@ describe("PWA manifest", () => {
         existsSync(resolve("src/app/(suite)", shortcut.url.slice(1), "page.tsx")),
         shortcut.url,
       ).toBe(true);
+  });
+
+  it("takes links from a phone's share sheet without putting them in an address", () => {
+    expect(manifest().share_target).toEqual({
+      action: "/bookmarks",
+      method: "POST",
+      enctype: "multipart/form-data",
+      params: { title: "title", text: "text", url: "url" },
+    });
   });
 
   it("does not claim the title-bar area the shell does not lay out", () => {

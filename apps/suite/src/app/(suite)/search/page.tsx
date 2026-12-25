@@ -31,7 +31,7 @@ function SearchPage() {
       {!query ? (
         <EmptyState
           title="Search your suite"
-          body="Type in the search box at the top to find files, documents, tasks and people."
+          body="Use the search at the top to find files, documents, tasks, people, apps and settings."
         />
       ) : (
         <SearchResultsView

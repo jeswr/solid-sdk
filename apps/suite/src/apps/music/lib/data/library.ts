@@ -12,7 +12,12 @@ import { Container } from "@solid/object";
 import { containerExists } from "@/lib/existing-container";
 import { createConcurrentMapper } from "@/lib/parallel";
 import { type ContainerOwner, privateContainerCheck } from "@/lib/private-container";
-import { createNameComparator, type LibraryAlbum, type LibraryTrack } from "../library";
+import {
+  createNameComparator,
+  type LibraryAlbum,
+  type LibraryTrack,
+  trackComparator,
+} from "../library";
 import {
   DataFactory,
   InvalidMusicError,
@@ -236,30 +241,46 @@ export function withLiveState(
   });
 }
 
+/** Names as people type them: "beyonce" finds "Beyoncé" and "dont" finds "Don’t". */
+function fold(text: string): string {
+  return text
+    .normalize("NFKD")
+    .replace(/[\p{Mn}'’‘`]/gu, "")
+    .toLocaleLowerCase();
+}
 /** Every word must appear somewhere in the text, in any order and any case. */
 export function matcher(query: string): (text: string) => boolean {
-  const words = query.toLocaleLowerCase().split(/\s+/u).filter(Boolean);
+  const words = fold(query).split(/\s+/u).filter(Boolean);
   return (text) => {
-    const folded = text.toLocaleLowerCase();
+    const folded = fold(text);
     return words.every((word) => folded.includes(word));
   };
 }
+/** The songs that match, those with the words in their own title first. */
 export function search(library: Library, query: string): MusicTrack[] {
   const matches = matcher(query);
-  return library.tracks.filter((track) =>
-    matches(`${track.title} ${track.artist} ${track.albumTitle}`),
-  );
+  const start = fold(query).trim();
+  const rank = (title: string) => (fold(title).startsWith(start) ? 0 : matches(title) ? 1 : 2);
+  return library.tracks
+    .filter((track) => matches(`${track.title} ${track.artist} ${track.albumTitle}`))
+    .map((track) => ({ track, rank: rank(track.title) }))
+    .sort((a, b) => a.rank - b.rank)
+    .map(({ track }) => track);
 }
 export function sortTracks(
   tracks: readonly MusicTrack[],
   by: "title" | "artist" | "albumTitle" | "added",
 ): MusicTrack[] {
   const compare = createNameComparator();
-  return [...tracks].sort((a, b) =>
-    by === "added"
-      ? b.added.localeCompare(a.added) || compare(a.title, b.title)
-      : compare(a[by], b[by]) || compare(a.title, b.title),
-  );
+  // Within an album, songs follow its order; the title only decides between equals.
+  const onAlbum = trackComparator(compare);
+  const inAlbums = (a: MusicTrack, b: MusicTrack) =>
+    compare(a.albumTitle, b.albumTitle) || a.albumId.localeCompare(b.albumId) || onAlbum(a, b);
+  return [...tracks].sort((a, b) => {
+    if (by === "title") return compare(a.title, b.title) || compare(a.artist, b.artist);
+    if (by === "added") return b.added.localeCompare(a.added) || inAlbums(a, b);
+    return (by === "artist" ? compare(a.artist, b.artist) : 0) || inAlbums(a, b);
+  });
 }
 
 export function requireEtag(etag: string | null): string {

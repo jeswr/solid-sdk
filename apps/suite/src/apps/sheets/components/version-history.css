@@ -1,0 +1,167 @@
+/* AUTHORED-BY Claude Opus 5.6 */
+.sht-history-dialog[data-slot="dialog-content"] {
+  display: flex;
+  flex-direction: column;
+  width: min(1200px, calc(100vw - var(--space-6)));
+  max-width: 1200px;
+  max-height: calc(100dvh - var(--space-6));
+  overflow: auto;
+}
+.sht-history-layout {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr) 240px;
+  gap: var(--space-4);
+  min-height: 0;
+}
+.sht-version-side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-height: 0;
+  /* The list is read first, and stands on the right as in other editors. */
+  order: 1;
+}
+.sht-version-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  min-height: 0;
+}
+.sht-version-main h3 {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.sht-version-main h3 + p {
+  margin: 2px 0 0;
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+}
+.sht-version-main form,
+.sht-version-main fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+.sht-version-main fieldset p {
+  flex-basis: 100%;
+  margin: 0;
+}
+.sht-version-main form input {
+  flex: 1 1 12rem;
+  width: auto;
+}
+.sht-version-list {
+  overflow: auto;
+}
+.sht-version-list h3 {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  margin: 0;
+  padding: var(--space-2);
+  background: var(--surface);
+  color: var(--foreground-muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+.dark .sht-version-list h3 {
+  background: var(--surface-3);
+}
+.sht-version-list ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sht-version-list button {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  min-height: 44px;
+  padding: var(--space-2);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--foreground);
+  font-size: var(--text-sm);
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.sht-version-list strong {
+  font-weight: 600;
+}
+.sht-version-list :is(small, strong + time) {
+  color: var(--foreground-muted);
+  font-size: var(--text-xs);
+}
+.sht-version-list button:hover {
+  background: var(--surface-2);
+}
+.sht-version-list button[aria-current="true"] {
+  background: var(--app-sheets-soft);
+}
+.sht-version-list button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.sht-version-preview {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 280px;
+}
+.sht-version-grid {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+/* A version is only looked at. */
+.sht-version-grid [data-u-comp="sheet-bar-append-button"] {
+  display: none;
+}
+.sht-version-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+@media (min-width: 640px) {
+  .sht-history-dialog[data-slot="dialog-content"] {
+    top: 0;
+    right: 0;
+    left: auto;
+    height: 100dvh;
+    max-height: 100dvh;
+    translate: none;
+    transform: none;
+    border-radius: 0;
+  }
+}
+@media (max-width: 639px) {
+  .sht-history-layout {
+    display: flex;
+    flex-direction: column;
+  }
+  .sht-version-side {
+    flex: none;
+    order: 0;
+  }
+  .sht-version-list {
+    max-height: 25vh;
+  }
+  /* The engine fills what it is given, and a column that scrolls gives it nothing. */
+  .sht-version-grid {
+    flex: none;
+    height: max(280px, 50dvh);
+  }
+}

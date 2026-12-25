@@ -1,4 +1,4 @@
-# Made by @jeswr/concord-models from https://jeswr.org/ns/recipe 0.1.0 and concord.json. Do not edit.
+# Made by @jeswr/concord-models from https://jeswr.org/ns/recipe 0.2.0 and concord.json. Do not edit.
 @prefix sh: <http://www.w3.org/ns/shacl#>.
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
 @prefix schema: <http://schema.org/>.
@@ -122,6 +122,11 @@
   sh:path <https://jeswr.org/ns/recipe#favourite>;
   sh:datatype xsd:boolean
 ], [
+  sh:name "note";
+  sh:maxCount 1;
+  sh:path <https://jeswr.org/ns/recipe#note>;
+  sh:datatype xsd:string
+], [
   sh:name "orderedIngredients";
   sh:path <https://jeswr.org/ns/recipe#orderedIngredient>;
   sh:datatype xsd:string
@@ -160,10 +165,40 @@
   sh:path <https://jeswr.org/ns/recipe#friday>;
   sh:pattern "^https?://"
 ], [
+  sh:name "fridayAlso";
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/recipe#fridayAlso>;
+  sh:pattern "^https?://"
+], [
+  sh:name "fridayBreakfast";
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/recipe#fridayBreakfast>;
+  sh:pattern "^https?://"
+], [
+  sh:name "fridayLunch";
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/recipe#fridayLunch>;
+  sh:pattern "^https?://"
+], [
   sh:name "monday";
   sh:maxCount 1;
   sh:nodeKind sh:IRI;
   sh:path <https://jeswr.org/ns/recipe#monday>;
+  sh:pattern "^https?://"
+], [
+  sh:name "mondayAlso";
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/recipe#mondayAlso>;
+  sh:pattern "^https?://"
+], [
+  sh:name "mondayBreakfast";
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/recipe#mondayBreakfast>;
+  sh:pattern "^https?://"
+], [
+  sh:name "mondayLunch";
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/recipe#mondayLunch>;
   sh:pattern "^https?://"
 ], [
   sh:name "saturday";
@@ -172,10 +207,40 @@
   sh:path <https://jeswr.org/ns/recipe#saturday>;
   sh:pattern "^https?://"
 ], [
+  sh:name "saturdayAlso";
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/recipe#saturdayAlso>;
+  sh:pattern "^https?://"
+], [
+  sh:name "saturdayBreakfast";
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/recipe#saturdayBreakfast>;
+  sh:pattern "^https?://"
+], [
+  sh:name "saturdayLunch";
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/recipe#saturdayLunch>;
+  sh:pattern "^https?://"
+], [
   sh:name "sunday";
   sh:maxCount 1;
   sh:nodeKind sh:IRI;
   sh:path <https://jeswr.org/ns/recipe#sunday>;
+  sh:pattern "^https?://"
+], [
+  sh:name "sundayAlso";
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/recipe#sundayAlso>;
+  sh:pattern "^https?://"
+], [
+  sh:name "sundayBreakfast";
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/recipe#sundayBreakfast>;
+  sh:pattern "^https?://"
+], [
+  sh:name "sundayLunch";
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/recipe#sundayLunch>;
   sh:pattern "^https?://"
 ], [
   sh:name "thursday";
@@ -184,10 +249,40 @@
   sh:path <https://jeswr.org/ns/recipe#thursday>;
   sh:pattern "^https?://"
 ], [
+  sh:name "thursdayAlso";
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/recipe#thursdayAlso>;
+  sh:pattern "^https?://"
+], [
+  sh:name "thursdayBreakfast";
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/recipe#thursdayBreakfast>;
+  sh:pattern "^https?://"
+], [
+  sh:name "thursdayLunch";
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/recipe#thursdayLunch>;
+  sh:pattern "^https?://"
+], [
   sh:name "tuesday";
   sh:maxCount 1;
   sh:nodeKind sh:IRI;
   sh:path <https://jeswr.org/ns/recipe#tuesday>;
+  sh:pattern "^https?://"
+], [
+  sh:name "tuesdayAlso";
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/recipe#tuesdayAlso>;
+  sh:pattern "^https?://"
+], [
+  sh:name "tuesdayBreakfast";
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/recipe#tuesdayBreakfast>;
+  sh:pattern "^https?://"
+], [
+  sh:name "tuesdayLunch";
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/recipe#tuesdayLunch>;
   sh:pattern "^https?://"
 ], [
   sh:name "wednesday";
@@ -195,4 +290,39 @@
   sh:nodeKind sh:IRI;
   sh:path <https://jeswr.org/ns/recipe#wednesday>;
   sh:pattern "^https?://"
+], [
+  sh:name "wednesdayAlso";
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/recipe#wednesdayAlso>;
+  sh:pattern "^https?://"
+], [
+  sh:name "wednesdayBreakfast";
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/recipe#wednesdayBreakfast>;
+  sh:pattern "^https?://"
+], [
+  sh:name "wednesdayLunch";
+  sh:nodeKind sh:IRI;
+  sh:path <https://jeswr.org/ns/recipe#wednesdayLunch>;
+  sh:pattern "^https?://"
+].
+<https://jeswr.org/ns/recipe/shapes#ShoppingListShape> a sh:NodeShape;
+    sh:targetClass <https://jeswr.org/ns/recipe#ShoppingList>;
+    sh:property [
+  sh:name "modified";
+  sh:maxCount 1;
+  sh:path <http://purl.org/dc/terms/modified>;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "gotItems";
+  sh:path <https://jeswr.org/ns/recipe#gotItem>;
+  sh:datatype xsd:string
+], [
+  sh:name "mealAmounts";
+  sh:path <https://jeswr.org/ns/recipe#mealAmount>;
+  sh:datatype xsd:string
+], [
+  sh:name "ownItems";
+  sh:path <https://jeswr.org/ns/recipe#ownItem>;
+  sh:datatype xsd:string
 ].

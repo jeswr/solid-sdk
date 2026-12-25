@@ -248,9 +248,9 @@ function inline(
         ? [rest.slice(0, emojiEnd + 1), rest.slice(1, emojiEnd)]
         : null;
     if (emoji) {
-      const shortcode = emoji[1] as keyof typeof EMOJI_SHORTCODES;
+      const shortcode = emoji[1] as string;
       if (Object.hasOwn(EMOJI_SHORTCODES, shortcode)) {
-        nodes.push({ type: "emoji", shortcode, value: EMOJI_SHORTCODES[shortcode] });
+        nodes.push({ type: "emoji", shortcode, value: EMOJI_SHORTCODES[shortcode] as string });
       } else appendText(emoji[0] as string);
       offset += (emoji[0] as string).length;
       continue;

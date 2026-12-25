@@ -17,7 +17,9 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("../src/apps/home/components/home-app", () => ({ useHomeSession: () => mocks.session }));
 vi.mock("../src/shell/groups/client", () => ({
-  groupDirectory: async () => ({ list: mocks.groups }),
+  groupDirectory: async () => ({
+    listing: async () => ({ groups: await mocks.groups(), unreadable: [] }),
+  }),
 }));
 vi.mock("@jeswr/suite-ui", () => ({
   toast: { success: mocks.success, error: mocks.error, info: mocks.info },

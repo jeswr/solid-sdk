@@ -35,6 +35,8 @@ export interface Snapshot {
   };
   accounts: AccountSummary[];
   transactions: Transaction[];
+  /** IDs of transfers from older apps that name no accounts, so a person has to. */
+  unnamedTransfers?: string[];
   categories: Category[];
   /** Categorisation rules, in priority order. */
   rules: SavedRule[];
@@ -208,6 +210,10 @@ function retainUnread(next: Snapshot, previous: Snapshot): Snapshot {
     ...next,
     accounts: [...next.accounts, ...previous.accounts.filter((row) => failed(row.id))],
     transactions: [...next.transactions, ...previous.transactions.filter((row) => failed(row.id))],
+    unnamedTransfers: [
+      ...(next.unnamedTransfers ?? []),
+      ...(previous.unnamedTransfers ?? []).filter(failed),
+    ],
     budgets: [
       ...next.budgets,
       ...previous.budgets.filter(

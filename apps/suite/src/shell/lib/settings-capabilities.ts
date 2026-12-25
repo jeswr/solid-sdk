@@ -17,7 +17,7 @@ export const demoCapabilities: Capabilities = {
   realtimeCollab: false,
   liveUpdates: false,
   serverSearch: false,
-  accessRequests: false,
+  accessRequests: true,
   versioning: false,
   trash: true,
   publicLinks: false,

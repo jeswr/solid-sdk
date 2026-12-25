@@ -37,7 +37,7 @@ const cases: [ErrorCategory, string, string[]][] = [
   ["not-found", "This item isn't here any more", ["Go to parent", "Home"]],
   ["conflict", "This item changed somewhere else", ["Review changes"]],
   ["name-taken", "A file with this name already exists", []],
-  ["quota", "Your pod is full", ["Manage storage"]],
+  ["quota", "Your pod is full", ["Manage storage", "Retry"]],
   ["too-large", "This file is too large for your storage", []],
   ["offline", "Not available offline", ["Retry"]],
   ["unreachable", "Can't reach your storage", ["Retry", "Show saved copies"]],
@@ -349,4 +349,11 @@ test("translations keep the classified heading and action semantics", () => {
   expect(screen.getByRole("link", { name: "Cambiar de cuenta" }).getAttribute("href")).toBe(
     "/settings",
   );
+});
+
+test("says nothing about files under a heading of the page's own", () => {
+  const { container, rerender } = render(<EmptyState title="No tasks match 'zzz'" />);
+  expect(container.textContent).toBe("No tasks match 'zzz'");
+  rerender(<EmptyState title="No tasks match 'zzz'" body="Try fewer words" />);
+  expect(screen.getByText("Try fewer words")).toBeTruthy();
 });

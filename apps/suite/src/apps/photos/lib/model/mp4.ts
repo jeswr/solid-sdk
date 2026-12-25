@@ -2,6 +2,8 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 /** Bounded ISO BMFF metadata reader and in-place privacy rebuild. */
+import { tellsPosition, textTrackProblem } from "./movie-text.js";
+
 export interface VideoMetadata {
   created?: string;
   durationSeconds?: number;
@@ -197,8 +199,12 @@ export function readVideoMetadata(input: Uint8Array | ArrayBuffer): VideoMetadat
 }
 
 const AUDIO_FORMATS = new Set(
-  "mp4a ac-3 ec-3 Opus fLaC alac lpcm sowt twos ipcm fpcm in24 in32 fl32 fl64 ulaw alaw".split(" "),
+  "mp4a ac-3 ec-3 Opus fLaC alac lpcm sowt twos ipcm fpcm in24 in32 fl32 fl64 ulaw alaw apac samr sawb .mp3 ima4".split(
+    " ",
+  ),
 );
+/** Subtitle and chapter formats that can be read, and so kept when they tell no position. */
+const READABLE_TEXT = new Set(["tx3g", "text", "wvtt"]);
 const SAMPLE_FORMATS = new Set([
   ...AUDIO_FORMATS,
   ..."avc1 avc3 hvc1 hev1 dvh1 dvhe mp4v av01 vp08 vp09 tmcd apcn apch apcs apco ap4h ap4x jpeg mjpa mjpb".split(
@@ -206,6 +212,8 @@ const SAMPLE_FORMATS = new Set([
   ),
   "raw ",
 ]);
+/** A text entry is looked at as a whole, once it is known what its track is for. */
+const ENTRY_FORMATS = new Set([...SAMPLE_FORMATS, ...READABLE_TEXT]);
 const JPEG_FORMATS = new Set(["jpeg", "mjpa", "mjpb"]);
 const AV_HANDLERS = new Set(["vide", "soun", "tmcd"]);
 // Timed-metadata tracks can carry location (phone, action-camera and drone telemetry). They are
@@ -225,16 +233,24 @@ const TIMED_METADATA_FORMATS = new Set([
 // An `mp4v`/`mp4a` sample entry only says "MPEG-4 elementary stream"; the esds object type says
 // what the samples really are (0x6C JPEG and 0x6D PNG frames carry their own EXIF). Keep only
 // these: MPEG-4 Visual (0x20), MPEG-2 Visual (0x60-0x65), MPEG-1 Visual (0x6A) for video;
-// MPEG-4 AAC (0x40), MPEG-2 AAC (0x66-0x68), MPEG-2 and MPEG-1 audio (0x69, 0x6B) for audio.
+// MPEG-4 AAC (0x40), MPEG-2 AAC (0x66-0x68), MPEG-2 and MPEG-1 audio (0x69, 0x6B) for audio, and
+// the speech, Dolby, DTS, Opus and other audio streams registered with the MP4 authority
+// (0xA0-0xAF, and 0xD1 and 0xE1 as older phones wrote them). Vorbis (0xDD) carries free-form tags.
 const VIDEO_OBJECT_TYPES = new Set([0x20, 0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x6a]);
-const AUDIO_OBJECT_TYPES = new Set([0x40, 0x66, 0x67, 0x68, 0x69, 0x6b]);
+const AUDIO_OBJECT_TYPES = new Set([
+  0x40, 0x66, 0x67, 0x68, 0x69, 0x6b, 0xa0, 0xa1, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9, 0xaa, 0xab, 0xac,
+  0xad, 0xae, 0xd1, 0xe1,
+]);
+const VORBIS = 0xdd;
 const TEXT_HANDLERS = new Set(["text", "sbtl", "subt", "clcp", "cc  ", "tx3g"]);
 const TEXT_FORMATS = new Set(["tx3g", "text", "wvtt", "stpp", "sbtt", "c608", "c708"]);
 const CODEC_BOXES = new Set(
-  "avcC hvcC dvcC dvvC av1C vpcC esds dOps dfLa alac dac3 dec3 btrt pasp colr clap fiel gama chan wave mdcv clli CoLL SmDm".split(
+  "avcC hvcC dvcC dvvC av1C vpcC esds dOps dfLa alac dac3 dec3 btrt pasp colr clap fiel gama chan wave mdcv clli CoLL SmDm dapa damr chnl".split(
     " ",
   ),
 );
+/** The configuration and channel layout of spatial audio, which are read only there. */
+const SPATIAL_ONLY = new Set(["dapa", "chnl"]);
 const DATA_REFERENCES = new Set(["alis", "url ", "urn "]);
 /** Kept sample groups and the size of each `sgpd` entry; `alst` entries vary (sst-vp5y). */
 const SAMPLE_GROUPS = new Map<string, number | undefined>([
@@ -268,6 +284,11 @@ const FIXED_FIELDS: Record<string, number> = {
   nmhd: 4,
   gmin: 16,
   trep: 8,
+  // AMR: vendor, decoder version, mode set, mode change period and frames per sample.
+  damr: 9,
+  sthd: 4,
+  // The end of a QuickTime list holds nothing.
+  "\0\0\0\0": 0,
 };
 /** H.264 parameter sets (SPS, PPS, SPS extension) and HEVC ones (VPS, SPS, PPS, SEI). */
 const HEVC_CONFIG_NALS = new Set([32, 33, 34, 39, 40]);
@@ -283,11 +304,12 @@ const ALLOWED: Record<string, ReadonlySet<string>> = Object.fromEntries(
     "": "ftyp styp moov mdat moof mfra sidx free skip wide",
     moov: "mvhd trak mvex",
     mvex: "mehd trex trep",
-    trak: "tkhd edts mdia",
+    trak: "tkhd edts mdia tref",
+    tref: "chap fall",
     edts: "elst",
     mdia: "mdhd hdlr minf",
-    minf: "vmhd smhd nmhd gmhd dinf stbl",
-    gmhd: "gmin tmcd",
+    minf: "vmhd smhd nmhd sthd gmhd dinf stbl",
+    gmhd: "gmin tmcd text",
     dinf: "dref",
     stbl: "stsd stts ctts cslg stss stps stsh sdtp stsc stsz stz2 stco co64 sbgp sgpd saiz saio subs",
     moof: "mfhd traf",
@@ -706,6 +728,11 @@ function definedLength(bytes: Uint8Array, atom: Atom, parent: string): number | 
     }
     case "esds":
       return esDescriptor(bytes, atom).end - atom.payload;
+    case "text":
+      // The display matrix of a QuickTime text track. A sample entry is trimmed in `textTrack`.
+      if (parent !== "gmhd") return undefined;
+      readable(size >= 36);
+      return 36;
     case "tmcd": {
       // A sample entry's tmcd is trimmed through its prefix; this is gmhd's timecode media
       // information. Its tcmi keeps the FullBox header and the fixed text style fields; the
@@ -770,7 +797,7 @@ function layout(bytes: Uint8Array): { roots: Atom[]; atoms: Atom[] } {
       readable(end >= payload && end <= range.end);
       const sample = range.parent === "stsd";
       const allowed = sample
-        ? SAMPLE_FORMATS
+        ? ENTRY_FORMATS
         : SAMPLE_FORMATS.has(range.parent)
           ? CODEC_BOXES
           : ALLOWED[range.parent];
@@ -780,7 +807,10 @@ function layout(bytes: Uint8Array): { roots: Atom[]; atoms: Atom[] } {
         end,
         type,
         children: [],
-        keep: range.keep && !!allowed?.has(type),
+        keep:
+          range.keep &&
+          !!allowed?.has(type) &&
+          (range.parent === "apac" || !SPATIAL_ONLY.has(type)),
         origin: range.origin,
         meta: range.meta,
       };
@@ -832,7 +862,7 @@ function layout(bytes: Uint8Array): { roots: Atom[]; atoms: Atom[] } {
         prefix = end - payload >= 8 && typeAt(bytes, payload + 4) === "hdlr" ? 0 : 4;
       } else if (
         CONTAINERS.has(type) ||
-        ["mvex", "mfra", "gmhd", "wave", "meco", "sinf", "schi"].includes(type)
+        ["mvex", "mfra", "gmhd", "wave", "tref", "meco", "sinf", "schi"].includes(type)
       ) {
         prefix = 0;
       }
@@ -864,9 +894,20 @@ interface Track {
   remove: boolean;
   descriptions: number;
 }
+/** What a person may miss in the copy without the location, and why it isn't there. */
+export interface LeftOut {
+  what: "subtitles" | "captions" | "chapters" | "chapter pictures";
+  why: "position" | "unreadable";
+}
 
-/** Records the track's sample extents and returns its sample count. */
-function staticSamples(bytes: Uint8Array, table: Atom, track: Track, ranges: DataRange[]): number {
+/** Records the track's sample extents, and each sample's own in `each`; returns their count. */
+function staticSamples(
+  bytes: Uint8Array,
+  table: Atom,
+  track: Track,
+  ranges: DataRange[],
+  each?: Uint8Array[],
+): number {
   const sizes = one(table, "stsz", "stz2");
   const sizeReader = cursor(bytes, sizes);
   readable(sizeReader.uint(4) === 0);
@@ -918,13 +959,18 @@ function staticSamples(bytes: Uint8Array, table: Atom, track: Track, ranges: Dat
     let length = fixed * samples;
     if (!fixed)
       for (let index = 0; index < samples; index++) {
+        const before = length;
         if (field === 4) {
           if (used % 2 === 0) packed = sizeReader.uint(1);
           length += used % 2 === 0 ? packed >>> 4 : packed & 15;
         } else length += sizeReader.uint(field / 8);
+        each?.push(bytes.subarray(start + before, start + length));
         used++;
       }
-    else used += samples;
+    else {
+      each?.push(bytes.subarray(start, start + length));
+      used += samples;
+    }
     ranges.push({ start, end: start + length, remove: track.remove });
   }
   readable(used === sampleCount);
@@ -1084,8 +1130,13 @@ function checkEntry(bytes: Uint8Array, entry: Atom) {
     readable(streams.length >= 1);
     const allowed = entry.type === "mp4v" ? VIDEO_OBJECT_TYPES : AUDIO_OBJECT_TYPES;
     // Every esds that stays in the file must describe an allowed stream.
-    for (const stream of streams) if (!allowed.has(objectType(bytes, stream))) refuse(STREAM_TRACK);
+    for (const stream of streams) {
+      const type = objectType(bytes, stream);
+      if (type === VORBIS && entry.type === "mp4a") refuse(FLAC_TRACK);
+      if (!allowed.has(type)) refuse(STREAM_TRACK);
+    }
   }
+  if (entry.type === "apac") checkSpatial(bytes, entry);
   if (entry.type === "fLaC") {
     // Only the 34-byte STREAMINFO block may be present: tags and pictures live in other blocks.
     const boxes = entry.children.filter((child) => child.type === "dfLa");
@@ -1098,13 +1149,51 @@ function checkEntry(bytes: Uint8Array, entry: Atom) {
     if (box.end - box.payload !== 42 || header >>> 24 !== 0x80) refuse(FLAC_TRACK);
   }
 }
+/** What can be read as words among other bytes, also where each letter takes two. */
+function wordsIn(bytes: Uint8Array): string {
+  const text = new TextDecoder("latin1").decode(bytes.filter((byte) => byte !== 0));
+  return (text.match(/[ -~]{8,}/g) ?? []).join("\n");
+}
+/** The boxes that a spatial audio entry is known to have; the configuration can be in `wave`. */
+const SPATIAL_BOXES = new Set(["dapa", "chan", "chnl", "btrt", "wave", "frma", "\0\0\0\0"]);
 /**
- * Decide a retained track's fate. Only timed-metadata tracks may be dropped; a track whose loss
- * would change what the video is (audio, subtitles, chapters, unknown kinds) refuses instead.
+ * Apple's spatial audio (APAC) is kept as it is. Its configuration has no public layout, so a box
+ * that isn't known, one too large to be a configuration or one with a position in it refuses. The
+ * boxes with fields of their own keep only those.
  */
-function trackIsRemoved(bytes: Uint8Array, handler: string, descriptions: Atom[]): boolean {
+function checkSpatial(bytes: Uint8Array, entry: Atom) {
+  const boxes = [...entry.children, ...entry.children.flatMap((child) => child.children)];
+  readable(boxes.filter(({ type }) => type === "dapa").length === 1);
+  for (const box of boxes) {
+    if (!SPATIAL_BOXES.has(box.type)) refuse(refusal("a spatial audio track with extra details"));
+    const body = bytes.subarray(box.payload, box.end);
+    if (
+      box.type !== "wave" &&
+      box.type !== "\0\0\0\0" &&
+      (body.length > 65_536 || tellsPosition(wordsIn(body)))
+    )
+      refuse(refusal("a spatial audio track with extra details"));
+    // Nothing in here was dropped, so nothing is missing for the decoder.
+    box.keep = true;
+    box.defined ??= definedLength(bytes, box, "wave");
+  }
+}
+/**
+ * Decide a retained track's fate. Only timed-metadata tracks and the pictures of chapters may be
+ * dropped; a track whose loss would change what the video is (audio, unknown kinds) refuses
+ * instead. Subtitles and chapters are decided by what they say, in `textTrack`.
+ */
+function trackIsRemoved(
+  bytes: Uint8Array,
+  handler: string,
+  descriptions: Atom[],
+  chapters: boolean,
+): boolean {
   const formats = descriptions.map((entry) => entry.type);
   if (!formats.length) refuse(refusal("a track with no sample description"));
+  // The pictures that a player shows beside the chapters: each could hold a location of its own.
+  if (chapters && handler === "vide" && formats.every((format) => JPEG_FORMATS.has(format)))
+    return true;
   if (TIMED_METADATA_HANDLERS.has(handler)) {
     // Removing is the private direction, so vendor telemetry formats this list does not name
     // (action cameras, drones) are dropped too. Only an entry that claims to be picture, sound
@@ -1123,17 +1212,79 @@ function trackIsRemoved(bytes: Uint8Array, handler: string, descriptions: Atom[]
     const kind = handler === "soun" ? "audio" : handler === "vide" ? "video" : "timecode";
     refuse(refusal(`a ${kind} track in a format`));
   }
-  return refuse(
-    refusal(
-      TEXT_HANDLERS.has(handler) ? "a subtitle, caption or chapter track" : "a track of a kind",
-    ),
+  return refuse(refusal("a track of a kind"));
+}
+/**
+ * Whether a subtitle or chapter track can stay as it is: every byte of it was read, and it tells no
+ * position. Otherwise why not.
+ */
+function textTrack(
+  bytes: Uint8Array,
+  descriptions: Atom[],
+  samples: readonly Uint8Array[],
+  fragments: boolean,
+): LeftOut["why"] | undefined {
+  // The texts of a movie in fragments are in many places; those are not looked through.
+  if (fragments) return "unreadable";
+  const problem = textTrackProblem(
+    descriptions.map((entry) => ({
+      format: entry.type,
+      payload: bytes.subarray(entry.payload, entry.end),
+    })),
+    samples,
   );
+  // QuickTime's entry: what is reserved, and what follows the name of the font.
+  if (!problem)
+    for (const entry of descriptions)
+      if (entry.type === "text" && !isStyledText(bytes, entry)) {
+        entry.defined = Math.min(
+          entry.end - entry.payload,
+          52 + (bytes.subarray(entry.payload, entry.end)[51] ?? 0),
+        );
+        entry.zero = [
+          [entry.payload + 30, entry.payload + 38],
+          [entry.payload + 42, entry.payload + 45],
+        ];
+      }
+  return problem;
+}
+/** FFmpeg writes a `text` entry like `tx3g`, with a font table, rather than like QuickTime. */
+const isStyledText = (bytes: Uint8Array, entry: Atom) =>
+  entry.end - entry.payload >= 46 && typeAt(bytes, entry.payload + 42) === "ftab";
+/** The tracks that others name as their chapters. */
+function chapterTracks(bytes: Uint8Array, atoms: readonly Atom[]): Set<number> {
+  const ids = new Set<number>();
+  for (const atom of atoms)
+    if (atom.type === "chap") for (const id of references(bytes, atom)) ids.add(id);
+  return ids;
+}
+function references(bytes: Uint8Array, atom: Atom): number[] {
+  const reader = cursor(bytes, atom);
+  const ids: number[] = [];
+  while (reader.position < reader.end) ids.push(reader.uint(4));
+  return ids;
+}
+/** A reference stays only when it names nothing but tracks that stay. */
+function checkReferences(bytes: Uint8Array, atoms: readonly Atom[], tracks: Map<number, Track>) {
+  for (const atom of atoms) {
+    if (atom.type !== "tref" || !atom.keep) continue;
+    for (const child of atom.children)
+      child.keep &&= references(bytes, child).every((id) => tracks.get(id)?.remove === false);
+    if (!atom.children.some(({ keep }) => keep)) atom.keep = false;
+  }
 }
 
-/** Validate all references first; refusal never changes the caller's single buffer. */
-export function stripVideoLocation(
-  input: Uint8Array<ArrayBuffer> | ArrayBuffer,
-): Uint8Array<ArrayBuffer> {
+/** `removeVideoLocation` for a caller that doesn't say what was left out. */
+export const stripVideoLocation = (input: Uint8Array<ArrayBuffer> | ArrayBuffer) =>
+  removeVideoLocation(input).bytes;
+/**
+ * Validate all references first; refusal never changes the caller's single buffer. `leftOut` is
+ * what the person would miss: telemetry goes without a word, as the location itself does.
+ */
+export function removeVideoLocation(input: Uint8Array<ArrayBuffer> | ArrayBuffer): {
+  bytes: Uint8Array<ArrayBuffer>;
+  leftOut: LeftOut[];
+} {
   const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
   const { roots, atoms } = layout(bytes);
   const mdats = roots.filter((atom) => atom.type === "mdat");
@@ -1141,7 +1292,14 @@ export function stripVideoLocation(
   const erase: DataRange[] = [];
   const tracks = new Map<number, Track>();
   const defaults = new Map<number, number>();
+  const leftOut: LeftOut[] = [];
+  const chapters = chapterTracks(bytes, atoms);
+  let pictures = false;
+  const fragments = atoms.some(({ type }) => type === "moof" || type === "mvex");
   for (const atom of atoms) {
+    // A list of chapters beside the tracks. Players that need it read the track where there is one.
+    if (atom.type === "chpl" && !chapters.size)
+      leftOut.push({ what: "chapters", why: "unreadable" });
     if (atom.type === "iloc") itemExtents(bytes, atom, erase);
     if (atom.type === "trex") {
       const reader = cursor(bytes, atom);
@@ -1171,18 +1329,40 @@ export function stripVideoLocation(
     handler.uint(4);
     const table = one(one(mdia, "minf"), "stbl");
     const descriptions = one(table, "stsd").children;
-    const remove = !atom.keep || trackIsRemoved(bytes, handlerType, descriptions);
+    const subtitles = atom.keep && TEXT_HANDLERS.has(handlerType);
+    const remove =
+      !atom.keep ||
+      (!subtitles && trackIsRemoved(bytes, handlerType, descriptions, chapters.has(id)));
     const track = { remove, descriptions: descriptions.length };
     tracks.set(id, track);
-    const samples = staticSamples(bytes, table, track, ranges);
+    const first = ranges.length;
+    const texts: Uint8Array[] = [];
+    const samples = staticSamples(bytes, table, track, ranges, subtitles ? texts : undefined);
+    if (subtitles) {
+      const why = textTrack(bytes, descriptions, texts, fragments);
+      if (why) {
+        track.remove = true;
+        for (const range of ranges.slice(first)) range.remove = true;
+        const captions = handlerType === "clcp" || handlerType === "cc  ";
+        leftOut.push({
+          what: chapters.has(id) ? "chapters" : captions ? "captions" : "subtitles",
+          why,
+        });
+      }
+    } else if (remove && atom.keep && descriptions.some(({ type }) => JPEG_FORMATS.has(type)))
+      leftOut.push({ what: "chapter pictures", why: "unreadable" });
     // sdtp holds one flags byte per sample after its FullBox header: bytes past them are not kept.
     for (const flags of table.children)
       if (flags.type === "sdtp") {
         readable(flags.end - flags.payload >= 4);
         flags.defined = Math.min(flags.end - flags.payload, 4 + samples);
       }
-    if (remove) atom.keep = false;
+    if (track.remove) atom.keep = false;
+    else pictures ||= handlerType === "vide";
   }
+  // The video itself is never taken for the pictures of its chapters.
+  if (!pictures && leftOut.some(({ what }) => what === "chapter pictures")) refuse(JPEG_TRACK);
+  checkReferences(bytes, atoms, tracks);
   for (const atom of atoms)
     if (atom.type === "moof") fragmentSamples(bytes, atom, tracks, defaults, ranges);
   // Sorted extents allow linear validation against mdat and reject aliasing of samples.
@@ -1258,13 +1438,15 @@ export function stripVideoLocation(
       bytes.fill(0, atom.payload + 42, atom.payload + 74);
     if (atom.keep) for (const [from, to] of atom.zero ?? []) bytes.fill(0, from, to);
   }
-  return bytes;
+  return { bytes, leftOut };
 }
 
 /** An MP4/MOV's metadata and, when location was to be removed, the stripped copy. */
 export interface MovieReading {
   metadata: VideoMetadata;
   stripped?: Blob;
+  /** What went with the location. */
+  leftOut?: LeftOut[];
 }
 
 /**
@@ -1275,5 +1457,6 @@ export async function readMovie(original: Blob, strip: boolean): Promise<MovieRe
   const bytes = new Uint8Array(await original.arrayBuffer());
   const metadata = readVideoMetadata(bytes);
   if (!strip) return { metadata };
-  return { metadata, stripped: new Blob([stripVideoLocation(bytes)], { type: original.type }) };
+  const { bytes: stripped, leftOut } = removeVideoLocation(bytes);
+  return { metadata, stripped: new Blob([stripped], { type: original.type }), leftOut };
 }

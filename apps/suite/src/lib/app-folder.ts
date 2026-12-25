@@ -13,7 +13,7 @@ import { PrivateContainerError } from "./private-container-error";
  */
 const FOLDERS: Record<
   "mail" | "contacts" | "notes" | "docs" | "sheets" | "slides" | "whiteboard" | "chat",
-  { path: string; name: string; strict?: boolean; exposes?: string }
+  { path: string; name: string; strict?: boolean; exposes?: string; exposesInside?: string }
 > = {
   mail: { path: "mail/", name: "Mail", strict: true },
   contacts: { path: "contacts/", name: "Contacts", strict: true },
@@ -22,8 +22,14 @@ const FOLDERS: Record<
   sheets: { path: "sheets/", name: "Sheets" },
   slides: { path: "slides/", name: "Slides" },
   whiteboard: { path: "whiteboards/", name: "Whiteboard" },
-  // Each room has its own access rules; only the list of rooms relies on the folder's.
-  chat: { path: "chat/", name: "Chat", exposes: "including the list of rooms you're in" },
+  // Each room has its own access rules. Under WAC they replace the folder's, so only the list of
+  // rooms relies on those; under ACP the folder's reach every room as well.
+  chat: {
+    path: "chat/",
+    name: "Chat",
+    exposes: "including the list of rooms you're in",
+    exposesInside: "including the conversations in it",
+  },
 };
 export type FolderApp = keyof typeof FOLDERS;
 export const hasAppFolder = (app: string): app is FolderApp => Object.hasOwn(FOLDERS, app);
@@ -96,7 +102,13 @@ const CREATION_UNSUPPORTED = new Set([400, 405, 415, 501]);
  * who can read the folder or deletes it. A check that failed is made again before the next save.
  */
 export function appFolder(owner: ContainerOwner, app: FolderApp, at?: string) {
-  const { path, name, strict = false, exposes = "and what you save there" } = FOLDERS[app];
+  const {
+    path,
+    name,
+    strict = false,
+    exposes = "and what you save there",
+    exposesInside = exposes,
+  } = FOLDERS[app];
   const url = at ?? new URL(path, owner.storageUrl).href;
   let states = sessions.get(owner.fetch);
   if (!states) {
@@ -197,8 +209,9 @@ export function appFolder(owner: ContainerOwner, app: FolderApp, at?: string) {
       globalThis.localStorage,
     );
   async function notify(value: Exclude<Access, { state: "private" }>): Promise<void> {
-    // The answer stands only for the same readers of the same folder.
-    const question = `${url} ${value.state === "wider" ? value.readers : "unknown"}`;
+    const shown = value.state === "wider" && value.inside ? exposesInside : exposes;
+    // The answer stands only for the same readers of the same things in the same folder.
+    const question = `${url} ${value.state === "wider" ? value.readers : "unknown"}${shown === exposes ? "" : " inside"}`;
     let kept: ReturnType<typeof answered> | undefined;
     try {
       kept = answered();
@@ -234,7 +247,7 @@ export function appFolder(owner: ContainerOwner, app: FolderApp, at?: string) {
     toast.warning(
       refused
         ? `${WHO[value.readers]} your ${name} folder, so ${name} won't save anything there until it's private.`
-        : `${WHO[value.readers]} your ${name} folder, ${exposes}.`,
+        : `${WHO[value.readers]} your ${name} folder, ${shown}.`,
       {
         id,
         duration: Number.POSITIVE_INFINITY,
@@ -298,6 +311,17 @@ export function appFolder(owner: ContainerOwner, app: FolderApp, at?: string) {
             ? `Couldn't check who can read your ${name} folder, so nothing was saved. Try again.`
             : undefined,
       );
+    },
+    /**
+     * Give the owner alone access to these of the app's folders, after the app has asked about
+     * them itself. Who can open them afterwards is for the app to look at again.
+     */
+    async seal(folders: readonly string[]): Promise<void> {
+      const checks = await access();
+      for (const folder of folders) await checks.makePrivate(owner, folder);
+      state.access = undefined;
+      clearTimeout(state.raising);
+      if (state.notice) (await notices()).toast.dismiss(state.notice);
     },
     /** The answer that created the folder, once. */
     takeCreated(): Response | undefined {

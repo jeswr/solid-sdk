@@ -3,7 +3,7 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { safeHttpIri } from "@jeswr/rdf-serialize";
-import { type Deck, decodeDeck } from "@jeswr/solid-slides";
+import { type Deck, decodeDeck, type Slide } from "@jeswr/solid-slides";
 import { Button, EmptyState, IconButton, toast } from "@jeswr/suite-ui";
 import {
   ArrowLeft,
@@ -14,16 +14,29 @@ import {
   Pause,
   Play,
   RotateCcw,
+  Wand,
   X,
 } from "lucide-react";
-import { type CSSProperties, useCallback, useEffect, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  type PointerEvent,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import { SLIDE_WIDTH, slideHeight } from "../lib/design";
 import {
   elapsedTime,
   isPresenterCommand,
-  keepsKey,
+  type LaserPoint,
+  laserAt,
+  placeOf,
   presentationStep,
+  presentingKey,
+  readLaser,
+  slideNumberKeys,
   startingSlide,
   swipeStep,
   visibleSlides,
@@ -41,6 +54,88 @@ interface Shown {
   started: number;
   black: boolean;
 }
+/** The red dot that shows the audience where to look. */
+function LaserDot({ at }: { at: LaserPoint | null }) {
+  return (
+    at && (
+      <span
+        className="sld-laser"
+        aria-hidden="true"
+        style={{ left: `${at.x * 100}%`, top: `${at.y * 100}%` }}
+      />
+    )
+  );
+}
+/** How long one slide takes to give way to the next: `--sld-turn` in slides.css. */
+const TURN_MS = 450;
+/** The slide shown, and for a moment the one before it, underneath, while the new one moves in. */
+function Turning({ slide, index, deck }: { slide: Slide; index: number; deck: Deck }) {
+  const [now, setNow] = useState({ slide, index });
+  const [before, setBefore] = useState<typeof now>();
+  if (slide.id !== now.slide.id) {
+    const moves = deck.transition && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+    setBefore(moves ? now : undefined);
+    setNow({ slide, index });
+  }
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another slide starts the time again.
+  useEffect(() => {
+    if (!before) return;
+    const timer = setTimeout(() => setBefore(undefined), TURN_MS);
+    return () => clearTimeout(timer);
+  }, [before, slide.id]);
+  return (
+    <>
+      {before && before.slide.id !== slide.id && (
+        <div key={before.slide.id} className="sld-turned" aria-hidden="true" inert>
+          <SlideCanvas slide={before.slide} deck={deck} />
+        </div>
+      )}
+      <div
+        key={slide.id}
+        data-turn={before && deck.transition}
+        data-back={(before && before.index > index) || undefined}
+      >
+        <SlideCanvas slide={slide} deck={deck} />
+      </div>
+    </>
+  );
+}
+const laserOn = (event: PointerEvent<HTMLElement>) =>
+  laserAt(event.currentTarget.getBoundingClientRect(), event);
+/** Says which slide is shown, and goes to any other. */
+function SlidePicker({
+  slides,
+  index,
+  onChoose,
+}: {
+  slides: readonly Slide[];
+  index: number;
+  onChoose: (key: string) => void;
+}) {
+  if (!slides.length) return null;
+  return (
+    <span className="sld-picker">
+      <span aria-hidden="true">
+        {index + 1} / {slides.length}
+      </span>
+      <select
+        aria-label="Go to slide"
+        value={index}
+        onChange={(event) => {
+          onChoose(`#${Number(event.target.value) + 1}`);
+          // The next key moves through the slides again, not through this list.
+          event.target.blur();
+        }}
+      >
+        {slides.map((slide, at) => (
+          <option key={slide.id} value={at}>
+            {`${at + 1}. ${slide.title?.trim() || "Untitled"}`}
+          </option>
+        ))}
+      </select>
+    </span>
+  );
+}
 export function Presenter({
   deck,
   url,
@@ -56,10 +151,26 @@ export function Presenter({
   onClose: (slide: string | undefined) => void;
 }) {
   const slides = visibleSlides(deck.slides);
-  const [index, setIndex] = useState(() => startingSlide(deck.slides, from));
+  const [at, setAt] = useState(() => {
+    const index = startingSlide(deck.slides, from);
+    return { id: slides[index]?.id, order: slides.map(({ id }) => id) };
+  });
+  // Someone else may change the slides meanwhile; the audience keeps seeing the same one.
+  const index = placeOf(slides, at);
+  if (
+    slides.length &&
+    (at.id !== slides[index]?.id || at.order.join() !== slides.map(({ id }) => id).join())
+  )
+    setAt({ id: slides[index]?.id, order: slides.map(({ id }) => id) });
   const [black, setBlack] = useState(false);
   const [idle, setIdle] = useState(false);
   const [full, setFull] = useState(false);
+  const [laser, setLaser] = useState(false);
+  const [dot, setDot] = useState<LaserPoint | null>(null);
+  const toggleLaser = useCallback(() => {
+    setLaser((on) => !on);
+    setDot(null);
+  }, []);
   const [started] = useState(() => Date.now());
   const channel = useRef<BroadcastChannel | null>(null);
   const latest = useRef<Shown>({ deck, url, index, started, black });
@@ -75,13 +186,14 @@ export function Presenter({
   const press = useCallback(
     (key: string): boolean => {
       const { deck, index } = latest.current;
-      const next = presentationStep(key, index, visibleSlides(deck.slides).length);
+      const slides = visibleSlides(deck.slides);
+      const next = presentationStep(key, index, slides.length);
       if (next === undefined) return false;
       if (next === "exit") close();
       else if (next === "black") setBlack((on) => !on);
       else {
         setBlack(false);
-        setIndex(next);
+        setAt(({ order }) => ({ id: slides[next]?.id, order }));
       }
       return true;
     },
@@ -111,6 +223,8 @@ export function Presenter({
     transport.onmessage = ({ data }: MessageEvent<unknown>) => {
       if (data === "ready") transport.postMessage(JSON.stringify(latest.current));
       if (isPresenterCommand(data)) press(data.key);
+      const point = readLaser(data);
+      if (point !== undefined) setDot(point);
     };
     return () => {
       transport.postMessage("ended");
@@ -131,16 +245,25 @@ export function Presenter({
     void done?.catch(() => toast.error("Full screen isn't available in this browser."));
   }, []);
   useEffect(() => {
+    const numbered = slideNumberKeys();
     const keyboard = (event: KeyboardEvent) => {
-      if (event.ctrlKey || event.metaKey || event.altKey || keepsKey(event.key, event.target))
-        return;
-      if (event.key === "f" || event.key === "F") toggleFull();
-      else if (!press(event.key)) return;
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      const key = presentingKey(numbered, event);
+      if (key === undefined) return;
+      if (key === "f" || key === "F") toggleFull();
+      else if (key === "l" || key === "L") toggleLaser();
+      else if (!press(key)) return;
       event.preventDefault();
     };
+    // Pressing something else forgets a number typed before.
+    const forget = () => void numbered("");
     addEventListener("keydown", keyboard);
-    return () => removeEventListener("keydown", keyboard);
-  }, [press, toggleFull]);
+    addEventListener("pointerdown", forget);
+    return () => {
+      removeEventListener("keydown", keyboard);
+      removeEventListener("pointerdown", forget);
+    };
+  }, [press, toggleFull, toggleLaser]);
   useEffect(() => {
     let entered = Boolean(document.fullscreenElement);
     setFull(entered);
@@ -173,6 +296,7 @@ export function Presenter({
       ref={stage}
       className="sld-present"
       data-idle={idle || undefined}
+      data-laser={laser || undefined}
       tabIndex={-1}
       role="dialog"
       aria-modal="true"
@@ -181,9 +305,10 @@ export function Presenter({
       onPointerMove={stir}
       onFocus={stir}
       onPointerDown={(event) => {
-        swiped.current = false;
+        // With the laser on, a finger points: it neither turns the page nor taps to the next slide.
+        swiped.current = laser && event.pointerType === "touch";
         touch.current =
-          event.pointerType === "touch" ? { x: event.clientX, y: event.clientY } : null;
+          event.pointerType === "touch" && !laser ? { x: event.clientX, y: event.clientY } : null;
       }}
       onPointerUp={(event) => {
         const from = touch.current;
@@ -207,8 +332,19 @@ export function Presenter({
       }}
     >
       {slide ? (
-        <div className="sld-present-slide" hidden={black}>
-          <SlideCanvas slide={slide} deck={deck} />
+        <div
+          className="sld-present-slide"
+          hidden={black}
+          {...(laser
+            ? {
+                onPointerDown: (event) => setDot(laserOn(event)),
+                onPointerMove: (event) => setDot(laserOn(event)),
+                onPointerLeave: () => setDot(null),
+              }
+            : {})}
+        >
+          <Turning slide={slide} index={index} deck={deck} />
+          <LaserDot at={dot} />
         </div>
       ) : (
         <EmptyState
@@ -225,14 +361,11 @@ export function Presenter({
         >
           <ArrowLeft aria-hidden="true" size={20} />
         </IconButton>
-        <span role="status">
-          {black && <span className="sr-only">Screen is black. </span>}
-          <span className="sr-only">Slide </span>
-          {slides.length ? index + 1 : 0}
-          <span aria-hidden="true"> / </span>
-          <span className="sr-only"> of </span>
-          {slides.length}
+        <span role="status" className="sr-only">
+          {black && "Screen is black. "}
+          Slide {slides.length ? index + 1 : 0} of {slides.length}
         </span>
+        <SlidePicker slides={slides} index={index} onChoose={press} />
         <IconButton
           label="Next slide"
           variant="ghost"
@@ -248,6 +381,14 @@ export function Presenter({
           onClick={() => press("b")}
         >
           <Moon aria-hidden="true" size={18} />
+        </IconButton>
+        <IconButton
+          label="Laser pointer (L)"
+          variant="ghost"
+          aria-pressed={laser}
+          onClick={toggleLaser}
+        >
+          <Wand aria-hidden="true" size={18} />
         </IconButton>
         {document.fullscreenEnabled && (
           <IconButton
@@ -337,8 +478,18 @@ function Timer({ started }: { started: number }) {
 export function PresenterWindow({ channelId }: { channelId: string }) {
   const [shown, setShown] = useState<Shown>();
   const [ended, setEnded] = useState(false);
+  const [laser, setLaser] = useState(false);
+  const [dot, setDot] = useState<LaserPoint | null>(null);
   const channel = useRef<BroadcastChannel | null>(null);
   const send = (key: string) => channel.current?.postMessage({ key });
+  const point = useCallback((at: LaserPoint | null) => {
+    setDot(at);
+    channel.current?.postMessage({ laser: at });
+  }, []);
+  const toggleLaser = useCallback(() => {
+    setLaser((on) => !on);
+    point(null);
+  }, [point]);
   useEffect(() => {
     if (typeof BroadcastChannel === "undefined") return;
     const transport = new BroadcastChannel(`solid-slides:${channelId}`);
@@ -348,25 +499,26 @@ export function PresenterWindow({ channelId }: { channelId: string }) {
       else if (typeof data === "string") setShown((before) => readShown(data) ?? before);
     };
     transport.postMessage("ready");
+    const numbered = slideNumberKeys();
     const keyboard = (event: KeyboardEvent) => {
-      if (
-        event.ctrlKey ||
-        event.metaKey ||
-        event.altKey ||
-        !isPresenterCommand({ key: event.key }) ||
-        keepsKey(event.key, event.target)
-      )
-        return;
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      const key = presentingKey(numbered, event);
+      if (key === "l" || key === "L") toggleLaser();
+      else if (isPresenterCommand({ key })) transport.postMessage({ key });
+      else return;
       event.preventDefault();
-      transport.postMessage({ key: event.key });
     };
+    // Pressing something else forgets a number typed before.
+    const forget = () => void numbered("");
     addEventListener("keydown", keyboard);
+    addEventListener("pointerdown", forget);
     return () => {
       removeEventListener("keydown", keyboard);
+      removeEventListener("pointerdown", forget);
       transport.close();
       channel.current = null;
     };
-  }, [channelId]);
+  }, [channelId, toggleLaser]);
   if (ended)
     return (
       <main className="sld-presenter-window">
@@ -394,7 +546,22 @@ export function PresenterWindow({ channelId }: { channelId: string }) {
         </header>
         <div className="sld-presenter-grid">
           <section aria-label="Current slide" data-black={shown.black || undefined}>
-            {current && <SlideCanvas slide={current} deck={shown.deck} />}
+            {current && (
+              <div
+                className="sld-presenter-current"
+                data-laser={laser || undefined}
+                {...(laser
+                  ? {
+                      onPointerDown: (event) => point(laserOn(event)),
+                      onPointerMove: (event) => point(laserOn(event)),
+                      onPointerLeave: () => point(null),
+                    }
+                  : {})}
+              >
+                <SlideCanvas slide={current} deck={shown.deck} />
+                <LaserDot at={dot} />
+              </div>
+            )}
           </section>
           <section aria-label="Next slide">
             <h2>Next</h2>
@@ -415,9 +582,10 @@ export function PresenterWindow({ channelId }: { channelId: string }) {
             <ArrowLeft aria-hidden="true" size={18} />
             Previous
           </Button>
-          <span role="status">
+          <span role="status" className="sr-only">
             Slide {slides.length ? shown.index + 1 : 0} of {slides.length}
           </span>
+          <SlidePicker slides={slides} index={shown.index} onChoose={send} />
           <Button disabled={!next} onClick={() => send("ArrowRight")}>
             Next
             <ArrowRight aria-hidden="true" size={18} />
@@ -425,6 +593,10 @@ export function PresenterWindow({ channelId }: { channelId: string }) {
           <Button variant="outline" aria-pressed={shown.black} onClick={() => send("b")}>
             <Moon aria-hidden="true" size={18} />
             Black screen
+          </Button>
+          <Button variant="outline" aria-pressed={laser} onClick={toggleLaser}>
+            <Wand aria-hidden="true" size={18} />
+            Laser pointer
           </Button>
           <Button variant="outline" onClick={() => send("Escape")}>
             End presentation

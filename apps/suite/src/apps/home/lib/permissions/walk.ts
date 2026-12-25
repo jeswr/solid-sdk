@@ -5,9 +5,10 @@
 // ported from apps/access-manager/src/lib/acl.ts (readEffectiveAcl).
 import { RdfFetchError, SUPPORTED_RDF_MEDIA_TYPES } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope } from "@jeswr/guarded-fetch";
+import { containedResources } from "@jeswr/ldp-container";
 import { type EffectivePolicy, type PodImplementation, readAcp, readWac } from "@jeswr/pod-access";
 import type { DatasetCore, Term } from "@rdfjs/types";
-import { AclResource, ContainerDataset } from "@solid/object";
+import { AclResource } from "@solid/object";
 import { DataFactory } from "n3";
 import { classifySubject } from "../model/classify";
 import { type Classification, classificationForClass } from "../model/domains";
@@ -141,6 +142,8 @@ export async function loadPermissions(
   let truncated = false;
   let exhausted = false;
   const failures: PermissionsSnapshot["failures"] = [];
+  /** The places those failures left in doubt: a failure can name a place's rules instead. */
+  const unread = new Set<string>();
   const warnings: NonNullable<PermissionsSnapshot["warnings"]> = [];
   const memo = new Map<string, Promise<Response>>();
   const scoped: typeof globalThis.fetch = async (input, init) => {
@@ -236,6 +239,7 @@ export async function loadPermissions(
     }
     if (seen.has(visit.url)) continue;
     seen.add(visit.url);
+    const failed = failures.length;
     const inspection = await inspect(visit.url);
     let headers = inspection.headers;
     // Content is only needed for classification and discovering children. Its
@@ -249,8 +253,7 @@ export async function loadPermissions(
         if (!classes.get(visit.url)?.dataType && primary)
           classes.set(visit.url, classifySubject(primary, options.webId));
         if (visit.isContainer && !options.resource) {
-          const container = new ContainerDataset(resource.dataset, DataFactory).container;
-          for (const member of container?.contains ?? []) {
+          for (const member of containedResources(resource.dataset, visit.url)) {
             try {
               if (member.termType !== "NamedNode") throw new TypeError("Expected a member IRI");
               const url = assertWithinPodScope(storage, new URL(member.id, visit.url).href);
@@ -379,6 +382,7 @@ export async function loadPermissions(
     } catch (error) {
       fail(endpoint, error);
     }
+    if (failures.length > failed) unread.add(visit.url);
   }
   if (exhausted) {
     const reached = new Set(nodes.map((node) => node.url));
@@ -420,6 +424,9 @@ export async function loadPermissions(
   return {
     ...aggregateHoldings(nodes, {
       webId: options.webId,
+      storage,
+      truncated,
+      unread,
       classify: (url) => classes.get(url),
       // A document's parts are kept beside it, and a workbook is the folder around its index.
       nameOf: (url) =>

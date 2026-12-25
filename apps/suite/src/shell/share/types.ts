@@ -93,7 +93,10 @@ export type ShareErrorCode =
   | "dependents-unavailable"
   | "would-grant";
 export class ShareError extends Error {
-  constructor(public readonly code: ShareErrorCode) {
+  constructor(
+    public readonly code: ShareErrorCode,
+    options?: ErrorOptions,
+  ) {
     super(
       {
         forbidden: "You can't change who has access to this",
@@ -106,6 +109,7 @@ export class ShareError extends Error {
         conflict: "Sharing changed somewhere else. Review the updated access and try again.",
         unsupported: "Not available on this storage",
       }[code],
+      options,
     );
   }
 }

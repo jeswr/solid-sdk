@@ -91,10 +91,15 @@ export const zoneName = (timeZone: string) =>
 export function RecordSheet({
   kind,
   record,
+  name = "",
+  returnTo,
   onClose,
 }: {
   kind: ClinicalKind;
   record?: ClinicalRecord | undefined;
+  /** What a new record starts out called. */
+  name?: string;
+  returnTo?: string | undefined;
   onClose(): void;
 }) {
   const { save, removeRecord, store } = useHealth();
@@ -107,7 +112,7 @@ export function RecordSheet({
   const form = useForm<RecordDraft>({
     resolver: resolverFor(kind, record?.date),
     defaultValues: record ?? {
-      name: "",
+      name,
       dose: "",
       date: diaryDay(new Date()),
       endDate: "",
@@ -152,6 +157,7 @@ export function RecordSheet({
       {...(kind === "medications"
         ? { description: "Copy the details from your prescription or packet." }
         : {})}
+      returnTo={returnTo}
       onClose={onClose}
       unsaved={form.formState.isDirty}
       discard={record ? "Discard your changes?" : `Discard this ${SINGULAR[kind]}?`}

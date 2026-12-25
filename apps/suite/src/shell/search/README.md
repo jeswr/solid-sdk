@@ -12,9 +12,12 @@ registrations do not shadow enabled ones. Unmounting removes registrations.
 `query`, and callbacks for opening a result and the results page. With a scope, that app's
 matches come first and the others follow in an "In other apps" group; the chip removes the
 limit. `SuiteShell` passes no scope for Home and the other apps without items of their own.
-`AppSearch` wraps an app's own search box: it adds the same scope chip, "Search all of Solid
-Suite for …" once something is typed, and the app's own matches when its `search` sets `suggest`
-(Notes and Bookmarks). Apps with a results page of their own keep the search there
+`AppSearch` is an app's own search box, for every app whose frame has a `search`: a combobox that
+lists the app's matches as someone types, with the same scope chip and "Search all of Solid Suite
+for …". Enter without choosing a row still runs the app's own search (`onSubmit` or `action`). An
+app sets `suggest: false` only when search doesn't know its items, and a function when it finds
+them itself in what it has loaded (Money).
+Apps with a results page of their own keep the search there
 (`searchPageHref`); Tasks' is `/tasks/search`. Every results page takes its results from
 `useSearch`. Exported source/result types live in `../lib/search-results.ts` (also
 re-exported by `global-search.tsx`).
@@ -41,9 +44,13 @@ nothing before it, builds a `PodIndex` in memory from the pod's listings and sma
 - at most 600 requests, eight at a time, with the top-level folders taking turns; apps' working
   data (`WORKING_DATA` in `pod-index.ts`) is neither read nor listed;
 - a folder of more than 1,000 entries is taken in part, never dropped;
-- the first 5,000 characters of each item's text are searched;
+- all of an item's text is searched, up to a million characters (some 400 pages), and a result shows
+  the passage that has the most of the words. Long texts are read a piece at a time, with pauses
+  for the page. What a document's earlier versions said is left out;
+- a document of up to 8 MB is read; those over 256 KB may take 48 MB together, and the next check
+  reads the ones that did not fit;
 - a spreadsheet's words are in `workbook.json`, not in RDF, so that file is read with the document
-  that names the spreadsheet (`workbook-text.ts`); one over 2 MB is found by its name only;
+  that names the spreadsheet (`workbook-text.ts`); one over 8 MB is found by its name only;
 - a search waits 400 ms, then answers with what is there and `indexing: true`; `runSearch` asks
   again until the index is ready. `partial: true` means some of the storage was not searched, and
   `emptySearchMessage` and `searchCoverageNote` word both.
@@ -71,6 +78,12 @@ removed unread because it cannot be attributed to an account. With Settings › 
 "Show technical details" on, result rows also show the item's storage address.
 As someone types, the palette lists up to six matching items from the account's search source
 (or its `source` prop) after the matching apps and actions.
+
+<!-- AUTHORED-BY Claude Opus 5.6 -->
+Every search also finds apps and pages of Settings, by name in the person's language or English, or
+by a few everyday words for what they do (`../lib/search-places.ts`): give a new app or section its
+words there. The palette's groups must stay mounted while someone types, because cmdk fails when one
+goes away as the words change.
 
 <!-- AUTHORED-BY Claude Opus 5.6 -->
 An app that has loaded all of its items hands them to search with `useAppSearchItems` (Forms and

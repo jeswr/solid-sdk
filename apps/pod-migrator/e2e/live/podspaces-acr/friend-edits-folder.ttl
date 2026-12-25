@@ -1,0 +1,14 @@
+# AUTHORED-BY Claude Opus 5.6
+# Written by @inrupt/solid-client 4.0.0: a policy for a friend on a folder and everything in it.
+@prefix acp: <http://www.w3.org/ns/solid/acp#>.
+@prefix acl: <http://www.w3.org/ns/auth/acl#>.
+
+<> acp:accessControl <#defaultAccessControl>;
+    acp:memberAccessControl <#defaultMemberAccessControl>.
+<#friend-can-edit-matcher> a acp:Matcher;
+    acp:agent <https://id.inrupt.com/friend>.
+<#friend-can-edit> a acp:Policy;
+    acp:anyOf <#friend-can-edit-matcher>;
+    acp:allow acl:Read, acl:Append, acl:Write.
+<#defaultAccessControl> acp:apply <#friend-can-edit>.
+<#defaultMemberAccessControl> acp:apply <#friend-can-edit>.

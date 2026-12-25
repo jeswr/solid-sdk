@@ -477,7 +477,9 @@ describe("Drive data-safety regressions", () => {
         {
           url: `${entry.url}b`,
           error:
-            mode === "changed" ? { kind: "conflict", status: 412 } : { kind: "missing-validator" },
+            mode === "missing-etag"
+              ? { kind: "missing-validator" }
+              : { kind: "conflict", status: 412 },
         },
       ],
     });
@@ -1049,6 +1051,12 @@ describe("Drive data-safety regressions", () => {
         else await pod.fetch(url, { method: "PUT", body: "unrelated" });
         return response;
       }
+      // Without a version anywhere, not even reading the copy back can confirm it.
+      if (failure === "no-etag" && url === destination && !init?.method) {
+        const response = await pod.fetch(url, init);
+        response.headers.delete("etag");
+        return response;
+      }
       if (failure === "ignored-condition" && url === destination && init?.method === "HEAD")
         return pod.fetch(url, { method: "HEAD" });
       return undefined;
@@ -1396,15 +1404,30 @@ describe("Drive data-safety regressions", () => {
     expect(pod.has(entry.url)).toBe(false);
     expect(await (await client.read(foreign)).text()).toBe("foreign");
   });
-  it.each([
-    undefined,
-    'W/"weak"',
-  ])("refuses destructive operations without a strong source validator (%s)", async (etag) => {
+  it("loses nothing when a weak ETag never matches what the server checks", async () => {
     const { pod, client } = setup(async (url, init) => {
       if (url.startsWith(FROM) && init?.method !== "DELETE" && init?.method !== "PUT") {
         const response = await pod.fetch(url, init);
-        if (etag) response.headers.set("etag", etag);
-        else response.headers.delete("etag");
+        response.headers.set("etag", 'W/"weak"');
+        return response;
+      }
+      return undefined;
+    });
+    await client.move(FROM, TO, { kind: "confirm-move" }).catch(() => undefined);
+    for (const [name, body] of [
+      ["a", "A"],
+      ["b", "B"],
+    ]) {
+      const kept = pod.has(`${TO}${name}`) ? `${TO}${name}` : `${FROM}${name}`;
+      expect(await (await pod.fetch(kept)).text()).toBe(body);
+    }
+  });
+
+  it("refuses destructive operations without any source validator", async () => {
+    const { pod, client } = setup(async (url, init) => {
+      if (url.startsWith(FROM) && init?.method !== "DELETE" && init?.method !== "PUT") {
+        const response = await pod.fetch(url, init);
+        response.headers.delete("etag");
         return response;
       }
       return undefined;
@@ -1424,7 +1447,7 @@ describe("Drive data-safety regressions", () => {
 
   it("retains copied folders and reports a missing destination creation ETag", async () => {
     const { pod, client } = setup(async (url, init) => {
-      if (url === TO && init?.method === "PUT") {
+      if (url === TO && init?.method !== "HEAD") {
         const response = await pod.fetch(url, init);
         response.headers.delete("etag");
         return response;

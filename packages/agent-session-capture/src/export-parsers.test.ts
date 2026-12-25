@@ -3,9 +3,19 @@ import { chatConversationId } from "@jeswr/solid-chat-interop";
 // biome-ignore lint/style/useNodejsImportProtocol: agent imports allow only bare package names or relative paths
 import { readFile } from "fs/promises";
 import { describe, expect, it } from "vitest";
-import { parseChatgptExport, parseClaudeExport } from "./export-parsers.js";
+import {
+  parseChatgptExport as parseChatgpt,
+  parseClaudeExport as parseClaude,
+} from "./export-parsers.js";
 import { MAX_BYTES } from "./io.js";
 import { digest } from "./parsers.js";
+
+// Rows without a source ID are identified by a fingerprint keyed with the owner's secret.
+const identityKey = new Uint8Array(32).fill(7);
+const parseChatgptExport: typeof parseChatgpt = (text, options) =>
+  parseChatgpt(text, { identityKey, ...options });
+const parseClaudeExport: typeof parseClaude = (text, options) =>
+  parseClaude(text, { identityKey, ...options });
 
 const fixture = (provider: string) =>
   readFile(new URL(`./fixtures/${provider}-export.json`, import.meta.url), "utf8");
@@ -298,5 +308,26 @@ describe("bounded export parsers", () => {
       )[0]?.messages[0]?.createdAt,
     ).toBe("1970-01-01T00:00:00.000Z");
     expect(parseClaudeExport(claude({ chat_messages: [{ sender: "human" }] }))).toEqual([]);
+  });
+});
+
+describe("exports whose conversation has no ID", () => {
+  const raw = { mapping: { node: { message: message() } } };
+  const text = JSON.stringify([raw]);
+  const legacy = digest(["chatgpt-export", digest(raw)]);
+  const idOf = (options?: Parameters<typeof parseChatgpt>[1]) =>
+    parseChatgpt(text, options)[0]?.conversationId;
+
+  it("keys the fingerprint with the owner's secret", () => {
+    const id = idOf({ identityKey });
+    expect(id).not.toBe(legacy);
+    expect(idOf({ identityKey })).toBe(id);
+    expect(idOf({ identityKey: new Uint8Array(32).fill(8) })).not.toBe(id);
+    expect(() => idOf()).toThrow("identity key");
+  });
+
+  it("keeps the ID of a conversation this device already imported", () => {
+    expect(idOf({ identityKey, isImported: (id) => id === legacy })).toBe(legacy);
+    expect(idOf({ identityKey, isImported: () => false })).not.toBe(legacy);
   });
 });

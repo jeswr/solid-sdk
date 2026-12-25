@@ -15,6 +15,19 @@ export type JsonValue =
   | readonly JsonValue[];
 
 /**
+ * A claim value with an explicit datatype, spelt as a JSON-LD value object, for example
+ * `{ "@value": "1990-04-01", "@type": "http://www.w3.org/2001/XMLSchema#date" }`. The datatype is
+ * a full IRI (a prefixed name such as `xsd:date` is refused) and the value its lexical form. The
+ * XSD types string, anyURI, boolean, integer, nonNegativeInteger, positiveInteger, decimal,
+ * double, float, date, dateTime, time, gYear, gYearMonth and duration are accepted and checked;
+ * other XSD and all `rdf:` datatypes are refused. Other http(s) datatypes are signed unchecked.
+ */
+export type TypedLiteral = {
+  readonly "@value": string;
+  readonly "@type": string;
+};
+
+/**
  * A structured W3C Verifiable Credential 2.0 (the UNSIGNED claim graph — the
  * `proof` is added by {@link issue} / a {@link ProofSuite}). Fields mirror VCDM
  * 2.0; `validFrom`/`validUntil` are the 2.0 names (not 1.1's
@@ -101,7 +114,10 @@ export interface RelatedResource {
 export interface CredentialSubject {
   /** The subject IRI (`@id`). Optional — a bearer/anonymous subject has none. */
   readonly id?: string;
-  /** Arbitrary RDF-mappable claims about the subject. */
+  /**
+   * Arbitrary RDF-mappable claims about the subject. A string is a plain literal (or an IRI when
+   * it looks like one); use a {@link TypedLiteral} for a date or any other datatyped value.
+   */
   readonly [claim: string]: JsonValue | undefined;
 }
 
@@ -163,6 +179,10 @@ export interface DataIntegrityProof {
   readonly proofPurpose: string;
   /** When the proof was created (ISO-8601 dateTime). */
   readonly created?: string;
+  /** The verifier's one-time value (on a presentation's proof). Signed. */
+  readonly challenge?: string;
+  /** The verifier the proof is for (on a presentation's proof). Signed. */
+  readonly domain?: string;
   /** The multibase-encoded signature octets. */
   readonly proofValue: string;
 }
@@ -179,7 +199,7 @@ export interface Presentation {
   readonly id?: string;
   /** Presentation type(s) beyond `VerifiablePresentation`. */
   readonly type?: readonly string[];
-  /** The presenting party — a WebID/DID (optional for a holder-less presentation). */
+  /** The presenting party — a WebID/DID. `signPresentation` and `verifyPresentation` need it. */
   readonly holder?: string;
   /** The credentials being presented. */
   readonly verifiableCredential: readonly VerifiableCredential[];

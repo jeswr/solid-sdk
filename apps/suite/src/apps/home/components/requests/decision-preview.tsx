@@ -13,6 +13,8 @@ import { Button } from "@jeswr/suite-ui";
 import { useEffect, useId, useRef } from "react";
 import { relativePath } from "../../lib/permissions/view";
 import { PREVIEW_CHANGED, targetRoleText } from "../../lib/requests/model";
+import { sharedPictures } from "../../lib/requests/pictures";
+import { SharedPictures } from "./shared-pictures";
 
 export const PREVIEW_LOADING = "Checking exactly what will be shared…";
 export const PREVIEW_SCOPE = "Only the places listed are shared.";
@@ -20,10 +22,20 @@ export const PREVIEW_SCOPE = "Only the places listed are shared.";
 export const PREVIEW_FOLDER_SCOPE =
   "A folder includes everything inside it, including items added later. Only the places listed are shared.";
 
-export function PreviewTargets({ preview, label }: { preview: DecisionPreview; label: string }) {
+export function PreviewTargets({
+  preview,
+  label,
+  except = [],
+}: {
+  preview: DecisionPreview;
+  label: string;
+  /** Places the sheet shows elsewhere already. */
+  except?: readonly string[];
+}) {
+  const targets = preview.targets.filter(({ url }) => !except.includes(url));
   return (
     <ul className="hm-request-targets" aria-label={label}>
-      {preview.targets.map((target) => (
+      {targets.map((target) => (
         <li key={target.url}>
           <span className="hm-request-target">{relativePath(target.url, preview.storage)}</span>
           <span className="hm-request-muted">{targetRoleText(target.role)}</span>
@@ -42,9 +54,39 @@ export interface PreviewPanelProps {
   onRetry?: (() => void) | undefined;
   /** The preview the owner confirmed before `decide` found the access had changed. */
   previous?: DecisionPreview | undefined;
+  /** The one file or folder asked for: only what its app shares with it is shown. */
+  asked?: string | undefined;
+  /** Every file or folder the request names. Pictures its app adds to them are shown. */
+  requested?: readonly string[] | undefined;
+}
+/** The other files that approving covers: pictures to see, and the rest for whoever wants to know. */
+function AlsoShared({ preview, asked }: { preview: DecisionPreview; asked: string }) {
+  const shown = [asked, ...sharedPictures(preview.targets, [asked])];
+  const others = preview.targets.filter(({ url }) => !shown.includes(url)).length;
+  return (
+    <>
+      <SharedPictures preview={preview} requested={[asked]} />
+      {others > 0 && (
+        <details className="hm-request-also">
+          <summary>
+            Also shares {others} {others === 1 ? "part" : "parts"} needed to open it
+          </summary>
+          <PreviewTargets preview={preview} label="Also shared" except={shown} />
+        </details>
+      )}
+    </>
+  );
 }
 
-export function PreviewPanel({ title, preview, error, onRetry, previous }: PreviewPanelProps) {
+export function PreviewPanel({
+  title,
+  preview,
+  error,
+  onRetry,
+  previous,
+  asked,
+  requested,
+}: PreviewPanelProps) {
   const headingId = useId();
   const changed = useRef<HTMLDivElement>(null);
   // The button that was pressed is disabled while the new preview loads: put focus on what
@@ -52,6 +94,7 @@ export function PreviewPanel({ title, preview, error, onRetry, previous }: Previ
   useEffect(() => {
     if (previous) changed.current?.focus();
   }, [previous]);
+  if (asked && preview && !previous) return <AlsoShared preview={preview} asked={asked} />;
   return (
     <section className="hm-request-preview" aria-labelledby={headingId}>
       <h3 id={headingId}>{title}</h3>
@@ -74,6 +117,9 @@ export function PreviewPanel({ title, preview, error, onRetry, previous }: Previ
       {preview ? (
         <>
           <PreviewTargets preview={preview} label={previous ? "Now" : title} />
+          {requested && requested.length > 0 && (
+            <SharedPictures preview={preview} requested={requested} />
+          )}
           <p className="hm-request-muted">
             {preview.targets.some((target) => target.url.endsWith("/"))
               ? PREVIEW_FOLDER_SCOPE

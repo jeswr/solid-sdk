@@ -121,7 +121,14 @@ test('two origins keep their chosen profiles, an ungranted origin stays native, 
 
   const siteC = await context.newPage();
   await siteC.goto(ORIGIN_C);
-  // The ungranted origin's state reply carries no identity.
+  // An ungranted page isn't told anything when it loads, and when it asks for itself the reply
+  // carries no identity.
+  await siteC.evaluate(() =>
+    window.postMessage(
+      { channel: 'solid-browser-ext', dir: 'to-content', type: 'SOLID_GET_STATE' },
+      window.location.origin,
+    ),
+  );
   await expectStateReplies(siteC, null);
   await expect
     .poll(() =>

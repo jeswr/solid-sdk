@@ -28,7 +28,7 @@ export interface ChartSeries {
 }
 const plain = (value: number) => value.toLocaleString(undefined, { maximumFractionDigits: 1 });
 const dayText = (key: string) => shortDay(new Date(`${key}T12:00:00`), new Date());
-type Format = (value: number) => string;
+type Format<T = string> = (value: number) => T;
 function bucketText(
   series: ChartSeries,
   bucket: AggregatedBucket,
@@ -64,10 +64,14 @@ export function TrendChart({
   unit,
   label,
   format = (value) => `${plain(value)} ${unit}`,
+  scale: inUnit = (value) => value,
   weekly = false,
 }: {
   series: ChartSeries[];
+  /** What the axis counts in. */
   unit: string;
+  /** A bucket's value in that unit, when it is kept in another. */
+  scale?: Format<number>;
   label: string;
   /** A value with its unit, for the readout. */
   format?: Format;
@@ -95,12 +99,12 @@ export function TrendChart({
   const keys = [
     ...new Set(series.flatMap((item) => item.buckets.map((bucket) => bucket.key))),
   ].sort();
-  const values = series.flatMap((item) => item.buckets.map((bucket) => bucket.value));
+  const values = series.flatMap((item) => item.buckets.map((bucket) => inUnit(bucket.value)));
   // Totals are bars, which only compare honestly from zero.
   const bars = series.every((item) => item.aggregation === "sum");
   const lowest = Math.min(...values);
   const highest = Math.max(...values);
-  const pad = Math.max((highest - lowest) * 0.15, 1);
+  const pad = Math.max((highest - lowest) * 0.15, unit === "st" || unit === "ft" ? 0.25 : 1);
   const {
     bottom,
     top,
@@ -172,9 +176,9 @@ export function TrendChart({
                   key={bucket.key}
                   className="hlt-chart-bar"
                   x={x(bucket.key) - barWidth / 2}
-                  y={y(bucket.value)}
+                  y={y(inUnit(bucket.value))}
                   width={barWidth}
-                  height={218 - y(bucket.value)}
+                  height={218 - y(inUnit(bucket.value))}
                   rx="2"
                   data-active={tooltipPoint === `${seriesIndex}:${bucket.key}` || undefined}
                   onMouseEnter={() => setTooltip(`${seriesIndex}:${bucket.key}`)}
@@ -189,7 +193,7 @@ export function TrendChart({
                 strokeWidth="2"
                 strokeLinejoin="round"
                 points={item.buckets
-                  .map((bucket) => `${x(bucket.key)},${y(bucket.value)}`)
+                  .map((bucket) => `${x(bucket.key)},${y(inUnit(bucket.value))}`)
                   .join(" ")}
               />
             )}
@@ -201,7 +205,7 @@ export function TrendChart({
                 <circle
                   key={bucket.key}
                   cx={x(bucket.key)}
-                  cy={y(bucket.value)}
+                  cy={y(inUnit(bucket.value))}
                   r={bars || keys.length > 40 ? 3 : 4}
                   fill={bars ? "transparent" : seriesIndex ? "var(--info)" : "var(--app-health)"}
                   tabIndex={selected === pointId ? 0 : -1}
@@ -250,7 +254,7 @@ export function TrendChart({
       </svg>
       <p id={id} className="hlt-chart-tooltip" role="status">
         {tooltip ||
-          `Point at a ${bars ? "bar" : "point"}, or use the arrow keys, to see its value.`}
+          `Tap or point at a ${bars ? "bar" : "point"}, or use the arrow keys, to see its value.`}
       </p>
       {series.length > 1 && (
         <div className="hlt-legend">

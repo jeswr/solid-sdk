@@ -37,20 +37,39 @@ export async function createPlaylist(
   id: string,
   name: string,
   description: string,
+  tracks: readonly string[] = [],
 ): Promise<MusicPlaylist> {
   const url = new URL(`playlists/${encodeURIComponent(id)}.ttl`, musicRoot(storage)).href;
   const dataset = new Store();
   const p = new Playlist(`${url}#it`, dataset).stampType();
   p.title = name.trim();
   p.writeString(`${S}description`, description.trim());
+  if (tracks.length) p.setTracks(tracks);
   const etag = await saveMusic(fetch, storage, url, dataset, { ifNoneMatch: "*" });
-  return { id: p.value, name: p.title, description: description.trim(), tracks: [], etag };
+  return { id: p.value, name: p.title, description: description.trim(), tracks: p.tracks, etag };
 }
 export type PlaylistEdit =
   | { kind: "rename"; name?: string; description?: string }
   | { kind: "add"; tracks: string[] }
-  | { kind: "remove"; position: number }
+  | { kind: "remove"; position: number | readonly number[] }
+  /** Puts removed songs back where they were, or at the end of a playlist that is shorter now. */
+  | { kind: "insert"; songs: readonly { position: number; track: string }[] }
   | { kind: "move"; from: number; to: number };
+/** The songs of a playlist after a change that is about them. */
+export function editedTracks(
+  tracks: readonly string[],
+  edit: Exclude<PlaylistEdit, { kind: "rename" | "move" }>,
+): string[] {
+  if (edit.kind === "add") return [...tracks, ...edit.tracks];
+  if (edit.kind === "remove") {
+    const gone = new Set([edit.position].flat());
+    return tracks.filter((_track, position) => !gone.has(position));
+  }
+  const songs = [...tracks];
+  for (const { position, track } of edit.songs.toSorted((a, b) => a.position - b.position))
+    songs.splice(position, 0, track);
+  return songs;
+}
 export async function editPlaylist(
   fetch: typeof globalThis.fetch,
   storage: string,
@@ -63,9 +82,8 @@ export async function editPlaylist(
   if (edit.kind === "rename") {
     if (edit.name !== undefined) p.title = edit.name.trim();
     if (edit.description !== undefined) p.writeString(`${S}description`, edit.description.trim());
-  } else if (edit.kind === "add") p.setTracks([...p.tracks, ...edit.tracks]);
-  else if (edit.kind === "remove") p.removeAt(edit.position);
-  else p.reorder(edit.from, edit.to);
+  } else if (edit.kind === "move") p.reorder(edit.from, edit.to);
+  else p.setTracks(editedTracks(p.tracks, edit));
   const etag = await saveMusic(fetch, storage, url, doc.dataset, {
     ifMatch: requireEtag(current.etag),
   });

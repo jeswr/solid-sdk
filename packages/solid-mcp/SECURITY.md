@@ -15,13 +15,21 @@ text in the pod, which other people may have written.
 - **Scope.** Every read, listing and write stays inside one pod root, after redirects. Ids and
   addresses that a model supplies get the same check as any other input.
 - **Writes are off** unless the server is started with `readOnly: false`, and off again in the pod
-  adapter. Tools create, or replace one named version (`If-Match`). Only
-  `memory_forget` removes anything, and only a fact this client wrote. None changes who can see an
-  existing file.
+  adapter. Tools create, or replace one named version (`If-Match`). Two
+  remove. `memory_forget` removes a fact, and only one this client wrote. `item_remove` removes one
+  event, task, note, contact or saved link: notes and contacts move to the Trash of their app,
+  while events, tasks and links are gone for good. It takes only an item of that kind from
+  where its app keeps them, whose title matches the one given, and refuses a task or link whose file holds anything
+  else. None changes who can see an existing file, and an item with sharing of its own is not moved
+  or copied.
 - **New items stay private.** The everyday tools prove that a place is readable only by the owner
   before saving and again afterwards. They refuse a shared place unless the call says
-  `allowShared`, and always refuse one whose rules cannot be read (including ACP pods). Changing a
-  task's title or notes gets the same check.
+  `allowShared`, and always refuse one whose rules, WAC or ACP, cannot be read. One thing they can't see: on a
+  Community Solid Server with ACP, rules above the pod that let in signed-in people or one other
+  person. They do ask whether those rules let in the public. New words
+  in an existing event, task, note, contact or link get the same check from every update tool. A
+  change of date, time, length, repeat, priority or archive state, and ticking a task or list item,
+  do not: whoever can read the item already sees the change, without being asked about.
 - **Personal data** (`private/pkg/`, `agent/memory/` including health, `agent/context/`,
   `agent/accounts/` and the owner's profile) is reachable only through the purpose-limited tools,
   under the owner's policy, with an audit entry for sensitive reads. The generic and everyday tools
@@ -45,6 +53,10 @@ text in the pod, which other people may have written.
   change, if other people can write to the pod.
 - `allowShared` is set by the model. The instructions allow it only when the person agreed, but the
   server cannot check that they did.
+- `item_remove` checks that the title given is the stored one, which guards against removing the
+  wrong item. The model supplies both the title and `which` ones of a repeating event to remove, so
+  the server cannot check that the person asked for it. Approve each removal, above all of events,
+  tasks and links, which nothing can bring back.
 - `pod_write` does not check who can read the place it writes to. An assistant can copy text it read
   into a folder that other people can see.
 - Other apps' files are readable, Money's included. So are rides and journeys that Strava imports as

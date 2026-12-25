@@ -11,6 +11,7 @@ import type { BudgetFile } from "../lib/data/budget";
 import { loadCategories, withCategoryLinks } from "../lib/data/categories";
 import { type MoneyClient, moneyRoot, storeOf } from "../lib/data/container";
 import { loadRules, RulesFileError } from "../lib/data/rules";
+import { unnamedTransfers as unnamedIn } from "../lib/data/unnamed-transfers";
 import { categoryTree, latestBalance, MoneyIoError, type Transaction } from "../lib/model";
 import { readBudget } from "../lib/model/budget";
 
@@ -107,6 +108,7 @@ export async function readMoneySnapshot(client: MoneyClient, today: string) {
   );
   const accountReads = members(accountUrls);
   const transactions: Transaction[] = [];
+  const unnamedTransfers: string[] = [];
   const collect = async (kind: ReadProblem["kind"], url: string, read: () => Promise<void>) => {
     try {
       await read();
@@ -118,7 +120,9 @@ export async function readMoneySnapshot(client: MoneyClient, today: string) {
     await collect("transactions", url, async () => {
       const { document } = await loading;
       // Keep what an unreadable category link names, so usage counts still see the record.
-      transactions.push(...document.transactions().map((row) => withCategoryLinks(document, row)));
+      const rows = document.transactions();
+      transactions.push(...rows.map((row) => withCategoryLinks(document, row)));
+      unnamedTransfers.push(...unnamedIn(document, rows));
     });
   const accountDocuments: Awaited<ReturnType<typeof required>>[] = [];
   for (const { url, loading } of accountReads)
@@ -185,6 +189,7 @@ export async function readMoneySnapshot(client: MoneyClient, today: string) {
   return {
     accounts,
     transactions,
+    unnamedTransfers,
     /** Which derived figures were computed from a partial read. */
     incomplete: {
       transactions: has("transactions"),
