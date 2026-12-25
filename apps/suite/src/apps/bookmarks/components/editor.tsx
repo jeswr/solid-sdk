@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
@@ -131,7 +132,7 @@ export function Editor({
           )}
           {!online && <p role="status">You're offline. Reconnect to save your changes.</p>}
           {leaving && changed ? (
-            <DialogFooter>
+            <DialogFooter data-form-actions="">
               <p role="alert" className="bkm-leaving">
                 Close without saving your changes?
               </p>
@@ -143,7 +144,7 @@ export function Editor({
               </Button>
             </DialogFooter>
           ) : (
-            <DialogFooter>
+            <DialogFooter data-form-actions="">
               <Button type="button" variant="outline" onClick={close}>
                 Cancel
               </Button>

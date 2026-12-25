@@ -1,8 +1,10 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
+import { Button, ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
 import { type ReactNode, Suspense, useEffect } from "react";
+import { NO_ACCESS } from "@/lib/bin";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
 import { useOptionalAccounts } from "@/shell/session/accounts-context";
@@ -26,12 +28,21 @@ function Boot({
       <div className="jn-page">
         <AppHeading>Journal</AppHeading>
         {error ? (
-          <ErrorState error="unreachable" actions={retry ? { retry } : {}}>
-            <p>
-              We couldn't open your private journal. Check your connection and that Journal storage
-              is private.
-            </p>
-            {message && <p>{message}</p>}
+          <ErrorState
+            error={message === NO_ACCESS ? "forbidden" : "unreachable"}
+            actions={retry ? { retry } : {}}
+          >
+            {message === NO_ACCESS ? (
+              <Button variant="outline" onClick={retry}>
+                Try again
+              </Button>
+            ) : (
+              <p>
+                We couldn't open your private journal. Check your connection and that Journal
+                storage is private.
+              </p>
+            )}
+            {message && message !== NO_ACCESS && <p>{message}</p>}
             {makePrivate && <PrivacyRepair makePrivate={makePrivate} />}
           </ErrorState>
         ) : (

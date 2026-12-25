@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 import {
@@ -9,6 +10,7 @@ import {
 import { describe, expect, it, vi } from "vitest";
 import { UNDO_MS } from "../src/apps/bookmarks/state/undo-window";
 import { JournalController } from "../src/apps/journal/state/journal-controller";
+import { BinUnavailableError } from "../src/lib/bin";
 
 const data: EntryData = { text: "Today was a good day.", created: new Date("2026-11-11") };
 const original: JournalEntry = { ...data, url: "https://pod.example/journal/one.ttl", etag: '"1"' };
@@ -754,4 +756,138 @@ describe("importing entries", () => {
     await controller.importEntries(items(3));
     expect(store.save).not.toHaveBeenCalled();
   });
+});
+
+describe("with Recently deleted", () => {
+  const removing = async (put: () => Promise<void>, existing = original) => {
+    const { store, failed } = fixture();
+    const unbinned = vi.fn();
+    const bin = { put: vi.fn(put) };
+    const controller = new JournalController(store, failed, bin, unbinned);
+    await controller.load();
+    controller.remove(existing);
+    await controller.settled();
+    return { store, failed, unbinned, bin, controller };
+  };
+  it("moves the version the person deleted there", async () => {
+    const { store, bin, unbinned } = await removing(async () => {});
+    expect(bin.put).toHaveBeenCalledExactlyOnceWith({ url: original.url, etag: '"1"' });
+    expect(store.remove).not.toHaveBeenCalled();
+    expect(unbinned).not.toHaveBeenCalled();
+  });
+  it("keeps the entry, and the choice to try again, when it can't be moved", async () => {
+    const { store, failed, controller } = await removing(async () => {
+      throw Object.assign(new Error("changed"), { code: "precondition-failed" });
+    });
+    expect(store.remove).not.toHaveBeenCalled();
+    expect(failed).toHaveBeenCalledOnce();
+    expect(controller.getSnapshot().failed).toMatchObject([{ data: null, conflict: true }]);
+    expect(controller.getSnapshot().entries).toHaveLength(1);
+  });
+  it("protects the original photo while a refused move is waiting to be retried", async () => {
+    const photo = "https://pod.example/journal/192fd562-7455-40ad-b455-c25ce7a8b788.png";
+    const { controller, store } = await removing(
+      async () => {
+        throw Object.assign(new Error("Refused"), { status: 403 });
+      },
+      { ...original, images: [photo] },
+    );
+    expect(store.remove).not.toHaveBeenCalled();
+    expect(controller.getSnapshot().failed[0]?.privacyMessage).toBe("You don't have access.");
+    expect(controller.photosWaiting()).toEqual(new Set([photo]));
+  });
+  it("deletes for good, and says so, when the pod can't have a bin", async () => {
+    const unavailable = async () => {
+      throw Object.assign(Object.create(BinUnavailableError.prototype), { message: "no bin" });
+    };
+    const { store, unbinned } = await removing(unavailable);
+    expect(store.remove).toHaveBeenCalledExactlyOnceWith(original);
+    expect(unbinned).toHaveBeenCalledOnce();
+    const { store: plain, failed } = fixture();
+    const controller = new JournalController(plain, failed, { put: vi.fn(unavailable) });
+    controller.remove(original);
+    await controller.settled();
+    expect(plain.remove).toHaveBeenCalledOnce();
+  });
+});
+it("knows the photos of words that the pod does not have", async () => {
+  const { store, controller } = fixture();
+  expect(controller.photosWaiting()).toEqual(new Set());
+  vi.mocked(store.save).mockRejectedValue(new Error("offline"));
+  controller.save({ ...data, images: ["new"] }, { ...original, images: ["old"] });
+  // Its photos may still be on their way.
+  expect(controller.photosWaiting()).toBeUndefined();
+  await controller.settled();
+  expect(controller.photosWaiting()).toEqual(new Set(["new", "old"]));
+  controller.save(data);
+  await controller.settled();
+  expect(controller.photosWaiting()).toEqual(new Set(["new", "old"]));
+  const importing = controller.importEntries([{ data, photos: () => [] }]);
+  expect(controller.photosWaiting()).toBeUndefined();
+  await importing;
+});
+it("counts a photo linked only in unsaved words, and stops on an incomplete refresh", async () => {
+  const { store, controller } = fixture();
+  const id = "192fd562-7455-40ad-b455-c25ce7a8b788";
+  vi.mocked(store.save).mockRejectedValueOnce(new Error("offline"));
+  controller.save({ ...data, text: `A link to [my sketch](${id}.jpg)` });
+  await controller.settled();
+  expect(controller.photosWaiting()).toEqual(new Set([id]));
+  vi.mocked(store.list).mockImplementationOnce(async (options) => {
+    options?.onPrivacySkip?.(original.url);
+    return [];
+  });
+  await controller.load();
+  expect(controller.photosWaiting()).toBeUndefined();
+  vi.mocked(store.list).mockRejectedValueOnce(new Error("offline"));
+  await controller.load();
+  expect(controller.photosWaiting()).toBeUndefined();
+});
+
+it("won't adopt a different version after a save without a validator", async () => {
+  const { store, server, failed } = fixture();
+  const put = vi.fn();
+  const controller = new JournalController(store, failed, { put });
+  const missing = { ...original, etag: null };
+  server.set(original.url, { ...original, text: "Another tab's new words" });
+  controller.remove(missing);
+  await controller.settled();
+  expect(put).not.toHaveBeenCalled();
+  expect(store.remove).not.toHaveBeenCalled();
+  expect(controller.getSnapshot().failed).toMatchObject([{ conflict: true, existing: missing }]);
+  expect(controller.getSnapshot().entries[0]?.text).toBe("Another tab's new words");
+});
+it("refuses an unversioned deletion and keeps access refusals distinct", async () => {
+  const { store, server, failed } = fixture();
+  const put = vi.fn();
+  const controller = new JournalController(store, failed, { put });
+  const missing = { ...original, etag: null };
+  server.set(missing.url, missing);
+  controller.remove(missing);
+  await controller.settled();
+  expect(put).not.toHaveBeenCalled();
+  expect(store.remove).not.toHaveBeenCalled();
+  expect(controller.getSnapshot().failed).toMatchObject([{ conflict: false }]);
+  server.set(original.url, original);
+  put.mockRejectedValueOnce({ status: 403 });
+  controller.retryFailed();
+  await controller.settled();
+  expect(controller.getSnapshot().failed[0]?.privacyMessage).toBe("You don't have access.");
+  expect(store.remove).not.toHaveBeenCalled();
+  vi.mocked(store.list).mockRejectedValueOnce({ status: 403 });
+  await controller.load();
+  expect(controller.getSnapshot()).toMatchObject({
+    error: true,
+    privacyMessage: "You don't have access.",
+    entries: [],
+  });
+});
+
+it("also clears private entries if the session has expired", async () => {
+  const { store, controller } = fixture();
+  await controller.load();
+  expect(controller.getSnapshot().entries).toHaveLength(1);
+  vi.mocked(store.list).mockRejectedValueOnce({ code: "unauthenticated" });
+  await controller.load();
+  expect(controller.getSnapshot()).toMatchObject({ entries: [], error: true });
 });

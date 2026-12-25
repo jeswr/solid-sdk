@@ -1,9 +1,11 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "./demo-session";
 import { searchFor } from "./header-search";
+import { saveInReach } from "./journal-bookmarks-keyboard";
 
 test.use({ locale: "en-GB" });
 test.beforeEach(async ({ page }) => {
@@ -385,6 +387,61 @@ test("Undo remains available while its toast is hovered", async ({ page }) => {
   ).toBeVisible();
 });
 
+test("a deleted bookmark can be restored from Recently deleted, or deleted for good", async ({
+  page,
+}) => {
+  const name = "A small guide to quieter gardens";
+  const row = page.locator(".bkm-deleted", { hasText: name });
+  const link = page.getByRole("link", { name, exact: true });
+  /** Deletes it, and waits until Undo has gone and it has been moved. */
+  const remove = async () => {
+    await rowAction(page, name, "Delete");
+    await expect(link).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Undo", exact: true })).toBeVisible();
+    await page.mouse.move(0, 0);
+    await expect(page.getByRole("button", { name: "Undo", exact: true })).toHaveCount(0, {
+      timeout: 15_000,
+    });
+    await saved(page);
+  };
+  await page.goto("/bookmarks");
+  await expect(page.locator(".bkm-item")).toHaveCount(6);
+  await remove();
+  await option(page, "menuitem", "Recently deleted");
+  await expect(page).toHaveURL(/\?view=deleted$/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Recently deleted");
+  await expect(row).toContainText("deleted for good in 30 days");
+  await page.reload();
+  await expect(row).toBeVisible();
+  const { violations } = await new AxeBuilder({ page }).include(".bkm-page").analyze();
+  expect(violations).toEqual([]);
+  await row.getByRole("button", { name: `Restore ${name}`, exact: true }).click();
+  await expect(row).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+  await expect(page.getByText("Nothing deleted recently")).toBeVisible();
+  await page.goto("/bookmarks");
+  await expect(link).toBeVisible();
+  await remove();
+  await page.goto("/bookmarks?view=deleted");
+  await row.getByRole("button", { name: `Delete for good: ${name}`, exact: true }).click();
+  const confirm = page.getByRole("alertdialog");
+  await expect(confirm).toContainText("can't be undone");
+  await confirm.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(
+    row.getByRole("button", { name: `Delete for good: ${name}`, exact: true }),
+  ).toBeFocused();
+  await row.getByRole("button", { name: `Delete for good: ${name}`, exact: true }).click();
+  await page
+    .getByRole("alertdialog")
+    .getByRole("button", { name: "Delete for good", exact: true })
+    .click();
+  await expect(row).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByText("Nothing deleted recently")).toBeVisible();
+  await page.goto("/bookmarks");
+  await expect(page.locator(".bkm-item")).toHaveCount(5);
+});
+
 test("responsive light and dark views, empty search, keyboard controls and offline browsing", async ({
   page,
   context,
@@ -504,4 +561,31 @@ test("a search made far down a long list starts at its first result", async ({ p
   await expect(page.locator(".bkm-item").first()).toContainText("Rye 50");
   await expect(page.locator(".bkm-item").first()).toBeInViewport();
   expect(await top()).toBe(0);
+});
+
+test.describe("Editing", () => {
+  test.use({ hasTouch: true });
+
+  test("keeps Save changes above the keyboard and preserves the notes on reload", async ({
+    page,
+  }) => {
+    await page.goto("/bookmarks");
+    await expect(page.locator(".bkm-item")).toHaveCount(6);
+    const row = page.locator(".bkm-item", { hasText: "A small guide to quieter gardens" });
+    await row.getByRole("button", { name: /^Actions for / }).click();
+    await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Edit bookmark" });
+    const notes = dialog.getByLabel("Notes", { exact: true });
+    const save = dialog.getByRole("button", { name: "Save changes", exact: true });
+    await notes.fill("Plant the bluebells beside the path.");
+    await saveInReach(page, notes, save);
+    await saveInReach(page, dialog.getByLabel("URL", { exact: true }), save);
+    await save.click();
+    await expect(dialog).toBeHidden();
+    await saved(page);
+    await page.reload();
+    await row.getByRole("button", { name: /^Actions for / }).click();
+    await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
+    await expect(notes).toHaveValue("Plant the bluebells beside the path.");
+  });
 });

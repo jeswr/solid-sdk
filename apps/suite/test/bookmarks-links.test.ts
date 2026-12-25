@@ -169,8 +169,12 @@ describe("view state", () => {
       { view: "all" as const, tags: [] },
       { view: "unread" as const, tags: ["a", "b & c"] },
       { view: "archived" as const, tags: [] },
+      { view: "deleted" as const, tags: [] },
     ])
       expect(readFilters(writeFilters(filters))).toEqual(filters);
+    // No filter applies to the bin.
+    expect(readFilters("view=deleted&tag=a").tags).toEqual([]);
+    expect(writeFilters({ view: "deleted", tags: ["a"] })).toBe("view=deleted");
     expect(readFilters("view=else&tag=&tag=a&tag=a&q=private")).toEqual({
       view: "all",
       tags: ["a"],

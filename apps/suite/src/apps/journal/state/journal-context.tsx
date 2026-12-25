@@ -1,7 +1,13 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { JournalPrivacyError, type JournalStore } from "@jeswr/solid-journal";
+import {
+  entryEntity,
+  fromStored,
+  JournalPrivacyError,
+  type JournalStore,
+} from "@jeswr/solid-journal";
 import { toast } from "@jeswr/suite-ui";
 import {
   createContext,
@@ -11,22 +17,28 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { accessDenied, createBin, NO_ACCESS, podTime } from "@/lib/bin";
 import { lendFirstLoad } from "@/lib/lend-first-load";
 import { reloadOnChange } from "@/lib/pod-reloads";
+import { ownerOnlyContainers } from "@/lib/private-container";
 import { warnRegistrationFailed } from "@/lib/registration-notice";
+import { openPodClient } from "@/lib/session/pod-client";
 import type { PodSession } from "@/lib/session/pod-session";
 import { useDateRefresh } from "@/lib/use-date-format";
 import { ACCOUNTS_KEY, parseAccounts } from "@/shell/lib/accounts-store";
 import { ensureSample } from "../demo/sample";
 import { openJournalData } from "../lib/data/store";
-import { createJournalDrafts, type JournalDrafts } from "../lib/drafts";
+import { createJournalDrafts, draftPhotos, type JournalDrafts } from "../lib/drafts";
 import { createPhotoCache } from "../lib/photo-cache";
+import { BinStore } from "./bin-store";
 import { JournalController } from "./journal-controller";
 
 interface JournalContextValue {
   controller: JournalController;
   store: JournalStore;
   drafts: JournalDrafts;
+  /** Recently deleted entries. */
+  bin: BinStore;
   /** A photo, kept at hand once it has been read. */
   photo: (url: string) => Promise<Blob>;
 }
@@ -83,8 +95,50 @@ export function JournalProvider({
       opening = journal;
       await journal.initialize({ opening: true });
       if (!live) return;
-      const controller = new JournalController(journal, () =>
-        toast.error("Couldn't save your journal. Your words are kept here for retry."),
+      const bin = new BinStore({
+        store: journal,
+        open: async () => {
+          const { storage } = await openPodClient(session);
+          return {
+            storage,
+            bin: createBin({
+              storage,
+              folder: journal.container,
+              now: () => podTime(session.fetch, journal.container),
+              onCleanupDenied: () => {
+                if (live)
+                  toast.error(
+                    `${NO_ACCESS} Your entry is back. We couldn't remove the copy from Recently deleted.`,
+                  );
+              },
+              secure: ownerOnlyContainers(session, "journal").require,
+              parse: (url, dataset) => {
+                const data = entryEntity.parse(url, dataset);
+                return data && { ...fromStored(data), url, etag: null };
+              },
+            }),
+          };
+        },
+        inUse: () => {
+          const waiting = controller.photosWaiting();
+          const drafted = draftPhotos(() => localStorage);
+          return waiting && drafted && new Set([...waiting, ...drafted]);
+        },
+        restored: () => controller.reload(),
+      });
+      const controller: JournalController = new JournalController(
+        journal,
+        (error) =>
+          toast.error(
+            accessDenied(error)
+              ? NO_ACCESS
+              : "Couldn't save your journal. Your words are kept here for retry.",
+          ),
+        bin,
+        () =>
+          toast.warning(
+            "Your pod has no bin. The entry was deleted for good. Any photos were kept.",
+          ),
       );
       removals = controller;
       const drafts = createJournalDrafts(
@@ -95,13 +149,13 @@ export function JournalProvider({
         (storageUrl) => inUse(session.webId, storageUrl),
       );
       const photo = createPhotoCache((url) => journal.photo(url));
-      setValue({ controller, store: journal, drafts, photo });
+      setValue({ controller, store: journal, drafts, bin, photo });
       // Registering only helps other apps find the journal, so it never holds up the entries.
       void journal.register().then(
         () => {
           // Show the warning registration may have left on the store.
           if (live && journal.registrationWarning)
-            setValue({ controller, store: journal, drafts, photo });
+            setValue({ controller, store: journal, drafts, bin, photo });
         },
         () => {
           if (live) warnRegistrationFailed("Journal entries");
@@ -121,12 +175,15 @@ export function JournalProvider({
         async () => !controller.getSnapshot().saving && controller.reload(),
         (url) =>
           (url === session.storageUrl || url.startsWith(journal.container)) &&
+          // Recently deleted entries are not part of the journal.
+          !url.startsWith(`${journal.container}.trash/`) &&
           !controller.getSnapshot().saving,
       );
     })().catch((cause) => {
       if (live) {
         setError(true);
         if (cause instanceof JournalPrivacyError) setPrivacyMessage(cause.message);
+        if (accessDenied(cause)) setPrivacyMessage(NO_ACCESS);
         if (cause instanceof JournalPrivacyError && cause.canMakePrivate && opening)
           setRepair(opening);
       }
@@ -151,7 +208,12 @@ export function JournalProvider({
               (cause) => {
                 setError(true);
                 if (cause instanceof JournalPrivacyError) setPrivacyMessage(cause.message);
-                toast.error("Couldn't make your journal private. Reconnect and try again.");
+                if (accessDenied(cause)) setPrivacyMessage(NO_ACCESS);
+                toast.error(
+                  accessDenied(cause)
+                    ? NO_ACCESS
+                    : "Couldn't make your journal private. Reconnect and try again.",
+                );
               },
             );
           }
@@ -163,6 +225,10 @@ export function JournalProvider({
 export function useDrafts() {
   const { drafts } = useJournal();
   return useSyncExternalStore(drafts.subscribe, drafts.getSnapshot, drafts.getSnapshot);
+}
+export function useDeleted() {
+  const { bin } = useJournal();
+  return useSyncExternalStore(bin.subscribe, bin.getSnapshot, bin.getSnapshot);
 }
 export function useJournal() {
   useDateRefresh();

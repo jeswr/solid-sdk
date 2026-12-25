@@ -1,6 +1,8 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import { type JournalEntry, MOODS } from "@jeswr/solid-journal";
 import { z } from "zod";
+import { photoLinks } from "./photo-references";
 
 /**
  * Unsaved entries, kept in this browser only. Each draft belongs to one account and one pod,
@@ -65,6 +67,23 @@ export function purgeDrafts(storage: () => DraftStorage, keep: (webId: unknown) 
     for (const key of draftKeys(store, (webId) => !keep(webId))) store.removeItem(key);
   } catch {
     // Blocked storage holds no drafts.
+  }
+}
+
+/**
+ * The photos of every draft in this browser, whoever wrote it. Undefined when a draft can't be
+ * read: it may use any photo.
+ */
+export function draftPhotos(storage: () => DraftStorage): Set<string> | undefined {
+  try {
+    const store = storage();
+    return new Set(
+      draftKeys(store, () => true).flatMap((key) =>
+        photoLinks(schema.parse(JSON.parse(store.getItem(key) as string))),
+      ),
+    );
+  } catch {
+    return undefined;
   }
 }
 
