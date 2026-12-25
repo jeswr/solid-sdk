@@ -86,27 +86,22 @@ export function useHostedEvents(
   useEffect(() => {
     if (!ready) return;
     let live = true;
-    void Promise.allSettled(latest.current.first())
-      .then(() =>
-        live ? track((account) => loadHosted(account, latest.current.items), "hosted") : undefined,
-      )
-      .then(
-        (loaded) =>
-          live &&
-          loaded &&
-          setState({
-            status: "ready",
-            items: loaded.items,
-            problem: loaded.partial ? PARTIAL : undefined,
-          }),
-        (error: unknown) => {
-          if (!live) return;
-          const { items, online } = latest.current;
-          // Offline, the calendar says so itself; what was loaded before is still there.
-          const quiet = unreachable(error) && (items.length > 0 || !online);
-          setState({ status: "failed", items, problem: quiet ? undefined : FAILED });
-        },
-      );
+    void Promise.allSettled(latest.current.first()).then(async () => {
+      if (!live) return;
+      try {
+        const { items, partial } = await track(
+          (account) => loadHosted(account, latest.current.items),
+          "hosted",
+        );
+        if (live) setState({ status: "ready", items, problem: partial ? PARTIAL : undefined });
+      } catch (error) {
+        if (!live) return;
+        const { items, online } = latest.current;
+        // Offline, the calendar says so itself; what was loaded before is still there.
+        const quiet = unreachable(error) && (items.length > 0 || !online);
+        setState({ status: "failed", items, problem: quiet ? undefined : FAILED });
+      }
+    });
     return () => {
       live = false;
     };

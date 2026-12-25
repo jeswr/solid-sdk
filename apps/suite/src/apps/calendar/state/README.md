@@ -77,6 +77,18 @@ Changes to someone else's calendar are sent at once or refused, and never wait i
 agreement to use the person's account there ends with the sign-in, and a change that waited could
 arrive long after the owner had taken the access back.
 
+## Events the person hosts
+
+`hosted-events.ts` shows the published events in the person's own `events/` folder as one more
+layer, "Events", that is never written to: like an imported calendar it is not among `calendars`,
+`known` or `writable`. It is read through the Events package's own listing, which `hosted-source.ts`
+brings in, after the first view has its events. Nobody who hosts nothing sees a trace of it, and a
+failure is one line above the calendar. An event with the same `uid` in one of the person's own
+calendars, which is what "Add to calendar" and publishing write, is shown there and not twice.
+
+Answers to other people's events are not in the person's pod: Events sends them to the host and
+keeps a receipt on the device. So an event somebody said yes to is shown once it is added to a calendar.
+
 ## Undo
 
 Deleting an event reads its document and its access rules first (`deletion.ts`). Undo puts back
