@@ -4,11 +4,16 @@ import { Button, Input, Textarea, toast } from "@jeswr/suite-ui";
 import { Link2 } from "lucide-react";
 import { type FormEvent, type RefObject, useEffect, useRef, useState } from "react";
 import { formatAge } from "@/lib/dates";
+import { usePodSessionState } from "@/lib/session/pod-session";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { takeHeldLink } from "../lib/held-link";
 import { type BookmarkItem, bookmarkTitle, cleanTags } from "../lib/library";
 import { findSaved, guessTitle, parseQuickAdd, sharedLink } from "../lib/links";
+import { dropUnsent, holdUnsent, unsentKey, unsentLinks } from "../lib/unsent-links";
 import { useBookmarkSnapshot, useBookmarks } from "../state/bookmarks-context";
+
+/** A save that a reload cuts off fails too. By then the page has gone, and keeps the link. */
+const FAILED_FOR_GOOD_MS = 1000;
 
 /** Paste a link, press Enter. Anywhere on the page, pasting a link does the same. */
 export function QuickAdd({
@@ -24,6 +29,8 @@ export function QuickAdd({
   const snapshot = useBookmarkSnapshot();
   const online = useConnectionState() === "online";
   const ready = !!store && snapshot.status === "ready" && online;
+  const state = usePodSessionState();
+  const unsent = state.status === "ready" ? unsentKey(state.session) : "";
   const [text, setText] = useState("");
   /** What a shared link came with. It is shown, and belongs to that link only. */
   const [details, setDetails] = useState<{ title: string; notes?: string }>();
@@ -32,6 +39,38 @@ export function QuickAdd({
   const pasting = useRef(false);
   const latest = useRef(text);
   latest.current = text;
+  const send = (item: BookmarkItem, raw: string, given: typeof details) => {
+    holdUnsent(unsent, item);
+    void store?.add([item]).then((ok) => {
+      // Said only once it is true: it is in the list meanwhile, which shows that it is being saved.
+      if (ok) {
+        dropUnsent(unsent, item.id);
+        toast(`Saved “${bookmarkTitle(item.data)}”`, {
+          action: { label: "Add details", onClick: () => onEdit(item) },
+        });
+        return;
+      }
+      setTimeout(() => dropUnsent(unsent, item.id), FAILED_FOR_GOOD_MS);
+      // The link goes back in the box unless something else has been typed since.
+      if (latest.current) return;
+      setText(raw);
+      setDetails(given);
+    });
+  };
+  const resume = useRef(() => {});
+  resume.current = () => {
+    for (const item of unsentLinks(unsent)) {
+      const { url, title, notes, tags = [] } = item.data;
+      const raw = [url, ...tags.map((tag) => `#${tag}`)].join(" ");
+      // The pod may have had it after all, with only its answer lost.
+      if (findSaved(snapshot.items, url)) dropUnsent(unsent, item.id);
+      else send(item, raw, { title: title ?? "", ...(notes ? { notes } : {}) });
+    }
+  };
+  // Once the list is known, finish saving what an earlier page was still saving when it closed.
+  useEffect(() => {
+    if (ready) resume.current();
+  }, [ready]);
   const add = (raw: string, given?: typeof details, again = false) => {
     const link = parseQuickAdd(raw);
     if (!link) {
@@ -63,19 +102,7 @@ export function QuickAdd({
     }
     setSaved(undefined);
     setError("");
-    void store?.add([item]).then((ok) => {
-      // Said only once it is true: it is in the list meanwhile, which shows that it is being saved.
-      if (ok) {
-        toast(`Saved “${bookmarkTitle(item.data)}”`, {
-          action: { label: "Add details", onClick: () => onEdit(item) },
-        });
-        return;
-      }
-      // The link goes back in the box unless something else has been typed since.
-      if (latest.current) return;
-      setText(raw);
-      setDetails(given);
-    });
+    send(item, raw, given);
   };
   /** One press for a link copied elsewhere. Only a link is shown: anything else stays unseen. */
   const pasteAndSave = async () => {

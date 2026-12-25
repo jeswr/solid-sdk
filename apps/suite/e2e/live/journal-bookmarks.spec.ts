@@ -190,6 +190,38 @@ ${names.map((name, index) => `<DT><A HREF="https://tips.example/${index + 1}" AD
   await expect(rows.filter({ hasText: "#Plot" })).toHaveCount(12);
 });
 
+// The link was in the list at once, and a reload before the server had it lost it without a word.
+// A computer's browser asks before leaving, which Playwright answers; an iPhone's never does.
+test("a link is still saved when the page reloads before the server has it", async ({ page }) => {
+  await page.goto("/bookmarks");
+  const input = page.getByLabel("Link to save", { exact: true });
+  await expect(input).toBeVisible({ timeout: 20_000 });
+  const row = main(page).locator(".bkm-item").filter({ hasText: "Slow roses" });
+  const files = /\/bookmarks\/[^/]+$/;
+  let held = 0;
+  await page.route(files, async (route) => {
+    if (route.request().method() !== "PUT") return route.fallback();
+    held++; // Never answered: the reload cuts it off.
+  });
+  await input.fill("https://example.org/slow-roses #garden");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(row).toHaveCount(1);
+  await expect.poll(() => held).toBeGreaterThan(0);
+  await page.reload();
+  await page.unroute(files);
+  await expect(row).toHaveCount(1, { timeout: 20_000 });
+  await expect(row).toContainText("#garden");
+  // It is in the pod now, once, and nothing is left to save.
+  await settled(page);
+  await page.reload();
+  await expect(row).toHaveCount(1, { timeout: 20_000 });
+  expect(
+    await page.evaluate(() =>
+      Object.keys(sessionStorage).filter((key) => key.startsWith("suite.bookmarks.")),
+    ),
+  ).toEqual([]);
+});
+
 test("a link from the browser button waits through signing in", async ({ browser, me }) => {
   const context = await newContext(browser);
   try {

@@ -236,6 +236,8 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
   { prefix: "solid-slides:shared:", owns: byKindAndWebId, shared: true, atSignOut: "delete" },
   // Text being typed in this tab, in its session storage.
   { prefix: "suite.tasks.draft.v1:", owns: byWebId, shared: true, atSignOut: "delete" },
+  // Links still being saved, there too (`bookmarks/lib/unsent-links.ts`).
+  { prefix: "suite.bookmarks.unsent.v1:", owns: byWebId, shared: "storage", atSignOut: "delete" },
   {
     prefix: "events:reply:",
     owns: byWebId,
