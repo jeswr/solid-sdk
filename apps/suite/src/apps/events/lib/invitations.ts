@@ -15,6 +15,7 @@ import {
   type RsvpData,
 } from "@jeswr/solid-events";
 
+import type { CalendarEntry } from "@/apps/calendar/state/add-to-calendar";
 import { period } from "./format";
 
 /** What a host's notice says, word for word. It names neither the event nor its date: an inbox can
@@ -241,6 +242,8 @@ export interface Receipt {
   comment?: string;
   /** The event as it was when they answered. */
   plan?: Plan;
+  /** What the person's calendar last got of the event. */
+  offered?: CalendarEntry;
 }
 export function readReceipt(webId: string | undefined, url: string): Receipt | undefined {
   try {
@@ -259,6 +262,7 @@ export function readReceipt(webId: string | undefined, url: string): Receipt | u
         ? { additionalGuests: value.additionalGuests }
         : {}),
       ...parsePlan(value.plan),
+      ...parseOffered(value.offered),
     };
   } catch {
     return undefined;
@@ -276,6 +280,22 @@ function parsePlan(value: unknown): Pick<Receipt, "plan"> {
     },
   };
 }
+function parseOffered(value: unknown): Pick<Receipt, "offered"> {
+  const row = value as Record<string, unknown> | null | undefined;
+  const start = dateFrom(row?.start);
+  if (!row || !start || typeof row.source !== "string" || typeof row.name !== "string") return {};
+  const text = (key: string) => (typeof row[key] === "string" ? (row[key] as string) : undefined);
+  return {
+    offered: {
+      source: row.source,
+      name: row.name,
+      start,
+      end: dateFrom(row.end),
+      location: text("location"),
+      description: text("description"),
+    },
+  };
+}
 export function writeReceipt(
   webId: string | undefined,
   url: string,
@@ -283,9 +303,22 @@ export function writeReceipt(
   event: Invitation,
 ): void {
   try {
-    localStorage.setItem(receiptKey(webId, url), JSON.stringify({ ...reply, plan: planOf(event) }));
+    const offered = readReceipt(webId, url)?.offered;
+    localStorage.setItem(
+      receiptKey(webId, url),
+      JSON.stringify({ ...reply, plan: planOf(event), offered }),
+    );
   } catch {
     /* The reply is already with the host. */
+  }
+}
+/** Note beside the reply what the calendar now has, or that it has nothing. */
+export function writeOffered(webId: string, url: string, offered: CalendarEntry | undefined): void {
+  try {
+    const kept = JSON.parse(localStorage.getItem(receiptKey(webId, url)) ?? "null");
+    if (kept) localStorage.setItem(receiptKey(webId, url), JSON.stringify({ ...kept, offered }));
+  } catch {
+    /* A later change then finds no earlier version, and leaves the entry as it is. */
   }
 }
 

@@ -284,6 +284,32 @@ test.describe("organising and being invited", () => {
     await expect(card(page, "Book club at Alex's")).toContainText("You replied: Going");
   });
 
+  test("an accepted invitation is in the calendar by itself, until the answer is no", async ({
+    page,
+  }) => {
+    await page.goto("/events?show=invited");
+    await card(page, "Event invitation").getByRole("link").click();
+    await page.getByRole("button", { name: "Send reply", exact: true }).click();
+    await expect(page.getByText(/^'Book club at Alex's' is in your .+ calendar$/)).toBeVisible();
+    await saved(page);
+    await page.goto("/calendar/agenda");
+    const entry = page.getByRole("button", { name: /Book club at Alex's/ });
+    await entry.first().click();
+    // Someone else's event isn't the person's to invite others to.
+    await expect(page.getByRole("link", { name: "Invite people in Events" })).toHaveCount(0);
+    await page.getByRole("link", { name: "Open the invitation in Events", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "You replied: Going" })).toBeVisible();
+    await page.getByRole("button", { name: "Can't go", exact: true }).click();
+    await page.getByRole("button", { name: "Update reply", exact: true }).click();
+    await expect(
+      page.getByText("'Book club at Alex's' is no longer in your calendar"),
+    ).toBeVisible();
+    await saved(page);
+    await page.goto("/calendar/agenda");
+    await expect(page.locator("main")).toBeVisible();
+    await expect(entry).toHaveCount(0);
+  });
+
   test("an event has a picture from the device, which its guests see at once", async ({ page }) => {
     await page.goto("/events");
     await expect(card(page, OPEN_DAY)).toBeVisible({ timeout: 60_000 });

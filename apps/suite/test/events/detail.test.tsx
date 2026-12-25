@@ -18,7 +18,7 @@ import { EventForm, type GuestChanges } from "../../src/apps/events/components/e
 import { EventHeader } from "../../src/apps/events/components/event-view";
 import { GuestInvitation } from "../../src/apps/events/components/guest-invitation";
 import { RepliesPanel } from "../../src/apps/events/components/replies-panel";
-import { writeReceipt } from "../../src/apps/events/lib/invitations";
+import { readReceipt, writeReceipt } from "../../src/apps/events/lib/invitations";
 import { EventDeletionError } from "../../src/apps/events/state/controller";
 import { useReplies } from "../../src/apps/events/state/replies";
 import type { PodSession } from "../../src/lib/session/pod-session";
@@ -102,6 +102,8 @@ vi.mock("../../src/apps/events/components/send-invitations", async (original) =>
   tellOfChange: after.changing,
   emailGuests: after.email,
 }));
+const calendar = vi.hoisted(() => ({ answered: vi.fn(), opened: vi.fn() }));
+vi.mock("../../src/apps/events/state/own-calendar", () => ({ invitedCalendar: () => calendar }));
 const context = vi.hoisted(() => ({ value: {} as Record<string, unknown> }));
 vi.mock("../../src/apps/events/state/events-context", () => ({ useEvents: () => context.value }));
 
@@ -392,6 +394,25 @@ it("explains an invitation that cannot be opened, without offering what would no
   const demo = "https://alex.demo.pod/events/a/index.ttl";
   await lost.render(h(GuestInvitation, { url: demo, session: undefined }));
   expect(lost.host.textContent).toContain("part of the demo");
+});
+it("gives the calendar the event as it is when the answer is sent, and never the host's own", async () => {
+  calendar.answered.mockClear();
+  calendar.opened.mockClear();
+  const sent = vi.fn(async () => new Response(null, { status: 201 }));
+  const session = solid({ fetch: sent, publicFetch: sent });
+  const first = { ...event, visibility: "link" as const };
+  const now = { ...first, description: "Bring a hat" };
+  read.invitation.mockResolvedValueOnce(first).mockResolvedValue(now);
+  const view = await mount(h(GuestInvitation, { url: event.url, session }));
+  await vi.waitFor(() => expect(calendar.opened).toHaveBeenCalledWith(first));
+  await press(view.host, "Send reply");
+  await vi.waitFor(() => expect(calendar.answered).toHaveBeenCalledWith(now));
+  expect(readReceipt(session.webId, event.url)?.response).toBe(RSVP_RESPONSE.yes);
+  calendar.opened.mockClear();
+  read.invitation.mockResolvedValue({ ...first, organizer: session.webId });
+  const own = await mount(h(GuestInvitation, { url: event.url, session }));
+  await vi.waitFor(() => expect(own.host.querySelector("h1")).not.toBeNull());
+  expect(calendar.opened).not.toHaveBeenCalled();
 });
 it("names the host only from their own pod, and otherwise says whose claim it is", async () => {
   read.invitation.mockResolvedValue({ ...event, organizer: "https://famous.example/me" });

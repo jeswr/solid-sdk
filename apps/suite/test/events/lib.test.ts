@@ -8,6 +8,7 @@ import {
   planOf,
   readReceipt,
   receiptKey,
+  writeOffered,
   writeReceipt,
 } from "../../src/apps/events/lib/invitations";
 import {
@@ -271,4 +272,43 @@ it("keeps the plan somebody answered with their reply", () => {
     kept.set(receiptKey(undefined, event.url), JSON.stringify({ plan: broken }));
     expect(readReceipt(undefined, event.url)?.plan).toBeUndefined();
   }
+});
+it("keeps what the calendar last got beside the reply, and reads nothing broken as such", () => {
+  const kept = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => kept.get(key) ?? null,
+    setItem: (key: string, value: string) => kept.set(key, value),
+  });
+  const event = plan();
+  const entry = calendarEntry(event);
+  const offered = () => readReceipt("me", event.url)?.offered;
+  // Without a reply there is nothing to keep it beside.
+  writeOffered("me", event.url, entry);
+  expect(kept.size).toBe(0);
+  const reply = {
+    event: `${event.url}#it`,
+    response: RSVP_RESPONSE.yes,
+    additionalGuests: 0,
+    repliedAt: new Date(),
+  };
+  writeReceipt("me", event.url, reply, event);
+  expect(offered()).toBeUndefined();
+  writeOffered("me", event.url, entry);
+  expect(offered()).toEqual(entry);
+  // Another reply doesn't lose it.
+  writeReceipt("me", event.url, reply, event);
+  expect(offered()).toEqual(entry);
+  writeOffered("me", event.url, undefined);
+  expect(offered()).toBeUndefined();
+  for (const broken of [
+    null,
+    {},
+    { start: "never" },
+    { start: entry.start, source: 1, name: "a" },
+  ]) {
+    kept.set(receiptKey("me", event.url), JSON.stringify({ offered: broken }));
+    expect(offered()).toBeUndefined();
+  }
+  kept.set(receiptKey("me", event.url), "{");
+  expect(() => writeOffered("me", event.url, entry)).not.toThrow();
 });

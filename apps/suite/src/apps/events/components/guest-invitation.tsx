@@ -10,7 +10,7 @@ import {
 } from "@jeswr/solid-events";
 import { Button, EmptyState, ErrorState, LoadingSkeleton, toast } from "@jeswr/suite-ui";
 import { CalendarPlus, LockKeyhole } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AddToCalendar } from "@/apps/calendar/components/add-to-calendar";
 import { entriesICal } from "@/apps/calendar/state/add-to-calendar";
 import { OpenWithAccount } from "@/components/open-with-account";
@@ -23,6 +23,7 @@ import { hostOf } from "../lib/format";
 import { changeText, inOrganisersPod, type Receipt, readReceipt } from "../lib/invitations";
 import { calendarFileName } from "../lib/links";
 import { useSeenList } from "../state/guest-list";
+import { invitedCalendar } from "../state/own-calendar";
 import { useReplies } from "../state/replies";
 import { invitationFetch } from "../state/transport";
 import { EventHeader } from "./event-view";
@@ -186,6 +187,17 @@ function ReadyInvitation({
   const vouched = inOrganisersPod(event);
   const names = useDisplayNames(vouched && session ? [event.organizer] : [], session);
   const own = session?.webId === event.organizer;
+  // Publishing already keeps the person's own events there.
+  const calendar = useMemo(
+    () => (session && !own ? invitedCalendar(session) : undefined),
+    [session, own],
+  );
+  // A reply reads the event again first, and what it then said is what the calendar gets.
+  const latest = useRef(event);
+  useEffect(() => {
+    latest.current = event;
+    void calendar?.opened(event);
+  }, [calendar, event]);
   const [receipt, setReceipt] = useState<Receipt>();
   useEffect(() => setReceipt(readReceipt(session?.webId, event.url)), [session, event.url]);
   const changed = changeText(receipt?.plan, event);
@@ -246,6 +258,7 @@ function ReadyInvitation({
           onReply={(reply) => {
             replies.add(reply);
             setReceipt(readReceipt(session?.webId, event.url));
+            void calendar?.answered(latest.current);
             onReplied?.(event);
           }}
         />

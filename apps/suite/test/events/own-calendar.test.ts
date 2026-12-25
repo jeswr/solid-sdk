@@ -1,5 +1,12 @@
 // AUTHORED-BY Claude Opus 5.6
-import { createEventsRepository, EVENT_STATUS, type EventData } from "@jeswr/solid-events";
+import {
+  createEventsRepository,
+  EVENT_STATUS,
+  type EventData,
+  type Invitation,
+  RSVP_RESPONSE,
+  type RsvpData,
+} from "@jeswr/solid-events";
 import { toast } from "@jeswr/suite-ui";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { calendarIO } from "../../src/apps/calendar/lib/model";
@@ -11,8 +18,9 @@ import {
 import { discoverCalendars } from "../../src/apps/calendar/state/repository";
 import type { CalendarInfo } from "../../src/apps/calendar/state/view";
 import { calendarEntry } from "../../src/apps/events/lib/calendar";
+import { readReceipt, receiptKey, writeReceipt } from "../../src/apps/events/lib/invitations";
 import { EventsController } from "../../src/apps/events/state/controller";
-import { ownCalendar } from "../../src/apps/events/state/own-calendar";
+import { invitedCalendar, ownCalendar } from "../../src/apps/events/state/own-calendar";
 import { createDemoPod } from "../../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../../src/lib/demo-pod/seed";
 import type { PodSession } from "../../src/lib/session/pod-session";
@@ -266,4 +274,85 @@ ${acl(usual.container)}<http://www.w3.org/ns/auth/acl#agent> <https://bob.exampl
   await vi.waitFor(async () =>
     expect(await entries()).toEqual([[usual.title, "Surprise party for Bob"]]),
   );
+});
+
+/** Somebody else's event, as the person who was invited opens it. */
+const invitation = (patch: Partial<Invitation> = {}): Invitation => ({
+  ...data({ organizer: "https://sam.example/profile/card#me" }),
+  url: "https://sam.example/events/supper/index.ttl",
+  etag: '"1"',
+  ...patch,
+});
+const answer = async (event: Invitation, response: RsvpData["response"]) => {
+  writeReceipt(
+    DEMO_WEBID,
+    event.url,
+    { event: event.url, displayName: "Alice", guestKey: "k", response, repliedAt: new Date() },
+    event,
+  );
+  await invitedCalendar(session).answered(event);
+};
+const offered = () => readReceipt(DEMO_WEBID, invitation().url)?.offered;
+
+it("puts someone else's event in the calendar on yes or maybe, and takes it out on no", async () => {
+  await answer(invitation(), RSVP_RESPONSE.maybe);
+  expect(await entries()).toEqual([[calendars[0]?.title, "Launch drinks"]]);
+  expect(success.mock.lastCall?.[0]).toBe(
+    `'Launch drinks' is in your ${calendars[0]?.title} calendar`,
+  );
+  expect(offered()).toEqual(calendarEntry(invitation()));
+  // Nothing new to say there, so the calendar isn't even read.
+  const before = asked.length;
+  await answer(invitation(), RSVP_RESPONSE.yes);
+  await invitedCalendar(session).opened(invitation());
+  expect(asked).toHaveLength(before);
+  await answer(invitation(), RSVP_RESPONSE.no);
+  expect(await entries()).toEqual([]);
+  expect(offered()).toBeUndefined();
+  await answer(invitation(), RSVP_RESPONSE.yes);
+  expect(await entries()).toHaveLength(1);
+  // The host's pod is never asked for anything.
+  expect(asked.every((url) => url.startsWith(DEMO_ROOT))).toBe(true);
+});
+it("brings the entry up to date when the invitation is opened again, and takes out a cancelled one", async () => {
+  await answer(invitation({ description: "Bring a coat" }), RSVP_RESPONSE.yes);
+  await (await entry()).change({ location: "Meet at the pier" });
+  const moved = invitation({ name: "Late supper", startDate: new Date("2027-01-01T20:00:00Z") });
+  await invitedCalendar(session).opened(moved);
+  expect((await entry()).said).toMatchObject({
+    name: "Late supper",
+    start: moved.startDate,
+    location: "Meet at the pier",
+  });
+  expect(offered()).toEqual(calendarEntry(moved));
+  await (await entry()).change({ location: undefined });
+  await invitedCalendar(session).opened({ ...moved, eventStatus: EVENT_STATUS.cancelled });
+  expect(await entries()).toEqual([]);
+  expect(success.mock.lastCall?.[0]).toBe("'Late supper' is no longer in your calendar");
+});
+it("leaves out an event the person took out, and one they answered before this kept track", async () => {
+  await answer(invitation(), RSVP_RESPONSE.yes);
+  press(success);
+  await vi.waitFor(async () => expect(await entries()).toEqual([]));
+  await invitedCalendar(session).opened(invitation({ name: "Late supper" }));
+  await answer(invitation({ name: "Later supper" }), RSVP_RESPONSE.maybe);
+  expect(await entries()).toEqual([]);
+  const { offered: _offered, ...old } = JSON.parse(
+    localStorage.getItem(receiptKey(DEMO_WEBID, invitation().url)) as string,
+  );
+  localStorage.setItem(receiptKey(DEMO_WEBID, invitation().url), JSON.stringify(old));
+  const before = asked.length;
+  await invitedCalendar(session).opened(invitation());
+  expect(asked).toHaveLength(before);
+});
+it("keeps what the calendar last got when a change of it fails, so the next opening repairs it", async () => {
+  await answer(invitation(), RSVP_RESPONSE.yes);
+  const moved = invitation({ name: "Late supper" });
+  refuse = (method, url) => (method === "PUT" && url.includes("/calendar") ? 503 : undefined);
+  await invitedCalendar(session).opened(moved);
+  expect(warning.mock.lastCall?.[0]).toBe("Couldn't update 'Late supper' in your calendar.");
+  expect(offered()).toEqual(calendarEntry(invitation()));
+  refuse = () => undefined;
+  await invitedCalendar(session).opened(moved);
+  expect(await entries()).toEqual([[calendars[0]?.title, "Late supper"]]);
 });
