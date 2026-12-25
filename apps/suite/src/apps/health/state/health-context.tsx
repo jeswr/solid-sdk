@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { toast } from "@jeswr/suite-ui";
 import {
@@ -90,17 +91,25 @@ interface HealthContextValue extends ReadingActions {
   stopped: Map<string, { end: string; before: string }>;
 }
 const Context = createContext<HealthContextValue | null>(null);
-export function HealthProvider({
-  session,
-  children,
-  enabled = true,
-  summary = false,
-}: {
+interface HealthProviderProps {
   session: PodSession;
   children: ReactNode;
   enabled?: boolean;
   summary?: boolean;
-}) {
+}
+export function HealthProvider(props: HealthProviderProps) {
+  // The very first render must wait for this account's check. Resetting boot in an effect
+  // alone exposes a render with the previous check and that account's pending edits.
+  const { webId, storageUrl, mode } = props.session;
+  const key = JSON.stringify([mode, webId, storageUrl, props.enabled ?? true]);
+  return <HealthSession key={key} {...props} />;
+}
+function HealthSession({
+  session,
+  children,
+  enabled = true,
+  summary = false,
+}: HealthProviderProps) {
   const store = useMemo(
     () => createHealthDataStore(session.fetch, session.storageUrl, session.webId),
     [session],
@@ -154,10 +163,9 @@ export function HealthProvider({
     setReadable(false);
     void ensureSample(session)
       .then(() => {
-        if (live) {
-          setReadable(true);
-          if (summary) opening.start(store);
-        }
+        if (!live) return;
+        setReadable(true);
+        if (summary) opening.start(store);
         return store.initialize();
       })
       .then(

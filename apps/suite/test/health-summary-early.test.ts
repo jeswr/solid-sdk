@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { expect, it, vi } from "vitest";
 import { ensureSample } from "../src/apps/health/demo/sample";
 import type { HealthStore } from "../src/apps/health/lib/data/metrics";
@@ -9,6 +10,7 @@ import { DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { h, mount } from "./drive-ui-dom";
 import { withoutHealthSample } from "./health-no-sample";
+import { healthUi } from "./health-ui-harness";
 import { countedPod, until } from "./open-round-trips";
 
 vi.mock("next/navigation", () => ({
@@ -117,4 +119,27 @@ it("hands out each early read once, and reads again after a failure", async () =
   opening.start(store);
   await opening.take("workouts", fresh);
   expect(fresh).toHaveBeenCalledTimes(3);
+});
+
+it("never renders with another account's folder check, even before the boot effect runs", async () => {
+  const alice = await healthUi("https://first-health.test/");
+  const bob = await healthUi(
+    "https://second-health.test/",
+    (pod) => async (input, init) =>
+      String(input).endsWith(".acl") ? new Response(null, { status: 403 }) : pod(input, init),
+  );
+  const visible = new Set<string>();
+  function Probe() {
+    const { session, boot } = useHealth();
+    if (boot.status === "ready") visible.add(session.webId);
+    return h("p", null, boot.status);
+  }
+  const tree = (session: PodSession) =>
+    h(HealthProvider, { session, summary: true, children: h(Probe) });
+  const view = await mount(tree(alice.session));
+  await until(() => view.host.textContent === "ready");
+  await view.render(tree(bob.session));
+  await until(() => view.host.textContent === "error");
+  expect([...visible]).toEqual([alice.owner]);
+  await view.unmount();
 });
