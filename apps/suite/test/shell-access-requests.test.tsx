@@ -24,16 +24,14 @@ const { cleanup, fireEvent, render, screen } = requireUi(
 import { ForbiddenState } from "../src/shell/errors/states";
 import { UNDATED } from "../src/shell/lib/notifications-model";
 import { NotificationItem } from "../src/shell/notifications/notification-item";
-import {
-  createAccessRequestSource,
-  REQUESTS_HREF,
-} from "../src/shell/notifications/request-source";
+import { createAccessRequestSource } from "../src/shell/notifications/request-source";
 import { createAccessRequestSender } from "../src/shell/share/access-request";
 import { AskForAccess } from "../src/shell/share/ask-for-access";
 import { askedBefore, rememberAsked } from "../src/shell/share/asked-before";
 import { MemorySharingAdapter } from "../src/shell/share/memory-adapter";
 import { RequestAccess, type RequestAccessProps } from "../src/shell/share/request-access";
 import type { RequestingSession } from "../src/shell/share/request-props";
+import { REQUESTS_HREF } from "../src/shell/share/requests-on";
 import { ShareDialog } from "../src/shell/share/share-dialog";
 import type { ShareCapabilities, SharingState } from "../src/shell/share/types";
 import { WacSharingAdapter } from "../src/shell/share/wac-adapter";

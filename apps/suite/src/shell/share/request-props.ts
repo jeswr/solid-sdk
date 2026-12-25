@@ -3,19 +3,14 @@
 
 import type { Capabilities } from "@jeswr/suite-ui/sync";
 import { createElement, lazy, Suspense } from "react";
-import { accessRequestsEnabled } from "@/apps/home/lib/permissions/view";
 import type { PodSession } from "@/lib/session/types";
 import type { RequestAccessProps } from "./request-access";
+import { accessRequestsOn } from "./requests-on";
 import { WacSharingAdapter } from "./wac-adapter";
 
 const NoticesOffer = lazy(() =>
   import("./notices-offer").then(({ NoticesOffer }) => ({ default: NoticesOffer })),
 );
-
-/** On unless `NEXT_PUBLIC_SUITE_CAPS` or this page's own capabilities switch it off. */
-export function accessRequestsOn(capabilities: Capabilities): boolean {
-  return capabilities.accessRequests ?? accessRequestsEnabled(process.env.NEXT_PUBLIC_SUITE_CAPS);
-}
 
 /** The parts of a session that a request needs. */
 export type RequestingSession = Pick<PodSession, "fetch" | "webId"> &

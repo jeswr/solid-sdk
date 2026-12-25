@@ -11,7 +11,7 @@ import { useSuiteEnvironment } from "../environment";
 import { LegacyBanner } from "../legacy/banner";
 import { demoCapabilitiesWith } from "../lib/settings-capabilities";
 import { useAccounts } from "../session/accounts-provider";
-import { accessRequestsOn } from "../share/request-props";
+import { accessRequestsOn } from "../share/requests-on";
 import { ShellLink } from "../shell-link";
 import { SuiteShell } from "../suite-shell";
 import { AutosaveStatus } from "./preferences";

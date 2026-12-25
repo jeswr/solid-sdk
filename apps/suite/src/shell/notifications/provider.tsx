@@ -23,7 +23,7 @@ import type { Preferences } from "../lib/settings-preferences";
 import { type AccountsContextValue, useAccounts } from "../session/accounts-provider";
 import type { SuiteAccount } from "../session/types";
 import { useOptionalPreferences } from "../settings/preferences";
-import { accessRequestsOn } from "../share/request-props";
+import { accessRequestsOn } from "../share/requests-on";
 import { useOptionalUndo } from "../undo/provider";
 import { createBlockedSenders } from "./blocked-senders";
 import { createNotificationsController, type NotificationsController } from "./controller";
@@ -40,7 +40,6 @@ import {
   createNotificationDismissals,
   createNotificationReadState,
 } from "./read-state";
-import { createAccessRequestSource } from "./request-source";
 import { useDigest } from "./use-digest";
 
 const NotificationsContext = createContext<NotificationsController | null>(null);
@@ -53,6 +52,25 @@ type AccountPodSource = {
   agent?: NotificationSource | undefined;
   requests?: NotificationSource | undefined;
 };
+
+/** Reading requests takes much of what answering them does, so it loads with the first listing. */
+function accessRequestSource(
+  options: Parameters<typeof import("./request-source").createAccessRequestSource>[0],
+): NotificationSource {
+  let source: NotificationSource | undefined;
+  return {
+    id: "pod-access-requests",
+    optional: true,
+    older: () => source?.older?.(),
+    showOlder: () => source?.showOlder?.(),
+    async list(signal) {
+      const { createAccessRequestSource } = await import("./request-source");
+      signal.throwIfAborted();
+      source ??= createAccessRequestSource(options);
+      return source.list(signal);
+    },
+  };
+}
 
 /** AUTHORED-BY Claude Opus 5.5: never sends the session's cookies or credentials. */
 const credentialFreeFetch: typeof globalThis.fetch = (input, init) =>
@@ -125,7 +143,7 @@ function PodNotificationSource({
           : undefined,
       requests:
         pod && account && accessRequests
-          ? createAccessRequestSource({
+          ? accessRequestSource({
               webId: account.webId,
               storageUrl: account.storageUrl,
               fetch,
