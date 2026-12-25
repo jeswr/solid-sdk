@@ -1,16 +1,15 @@
 # AUTHORED-BY Claude Fable 5
 # AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
-# The workspace gate runs the Turbo checks in parallel shards, plus native export,
-# browser and live checks on dedicated runners. Run `pnpm run gate` locally before a push.
+# AUTHORED-BY Claude Opus 5.6
+# Every check of the workspace, each night and by hand: the Turbo checks in parallel shards,
+# plus native export, browser and live checks on dedicated runners. A pull request runs what
+# its change can break (checks.yml), and calls this workflow for whole parts of it that it
+# touches. Nothing runs on a push to main.
 name: gate
 run-name: ${{ inputs.only && format('gate, only {0}', inputs.only) || '' }}
 
 on:
-  push:
-    branches: [main]
-  pull_request:
-  # A full run of every task (no `--affected`). It also refills the Turbo caches that pull
-  # requests restore, which pushes to main only fill with the tasks each push affected.
+  # Every task (no `--affected`). It also fills the Turbo caches that pull requests restore.
   schedule:
     - cron: "23 3 * * *"
   workflow_dispatch:
@@ -18,6 +17,12 @@ on:
       only:
         description: Run only the jobs whose name matches this pattern, such as ^suite-(375|768)-
         default: ""
+  # checks.yml runs the parts whose own files a pull request changes.
+  workflow_call:
+    inputs:
+      only:
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -84,7 +89,7 @@ jobs:
         env:
           EVENT_BEFORE: ${{ github.event.before }}
           ONLY_JOBS: ${{ inputs.only }}
-        run: node scripts/gate-plan.mjs ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '--full' || '' }}
+        run: node scripts/gate-plan.mjs ${{ (github.event_name == 'schedule' || inputs.only || github.event_name == 'workflow_dispatch') && '--full' || '' }}
 
   # AUTHORED-BY Claude Fable 5.2 (shards, Turbo cache, time limits)
   # One runner used to run every affected task. Four heavy Vitest suites then shared four
@@ -119,7 +124,7 @@ jobs:
       # The Suite's tests run as three shards; see apps/suite/package.json and the
       # suite-coverage job below.
       SUITE_TEST_SHARD: ${{ matrix.suiteShard }}
-      AFFECTED: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && ' ' || '--affected' }}
+      AFFECTED: ' '
       # AUTHORED-BY Claude Opus 5.5
       # Demo D-1's run B (apps/agent-daemon/demos/d1-mortgage.test.ts) drives Chromium. On the
       # agents shard a missing browser fails the test instead of skipping it, and the test
@@ -322,7 +327,12 @@ jobs:
         if: matrix.config && matrix.name != 'suite-visual'
         env:
           BROWSER: ${{ matrix.browser || 'chromium' }}
-        run: pnpm --filter @jeswr/app-suite exec playwright install --with-deps "$BROWSER"
+        # The runner's image has Chromium's system libraries; waiting for the package mirrors has
+        # taken seven minutes.
+        run: |
+          deps=()
+          if [ "$BROWSER" != chromium ]; then deps=(--with-deps); fi
+          pnpm --filter @jeswr/app-suite exec playwright install "${deps[@]}" "$BROWSER"
       - name: Run Suite browser scenarios
         if: matrix.config
         shell: bash
@@ -334,7 +344,7 @@ jobs:
           SHARD: ${{ matrix.shard }}
           MATRIX: "1"
           # Allow time after a Playwright timeout for JSON finalization and upload.
-          LIMIT_MS: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 8700000 || 1800000 }}
+          LIMIT_MS: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 8700000 || 2700000 }}
           SUITE_TEST_CAPS: ${{ matrix.caps || '{}' }}
           # Which Solid server the live journeys run on (apps/suite/e2e/shell-css/server.mjs).
           SUITE_CSS_VERSION: ${{ matrix.css }}
@@ -441,10 +451,33 @@ jobs:
             artifacts/screens/
             apps/suite/test-results/
 
+  # AUTHORED-BY Claude Opus 5.6
+  # webpack's cache of the app that a pull request's browser tests build (checks.yml), which
+  # halves that build. The same settings, so that the cache fits.
+  app-cache:
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SUITE_E2E: "1"
+      NEXT_PUBLIC_DEV_FIXTURES: "1"
+      NEXT_PUBLIC_SUITE_MCP_URL: https://mcp.example/mcp
+      SUITE_SKIP_TYPES: "1"
+      NODE_OPTIONS: --max-old-space-size=6144
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - run: pnpm exec turbo run build --filter='@jeswr/app-suite^...' --concurrency=4
+      - run: pnpm --filter @jeswr/app-suite exec next build --webpack
+      - uses: actions/cache/save@v4
+        with:
+          path: apps/suite/.next/cache
+          key: suite-app-${{ github.sha }}-${{ github.run_id }}
+
   # The single result for the whole gate: green only when every planned job is.
   gate:
     # A run of some jobs must not read as the whole gate.
-    name: ${{ inputs.only && 'gate (partial)' || 'gate' }}
+    name: ${{ inputs.only && 'gate (partial)' || 'gate (everything)' }}
     needs: [plan, shard, suite-native, suite-coverage, delivery]
     if: always()
     runs-on: ubuntu-latest

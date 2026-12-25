@@ -49,7 +49,10 @@ test("Photos keeps several photos in order, an album of them, and a deleted one"
   await page.goto("/photos");
   await expect(photo(page, "fern")).toBeVisible({ timeout: 45_000 });
   // The last one that was chosen comes first.
-  const shown = page.getByRole("main").getByRole("link", { name: /^Open / });
+  // Another journey may have put its own photo in the same pod before.
+  const shown = page
+    .getByRole("main")
+    .getByRole("link", { name: new RegExp(`^Open (${names.join("|")})`) });
   await expect(shown).toHaveCount(4);
   for (const [index, name] of [...names].reverse().entries())
     await expect(shown.nth(index)).toHaveAttribute("aria-label", new RegExp(`^Open ${name}`));
