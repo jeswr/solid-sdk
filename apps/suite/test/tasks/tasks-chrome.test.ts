@@ -58,7 +58,9 @@ beforeEach(async () => {
   search = "";
   params = {};
   session = { status: "ready", session: { webId } };
-  replace.mockClear();
+  replace.mockReset().mockImplementation((href: string) => {
+    search = href.split("?")[1] ?? "";
+  });
   localStorage.clear();
   cache = (await frameCache()).cache;
 });

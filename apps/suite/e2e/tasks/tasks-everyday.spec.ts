@@ -327,7 +327,9 @@ test("words another app sends fill the form, are saved only on Add, and keep the
   await expect(task(page, "Boiler quote")).toHaveCount(0);
   await form.getByRole("button", { name: "Add task", exact: true }).click();
   await expect(task(page, "Boiler quote tomorrow p1")).toHaveCount(1);
+  // On a phone, closing goes back in the history: the form used to open again, filled in again.
   await page.keyboard.press("Escape");
+  await expect(form).toBeHidden();
   await page.getByRole("link", { name: "Boiler quote tomorrow p1", exact: true }).click();
   await expect(page.locator(".tsk-detail").getByRole("link", { name: link })).toHaveAttribute(
     "href",

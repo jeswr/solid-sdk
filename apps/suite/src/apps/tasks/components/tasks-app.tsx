@@ -21,6 +21,7 @@ import type { PodSession } from "@/lib/session/pod-session";
 import { AppFrame } from "@/shell/app-frame";
 import { AppSession } from "@/shell/app-session";
 import { useCreateIntent } from "../../../shell/create-intent";
+import { CREATE_PARAM } from "../../../shell/lib/registry";
 import { characterShortcutsEnabled } from "../../../shell/lib/shortcut-settings";
 import { parseQuickAdd } from "../lib/compose/quick-add";
 import { isIssuesProject } from "../lib/issues/model";
@@ -248,22 +249,27 @@ function TasksChrome({ children }: { children: ReactNode }) {
     setQuickAdd(false);
     setGiven(undefined);
   }, [place]);
-  // After the effect above, which would close what this opens.
   // The launcher's New task (`?create=task`) opens the composer once the lists are ready. Another
   // app may send a title and a description with it: they fill the form, and nothing is saved.
+  const [asked, setAsked] = useState<{ given: GivenTask | undefined }>();
   useCreateIntent(
     {
       task: () => {
         if (tasks.status !== "ready") return false;
-        const words = givenTask(params);
-        setGiven(words);
-        if (words) setQuickAdd(true);
-        else openAddTask();
+        setAsked({ given: givenTask(params) });
         return true;
       },
     },
     GIVEN_PARAMS,
   );
+  // Only once the request has left the address: on a phone, closing the form goes back to it.
+  useEffect(() => {
+    if (!asked || params.has(CREATE_PARAM)) return;
+    setAsked(undefined);
+    setGiven(asked.given);
+    if (asked.given) setQuickAdd(true);
+    else openAddTask();
+  }, [asked, params]);
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
       if (
