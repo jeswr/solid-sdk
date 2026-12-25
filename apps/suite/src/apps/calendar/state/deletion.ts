@@ -6,6 +6,7 @@ import type { CalendarDate, CalendarEvent, StoredItem } from "../lib/model";
 import { CalendarHttpError, calendarIO } from "../lib/model";
 import { planSeriesEdit, type SeriesMode, type SeriesMutations } from "./editing";
 import type { CalendarAccount } from "./repository";
+import { type Deletion, TRASH_DAYS } from "./trash";
 import { undoUpdate } from "./undo-change";
 
 interface Document {
@@ -32,6 +33,12 @@ async function read(send: typeof globalThis.fetch, url: string): Promise<Documen
     type: response.headers.get("content-type") ?? "text/turtle",
   };
 }
+/** Only when the pod says so: without an answer it isn't known. */
+const isDeleted = (account: CalendarAccount, url: string) =>
+  read(transport(account), url).then(
+    (document) => !document,
+    () => false,
+  );
 /** Access rules are seen as every sharing screen sees them, whatever the pod keeps them in. */
 function transport(account: CalendarAccount) {
   return createPodScopedFetch(account.storageUrl, {
@@ -109,8 +116,15 @@ export async function deleteEvent(
   occurrence: CalendarDate,
   mode: SeriesMode,
   zone: string,
-  /** In another person's calendar only its owner may know who could see the event. */
-  { shared = false }: { shared?: boolean } = {},
+  {
+    shared = false,
+    keep,
+  }: {
+    /** In another person's calendar only its owner may know who could see the event. */
+    shared?: boolean;
+    /** Where in Trash an event that goes altogether is copied to first (`trash.ts`). */
+    keep?: string;
+  } = {},
 ): Promise<(() => Promise<void>) | undefined> {
   const { url, data } = source;
   const { original } = planSeriesEdit(data, occurrence, null, mode, zone);
@@ -126,18 +140,28 @@ export async function deleteEvent(
     return () => mutations.create(url, data);
   }
   const copy = shared ? undefined : await storedCopy(account, url).catch(() => undefined);
-  await mutations.delete(url, etag);
-  if (copy) return () => putBack(account, url, copy);
+  if (keep) await mutations.delete(url, etag, false, false, keep);
+  else await mutations.delete(url, etag);
   const withdraw = mutations.withdrawal?.(url);
-  return (
-    withdraw &&
-    (async () => {
-      if (!withdraw()) throw new Error("The event is already deleted");
-    })
-  );
+  if (!copy && !withdraw) return undefined;
+  return async () => {
+    // The connection went after the event was read: its deletion may still be waiting. It may
+    // also have been carried out, with only the answer lost.
+    if (withdraw?.() && !(await isDeleted(account, url))) return;
+    if (!copy) throw new Error("The event is already deleted");
+    await putBack(account, url, copy);
+  };
 }
 /** What the message with Undo says. */
 export const deletedText = ({ name, recurrence }: CalendarEvent, mode: SeriesMode) =>
   `Deleted '${name}'${recurrence && mode !== "this" ? " and its repeats" : ""}`;
-/** Why a deletion can't be undone, said with it. */
-export const noUndo = "It can't be brought back, because your pod didn't say who could see it.";
+const NO_UNDO = "It can't be brought back, because your pod didn't say who could see it.";
+const NOT_KEPT = "It isn't in Trash, because your pod couldn't keep a private copy there.";
+/** Said when a deletion that waited was sent, and its event couldn't be kept. */
+export const notKeptLater = (name: string | undefined) =>
+  `${name ? `'${name}', which you deleted,` : "An event you deleted"} isn't in Trash, because your pod couldn't keep a private copy there.`;
+/** What else the message says; nothing when Undo and Trash both have the event. */
+export function deletionNote({ undo, kept }: Pick<Deletion, "undo" | "kept">): string | undefined {
+  if (undo) return kept === false ? NOT_KEPT : undefined;
+  return kept ? `You can restore it from Trash for ${TRASH_DAYS} days.` : NO_UNDO;
+}

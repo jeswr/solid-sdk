@@ -1218,10 +1218,21 @@ export function CalendarScreen({
       if (savedEvent.asked) return;
       const show = () => setSavedEvent({ ...savedEvent, at: Date.now(), asked: true });
       const hidden = place === "hidden";
+      const { invite, inviteNote } = savedEvent;
       setSavedEvent(undefined);
       toast(hidden ? "Event saved in a hidden calendar" : "Event saved", {
         description: savedEvent.when,
         duration: 10_000,
+        // An event in sight has the same offer in its details.
+        ...(invite && {
+          cancel: {
+            label: "Invite",
+            onClick: () => {
+              router.push(invite);
+              if (inviteNote) toast(inviteNote, { duration: 10_000 });
+            },
+          },
+        }),
         action: {
           label: hidden ? "Show calendar" : "View",
           onClick: () => {
