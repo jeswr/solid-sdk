@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
-import { type MediaEntry, type MediaListItem, serializeMediaCsv } from "@jeswr/solid-media-log";
+import { type MediaListItem, serializeMediaCsv } from "@jeswr/solid-media-log";
 import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import {
