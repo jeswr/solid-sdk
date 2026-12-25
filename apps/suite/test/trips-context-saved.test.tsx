@@ -558,7 +558,7 @@ it("tries again when a lost connection comes back without a browser offline even
 it("keeps a ticket with an offline booking through a reopen and retries a refused upload", async ({
   onTestFinished,
 }) => {
-  onTestFinished(() => vi.unstubAllGlobals());
+  onTestFinished(() => void vi.unstubAllGlobals());
   const { IDBFactory } = createRequire(resolve("../../packages/solid-offline/package.json"))(
     "fake-indexeddb",
   ) as { IDBFactory: new () => IDBFactory };
@@ -836,7 +836,7 @@ it("reports a failure to get the browser lock without discarding any change", as
 });
 
 it("treats the demo pod as unavailable offline and shows only confirmed or queued changes", async () => {
-  const demo = { ...session, mode: "demo" as const };
+  const demo = { ...session, mode: "demo" as const, reset: async () => {} };
   vi.mocked(openTrips).mockResolvedValueOnce(opened());
   await act(async () => {
     chosen.settings = { ready: true, preferences: { offline: true } };
@@ -883,7 +883,7 @@ it("does not retry an abandoned conflict decision", async () => {
 it("waits for an active save before a focus retry, including browsers without Web Locks", async ({
   onTestFinished,
 }) => {
-  onTestFinished(() => vi.unstubAllGlobals());
+  onTestFinished(() => void vi.unstubAllGlobals());
   vi.stubGlobal("navigator", { ...navigator, locks: undefined });
   const remote = opened();
   vi.mocked(openTrips).mockResolvedValue(remote);
@@ -907,7 +907,7 @@ it.each([
   true,
   false,
 ])("removes old unattached uploads and keeps the ones still queued (%s)", async (waiting) => {
-  whenDone(() => vi.unstubAllGlobals());
+  whenDone(() => void vi.unstubAllGlobals());
   const { IDBFactory } = createRequire(resolve("../../packages/solid-offline/package.json"))(
     "fake-indexeddb",
   ) as { IDBFactory: new () => IDBFactory };
