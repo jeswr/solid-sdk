@@ -6,7 +6,13 @@ import { DataFactory } from "n3";
 import { readAccess, writeAccess } from "./access.js";
 import { movedContent, SourceChanged } from "./content.js";
 import { RUN_RECORD, reasons, refusedFile } from "./places.js";
-import { executions, getsSharing, proveExecutionPhases, runInSlices } from "./planner.js";
+import {
+  checkRoomAfterMove,
+  executions,
+  getsSharing,
+  proveExecutionPhases,
+  runInSlices,
+} from "./planner.js";
 import {
   assertNotWider,
   effectivePolicy,
@@ -284,6 +290,7 @@ export async function executeMigration(
       state.targetSystem,
     );
     targetInventory = await targetAccessLinks(state.target, opts.signal);
+    checkRoomAfterMove(targetInventory.checked, active);
     for (const entry of active) {
       const resource = entry.state.resource.targetUrl;
       const acl = aclLink(

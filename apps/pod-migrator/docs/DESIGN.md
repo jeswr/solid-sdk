@@ -74,6 +74,10 @@ Data crosses from source to target only as bytes plus a content type. No header,
    WebID profile document, including paths outside the migration. ACL/ACR URLs shared by
    resources, or documents binding another resource, are unsafe: offer skip/abort. An unreadable
    target inventory stops planning because exclusivity cannot be established.
+   Each inventory is bounded at 65,533 items including the root and any in-pod target
+   profile probe. Before starting, count the selected new items against the same target
+   limit, so the next plan can check the resulting pod. A server paginating either listing
+   is refused. Skipping the rest could hide a shared access document.
 4. **Review** (UI). Show the plan: resource counts, bytes, and every report item with its
    options. Nothing has been written yet. The user resolves each item or aborts. Resolutions can
    be applied in bulk to items of one kind that offer the same options; groups stay separate.

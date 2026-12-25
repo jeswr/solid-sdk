@@ -4,11 +4,14 @@ import { parseRdf } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, isWithinPodScope } from "@jeswr/guarded-fetch";
 import { Container } from "@solid/object";
 import { DataFactory } from "n3";
-import { ACL, ACP, aclLink, parent, parse, requireOk } from "./rdf.js";
+import { checkCapacity, MAX_ITEMS } from "./inventory-limit.js";
+import { ACL, ACP, aclLink, links, parent, parse, requireOk } from "./rdf.js";
+import { ResourceReadError } from "./resource-body.js";
 import type { AccessDocument, PodSide } from "./types.js";
 
 /** Index both directions. A conflicting advertisement remains unsafe for this whole sweep. */
 export class AccessInventory {
+  readonly checked = new Set<string>();
   readonly resources = new Set<string>();
   private readonly links = new Map<string, string>();
   private readonly advertisers = new Map<string, Set<string>>();
@@ -41,31 +44,30 @@ export class AccessInventory {
 export async function targetAccessLinks(
   side: PodSide,
   signal?: AbortSignal,
+  limit = MAX_ITEMS,
 ): Promise<AccessInventory> {
   const found = new AccessInventory();
-  const seen = new Set<string>();
+  const seen = found.checked;
   const profile = side.ownerWebId.split("#")[0] as string;
   const queue = [side.root];
   if (isWithinPodScope(side.root, profile)) queue.push(profile);
-  while (queue.length) {
+  for (let index = 0; index < queue.length; index++) {
+    if (index % 128 === 127) await new Promise<void>((resolve) => setTimeout(resolve, 0));
     signal?.throwIfAborted();
-    const url = queue.shift() as string;
+    const url = queue[index] as string;
     if (seen.has(url)) continue;
     seen.add(url);
-    if (seen.size > 10000) throw new TypeError("Target inventory exceeds 10000 resources");
+    checkCapacity(seen.size, limit);
     const head = await side.http.head(url, { signal });
     if (head.status !== 404) requireOk(head, url);
     const acl = aclLink(head, url, side.root);
     if (head.ok) found.resources.add(url);
     if (acl) found.set(url, acl);
     if (!head.ok || !url.endsWith("/")) continue;
-    const dataset = await parse(
-      requireOk(await side.http.get(url, { accept: "text/turtle", signal }), url),
-      url,
-      side.http,
-      signal,
-      true,
-    );
+    const listing = requireOk(await side.http.get(url, { accept: "text/turtle", signal }), url);
+    if (links(listing, url, "next").length)
+      throw new ResourceReadError(url, "This folder lists its contents in several pages.");
+    const dataset = await parse(listing, url, side.http, signal, true);
     for (const member of new Container(url, dataset, DataFactory).contains) {
       const child = assertWithinPodScope(side.root, member.id);
       if (parent(child, side.root) !== url)

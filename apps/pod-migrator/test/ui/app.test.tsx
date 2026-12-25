@@ -13,6 +13,7 @@ import {
   finalizePlanInSteps,
   planMigration,
 } from "../../src/engine/index.js";
+import { InventoryLimitError } from "../../src/engine/inventory-limit.js";
 import {
   fakeConnections,
   profileTurtle,
@@ -82,6 +83,15 @@ function accept() {
 }
 
 describe("review gating", () => {
+  it("says how many files can fit the check before the plan and explains when it is too big", async () => {
+    const problem = new InventoryLimitError("new");
+    vi.mocked(planMigration).mockRejectedValueOnce(problem);
+    await options();
+    expect(screen.getByText(/65,533 files and folders/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: /Make the plan/ }));
+    expect(await screen.findByText(problem.message)).toBeVisible();
+    expect(screen.queryByText(/Check that both accounts/)).not.toBeInTheDocument();
+  });
   it("keeps the brand link inside the configured deployment path", async () => {
     vi.stubEnv("BASE_URL", "/solid-sdk/pod-migrator/");
     await options();

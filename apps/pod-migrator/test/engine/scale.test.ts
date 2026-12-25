@@ -1,9 +1,13 @@
 // AUTHORED-BY GPT-6.3 Astra
+import { ExportLimitError } from "@jeswr/pod-export";
 import { DataFactory, Store } from "n3";
 import { expect, it } from "vitest";
-import { finalizePlanInSteps, planMigration } from "../../src/engine/index.js";
+import { finalizePlan, finalizePlanInSteps, planMigration } from "../../src/engine/index.js";
+import { MAX_ITEMS } from "../../src/engine/inventory-limit.js";
 import {
+  checkRoomAfterMove,
   type ExecutionState,
+  executions,
   getsSharing,
   proveExecutionPhases,
 } from "../../src/engine/planner.js";
@@ -20,6 +24,27 @@ import { grant, pods, policy, resolve, stranger } from "./helpers.js";
 import { RdfNode } from "./rdf-node.js";
 
 type Entry = ExecutionState["resources"][number];
+
+it("explains the shared inventory ceiling on the old pod and reserves room to replan the new one", async () => {
+  const { source, target } = await pods();
+  const options = { source: source.side(), target: target.side() };
+  source.store(`${source.root}only`, "ok");
+  const plan = await planMigration(options);
+  const selected = executions.get(finalizePlan(plan, resolve(plan))) as ExecutionState;
+  const existing = new Set(Array.from({ length: MAX_ITEMS }, (_, i) => String(i)));
+  expect(() => checkRoomAfterMove(existing, selected.resources)).toThrow("new pod");
+  existing.delete("0");
+  expect(() => checkRoomAfterMove(existing, selected.resources)).not.toThrow();
+  existing.add(`${target.root}only`);
+  expect(() => checkRoomAfterMove(existing, selected.resources)).not.toThrow();
+  options.source.http = {
+    ...options.source.http,
+    head: async () => {
+      throw new ExportLimitError("too many");
+    },
+  };
+  await expect(planMigration(options)).rejects.toThrow("old pod");
+});
 
 // The original full replay, deliberately independent of the incremental traversal and caches.
 // Even creation of an unrelated file rechecks every file that is already present.
@@ -176,6 +201,7 @@ it("matches full replay across generated inheritance, replacements, denials, gro
       snapshot: "",
       unmovable: [],
       unavailable: new Map(),
+      checked: new Set(),
     };
     const outcome = (check: () => void) => {
       try {
@@ -266,6 +292,13 @@ it("plans and proves 3,000 files in nested folders in seconds while timers and c
     finalizePlanInSteps(plan, resolve(plan), [], { signal: stop.signal }),
   ).rejects.toMatchObject({ name: "AbortError" });
 }, 30000);
+
+it("plans a source above the export default with all of its folders", async () => {
+  const sides = await largePod(10001);
+  const plan = await planMigration(sides);
+  expect(plan.stats).toMatchObject({ resources: 10001, containers: 103 });
+  expect(plan.resources.at(-1)?.sourceUrl).toMatch(/file-10000$/);
+}, 60000);
 
 it("refuses to use a listed data file as an ACL even when that file advertises no ACL", async () => {
   const { source, target } = await pods("wac", "wac");

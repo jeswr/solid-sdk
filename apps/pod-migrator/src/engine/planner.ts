@@ -1,11 +1,12 @@
 // AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 import { assertWithinPodScope, isWithinPodScope, normalizePodBase } from "@jeswr/guarded-fetch";
-import { inventoryPod } from "@jeswr/pod-export";
+import { ExportLimitError, inventoryPod } from "@jeswr/pod-export";
 import { Container, Group } from "@solid/object";
 import { DataFactory } from "n3";
 import { detectAccessSystem, isOwnLock, readAccess } from "./access.js";
 import { type MovedContent, movedContent, versionOf } from "./content.js";
+import { checkCapacity, InventoryLimitError, MAX_ITEMS } from "./inventory-limit.js";
 import {
   isLeftOut,
   isUnder,
@@ -79,6 +80,7 @@ export interface PlanState {
   dropSourceOwner: boolean;
   snapshot: string;
   targetDocuments: Map<string, AccessDocument | undefined>;
+  checked: ReadonlySet<string>;
   materializeMembers: boolean;
   /** Source items whose names cannot be asked for, or cannot exist in the target. */
   unmovable: string[];
@@ -239,6 +241,7 @@ async function buildPlan(opts: {
     },
     signal: opts.signal,
     maxDepth: Number.MAX_SAFE_INTEGER,
+    maxEntries: MAX_ITEMS,
     directChildren: true,
     skipAuxiliaries: true,
     failFast: true,
@@ -957,6 +960,7 @@ async function buildPlan(opts: {
     dropSourceOwner,
     snapshot: JSON.stringify(plan),
     targetDocuments: targetDocs,
+    checked: targetInventory.checked,
     materializeMembers,
     unmovable,
     unavailable,
@@ -969,6 +973,7 @@ export async function planMigration(opts: Parameters<typeof buildPlan>[0]): Prom
     return await buildPlan(opts);
   } catch (error) {
     opts.signal?.throwIfAborted();
+    if (error instanceof ExportLimitError) throw new InventoryLimitError("old");
     if (!(error instanceof ResourceReadError)) throw error;
     return {
       sourceSystem: "unknown",
@@ -1144,6 +1149,7 @@ function* review(
       current: resource.sourceUrl,
     };
   }
+  checkRoomAfterMove(state.checked, selected);
   yield* proveExecutionPhases(state, selected, state.targetDocuments);
   const executable: ExecutablePlan = Object.freeze({
     plan: placed,
@@ -1170,6 +1176,14 @@ export function finalizePlanInSteps(
 }
 
 type Entry = ExecutionState["resources"][number];
+
+/** Account for missing profile probes and listed names exactly once, even on a resume. */
+export function checkRoomAfterMove(checked: ReadonlySet<string>, entries: Entry[]) {
+  let count = checked.size;
+  for (const entry of entries)
+    if (!entry.skipped && !checked.has(entry.state.resource.targetUrl)) count++;
+  checkCapacity(count);
+}
 
 /**
  * Replay in executor order. Only the resource and its descendants consult a changed

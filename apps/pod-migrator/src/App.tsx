@@ -28,6 +28,7 @@ import {
   planMigration,
   type Resolutions,
 } from "./engine/index.js";
+import { InventoryLimitError, MAX_ITEMS } from "./engine/inventory-limit.js";
 import { isLeftOut, leftUnshared, RAN_OUT, reasons, withPlaces } from "./engine/places.js";
 import {
   type AccountOutcome,
@@ -766,12 +767,14 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
             .map((item) => [item.id, item.recommended]),
         ),
       );
-    } catch {
+    } catch (error) {
       if (generation.current === current) {
         if (controller.signal.aborted) setStep(2);
         else
           setError(
-            "The plan could not be made. Check that both accounts are still signed in, then try again.",
+            error instanceof InventoryLimitError
+              ? error.message
+              : "The plan could not be made. Check that both accounts are still signed in, then try again.",
           );
       }
     } finally {
@@ -875,7 +878,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
               },
             });
       controller.signal.throwIfAborted();
-    } catch {
+    } catch (error) {
       running.current = false;
       setStopping(false);
       if (generation.current === current) {
@@ -885,7 +888,9 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
         setCancelling(false);
         if (!controller.signal.aborted)
           setError(
-            "With these answers some files would be open to more people than before, so nothing was copied. Go back to the options and choose a new, empty folder in your new pod.",
+            error instanceof InventoryLimitError
+              ? error.message
+              : "With these answers some files would be open to more people than before, so nothing was copied. Go back to the options and choose a new, empty folder in your new pod.",
           );
       }
       return;
@@ -1109,6 +1114,10 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
           {step === 2 && (
             <>
               <section className="options-panel" aria-label="Options">
+                <p className="muted">
+                  This app can check up to {MAX_ITEMS.toLocaleString()} files and folders in each
+                  pod, including the new copies.
+                </p>
                 <OldPodChoice
                   leaving={leaving}
                   suggested={source !== null && onPodSpaces(source.root, source.ownerWebId)}
