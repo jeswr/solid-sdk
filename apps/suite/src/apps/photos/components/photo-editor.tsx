@@ -20,7 +20,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { useBackLayer } from "@/shell/lib/back-layer";
 import { fileOrientation } from "../lib/browser/file-orientation";
 import { mediaCache } from "../lib/browser/media-cache";
 import type { LibraryPhoto } from "../lib/data/library";
@@ -300,8 +299,6 @@ export function PhotoEditor({
       setBusy(false);
     }
   }
-  useBackLayer(true, leave);
-  useBackLayer(asking, () => setAsking(false));
   const { left, top, right, bottom } = edit.crop;
   const percent = (part: number) => `${part * 100}%`;
   const place = {
@@ -313,7 +310,7 @@ export function PhotoEditor({
   const from = `${Math.round(left * 100)}% from the left and ${Math.round(top * 100)}% from the top`;
   const kept = `${Math.round((right - left) * 100)}% of the width and ${Math.round((bottom - top) * 100)}% of the height`;
   return (
-    <Dialog open onOpenChange={(open) => !open && leave()}>
+    <Dialog open backLayer onOpenChange={(open) => !open && leave()}>
       <DialogContent
         className="pho-editor dark"
         showCloseButton={false}
@@ -453,6 +450,7 @@ export function PhotoEditor({
         </fieldset>
         <ConfirmDialog
           open={asking}
+          backLayer
           title="Leave without saving?"
           description="Your changes to this photo will be lost. The original stays as it is."
           action="Leave"

@@ -22,6 +22,15 @@ async function describe(page: Page, text: string) {
   await page.getByRole("button", { name: "Insert image", exact: true }).last().click();
   await expect(words).toBeHidden();
 }
+/** A document takes the picture at once, and asks beside it what it shows. */
+async function describeInDocument(page: Page, text: string) {
+  const question = page.getByRole("dialog", { name: "Describe the picture", exact: true });
+  await question
+    .getByRole("textbox", { name: "Describe this picture for people who can't see it" })
+    .fill(text);
+  await question.getByRole("button", { name: "Save description", exact: true }).click();
+  await expect(question).toBeHidden();
+}
 /** The demo makes its files and photos the first time something asks for them. */
 const FIRST = { timeout: 40_000 };
 
@@ -111,7 +120,7 @@ test("puts a photo in a document with its description", async ({ page }) => {
   const photos = dialog.getByRole("list", { name: "Photos", exact: true });
   await photos.getByRole("button", { name: /^Two gulls/ }).click(FIRST);
   await expect(dialog).toBeHidden();
-  await describe(page, "Two gulls on a wall");
+  await describeInDocument(page, "Two gulls on a wall");
   await expect(body.getByRole("img", { name: "Two gulls on a wall" })).toBeVisible();
 });
 
@@ -163,7 +172,7 @@ test("replaces a picture in a document with one from Drive", async ({ page }) =>
     .getByRole("list", { name: "Photos", exact: true })
     .getByRole("button", { name: /^Two gulls/ })
     .click(FIRST);
-  await describe(page, "Two gulls on a wall");
+  await describeInDocument(page, "Two gulls on a wall");
   await body.getByRole("img", { name: "Two gulls on a wall" }).click();
   await page
     .getByRole("button", { name: /^(Image details|Alt text)/ })

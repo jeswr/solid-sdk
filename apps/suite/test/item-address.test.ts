@@ -36,6 +36,9 @@ it.each([
   "events/party/index.ttl",
   "photos/albums/a.ttl",
   "media/film.ttl",
+  "forms/survey.ttl",
+  "publish/garden/site.ttl",
+  "wallet/library.ttl",
 ])("reads back the page that an app gives its own item: %s", (path) => {
   const page = appItemPage(POD + path, POD)?.href as string;
   expect(at(HERE + page)).toEqual({ iri: POD + path });
@@ -94,7 +97,7 @@ it("names an item by its title, with the address that search gives it", async ()
   );
   expect(await itemLink({ iri: `${POD}slides/a.ttl` }, { ...account, fetch: deck })).toEqual({
     iri: `${POD}slides/a.ttl`,
-    kind: "link",
+    kind: "presentation",
     label: "Kick-off",
   });
 });

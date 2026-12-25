@@ -207,6 +207,7 @@ export function ConfirmDialog({
   onClose,
   onConfirm,
   returnTo,
+  backLayer,
 }: {
   title: string;
   description: string;
@@ -216,12 +217,15 @@ export function ConfirmDialog({
   onConfirm: () => Promise<boolean>;
   /** Where focus goes back to. */
   returnTo?: RefObject<HTMLElement | null>;
+  /** Over something that Back closes on every screen, so Back closes this first there too. */
+  backLayer?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const focus = useDialogFocus(returnTo);
   return (
     <Dialog
       open={open}
+      backLayer={backLayer}
       onOpenChange={(value) => {
         if (!value && !busy) onClose();
       }}

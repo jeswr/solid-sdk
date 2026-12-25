@@ -28,6 +28,9 @@ const OWN_FILES: Record<string, (name: string) => string> = {
   booking: (name) => `trips/reservations/${name}`,
   place: (name) => `places/places/${name}.ttl`,
   entry: (name) => `journal/${name}`,
+  form: (name) => `forms/${name}`,
+  site: (name) => `publish/${name}/site.ttl`,
+  card: (name) => `wallet/${name}`,
 };
 
 export interface AddressedItem {
