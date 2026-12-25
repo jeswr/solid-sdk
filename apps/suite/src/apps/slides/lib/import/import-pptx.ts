@@ -1,13 +1,20 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Turns a PowerPoint file into a presentation in the pod, pictures included. */
-import type { Deck, DeckRepository, StoredDeck } from "@jeswr/solid-slides";
+import {
+  type Deck,
+  type DeckRepository,
+  type StoredDeck,
+  serializeDeck,
+} from "@jeswr/solid-slides";
 import { createConcurrentMapper } from "@/lib/parallel";
 import type { PodSession } from "@/lib/session/pod-session";
+import { turnedAway } from "../access-error";
 import { connectSlides } from "../data/connect";
+import { withoutLoneGroups } from "../groups";
 import { croppedPicture } from "./crop";
 import { ImportFileError, importProblem, type Skipped, skip } from "./files";
 import { tooLarge } from "./package";
-import { type ImportedPicture, readPptx, withoutLoneGroups } from "./pptx-read";
+import { type ImportedPicture, readPptx } from "./pptx-read";
 
 /** How many of a presentation's pictures are saved. */
 export type PictureProgress = (done: number, total: number) => void;
@@ -34,7 +41,8 @@ export async function importPptx(
   const saved = new Map<ImportedPicture, string>();
   const uncut = new Set<ImportedPicture>();
   try {
-    const created = await repository.create(deck);
+    // The initial version must also be usable if no picture upload ever finishes.
+    const created = await repository.create(withPictures(deck, pictures, saved));
     item = created;
     const wanted = [...new Set(pictures.values())];
     let done = 0;
@@ -52,7 +60,12 @@ export async function importPptx(
     });
     if (saved.size) item = await repository.save(created, withPictures(deck, pictures, saved));
   } catch (error) {
-    if (item) await takeBack(repository, item, [...saved.values()]);
+    if (item)
+      await takeBack(repository, item, withPictures(deck, pictures, saved), [...saved.values()]);
+    if (turnedAway(error))
+      throw new ImportFileError(
+        "You don’t have permission to save this presentation. Check access to your Slides folder and try again.",
+      );
     if (error instanceof RangeError) throw tooLarge();
     throw new ImportFileError(
       "The presentation couldn't be saved to your pod. Check your connection and try again.",
@@ -75,13 +88,21 @@ export async function importPptx(
 async function takeBack(
   repository: Pick<DeckRepository, "read" | "remove" | "discardImage">,
   item: StoredDeck,
+  attempted: Deck,
   pictures: readonly string[],
 ) {
   try {
-    // The last save may have arrived without its answer, which gives the file a new version.
-    await repository
-      .remove(item)
-      .catch(async () => repository.remove(await repository.read(item.url)));
+    try {
+      await repository.remove(item);
+    } catch {
+      // The save may have arrived without its answer. Only remove that exact version on retry.
+      const current = await repository.read(item.url);
+      if (
+        (await serializeDeck(item.url, current.deck)) !== (await serializeDeck(item.url, attempted))
+      )
+        return;
+      await repository.remove(current);
+    }
   } catch {
     return;
   }

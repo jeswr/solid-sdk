@@ -34,7 +34,12 @@ export async function copyPictures(
     repository,
     session,
   }: {
-    store: Pick<SlidesStore, "whenSaved" | "replacePictures">;
+    store: Pick<SlidesStore, "whenSaved"> & {
+      /** Drive collects replacements to save later. Only the editor reports pictures in use. */
+      replacePictures:
+        | SlidesStore["replacePictures"]
+        | ((url: string, copies: ReadonlyMap<string, string>) => void);
+    };
     repository: DeckRepository;
     session: PodSession;
   },
@@ -60,7 +65,7 @@ export async function copyPictures(
       // Counted below.
     }
   });
-  store.replacePictures(deck, copies);
-  if (copies.size) copied?.([...copies.values()]);
+  const added = store.replacePictures(deck, copies);
+  if (added?.length) copied?.(added);
   return pictures.length - copies.size;
 }

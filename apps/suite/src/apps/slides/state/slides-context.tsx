@@ -18,10 +18,12 @@ import { warnRegistrationFailed } from "@/lib/registration-notice";
 import { deviceWritesEnded } from "@/lib/session/device-storage";
 import { registerOpenCopy } from "@/lib/session/open-copies";
 import type { PodSession } from "@/lib/session/pod-session";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { onBeforeSignOut } from "@/shell/session/sign-out-cleanup";
 import { tellStillOpen } from "../components/delete-deck";
 import { SlideSessionContext } from "../components/slide-picture";
 import { seedSlides } from "../demo/sample";
+import { turnedAway } from "../lib/access-error";
 import { connectSlides } from "../lib/data/connect";
 import { deletingToTrash } from "../lib/data/trash";
 import { DeckVersions, keepingVersions } from "../lib/data/versions";
@@ -130,10 +132,10 @@ export function SlidesProvider({
         },
         listing.broken,
       );
-      for (const value of saved) store.restore(value);
+      if (saved.length) store.restore(saved);
       setConnection({ store, repository: opened, versions, session, sharedKey, device });
     })().catch((failure: unknown) => {
-      const refused = failure instanceof Error && "code" in failure && failure.code === "forbidden";
+      const refused = turnedAway(failure);
       if (active) setError(refused ? "forbidden" : "unreachable");
     });
     return () => {
@@ -164,10 +166,11 @@ export function SlidesProvider({
       if (document.visibilityState === "hidden") void connection.store.flush(true, false);
     };
     const retry = () => {
-      void connection.store.flush();
+      void connection.store.flush(false, false, false);
     };
     const unload = (event: BeforeUnloadEvent) => {
-      if (connection.store.getSnapshot().pending) {
+      const { pending, deviceError } = connection.store.getSnapshot();
+      if (pending || deviceError) {
         flush();
         event.preventDefault();
       }
@@ -176,12 +179,18 @@ export function SlidesProvider({
     const settled = registerOpenCopy(connection.session.webId, () =>
       connection.store.flush(true, false),
     );
+    // A route change inside the suite need not unload the page. Only the in-memory
+    // copy is at risk when this device has refused to keep a draft.
+    const stopWarning = warnBeforeLeaving(() => connection.store.getSnapshot().deviceError, {
+      within: "/slides",
+    });
     addEventListener("pagehide", flush);
     addEventListener("beforeunload", unload);
     addEventListener("online", retry);
     document.addEventListener("visibilitychange", hidden);
     return () => {
       settled();
+      stopWarning();
       removeEventListener("pagehide", flush);
       removeEventListener("beforeunload", unload);
       removeEventListener("online", retry);

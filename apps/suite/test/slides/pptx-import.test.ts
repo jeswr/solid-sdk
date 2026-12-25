@@ -605,11 +605,24 @@ it("writes nothing for a file it can't read, and takes back what it saved if sav
   await expect(importPptx(file(powerPointFile()), refused)).rejects.toThrow(ImportFileError);
   expect(refused.remove).not.toHaveBeenCalled();
 });
+it("explains a refused import and keeps the original file available for a retry", async () => {
+  for (const refusal of [{ status: 403 }, { status: 401 }, { code: "forbidden" }]) {
+    const repository = pod();
+    repository.create.mockRejectedValueOnce(refusal);
+    await expect(importPptx(file(powerPointFile()), repository)).rejects.toThrow(/permission/i);
+    expect(repository.create).toHaveBeenCalledOnce();
+    expect(repository.uploadImage).not.toHaveBeenCalled();
+  }
+});
 it("takes back a presentation whose last save arrived without its answer, before its pictures", async () => {
   const repository = pod();
   repository.save.mockRejectedValue(new Error("connection lost"));
   repository.remove.mockRejectedValueOnce(new Error("412"));
-  repository.read.mockResolvedValue({ url: repository.url, etag: '"2"' } as StoredDeck);
+  repository.read.mockImplementation(async () => ({
+    url: repository.url,
+    etag: '"2"',
+    deck: repository.save.mock.calls[0]?.[1] as Deck,
+  }));
   await expect(importPptx(file(powerPointFile()), repository)).rejects.toThrow(ImportFileError);
   expect(repository.remove).toHaveBeenLastCalledWith(expect.objectContaining({ etag: '"2"' }));
   expect(repository.discardImage).toHaveBeenCalledOnce();
@@ -620,6 +633,23 @@ it("takes back a presentation whose last save arrived without its answer, before
   stuck.remove.mockRejectedValue(new Error("412"));
   await expect(importPptx(file(powerPointFile()), stuck)).rejects.toThrow(ImportFileError);
   expect(stuck.discardImage).not.toHaveBeenCalled();
+});
+it("keeps the presentation and its pictures if a different edit followed the import", async () => {
+  const repository = pod();
+  repository.save.mockRejectedValue(new Error("connection lost"));
+  repository.remove.mockRejectedValueOnce(new Error("412"));
+  repository.read.mockImplementation(async () => {
+    const deck = repository.save.mock.calls[0]?.[1] as Deck;
+    return {
+      url: repository.url,
+      etag: '"3"',
+      deck: { ...deck, slides: deck.slides.map((slide) => ({ ...slide, notes: "For tomorrow" })) },
+    };
+  });
+  await expect(importPptx(file(powerPointFile()), repository)).rejects.toThrow(ImportFileError);
+  expect(repository.read).toHaveBeenCalledWith(repository.url);
+  expect(repository.remove).toHaveBeenCalledTimes(1);
+  expect(repository.discardImage).not.toHaveBeenCalled();
 });
 it("says a presentation is too large when it can't be saved for its size", async () => {
   const repository = pod();

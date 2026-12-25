@@ -223,6 +223,30 @@ it.each([
   expect(markdown()).toBe("Before");
 });
 const paste = (html: string) => editor.view.pasteHTML(html, new Event("paste") as ClipboardEvent);
+it("pastes tab-separated cells as an editable table on the slide or within another table", () => {
+  const pasteCells = (text: string) => {
+    const event = Object.assign(new Event("paste"), {
+      clipboardData: { getData: (type: string) => (type === "text/plain" ? text : "") },
+    });
+    editor.view.pasteText(text, event as unknown as ClipboardEvent);
+  };
+  const markdown = open("");
+  pasteCells("Item\tCost\r\nRope\t40");
+  expect(looks()).toEqual(["[#Item][#Cost]", "[Rope][40]"]);
+  editor.commands.setTextSelection(4);
+  pasteCells("What\tAmount\nLamp\t12");
+  expect(markdown()).toBe("| What | Amount |\n| --- | --- |\n| Lamp | 12 |");
+});
+it("keeps tabs in a code block as text", () => {
+  open("```\nwords\n```");
+  const data = { getData: () => "1\t2\n3\t4" };
+  editor.view.pasteText(
+    "1\t2\n3\t4",
+    Object.assign(new Event("paste"), { clipboardData: data }) as unknown as ClipboardEvent,
+  );
+  expect(looks()).toEqual([]);
+  expect(editor.state.doc.textContent).toContain("1\t2");
+});
 it("pastes a table as a table, whatever its cells hold", () => {
   // It used to arrive as "ItemCostRope40", all in one line.
   let markdown = open("");

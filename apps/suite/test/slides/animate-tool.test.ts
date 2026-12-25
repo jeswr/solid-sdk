@@ -92,6 +92,21 @@ it("says what to do while nothing is chosen", async () => {
   expect(panel().textContent).toContain("Everything is there from the start.");
 });
 
+it("identifies groups in the order and their individual timings without reading file identifiers", async () => {
+  const { now } = await shown([
+    box("a", { group: "private-id", entrance: "fade", entranceClick: 2 }),
+    box("b", { group: "private-id", entrance: "fade", entranceClick: 2 }),
+    box("c", { group: "private-id", entrance: "rise", entranceClick: 4 }),
+  ]);
+  expect(panel().textContent).not.toContain("private-id");
+  expect(button("Move Group 1, Text box: a and 1 more earlier")).toBeTruthy();
+  await click(button("On click 2, rise Group 1, item 3 of 3, Text box: c"));
+  expect(now.editing.chosenIds).toEqual(["a", "b", "c"]);
+  expect(panel().querySelector("select")?.selectedOptions[0]?.textContent).toBe(
+    "At different times",
+  );
+});
+
 it("gives what is chosen an effect on a new click, and takes it away again", async () => {
   const { now, announce, clicks } = await shown([
     box("a", { entrance: "fade", entranceClick: 1 }),
@@ -135,6 +150,21 @@ it("chooses and moves what is in the list", async () => {
   expect(panel().querySelector("select")?.selectedOptions[0]?.textContent).toBe(
     "At different times",
   );
+});
+
+it("numbers clicks as presented and keeps the stored order until someone changes it", async () => {
+  const { now, clicks } = await shown([
+    box("a", { entrance: "fade", entranceClick: 9 }),
+    box("b", { entrance: "rise", entranceClick: Number.MAX_SAFE_INTEGER }),
+    box("c"),
+  ]);
+  expect(panel().textContent).toContain("On click 1, fade in");
+  expect(panel().textContent).toContain("On click 2, rise");
+  expect(clicks()).toEqual([9, Number.MAX_SAFE_INTEGER, undefined]);
+  await act(async () => now.editing.choose(["c"]));
+  await click(radio("Grow"));
+  expect(clicks()).toEqual([1, 2, 3]);
+  expect(panel().querySelector("select")?.value).toBe("3");
 });
 
 it("hands the focus back to what is chosen, or else to its button", async () => {

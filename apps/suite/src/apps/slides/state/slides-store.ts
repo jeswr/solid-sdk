@@ -15,7 +15,9 @@ import {
   renumber,
   type StoredDeck,
   serializeDeck,
+  slidePictures,
 } from "@jeswr/solid-slides";
+import { turnedAway } from "../lib/access-error";
 import { mergeDecks } from "../lib/merge";
 import { DeckHistory } from "./history";
 export interface DeckConflict {
@@ -29,11 +31,15 @@ export interface SlidesSnapshot {
   broken: BrokenDeck[];
   pending: number;
   error: boolean;
+  /** At least one edit isn't backed up on this device. */
+  deviceError: boolean;
   /** One per presentation, oldest first. */
   conflicts: DeckConflict[];
   /** The conflict to resolve now; the others wait their turn. */
   conflict: DeckConflict | null;
-  /** Presentations from elsewhere that no longer take this account's changes. */
+  /** Presentations the storage no longer lets this account read. */
+  unreadable: readonly string[];
+  /** Presentations that no longer take this account's changes. */
   refused: readonly string[];
 }
 interface Removal {
@@ -51,19 +57,29 @@ const SENT_LIMIT = 4;
 const OWN_VERSION_RETRIES = 2;
 /** Attempts at bringing in what others save while this store is saving. */
 const MERGE_ATTEMPTS = 5;
-/** Whether a pod turned a save away because of who is asking. */
-const turnedAway = (error: unknown) =>
-  error instanceof Error &&
-  "code" in error &&
-  (error.code === "unauthenticated" || error.code === "forbidden");
+/** Focus and change notices wait for the read in progress, but only for this long. */
+const REFRESH_TIMEOUT_MS = 90_000;
 const isGone = (error: unknown) =>
   error instanceof Error && "code" in error && error.code === "not-found";
 /** Deck-specific serial autosave; failed snapshots remain editable and retryable. */
 export class SlidesStore {
   private state: SlidesSnapshot;
   private listeners = new Set<() => void>();
+  private savedListeners = new Set<(url: string) => void>();
+  onSaved(listener: (url: string) => void) {
+    this.savedListeners.add(listener);
+    return () => this.savedListeners.delete(listener);
+  }
   private dirty = new Map<string, number>();
+  private failures = new Set<string>();
+  hasEdits(url: string) {
+    return this.dirty.has(this.resolveUrl(url));
+  }
+  failed(url: string) {
+    return this.failures.has(this.resolveUrl(url));
+  }
   private generation = 0;
+  private acknowledged = new Map<string, number>();
   private aliases = new Map<string, string>();
   resolveUrl = (url: string): string => this.aliases.get(url) ?? url;
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -86,7 +102,7 @@ export class SlidesStore {
    * Unsaved edits to presentations outside the collection, found on this device. They wait here
    * until the presentation is opened again: only then may its pod be asked for anything.
    */
-  private parked = new Map<string, StoredDeck>();
+  private parked = new Map<string, StoredDeck & { refused?: boolean }>();
   constructor(
     private repository: DeckRepository,
     decks: StoredDeck[],
@@ -100,9 +116,11 @@ export class SlidesStore {
       broken,
       pending: 0,
       error: false,
+      deviceError: false,
       conflicts: [],
       conflict: null,
       refused: [],
+      unreadable: [],
     };
   }
   getSnapshot = () => this.state;
@@ -120,36 +138,61 @@ export class SlidesStore {
       conflicts,
       conflict: conflicts[0] ?? null,
       pending: this.dirty.size,
+      error: this.failures.size > 0,
     };
+    const drafts = [
+      ...this.state.decks.filter((entry) => this.dirty.has(entry.url)),
+      ...this.parked.values(),
+    ];
+    const record = {
+      drafts: drafts.map((entry) => ({
+        ...entry,
+        ...(this.unsaved.has(entry.url) ? { unsaved: true } : {}),
+        ...(this.state.refused.includes(entry.url) ? { refused: true } : {}),
+      })),
+      conflicts: this.state.conflicts,
+      trash: [...this.trash].map(([url, removed]) => ({
+        url,
+        item: removed.item,
+        deadline: removed.deadline,
+        ...(this.unsaved.has(removed.item.url)
+          ? { unsaved: true }
+          : this.dirty.has(removed.item.url)
+            ? { edited: true }
+            : {}),
+      })),
+    };
+    const previousError = this.state.deviceError;
     try {
-      this.persist(
-        JSON.stringify({
-          drafts: [
-            ...this.state.decks
-              .filter((entry) => this.dirty.has(entry.url))
-              .map((entry) => (this.unsaved.has(entry.url) ? { ...entry, unsaved: true } : entry)),
-            ...this.parked.values(),
-          ],
-          conflicts: this.state.conflicts,
-          trash: [...this.trash].map(([url, removed]) => ({
-            url,
-            item: removed.item,
-            deadline: removed.deadline,
-            ...(this.unsaved.has(removed.item.url)
-              ? { unsaved: true }
-              : this.dirty.has(removed.item.url)
-                ? { edited: true }
-                : {}),
-          })),
-        }),
-      );
+      // The version a person started from allows an offline draft to join later changes.
+      // If the device is almost full, keep the person's writing even without that version.
+      const backed = record.drafts.map((entry) => {
+        const base = this.bases.get(entry.url);
+        return base && base.etag === entry.etag ? { ...entry, base: base.deck } : entry;
+      });
+      try {
+        this.persist(JSON.stringify({ ...record, drafts: backed }));
+      } catch (error) {
+        if (!backed.some((entry) => "base" in entry)) throw error;
+        this.persist(JSON.stringify(record));
+      }
+      this.state.deviceError = false;
     } catch {
-      this.report("Device storage is full. Keep this page open until your edits save.");
+      this.state.deviceError = !!(drafts.length || conflicts.length || this.trash.size);
+      if (this.state.deviceError && !previousError)
+        this.report(
+          "Device storage is full or unavailable. Keep this page open until your edits save.",
+        );
     }
     for (const listener of this.listeners) listener();
   }
   private inCollection(url: unknown): url is string {
-    return typeof url === "string" && url.startsWith(this.repository.container);
+    const { container } = this.repository;
+    if (typeof url !== "string" || !url.startsWith(container) || safeHttpIri(url) !== url)
+      return false;
+    const leaf = url.slice(container.length);
+    // A recovered address must still denote a direct child after URL normalisation.
+    return leaf.length > 0 && !/[/?#]|%(?:2f|5c)/i.test(leaf) && new URL(url).href === url;
   }
   /** `anywhere` also allows a presentation opened by its address. */
   private decodeStored(
@@ -164,8 +207,18 @@ export class SlidesStore {
       throw new TypeError("Draft outside this collection");
     return { url: value.url, etag: value.etag, deck: decodeDeck(JSON.stringify(value.deck)) };
   }
+  /** Adopt all the closed windows in a single durable write, even when they share a URL. */
+  restore(records: string | readonly string[]) {
+    const deletions: (() => void)[] = [];
+    for (const value of typeof records === "string" ? [records] : records)
+      this.restoreRecord(value, deletions);
+    // Look for edits from all the other windows before acting on any one window's deletion.
+    for (const resume of deletions) resume();
+    this.publish({});
+    if (this.dirty.size) this.schedule();
+  }
   /** Each saved entry is restored on its own, so one bad entry never loses the others. */
-  restore(value: string) {
+  private restoreRecord(value: string, deletions: (() => void)[]) {
     let saved: {
       drafts?: unknown;
       conflict?: unknown;
@@ -185,8 +238,37 @@ export class SlidesStore {
     for (const draft of list(saved.drafts)) {
       try {
         const restored = this.decodeStored(draft, true);
-        if (!this.inCollection(restored.url)) {
-          this.parked.set(restored.url, restored);
+        const { url, etag } = restored;
+        const previous = this.dirty.has(url)
+          ? this.state.decks.find((entry) => entry.url === url)
+          : this.parked.get(url);
+        const known = this.bases.get(url);
+        let base = known?.etag === etag ? known : undefined;
+        if (!base && draft.base && !draft.unsaved) {
+          try {
+            base = { url, etag, deck: decodeDeck(JSON.stringify(draft.base)) };
+          } catch {
+            failed++;
+          }
+        }
+        if (previous) {
+          if (JSON.stringify(restored.deck) === JSON.stringify(previous.deck)) continue;
+          const joined =
+            base && previous.etag === etag && mergeDecks(base.deck, restored.deck, previous.deck);
+          if (!joined) {
+            this.state.conflicts = this.withConflict(this.state.conflicts, {
+              url,
+              local: restored.deck,
+              remote: previous,
+            });
+            continue;
+          }
+          restored.deck = joined;
+        }
+        if (base) this.bases.set(url, base);
+        if (!this.inCollection(url)) {
+          const refused = draft.refused === true || this.parked.get(url)?.refused;
+          this.parked.set(url, refused ? { ...restored, refused } : restored);
           continue;
         }
         this.state.decks = [
@@ -195,6 +277,10 @@ export class SlidesStore {
         ];
         this.dirty.set(restored.url, ++this.generation);
         if (draft.unsaved === true) this.unsaved.add(restored.url);
+        if (draft.refused === true && !this.state.refused.includes(url)) {
+          this.failures.add(url);
+          this.state.refused = [...this.state.refused, url];
+        }
       } catch {
         failed++;
       }
@@ -220,26 +306,44 @@ export class SlidesStore {
       try {
         if (!this.inCollection(removed.url) || !Number.isFinite(removed.deadline)) continue;
         const item = this.decodeStored(removed.item);
-        // An unsaved creation is never deleted from the pod, and an undo resumes creating it.
-        if (removed.unsaved === true) this.unsaved.add(item.url);
-        if (removed.unsaved === true || removed.edited === true)
-          this.dirty.set(item.url, ++this.generation);
-        const deletion: Removal = { item, deadline: removed.deadline, timer: undefined };
-        deletion.timer = setTimeout(
-          () => {
-            void this.deleteAfterUndo(removed.url, deletion);
-          },
-          Math.max(0, removed.deadline - Date.now()),
-        );
-        this.trash.set(removed.url, deletion);
-        this.state.decks = this.state.decks.filter((entry) => entry.url !== item.url);
+        deletions.push(() => {
+          const edited = this.state.decks.find(
+            (entry) => entry.url === item.url && this.dirty.has(item.url),
+          );
+          if (edited) {
+            if (
+              (removed.edited === true || removed.unsaved === true) &&
+              JSON.stringify(edited.deck) !== JSON.stringify(item.deck)
+            )
+              this.state.conflicts = this.withConflict(this.state.conflicts, {
+                url: item.url,
+                local: item.deck,
+                remote: edited,
+              });
+            this.report(
+              "A presentation has changes in another tab. It hasn’t been moved to Trash.",
+            );
+            return;
+          }
+          // An unsaved creation is never deleted from the pod, and an undo resumes creating it.
+          if (removed.unsaved === true) this.unsaved.add(item.url);
+          if (removed.unsaved === true || removed.edited === true)
+            this.dirty.set(item.url, ++this.generation);
+          const deletion: Removal = { item, deadline: removed.deadline, timer: undefined };
+          deletion.timer = setTimeout(
+            () => {
+              void this.deleteAfterUndo(removed.url, deletion);
+            },
+            Math.max(0, removed.deadline - Date.now()),
+          );
+          this.trash.set(removed.url, deletion);
+          this.state.decks = this.state.decks.filter((entry) => entry.url !== item.url);
+        });
       } catch {
         failed++;
       }
     }
-    this.publish({});
     if (failed) this.report("A saved draft could not be opened. Your pod files are unchanged.");
-    if (this.dirty.size) this.schedule();
   }
   /**
    * The first conflict for a presentation keeps its local edits; a later one updates the pod
@@ -273,14 +377,19 @@ export class SlidesStore {
    */
   adopt(opened: StoredDeck) {
     const { url, canWrite } = opened;
-    const draft = canWrite === false ? undefined : this.parked.get(url);
-    if (draft) {
+    const parked = canWrite === false ? undefined : this.parked.get(url);
+    let draft: StoredDeck | undefined;
+    if (parked) {
+      const { refused, ...entry } = parked;
+      draft = entry;
+      if (refused) this.failures.add(url);
       this.parked.delete(url);
       this.dirty.set(url, ++this.generation);
     } else if (this.dirty.has(url)) return;
-    this.bases.set(url, opened);
+    if (!draft || this.bases.get(url)?.etag !== draft.etag) this.bases.set(url, opened);
     this.history.delete(url);
     this.publish({
+      ...(parked?.refused ? { refused: [...this.state.refused, url] } : {}),
       decks: [
         draft ? { ...draft, ...(canWrite ? { canWrite } : {}) } : opened,
         ...this.state.decks.filter((entry) => entry.url !== url),
@@ -304,12 +413,15 @@ export class SlidesStore {
     const item = this.state.decks.find((entry) => entry.url === url);
     if (!item || !this.state.refused.includes(url)) return;
     this.dirty.delete(url);
+    this.failures.delete(url);
     this.history.delete(url);
+    const copy = this.draft({ ...item.deck, name: `${item.deck.name} (your copy)` });
     this.publish({
       refused: this.state.refused.filter((entry) => entry !== url),
-      decks: this.state.decks.filter((entry) => entry.url !== url),
+      decks: [copy, ...this.state.decks.filter((entry) => entry.url !== url)],
     });
-    return this.add({ ...item.deck, name: `${item.deck.name} (your copy)` });
+    this.schedule();
+    return copy.url;
   }
   add(deck: Deck): string {
     const created = this.draft(deck);
@@ -339,28 +451,69 @@ export class SlidesStore {
   /** Saves a new presentation now and gives its address on the pod, or nothing if that failed. */
   async whenSaved(url: string): Promise<string | undefined> {
     // The first round may join a save that started before this presentation was added.
-    for (let round = 0; round < 2 && !this.isSaved(url); round++) await this.flush();
+    for (
+      let round = 0;
+      round < 2 && !this.isSaved(url) && !this.state.refused.includes(url);
+      round++
+    )
+      await this.flush(false, false, false);
     return this.isSaved(url) ? this.resolveUrl(url) : undefined;
   }
   /** Saves everything done to a presentation so far; false if the pod doesn't have it all. */
   async settle(url: string): Promise<boolean> {
     const left = () => this.dirty.has(this.resolveUrl(url));
     // The first round may join a save that started before the latest edit.
-    for (let round = 0; round < 2 && left(); round++) await this.flush();
-    return !left();
+    for (
+      let round = 0;
+      round < 2 && left() && !this.state.refused.includes(this.resolveUrl(url));
+      round++
+    )
+      await this.flush(false, false, false);
+    return !!this.settled(url);
   }
-  /** Points slides at copies of the same pictures. Nothing changes to look at, so no undo step. */
-  replacePictures(url: string, copies: ReadonlyMap<string, string>) {
+  /** A conflict can clear the save queue while the local version still needs a decision. */
+  private settled(url: string) {
     url = this.resolveUrl(url);
-    const deck = this.state.decks.find((entry) => entry.url === url)?.deck;
-    if (!deck || !copies.size) return;
+    if (
+      this.dirty.has(url) ||
+      this.state.unreadable.includes(url) ||
+      this.state.conflicts.some((entry) => entry.url === url)
+    )
+      return;
+    return this.state.decks.find((entry) => entry.url === url && entry.canWrite !== false);
+  }
+  /** Only the uploaded pictures the saved presentation actually shows may be shared. */
+  async savedPictures(url: string, pictures: readonly string[]) {
+    await this.settle(url);
+    const item = this.settled(url);
+    if (!item) return;
+    const shown = new Set(item.deck.slides.flatMap(slidePictures));
+    return pictures.filter((image) => shown.has(image));
+  }
+  /** A refresh while the current version was being archived must not be overwritten. */
+  restoreVersion(url: string, before: Deck, version: Deck) {
+    const item = this.settled(url);
+    if (!item || item.deck !== before) return false;
+    this.edit(url, { ...version, created: before.created });
+    return true;
+  }
+  /** Points slides at copies of the same pictures, without an undo step. Only return
+   * copies that are still wanted when the uploads finish, for sharing with readers. */
+  replacePictures(url: string, copies: ReadonlyMap<string, string>): string[] {
+    url = this.resolveUrl(url);
+    const item = this.state.decks.find((entry) => entry.url === url);
+    if (!item || item.canWrite === false || !copies.size) return [];
+    const { deck } = item;
     const moved = (from: Deck): Deck => ({
       ...from,
       slides: from.slides.map((slide) => movePictures(slide, copies)),
     });
     // Undo and redo go back to the same copies, not to the pictures they were made from.
     this.history.get(url)?.rebase(moved);
-    this.apply(url, moved(deck));
+    const shown = new Set(deck.slides.flatMap(slidePictures));
+    const added = [...copies].filter(([image]) => shown.has(image)).map(([, copy]) => copy);
+    if (added.length) this.apply(url, moved(deck));
+    return added;
   }
   canUndoEdit(url: string): boolean {
     return this.history.get(this.resolveUrl(url))?.canUndo ?? false;
@@ -392,18 +545,41 @@ export class SlidesStore {
    * Takes over what someone else, or this account on another device, has saved since. Edits not
    * saved yet stay as they are: saving them brings the two together.
    */
-  async refresh(url: string) {
+  async refresh(url: string, retry = false) {
     url = this.resolveUrl(url);
     const busy = () =>
       this.dirty.has(url) ||
       this.unsaved.has(url) ||
-      !!this.saving ||
       this.state.conflicts.some((entry) => entry.url === url);
     const shown = this.state.decks.find((entry) => entry.url === url);
-    if (!shown || busy()) return;
-    const remote = await this.repository.read(url);
-    const now = this.state.decks.find((entry) => entry.url === url);
-    if (busy() || now !== shown || remote.etag === shown.etag) return;
+    if (!shown || busy() || (!retry && this.state.unreadable.includes(url))) return;
+    let remote: StoredDeck;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // Discovery or a stalled transport can take longer than the request it is given.
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(new Error("Checking for changes took too long"));
+      }, REFRESH_TIMEOUT_MS);
+    });
+    try {
+      remote = await Promise.race([this.repository.read(url, controller.signal), timeout]);
+    } catch (error) {
+      if (!turnedAway(error)) throw error;
+      if (!busy() && this.state.decks.includes(shown) && !this.state.unreadable.includes(url))
+        this.publish({ unreadable: [...this.state.unreadable, url] });
+      return;
+    } finally {
+      clearTimeout(timer);
+    }
+    if (busy() || !this.state.decks.includes(shown)) return;
+    if (this.state.unreadable.includes(url))
+      this.publish({ unreadable: this.state.unreadable.filter((entry) => entry !== url) });
+    // A public read can be silent about editing rights. Silence cannot grant them.
+    if (shown.canWrite === false && remote.canWrite === undefined)
+      remote = { ...remote, canWrite: false };
+    if (remote.etag && remote.etag === shown.etag && remote.canWrite === shown.canWrite) return;
     this.takeOver(url, remote, remote.deck, shown.deck);
   }
   /** Shows `deck`, which holds what the pod now has as `remote`, in place of `before`. */
@@ -427,7 +603,7 @@ export class SlidesStore {
   private schedule() {
     clearTimeout(this.timer);
     this.timer = setTimeout(() => {
-      void this.flush();
+      void this.flush(false, false, false);
     }, 650);
   }
   /**
@@ -435,9 +611,19 @@ export class SlidesStore {
    * second, concurrent snapshot while a save is in flight, because a normal request can be
    * cancelled by unload; otherwise the keepalive save waits for the one in flight.
    */
-  flush(keepalive = false, teardown = keepalive): Promise<void> {
+  flush(
+    keepalive = false,
+    teardown = keepalive,
+    retryRefused: boolean | string = !keepalive,
+  ): Promise<void> {
     clearTimeout(this.timer);
     if (this.saving) {
+      if (typeof retryRefused === "string" && this.failures.has(retryRefused)) {
+        // A retry chosen while another deck is saving still belongs to this file.
+        return this.saving.then(() =>
+          this.failures.has(retryRefused) ? this.flush(false, false, retryRefused) : undefined,
+        );
+      }
       if (!keepalive) return this.saving;
       if (!teardown) {
         this.queued ??= this.saving.then(() => {
@@ -451,7 +637,7 @@ export class SlidesStore {
       });
       return this.exitSaving;
     }
-    this.saving = this.saveDirty(keepalive).finally(() => {
+    this.saving = this.saveDirty(keepalive, false, retryRefused).finally(() => {
       this.saving = undefined;
     });
     return this.saving;
@@ -460,17 +646,29 @@ export class SlidesStore {
     this.sent.set(url, [deck, ...(this.sent.get(url) ?? [])].slice(0, SENT_LIMIT));
   }
   private async sentBefore(url: string, body: string) {
-    // Every save remembers its snapshot before it can conflict.
-    for (const deck of this.sent.get(url) as Deck[])
+    for (const deck of this.sent.get(url) ?? [])
       if ((await serializeDeck(url, { ...deck, slides: renumber(deck.slides) })) === body)
         return true;
     return false;
   }
-  private async saveDirty(keepalive: boolean, updatesOnly = false) {
+  private async saveDirty(
+    keepalive: boolean,
+    updatesOnly = false,
+    retryRefused: boolean | string = false,
+  ) {
     const failed = new Set<string>();
-    for (const [url, version] of [...this.dirty]) {
+    for (const url of [...this.dirty.keys()]) {
+      // While an earlier file was saving a new edit or a teardown save may have arrived.
+      const version = this.dirty.get(url);
+      if (version === undefined) continue;
       const item = this.state.decks.find((entry) => entry.url === url);
-      if (!item) continue;
+      if (
+        !item ||
+        (this.state.refused.includes(url) && retryRefused !== true && retryRefused !== url)
+      ) {
+        failed.add(url);
+        continue;
+      }
       if (updatesOnly && this.unsaved.has(url)) continue;
       if (!(await this.saveOne(url, item, version, keepalive))) failed.add(url);
     }
@@ -485,6 +683,7 @@ export class SlidesStore {
     keepalive: boolean,
   ): Promise<boolean> {
     let current = item;
+    const confirmed = () => version !== undefined && (this.acknowledged.get(url) ?? -1) >= version;
     for (let attempt = 0; ; attempt++) {
       try {
         if (this.unsaved.has(url)) {
@@ -499,16 +698,18 @@ export class SlidesStore {
         );
         return true;
       } catch (error) {
+        if (confirmed()) return true;
         if (!(error instanceof DeckConflictError)) {
-          const refused = !this.inCollection(url) && turnedAway(error);
+          const refused = turnedAway(error);
+          this.failures.add(url);
           this.publish({
-            error: true,
             ...(refused && !this.state.refused.includes(url)
               ? { refused: [...this.state.refused, url] }
               : {}),
           });
           // The editor explains a refusal and offers to keep a copy.
           if (refused) return false;
+          if (this.state.deviceError) return false;
           this.report(
             error instanceof DeckVersionError
               ? "Your pod didn't confirm this presentation's version, so Slides can't save over it safely. Your edits are kept on this device."
@@ -523,7 +724,9 @@ export class SlidesStore {
           this.settleSaved(url, error.remote, latestVersion);
           return true;
         }
-        if (attempt < OWN_VERSION_RETRIES && (await this.sentBefore(url, remote))) {
+        const own = attempt < OWN_VERSION_RETRIES && (await this.sentBefore(url, remote));
+        if (confirmed()) return true;
+        if (own) {
           // The pod holds a snapshot this store sent (say, an overlapping keepalive save):
           // carry on from that version instead of reporting a conflict with ourselves.
           current = { ...error.remote, deck: latest };
@@ -546,6 +749,7 @@ export class SlidesStore {
           version = this.dirty.get(url);
           continue;
         }
+        this.failures.delete(url);
         this.bases.set(url, error.remote);
         this.dirty.delete(url);
         // The pod's version replaces the deck on screen, so its earlier steps no longer apply.
@@ -568,6 +772,14 @@ export class SlidesStore {
     }
   }
   private settleSaved(url: string, saved: StoredDeck, version: number | undefined) {
+    // A teardown request and the ordinary save may finish in either order.
+    if (version !== undefined) {
+      if ((this.acknowledged.get(url) ?? -1) >= version) return;
+      this.acknowledged.set(url, version);
+    }
+    this.failures.delete(url);
+    // Once confirmed, an earlier snapshot appearing again could be a deliberate restore.
+    this.sent.delete(url);
     this.bases.set(saved.url, saved);
     if (url !== saved.url) {
       this.aliases.set(url, saved.url);
@@ -583,24 +795,29 @@ export class SlidesStore {
       this.dirty.delete(url);
       this.dirty.set(saved.url, ++this.generation);
     }
+    // Persist a deletion that raced a creation under its actual URL and version, too.
+    const removed = this.trash.get(url);
+    if (removed) removed.item = { ...saved, deck: removed.item.deck };
     this.publish({
-      error: false,
       refused: this.state.refused.filter((entry) => entry !== url),
       decks: this.state.decks.map((entry) =>
         entry.url === url ? { ...saved, deck: entry.deck } : entry,
       ),
     });
-    // A deck deleted while creation was in flight stays deleted, with its actual URL.
-    const removed = this.trash.get(url);
-    if (removed) removed.item = { ...saved, deck: removed.item.deck };
+    for (const listener of this.savedListeners) listener(saved.url);
   }
   /** Resolves the oldest conflict. */
   resolveConflict(keepCopy: boolean): string | undefined {
     const [conflict, ...rest] = this.state.conflicts;
     if (!conflict) return;
-    this.publish({ conflicts: rest });
-    if (keepCopy)
-      return this.add({ ...conflict.local, name: `${conflict.local.name} (your copy)` });
+    if (!keepCopy) {
+      this.publish({ conflicts: rest });
+      return;
+    }
+    const copy = this.draft({ ...conflict.local, name: `${conflict.local.name} (your copy)` });
+    this.publish({ conflicts: rest, decks: [copy, ...this.state.decks] });
+    this.schedule();
+    return copy.url;
   }
   remove(url: string) {
     const item = this.state.decks.find((entry) => entry.url === url);
@@ -658,15 +875,28 @@ export class SlidesStore {
         await this.repository.remove(removed.item);
       }
       this.dirty.delete(url);
+      this.failures.delete(url);
       this.dirty.delete(removed.item.url);
       this.unsaved.delete(removed.item.url);
       this.history.delete(url);
       this.history.delete(removed.item.url);
       this.trash.delete(url);
-      this.publish({});
-    } catch {
+      this.publish({ refused: this.state.refused.filter((entry) => entry !== url) });
+    } catch (error) {
+      const refused = turnedAway(error);
+      const savedUrl = removed.item.url;
+      if (refused && this.dirty.has(savedUrl)) {
+        this.failures.add(savedUrl);
+        this.publish({ refused: [...new Set([...this.state.refused, savedUrl])] });
+      }
       this.putBack(url, removed);
-      this.report("Couldn't delete this presentation. It has been restored.");
+      this.report(
+        refused
+          ? "You don’t have permission to save or move this presentation to Trash."
+          : error instanceof DeckVersionError
+            ? "Slides couldn’t confirm the version you chose. Check the presentation before moving it to Trash."
+            : "Couldn't delete this presentation. It has been restored.",
+      );
     }
   }
   /** Saves what is pending and carries out confirmed deletions instead of dropping them. */

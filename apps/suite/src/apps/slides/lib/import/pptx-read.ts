@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 /**
  * Reads a PowerPoint file (ECMA-376 PresentationML) as a presentation, whoever wrote it:
  * PowerPoint, Google Slides, Keynote, LibreOffice or Slides itself.
@@ -24,6 +25,7 @@ import {
   type SlideObject,
 } from "@jeswr/solid-slides";
 import { type Box, SLIDE_WIDTH, slideHeight } from "../design";
+import { withoutLoneGroups } from "../groups";
 import { readLookName } from "../look";
 import { lineBetween, type Point, SHAPES, type Shape, type ThemeColour, whole } from "../objects";
 import { PICTURE_LIMIT } from "../picture-files";
@@ -126,16 +128,6 @@ function entranceFrom(step: Element): Entrance | undefined {
     ) ?? [];
   return name as Entrance | undefined;
 }
-/** Objects with no group for one that is alone in it. */
-export function withoutLoneGroups<T extends SlideObject>(objects: readonly T[]): T[] {
-  return objects.map((object) => {
-    const { group, ...alone } = object;
-    return group === undefined || objects.some((other) => other !== object && other.group === group)
-      ? object
-      : (alone as T);
-  });
-}
-
 const TITLES = ["title", "ctrTitle"];
 /** Placeholders filled in by PowerPoint itself: the date, the slide's number. */
 const AUTOMATIC = ["dt", "sldNum", "hdr", "sldImg"];
@@ -698,14 +690,27 @@ class PresentationReader {
           };
         }),
       );
-      // A table of one cell is a box around some text.
+      const size = notesOf(frame)
+        .map(readPlacedNote)
+        .find((value) => value !== undefined);
+      const object = placed(frame, undefined, box);
+      if (object && size !== undefined) {
+        object.textSize = size;
+        const alt = kid(frame, "nvGraphicFramePr", "cNvPr")?.getAttribute("descr");
+        if (alt) {
+          this.count(alt);
+          object.alt = alt;
+        }
+      }
+      // A table of one cell is commonly a box around some text. Keep a known table intact.
       const paragraphs =
-        rows.length * width === 1
+        rows.length * width === 1 && size === undefined
           ? read.flat().flatMap(({ paragraphs }) => paragraphs)
           : tableOf(read, width);
       texts.push({
         order: order++,
-        object: placed(frame, undefined, box),
+        object,
+        noted: size !== undefined,
         mark: undefined,
         box,
         paragraphs,
@@ -906,18 +911,38 @@ class PresentationReader {
         Math.min(object?.width ?? 0, object?.height ?? 0) > 3 &&
         typeof this.picture(path) !== "string",
     );
-    const stays =
-      several.length > 1 &&
-      !several.every(isLogo) &&
-      texts.length + shown.length + drawn.length <= MAX_PLACED;
+    const fits = texts.length + shown.length + drawn.length <= MAX_PLACED;
+    const stays = several.length > 1 && !several.every(isLogo) && fits;
+    const effects = all(kid(root, "timing"), "cTn")
+      .filter((step) => step.hasAttribute("presetClass"))
+      .map((step) => {
+        const [target] = all(step, "spTgt");
+        return {
+          step,
+          target,
+          span: spans.get(target?.getAttribute("spid") ?? ""),
+          entrance: entranceFrom(step),
+          main: step.closest('[nodeType="mainSeq"]'),
+        };
+      });
+    // Keeping a group's members and an entrance's target in place matters even with no pictures.
+    const grouped = (at: number) =>
+      groups.find((group) => group.to - group.from > 1 && within(group, at));
+    const animatedObject = (at: number) =>
+      !this.own &&
+      effects.some(
+        ({ entrance, main, span, target }) =>
+          entrance && main && span && !kid(target, "txEl") && within(span, at),
+      );
     const heading = stays
       ? arrange(
-          texts.filter(({ noted }) => !noted),
+          texts.filter(({ noted, order }) => !noted && !grouped(order)),
           size,
         ).heading
       : undefined;
     const opens = stays && /^(?:title|secHead)$/.test(layout?.type ?? "");
-    const free = ({ object, noted }: Placed) => !!object && (noted || stays);
+    const free = ({ object, noted, order }: Placed) =>
+      !!object && (noted || stays || (fits && (grouped(order) || animatedObject(order))));
     /** The last of the slide's own words: what comes before them is behind them. */
     const own = Math.max(-1, ...texts.filter(({ mark }) => mark).map((text) => text.order));
     const objects: (SlideObject & { order: number })[] = [];
@@ -929,7 +954,13 @@ class PresentationReader {
         order,
       });
     const flowing = texts.filter((text) => {
-      if (!free(text) || text === heading || (opens && text.mark) || !hasText(text)) return true;
+      if (
+        !free(text) ||
+        text === heading ||
+        (text.mark && (opens || isTitle(text.mark))) ||
+        !hasText(text)
+      )
+        return true;
       keep(text, { text: paragraphsToMarkdown(text.paragraphs) });
       return false;
     });
@@ -964,23 +995,35 @@ class PresentationReader {
     }
 
     for (const object of objects) {
-      const found = groups.find((group) => within(group, object.order));
+      const found = grouped(object.order);
       if (found) object.group = found.group;
     }
     // Entrances of what kept its own place; only steps that show something are counted as clicks.
     let click = 0;
     let shows = true;
     let animated = false;
-    for (const step of all(kid(root, "timing"), "cTn")) {
-      if (!step.hasAttribute("presetClass")) continue;
+    let pointByPoint = false;
+    for (const { step, target, span, entrance, main } of effects) {
       if (step.getAttribute("nodeType") === "clickEffect") {
         if (shows) click++;
         shows = false;
       }
-      const [target] = all(step, "spTgt");
-      const span = spans.get(target?.getAttribute("spid") ?? "");
-      const entrance = entranceFrom(step);
-      const main = step.closest('[nodeType="mainSeq"]');
+      // A paragraph range or a whole table from our own point-by-point text is a step too.
+      if (
+        this.own &&
+        entrance &&
+        main &&
+        span &&
+        flowing.some(
+          (text) =>
+            within(span, text.order) &&
+            (kid(target, "txEl", "pRg") || text.paragraphs.some(({ table }) => table)),
+        )
+      ) {
+        pointByPoint = true;
+        shows = true;
+        continue;
+      }
       // Words that come in line by line have a target inside the shape.
       const coming =
         entrance && main && span && !kid(target, "txEl")
@@ -1025,6 +1068,7 @@ class PresentationReader {
       title,
       body: both,
       notes: this.notes(path),
+      ...(pointByPoint ? { pointByPoint } : {}),
       hidden: /^(?:0|false)$/.test(root.getAttribute("show") ?? ""),
       ...(objects.length
         ? {

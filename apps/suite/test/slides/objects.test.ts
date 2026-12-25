@@ -58,6 +58,18 @@ const picture = (width: number, height: number, name = "a") => ({
 });
 afterEach(() => vi.unstubAllGlobals());
 
+it("carries a chart description into either kind of slide picture", () => {
+  const chart = { ...picture(600, 300), alt: "Attendance doubled in April" };
+  const text = { ...newSlide(), layout: "title-and-body" as const };
+  expect(withPictures(text, [chart], "16:9")).toMatchObject({
+    image: chart.url,
+    imageAlt: chart.alt,
+  });
+  const placed = withPictures({ ...text, layout: "blank" }, [chart], "16:9");
+  expect(placed.objects?.[0]).toMatchObject({ image: chart.url, alt: chart.alt });
+  expect(placed.imageAlt).toBe(chart.alt);
+});
+
 describe("what an object looks like", () => {
   it("draws a shape it doesn't know as a rectangle, and leaves out a colour it doesn't know", () => {
     expect(shapeOf(box())).toBeUndefined();
@@ -92,6 +104,10 @@ describe("what an object looks like", () => {
   it("says what each is, in its own words where it has some", () => {
     expect(objectName(box())).toBe("Text box");
     expect(objectName(box({ text: "**Bold**\nplan" }))).toBe("Text box: Bold plan");
+    expect(objectName(box({ text: "| Item | Cost |\n| --- | --: |\n| Lamp | 20 |" }))).toBe(
+      "Table: Item Cost",
+    );
+    expect(objectName(box({ text: "|  |  |\n| --- | --- |" }))).toBe("Table");
     expect(objectName(box({ shape: "ellipse" }))).toBe("Ellipse");
     expect(objectName(box({ image: "https://x.example/a.png", alt: "A cat" }))).toBe(
       "Picture: A cat",

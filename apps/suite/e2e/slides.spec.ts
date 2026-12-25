@@ -9,6 +9,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { strFromU8, unzipSync } from "fflate";
 import { powerPointFile, zip } from "../test/slides/pptx-fixtures";
 import { seedDemoSession } from "./demo-session";
+import { capture } from "./slides-capture";
 
 const PICTURE = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAoAAAAFCAIAAADzBuo/AAAAFklEQVR4nGNk+M+ABzDhkxxWuqzhPwAyBgIJ8o0QmgAAAABJRU5ErkJggg==",
@@ -716,6 +717,39 @@ test("Back returns to the library, which sorts, renames and copies", async ({ pa
   );
   await page.goBack();
 });
+test("a star follows a saved presentation between its header and the library", async ({ page }) => {
+  await blank(page);
+  await title(page).fill("A growing season");
+  await page.getByLabel("Presentation name", { exact: true }).fill("A growing season");
+  await saved(page);
+  const desktop = (page.viewportSize()?.width ?? 1280) >= 768;
+  if (desktop) {
+    await page.getByRole("button", { name: "Star presentation", exact: true }).click();
+    await expect(
+      page.getByRole("button", { name: "Unstar presentation", exact: true }),
+    ).toHaveAttribute("aria-pressed", "true");
+  } else await choose(page, "File", "Star presentation");
+  await accessible(page);
+  await capture(page, "header");
+  await page.reload();
+  await page.getByRole("button", { name: "All presentations", exact: true }).click();
+  await expect(page.getByRole("link", { name: "Trash", exact: true })).toHaveAttribute(
+    "href",
+    "/drive/trash",
+  );
+  const filter = page.getByRole("button", { name: "Starred", exact: true });
+  await filter.click();
+  await expect(page.locator("[data-deck] h3 button")).toHaveText(["A growing season"]);
+  await accessible(page);
+  await capture(page, "starred");
+  await choose(page, "Options for A growing season", "Unstar presentation");
+  await expect(page.getByText("No starred presentations", { exact: true })).toBeVisible();
+  await expect(filter).toBeFocused();
+  await capture(page, "starred-empty");
+  await filter.click();
+  await expect(page.getByRole("button", { name: "A growing season", exact: true })).toBeVisible();
+  await capture(page, "library");
+});
 test("a phone makes a presentation from the round button, with a one-row header", async ({
   page,
 }) => {
@@ -742,6 +776,11 @@ async function theirs(page: Page, allow: string | undefined, patch: Partial<Deck
     headers: [] as Record<string, string>[],
     version: 1,
     refuse: false,
+    readRefused: false,
+    commentsRefused: false,
+    commentReads: 0,
+    reads: 0,
+    attempts: 0,
     /** What someone else does just before the next save arrives. */
     meanwhile: undefined as (() => void) | undefined,
     body: await serializeDeck(url, {
@@ -763,9 +802,14 @@ async function theirs(page: Page, allow: string | undefined, patch: Partial<Deck
     const request = route.request();
     pod.headers.push(await request.allHeaders());
     if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
+    if (request.url().includes("/slides/comments/")) {
+      pod.commentReads++;
+      if (pod.commentsRefused) return route.fulfill({ status: 403, headers: cors });
+    }
     if (request.url() !== url) return route.fulfill({ status: 404, headers: cors });
     const etag = () => `"${pod.version}"`;
     if (request.method() === "PUT") {
+      pod.attempts++;
       if (pod.refuse) return route.fulfill({ status: 403, headers: cors });
       pod.meanwhile?.();
       pod.meanwhile = undefined;
@@ -776,6 +820,8 @@ async function theirs(page: Page, allow: string | undefined, patch: Partial<Deck
       pod.version++;
       return route.fulfill({ status: 205, headers: { ...cors, etag: etag() } });
     }
+    pod.reads++;
+    if (pod.readRefused) return route.fulfill({ status: 403, headers: cors });
     return route.fulfill({
       status: 200,
       body: pod.body,
@@ -877,6 +923,14 @@ test("an editor's change is saved to the owner's copy, and never over a newer on
   await expect(conflict).toBeVisible();
   expect(pod.writes).toHaveLength(writes);
   expect(pod.body).toContain('"Summer day"');
+  await expect(conflict.getByText(/Summer day/)).toBeVisible();
+  await capture(page, "conflict");
+  const download = page.waitForEvent("download");
+  await conflict.getByRole("button", { name: "Download my version" }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe("Winter day.md");
+  expect(await readFile(await file.path(), "utf8")).toContain("Open day in May July");
+  await expect(conflict).toBeVisible();
   await conflict.getByRole("button", { name: "Keep mine as a copy", exact: true }).click();
   await expect(title(page)).toHaveValue("Open day in May July");
   await expect(page.getByText(/shared this presentation/)).toHaveCount(0);
@@ -931,6 +985,93 @@ test("a save the owner's pod refuses keeps the change, and offers it as a copy",
   await saved(page);
   await page.reload();
   await expect(title(page)).toHaveValue("Not mine to change");
+});
+test("earlier edits remain downloadable after reopening a presentation without access", async ({
+  page,
+}) => {
+  const pod = await theirs(page, 'user="read write", public="read write"');
+  pod.refuse = true;
+  await page.goto(`/slides?deck=${encodeURIComponent(pod.url)}`);
+  await title(page).fill("An earlier edit");
+  await expect(page.getByText(/Your changes can't be saved to it any more/)).toBeVisible();
+  pod.readRefused = true;
+  await page.reload();
+  const download = page.getByRole("button", { name: "Download my earlier changes" });
+  await expect(download).toBeVisible();
+  const reads = pod.reads;
+  await capture(page, "earlier-changes");
+  const ready = page.waitForEvent("download");
+  await download.click();
+  expect(await readFile(await (await ready).path(), "utf8")).toContain("An earlier edit");
+  await accessible(page);
+  expect(pod.reads).toBe(reads);
+  expect(pod.attempts).toBe(1);
+});
+test("a change in comment access leaves the words in the composer until access returns", async ({
+  page,
+}) => {
+  const pod = await theirs(page, 'user="read write", public="read write"');
+  await page.goto(`/slides?deck=${encodeURIComponent(pod.url)}`);
+  await expect(title(page)).toHaveValue("Open day");
+  await choose(page, "File", "Comment on this slide");
+  const panel = page.getByRole("complementary", { name: "Comments" });
+  const input = panel.getByRole("textbox", { name: "Add comment" });
+  await input.fill("Should we add a map?");
+  pod.commentsRefused = true;
+  await page.evaluate(() => dispatchEvent(new Event("focus")));
+  const retry = page.getByRole("button", { name: "Check comment access" });
+  await expect(retry).toBeVisible();
+  await expect(input).toHaveValue("Should we add a map?");
+  await expect(panel.getByRole("button", { name: "Comment", exact: true })).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
+  const count = pod.commentReads;
+  await page.evaluate(() => dispatchEvent(new Event("focus")));
+  await capture(page, "comment-access");
+  await accessible(page);
+  expect(pod.commentReads).toBe(count);
+  pod.commentsRefused = false;
+  await retry.click();
+  await expect(retry).toBeHidden();
+  await expect(input).toHaveValue("Should we add a map?");
+  await expect(panel.getByRole("button", { name: "Comment", exact: true })).not.toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
+});
+test("a refusal pauses automatic checks and saving until the person tries again", async ({
+  page,
+}) => {
+  const pod = await theirs(page, 'user="read write", public="read write"');
+  await page.goto(`/slides?deck=${encodeURIComponent(pod.url)}`);
+  await expect(title(page)).toHaveValue("Open day");
+  pod.readRefused = true;
+  await page.evaluate(() => dispatchEvent(new Event("focus")));
+  const notice = page.getByText(/permission to check for changes/);
+  await expect(notice).toBeVisible();
+  await capture(page, "refused-read");
+  const reads = pod.reads;
+  await page.evaluate(() => dispatchEvent(new Event("focus")));
+  pod.readRefused = false;
+  await page.getByRole("button", { name: "Try again", exact: true }).click();
+  await expect(notice).toBeHidden();
+  expect(pod.reads).toBe(reads + 1);
+  pod.refuse = true;
+  await title(page).fill("First draft");
+  await expect(page.getByText(/Your changes can't be saved/)).toBeVisible();
+  const writes = pod.attempts;
+  await title(page).fill("Final draft");
+  await page.evaluate(() => dispatchEvent(new Event("online")));
+  await expect(page.locator('.sld-save[data-state="failed"]')).toBeVisible();
+  await capture(page, "refused");
+  await accessible(page);
+  expect(pod.attempts).toBe(writes);
+  pod.refuse = false;
+  await page.getByRole("button", { name: "Try again", exact: true }).click();
+  await expect.poll(() => pod.body).toContain("Final draft");
+  await expect(page.getByText(/Your changes can't be saved/)).toBeHidden();
+  await saved(page);
 });
 test("a link that leads nowhere says so", async ({ page }) => {
   await theirs(page, undefined);

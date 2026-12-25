@@ -96,8 +96,16 @@ function bothOf(theirs: string[], mine: string[]): string[] {
 const apartFrom = (first: string, second: string) =>
   /\s$/.test(first) || /^\s/.test(second) ? [] : [/\n/.test(first + second) ? "\n" : " "];
 /** Words that a deletion brought together keep a space between them. */
-const spaced = (words: readonly string[]) =>
-  words.reduce((text, word) => text + (/\S$/.test(text) && /^\S/.test(word) ? " " : "") + word, "");
+const spaced = (words: readonly string[]) => {
+  let text = "";
+  let previous = "";
+  for (const word of words) {
+    if (/\S$/.test(previous) && /^\S/.test(word)) text += " ";
+    text += word;
+    previous = word;
+  }
+  return text;
+};
 
 /** Where a place in `before` is in `after`: beside the same words, wherever they went. */
 export function movedPlace(before: string, after: string, place: number): number {
@@ -144,7 +152,11 @@ export function mergeText(before: string, mine: string, theirs: string, apart = 
   let at = 0;
   while (ours.length || others.length) {
     const first = Math.min(ours[0]?.start ?? old.length, others[0]?.start ?? old.length);
-    merged.push(...old.slice(at, first));
+    // A long note can have more words than the engine allows arguments in a function call.
+    for (let i = at; i < first; i++) merged.push(old[i] as string);
+    // An insertion at the leading edge precedes the word, even when that word is
+    // corrected or deleted by the other writer. Settle the word on the next pass.
+    const inserting = ours[0]?.end === first || others[0]?.end === first;
     let end = first;
     const sides = new Set<number>();
     const wrote: [string[], string[]] = [[], []];
@@ -152,18 +164,21 @@ export function mergeText(before: string, mine: string, theirs: string, apart = 
     for (let grew = true; grew; ) {
       grew = false;
       for (const [side, list] of [others, ours].entries())
-        while (list[0] && (list[0].start < end || list[0].start === first)) {
+        while (
+          list[0] &&
+          (inserting ? list[0].end === first : list[0].start < end || list[0].start === first)
+        ) {
           const { end: last, words } = list.shift() as Change;
           const said = wrote[side] as string[];
           if (said.length && words.length) said.push(" ");
-          said.push(...words);
+          for (const word of words) said.push(word);
           sides.add(side);
           end = Math.max(end, last);
           grew = true;
         }
     }
     if (apart && sides.size === 2) return undefined;
-    merged.push(...bothOf(...wrote));
+    for (const word of bothOf(...wrote)) merged.push(word);
     at = end;
   }
   return spaced([...merged, ...old.slice(at)]);

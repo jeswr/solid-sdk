@@ -13,12 +13,15 @@ import {
   DialogTitle,
   ErrorState,
   LoadingSkeleton,
+  toast,
 } from "@jeswr/suite-ui";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useRef } from "react";
 import { AppFrame, AppHeading } from "@/shell/app-frame";
+import { mayLeave } from "@/shell/lib/leave-warning";
 import { setDocumentTitle } from "../../../shell/lib/document-title";
 import { deckFromSearch, deckHref } from "../lib/deck-link";
+import { downloadMarkdown } from "../lib/export";
 import { UNTITLED } from "../lib/templates";
 import { type SlidesOpening, useSlides } from "../state/slides-context";
 import { DeckEditor } from "./deck-editor";
@@ -96,7 +99,7 @@ function LibraryOpening({ error, retry }: SlidesOpening) {
 }
 function ConflictDialog() {
   const slides = useSlides();
-  const { store, conflict, conflicts } = slides;
+  const { store, conflict, conflicts, deviceError } = slides;
   return (
     <Dialog open={Boolean(conflict)} onOpenChange={() => {}}>
       <DialogContent showCloseButton={false}>
@@ -105,24 +108,42 @@ function ConflictDialog() {
             {`“${conflict?.local.name.trim() || UNTITLED}” was changed somewhere else`}
           </DialogTitle>
           <DialogDescription>
-            Someone, or another of your devices, saved it while you were editing. You can keep your
-            version as a separate presentation, or drop it and use theirs.
+            These changes can’t be combined. Keep yours as a copy to save both.
+            {conflict &&
+              conflict.local.name !== conflict.remote.deck.name &&
+              ` The other version is called “${conflict.remote.deck.name.trim() || UNTITLED}”.`}{" "}
+            Using the saved version discards your changes.
             {conflicts.length > 1 && ` There are ${conflicts.length - 1} more to decide on next.`}
           </DialogDescription>
         </DialogHeader>
+        {deviceError && <p role="alert">Keep this page open. Your changes are not backed up.</p>}
+        {conflict && conflict.local.slides.length > 0 && (
+          <div>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                const left = downloadMarkdown(conflict.local);
+                if (left) toast.info(left);
+              }}
+            >
+              Download my version
+            </Button>
+          </div>
+        )}
         <DialogFooter>
-          <Button variant="outline" onClick={() => store.resolveConflict(false)}>
-            Use theirs
-          </Button>
           <Button
             onClick={() => {
               const kept = store.resolveConflict(true);
               if (!kept || !conflict) return;
-              open(kept);
+              if (mayLeave()) open(kept);
               void copyDeckPictures(slides, conflict.url, kept, conflict.local);
             }}
           >
             Keep mine as a copy
+          </Button>
+          <Button variant="outline" onClick={() => store.resolveConflict(false)}>
+            Use saved version
           </Button>
         </DialogFooter>
       </DialogContent>

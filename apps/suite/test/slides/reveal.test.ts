@@ -108,6 +108,33 @@ it("goes through the clicks of a slide and then to the next, and back the same w
   expect(step("x", 0, 1)).toBeUndefined();
   expect(revealStep("ArrowRight", { index: 0, click: 0 }, [])).toEqual({ index: 0, click: 0 });
 });
+it("each press shows or hides a point or a set of objects, even with gaps", () => {
+  const objects = [
+    object("late", { entranceClick: Number.MAX_SAFE_INTEGER }),
+    object("earlier", { entranceClick: 5 }),
+    object("together", { entranceClick: 5 }),
+    object("start", { entranceClick: 0 }),
+    object("always"),
+  ];
+  const slides = [
+    slide("a", { objects, pointByPoint: true, body: "- One\n- Two" }),
+    slide("b", { objects }),
+  ];
+  const places = [
+    { index: 0, click: 0 },
+    { index: 0, click: 1 },
+    { index: 0, click: 2 },
+    { index: 0, click: 5 },
+    { index: 0, click: Number.MAX_SAFE_INTEGER },
+    { index: 1, click: 0 },
+    { index: 1, click: 5 },
+    { index: 1, click: Number.MAX_SAFE_INTEGER },
+  ];
+  for (const [at, place] of places.entries()) {
+    expect(revealStep(" ", place, slides)).toEqual(places[at + 1] ?? place);
+    expect(revealStep("ArrowLeft", place, slides)).toEqual(places[at - 1] ?? place);
+  }
+});
 it("plays only what going forward brings", () => {
   const at = (id: string, index: number, click: number, black = false) => ({
     id,

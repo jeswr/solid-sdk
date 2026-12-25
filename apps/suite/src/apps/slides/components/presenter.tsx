@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import type { Deck, Slide } from "@jeswr/solid-slides";
 import { Button, EmptyState, IconButton, toast } from "@jeswr/suite-ui";
@@ -27,7 +28,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { SLIDE_WIDTH, slideHeight } from "../lib/design";
-import { lastClick } from "../lib/reveal";
+import { revealClicks } from "../lib/reveal";
 import {
   elapsedTime,
   isPresenterCommand,
@@ -63,9 +64,12 @@ function LaserDot({ at }: { at: LaserPoint | null }) {
     )
   );
 }
-/** The last click of a slide, worked out again only when the slide changes. */
-const useLastClick = (slide: Slide | undefined) =>
-  useMemo(() => (slide ? lastClick(slide) : 0), [slide]);
+/** A saved click can be far from its neighbour, or disappear during a talk. Count real steps. */
+function useProgress(slide: Slide | undefined, at: number) {
+  const clicks = useMemo(() => (slide ? revealClicks(slide) : [0]), [slide]);
+  const step = clicks.findLastIndex((click) => click <= at);
+  return { click: clicks[step] as number, step, last: clicks.length - 1 };
+}
 /** Whether what the latest click brought is to play its way in. */
 function useArriving(now: Omit<Showing, "arriving">): boolean {
   const [showing, setShowing] = useState<Showing>({ ...now, arriving: now.click === 0 });
@@ -193,9 +197,7 @@ export function Presenter({
   // Someone else may change the slides meanwhile; the audience keeps seeing the same one.
   const index = placeOf(slides, at);
   const slide = slides[index];
-  const last = useLastClick(slide);
-  // They may also take away what a click would show.
-  const click = at.id === slide?.id ? Math.min(at.click, last) : 0;
+  const { click, step, last } = useProgress(slide, at.id === slide?.id ? at.click : 0);
   if (
     slides.length &&
     (at.id !== slide?.id ||
@@ -404,13 +406,13 @@ export function Presenter({
         <span role="status" className="sr-only">
           {black && "Screen is black. "}
           Slide {slides.length ? index + 1 : 0} of {slides.length}
-          {last > 0 && `. ${stepLabel(click, last)}`}
+          {last > 0 && `. ${stepLabel(step, last)}`}
         </span>
         <SlidePicker slides={slides} index={index} onChoose={press} />
         <IconButton
-          label={click < last ? "Show the next thing" : "Next slide"}
+          label={step < last ? "Show the next thing" : "Next slide"}
           variant="ghost"
-          disabled={index >= slides.length - 1 && click >= last}
+          disabled={index >= slides.length - 1 && step >= last}
           onClick={() => press("ArrowRight")}
         >
           <ArrowRight aria-hidden="true" size={20} />
@@ -546,7 +548,7 @@ export function PresenterWindow({ channelId }: { channelId: string }) {
   const slides = shown ? visibleSlides(shown.deck.slides) : [];
   const current = shown && slides[shown.index];
   const next = shown && slides[shown.index + 1];
-  const last = useLastClick(current);
+  const { click, step, last } = useProgress(current, shown?.click ?? 0);
   if (ended)
     return (
       <main className="sld-presenter-window">
@@ -562,7 +564,6 @@ export function PresenterWindow({ channelId }: { channelId: string }) {
         />
       </main>
     );
-  const click = Math.min(shown.click, last);
   return (
     <SharedDeckContext value={{ url: shown.url, allowed: 0 }}>
       <main className="sld-presenter-window">
@@ -614,15 +615,15 @@ export function PresenterWindow({ channelId }: { channelId: string }) {
           </Button>
           <span role="status" className="sr-only">
             Slide {slides.length ? shown.index + 1 : 0} of {slides.length}
-            {last > 0 && `. ${stepLabel(click, last)}`}
+            {last > 0 && `. ${stepLabel(step, last)}`}
           </span>
           <SlidePicker slides={slides} index={shown.index} onChoose={send} />
           {last > 0 && (
             <span className="sld-steps" aria-hidden="true">
-              {stepLabel(click, last)}
+              {stepLabel(step, last)}
             </span>
           )}
-          <Button disabled={!next && click >= last} onClick={() => send("ArrowRight")}>
+          <Button disabled={!next && step >= last} onClick={() => send("ArrowRight")}>
             Next
             <ArrowRight aria-hidden="true" size={18} />
           </Button>

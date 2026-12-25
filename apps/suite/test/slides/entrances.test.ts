@@ -44,6 +44,17 @@ describe("what comes in", () => {
       [["late"], "Text box: late", 2],
     ]);
   });
+  it("shows separate effects and times within a group, even when an object has the group's name", () => {
+    const list = arrivals([
+      box("g", 1),
+      box("one", 1, { group: "g" }),
+      box("two", 3, { group: "g" }),
+      box("three", 3, { group: "g", entrance: "rise" }),
+      box("four", 3, { group: "g" }),
+    ]);
+    expect(list.map(({ ids }) => ids)).toEqual([["g"], ["one"], ["two", "four"], ["three"]]);
+    expect(new Set(list.map(({ key }) => key)).size).toBe(4);
+  });
   it("says when and how", () => {
     expect([whenName(0), whenName(3)]).toEqual(["As the slide opens", "On click 3"]);
     expect([saidOf("rise"), saidOf(undefined)]).toEqual(["Rise", "There from the start"]);
@@ -83,6 +94,10 @@ describe("choosing a click", () => {
     const objects = [box("a", 1), box("b", 2), box("c", 3)];
     expect(clicksAfter(objects, atClick(objects, ["b"], 1, 0))).toEqual({ a: 1, b: 1, c: 2 });
     expect(clicksAfter(objects, atClick(objects, ["a"], 0, 1))).toEqual({ a: 0, b: 2, c: 3 });
+  });
+  it("only offers steps that show something even for a very large click number", () => {
+    const objects = [box("a", 8), box("b", Number.MAX_SAFE_INTEGER)];
+    expect(clickChoices(objects, ["b"], 0)).toEqual([0, 8, Number.MAX_SAFE_INTEGER]);
   });
   it("offers the clicks there are and one more, unless that would change nothing", () => {
     const objects = [box("a", 1), box("b", 2)];

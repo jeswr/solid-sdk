@@ -1,9 +1,10 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { safeHttpIri } from "@jeswr/rdf-serialize";
 import { type Deck, decodeDeck, type Slide } from "@jeswr/solid-slides";
-import { lastClick } from "../lib/reveal";
+import { lastClick, revealClicks } from "../lib/reveal";
 
 const FORWARD = ["ArrowRight", "ArrowDown", " ", "Enter", "PageDown"];
 const BACK = ["ArrowLeft", "ArrowUp", "Backspace", "PageUp"];
@@ -39,14 +40,19 @@ export function revealStep(
 ): Place | "exit" | "black" | undefined {
   const next = presentationStep(key, index, slides.length);
   if (typeof next !== "number") return next;
-  const lastOf = (at: number) => (slides[at] ? lastClick(slides[at]) : 0);
+  const current = slides[index];
+  const clicks = current ? revealClicks(current) : [0];
   if (FORWARD.includes(key)) {
-    if (click < lastOf(index)) return { index, click: click + 1 };
+    const later = clicks.find((at) => at > click);
+    if (later !== undefined) return { index, click: later };
     return next === index ? { index, click } : { index: next, click: 0 };
   }
   if (BACK.includes(key)) {
-    if (click > 0) return { index, click: click - 1 };
-    return next === index ? { index, click } : { index: next, click: lastOf(next) };
+    const earlier = clicks.findLast((at) => at < click);
+    if (earlier !== undefined) return { index, click: earlier };
+    return next === index
+      ? { index, click }
+      : { index: next, click: lastClick(slides[next] as Slide) };
   }
   return { index: next, click: 0 };
 }

@@ -87,7 +87,9 @@ export class DeckConflictError extends Error {
   }
 }
 export function isStrongEtag(etag: string | null | undefined): boolean {
-  return typeof etag === "string" && etag.length > 0 && !etag.startsWith("W/");
+  // If-Match must name precisely the version we read. A wildcard or a list could also
+  // match someone else's later edit. Commas inside a single opaque tag are valid.
+  return typeof etag === "string" && /^"[\x21\x23-\x7e\x80-\xff]*"$/.test(etag);
 }
 function mediaType(value: string | null | undefined): string {
   return value?.split(";")[0]?.trim().toLowerCase() ?? "";
@@ -168,7 +170,7 @@ export function createDeckRepository(
   /** A weak version names the same representation as a strong one with the same opaque tag. */
   const strongVersion = async (url: string, etag: string | null): Promise<string> => {
     if (etag && isStrongEtag(etag)) return etag;
-    if (etag) {
+    if (etag?.startsWith("W/") && isStrongEtag(etag.slice(2))) {
       const current = await (await clientFor(url)).head(url);
       if (current.etag && isStrongEtag(current.etag) && current.etag === etag.slice(2))
         return current.etag;

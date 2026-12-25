@@ -99,6 +99,37 @@ it("stays within the slide while someone else takes points away or deletes it", 
   expect(status(stage())).toBe("Slide 1 of 1. Step 0 of 1");
   expect(waiting()).toEqual(["Three"]);
 });
+it("counts the steps that show something and follows a change to the current step", async () => {
+  const withClicks = (...clicks: number[]): Deck => ({
+    ...deck,
+    slides: [
+      {
+        ...newSlide("a"),
+        objects: clicks.map((entranceClick) => ({
+          id: String(entranceClick),
+          x: 0,
+          y: 0,
+          width: 40,
+          height: 20,
+          text: String(entranceClick),
+          entranceClick,
+        })),
+      },
+    ],
+  });
+  const view = await mount(show(withClicks(3, 7, 42)));
+  const speaker = (await mount(h(PresenterWindow, { channelId: "test" }))).host;
+  expect(status(stage())).toBe("Slide 1 of 1. Step 0 of 3");
+  await press("ArrowRight");
+  await press("ArrowRight");
+  expect(waiting()).toEqual(["42\n"]);
+  expect(status(speaker)).toBe("Slide 1 of 1. Step 2 of 3");
+  await view.render(show(withClicks(3, 42)));
+  expect(status(stage())).toBe("Slide 1 of 1. Step 1 of 2");
+  await press("ArrowLeft");
+  expect(waiting()).toEqual(["3\n", "42\n"]);
+  expect(status(speaker)).toBe("Slide 1 of 1. Step 0 of 2");
+});
 it("does not play anything again after a black screen", async () => {
   await mount(show(deck));
   await press("ArrowRight");

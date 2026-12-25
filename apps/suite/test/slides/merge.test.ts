@@ -31,6 +31,56 @@ const order = (...ids: string[]): Deck => ({
 const ids = (merged: Deck | undefined) => merged?.slides.map(({ id }) => id).join("");
 
 describe("two people changing one presentation", () => {
+  it("keeps independent moves in both lists and asks about overlapping moves", () => {
+    const original = order("a", "b", "c", "d");
+    const mine = order("b", "a", "c", "d");
+    const theirs = order("a", "b", "d", "c");
+    expect(ids(mergeDecks(original, mine, theirs))).toBe("badc");
+    expect(ids(mergeDecks(original, theirs, mine))).toBe("badc");
+    expect(ids(mergeDecks(original, mine, mine))).toBe("bacd");
+    expect(mergeDecks(original, mine, order("a", "c", "b", "d"))).toBeUndefined();
+    expect(
+      mergeDecks(order("x", "x,x"), order("x,x", "x"), order("x", "x,x"))?.slides.map(
+        (slide) => slide.id,
+      ),
+    ).toEqual(["x,x", "x"]);
+  });
+  it("preserves the stacking of an imported group when nobody touched its order", () => {
+    for (const behindText of [false, true]) {
+      const shapes = [box("a", { group: "g", behindText }), box("b"), box("c", { group: "g" })];
+      const original = deck({ objects: shapes });
+      const local = deck({
+        objects: shapes.map((object) => ({ ...object, y: 10 })),
+        title: "Plan",
+      });
+      const other = deck({
+        objects: shapes.map((object) => ({ ...object, fill: "soft" })),
+        notes: "Start",
+      });
+      expect(mergeDecks(original, local, other)?.slides[0]).toMatchObject({
+        title: "Plan",
+        notes: "Start",
+        objects: shapes.map((object) => ({ ...object, y: 10, fill: "soft" })),
+      });
+    }
+  });
+  it("keeps grouped members together while another tab inserts objects and changes the text", () => {
+    const before = deck({ objects: [box("p"), box("q")] });
+    const grouped = deck({ objects: [box("p", { group: "" }), box("q", { group: "" })] });
+    const typed = deck({ objects: [box("p", { text: "Seeds" }), box("new"), box("q")] });
+    for (const [mine, theirs] of [
+      [grouped, typed],
+      [typed, grouped],
+    ] as const) {
+      expect(mergeDecks(before, mine, theirs)?.slides[0]?.objects).toEqual([
+        box("p", { text: "Seeds", group: "" }),
+        box("q", { group: "" }),
+        box("new"),
+      ]);
+    }
+    const behind = deck({ objects: [box("p", { behindText: true }), box("q")] });
+    expect(mergeDecks(before, grouped, behind)).toBeUndefined();
+  });
   it("keeps changes to different slides, and to different parts of one", () => {
     const merged = mergeDecks(
       base,

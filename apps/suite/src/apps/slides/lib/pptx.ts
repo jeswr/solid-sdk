@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 /**
  * PowerPoint export: hand-written OOXML (ECMA-376 PresentationML), zipped with fflate.
  *
@@ -272,13 +273,14 @@ function tableXml(
   heights: readonly number[],
   style: TextStyle,
   line: string,
+  identity = `<p:cNvPr id="${id}" name="Table"/>`,
 ): string {
   const x = Math.round(CELL_X * style.size * EMU_PER_POINT);
   const y = Math.round(CELL_Y * style.size * EMU_PER_POINT);
   const none = ["L", "R", "T"].map((side) => `<a:ln${side} w="0"><a:noFill/></a:ln${side}>`);
   const cell = ({ paragraph, align }: PptxTable["rows"][number][number], header: boolean) =>
     `<a:tc><a:txBody><a:bodyPr/><a:lstStyle/>${paragraphXml(paragraph, 0, { ...style, lineHeight: TABLE_LINE, ...(align ? { align } : {}) })}</a:txBody><a:tcPr marL="${x}" marR="${x}" marT="${y}" marB="${y}">${none.join("")}<a:lnB w="${header ? 25400 : 9525}">${header ? fill("accent1") : line}</a:lnB><a:noFill/></a:tcPr></a:tc>`;
-  return `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="Table"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>${xfrm(box).replaceAll("a:xfrm", "p:xfrm")}<a:graphic><a:graphicData uri="${TABLE_URI}"><a:tbl><a:tblPr firstRow="1"/><a:tblGrid>${columnShares(
+  return `<p:graphicFrame><p:nvGraphicFramePr>${identity}<p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>${xfrm(box).replaceAll("a:xfrm", "p:xfrm")}<a:graphic><a:graphicData uri="${TABLE_URI}"><a:tbl><a:tblPr firstRow="1"/><a:tblGrid>${columnShares(
     table,
   )
     .map((share) => `<a:gridCol w="${Math.round(box.w * share)}"/>`)
@@ -314,6 +316,7 @@ function objectXml(
   picture: ObjectPicture | undefined,
   link: (href: string) => string,
   own: boolean,
+  divider: string,
 ): string {
   const { x, y, width: w, height: h, rotation = 0, text = "", alt = "" } = object;
   if (object.image && !picture) return "";
@@ -333,7 +336,9 @@ function objectXml(
     h: place.h * emu,
   }).replace("<a:xfrm", `<a:xfrm${attributes}`);
   // `objectName` holds words of the slide's own; import doesn't read it.
-  const identity = `<p:cNvPr id="${number}" name="${xmlText(objectName({ ...object, alt: "", text: "" }))} ${number}" descr="${xmlText(alt)}"><a:extLst><a:ext uri="${placedNote(textSizeOf(object))}"/>${own ? `<a:ext uri="${OWN_PICTURE_NOTE}"/>` : ""}</a:extLst></p:cNvPr>`;
+  const identify = (name: string) =>
+    `<p:cNvPr id="${number}" name="${xmlText(name)} ${number}" descr="${xmlText(alt)}"><a:extLst><a:ext uri="${placedNote(textSizeOf(object))}"/>${own ? `<a:ext uri="${OWN_PICTURE_NOTE}"/>` : ""}</a:extLst></p:cNvPr>`;
+  const identity = identify(objectName({ ...object, alt: "", text: "" }));
   const geometry = (preset: string) =>
     `${transform}<a:prstGeom prst="${preset}"><a:avLst/></a:prstGeom>`;
   if (picture)
@@ -349,9 +354,8 @@ function objectXml(
   const box = isTextBox(object);
   if (box && !text.trim() && !ground && !stroke) return "";
   const room = textRoom(object);
-  const paragraphs = markdownParts(text).flatMap((part) =>
-    isPptxTable(part) ? tableLines(part) : part,
-  );
+  const parts = markdownParts(text);
+  const paragraphs = parts.flatMap((part) => (isPptxTable(part) ? tableLines(part) : part));
   const size = textSizeOf(object);
   const align = { center: "center", end: "right" } as const;
   const style: TextStyle = {
@@ -363,6 +367,32 @@ function objectXml(
       ? { align: align[object.textAlign as keyof typeof align] }
       : {}),
   };
+  // A whole table with room for its rows travels as editable cells. A PowerPoint table
+  // cannot turn or be grouped, and would grow out of a tight text box.
+  const [only] = parts;
+  if (
+    box &&
+    !rotation &&
+    !ground &&
+    !stroke &&
+    object.group === undefined &&
+    only &&
+    parts.length === 1 &&
+    isPptxTable(only) &&
+    partsFit(parts, room, size) === 1
+  ) {
+    const rows = rowHeights(only, w, size);
+    const spare = (h - rows.reduce((total, row) => total + row, 0)) / rows.length;
+    return tableXml(
+      number,
+      { x: x * emu, y: y * emu, w: w * emu, h: h * emu },
+      only,
+      rows.map((row) => (row + spare) * emu),
+      style,
+      divider,
+      identify("Table"),
+    );
+  }
   const inset = (["l", "t", "r", "b"] as const)
     .map(
       (side) =>
@@ -398,22 +428,22 @@ function groupXml(id: number, members: readonly PlacedShape[], emu: number): str
  * Puts neighbours of one group inside a group of the file's. PowerPoint can only bring in a group
  * as a whole, so one whose members come in differently is left as separate shapes.
  */
-function grouped(placed: readonly PlacedShape[], emu: number): PlacedShape[] {
+function grouped(placed: readonly PlacedShape[], emu: number, nextId: () => number): PlacedShape[] {
   const found: PlacedShape[] = [];
   for (let at = 0; at < placed.length; ) {
     const first = placed[at] as PlacedShape;
     const { group, entranceClick } = first.object;
     let end = at + 1;
-    while (group && placed[end]?.object.group === group) end++;
+    while (group !== undefined && placed[end]?.object.group === group) end++;
     const members = placed.slice(at, end);
-    const id = 100_000 + first.id;
     const together = members.every(
       ({ object }) =>
         object.entranceClick === entranceClick && entranceOf(object) === entranceOf(first.object),
     );
-    if (members.length > 1 && together)
+    if (members.length > 1 && together) {
+      const id = nextId();
       found.push({ id, object: first.object, xml: groupXml(id, members, emu) });
-    else found.push(...members);
+    } else found.push(...members);
     at = end;
   }
   return found;
@@ -426,23 +456,37 @@ export const ENTRANCE_PRESETS: Record<Entrance, { id: number; subtype: number }>
   rise: { id: 2, subtype: 4 },
   grow: { id: 23, subtype: 16 },
 };
+interface TimedShape {
+  id: number;
+  entrance: Entrance;
+  click: number;
+  /** A whole shape, a text box, or a paragraph range. Other items need no build list entry. */
+  build?: "shape" | "box" | "paragraph";
+  range?: { start: number; end: number };
+}
 /** The slide's animations: one step for each click something waits for, in their order. */
-function timingXml(shapes: readonly PlacedShape[]): string {
-  const clicks = new Map<number, PlacedShape[]>();
+function timingXml(shapes: readonly TimedShape[]): string {
+  const clicks = new Map<number, TimedShape[]>();
+  const builds = new Map<number, string>();
   for (const shape of shapes) {
-    const { entranceClick } = shape.object;
-    if (entranceClick === undefined) continue;
-    const click = Math.max(0, entranceClick);
-    clicks.set(click, [...(clicks.get(click) ?? []), shape]);
+    const { click, build, id } = shape;
+    const list = clicks.get(click);
+    if (list) list.push(shape);
+    else clicks.set(click, [shape]);
+    if (build) {
+      const attributes =
+        build === "paragraph" ? ' build="p" bldLvl="1"' : build === "shape" ? ' animBg="1"' : "";
+      builds.set(id, `<p:bldP spid="${id}" grpId="0"${attributes}/>`);
+    }
   }
   if (!clicks.size) return "";
   // The root and the main sequence have the first two.
   let id = 2;
   const start = '<p:stCondLst><p:cond delay="0"/></p:stCondLst>';
-  const effect = ({ id: shape, object, xml }: PlacedShape, trigger: string) => {
-    const entrance = entranceOf(object) as Entrance;
+  const effect = ({ id: shape, entrance, build, range }: TimedShape, trigger: string) => {
     const preset = ENTRANCE_PRESETS[entrance];
-    const target = `<p:tgtEl><p:spTgt spid="${shape}"/></p:tgtEl>`;
+    const text = range ? `<p:txEl><p:pRg st="${range.start}" end="${range.end}"/></p:txEl>` : "";
+    const target = `<p:tgtEl><p:spTgt spid="${shape}">${text}</p:spTgt></p:tgtEl>`;
     const attribute = (name: string) =>
       `<p:attrNameLst><p:attrName>${name}</p:attrName></p:attrNameLst>`;
     const own = ++id;
@@ -458,9 +502,7 @@ function timingXml(shapes: readonly PlacedShape[]): string {
         change("ppt_y", '<p:strVal val="1+#ppt_h/2"/>', ' additive="base"'),
       grow: () => change("ppt_w", '<p:fltVal val="0"/>') + change("ppt_h", '<p:fltVal val="0"/>'),
     };
-    // A shape's own entry in the build list goes by this; pictures, lines and groups have none.
-    const build = xml.startsWith("<p:sp>") ? ' grpId="0"' : "";
-    return `<p:par><p:cTn id="${own}" presetID="${preset.id}" presetClass="entr" presetSubtype="${preset.subtype}" fill="hold"${build} nodeType="${trigger}">${start}<p:childTnLst>${shown}${moves[entrance]()}</p:childTnLst></p:cTn></p:par>`;
+    return `<p:par><p:cTn id="${own}" presetID="${preset.id}" presetClass="entr" presetSubtype="${preset.subtype}" fill="hold"${build ? ' grpId="0"' : ""} nodeType="${trigger}">${start}<p:childTnLst>${shown}${moves[entrance]()}</p:childTnLst></p:cTn></p:par>`;
   };
   const steps = [...clicks]
     .sort(([a], [b]) => a - b)
@@ -475,18 +517,11 @@ function timingXml(shapes: readonly PlacedShape[]): string {
         )
         .join("")}</p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par>`;
     });
-  const builds = [...clicks.values()]
-    .flat()
-    .filter(({ xml }) => xml.startsWith("<p:sp>"))
-    .map(({ id: shape, object }) => {
-      const ground = !isTextBox(object) || object.fill || object.stroke;
-      return `<p:bldP spid="${shape}" grpId="0"${ground ? ' animBg="1"' : ""}/>`;
-    });
   const on = (event: "Prev" | "Next") => {
     const list = `p:${event.toLowerCase()}CondLst`;
     return `<${list}><p:cond evt="on${event}" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></${list}>`;
   };
-  return `<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst><p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst>${steps.join("")}</p:childTnLst></p:cTn>${on("Prev")}${on("Next")}</p:seq></p:childTnLst></p:cTn></p:par></p:tnLst>${builds.length ? `<p:bldLst>${builds.join("")}</p:bldLst>` : ""}</p:timing>`;
+  return `<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst><p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst>${steps.join("")}</p:childTnLst></p:cTn>${on("Prev")}${on("Next")}</p:seq></p:childTnLst></p:cTn></p:par></p:tnLst>${builds.size ? `<p:bldLst>${[...builds.values()].join("")}</p:bldLst>` : ""}</p:timing>`;
 }
 
 const TITLE_PLACEHOLDER = '<p:ph type="title"/>';
@@ -528,18 +563,38 @@ function slideXml(
   );
   const picture = isPlaced(slide) ? undefined : own;
   const shapes: string[] = [];
-  const arriving: PlacedShape[] = [];
+  const arriving: TimedShape[] = [];
+  let point = 0;
+  const divider = rowLine(deck, layout === "section");
+  // The first hundred numbers are for the layout, followed by one for each object.
+  // Give every group and text part its own number beyond them, including its build target.
+  let nextId = 100 + (slide.objects?.length ?? 0);
   const objects = (behind: boolean) => {
     const placed = (slide.objects ?? []).flatMap((object, at): PlacedShape[] => {
       if (!!object.behindText !== behind) return [];
       const id = 100 + at;
       const image = pictures.get(object.image ?? "");
-      const xml = objectXml(id, object, emu, image, link, !!own && object.image === slide.image);
+      const xml = objectXml(
+        id,
+        object,
+        emu,
+        image,
+        link,
+        !!own && object.image === slide.image,
+        divider,
+      );
       return xml ? [{ id, object, xml }] : [];
     });
-    const found = grouped(placed, emu);
+    const found = grouped(placed, emu, () => nextId++);
     shapes.push(...found.map(({ xml }) => xml));
-    arriving.push(...found);
+    for (const { id, object, xml } of found) {
+      const entrance = entranceOf(object);
+      if (!entrance) continue;
+      const entry: TimedShape = { id, entrance, click: object.entranceClick as number };
+      if (xml.startsWith("<p:sp>"))
+        entry.build = !isTextBox(object) || object.fill || object.stroke ? "shape" : "box";
+      arriving.push(entry);
+    }
   };
   if (layout === "title") shapes.push(block(6, "Accent", { x: 0, y: 0, w: 20 * emu, h: HEIGHT }));
   else if (!opening && layout !== "blank")
@@ -561,7 +616,30 @@ function slideXml(
     if (boxes.rule) shapes.push(block(7, "Rule", scaled(boxes.rule)));
   }
   const text = (id: number, name: string, placeholder: string, box: Box, markdown: string) => {
-    const parts = markdownParts(markdown);
+    const starts = slide.pointByPoint ? new Set<PptxParagraph>() : undefined;
+    const parts = markdownParts(markdown, starts);
+    const partStart = Math.max(nextId, id * 1000);
+    nextId = partStart + parts.length;
+    if (starts) {
+      parts.forEach((part, at) => {
+        const target = parts.length === 1 && !isPptxTable(part) ? id : partStart + at;
+        if (isPptxTable(part)) arriving.push({ id: target, entrance: "fade", click: ++point });
+        else {
+          let start = 0;
+          part.forEach((_, end) => {
+            if (end + 1 < part.length && !starts.has(part[end + 1] as PptxParagraph)) return;
+            arriving.push({
+              id: target,
+              entrance: "fade",
+              click: ++point,
+              build: "paragraph",
+              range: { start, end },
+            });
+            start = end + 1;
+          });
+        }
+      });
+    }
     const size = opening ? BODY_SIZE.opening : BODY_SIZE.content;
     const [only = []] = parts;
     const style = (scale: number): TextStyle => ({
@@ -581,12 +659,10 @@ function slideXml(
     let first = true;
     parts.forEach((part, at) => {
       const place = scaled({ ...box, y, h: heights[at] as number });
-      const number = id * 1000 + at;
+      const number = partStart + at;
       if (isPptxTable(part)) {
         const rows = rowHeights(part, box.w, size * fit).map((height) => height * emu);
-        shapes.push(
-          tableXml(number, place, part, rows, style(fit), rowLine(deck, layout === "section")),
-        );
+        shapes.push(tableXml(number, place, part, rows, style(fit), divider));
       } else {
         // The slide's first text is its body; the rest are boxes of their own.
         shapes.push(textShape(number, name, first ? placeholder : "", place, part, style(fit)));

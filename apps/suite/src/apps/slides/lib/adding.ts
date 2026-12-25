@@ -21,6 +21,7 @@ export interface AddedPicture {
   url: string;
   width: number;
   height: number;
+  alt?: string;
 }
 /** What a picture is taken to measure when its file doesn't say. */
 export const UNKNOWN_SIZE = { width: 480, height: 360 } as const;
@@ -74,9 +75,11 @@ export function withPictures(
     id: crypto.randomUUID(),
     ...place,
     image: picture.url,
+    ...(picture.alt ? { alt: picture.alt } : {}),
   });
   if (pictures.length === 1) {
-    if (takesPicture(slide)) return { ...slide, layout: "image", image: first.url, imageAlt: "" };
+    if (takesPicture(slide))
+      return { ...slide, layout: "image", image: first.url, imageAlt: first.alt ?? "" };
     const blank = slide.layout === "blank" && isEmpty(slide);
     const size = fitted(
       first,
@@ -84,7 +87,10 @@ export function withPictures(
         ? { width: SLIDE_WIDTH - 96, height: height - 96 }
         : { width: SLIDE_WIDTH / 2, height: height * 0.6 },
     );
-    return withObjects(slide, [
+    // Readers that know only the slide picture can still show a single picture on a blank slide.
+    const target =
+      blank && !slide.imageAlt ? { ...slide, image: first.url, imageAlt: first.alt ?? "" } : slide;
+    return withObjects(target, [
       ...objects,
       placed(first, freePlace(size, at ?? middleOf({ aspectRatio }), objects)),
     ]);

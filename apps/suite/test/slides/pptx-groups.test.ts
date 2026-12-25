@@ -52,6 +52,58 @@ const back = (objects: Partial<SlideObject>[]) => {
   expect(slide).toMatchObject({ title: "Title", body: "Body" });
   return slide.objects as SlideObject[];
 };
+it("keeps a standalone table in its frame as editable cells with one entrance", () => {
+  const table = {
+    text: "| Month | Visits |\n| --- | --: |\n| March | 60 |\n| April | 90 |",
+    x: 240,
+    y: 125,
+    width: 480,
+    height: 170,
+    textSize: 24,
+    entrance: "rise",
+    entranceClick: 4,
+    alt: "Visits by month",
+  };
+  const { all } = written([table]);
+  expect(all("tbl")).toHaveLength(1);
+  expect(all("tc")).toHaveLength(6);
+  expect(back([table])).toMatchObject([{ ...table, entranceClick: 1 }]);
+  const one = { ...table, text: "| Cost |\n| --- |", behindText: true };
+  expect(back([one])).toMatchObject([{ ...one, entranceClick: 1 }]);
+});
+it("keeps table and entrance targets distinct even on a slide with thousands of objects", () => {
+  const deck = deckOf([
+    ...Array.from({ length: 2900 }, () => ({ image: "https://pod.example/unavailable.png" })),
+    { x: 50, entrance: "grow", entranceClick: 1 },
+    { x: 125, group: "a", entranceClick: 3 },
+    { x: 220, group: "a", entranceClick: 3 },
+  ]);
+  Object.assign(deck.slides[0] as Deck["slides"][number], {
+    layout: "title-and-body",
+    pointByPoint: true,
+    body: "| Month | Visits |\n| --- | --- |\n| March | 60 |",
+  });
+  const xml = strFromU8(unzipSync(file(deck))["ppt/slides/slide1.xml"] as Uint8Array);
+  const root = new DOMParser().parseFromString(xml, "application/xml");
+  const ids = Array.from(root.getElementsByTagNameNS("*", "cNvPr"), (tag) =>
+    tag.getAttribute("id"),
+  );
+  expect(new Set(ids).size).toBe(ids.length);
+  const targets = Array.from(root.getElementsByTagNameNS("*", "spTgt"), (tag) =>
+    tag.getAttribute("spid"),
+  );
+  expect(new Set(targets).size).toBe(3);
+});
+it("keeps a movable table editable without a description", () => {
+  const table = { text: "| Year | Count |\n| --- | --- |\n| 2030 | 9 |", width: 480, height: 170 };
+  expect(back([table])).toMatchObject([table]);
+});
+it("keeps a rotated or grouped table with the shape it belongs to", () => {
+  const table = { text: "| Day | Cost |\n| --- | --- |\n| Wed | 8 |", width: 440, height: 170 };
+  const objects = [{ ...table, group: "g" }, { group: "g" }, { ...table, rotation: 30 }];
+  expect(written(objects).all("tbl")).toHaveLength(0);
+  expect(groupsOf(back(objects))).toBe("AA-");
+});
 /** The groups as letters, in the order they are met. */
 const groupsOf = (objects: readonly SlideObject[]) => {
   const met: string[] = [];
@@ -152,6 +204,42 @@ it("gives back how things come in, a click at a time", () => {
     [undefined, undefined],
   ]);
 });
+it("gives each point its own entrance, together with any objects on that click", () => {
+  const deck = deckOf([{ entranceClick: 2, entrance: "grow" }, { entranceClick: 20 }]);
+  Object.assign(deck.slides[0] as Deck["slides"][number], {
+    layout: "two-column",
+    pointByPoint: true,
+    body: "- First\n  - Detail\n- Second",
+    secondBody: "Third\n\n| Label | Value |\n| --- | --- |\n| Count | 3 |\n\nLast",
+  });
+  const data = file(deck);
+  const xml = strFromU8(unzipSync(data)["ppt/slides/slide1.xml"] as Uint8Array);
+  const root = new DOMParser().parseFromString(xml, "application/xml");
+  expect(root.querySelector("parsererror")).toBeNull();
+  const effects = [...root.querySelectorAll('[presetClass="entr"]')];
+  expect(effects.filter((step) => step.getAttribute("nodeType") === "clickEffect")).toHaveLength(6);
+  expect(effects).toHaveLength(7);
+  const targets = effects.map((effect) => effect.getElementsByTagNameNS("*", "spTgt")[0]);
+  const range = (index: number) => targets[index]?.getElementsByTagNameNS("*", "pRg")[0];
+  expect(range(0)?.getAttribute("st")).toBe("0");
+  expect(range(0)?.getAttribute("end")).toBe("1");
+  expect(range(1)?.getAttribute("st")).toBe("2");
+  expect(targets[2]?.getAttribute("spid")).toBe("100");
+  expect(targets[4]?.getAttribute("spid")).toBe("4001");
+  const builds = [...root.getElementsByTagNameNS("*", "bldP")];
+  expect(builds.filter((entry) => entry.getAttribute("spid") === "3")).toHaveLength(1);
+  const { deck: read, skipped } = readPptx(data, "Points.pptx");
+  expect(skipped.size).toBe(0);
+  expect(read.slides[0]?.pointByPoint).toBe(true);
+  expect(read.slides[0]?.objects?.map(({ entranceClick }) => entranceClick)).toEqual([2, 6]);
+});
+it("keeps a group behind a single entrance even with an empty group name", () => {
+  const objects = [
+    { group: "", entranceClick: 1 },
+    { group: "", entranceClick: 1 },
+  ];
+  expect(groupsOf(back(objects))).toBe("AA");
+});
 it("writes no build list without shapes, and no timing when all is there from the start", () => {
   expect(written([{ shape: "line", entranceClick: 1 }]).xml).not.toContain("bldLst");
   expect(written([{}]).xml).not.toContain("p:timing");
@@ -206,6 +294,21 @@ const read = (...of: Parameters<typeof files>) => {
   return { title, objects, left: skippedLines(skipped) };
 };
 
+it("keeps a group of words and an animated picture on a slide with just one picture", () => {
+  const placed = group(3, words(4, "One", 2000000) + words(5, "Two", 3000000));
+  const { objects, left } = read(
+    placed + picture(6, "a", 5000000),
+    effect(3, 'presetClass="entr" presetID="1"') + effect(6, 'presetClass="entr" presetID="10"'),
+  );
+  expect(left).toEqual([]);
+  expect(groupsOf(objects)).toBe("AA-");
+  expect(objects.map(({ text, entranceClick }) => [text, entranceClick])).toEqual([
+    ["One", 1],
+    ["Two", 1],
+    [undefined, 2],
+  ]);
+  expect(groupsOf(read(placed).objects)).toBe("AA");
+});
 it("reads another app's groups, with those inside them as one", () => {
   const { title, objects } = read(
     words(2, "Heading", 0) +
@@ -268,6 +371,23 @@ it("reads the entrances it knows, and says so when there are others", () => {
     1,
     undefined,
   ]);
+});
+it("creates the first version with just the objects it can already show", async () => {
+  const data = files(
+    group(3, picture(4, "a", 0) + picture(5, "b", 3000000) + words(6, "One", 3000000)),
+  );
+  const { item, skipped } = await importPptx(
+    new File([data as Uint8Array<ArrayBuffer>], "Two.pptx"),
+    {
+      create: async (deck: Deck) => ({ url: A, deck }),
+      uploadImage: async () => {
+        throw new Error("offline");
+      },
+    } as never,
+  );
+  expect(skipped.get("unsavedPicture")).toHaveLength(2);
+  expect(item.deck.slides[0]?.objects).toMatchObject([{ text: "One" }]);
+  expect(item.deck.slides[0]?.objects?.[0]?.group).toBeUndefined();
 });
 it("keeps no group for the one left when a picture couldn't be saved", async () => {
   const data = files(

@@ -25,6 +25,7 @@ import {
 import { type Editor, useEditorState } from "@tiptap/react";
 import {
   Bold,
+  ChartColumn,
   ChevronDown,
   ImagePlus,
   Italic,
@@ -210,7 +211,13 @@ const NOTHING = {
   table: false,
 };
 /** Adds a table, and changes the one the cursor is in. */
-function TableTool({ editor }: { editor: Editor | null }) {
+function TableTool({
+  editor,
+  onTable,
+}: {
+  editor: Editor | null;
+  onTable: (() => void) | undefined;
+}) {
   const inside =
     useEditorState({
       editor,
@@ -228,9 +235,9 @@ function TableTool({ editor }: { editor: Editor | null }) {
         variant="ghost"
         size="sm"
         className="sld-tool"
-        disabled={!editor}
+        disabled={!editor && !onTable}
         onMouseDown={keepCursor}
-        onClick={() => editor && insertTable(editor)}
+        onClick={() => (editor ? insertTable(editor) : onTable?.())}
       >
         {face}
       </Button>
@@ -405,6 +412,8 @@ export function EditorToolbar({
   actions,
   picked,
   onTextBox,
+  onTable,
+  onChart,
   onShape,
   onPointByPoint,
   editing,
@@ -432,6 +441,8 @@ export function EditorToolbar({
   /** Every slide chosen in the strip, which the slide options apply to. */
   picked: ReadonlySet<string>;
   onTextBox: () => void;
+  onTable: () => void;
+  onChart: (() => void) | undefined;
   onShape: (shape: Shape) => void;
   /** Whether the slide's text comes in one point at a time when presenting. */
   onPointByPoint: (on: boolean) => void;
@@ -587,10 +598,23 @@ export function EditorToolbar({
         setOpen={toggle("animate")}
         onPointByPoint={onPointByPoint}
       />
-      {!some && <TableTool editor={editor} />}
+      {!some && <TableTool editor={editor} onTable={slide ? onTable : undefined} />}
+      {onChart && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="sld-tool"
+          aria-label="Chart from Sheets"
+          onClick={onChart}
+        >
+          <ChartColumn aria-hidden="true" size={18} />
+          <span className="sld-tool-label">Chart</span>
+        </Button>
+      )}
       <Separator orientation="vertical" className="sld-divide" />
       {some ? (
         <div className="sld-object-tools">
+          {editing.writing && <TableTool editor={editor} onTable={undefined} />}
           <ObjectTools
             editing={editing}
             palette={deckPalette(deck)}

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 /** Slide text as the paragraphs a PowerPoint text box holds, read with the editor's own parser. */
 import { BODY_SIZE, type Box, fitScale } from "./design";
 import { parseSlideMarkdown, shownTable, type TextNode } from "./text/markdown";
@@ -175,14 +176,22 @@ function pptxTable(node: TextNode): PptxTable {
     ),
   };
 }
-export function markdownParts(markdown: string): PptxPart[] {
+/** Record point boundaries before several paragraphs are flattened into one PowerPoint shape. */
+export function markdownParts(markdown: string, starts?: Set<PptxParagraph>): PptxPart[] {
   const parts: PptxPart[] = [];
   for (const { node, raw } of parseSlideMarkdown(markdown).blocks) {
     const last = parts.at(-1);
     const table = node.type === "table" ? node : shownTable(raw);
     if (table) parts.push(pptxTable(table));
-    else if (last && !isPptxTable(last)) last.push(...paragraphs(node, 0, false));
-    else parts.push(paragraphs(node, 0, false));
+    else {
+      const lines = paragraphs(node, 0, false);
+      const list = node.type === "bulletList" || node.type === "orderedList";
+      lines.forEach((line, at) => {
+        if (at === 0 || (list && line.marker && !line.level)) starts?.add(line);
+      });
+      if (last && !isPptxTable(last)) last.push(...lines);
+      else parts.push(lines);
+    }
   }
   return parts;
 }

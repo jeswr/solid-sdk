@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 /** The toolbar's panel for what comes onto the slide at each click while presenting. */
 import type { Slide } from "@jeswr/solid-slides";
@@ -21,12 +22,13 @@ import {
   atClick,
   clickChoices,
   type EntrancePatches,
+  numberedEntrances,
   saidOf,
   shifted,
   whenName,
   withEffect,
 } from "../lib/entrances";
-import { ENTRANCES, type Entrance, entranceOf, lastClick } from "../lib/reveal";
+import { ENTRANCES, type Entrance, entranceOf, lastObjectClick, textClicks } from "../lib/reveal";
 import type { ObjectEditing } from "./use-objects";
 
 const NONE = "none";
@@ -52,8 +54,15 @@ function Chosen({
   const [effect] = effects.size === 1 ? effects : [""];
   const clicks = new Set(chosen.map(({ entranceClick }) => entranceClick));
   const [click] = clicks.size === 1 ? clicks : [];
-  const choices = clickChoices(objects, ids, points);
-  const newest = Math.max(points, ...objects.map(({ entranceClick = 0 }) => entranceClick)) + 1;
+  const last = lastObjectClick({ objects });
+  const newest = Math.max(points, last) + 1;
+  const choices = clickChoices(objects, ids, points).filter(
+    (choice) =>
+      choice !== newest ||
+      last <= points ||
+      click !== last ||
+      objects.some((other) => other.entranceClick === last && !ids.includes(other.id)),
+  );
   return (
     <>
       <fieldset>
@@ -107,7 +116,7 @@ function Chosen({
 
 /** Everything that comes in, in order; each one can be chosen and moved. */
 function Order({
-  editing: { chosen, objects, choose },
+  editing: { selected, objects, names, choose },
   points,
   change,
 }: {
@@ -116,9 +125,17 @@ function Order({
   change: Change;
 }) {
   const id = useId();
-  const list = arrivals(objects);
+  const list = arrivals(objects).map((arrival) => {
+    const member = names.get(arrival.key);
+    if (!member) return arrival;
+    const group = arrival.ids.length === 1 ? member : member.split(",", 1)[0];
+    return { ...arrival, name: `${group}, ${arrival.name}` };
+  });
+  const last = list.at(-1)?.click;
+  const alone = last !== list.at(-2)?.click;
   const mover = (arrival: Arrival, by: -1 | 1) => {
-    const patches = shifted(objects, arrival, by, points);
+    const disabled =
+      by < 0 ? arrival.click === 0 : arrival.click === last && alone && last > points;
     const Icon = by < 0 ? ArrowUp : ArrowDown;
     const way = by < 0 ? "earlier" : "later";
     return (
@@ -126,8 +143,9 @@ function Order({
         label={`Move ${arrival.name} ${way}`}
         variant="ghost"
         size="icon-sm"
-        disabled={!patches}
+        disabled={disabled}
         onClick={({ currentTarget }) => {
+          const patches = shifted(objects, arrival, by, points);
           if (!patches) return;
           const to = patches.get(arrival.ids[0] as string)?.entranceClick ?? arrival.click;
           change(patches, whenName(to));
@@ -154,7 +172,7 @@ function Order({
             <li key={arrival.key}>
               <button
                 type="button"
-                aria-pressed={arrival.ids.every((id) => chosen.some((object) => object.id === id))}
+                aria-pressed={arrival.ids.every((id) => selected.has(id))}
                 onClick={() => choose(arrival.ids)}
               >
                 <span>
@@ -189,8 +207,19 @@ export function AnimateTool({
 }) {
   const id = useId();
   // Counting them draws the text, so only for the open panel.
-  const points = open && slide?.pointByPoint ? lastClick({ ...slide, objects: [] }) : 0;
-  const change: Change = (patches, said) => editing.change([...patches.keys()], patches, { said });
+  const points = open && slide ? textClicks(slide) : 0;
+  const { numbered, patches } = numberedEntrances(open ? editing.objects : [], points);
+  const chosenIds = new Set(editing.chosen.map(({ id }) => id));
+  const displayed = {
+    ...editing,
+    objects: numbered,
+    chosen: numbered.filter(({ id }) => chosenIds.has(id)),
+  };
+  const change: Change = (changes, said) => {
+    const all = new Map(patches);
+    for (const [id, patch] of changes) all.set(id, { ...all.get(id), ...patch });
+    editing.change([...all.keys()], all, { said });
+  };
   const [first] = editing.chosen;
   return (
     <Popover open={open && !!slide} onOpenChange={setOpen}>
@@ -211,7 +240,7 @@ export function AnimateTool({
           editing.focus(first.id);
         }}
       >
-        <Chosen editing={editing} points={points} change={change} />
+        <Chosen editing={displayed} points={points} change={change} />
         <div className="sld-animate-points">
           <Checkbox
             id={`${id}-points`}
@@ -220,7 +249,7 @@ export function AnimateTool({
           />
           <Label htmlFor={`${id}-points`}>Show the text one point at a time</Label>
         </div>
-        <Order editing={editing} points={points} change={change} />
+        <Order editing={displayed} points={points} change={change} />
       </PopoverContent>
     </Popover>
   );

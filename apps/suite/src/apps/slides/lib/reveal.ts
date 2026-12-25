@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 /**
  * What comes onto a slide one click at a time while presenting. A slide opens at click 0; each
  * press forward shows what is set for the next click, and after the last one the next slide opens.
@@ -23,8 +24,8 @@ export const entranceOf = ({ entrance, entranceClick }: SlideObject): Entrance |
       ? (entrance as Entrance)
       : "appear";
 /** The last click any object waits for; 0 when none does. */
-export const lastObjectClick = ({ objects = [] }: Pick<Slide, "objects">): number =>
-  Math.max(0, ...objects.map(({ entranceClick = 0 }) => entranceClick));
+export const lastObjectClick = ({ objects = [] }: { objects?: readonly SlideObject[] }): number =>
+  objects.reduce((last, { entranceClick = 0 }) => Math.max(last, entranceClick), 0);
 /** How far a slide has come, and whether what this click brings should play its way in. */
 export interface Reveal {
   click: number;
@@ -85,13 +86,21 @@ export const pointsOf = (markdown: string): number =>
       (typeof part === "string" ? markPoints(renderSlideMarkdown(part), () => "").points : 1),
     0,
   );
-/** The click after which everything on the slide is there; 0 if it all is from the start. */
-export function lastClick(slide: Slide): number {
-  const objects = lastObjectClick(slide);
-  if (!slide.pointByPoint) return objects;
+/** The text shown by this layout uses consecutive clicks starting at 1. */
+export function textClicks(slide: Slide): number {
+  if (!slide.pointByPoint) return 0;
   // Text that the layout has no room for waits for nothing. The shape of the slide changes no box.
   const { body, second } = slideRegions(slide, "16:9");
-  const points =
-    (body ? pointsOf(slide.body ?? "") : 0) + (second ? pointsOf(slide.secondBody ?? "") : 0);
-  return Math.max(objects, points);
+  return (body ? pointsOf(slide.body ?? "") : 0) + (second ? pointsOf(slide.secondBody ?? "") : 0);
+}
+/** The opening, then only clicks that reveal something. Never allocate by a file's click number. */
+export function clickOrder(objects: readonly SlideObject[], points: number): number[] {
+  const later = new Set<number>();
+  for (const { entranceClick = 0 } of objects) if (entranceClick > points) later.add(entranceClick);
+  return Array.from({ length: points + 1 }, (_, i) => i).concat([...later].sort((a, b) => a - b));
+}
+export const revealClicks = (slide: Slide) => clickOrder(slide.objects ?? [], textClicks(slide));
+/** The click after which everything on the slide is there; 0 if it all is from the start. */
+export function lastClick(slide: Slide): number {
+  return Math.max(lastObjectClick(slide), textClicks(slide));
 }

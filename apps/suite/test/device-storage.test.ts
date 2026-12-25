@@ -50,6 +50,18 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+it("forgets presentation stars for just the departing account and storage", () => {
+  const key = (account: typeof alice, address: string) =>
+    `solid-slides:starred:${JSON.stringify([account.webId, `${account.kind}:${account.storageUrl}`, address])}`;
+  const other = { ...alice, storageUrl: "https://other.example/" };
+  const saved = [key(alice, "one"), key(alice, "two"), key(bob, "one"), key(other, "one")];
+  for (const name of saved) localStorage.setItem(name, "1");
+  purgeDeviceKeys(alice, [bob, other]);
+  expect(saved.map((name) => localStorage.getItem(name))).toEqual([null, null, "1", "1"]);
+  purgeDeviceKeys();
+  expect(localStorage.length).toBe(0);
+});
+
 describe("the list of per-account storage", () => {
   /**
    * Names built from an account that are not storage: Web Locks, which hold nothing. Anything

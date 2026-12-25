@@ -1,8 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 /** Setting up what comes onto a slide at each click; `reveal.ts` says what shows when. */
 import type { SlideObject } from "@jeswr/solid-slides";
 import { objectName } from "./objects";
-import { ENTRANCES, type Entrance, entranceOf, lastObjectClick } from "./reveal";
+import { clickOrder, ENTRANCES, type Entrance, entranceOf, lastObjectClick } from "./reveal";
 
 /** What changes on each object; an entry that is undefined is one taken away. */
 export type EntrancePatches = Map<string, Partial<SlideObject>>;
@@ -21,12 +22,15 @@ export function arrivals(objects: readonly SlideObject[]): Arrival[] {
   for (const object of objects) {
     const entrance = entranceOf(object);
     if (!entrance) continue;
-    const key = object.group ?? object.id;
+    // A group may keep different effects on individual members. Its name is independent of ids.
+    const key = JSON.stringify(
+      object.group === undefined ? [object.id] : [object.group, object.entranceClick, entrance],
+    );
     const has = found.get(key);
     if (has) has.ids.push(object.id);
     else
       found.set(key, {
-        key,
+        key: object.id,
         ids: [object.id],
         name: objectName(object),
         click: object.entranceClick as number,
@@ -51,7 +55,7 @@ export const saidOf = (entrance: Entrance | undefined) =>
  * slide's own text: 0 where that is there from the start.
  */
 const lastOf = (objects: readonly SlideObject[], points: number) =>
-  Math.max(points, lastObjectClick({ objects: [...objects] }));
+  Math.max(points, lastObjectClick({ objects }));
 const clicksOf = (objects: readonly SlideObject[]) =>
   new Map(
     objects.flatMap(({ id, entranceClick }) =>
@@ -67,12 +71,16 @@ function settled(
   clicks: ReadonlyMap<string, number>,
   points: number,
 ): EntrancePatches {
-  const used = [...new Set([0, ...clicks.values()])].sort((one, other) => one - other);
+  const used = new Map(
+    [...new Set([0, ...clicks.values()])]
+      .sort((one, other) => one - other)
+      .map((click, step) => [click, step]),
+  );
   const patches: EntrancePatches = new Map();
   for (const { id, entranceClick } of objects) {
     const click = clicks.get(id);
     if (click === undefined) continue;
-    const next = points ? click : used.indexOf(click);
+    const next = points ? click : (used.get(click) as number);
     if (next !== entranceClick) patches.set(id, { entranceClick: next });
   }
   return patches;
@@ -121,7 +129,23 @@ export function clickChoices(
     !points &&
     last > 0 &&
     objects.every(({ id, entranceClick }) => entranceClick !== last || ids.includes(id));
-  return Array.from({ length: last + (alone ? 1 : 2) }, (_, click) => click);
+  const choices = clickOrder(objects, points);
+  if (!alone && last < Number.MAX_SAFE_INTEGER) choices.push(last + 1);
+  return choices;
+}
+
+/** Show the same numbering as the speaker sees. Apply it only as part of an explicit edit. */
+export function numberedEntrances(objects: readonly SlideObject[], points: number) {
+  const steps = new Map(clickOrder(objects, points).map((click, step) => [click, step]));
+  const patches: EntrancePatches = new Map();
+  const numbered = objects.map((object) => {
+    const click = object.entranceClick;
+    if (click === undefined || steps.get(click) === click) return object;
+    const patch = { entranceClick: steps.get(click) as number };
+    patches.set(object.id, patch);
+    return { ...object, ...patch };
+  });
+  return { numbered, patches };
 }
 
 /**

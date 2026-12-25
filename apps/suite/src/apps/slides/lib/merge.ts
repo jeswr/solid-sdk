@@ -9,23 +9,26 @@
  */
 import type { Deck, Slide, SlideObject } from "@jeswr/solid-slides";
 import { isPlaced } from "./design";
+import { groupsOf } from "./groups";
 import { mergeText } from "./merge-text";
 
 /** The same for two values that say the same, however they came about. */
-function canonical(value: unknown): string | undefined {
-  if (value === undefined || value === "" || value === false) return undefined;
+function canonical(value: unknown, field?: PropertyKey): string | undefined {
+  if (value === undefined || value === false) return undefined;
+  if (value === "" && field !== "group" && field !== "entrance") return undefined;
   if (Array.isArray(value)) return value.length ? `[${value.map(canonical).join()}]` : undefined;
   if (value instanceof Date || value === null || typeof value !== "object")
     return JSON.stringify(value);
   return `{${Object.entries(value)
     .flatMap(([key, entry]) => {
-      const text = canonical(entry);
+      const text = canonical(entry, key);
       return text === undefined ? [] : [`${key}:${text}`];
     })
     .sort()
     .join()}}`;
 }
-const same = (a: unknown, b: unknown) => a === b || canonical(a) === canonical(b);
+const same = (a: unknown, b: unknown, key?: PropertyKey) =>
+  a === b || canonical(a, key) === canonical(b, key);
 
 class Clash extends Error {}
 
@@ -50,8 +53,8 @@ function mergeFields<T extends object>(
 ): T {
   const result = { ...mine };
   for (const key of keys) {
-    if (same(theirs[key], base[key]) || same(theirs[key], mine[key])) continue;
-    if (!same(mine[key], base[key])) {
+    if (same(theirs[key], base[key], key) || same(theirs[key], mine[key], key)) continue;
+    if (!same(mine[key], base[key], key)) {
       if (!TEXTS.has(key)) throw new Clash();
       const [was, own, other] = [base, mine, theirs].map((entry) => String(entry[key] ?? "")) as [
         string,
@@ -79,19 +82,43 @@ function mergeOrder<T extends { id: string }>(
   kept: ReadonlySet<string>,
 ): string[] {
   const ids = (list: readonly T[]) => list.map(({ id }) => id).filter((id) => kept.has(id));
-  const shared = (list: readonly T[], other: readonly T[]) => {
-    const there = new Set(ids(other));
-    return ids(list).filter((id) => there.has(id));
-  };
-  const moved = shared(mine, base).join() !== shared(base, mine).join();
-  const [first, second] = moved ? [ids(mine), ids(theirs)] : [ids(theirs), ids(mine)];
-  const order = [...first];
-  second.forEach((id, at) => {
-    if (order.includes(id)) return;
-    const before = second.slice(0, at).findLast((earlier) => order.includes(earlier));
-    order.splice(before === undefined ? 0 : order.indexOf(before) + 1, 0, id);
+  const own = ids(mine);
+  const other = ids(theirs);
+  const held = new Set(own);
+  const both = new Set(other.filter((id) => held.has(id)));
+  const earlier = ids(base).filter((id) => both.has(id));
+  const common = new Set(earlier);
+  const here = own.filter((id) => common.has(id));
+  const there = other.filter((id) => common.has(id));
+  // Compare positions on the common part only. Keep two independent permutations, but
+  // don't silently pick a side if the moves overlap or try to move one item twice.
+  const order = earlier.map((id, at) => {
+    const local = here[at] as string;
+    const remote = there[at] as string;
+    if (local === id) return remote;
+    if (remote === id || local === remote) return local;
+    throw new Clash();
   });
-  return order;
+  if (new Set(order).size !== order.length) throw new Clash();
+  // Additions follow the same neighbour even when that neighbour moved in the other tab.
+  const insert = (into: string[], from: string[]) => {
+    const already = new Set(into);
+    const after = new Map<string | undefined, string[]>();
+    let anchor: string | undefined;
+    for (const id of from) {
+      if (already.has(id)) anchor = id;
+      else {
+        const add = after.get(anchor);
+        if (add) add.push(id);
+        else after.set(anchor, [id]);
+      }
+    }
+    return [
+      ...(after.get(undefined) ?? []),
+      ...into.flatMap((id) => [id, ...(after.get(id) ?? [])]),
+    ];
+  };
+  return insert(insert(order, other), own);
 }
 function mergeList<T extends { id: string }>(
   base: readonly T[],
@@ -138,7 +165,24 @@ function mergeSlide(base: Slide, mine: Slide, theirs: Slide, apart: boolean): Sl
     (was: SlideObject, own: SlideObject, other: SlideObject) =>
       mergeFields(was, own, other, keysOf(was, own, other), apart),
   );
-  return { ...slide, ...(objects.length ? { objects } : {}) };
+  if (!objects.length) return slide;
+  // Leave imported stacking alone when both people kept it as it was.
+  const earlier = base.objects;
+  if (
+    earlier?.length === objects.length &&
+    objects.every(({ id, group, behindText }, at) => {
+      const before = earlier[at] as SlideObject;
+      return before.id === id && before.group === group && !!before.behindText === !!behindText;
+    })
+  )
+    return { ...slide, objects };
+  // Inserting at a member must not split the group. Changing the side of the text
+  // for just part of a new group would change what covers what, so ask first.
+  const units = groupsOf(objects);
+  for (const unit of units) {
+    if (unit.some((member) => !!member.behindText !== !!unit[0]?.behindText)) throw new Clash();
+  }
+  return { ...slide, objects: units.flat() };
 }
 /**
  * Both changes together, or undefined where they are to the same thing. With `apart`, words both
