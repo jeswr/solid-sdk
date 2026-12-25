@@ -61,6 +61,8 @@ export interface ChipSearchSource {
     options: { signal: AbortSignal },
   ): Promise<{
     source: "local" | "server";
+    /** Not everything has been read yet. Such a search takes its time before it says so. */
+    indexing?: boolean;
     results: readonly { id: string; title: string; parent?: string; app?: string; type: string }[];
   }>;
 }
@@ -77,7 +79,20 @@ export function createChipSearch(
     return chipCandidates(query, {
       search: async () => {
         if (!source) return { source: "local", results: [] };
-        const page = await source.search(query.trim(), { signal });
+        const needle = query.trim().toLowerCase();
+        let page = await source.search(query.trim(), { signal });
+        // The first search of a visit can come before the pod has been read. Finding nothing yet
+        // is not the answer, so it asks again until something is there or all of it was read.
+        while (
+          page.indexing &&
+          ![
+            ...contacts.map(({ iri, label }) => `${label} ${iri}`),
+            ...page.results.map(({ id, title }) => `${title} ${id}`),
+          ].some((words) => words.toLowerCase().includes(needle))
+        ) {
+          signal.throwIfAborted();
+          page = await source.search(query.trim(), { signal });
+        }
         return {
           source: page.source,
           results: page.results

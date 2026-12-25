@@ -144,3 +144,36 @@ it("maps chip routes using the caller's encoder and preserves external and unsaf
   expect(chipHref({ ...ref, kind: "link", app: "docs" }, encode)).toContain("/docs/d/");
   expect(chipHref({ ...ref, app: "unknown" }, encode)).toContain("/docs/d/");
 });
+it("asks again while the pod is still being read and nothing was found", async () => {
+  const { signal } = new AbortController();
+  const report = { id: "https://pod.example/Report.pdf", title: "Report.pdf", type: "file" };
+  const other = { ...report, id: "https://pod.example/a.txt", title: "a.txt" };
+  const page = (results: (typeof report)[], indexing = true) => ({
+    source: "local" as const,
+    results,
+    indexing,
+  });
+  const search = vi
+    .fn()
+    .mockResolvedValueOnce(page([]))
+    .mockResolvedValueOnce(page([other]))
+    .mockResolvedValue(page([other, report]));
+  const found = await createChipSearch({ search })("Report", signal);
+  expect(found.map(({ label }) => label)).toEqual(["Report.pdf"]);
+  expect(search).toHaveBeenCalledTimes(3);
+  // Once all of it was read, nothing is the answer. A person who is known already doesn't wait.
+  const none = vi.fn(async () => page([], none.mock.calls.length < 2));
+  expect(await createChipSearch({ search: none })("Report", signal)).toEqual([]);
+  expect(none).toHaveBeenCalledTimes(2);
+  const busy = vi.fn(async () => page([]));
+  expect(await createChipSearch({ search: busy }, async () => [bob])("bo", signal)).toEqual([bob]);
+  expect(busy).toHaveBeenCalledTimes(1);
+  // Nor does it go on for a picker that was closed.
+  const closed = new AbortController();
+  const slow = vi.fn(async () => {
+    closed.abort();
+    return page([]);
+  });
+  await expect(createChipSearch({ search: slow })("Report", closed.signal)).rejects.toThrow();
+  expect(slow).toHaveBeenCalledTimes(1);
+});
