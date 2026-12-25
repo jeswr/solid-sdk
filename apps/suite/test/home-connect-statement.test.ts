@@ -498,6 +498,11 @@ describe("a statement from a bank whose columns are not known", () => {
       ["Account 3344", undefined, "2026-03-05 2"],
     ]);
   });
+  it("names the column that leaves it unclear which way money went", async () => {
+    const text =
+      "Date,Description,Amount (GBP),Type\n2026-07-01,Shop,5.00,Direct Debit\n2026-07-02,Pay,100.00,Direct Credit\n";
+    expect(await readStatement(file(text))).toMatchObject({ parts: [{ rows: 2 }], doubt: "Type" });
+  });
   it("asks before anything is saved when the dates could be read two ways", async () => {
     const text = "Date,Description,Amount\n03/04/2026,A,-1.00\n31/02/2026,B,-1.00\n";
     const ambiguous = text.replace("31/02", "05/04");
