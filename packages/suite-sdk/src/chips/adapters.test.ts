@@ -160,7 +160,7 @@ it("asks again while the index is being built, and says what was found so far", 
     early,
   );
   await vi.advanceTimersByTimeAsync(1000);
-  expect((await refs).map((ref) => ref.label)).toEqual(["Report.pdf", "Bob Report"]);
+  expect((await refs).map((ref) => ref.label)).toEqual(["Bob Report", "Report.pdf"]);
   expect(early).toHaveBeenCalledTimes(2);
   expect(early.mock.lastCall?.[0]).toEqual([{ ...bob, label: "Bob Report" }]);
   expect(search).toHaveBeenCalledTimes(3);
