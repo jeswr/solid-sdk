@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import {
   applyShoppingListOperations,
   EMPTY_SHOPPING_LIST,
@@ -18,6 +19,7 @@ import {
   deviceKey,
   LIST_CHANGES_PREFIX,
   onDeviceChange,
+  onlyInTab,
   readDevice,
   removeDevice,
   writeDevice,
@@ -30,6 +32,8 @@ export interface ShoppingSnapshot {
   status: "loading" | "ready" | "error";
   /** Changes that the pod doesn't have yet. */
   waiting: number;
+  /** Changes in this tab that would be lost on reload. */
+  temporary: boolean;
   /** Why the last try to save them failed. */
   problem?: "full" | "access" | "unreachable" | undefined;
   /** A pod that can't keep a list leaves it on this device. */
@@ -98,7 +102,7 @@ export function createShoppingState(
   let reads = 0;
   let wait = FIRST_RETRY_MS;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let busy = false;
+  const savedKey = place === "device" ? copyKey : queueKey;
   /** Whether what was last written here outlives this page. */
   let kept = true;
   const queue = () =>
@@ -126,13 +130,17 @@ export function createShoppingState(
       list: shown(changes),
       status: copy || place === "device" ? "ready" : failed ? "error" : "loading",
       waiting: changes.filter(({ op }) => op !== "forget").length,
+      temporary: onlyInTab(savedKey),
       problem,
       place,
     };
   };
   let snapshot = look();
+  if (snapshot.temporary) onBusy(true);
   const emit = () => {
+    const temporary = snapshot.temporary;
     snapshot = look();
+    if (snapshot.temporary !== temporary) onBusy(snapshot.temporary);
     for (const listener of listeners) listener();
   };
   const takeCopy = (list: ShoppingListData) => {
@@ -142,10 +150,7 @@ export function createShoppingState(
   };
   const putQueue = (changes: Queued[]) => {
     if (!changes.length) removeDevice(queueKey);
-    const atRisk = changes.length > 0 && !writeDevice(queueKey, changes);
-    kept = !atRisk;
-    if (atRisk !== busy) onBusy(atRisk);
-    busy = atRisk;
+    kept = !changes.length || writeDevice(queueKey, changes);
   };
   const schedule = (delay: number) => {
     clearTimeout(timer);

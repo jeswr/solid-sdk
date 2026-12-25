@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 // @vitest-environment jsdom
 import {
   applyShoppingListOperations,
@@ -300,9 +301,11 @@ it("shows and sends a change that the browser has no room for", async () => {
   try {
     expect(state.change([eggs])).toBe(true);
     expect(state.getSnapshot()).toMatchObject({ list: { ownItems: ["Eggs", "Milk"] }, waiting: 2 });
+    expect(state.getSnapshot().temporary).toBe(true);
     expect(onBusy).toHaveBeenLastCalledWith(true);
     await state.retry();
     expect(now().ownItems).toEqual(["Eggs", "Milk"]);
+    expect(state.getSnapshot().temporary).toBe(false);
     expect(onBusy).toHaveBeenLastCalledWith(false);
   } finally {
     more();
@@ -350,6 +353,29 @@ it("keeps the list on this device where the pod can't have one", async () => {
     got: ["own Milk"],
     amounts: { "2026-12-21 x": 2 },
   });
+});
+
+it("warns about a device-only list while it cannot outlive the tab", () => {
+  const { store } = pod();
+  delete store.shoppingListUrl;
+  const busy = vi.fn();
+  const state = start(store, busy);
+  const allow = full();
+  try {
+    state.change([milk]);
+    expect(state.getSnapshot().temporary).toBe(true);
+    expect(busy).toHaveBeenLastCalledWith(true);
+    const reopened = vi.fn();
+    const sameTab = start(store, reopened);
+    expect(sameTab.getSnapshot().list.ownItems).toEqual(["Milk"]);
+    expect(reopened).toHaveBeenCalledWith(true);
+  } finally {
+    allow();
+  }
+  state.change([eggs]);
+  expect(state.getSnapshot().temporary).toBe(false);
+  expect(busy).toHaveBeenLastCalledWith(false);
+  expect(start(store).getSnapshot().list.ownItems).toEqual(["Eggs", "Milk"]);
 });
 
 it("reads only what makes sense from this device", () => {

@@ -92,13 +92,13 @@ export class PictureAccessError extends Error {
     this.name = "PictureAccessError";
   }
 }
-/** Notes that weren't saved. What was typed is still on this device. */
+/** Notes that weren't saved. The editor says whether the draft will survive a reload. */
 export class NoteNotSavedError extends Error {
   constructor(changed: boolean) {
     super(
       changed
         ? "This recipe changed somewhere else, so your note isn't saved yet. Check it and save it again."
-        : "Couldn't save your note, so it's only on this device for now. Check your connection and save it again.",
+        : "Couldn't save your note. Check your connection and save it again.",
     );
     this.name = "NoteNotSavedError";
   }

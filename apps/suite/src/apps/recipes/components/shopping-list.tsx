@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 "use client";
 import {
   AISLES,
@@ -366,10 +367,11 @@ const sayFull = () =>
 
 /** Says when something is only on this device, and why. Nothing while all is well. */
 function ListStatus({ offline }: { offline: boolean }) {
-  const { status, waiting, problem, place, retry } = useShopping();
+  const { status, waiting, problem, place, retry, temporary } = useShopping();
   const changes = waiting === 1 ? "1 change is" : `${waiting} changes are`;
-  const message =
-    place === "device"
+  const message = temporary
+    ? "Changes are only in this tab. Keep it open until you can save or copy your list."
+    : place === "device"
       ? "This list is only on this device, because your pod can't keep one."
       : status === "error"
         ? "Couldn't read your shopping list. What you add here is kept on this device until we can."

@@ -568,6 +568,43 @@ describe("notes that are being written", () => {
     told.mockRestore();
   });
 
+  it("warns when a note only lives in this tab, and keeps it editable until it reaches the pod", async () => {
+    const view = await open();
+    await click(button(view.host, "Add a note"));
+    const refused = vi
+      .spyOn(Object.getPrototypeOf(localStorage), "setItem")
+      .mockImplementation(() => {
+        throw new DOMException("full", "QuotaExceededError");
+      });
+    const told = vi.spyOn(toast, "info");
+    try {
+      network.state = "offline";
+      await type(box(view.host) as Element, "Less salt");
+      await view.render(h(RecipesApp));
+      expect(view.host.querySelector(".recipes-notes")?.textContent).toContain("only in this tab");
+      expect(view.host.textContent).not.toContain("stays on this device");
+      await back(view.host);
+      expect(told).toHaveBeenCalledWith(expect.stringContaining("only in this tab"));
+      expect(currentStore.update).not.toHaveBeenCalled();
+    } finally {
+      refused.mockRestore();
+      told.mockRestore();
+      await view.unmount();
+    }
+    network.state = "online";
+    visit({ recipe: url });
+    const again = await mount(h(RecipesApp));
+    expect((box(again.host) as HTMLTextAreaElement).value).toBe("Less salt");
+    expect(again.host.textContent).toContain("only in this tab");
+    await type(box(again.host) as Element, "Less salt and more pepper");
+    expect(again.host.textContent).not.toContain("only in this tab");
+    expect(draft()).toEqual({ text: "Less salt and more pepper" });
+    await click(button(again.host, "Save"));
+    expect(saves()).toEqual(["Less salt and more pepper"]);
+    expect(draft()).toBeUndefined();
+    await again.unmount();
+  });
+
   it("goes on with what is typed while an earlier version is being saved", async () => {
     const view = await open({ cook: true });
     await click(button(document.body, "Next step"));

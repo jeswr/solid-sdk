@@ -59,7 +59,8 @@ pod uses.
   tick on something the meals need belongs to that week and amount, so needing more shows it
   again. When the same thing is typed and needed, both lines stay and the typed one says so.
 - A recipe can be put on this week's list without being planned. It is counted with the meals.
-- Ticking never waits for the pod and is never refused offline. What isn't saved yet is said.
+- Ticking never waits for the pod and is never refused offline. The list and the note editor
+  warn when browser storage is full or blocked. Those edits only last in the open tab until saved.
 - Opening the list writes nothing. Ticks of weeks older than twelve go along with the next change.
 - Notes that changed somewhere else are never replaced unseen: both versions show, and the person
   chooses. A note that couldn't be saved is there again when the recipe is opened.
