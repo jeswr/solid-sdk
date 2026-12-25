@@ -48,6 +48,7 @@ import {
   useCalendarState,
   useCalendars,
 } from "../state/calendar-context";
+import { hostedAddress, hostedSelection } from "../state/hosted-events";
 import {
   isSelected,
   loadSelection,
@@ -74,6 +75,7 @@ import { CalendarReminders, DesktopRemindersButton } from "./calendar-reminders"
 import { CalendarDropArea, CalendarMenu, CalendarTransferProvider } from "./calendar-transfer";
 import { EventDetails } from "./event-details";
 import { CalendarEditingProvider } from "./event-editor";
+import { HostedCalendarMenu } from "./hosted-events";
 import { CalendarDialog } from "./manage-calendar";
 import { SharedCalendars, SharedCalendarsConsent } from "./shared-calendars";
 import { CalendarShortcutHelp } from "./shortcut-help";
@@ -180,6 +182,7 @@ function SharedMark({ calendar }: { calendar: CalendarInfo }) {
 function Sidebar({ onCreate }: { onCreate: () => void }) {
   const { date, view, navigate, weekStart } = useCalendarNavigation();
   const calendars = useCalendars();
+  const { hosted } = useCalendarState();
   return (
     <div className="cal-sidebar">
       <CreateButton label="New event" place="sidebar" onClick={onCreate} shortcut="C" />
@@ -203,6 +206,12 @@ function Sidebar({ onCreate }: { onCreate: () => void }) {
             <CalendarMenu calendar={calendar} />
           </div>
         ))}
+      {hosted.calendar && (
+        <div className="cal-calendar-row">
+          <CalendarChoice calendar={hosted.calendar} />
+          <HostedCalendarMenu calendar={hosted.calendar} />
+        </div>
+      )}
       <ShowTasksSetting />
       {calendars.status === "ready" && calendars.imported.length > 0 && (
         <>
@@ -242,13 +251,16 @@ function useSelectionFromAddress(page: string) {
   const params = useSearchParams();
   const ref = params.get("event");
   const at = params.get("at");
-  const { session, calendars, known, shared, selected, showEvent } = useCalendarState();
+  const { session, calendars, known, shared, hosted, selected, showEvent } = useCalendarState();
   const latest = useRef(selected);
   latest.current = selected;
   const list = calendars.status === "ready" ? [...known, ...calendars.imported] : undefined;
   // An event in someone else's calendar waits for that calendar to open; their pod decides.
   const elsewhere = ref ? sharedRow(shared.rows, ref) : undefined;
-  const ready = Boolean(list && (!elsewhere || elsewhere.calendar));
+  const hosting = ref ? hostedAddress(ref, session.storageUrl) : undefined;
+  const ready = Boolean(
+    list && (!elsewhere || elsewhere.calendar) && (!hosting || hosted.status !== "loading"),
+  );
   // biome-ignore lint/correctness/useExhaustiveDependencies: only the address decides; a selection made on the page has already written it
   useEffect(() => {
     if (!ref) {
@@ -262,7 +274,10 @@ function useSelectionFromAddress(page: string) {
       return;
     }
     let live = true;
-    void loadSelection(session, list, ref, at, localZone()).then(
+    const found = hosting
+      ? hostedSelection(hosted, hosting)
+      : loadSelection(session, list, ref, at, localZone());
+    void found.then(
       (occurrence) => {
         if (!live) return;
         showEvent(occurrence);

@@ -35,8 +35,14 @@ const MAX_HIDDEN = 500;
 export const settingsKey = (webId: string) => `suite:calendar:settings:${webId}`;
 
 /** The account's settings among a device's preferences, one entry for each hidden calendar. */
-function accountPart({ hidden, weekStart, weekStartChosen }: Preferences): AppSettings {
+function accountPart({
+  hidden,
+  weekStart,
+  weekStartChosen,
+  hostedColour,
+}: Preferences): AppSettings {
   return {
+    ...(hostedColour ? { hostedColour } : {}),
     ...(weekStartChosen ? { weekStart } : {}),
     ...Object.fromEntries(hidden.map((url) => [HIDDEN + url, true])),
   };
@@ -47,7 +53,7 @@ export function withAccountPart(
   settings: AppSettings,
   weekStart: number,
 ): Preferences {
-  const { weekStartChosen: _, ...rest } = prefs;
+  const { weekStartChosen: _, hostedColour: __, ...rest } = prefs;
   const chosen = settings.weekStart;
   const hidden = Object.keys(settings)
     .filter((key) => key.startsWith(HIDDEN) && settings[key] === true)
@@ -55,6 +61,7 @@ export function withAccountPart(
     .slice(0, MAX_HIDDEN);
   return {
     ...rest,
+    ...(typeof settings.hostedColour === "string" ? { hostedColour: settings.hostedColour } : {}),
     hidden:
       hidden.length === prefs.hidden.length && hidden.every((url) => prefs.hidden.includes(url))
         ? prefs.hidden
@@ -188,6 +195,6 @@ export function useSettingsSync(
   // biome-ignore lint/correctness/useExhaustiveDependencies: these are the preferences that belong to the account
   useEffect(() => {
     request.current?.(false);
-  }, [prefs.hidden, prefs.weekStart, prefs.weekStartChosen]);
+  }, [prefs.hidden, prefs.weekStart, prefs.weekStartChosen, prefs.hostedColour]);
   return place;
 }

@@ -51,6 +51,8 @@ export interface CalendarInfo {
   container: string;
   /** Written by an import, which replaces it when it next runs: shown, never changed here. */
   imported?: true;
+  /** The events the person hosts in the Events app (`hosted-events.ts`): changed there, not here. */
+  hosted?: true;
   /** Kept in someone else's pod, and added to this person's list. */
   shared?: SharedFrom;
 }
@@ -66,8 +68,12 @@ export interface SharedFrom {
   reader: CalendarAccount;
 }
 /** Shown, but never changed here. */
-export const isReadOnly = ({ imported, shared }: Pick<CalendarInfo, "imported" | "shared">) =>
-  Boolean(imported || (shared && !shared.canEdit));
+export const isReadOnly = ({
+  imported,
+  hosted,
+  shared,
+}: Pick<CalendarInfo, "imported" | "hosted" | "shared">) =>
+  Boolean(imported || hosted || (shared && !shared.canEdit));
 /** "Bob Meadow (bob.example)", or the host alone. */
 export const sharedOwner = ({ owner, host }: Pick<SharedFrom, "owner" | "host">) =>
   owner ? `${owner} (${host})` : host;
@@ -298,6 +304,8 @@ export interface Preferences {
   weekStartChosen?: boolean;
   /** Other people's calendars whose reminders this device shows: none unless switched on. */
   reminders?: string[];
+  /** The colour chosen for the events the person hosts. */
+  hostedColour?: string;
 }
 export function preferencesKey(webId: string): string {
   return `suite:calendar:${webId}`;
@@ -340,6 +348,7 @@ export function readPreferences(raw: string | null, weekStart: number): Preferen
     return {
       hidden: texts(value.hidden),
       ...(reminders.length ? { reminders } : {}),
+      ...(typeof value.hostedColour === "string" ? { hostedColour: value.hostedColour } : {}),
       view: isView(value.view) ? value.view : "week",
       ...(Number.isInteger(value.weekStart) && value.weekStart >= 0 && value.weekStart <= 6
         ? // Earlier versions stored the default too; one equal to it still follows the browser.

@@ -23,6 +23,7 @@ import { type CalendarEvent, calendarIO, expandEvent, validateEvent } from "../l
 import { type AddedCalendar, addCalendar, removeAdded, updateAdded } from "./added";
 import { calendarHolding, eventDocument, type SeriesMutations } from "./editing";
 import { FIRST_CALENDAR, isGone, mayStillLoad, NOT_LOADED } from "./first-calendar";
+import { type HostedEvents, hostedFolder, hostedInRange, useHostedEvents } from "./hosted-events";
 import { discoverImports } from "./imported";
 import { intentsKey } from "./intents";
 import { CalendarNotEmptyError, deleteCalendar, updateCalendar } from "./manage";
@@ -106,6 +107,8 @@ interface CalendarContextValue {
     recolour: (row: AddedCalendar, colour: string) => Promise<void>;
     remove: (row: AddedCalendar) => Promise<void>;
   };
+  /** The events the person hosts in the Events app, loaded after the calendars. */
+  hosted: HostedEvents;
   /** Every calendar whose events are known by address: the person's own, then those shared. */
   known: readonly CalendarInfo[];
   /** The calendars an event may be saved in. */
@@ -332,6 +335,14 @@ function SessionCalendarProvider({
       live = false;
     };
   }, [track, revision, connection]);
+  // The range being shown has asked for its events by now: effects run from the inside out.
+  const hosted = useHostedEvents(session.storageUrl, track, {
+    ready: calendars.status === "ready",
+    online: connection === "online",
+    revision,
+    colour: prefs.hostedColour,
+    first: () => cache.values(),
+  });
   const mutate = useMemo(
     () =>
       eventMutations(
@@ -671,6 +682,7 @@ function SessionCalendarProvider({
         session,
         calendars,
         shared: { ...shared, ...sharedActions },
+        hosted,
         known,
         writable,
         audiences,
@@ -849,8 +861,19 @@ export function useEventsInRange(
   to: string,
   reconcileSelection = true,
 ): EventsState & { reload: () => void } {
-  const { session, track, calendars, shared, prefs, cache, revision, writes, reload, reconcile } =
-    useCalendarState();
+  const {
+    session,
+    track,
+    calendars,
+    shared,
+    hosted,
+    prefs,
+    cache,
+    revision,
+    writes,
+    reload,
+    reconcile,
+  } = useCalendarState();
   const latestWrites = useRef(writes);
   latestWrites.current = writes;
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -952,16 +975,21 @@ export function useEventsInRange(
             calendar,
           });
     }
+    if (hosted.calendar && !prefs.hidden.includes(hosted.calendar.url)) {
+      const waiting = writes.filter((write) => !state.acknowledged.includes(write));
+      events.push(...hostedInRange(hosted, state.events, waiting, from, to));
+    }
     events = [...events].sort((a, b) => +new Date(a.data.start) - +new Date(b.data.start));
     return { ...state, events, warnings: [...calendars.warnings, ...state.warnings] };
-  }, [snapshot, key, holds, writes, calendars, beside, from, to, zone]);
+  }, [snapshot, key, holds, writes, calendars, beside, hosted, prefs.hidden, from, to, zone]);
   useEffect(() => {
     if (reconcileSelection && state.status === "ready")
       reconcile(state.events, from, to, [
         ...state.warnings.map((warning) => warning.calendarUrl),
         ...beside.incomplete,
+        ...(hosted.status === "ready" && !hosted.problem ? [] : [hostedFolder(session.storageUrl)]),
       ]);
-  }, [state, beside, from, to, reconcile, reconcileSelection]);
+  }, [state, beside, hosted, session, from, to, reconcile, reconcileSelection]);
   return { ...state, reload };
 }
 export function useEventMutations() {
