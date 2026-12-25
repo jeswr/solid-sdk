@@ -8,9 +8,10 @@ import { documentSubject, type Revision } from "@jeswr/solid-docs/document";
 import { isDirectChild, toSlug } from "@jeswr/solid-docs/layout";
 import { DOCUMENT_CLASS, NS, PREFIXES } from "@jeswr/solid-docs/vocab";
 import { wacAllowOf } from "@jeswr/storage-client";
-import { NamedNodeAs, NamedNodeFrom, OptionalFrom, SetFrom } from "@rdfjs/wrapper";
-import { AclResource, Container, type Resource } from "@solid/object";
+import { NamedNodeAs, NamedNodeFrom, SetFrom } from "@rdfjs/wrapper";
+import { AclResource, Container } from "@solid/object";
 import { DataFactory, Store } from "n3";
+import { listedSize } from "../../../../lib/listed-size";
 import { mapConcurrent } from "../../../../lib/parallel";
 import { wacView } from "../../../../lib/wac-view";
 import { wacOnlyFetch } from "../../../../shell/share/verified-wac-adapter";
@@ -103,12 +104,6 @@ const LIST_READS = 8;
  * this recently is read again: the listing can't yet tell its next change from this one.
  */
 const SETTLED_MS = 60_000;
-/**
- * The size of a note as its folder writes it, only to be compared. Community Solid Server writes
- * it as text, which `Resource.size` refuses.
- */
-const sizeText = (file: Resource) =>
-  OptionalFrom.subjectPredicate(file, "http://www.w3.org/ns/posix/stat#size", (term) => term.value);
 
 /** How often a save starts again when the note changes elsewhere while it is being merged. */
 const MERGE_ATTEMPTS = 3;
@@ -225,7 +220,8 @@ export class NotesStore {
         const url = child.id;
         const modified = child.modified?.getTime() ?? Number.NaN;
         // Without a time in the listing, nothing says whether the note changed.
-        const stamp = modified < settled ? JSON.stringify([modified, sizeText(child) ?? null]) : "";
+        const stamp =
+          modified < settled ? JSON.stringify([modified, listedSize(child) ?? null]) : "";
         const copy = known.get(url);
         if (stamp && copy?.stamp === stamp) return copy.note;
         try {
