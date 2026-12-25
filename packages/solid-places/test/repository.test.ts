@@ -1220,6 +1220,44 @@ describe("documents name the server-assigned location (C18)", () => {
     await f.repo.initialize();
     return f;
   }
+  it("keeps manual places independent of imports and other saves even when the server assigns names", async () => {
+    const f = await renamed();
+    const [{ data }] = waypoint.places as [(typeof waypoint.places)[0]];
+    await f.repo.importTimeline(waypoint);
+    const first = await f.repo.addPlace({ ...data, notes: "The sheep field" });
+    const another = await f.repo.addPlace({ ...data, notes: "The sheep field" });
+    expect(first.url).not.toBe(another.url);
+    expect(first.data.notes).toBe("The sheep field");
+    expect(first.data.importKey).toBeUndefined();
+    await f.repo.importTimeline(waypoint);
+    expect((await f.repo.load()).places).toHaveLength(3);
+  });
+  it("retries the same manual creation across a lost acknowledgement with either naming policy", async () => {
+    const named = await fixture();
+    await named.repo.initialize();
+    for (const f of [named, await renamed()]) {
+      const [{ data }] = waypoint.places as [(typeof waypoint.places)[0]];
+      const creation = { key: crypto.randomUUID(), created: new Date("2026-12-10T11:10:10.113Z") };
+      const input = { ...data, notes: "Bridge path", lists: ["Walks", "Weekend"] };
+      const place = await f.repo.addPlace(input, creation);
+      expect(place.data.created).toEqual(creation.created);
+      expect(place.data.importKey).toBeUndefined();
+      const retry = await f.repo.addPlace({ ...input, lists: ["Weekend", "Walks"] }, creation);
+      expect(retry.url).toBe(place.url);
+      expect((await f.repo.load()).places).toHaveLength(1);
+    }
+  });
+  it("keeps a queued place when the reserved name already holds different notes", async () => {
+    const f = await fixture();
+    await f.repo.initialize();
+    const [{ data }] = waypoint.places as [(typeof waypoint.places)[0]];
+    const creation = { key: crypto.randomUUID(), created: new Date() };
+    await f.repo.addPlace({ ...data, notes: "Newer notes" }, creation);
+    await expect(
+      f.repo.addPlace({ ...data, notes: "Offline text" }, creation),
+    ).rejects.toBeInstanceOf(PlacesChangedError);
+    expect((await f.repo.load()).places.map(({ data }) => data.notes)).toEqual(["Newer notes"]);
+  });
   it("rewrites each imported record against the URL the server chose", async () => {
     const f = await renamed();
     await f.repo.importTimeline(input, undefined, new AbortController().signal);

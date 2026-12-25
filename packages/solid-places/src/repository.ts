@@ -74,6 +74,19 @@ export type RestoredRecord = {
 }[RecordKind];
 const DERIVED_NAME = /^[0-9a-f]{64}\.ttl$/;
 const time = (value: Date) => value.getTime();
+/** A retry must account for everything typed. Matching a name and coordinates is not enough. */
+function sameAddition(held: PlaceData, offered: PlaceData): boolean {
+  const { lists = [], created, modified: _modified, ...values } = held;
+  const { lists: wanted = [], created: at, modified: _at, ...input } = offered;
+  return (
+    created?.getTime() === at?.getTime() &&
+    (Object.keys({ ...values, ...input }) as (keyof typeof input)[]).every(
+      (key) => values[key] === input[key],
+    ) &&
+    lists.length === wanted.length &&
+    wanted.every((name) => lists.includes(name))
+  );
+}
 const SOLID = "http://www.w3.org/ns/solid/terms#";
 const PREFERENCES = "http://www.w3.org/ns/pim/space#preferencesFile";
 /** Whether a stored record is the same imported item as `next`: by the key its import kept, which
@@ -726,6 +739,7 @@ export function createPlacesRepository(
     original?: { url: string; body?: string | undefined },
     /** Told the address of a record that was there already. It is left as it is. */
     found: (stored: AnyRecord) => void = () => {},
+    match: (stored: AnyRecord) => boolean = (stored) => sameImportedRecord(kind, stored, data),
   ) {
     signal?.throwIfAborted();
     await verifyPrivacy(parent);
@@ -739,8 +753,7 @@ export function createPlacesRepository(
     }
     // A server that chose its own name for an earlier import leaves nothing at the derived name.
     const renamed = await renamedRecords(parent, kind);
-    const earlier =
-      !original && renamed.find((record) => sameImportedRecord(kind, record.data, data));
+    const earlier = !original && renamed.find((record) => match(record.data));
     if (earlier) {
       found(earlier.data);
       return earlier.url;
@@ -991,12 +1004,30 @@ export function createPlacesRepository(
     parent: () => Promise<string>,
     data: RecordData[K],
     original?: { url: string; body?: string | undefined },
+    creationKey?: string,
   ): Promise<RecordValue<RecordData[K]>> {
-    const id = `added:${crypto.randomUUID()}`;
-    const url = await createRecord(await parent(), id, kind, data, undefined, original);
+    const id = `added:${creationKey ?? crypto.randomUUID()}`;
+    // Imports use importKey. A manual place is new unless this is a retry of that save.
+    const manual =
+      kind === "Place" && !original
+        ? (stored: AnyRecord) =>
+            creationKey !== undefined && sameAddition(stored as PlaceData, data as PlaceData)
+        : undefined;
+    const url = await createRecord(
+      await parent(),
+      id,
+      kind,
+      data,
+      undefined,
+      original,
+      undefined,
+      manual,
+    );
     const stored = await resource(url, requireOwnerOnly);
     const parsed = entities[kind].parse(url, stored.dataset) as RecordData[K] | undefined;
     if (!parsed) throw new Error(`Cannot read the saved ${kind.toLowerCase()}`);
+    if (creationKey !== undefined && !sameAddition(parsed as PlaceData, data as PlaceData))
+      throw new PlacesChangedError("Place");
     return { url, etag: stored.etag, data: parsed };
   }
   function beginAdding() {
@@ -1005,10 +1036,19 @@ export function createPlacesRepository(
     forgetProofs();
     renamedCache = new Map();
   }
-  async function addPlace(data: Omit<PlaceData, "created" | "modified">) {
+  async function addPlace(
+    data: Omit<PlaceData, "created" | "modified">,
+    creation?: { key: string; created: Date },
+  ) {
     beginAdding();
-    const now = new Date();
-    return addRecord("Place", async () => collection, { ...data, created: now, modified: now });
+    const now = creation?.created ?? new Date();
+    return addRecord(
+      "Place",
+      async () => collection,
+      { ...data, created: now, modified: now },
+      undefined,
+      creation?.key,
+    );
   }
   async function addVisit(placeUrl: string, data: Omit<VisitData, "place">) {
     beginAdding();
