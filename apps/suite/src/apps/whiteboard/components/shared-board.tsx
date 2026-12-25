@@ -28,14 +28,14 @@ type Opened =
   | { board: Board; access: SharedBoard; waiting: boolean }
   | { error: Error; seen: boolean };
 /** What was drawn stays with the person when the board is left before the pod has taken it. */
-function tellUnsent(draft: SharedDraft) {
+function tellUnsent(draft: SharedDraft, ended: boolean) {
   const board = draft.unsent;
   if (!board) return;
   const { title, scene } = board;
   const id = `whiteboard-unsent ${board.id}`;
   if (!draft.atRisk)
     toast.warning(
-      `Your last changes to “${title}” aren't saved yet. They are kept in this browser: open the board again to send them.`,
+      `Your last changes to “${title}” aren't saved yet. They are kept in this browser: open the board again to ${ended ? "keep them as your own board" : "send them"}.`,
       { id, duration: 15_000 },
     );
   else
@@ -130,7 +130,8 @@ export function SharedBoardView({
   const release = useCallback(() => {
     if (!left.current || writers.current.size) return;
     draft.write();
-    tellUnsent(draft);
+    const shown = showing.current;
+    tellUnsent(draft, !!shown && !("board" in shown && shown.access.canEdit));
     for (const grant of grants.current.splice(0)) grant.revoke();
   }, [draft]);
   // Signing out waits for the last edit.
@@ -250,7 +251,12 @@ export function SharedBoardView({
         owner={false}
         onBack={onBack}
         onWriter={onWriter}
-        onChange={(next) => setOpened({ board: next, access, waiting })}
+        onChange={(next) =>
+          // An editor that is closing still reports its last edit, and must not come back for it.
+          setOpened((now) =>
+            now && "board" in now && now.access === access ? { board: next, access, waiting } : now,
+          )
+        }
         retain={(next, pending) => draft.keep(next, pending)}
         onCopy={(scene) => onCopy(`${board.title} — copy`, scene)}
         onFailed={(error) => {

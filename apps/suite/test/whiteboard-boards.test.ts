@@ -754,7 +754,11 @@ describe("a board in someone else's pod", () => {
   it("says whether signing in to it would help", async () => {
     served[`GET ${id}`] = () => new Response("no", { status: 401 });
     vi.stubGlobal("fetch", http);
-    await expect(openSharedBoard(files).read(id)).rejects.toMatchObject({ reason: "private" });
+    const closed = await openSharedBoard(files)
+      .read(id)
+      .catch((error) => error);
+    // Nobody signed in, so this is no sign-in that ran out: a public link was turned off.
+    expect([closed.reason, isTakenAway(closed)]).toEqual(["private", true]);
     served[`GET ${id}`] = () => new Response(null, { status: 403 });
     const broken = new ReadableStream({
       cancel() {

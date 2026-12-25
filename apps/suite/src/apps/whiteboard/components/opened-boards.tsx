@@ -38,7 +38,8 @@ export function OpenedBoardList({
               </BoardLink>
               <span className="wb-muted">
                 {unsent.has(url) ? "Unsaved changes · " : ""}
-                {new URL(url).host} · Opened {updatedLabel(opened)}
+                {new URL(url).host}
+                {opened !== null && ` · Opened ${updatedLabel(opened)}`}
               </span>
             </div>
             {/* The changes are only in this browser, and the list is how they are found again. */}

@@ -27,7 +27,9 @@ import { BoardRemarks, remarksOf, type Waiting } from "../src/apps/whiteboard/li
 import { BoardSharingAdapter } from "../src/apps/whiteboard/lib/sharing";
 import { RemarkPost } from "../src/apps/whiteboard/state/outbox";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
+import { wacView } from "../src/lib/wac-view";
 import { DependentSharingAdapter } from "../src/shell/share/dependent-adapter";
+import { overAcp } from "./forms-pod";
 
 const POD = "https://pod.example/alice/";
 const OWNER = `${POD}profile/card#me`;
@@ -424,7 +426,7 @@ it("looks one at a time, and less often while there is no folder", async () => {
 });
 
 /** The demo pod, keeping a board, with a way to make requests fail. */
-async function shared() {
+async function shared(over: (transport: Fetch) => Fetch = (transport) => transport) {
   const { fetch } = pod();
   const http = fetch as Fetch;
   for (const [url, type] of [
@@ -438,10 +440,10 @@ async function shared() {
     });
   let refuse: (url: string, method: string) => boolean = () => false;
   const session = {
-    fetch: (async (input, init) =>
+    fetch: over((async (input, init) =>
       refuse(String(input), init?.method ?? "GET")
         ? new Response(null, { status: 500 })
-        : http(input, init)) as Fetch,
+        : http(input, init)) as Fetch),
     storageUrl: POD,
     webId: OWNER,
     mode: "demo",
@@ -477,6 +479,39 @@ it("shares a board with a commenter, who may add to its folder and no more", asy
   await access.setPerson(BOARD, BOB, null, { narrowOnly: true });
   expect(await roleOf()).toBeUndefined();
   for (const url of [BOARD, CANVAS, FOLDER]) expect(await policy(url)).not.toContain(BOB);
+});
+it("shares with a commenter where access rules are ACP, and takes all of it back", async () => {
+  // What a missing name gives a stranger says that no folder above is open to everyone.
+  vi.stubGlobal("fetch", async () => new Response(null, { status: 401 }));
+  const { adapter, session, signal, policy, roleOf } = await shared(overAcp);
+  const access = adapter();
+  await access.load(BOARD, signal);
+  await access.setPerson(BOARD, BOB, "commenter");
+  expect(await roleOf()).toBe("commenter");
+  expect(await policy(FOLDER)).toContain("Append");
+  const again = adapter();
+  await again.load(BOARD, signal);
+  expect(again.supportsCommenter).toBe(true);
+  await again.setPerson(BOARD, BOB, null, { narrowOnly: true });
+  for (const url of [BOARD, CANVAS, FOLDER]) expect(await policy(url)).not.toContain(BOB);
+  // Deleting the board closes the folder too.
+  await again.setPerson(BOARD, BOB, "commenter");
+  await new BoardRemarks(FOLDER, wacView(session.fetch, POD)).close();
+  expect(await policy(FOLDER)).not.toContain(BOB);
+});
+it("takes no one off a board while the rules of its comments can't be read", async () => {
+  // The dialog used to show a commenter as a viewer, and say they were removed while they could
+  // still read and add comments.
+  const { adapter, signal, policy, when } = await shared();
+  const access = adapter();
+  await access.load(BOARD, signal);
+  await access.setPerson(BOARD, BOB, "commenter");
+  when((url) => url === `${FOLDER}.acl`);
+  await expect(adapter().load(BOARD, signal)).rejects.toMatchObject({
+    code: "dependents-unavailable",
+  });
+  await expect(adapter().setPerson(BOARD, BOB, null)).rejects.toBeTruthy();
+  expect(await policy(BOARD)).toContain(BOB);
 });
 it("gives an editor the folder as well, and takes only drawing away for a commenter", async () => {
   const { adapter, signal, policy, roleOf } = await shared();

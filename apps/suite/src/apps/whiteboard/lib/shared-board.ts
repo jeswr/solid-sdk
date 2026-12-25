@@ -27,7 +27,7 @@ export class PrivateBoardError extends Error {
 /** Whether an open board has been taken away from its reader, or from everyone. */
 export const isTakenAway = (error: unknown) =>
   error instanceof PrivateBoardError
-    ? error.status === 403
+    ? error.reason === "private" || error.status === 403
     : error instanceof StorageError && error.code === "not-found";
 /** The board's two files, when a link names a board file in another pod. */
 export function sharedBoardFiles(id: string, ownRoot: string): readonly [string, string] | null {

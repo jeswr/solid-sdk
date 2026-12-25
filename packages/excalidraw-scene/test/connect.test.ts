@@ -638,6 +638,38 @@ it("writes the place an elbow arrow holds even when its path is already right", 
   expect(path.elbowed).toBe(false);
 });
 
+it("keeps an arrow from outside a section on the section's edge", () => {
+  const s = scene(
+    createElement("frame", 200, 0, 100, 100, { id: "frame" }),
+    rectangle(0, 0, 100, 100, { id: "a" }),
+    arrow(105, 50, [[0, 0] as const, [90, 0] as const], {
+      id: "arrow",
+      startBinding: { elementId: "a", focus: 0, gap: 5 },
+      endBinding: { elementId: "frame", focus: 0, gap: 5 },
+    }),
+  );
+  const moved = moveElements(s, ["frame"], 200, 0);
+  expect(absolutePoints(get(moved, "arrow")).at(-1)?.[0]).toBeCloseTo(395);
+});
+it("leaves an arrow's end on the section that its other end is in", () => {
+  // It used to jump to the middle of the section when the shape inside was moved.
+  const inside = (elbow: boolean) => {
+    const s = scene(
+      createElement("frame", 0, 0, 1000, 600, { id: "frame" }),
+      rectangle(100, 0, 100, 100, { id: "a" }),
+      arrow(205, 50, [[0, 0] as const, [785, 0] as const], {
+        id: "arrow",
+        startBinding: { elementId: "a", focus: 0, gap: 5 },
+        endBinding: { elementId: "frame", focus: 0, gap: 10 },
+      }),
+    );
+    return elbow ? shapeArrow(s, ["arrow"], "elbow") : s;
+  };
+  for (const elbow of [false, true])
+    expect(absolutePoints(get(moveElements(inside(elbow), ["a"], 0, 5), "arrow")).at(-1)).toEqual([
+      990, 50,
+    ]);
+});
 it("keeps an arrow that Excalidraw attached to a web page or a section on it", () => {
   // The arrow used to stay behind, so the file showed it hanging in the air.
   const page = createElement("embeddable", 200, 0, 100, 100, { id: "page" });

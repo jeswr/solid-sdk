@@ -58,15 +58,18 @@ class BoardWithRemarks implements SharingAdapter {
     }
     // Gives a folder without an access document its own, for its owner alone. One that has it is
     // read together with the board: on its own it is not one that sharing understands.
-    try {
-      const own = await fetch(`${folder}.acl`, { method: "HEAD", cache: "no-store", signal });
-      if (own.status === 404) await this.files.load(folder, signal);
-    } catch {
-      // Its access can't be read, or told apart from that of the boards folder. Nobody has been let
-      // into it to comment, so the board is shared without that.
-      signal.throwIfAborted();
-      return;
-    }
+    // Rules that can't be read stop the sharing: taking someone off the board would leave them here.
+    const own = await fetch(`${folder}.acl`, { method: "HEAD", cache: "no-store", signal });
+    if (!own.ok && own.status !== 404) throw new ShareError("dependents-unavailable");
+    if (own.status === 404)
+      try {
+        await this.files.load(folder, signal);
+      } catch {
+        // Its access can't be told apart from that of the boards folder. Nobody has been let into it
+        // to comment, so the board is shared without that.
+        signal.throwIfAborted();
+        return;
+      }
     this.talk = new VerifiedWacSharingAdapter({ ...this.session, commentsUrl: folder });
   }
   private at(url: string) {

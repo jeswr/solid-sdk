@@ -73,6 +73,13 @@ it("says which boards have changes that only this browser has", () => {
     metadata: { sceneDocument: "https://bob.example/whiteboards/b1.excalidraw" },
   } as Board);
   expect([opened.unsent(board(1)), opened.unsent(board(2))]).toEqual([true, false]);
+  // Signing out clears the list and keeps the changes, which are to be found again.
+  expect(opened.list()).toEqual([{ url: board(1), title: "Shed", opened: null }]);
+  opened.remember(board(1), "Shed", 1);
+  expect(opened.list()).toEqual([{ url: board(1), title: "Shed", opened: 1 }]);
+  opened.forget(board(1));
+  localStorage.setItem(localStorage.key(1) as string, "{");
+  expect(opened.list()).toEqual([]);
 });
 it("goes without a list when the browser stores nothing", () => {
   // A browser that blocks storage refuses at the first mention of it.

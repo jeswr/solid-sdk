@@ -802,7 +802,10 @@ it.each([
   const files = [id, id.replace(".ttl", ".excalidraw")] as const;
   const description = describeScene(id, { sceneDocument: files[1], title: "Bob’s plan" } as never);
   let over = false;
+  let asked = 0;
   const signedIn = (async (url: RequestInfo | URL, init: RequestInit = {}) => {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    if (over && String(url) === id) asked++;
     if (over && (init.method === "PUT" || status === 403))
       return new Response("no", { status: 403 });
     if (String(url).endsWith("/")) return new Response("no", { status: 403 });
@@ -832,6 +835,10 @@ it.each([
   over = true;
   draw();
   expect(await screen.findByText(new RegExp(says), {}, { timeout: 5000 })).toBeTruthy();
+  await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 200))));
+  // The closing editor's last try to save once brought the board back, to be drawn on until the pod
+  // had been asked again.
+  expect(asked).toBe(1);
   expect(screen.queryByRole("button", { name: /^Rectangle/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Keep them as my own board" }));
   const [title, scene] = onCopy.mock.calls[0] as [string, Board["scene"]];

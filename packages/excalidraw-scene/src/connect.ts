@@ -582,6 +582,21 @@ function route(e: SceneElement, shapes: Map<string, SceneElement>): Partial<Scen
   );
   return moved ? { ...patch, ...pathThrough(points) } : null;
 }
+/**
+ * Leaves out a section that one end of an arrow is attached to while the other end is inside it:
+ * from in there no side of it faces the arrow, so that end stays where it was put.
+ */
+function withoutAround(e: SceneElement, shapes: Map<string, SceneElement>) {
+  const points = absolutePoints(e);
+  const around = ENDS.flatMap((end, i) => {
+    const shape = shapes.get(bindingOf(e, end)?.elementId as string);
+    if (!shape || !isFrameType(shape.type)) return [];
+    const [x, y] = points.at(i ? 0 : -1) as Point;
+    const { x: left, y: top, width, height } = elementBounds(shape);
+    return x > left && x < left + width && y > top && y < top + height ? [shape.id] : [];
+  });
+  return around.length ? new Map([...shapes].filter(([id]) => !around.includes(id))) : shapes;
+}
 /** Re-routes every arrow attached to these shapes, and those of these ids that are attached. */
 export function followArrows(scene: Scene, ids: readonly string[], revision: Revision = {}): Scene {
   const chosen = new Set(ids);
@@ -599,7 +614,7 @@ export function followArrows(scene: Scene, ids: readonly string[], revision: Rev
   );
   const patches = new Map<string, Partial<SceneElement>>();
   for (const e of attached) {
-    const patch = (e.points as Point[]).length > 1 && route(e, shapes);
+    const patch = (e.points as Point[]).length > 1 && route(e, withoutAround(e, shapes));
     if (patch) patches.set(e.id, patch);
   }
   if (!patches.size) return scene;

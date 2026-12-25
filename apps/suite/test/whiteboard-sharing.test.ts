@@ -119,7 +119,8 @@ it.each([
 it("uses the verified WAC adapter by default and says Canvas in its messages", async () => {
   const load = vi.spyOn(VerifiedWacSharingAdapter.prototype, "load");
   load.mockResolvedValue(new FakeAccess().state(BOARD));
-  const fetch = async () => new Response(null, { status: 200 });
+  const fetch = async (url: RequestInfo | URL) =>
+    new Response(null, { headers: { link: `<${url}.acl>; rel="acl"` } });
   const adapter = new BoardSharingAdapter(
     { descriptor: BOARD, blob: CANVAS },
     { ...session, fetch },
