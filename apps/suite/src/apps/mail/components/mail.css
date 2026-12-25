@@ -68,6 +68,7 @@
   margin-top: var(--space-4);
 }
 .mail-label-heading h2 {
+  margin: 0;
   font-size: var(--text-sm);
   font-weight: 600;
 }
@@ -83,6 +84,31 @@
   margin: 0 0 var(--space-4);
   font-size: var(--text-xl);
   font-weight: 600;
+}
+.mail-page-head {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.mail-page-head > .mail-page-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.mail-search-filters {
+  display: grid;
+  gap: var(--space-3);
+  margin: var(--space-3) 0 var(--space-4);
+}
+.mail-search-dates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.mail-search-dates > div {
+  flex: 0 1 11rem;
+  min-width: 0;
 }
 .mail-split {
   display: grid;
@@ -121,6 +147,19 @@
   accent-color: var(--primary);
   margin-inline: var(--space-1);
 }
+.mail-offline-notice {
+  margin: 0;
+  padding: var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--border);
+  font-size: var(--text-sm);
+}
+.mail-select-all {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--border);
+  font-size: var(--text-sm);
+  text-align: center;
+}
 .mail-row {
   position: relative;
   display: grid;
@@ -137,6 +176,12 @@
 }
 .mail-row[aria-selected="true"] {
   background: var(--primary-soft);
+}
+.mail-row[aria-current="true"] {
+  box-shadow: inset 3px 0 0 var(--primary);
+}
+[dir="rtl"] .mail-row[aria-current="true"] {
+  box-shadow: inset -3px 0 0 var(--primary);
 }
 .mail-row-content {
   min-width: 0;
@@ -188,7 +233,12 @@
 .mail-row:hover {
   background: var(--surface-2);
 }
-.mail-page :where(a, button, input, summary, [role="row"]):focus-visible,
+/* Inside the row: the next one would cover an outline around it. */
+.mail-page .mail-row:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.mail-page :where(a, button, input, summary):focus-visible,
 .mail-sidebar :where(a, button):focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
@@ -276,8 +326,23 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* An open message shows whole addresses: the end of one says whose it is. */
+.mail-message-header[aria-expanded="true"] .mail-message-line {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.mail-message-header[aria-expanded="true"] .mail-message-to {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.mail-message-line strong,
 .mail-sender-address {
-  margin-inline-start: var(--space-2);
+  display: inline-block;
+  max-width: 100%;
+}
+.mail-message-line strong {
+  margin-inline-end: var(--space-2);
 }
 .mail-details {
   display: grid;
@@ -322,6 +387,47 @@
   padding-inline-start: var(--space-3);
   margin: var(--space-2) 0;
 }
+.mail-message-text a,
+.mail-quotes blockquote a,
+.mail-invitation a:not([data-slot]) {
+  /* A link in running text breaks with its line, also where controls are made taller for touch. */
+  display: inline;
+  min-height: 0;
+  color: var(--primary);
+  text-decoration: underline;
+}
+.mail-images-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  margin-bottom: var(--space-2);
+  color: var(--foreground-muted);
+  font-size: var(--text-xs);
+}
+.mail-invitation {
+  display: flex;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.mail-invitation > svg {
+  flex-shrink: 0;
+  color: var(--app-mail);
+}
+.mail-invitation > div {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.mail-invitation p {
+  margin: 0;
+}
 .mail-html {
   display: block;
   width: 100%;
@@ -359,7 +465,7 @@
   font-size: var(--text-sm);
   font-weight: 600;
 }
-.mail-form > button {
+.mail-form > :is(button, .mail-action-link) {
   justify-self: start;
 }
 .mail-form ul {
@@ -423,6 +529,23 @@
     border-inline-start: 1px solid var(--border);
     margin-inline-start: var(--space-4);
   }
+  /* An empty folder has nothing to choose from, so its message has the whole width. */
+  .mail-split[data-empty="true"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mail-split[data-empty="true"] .mail-reading-panel {
+    display: none;
+  }
+  /* With nothing open the invitation to choose fills the pane. */
+  .mail-reading-panel:has(> .mail-empty) {
+    display: grid;
+    place-items: center;
+    min-height: calc(100dvh - var(--topbar-h) - var(--space-12) - var(--space-12));
+  }
+  .mail-reading-panel > .mail-empty {
+    border: 0;
+    background: none;
+  }
 }
 @media (max-width: 639px) {
   .mail-page {
@@ -437,10 +560,7 @@
   .mail-message-header {
     gap: var(--space-2);
   }
-  .mail-message-header time {
-    font-size: var(--text-xs);
-  }
-  .mail-toolbar .mail-muted {
+  .mail-toolbar .mail-count {
     display: none;
   }
 }
@@ -508,6 +628,9 @@
 .mail-empty .suite-async-tile {
   color: var(--app-mail);
   background: var(--app-mail-soft);
+}
+.mail-settings section > h2 {
+  margin-top: var(--space-6);
 }
 .mail-compose {
   max-width: 800px;
@@ -629,4 +752,47 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
+}
+/* A narrow list gives the subject and the first words of the message a line each. */
+@media (max-width: 639px), (min-width: 1024px) {
+  .mail-row :is(.mail-row-subject, .mail-row-snippet) {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .mail-row-dash {
+    display: none;
+  }
+}
+/* The day over the time, so that names and addresses keep the width. */
+@media (max-width: 639px), (min-width: 1024px) and (max-width: 1199px) {
+  .mail-message-header time {
+    align-self: start;
+    max-width: 6rem;
+    white-space: normal;
+  }
+}
+/* Send and Save stay in reach while a long message scrolls under them. */
+@media (max-width: 767px) {
+  .mail-compose-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    padding-block: var(--space-3);
+    border-top: 1px solid var(--border);
+    background: var(--background);
+    /* Covers the page's own margin below it. */
+    box-shadow: 0 var(--space-6) 0 var(--background);
+  }
+}
+@media (max-width: 767px) {
+  /* The line being typed stays above the bar, also when it says at length why nothing was saved. */
+  .suite-main:has(.mail-compose-actions),
+  html:has(.mail-compose-actions) {
+    scroll-padding-bottom: 140px;
+  }
+}
+.mail-compose-form textarea {
+  scroll-margin-top: var(--space-6);
 }
