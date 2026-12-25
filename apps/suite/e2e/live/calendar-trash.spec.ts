@@ -40,15 +40,18 @@ async function remove(page: Page, name: string): Promise<string> {
 
 test("a deleted event is kept for its owner alone, and can be restored", async ({
   page,
-  playwright,
+  browser,
 }) => {
   await create(page, "Bell ringing");
   const copy = await remove(page, "Bell ringing");
   // Someone without an account is refused the copy, and the folder it is in.
-  const stranger = await playwright.request.newContext({ ignoreHTTPSErrors: true });
-  for (const url of [copy, new URL(".", copy).href])
-    expect([401, 403]).toContain((await stranger.get(url)).status());
-  await stranger.dispose();
+  const visitor = await browser.newContext({ ignoreHTTPSErrors: true });
+  const stranger = await visitor.newPage();
+  for (const url of [copy, new URL(".", copy).href]) {
+    const answer = await stranger.goto(url);
+    expect([401, 403]).toContain(answer?.status());
+  }
+  await visitor.close();
   await page.goto("/calendar/trash");
   const trash = page.getByRole("region", { name: "Trash", exact: true });
   await trash.getByRole("button", { name: "Restore Bell ringing", exact: true }).click();
