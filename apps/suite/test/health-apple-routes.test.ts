@@ -19,6 +19,7 @@ import {
 import {
   type AppleWorkout,
   HealthIoError,
+  WorkoutEnergy,
   WorkoutFile,
   type WorkoutSummary,
 } from "../src/apps/health/lib/model";
@@ -446,6 +447,43 @@ describe("linking Apple routes to their original workouts", () => {
 });
 
 describe("deleting and restoring an Apple workout with a route", () => {
+  it("keeps a single copy of the route and the latest calories across a yearly conflict", async () => {
+    const { run, store, first, fetch, pod, calls } = setup();
+    await run(files());
+    const watch = await first();
+    const write = store.write;
+    vi.spyOn(store, "write").mockImplementationOnce(async () => {
+      const { document, etag } = await store.read(year);
+      new WorkoutEnergy(watch.iri, document, DataFactory).kilocalories = 315;
+      await write(year, document, { etag: etag as string });
+      throw new HealthIoError(412, "write");
+    });
+    const gone = await deleteWorkout(store, watch, fetch);
+    const route = await expected();
+    expect(pod.has(route)).toBe(false);
+    expect(calls.filter((call) => call.url === route && call.method === "DELETE")).toHaveLength(1);
+    expect(gone.xml).toBe(xml);
+    await restoreWorkout(store, gone.id, xml, gone.index);
+    expect(await first()).toEqual({ ...watch, calories: 315 });
+    expect(await (await pod.fetch(route)).text()).toBe(xml);
+  });
+  it("does not put a route back under a workout with a different attachment", async () => {
+    const { run, store, first, fetch, pod, putFiles, calls } = setup();
+    await run(files());
+    const watch = await first();
+    const gone = await deleteWorkout(store, watch, fetch);
+    await restoreWorkout(store, gone.id, "", gone.index);
+    const { document, etag } = await store.read(year);
+    const replacement = `${root}health/workouts/replacement/route.gpx`;
+    new WorkoutFile(watch.iri, document, DataFactory).gpx = replacement;
+    await store.write(year, document, { etag: etag as string });
+    calls.length = 0;
+    await restoreWorkout(store, gone.id, xml, gone.index);
+    expect(putFiles()).toHaveLength(0);
+    expect((await first()).gpx).toBe(replacement);
+    expect(pod.has(await expected())).toBe(false);
+  });
+
   it("removes an interrupted upload on deleting an older workout, even before its link was saved", async () => {
     const { run, store, first, fetch, pod, calls } = setup();
     await run();
