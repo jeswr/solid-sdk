@@ -172,7 +172,8 @@ describe("Google Contacts synchronization", () => {
     const onState = vi.fn();
     podFetch.mockImplementation(async (input, init) =>
       String(input) === INDEX && init?.method === "PUT"
-        ? new Response(null, { status: 503 })
+        ? // Busy for longer than an import waits.
+          new Response(null, { status: 503, headers: { "retry-after": "3600" } })
         : pod.fetch(input, init),
     );
     await expect(

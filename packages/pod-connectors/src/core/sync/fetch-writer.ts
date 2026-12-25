@@ -11,6 +11,7 @@ import { freshRdf } from "../../pod/rdf-read.js";
 import { ResourceWriteError, writeResource } from "../../pod/resource.js";
 import { abortableFetch } from "../abort.js";
 import { createFetchPodWriter, type FetchPodWriterOptions } from "../pod-writer.js";
+import { createSteadyFetch } from "../steady-fetch.js";
 import { datasetBytes } from "./hash.js";
 import type { SyncPodWriter } from "./types.js";
 
@@ -34,7 +35,10 @@ class ListedResource extends Resource {
 export function createFetchSyncPodWriter(options: FetchPodWriterOptions): SyncPodWriter {
   const base = createFetchPodWriter(options);
   const root = new URL(".", base.resolve("_provenance.ttl")).href;
-  const transport = options.signal ? abortableFetch(options.fetch, options.signal) : options.fetch;
+  const transport = createSteadyFetch(
+    options.signal ? abortableFetch(options.fetch, options.signal) : options.fetch,
+    options.signal,
+  );
   const scoped = createPodScopedFetch(root, { fetch: transport, allowRoot: false });
   return {
     ...base,

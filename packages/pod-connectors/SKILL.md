@@ -90,6 +90,9 @@ reject even if a custom transport ignores its signal. Cap Spotify Retry-After wa
 per-response/per-file caps. `getJson`/`postJson` only map HTTP errors and call the shared capped reader. Never let
 a cancellation failure replace a status, byte-limit or deadline error. Drive uses these same JSON/binary body
 helpers.
+Pod requests of the fetch writers and session checks go through `createSteadyFetch` (README, "When the pod is
+busy"). Never send a write again after a 503 without looking first, never pass a later 412 on as "already there",
+and give every write its `rechecking` hook, so that privacy and the session's refusal are asked again after a wait.
 CON-A3.1 adds `./sync`: read the README's two-way section and `src/core/sync/types.ts` before
 extending it. Existing adapters remain import-only. Sync hosts must supply the owner-only
 `verifyPrivateDestination`/`confirmPrivateWrite` checks (sync connectors are private); route
