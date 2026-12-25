@@ -19,12 +19,17 @@ export function PageCount({ editor }: { editor: Editor }) {
     };
     const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(look);
     observer?.observe(text.closest(".docs-page-flow") ?? text);
+    // Zoom resizes the frame around the transformed text without reflowing it.
+    const scale = text.closest(".docs-page-scale");
+    if (scale) observer?.observe(scale);
+    addEventListener("resize", look);
     // The part of the app that scrolls is outside the editor, and scrolling doesn't bubble.
     addEventListener("scroll", look, { capture: true, passive: true });
     look();
     return () => {
       cancelAnimationFrame(frame);
       observer?.disconnect();
+      removeEventListener("resize", look);
       removeEventListener("scroll", look, { capture: true });
     };
   }, [editor]);

@@ -12,6 +12,7 @@ import {
 import { useCallback, useId, useMemo, useState, useSyncExternalStore } from "react";
 import type { Doc } from "yjs";
 import {
+  MAX_MARGIN_MM,
   MAX_MARGIN_TEXT,
   type NumberPlace,
   type PageSetup,
@@ -78,6 +79,41 @@ const size = (paper: string, unit: Unit) => {
 };
 const OWN = "own";
 
+interface MarginError {
+  sides: Side[];
+  message: string;
+}
+
+function marginError(
+  settings: PaperSettings,
+  typed: Partial<Record<Side, string>>,
+  unit: Unit,
+): MarginError | undefined {
+  const invalid = SIDES.filter(
+    (side) => typed[side] !== undefined && parseLength(typed[side], unit) === undefined,
+  );
+  if (invalid.length)
+    return {
+      sides: invalid,
+      message: `Type each margin as a number, such as ${formatLength(20, unit)}.`,
+    };
+  if (!leavesRoom(settings)) {
+    const fitted = sheetOf(settings);
+    const adjusted = SIDES.filter((side) => fitted[`margin${side}`] !== settings[`margin${side}`]);
+    const changed = adjusted.filter((side) => typed[side] !== undefined);
+    return {
+      sides: changed.length ? changed : adjusted,
+      message: "These margins leave no room for the text. Make them smaller.",
+    };
+  }
+  const large = SIDES.filter((side) => settings[`margin${side}`] > MAX_MARGIN_MM);
+  if (large.length)
+    return {
+      sides: large,
+      message: `Use a margin of ${formatLength(MAX_MARGIN_MM, unit)} ${unit.label} or less.`,
+    };
+}
+
 /** The paper, which way round it is, and its margins. */
 function PaperFields({
   settings,
@@ -92,12 +128,12 @@ function PaperFields({
   /** What is in the fields for margins of one's own, once somebody types in them. */
   typed: Partial<Record<Side, string>>;
   setTyped: (next: Partial<Record<Side, string>>) => void;
-  error: string | undefined;
+  error: MarginError | undefined;
   unit: Unit;
 }) {
   const id = useId();
-  const [own, setOwn] = useState(false);
-  const preset = own ? undefined : marginPreset(settings);
+  const [own, setOwn] = useState(() => !marginPreset(settings));
+  const preset = own || error ? undefined : marginPreset(settings);
   const margins = Object.entries(MARGIN_PRESETS).map(([value, { label, margins }]) => ({
     value,
     label: `${label} (${formatLength(margins.marginLeft, unit)} ${unit.label}${
@@ -165,8 +201,8 @@ function PaperFields({
                 id={`${id}-${side}`}
                 inputMode="decimal"
                 autoComplete="off"
-                aria-invalid={!!error}
-                aria-describedby={error ? `${id}-error` : undefined}
+                aria-invalid={!!error?.sides.includes(side)}
+                aria-describedby={error?.sides.includes(side) ? `${id}-error` : undefined}
                 value={typed[side] ?? formatLength(settings[`margin${side}`], unit)}
                 onChange={(event) => {
                   setTyped({ ...typed, [side]: event.target.value });
@@ -181,7 +217,7 @@ function PaperFields({
       )}
       {error && (
         <p id={`${id}-error`} role="alert" className="docs-page-setup-error">
-          {error}
+          {error.message}
         </p>
       )}
     </>
@@ -208,11 +244,7 @@ export function PageSetupDialog({
   const [typed, setTyped] = useState<Partial<Record<Side, string>>>({});
   const [unit] = useState(() => unitFor(region()));
   const settings = paperSettings(draft);
-  const error = Object.values(typed).some((text) => parseLength(text, unit) === undefined)
-    ? `Type each margin as a number, such as ${formatLength(20, unit)}.`
-    : leavesRoom(settings)
-      ? undefined
-      : "These margins leave no room for the text. Make them smaller.";
+  const error = marginError(settings, typed, unit);
   const shown = pageSetup(draft);
   const sheet = sheetOf(shown);
   const number = shown.total ? "1 of 3" : "1";
@@ -235,7 +267,12 @@ export function PageSetupDialog({
           className="docs-form docs-page-setup"
           onSubmit={(event) => {
             event.preventDefault();
-            if (error) return;
+            if (error) {
+              event.currentTarget
+                .querySelector<HTMLInputElement>('input[aria-invalid="true"]')
+                ?.focus();
+              return;
+            }
             save(draft, before);
             close();
           }}

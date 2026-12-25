@@ -15,6 +15,7 @@ import {
   type Drafts,
   key as draftKey,
   MissingConversations,
+  SavedComments,
   type Target,
   useCommentField,
   useOpenEdit,
@@ -168,18 +169,20 @@ export function CommentComposer({
         </span>
       )}
       {search && picking && (
-        <MentionPicker
-          focus={picking === "button"}
-          search={search}
-          value={mentions}
-          onChange={(people) => {
-            change(
-              typedTrigger && people.length > mentions.length ? text.slice(0, -1) : text,
-              people,
-            );
-            input.current?.focus();
-          }}
-        />
+        <fieldset disabled={busy} className="docs-comment-mentions">
+          <MentionPicker
+            focus={picking === "button"}
+            search={search}
+            value={mentions}
+            onChange={(people) => {
+              change(
+                typedTrigger && people.length > mentions.length ? text.slice(0, -1) : text,
+                people,
+              );
+              input.current?.focus();
+            }}
+          />
+        </fieldset>
       )}
       {search && !picking && (
         <Button type="button" variant="ghost" disabled={busy} onClick={() => setPicking("button")}>
@@ -483,7 +486,7 @@ export function CommentsSidebar({
         onKeyDown={(event) => {
           if (event.key === "Escape" && !event.defaultPrevented) {
             event.preventDefault();
-            if (composer) cancel();
+            if (composer && !drafts?.get({ kind: "new" })) cancel();
             else close();
           }
         }}
@@ -510,6 +513,7 @@ export function CommentsSidebar({
           ))}
         </div>
         {error && <p role="alert">{error}</p>}
+        <SavedComments afterDiscard={() => heading.current?.focus()} />
         <MissingConversations threads={threads} />
         {composer && (
           <CommentComposer

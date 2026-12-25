@@ -869,6 +869,61 @@ it.each([
   }
 });
 
+it.each([
+  ["an offline document", { online: false }],
+  ["a save waiting to retry", { state: "retrying" }],
+  ["a more recent edit", { hasUnsentChanges: true }],
+  [
+    "a title choice",
+    { conflict: new TitleConflictError("https://pod.test/docs/plan.ttl", "Mine", "Theirs") },
+  ],
+  ["a document that became read-only", { readOnly: true }],
+] as const)("keeps %s open for saving before Delete", async (_reason, change) => {
+  const view = await mountEditor(undefined, "https://pod.test/docs/plan.ttl");
+  const runtime = mocks.runtime as DocumentPersistence;
+  vi.mocked(runtime.flush).mockImplementationOnce(async () => {
+    Object.assign(runtime, change);
+  });
+  mocks.toast.error.mockClear();
+  mocks.remove.mockClear().mockResolvedValue({ done: [], failed: [] });
+  try {
+    await menuItem(menu(view, "File"), "Delete");
+    await act(async () =>
+      vi.waitFor(() =>
+        expect(mocks.toast.error).toHaveBeenCalledWith(expect.stringMatching(/before deleting/i)),
+      ),
+    );
+    expect(runtime.flush).toHaveBeenCalled();
+    expect(mocks.remove).not.toHaveBeenCalled();
+  } finally {
+    await view.close();
+  }
+});
+
+it("keeps the document still while it moves to Trash and editable if it stays", async () => {
+  const view = await mountEditor(undefined, "https://pod.test/docs/plan.ttl");
+  let finish!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  mocks.remove.mockClear().mockImplementationOnce(async () => {
+    await gate;
+    return { done: [], failed: [] };
+  });
+  try {
+    await menuItem(menu(view, "File"), "Delete");
+    await act(async () => vi.waitFor(() => expect(mocks.remove).toHaveBeenCalledOnce()));
+    expect(view.body.getAttribute("contenteditable")).toBe("false");
+    expect(menu(view, "File")?.closest("[inert]")).toBeTruthy();
+    expect(view.host.querySelector('[role="toolbar"]')?.closest("[inert]")).toBeTruthy();
+    await act(async () => finish());
+    await vi.waitFor(() => expect(view.body.getAttribute("contenteditable")).toBe("true"));
+  } finally {
+    await act(async () => finish());
+    await view.close();
+  }
+});
+
 it("round37 editor Undo opens the restored document instead of a reused original URL", async () => {
   const url = "https://pod.test/docs/plan.ttl";
   const view = await mountEditor(undefined, url);

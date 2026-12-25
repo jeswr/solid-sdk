@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Where a document is kept, who can open it, and what happens when the pod says no. */
 import { expect, type Page, test } from "@playwright/test";
-import { decodeRef } from "../../src/lib/refs";
+import { decodeRef, encodeRef } from "../../src/lib/refs";
 import { seedDemoSession } from "../demo-session";
 
 test.beforeEach(async ({ page }) => {
@@ -35,6 +35,15 @@ async function refusable(page: Page) {
             sessionStorage.getItem("pause-picture")
           ) {
             sessionStorage.setItem("picture-address", url);
+            return new Promise<Response>(() => {});
+          }
+          if (
+            method === "PUT" &&
+            url.includes("/docs/") &&
+            url.endsWith(".ttl") &&
+            sessionStorage.getItem("pause-save")
+          ) {
+            sessionStorage.setItem("saving-address", url);
             return new Promise<Response>(() => {});
           }
           return sessionStorage.getItem("refuse") && !["GET", "HEAD"].includes(method)
@@ -160,7 +169,7 @@ test("keeps a picture and its keyboard description when the tab closes during up
   const where = page.url();
   await page.evaluate(() => sessionStorage.setItem("pause-picture", "1"));
   const svg =
-    '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="108"><rect width="256" height="108" fill="#bfdff8"/><circle cx="184" cy="46" r="22" fill="#ffdf70"/><path fill="#477e65" d="M0 52Q110 108 256 64V108H0Z"/></svg>';
+    '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="108"><rect width="256" height="108" fill="lightblue"/><circle cx="184" cy="46" r="22" fill="gold"/><path fill="seagreen" d="M0 52Q110 108 256 64V108H0Z"/></svg>';
   await page
     .getByLabel("Upload image", { exact: true })
     .setInputFiles({ name: "walk.svg", mimeType: "image/svg+xml", buffer: Buffer.from(svg) });
@@ -169,6 +178,7 @@ test("keeps a picture and its keyboard description when the tab closes during up
   await expect(body).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(card.getByLabel(/Describe this picture/)).toBeFocused();
+  await expect(card.getByRole("status")).toContainText("Press Enter to save");
   await page.keyboard.type("Sun over the green hills");
   await page.screenshot({
     path: `e2e/screenshots/docs-picture-description-${info.project.name}.png`,
@@ -219,9 +229,7 @@ test("keeps a picture and its keyboard description when the tab closes during up
   await expect(picture).toHaveAttribute("data-docs-image-state", "loaded");
 });
 
-test("files a new document in the open Drive folder when leaving before the first save", async ({
-  page,
-}) => {
+function driveFolder(page: Page) {
   const row = (name: string) =>
     page.locator("tr[data-url]").filter({ has: page.getByText(name, { exact: true }) });
   const open = async () => {
@@ -230,11 +238,23 @@ test("files a new document in the open Drive folder when leaving before the firs
     else await row("Lisbon").dblclick();
     await expect(page.getByRole("heading", { name: "Lisbon", exact: true })).toBeVisible();
   };
+  return { row, open };
+}
+
+async function newInFolder(page: Page) {
+  const { row, open } = driveFolder(page);
   await open();
   await page.getByRole("button", { name: "New", exact: true }).click();
   await page.getByRole("menuitem", { name: "Document", exact: true }).click();
   const body = bodyOf(page);
   await expect(body).toBeFocused({ timeout: 20_000 });
+  return { row, open };
+}
+
+test("files a new document in the open Drive folder when leaving before the first save", async ({
+  page,
+}) => {
+  const { row, open } = await newInFolder(page);
   const title = "Hillside directions";
   await page.keyboard.insertText(title);
   await expect(page).toHaveURL(/\/docs\/new\?/);
@@ -245,4 +265,66 @@ test("files a new document in the open Drive folder when leaving before the firs
   });
   await open();
   await expect(row(title)).toHaveCount(1);
+});
+
+test("explains access when the document is added to a shared folder", async ({ page }, info) => {
+  await newInFolder(page);
+  await page.keyboard.insertText("Afternoon walks");
+  await expect(page).toHaveURL(/\/docs\/d\//);
+  const message = page
+    .locator("[data-sonner-toast]")
+    .filter({ hasText: "Added to a shared folder" });
+  await expect(message).toBeVisible();
+  await expect(message).toContainText("Use Share to give them access");
+  await page.screenshot({ path: `e2e/screenshots/docs-in-folder-${info.project.name}.png` });
+  await page.getByRole("button", { name: "Share", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Share Afternoon walks" });
+  await expect(dialog.getByRole("combobox", { name: "General access", exact: true })).toContainText(
+    "Restricted",
+  );
+  await expect(
+    dialog.getByRole("region", { name: "People with access" }).getByRole("listitem"),
+  ).toHaveCount(1);
+});
+
+test("returning to Drive finishes filing the first page after the tab closes", async ({
+  page,
+  context,
+}) => {
+  await refusable(page);
+  await newInFolder(page);
+  await page.evaluate(() => sessionStorage.setItem("pause-save", "1"));
+  const title = "Bus timetable";
+  await page.keyboard.insertText(title);
+  await expect
+    .poll(() => page.evaluate(() => sessionStorage.getItem("saving-address")))
+    .toMatch(/\/docs\/bus-timetable[^/]*\.ttl$/);
+  await page.close();
+
+  const back = await context.newPage();
+  await seedDemoSession(back, { story: true });
+  const { row, open } = driveFolder(back);
+  await open();
+  await expect(row(title)).toHaveCount(1, { timeout: 20000 });
+  await back.reload();
+  await expect(row(title)).toHaveCount(1);
+  if ((back.viewportSize()?.width ?? 0) < 768) await row(title).click();
+  else await row(title).dblclick();
+  await expect(bodyOf(back)).toContainText(title);
+});
+
+test("opening a supplied address cannot put a new document in a shared folder", async ({
+  page,
+}) => {
+  const { row, open } = driveFolder(page);
+  await open();
+  const ref = new URL(page.url()).pathname.split("/drive/f/")[1];
+  if (!ref) throw Error("Expected the open folder");
+  await page.goto(`/docs/new?folder=${encodeRef(decodeRef(ref))}`);
+  await expect(bodyOf(page)).toBeFocused();
+  await page.keyboard.insertText("Private journey");
+  await expect(page).toHaveURL(/\/docs\/d\//);
+  await saved(page);
+  await open();
+  await expect(row("Private journey")).toHaveCount(0);
 });

@@ -157,6 +157,7 @@ it("keeps presence separate from updates and scopes the channel to the account a
 });
 
 it("shows one plain, bounded name and announces only arrivals and departures", () => {
+  const wireColour = `#${Buffer.from([170, 51, 255]).toString("hex")}`;
   for (const invalid of [
     null,
     {},
@@ -165,6 +166,8 @@ it("shows one plain, bounded name and announces only arrivals and departures", (
     { webId: "https://user:password@example.org/", name: "Who" },
     { webId: "https://example.org/", name: "  " },
     { webId: "https://example.org/", name: "Valid", color: { red: true } },
+    { webId: "https://example.org/", name: "Valid", color: "var(--background)" },
+    { webId: "https://example.org/", name: "Valid", color: `${wireColour}; red` },
   ])
     expect(livePerson(invalid)).toBeUndefined();
   const webId = "https://example.org/#me";
@@ -172,6 +175,7 @@ it("shows one plain, bounded name and announces only arrivals and departures", (
     id: webId,
     name: "Blue Sky",
   });
+  expect(livePerson({ webId, name: "Valid", color: wireColour.toUpperCase() })?.name).toBe("Valid");
   expect(livePerson({ webId, name: "x".repeat(100) })?.name).toHaveLength(80);
   const before = new Map([["a", "One"]]);
   const after = new Map([
@@ -181,4 +185,191 @@ it("shows one plain, bounded name and announces only arrivals and departures", (
   expect(presenceNews(before, before)).toBe("");
   expect(presenceNews(before, after)).toBe("Two and Three are here too. One left.");
   expect(presenceNews(after, before)).toBe("One is here too. Two and Three left.");
+});
+
+it.each([
+  "wss://pod.example/.sync/rooms/somewhere-else?ticket=example",
+  "wss://elsewhere.example/.sync/rooms/room?ticket=example",
+  "wss://name@pod.example/.sync/rooms/room?ticket=example",
+  "ws://pod.example/.sync/rooms/room?ticket=example",
+])("keeps edits in storage when a ticket names an ineligible socket (case %#)", async (url) => {
+  const { join, storage, container } = await fixture();
+  relay.ticketResponses.push(() => Response.json({ url }));
+  const writer = join("writer");
+  await writer.whenSynced;
+  await vi.waitFor(() => expect(writer.provider.mode).toBe("log"));
+  expect(relay.ticketRequests).toBe(1);
+  writer.doc.getText().insert(0, "Kept locally");
+  await writer.flush();
+  expect(await members(storage, container)).toHaveLength(1);
+  expect(relay.sockets).toEqual([]);
+});
+
+it("validates a proposed change on a replica before updating the app", async () => {
+  const { join, storage, container } = await fixture();
+  const writer = join("writer");
+  const errors = vi.fn();
+  const doc = new Doc();
+  const reader = new LiveRoom({
+    doc,
+    container,
+    services: { storage },
+    validate: (replica) => {
+      if (replica.getMap("meta").get("kind") !== "text") throw new Error("Unknown file type");
+    },
+  });
+  rooms.push(reader);
+  reader.on("error", errors);
+  await Promise.all([reader.whenSynced, writer.whenSynced]);
+  writer.doc.transact(() => {
+    writer.doc.getMap("meta").set("kind", "text");
+    writer.doc.getText().insert(0, "Hello");
+  });
+  await writer.flush();
+  await reader.sync();
+  expect(doc.getText().toString()).toBe("Hello");
+  writer.doc.transact(() => {
+    writer.doc.getMap("meta").set("kind", "other");
+    writer.doc.getText().insert(5, " there");
+  });
+  await writer.flush();
+  await reader.sync();
+  expect(errors).toHaveBeenCalledWith(expect.objectContaining({ message: "Unknown file type" }));
+  expect(reader.destroyed).toBe(true);
+  expect(doc.getMap("meta").get("kind")).toBe("text");
+  expect(doc.getText().toString()).toBe("Hello");
+});
+
+it("lets a separate presence room exchange locations without applying any text", async () => {
+  const { join, storage, container } = await fixture();
+  const writer = join("writer");
+  const session = {
+    webId: "https://example.org/#me",
+    storageUrl: "https://example.org/",
+    mode: "solid" as const,
+  };
+  const viewer = openPresence(session, container, {
+    services: {
+      storage: withRealtime(storage, relay.endpoint),
+      fetch: (url, init) => relay.fetch(url, { ...init, headers: { "x-agent": "reader" } }),
+    },
+    webSocket: relay.socketClass,
+  });
+  try {
+    await vi.waitFor(() => {
+      expect(viewer.connected).toBe(true);
+      expect(writer.mode).toBe("live");
+    });
+    const active = { column: 7, row: 32 };
+    viewer.awareness.setLocalState({ active });
+    writer.doc.getText().insert(0, "Content");
+    await vi.waitFor(() => {
+      expect(writer.provider.awareness.getStates().get(viewer.awareness.clientID)).toEqual({
+        active,
+      });
+      expect(relay.room(container).doc.getText().toString()).toBe("Content");
+    });
+    expect(viewer.awareness.doc.getText().toString()).toBe("");
+    viewer.destroy();
+    await vi.waitFor(() => {
+      expect(writer.provider.awareness.getStates().has(viewer.awareness.clientID)).toBe(false);
+    });
+  } finally {
+    viewer.destroy();
+  }
+});
+
+it("keeps words in the authorised log until the relay advertises how to check the room", async () => {
+  const { storage, container } = await makeStorage();
+  const room = new LiveRoom({
+    doc: new Doc(),
+    container,
+    services: {
+      storage: withRealtime(storage, relay.endpoint),
+      fetch: relay.fetch,
+      live: { WebSocket: relay.socketClass },
+    },
+  });
+  rooms.push(room);
+  await room.whenSynced;
+  room.doc.getText().insert(0, "Notes");
+  await room.flush();
+  expect(room.provider.mode).toBe("log");
+  expect(relay.ticketRequests).toBe(0);
+  expect(relay.sockets).toHaveLength(0);
+  expect(await members(storage, container)).toHaveLength(1);
+});
+
+it("uses the storage service's room template for immediate updates", async () => {
+  const { storage, container } = await makeStorage();
+  const described = withRealtime(storage, relay.endpoint);
+  const feature = described.features.realtimeCollab;
+  if (feature.state !== "available") throw new Error("Expected a live service");
+  const room = new LiveRoom({
+    doc: new Doc(),
+    container,
+    services: {
+      storage: {
+        ...described,
+        features: {
+          ...described.features,
+          realtimeCollab: {
+            ...feature,
+            detail: { ...feature.detail, roomTemplate: relay.roomTemplate },
+          },
+        },
+      },
+      fetch: relay.fetch,
+      live: { WebSocket: relay.socketClass },
+    },
+  });
+  rooms.push(room);
+  await vi.waitFor(() => expect(room.mode).toBe("live"));
+  room.doc.getText().insert(0, "Notes");
+  await vi.waitFor(() => expect(relay.room(container).doc.getText().toString()).toBe("Notes"));
+});
+
+it("keeps a room address tied to the exact log after URL normalisation", async () => {
+  const { storage, container } = await makeStorage();
+  const room = new LiveRoom({
+    doc: new Doc(),
+    container,
+    services: {
+      storage: withRealtime(storage, relay.endpoint),
+      fetch: relay.fetch,
+      live: { WebSocket: relay.socketClass, roomTemplate: relay.roomTemplate + "/../same" },
+    },
+  });
+  rooms.push(room);
+  await room.whenSynced;
+  expect(room.provider.mode).toBe("log");
+  expect(relay.ticketRequests).toBe(0);
+});
+
+it("releases the provider when initial checks stop a room from opening", async () => {
+  const { storage, container } = await makeStorage();
+  const doc = new Doc();
+  let provider: LiveRoom["provider"] | undefined;
+  let signal: AbortSignal | undefined;
+  expect(
+    () =>
+      new LiveRoom({
+        doc,
+        container,
+        services: { storage },
+        prepare: (next, stop) => {
+          provider = next;
+          signal = stop;
+          throw new Error("No longer open");
+        },
+      }),
+  ).toThrow("No longer open");
+  try {
+    expect(provider?.destroyed).toBe(true);
+    expect(signal?.aborted).toBe(true);
+    expect(doc.isDestroyed).toBe(false);
+  } finally {
+    await provider?.destroy();
+    doc.destroy();
+  }
 });

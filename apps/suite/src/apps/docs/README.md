@@ -8,7 +8,8 @@ Editors use the [shared live API](../../lib/live/README.md) with the document's
 update log. Two tabs of one account on one browser can show each other's cursors
 and selections. A browser message can prompt a read of the local copy. It never
 supplies an edit. Across devices, immediate typing and cursors need a compatible
-relay on the storage server. The server checks room access. A cursor or a display
+relay on the storage server, including a room address template for edits.
+The server must check read access on delivery and edit access on each update. A cursor or a display
 name proves nothing about who may edit.
 
 After the first save, Docs saves after a two-second pause or within three seconds
@@ -39,22 +40,43 @@ between a reference and its note. Escape returns from the note. Notes appear
 together after the text on screen and in browser prints. Word export uses native
 footnotes. References use a single linked character that older editors understand.
 Each note lives in its own Yjs fragment in the `footnotes` map. Deleting a sign
-leaves its text available for undo. Page settings use separate keys in the
+leaves its text available for undo. When another tab removes a reference
+as you write, you can copy the last text you typed before closing the dialog.
+Page settings use separate keys in the
 `page` map. A tab that knows only the main text can still forward both maps.
 The HTML snapshot includes the settings and linked notes for readers.
 
-Closing the comments panel keeps unfinished text and mentions in this open
-editor. A reply stays with its conversation if someone resolves it. If it
-disappears, the words remain available to copy. Cancel discards the draft.
-The suite warns before leaving with unfinished comments. Drafts are held in
-memory and cannot survive a browser crash. On a lost response, Docs checks
-the annotation's original address before asking the writer to try again.
+## Unfinished comments
+
+Closing the comments panel keeps text and mentions in this open editor.
+A reply stays with its conversation if someone resolves it. If it disappears,
+the words remain available to copy. Cancel discards the draft.
+
+For a document with an instance ID, Docs keeps just the words entered for
+each comment, reply or edit in IndexedDB. Each tab keeps a separate copy for
+the account, storage and document instance. Open Comments to review, copy or
+discard those words after closing a tab. An old tab cannot discard a changed
+draft. Names, recipients and selected passages are not stored with the text.
+The suite warns before leaving when mentions or words are still only in memory.
+Pending drafts count as unsent work at sign-out.
+
+After a lost response, Docs checks the annotation's original address before
+offering a retry. After a crash a draft may already have reached the server.
+Check the conversation before posting again. Docs never sends recovered words
+automatically.
 
 ## Leaving and coming back
 
-A new document started in a Drive folder remembers that folder with the draft.
-If the tab closes before its first save, returning to Docs can finish saving
-and filing it. A folder entry points to the document and changes no permissions.
+Drive hands the chosen folder to Docs for that account and draft only. An
+address someone sends you cannot choose a folder. The first save records the
+exact address and document identity before publishing the snapshot, so a
+lost reply and a change of title do not create two documents.
+Even if the tab closes during the first save, reopening the folder while
+online can finish the save and add a single entry. This needs a browser that
+can list its IndexedDB databases. The draft can also be resumed from Docs.
+The original account, storage and chosen folder have to match. A folder entry
+points to the document and changes no permissions. In a shared folder a
+message explains that the people who see the link may still need access.
 
 After inserting a picture, press Tab to reach its description or carry on writing.
 Enter saves a description and Escape goes back. Docs keeps the picture in

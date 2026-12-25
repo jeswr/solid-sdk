@@ -17,7 +17,7 @@ const NEWS_AFTER_MS = 2_000;
 function peers(awareness: Awareness) {
   return Array.from(awareness.getStates()).flatMap(([id, state]) => {
     const who = id === awareness.clientID ? undefined : livePerson(state?.user);
-    return who ? [{ ...who, activity: "editing" as const }] : [];
+    return who ? [who] : [];
   });
 }
 

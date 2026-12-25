@@ -17,6 +17,28 @@ export interface LiveRoomOptions {
   validate?(replica: Doc, update: Uint8Array): void;
 }
 
+/** The server checks permissions. Before we send any content we must also be
+ * able to check that the returned socket is for this particular log. A host
+ * alone cannot distinguish rooms. URL parsing may even remove a path segment. */
+function identifiesRoom(services: Services, container: string) {
+  if (services.mode === "log") return false;
+  const feature = services.storage.features.realtimeCollab;
+  const described = feature.state === "available" ? feature.detail : undefined;
+  const endpoint = services.live?.endpoint ?? described?.endpoint;
+  const template =
+    services.live?.roomTemplate ??
+    (endpoint === described?.endpoint ? described?.roomTemplate : undefined);
+  if (!template || !template.includes("{room}")) return false;
+  try {
+    const path = (room: string) =>
+      new URL(template.replaceAll("{room}", encodeURIComponent(room))).pathname;
+    // The SDK also checks the service origin, protocol, host and exact expanded socket path.
+    return path(container) !== path(container + "x");
+  } catch {
+    return false;
+  }
+}
+
 /**
  * One writer per open editor. Only the access-controlled log and its ticketed relay
  * feed the replica. Presence and browser messages are never sources of content.
@@ -42,6 +64,7 @@ export class LiveRoom {
     const notifications = services.notifications;
     const provider = new YSolidProvider({
       ...services,
+      ...(!identifiesRoom(services, container) && { mode: "log" as const }),
       doc: this.replica,
       container,
       live: { timeoutMs: 30_000, ...services.live },
@@ -76,7 +99,12 @@ export class LiveRoom {
       }),
     });
     this.provider = provider;
-    prepare?.(provider, this.stop.signal);
+    try {
+      prepare?.(provider, this.stop.signal);
+    } catch (error) {
+      this.destroy();
+      throw error;
+    }
     this.replica.on("update", (update: Uint8Array, origin: unknown) => {
       if (origin === this || this.destroyed) return;
       try {

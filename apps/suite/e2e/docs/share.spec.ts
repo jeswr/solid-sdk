@@ -242,12 +242,35 @@ test("a link can be checked and undone without obscuring its role", async ({ pag
   const dialog = page.getByRole("dialog", { name: "Share Outline" });
   const general = dialog.getByRole("combobox", { name: "General access", exact: true });
   await expect(general).toBeEnabled();
+  const history = dialog.getByText(/can also see earlier versions/);
+  await expect(history).toBeInViewport({ ratio: 1 });
+  const scroll = await history.evaluate((text) => {
+    for (let parent = text.parentElement; parent; parent = parent.parentElement) {
+      if (getComputedStyle(parent).overflowY === "auto")
+        return parent.scrollHeight - parent.clientHeight;
+      if (parent.getAttribute("role") === "dialog") break;
+    }
+    return 0;
+  });
+  expect(scroll).toBe(0);
   await page.screenshot({ path: `e2e/screenshots/docs-sharing-${info.project.name}.png` });
   await choose(page, general, "Anyone with the link");
   const undo = dialog.getByRole("button", { name: "Undo", exact: true });
   await expect(undo).toBeInViewport({ ratio: 1 });
+  const add = dialog.getByRole("region", { name: "Add people" });
+  const message = dialog
+    .locator("[data-sonner-toast]")
+    .filter({ has: page.getByRole("button", { name: "Undo", exact: true }) });
+  await expect
+    .poll(async () => {
+      const toast = await message.boundingBox();
+      const details = await add.boundingBox();
+      return !!toast && !!details && toast.y + toast.height <= details.y;
+    })
+    .toBe(true);
   const role = dialog.getByRole("combobox", { name: "General access role", exact: true });
   await expect(role).toContainText("Viewer");
+  await expect(role).toBeInViewport({ ratio: 1 });
   await role.scrollIntoViewIfNeeded();
   await expect(role).toBeInViewport({ ratio: 1 });
   await page.screenshot({ path: `e2e/screenshots/docs-general-${info.project.name}.png` });
@@ -264,4 +287,31 @@ test("a link can be checked and undone without obscuring its role", async ({ pag
   await undo.click();
   await expect(general).toContainText("Restricted");
   await expect(role).toHaveCount(0);
+});
+
+test("Enter picks the only matching contact and waits for a separate sharing action", async ({
+  page,
+}, info) => {
+  const account = "https://bob.demo.pod/profile/card#me";
+  await page.route("https://bob.demo.pod/**", (route) => route.abort());
+  await page.goto("/docs/new");
+  await page.getByRole("textbox", { name: "Document body", exact: true }).fill("Spring notes");
+  await expect(page).toHaveURL(/\/docs\/d\//);
+  await page.getByRole("button", { name: "Share", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Share Spring notes" });
+  const picker = dialog.getByRole("combobox", { name: "Add people", exact: true });
+  await picker.fill("bob");
+  await expect(dialog.getByRole("option", { name: /Bob Meadow/ })).toBeVisible();
+  await picker.press("Enter");
+  const chosen = dialog.getByRole("list", { name: "Selected people" });
+  await expect(chosen).toContainText(account);
+  await expect(picker).toHaveValue("");
+  await expect(picker).toBeFocused();
+  await page.screenshot({ path: `e2e/screenshots/docs-share-picked-${info.project.name}.png` });
+  await chosen.getByRole("button", { name: "Remove Bob Meadow" }).click();
+  await expect(chosen).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await page.getByRole("button", { name: "Share", exact: true }).click();
+  await expect(dialog.getByRole("combobox", { name: "General access", exact: true })).toBeEnabled();
+  await expect(person(dialog, account)).toHaveCount(0);
 });

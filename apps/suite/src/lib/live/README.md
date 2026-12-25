@@ -3,8 +3,8 @@
 # Live editing
 
 Use `liveServices(session, caps, resource)` from `./services` for the storage
-holding the open item. After checking edit access, pass the authorised Yjs
-log URL and the app's Y.Doc to `LiveRoom` from `./room`.
+holding the open item. Check the active account and edit access before joining.
+Pass the authorised Yjs log URL and the app's Y.Doc to `LiveRoom` from `./room`.
 
 ```ts
 const room = new LiveRoom({ doc, container, services, changed: renderStatus });
@@ -20,22 +20,30 @@ room.provider.awareness.setLocalState({ user: { webId, name }, cursor: { anchor,
   durability. Call `leave()` to disconnect while draining writes, then
   `destroy()` for cleanup. Destroying immediately cancels pending writes.
 - `mode` reports `live`, `reconnecting`, `updates` or `poll`. When `shouldPoll`,
-  watch the log with `watchLive` and call `sync()` on invalidation. Keep a
-  periodic refresh for missed events. Viewers can follow saved snapshots
+  watch the log with `watchLive` from `../session/watch-live` and call
+  `sync()` on invalidation. Keep a periodic refresh for missed events. Viewers can follow saved snapshots
   without opening a writer. A notification only asks the app to read again.
+  Stop the watch and destroy the room when access or account changes.
 - Listen for awareness `change` events and read `getStates()`. Validate the
   app's own cursor and selection format. `livePerson` and `presenceNews` in
   `./presence` handle labels and announcements. Names and positions are
   untrusted. They grant no access and must never change content.
 - For presence alone use `openPresence(session, container, { services, instance })`
-  and its `awareness`. Call `destroy()` on exit or account change. Without
-  services or an eligible relay only tabs of this account, storage and item
-  instance meet. Keep text and edits out of awareness and browser messages.
+  and its `awareness`. Check read access first. This client ignores document
+  updates and sends only awareness. Call `destroy()` on exit or account
+  change. Without an advertised relay, only tabs of this account, storage
+  and item instance meet. A refused relay ticket leaves this room offline.
+  Keep text and edits out of awareness and browser messages.
 
 The server must protect the log with the item's permissions. Cross-device
 cursors and immediate edits require a storage-advertised `y-protocol-v1`
-service with a same-origin HTTPS ticket endpoint and WSS room. It must bind
-tickets to the exact log, check read access before delivery, enforce edit
+service with a same-origin HTTPS ticket endpoint and WSS room. To send edits,
+the client needs a validated `roomTemplate` whose path identifies `{room}`,
+the percent-encoded log URL. It checks the ticket's socket address against
+that template. An endpoint without this mapping can still support
+presence-only clients. It cannot receive edits through `LiveRoom`.
+
+The relay must bind tickets to the exact log, check read access before delivery, enforce edit
 access on every sync message and end access on revocation. Do not configure
 a public echo service. Without a relay, other devices see saved changes via
 notifications or polling. No extra folder or access grant is required.

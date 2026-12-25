@@ -7,6 +7,7 @@
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { isDirectChild } from "@jeswr/suite-sdk/shared";
 import { NS } from "@jeswr/suite-vocab";
+import { withBrowserLock } from "@/lib/browser-lock";
 import { type DocumentApp, type DriveClient, DriveError, type DriveItem } from "../client/client";
 import { isOwnStorage } from "../client/ownership";
 import { isShortcut, nameOf, SHORTCUT_ENDING } from "../files/paths";
@@ -75,16 +76,33 @@ export async function placeDocument(
   folder: string,
   document: { readonly url: string; readonly title?: string | undefined },
 ): Promise<{ url: string; already: boolean }> {
+  // Two tabs putting the same file in this folder must both check the latest list.
+  return withBrowserLock(`solid-drive:place:${folder}`, () => placeOnce(client, folder, document));
+}
+
+async function placeOnce(
+  client: DriveClient,
+  folder: string,
+  document: { readonly url: string; readonly title?: string | undefined },
+) {
   const app = appOfDocument(document.url, client.storageUrl);
   if (!app) throw new DriveError("failed", 400, document.url);
+  const target = async (url: string) => {
+    try {
+      return await readShortcut(client, url);
+    } catch (error) {
+      // An interrupted read might hide the very shortcut we are retrying.
+      if (!isAnswer(error)) throw error;
+      return undefined;
+    }
+  };
   const listed = await client.list(folder);
   const targets = await Promise.all(
     listed
       .filter((item) => isShortcut(item.url))
       .map(async ({ url }) => ({
         url,
-        // One that can't be read is no reason not to add another.
-        target: await readShortcut(client, url).catch(() => undefined),
+        target: await target(url),
       })),
   );
   const there = targets.find(({ target }) => target === document.url);
@@ -111,6 +129,8 @@ export async function placeDocument(
       return { url, already: false };
     } catch (error) {
       if (!(error instanceof DriveError && error.kind === "conflict")) throw error;
+      // The other writer may be on another device, outside this browser's lock.
+      if ((await target(url)) === document.url) return { url, already: true };
     }
   }
   throw new DriveError("conflict", 412, folder);

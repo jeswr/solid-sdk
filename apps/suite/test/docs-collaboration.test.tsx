@@ -192,10 +192,24 @@ it("8: live editors converge, undo stays local, cursors and avatars clear, socke
   const peers = render(
     <DocumentPresence awareness={b.provider.awareness} session={bob} editor={other} />,
   );
+  await act(async () => {
+    await vi.waitFor(() => {
+      expect(
+        a.provider.awareness.getStates().get(b.provider.awareness.clientID)?.user,
+      ).toMatchObject({ name: bob.displayName });
+      expect(
+        b.provider.awareness.getStates().get(a.provider.awareness.clientID)?.user,
+      ).toMatchObject({ name: alice.displayName });
+    });
+  });
   await vi.waitFor(() =>
     expect(view.container.querySelector('[aria-label="1 person here"]')?.textContent).toContain(
       "B",
     ),
+  );
+  // Being in a room says nothing about edit rights or whether someone is typing.
+  expect(view.container.querySelector(".suite-presence-item")?.getAttribute("title")).toBe(
+    bob.displayName,
   );
   await act(async () => {
     editor.commands.insertContentAt(1, "Alice ");
@@ -212,16 +226,21 @@ it("8: live editors converge, undo stays local, cursors and avatars clear, socke
   await act(async () => {
     other.view.focus();
     other.commands.setTextSelection(2);
+    await vi.waitFor(() =>
+      expect(
+        a.provider.awareness.getStates().get(b.provider.awareness.clientID)?.cursor,
+      ).toBeTruthy(),
+    );
   });
-  await vi.waitFor(() =>
-    expect(
-      a.provider.awareness.getStates().get(b.provider.awareness.clientID)?.cursor,
-    ).toBeTruthy(),
-  );
   await vi.waitFor(() =>
     expect(editor.view.dom.querySelector(".docs-remote-cursor")?.textContent).toBe("Bob"),
   );
-  peers.unmount();
+  await act(async () => {
+    peers.unmount();
+    await vi.waitFor(() =>
+      expect(a.provider.awareness.getStates().has(b.provider.awareness.clientID)).toBe(false),
+    );
+  });
   await vi.waitFor(() =>
     expect(view.container.querySelector('[aria-label="1 person here"]')).toBeNull(),
   );

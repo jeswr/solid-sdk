@@ -153,6 +153,12 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
   { prefix: "suite.recentSearches.v1.", owns: byId, atSignOut: "delete" },
   // The addresses of other people's files this person asked to open.
   { prefix: "suite.access-asked:", owns: byJson, shared: true, atSignOut: "delete" },
+  {
+    prefix: "suite.docs.start:",
+    owns: (rest, account, value) =>
+      byJson(rest, account, value) && (parsed(rest) as unknown[])[1] === account.storageUrl,
+    atSignOut: "delete",
+  },
   { prefix: "suite.docs.starred.v1.", owns: byId, atSignOut: "delete" },
   { prefix: DOCS_LIST_PREFIX, owns: byJsonAccount, atSignOut: "delete", copy: true },
   { prefix: "suite.mail.account.v1.", owns: byId, atSignOut: "delete" },

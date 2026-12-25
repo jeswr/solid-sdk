@@ -6,13 +6,15 @@ import { TooltipProvider } from "@jeswr/suite-ui";
 import { act, createElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { XmlElement, XmlText } from "yjs";
 import { DocumentList } from "../src/apps/docs/components/document-list";
-import { listLocalDrafts } from "../src/apps/docs/editor/drafts";
+import { listLocalDrafts, resumeFolderDocuments } from "../src/apps/docs/editor/drafts";
 import { DocumentPersistence } from "../src/apps/docs/editor/persistence";
 import { useDocument } from "../src/apps/docs/hooks/use-document";
 import { createSolidDriveClient } from "../src/apps/drive/lib/client/client";
 import { readShortcut } from "../src/apps/drive/lib/documents/shortcuts";
 import { isShortcut } from "../src/apps/drive/lib/files/paths";
+import { startInFolder, takeStartFolder } from "../src/apps/drive/state/start-document";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_NAME, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
 import { encodeRef } from "../src/lib/refs";
@@ -168,7 +170,7 @@ it("hides the previous account's draft titles while the next account's list load
   }
 });
 
-async function inFolder() {
+async function inFolder(fromDrive = true) {
   vi.stubGlobal("Blob", NodeBlob);
   const account = await session();
   const folder = new URL("drive/Plans/", DEMO_ROOT).href;
@@ -187,7 +189,11 @@ async function inFolder() {
     if (runtime && !created.length) created.push(runtime);
     return null;
   }
-  navigation.params = new URLSearchParams({ folder: encodeRef(folder) });
+  const draft = crypto.randomUUID();
+  if (fromDrive) startInFolder(account, draft, folder);
+  navigation.params = new URLSearchParams(
+    fromDrive ? { draft } : { folder: encodeRef(folder), start: draft },
+  );
   window.history.replaceState({}, "", `/docs/new?${navigation.params}`);
   await act(async () => root.render(createElement(Harness)));
   await vi.waitFor(async () => {
@@ -262,4 +268,129 @@ it("finishes placing a document once after an interrupted folder write", async (
   await Promise.all([retry(), retry()]);
   expect(await shortcuts()).toEqual([runtime.stored?.url]);
   expect((await settleCopies([account], { remove: false })).documents).toBe(0);
+});
+
+it("finishes an offline first save only in the chosen folder of this account", async () => {
+  const { account, folder, runtime, leave, shortcuts } = await inFolder();
+  runtime.online = false;
+  await act(async () => runtime.stageTitle("Walking route"));
+  await leave();
+  await runtime.destroy();
+  const fetch = vi.spyOn(account, "fetch");
+  expect(
+    await resumeFolderDocuments({ ...account, webId: "https://other.example/#me" }, folder),
+  ).toBe(false);
+  expect(
+    await resumeFolderDocuments({ ...account, storageUrl: "https://other.example/" }, folder),
+  ).toBe(false);
+  expect(await resumeFolderDocuments({ ...account, active: () => false }, folder)).toBe(false);
+  expect(await resumeFolderDocuments(account, folder + "Old/")).toBe(false);
+  expect(fetch).not.toHaveBeenCalled();
+  const resume = () => resumeFolderDocuments(account, folder);
+  const done = await Promise.all([resume(), resume()]);
+  expect(done).toContain(true);
+  const placed = await shortcuts();
+  expect(placed).toHaveLength(1);
+  expect((await runtime.store.read(placed[0] as string))?.data.title).toBe("Walking route");
+  expect(await listLocalDrafts(account.webId)).toHaveLength(0);
+  // Taking a shortcut out of the folder is a decision, even if the original is kept.
+  const client = createSolidDriveClient(account);
+  const link = (await client.list(folder)).find(({ url }) => isShortcut(url));
+  if (!link) throw Error("Expected a shortcut");
+  await account.fetch(link.url, { method: "DELETE" });
+  expect(await shortcuts()).toHaveLength(0);
+  expect(await resume()).toBe(false);
+  expect(await shortcuts()).toHaveLength(0);
+});
+
+it("leaves an untouched blank sheet alone on returning to its folder", async () => {
+  const { account, folder, runtime, leave, shortcuts } = await inFolder();
+  await leave();
+  await runtime.destroy();
+  expect(await resumeFolderDocuments(account, folder)).toBe(false);
+  expect(await shortcuts()).toHaveLength(0);
+});
+
+it("retries a saved document's outstanding folder entry on returning to Drive", async () => {
+  const { account, folder, runtime, leave, shortcuts } = await inFolder();
+  const real = account.fetch;
+  const unavailable = vi.spyOn(account, "fetch").mockImplementation(async (input, init) => {
+    if (init?.method === "PUT" && String(input).startsWith(folder))
+      return new Response(null, { status: 503 });
+    return real(input, init);
+  });
+  await act(async () => {
+    runtime.stageTitle("City map");
+    await runtime.flush();
+  });
+  await leave();
+  await runtime.destroy();
+  expect(await shortcuts()).toHaveLength(0);
+  unavailable.mockRestore();
+  expect(await resumeFolderDocuments(account, folder)).toBe(true);
+  expect(await shortcuts()).toEqual([runtime.stored?.url]);
+  expect(await resumeFolderDocuments(account, folder)).toBe(false);
+});
+
+it("recovers a line kept before the draft marker committed", async () => {
+  const { account, folder, runtime, leave, shortcuts } = await inFolder();
+  runtime.online = false;
+  // The IndexedDB provider sees the transaction before the editor reports the change.
+  const line = new XmlElement("paragraph");
+  const words = new XmlText();
+  words.insert(0, "Concert times");
+  line.insert(0, [words]);
+  runtime.doc.getXmlFragment("prosemirror").insert(0, [line]);
+  expect(await runtime.local?.get("pending")).toBeFalsy();
+  await leave();
+  await runtime.destroy();
+  expect(await listLocalDrafts(account.webId)).toContainEqual(
+    expect.objectContaining({ id: runtime.draftId }),
+  );
+  expect(await resumeFolderDocuments(account, folder)).toBe(true);
+  const placed = await shortcuts();
+  expect(placed).toHaveLength(1);
+  expect((await runtime.store.read(placed[0] as string))?.data.body).toContain("Concert times");
+});
+
+it("uses the folder chosen in Drive and leaves a destination from a pasted address unfiled", async () => {
+  const { runtime, shortcuts, leave } = await inFolder(false);
+  try {
+    await act(async () => runtime.rename("First paragraph"));
+    await act(async () => {
+      await runtime.flush();
+    });
+    expect(runtime.stored?.url).toBeTruthy();
+    expect(await shortcuts()).toEqual([]);
+    expect(await runtime.local?.get("startFolder")).toBeUndefined();
+  } finally {
+    await leave();
+  }
+});
+
+it("binds a short-lived folder choice to one account, storage and draft, including a new tab", async () => {
+  const account = await session();
+  const folder = new URL("drive/Plans/", DEMO_ROOT).href;
+  const id = crypto.randomUUID();
+  startInFolder(account, id, folder);
+  expect(takeStartFolder({ ...account, storageUrl: DEMO_ROOT + "elsewhere/" }, id)).toBeUndefined();
+  expect(takeStartFolder({ ...account, webId: "https://example.org/#me" }, id)).toBeUndefined();
+  expect(takeStartFolder(account, "other")).toBeUndefined();
+  expect(takeStartFolder({ ...account }, id)).toBe(encodeRef(folder));
+  expect(takeStartFolder(account, id)).toBeUndefined();
+  startInFolder(account, id, folder);
+  vi.spyOn(Date, "now").mockReturnValue(Date.now() + 10 * 60_000);
+  expect(takeStartFolder(account, id)).toBeUndefined();
+});
+it("takes the folder into the same tab when browser storage fills up", async () => {
+  const account = await session();
+  const folder = new URL("drive/Travel/", DEMO_ROOT).href;
+  const id = crypto.randomUUID();
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new DOMException("Full", "QuotaExceededError");
+  });
+  startInFolder(account, id, folder);
+  expect(takeStartFolder({ ...account }, id)).toBeUndefined();
+  expect(takeStartFolder(account, id)).toBe(encodeRef(folder));
+  expect(takeStartFolder(account, id)).toBeUndefined();
 });

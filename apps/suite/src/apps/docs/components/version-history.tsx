@@ -117,6 +117,7 @@ export function VersionHistory({
   pages = false,
   lightPage = false,
   open,
+  moving = false,
   close,
   naming,
   closeNaming,
@@ -140,6 +141,7 @@ export function VersionHistory({
   /** Keep the page light where the suite is dark. */
   lightPage?: boolean;
   open: boolean;
+  moving?: boolean;
   close: () => void;
   naming: boolean;
   closeNaming: () => void;
@@ -247,11 +249,11 @@ export function VersionHistory({
   }, [store, open]);
   // Hide editing controls' target while history is open, including the current-version view.
   useEffect(() => {
-    editor.setEditable(!runtime.readOnly && !open, false);
+    editor.setEditable(!runtime.readOnly && !open && !moving, false);
     return () => {
       if (!editor.isDestroyed) editor.setEditable(!runtime.readOnly, false);
     };
-  }, [editor, open, runtime.readOnly]);
+  }, [editor, open, moving, runtime.readOnly]);
   const choose = async (version: DocumentVersion) => {
     const sequence = ++request.current;
     pending.current = undefined;

@@ -1,33 +1,19 @@
 // AUTHORED-BY Codex
 
-import { IndexeddbPersistence } from "y-indexeddb";
-import { Doc } from "yjs";
+import { isDirectChild } from "@jeswr/solid-docs/layout";
+import type { IndexeddbPersistence } from "y-indexeddb";
+import { withBrowserLock as withDraftLock } from "@/lib/browser-lock";
+import { encodeRef } from "@/lib/refs";
+import { mirrorFields } from "@/lib/session/device-databases";
 import type { PodSession } from "@/lib/session/pod-session";
-import { type DocsStore, isDirectChild, type StoredDocument } from "../lib/model";
+import type { DocsStore, StoredDocument } from "../lib/model";
 import { sameIncarnation } from "../lib/model/incarnation";
-import { hasUnconfirmedLocalState } from "./local-state";
 
 const PREFIX = "suite.docs.draft:";
-const creations = new Map<string, Promise<unknown>>();
+
+export { withDraftLock };
 export function draftMirrorName(webId: string, draftId: string): string {
   return `${PREFIX}${JSON.stringify([webId, draftId])}`;
-}
-
-/** Serialise promotion across tabs, including a reload during the first PUT. */
-export async function withDraftLock<T>(name: string, create: () => Promise<T>): Promise<T> {
-  if (typeof navigator !== "undefined" && navigator.locks)
-    return navigator.locks.request(name, create);
-  const previous = creations.get(name);
-  const current = (async () => {
-    await previous?.catch(() => {});
-    return create();
-  })();
-  creations.set(name, current);
-  try {
-    return await current;
-  } finally {
-    if (creations.get(name) === current) creations.delete(name);
-  }
 }
 
 /** A fresh /new navigation gets an id; reloading its URL resumes that tab's draft. */
@@ -45,13 +31,9 @@ export interface LocalDraft {
   id: string;
   title: string;
 }
-/** Enumerate mirrors individually; opening the list must never merge their Y.Docs. */
-export async function listLocalDrafts(
-  webId: string,
-  destination?: { session: PodSession; store: DocsStore },
-): Promise<LocalDraft[]> {
+async function draftNames(webId: string) {
   if (typeof indexedDB === "undefined" || !indexedDB.databases) return [];
-  const drafts: LocalDraft[] = [];
+  const drafts: { name: string; id: string }[] = [];
   for (const { name } of await indexedDB.databases()) {
     if (!name?.startsWith(PREFIX)) continue;
     let identity: unknown;
@@ -62,31 +44,107 @@ export async function listLocalDrafts(
     }
     if (!Array.isArray(identity) || identity[0] !== webId || typeof identity[1] !== "string")
       continue;
-    const doc = new Doc();
-    const mirror = new IndexeddbPersistence(name, doc);
+    drafts.push({ name, id: identity[1] });
+  }
+  return drafts;
+}
+
+/** Only replay a draft when its metadata cannot answer the question. */
+async function withDraftMirror<T>(
+  name: string,
+  read: (mirror: IndexeddbPersistence) => Promise<T>,
+) {
+  const [{ Doc }, { IndexeddbPersistence }] = await Promise.all([
+    import("yjs"),
+    import("y-indexeddb"),
+  ]);
+  const doc = new Doc();
+  const mirror = new IndexeddbPersistence(name, doc);
+  try {
+    await mirror.whenSynced;
+    return await read(mirror);
+  } finally {
+    await mirror.destroy();
+    doc.destroy();
+  }
+}
+
+async function hasWords(name: string) {
+  const { hasUnconfirmedLocalState } = await import("./local-state");
+  return withDraftMirror(name, (mirror) => hasUnconfirmedLocalState(mirror));
+}
+
+function finishPlacement(session: PodSession, store: DocsStore, name: string, url: string) {
+  return withDraftLock(name, async () => {
+    if (session.active?.() !== false)
+      await withDraftMirror(name, (mirror) => placeDraft(session, store, mirror, url));
+  });
+}
+
+/** A closed tab may leave either a draft waiting to be saved or just a folder
+ * entry to finish. Never replay the other documents to check for this work. */
+export async function resumeFolderDocuments(session: PodSession, folder: string): Promise<boolean> {
+  if (session.active?.() === false || !folder.startsWith(session.storageUrl)) return false;
+  const target = encodeRef(folder);
+  let refresh = false;
+  for (const { name, id } of await draftNames(session.webId)) {
     try {
-      await mirror.whenSynced;
-      const promoted: unknown = await mirror.get("promoted");
+      const [requested, storage, pending, promoted] = await mirrorFields(name, [
+        "startFolder",
+        "startStorage",
+        "pending",
+        "promoted",
+      ]);
+      if (requested !== target || storage !== session.storageUrl) continue;
+      if (typeof promoted === "string") {
+        const { docsStoreFor } = await import("../hooks/use-docs-store");
+        await finishPlacement(session, docsStoreFor(session), name, promoted);
+      } else {
+        // The last keystroke can reach IndexedDB just before its "pending" marker.
+        if (!pending && !(await hasWords(name))) continue;
+        const { DocumentPersistence } = await import("./persistence");
+        if (session.active?.() === false) break;
+        const runtime = new DocumentPersistence(session, id);
+        try {
+          // The editor's save takes the same lock and reuses any reserved address.
+          await runtime.open();
+          if (session.active?.() !== false) await runtime.flush();
+        } finally {
+          runtime.online = false;
+          await runtime.destroy();
+        }
+      }
+      refresh = true;
+    } catch {
+      // The device copy remains available from Docs, even if the pod is offline.
+    }
+  }
+  return refresh;
+}
+
+/** Enumerate mirrors individually; opening the list must never merge their Y.Docs. */
+export async function listLocalDrafts(
+  webId: string,
+  destination?: { session: PodSession; store: DocsStore },
+): Promise<LocalDraft[]> {
+  const drafts: LocalDraft[] = [];
+  for (const { name, id } of await draftNames(webId)) {
+    try {
+      const [promoted, folder, pending, title] = await mirrorFields(name, [
+        "promoted",
+        "startFolder",
+        "pending",
+        "title",
+      ]);
       if (promoted) {
-        if (
-          destination?.session.webId === webId &&
-          typeof promoted === "string" &&
-          (await mirror.get("startFolder"))
-        )
-          await withDraftLock(name, () =>
-            placeDraft(destination.session, destination.store, mirror, promoted),
-          );
+        if (destination?.session.webId === webId && typeof promoted === "string" && folder)
+          await finishPlacement(destination.session, destination.store, name, promoted);
         continue;
       }
-      if (!(await mirror.get("pending")) && !(await hasUnconfirmedLocalState(mirror))) continue;
-      const title: unknown = await mirror.get("title");
-      drafts.push({
-        id: identity[1],
-        title: typeof title === "string" ? title : "Untitled document",
-      });
-    } finally {
-      await mirror.destroy();
-      doc.destroy();
+      if (!pending && !(await hasWords(name))) continue;
+      drafts.push({ id, title: typeof title === "string" ? title : "Untitled document" });
+    } catch {
+      // One mirror closing in a different tab cannot hide the other drafts.
     }
   }
   return drafts;
@@ -108,6 +166,7 @@ export async function placeDraft(
     if (
       typeof folder !== "string" ||
       !folder ||
+      (await mirror.get("startStorage")) !== session.storageUrl ||
       session.active?.() === false ||
       !isDirectChild(url, store.container)
     )

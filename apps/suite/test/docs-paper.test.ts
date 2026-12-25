@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // AUTHORED-BY Claude Opus 5.6
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
-import { getSchema } from "@tiptap/react";
+import { type Editor, getSchema } from "@tiptap/react";
 import { prosemirrorJSONToYDoc } from "@tiptap/y-tiptap";
 import { Packer } from "docx";
 import { openArrayBuffer } from "mammoth/lib/zipfile";
@@ -9,6 +9,7 @@ import { createElement as h } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { applyUpdate, Doc, encodeStateAsUpdate } from "yjs";
 import { PageCanvas } from "../src/apps/docs/components/page-canvas";
+import { PageCount } from "../src/apps/docs/components/page-count";
 import { PageSetupDialog } from "../src/apps/docs/components/page-setup";
 import { baseExtensions } from "../src/apps/docs/editor/extensions";
 import { usePageView } from "../src/apps/docs/hooks/use-page-view";
@@ -463,4 +464,129 @@ it("takes margins of one's own, says what is wrong with them, and doesn't save u
   expect(close).toHaveBeenCalled();
   // A field nobody typed in keeps its exact length, however it is rounded on the screen.
   expect(readPageSetup(doc)).toEqual({ paper: "120x200", ...marginsOf(12.7, 20, 25.4) });
+});
+
+it("guides the keyboard to the custom margin to correct and preserves the remaining settings", () => {
+  const { doc, save, close } = dialog({ paper: "a4", ...marginsOf(20), marginLeft: 23 });
+  const header = screen.getByLabelText<HTMLInputElement>("Header");
+  fireEvent.change(header, { target: { value: "Routes" } });
+  const left = screen.getByLabelText<HTMLInputElement>("Left (cm)");
+  for (const text of ["abc", "99"]) {
+    fireEvent.change(left, { target: { value: text } });
+    const error = screen.getByRole("alert");
+    expect(left.getAttribute("aria-describedby")).toBe(error.id);
+    expect(left.getAttribute("aria-invalid")).toBe("true");
+    for (const side of ["Top", "Right", "Bottom"]) {
+      const field = screen.getByLabelText(side + " (cm)");
+      expect(field.hasAttribute("aria-describedby")).toBe(false);
+      expect(field.getAttribute("aria-invalid")).not.toBe("true");
+    }
+    header.focus();
+    press("Save");
+    expect(document.activeElement).toBe(left);
+    expect(save).not.toHaveBeenCalled();
+    expect(close).not.toHaveBeenCalled();
+  }
+  fireEvent.change(left, { target: { value: "2.2" } });
+  press("Save");
+  expect(readPageSetup(doc)).toEqual({
+    paper: "a4",
+    ...marginsOf(20),
+    marginLeft: 22,
+    header: "Routes",
+  });
+});
+
+it("keeps all custom fields while a partial entry matches a preset", () => {
+  const { doc } = dialog({ paper: "a4", ...marginsOf(20), marginLeft: 23 });
+  const left = screen.getByLabelText<HTMLInputElement>("Left (cm)");
+  left.focus();
+  fireEvent.change(left, { target: { value: "2" } });
+  expect(document.activeElement).toBe(left);
+  fireEvent.change(left, { target: { value: "2,7" } });
+  press("Save");
+  expect(readPageSetup(doc)).toEqual({ paper: "a4", ...marginsOf(20), marginLeft: 27 });
+});
+
+it("asks for a margin that will be kept when the document is reopened on oversized paper", () => {
+  const { doc, save } = dialog({ paper: "200x1000", ...marginsOf(23) });
+  const top = screen.getByLabelText<HTMLInputElement>("Top (cm)");
+  fireEvent.change(top, { target: { value: "60" } });
+  press("Save");
+  expect(save).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(top);
+  expect(screen.getByRole("alert").textContent).toContain("50 cm");
+  fireEvent.change(top, { target: { value: "50" } });
+  press("Save");
+  expect(readPageSetup(doc).marginTop).toBe(500);
+});
+
+it("counts long documents at fractional zoom using the width before rounding", () => {
+  const layout = document.createElement("div");
+  const text = layout.appendChild(document.createElement("div"));
+  const place = text.appendChild(document.createElement("p"));
+  document.body.appendChild(layout);
+  layout.dataset.pages = "1000";
+  const rect = vi.spyOn(text, "getBoundingClientRect");
+  const offset = vi.spyOn(text, "offsetWidth", "get");
+  vi.spyOn(place, "getBoundingClientRect").mockReturnValue({ top: 2 } as DOMRect);
+  vi.stubGlobal("innerHeight", 800);
+  for (const width of [100.45, 100.55]) {
+    text.style.width = `${width}px`;
+    offset.mockReturnValue(Math.round(width));
+    rect.mockReturnValue({ top: -25000, height: 49900, width: width / 2 } as DOMRect);
+    expect(pageAt(text, place)).toBe(51);
+    expect(pagesShown(text)).toEqual({ page: 51, total: 100 });
+  }
+  text.style.width = "";
+  offset.mockReturnValue(0);
+  expect(pagesShown(text)).toBeUndefined();
+  rect.mockReturnValue({ width: 0 } as DOMRect);
+  expect(pageAt(text, place)).toBeUndefined();
+  expect(pagesShown(text)).toBeUndefined();
+  layout.remove();
+});
+
+it("updates the page number when the viewport or zoom changes without scrolling", () => {
+  const scale = document.createElement("div");
+  scale.className = "docs-page-scale";
+  scale.dataset.pages = "1000";
+  const flow = scale.appendChild(document.createElement("div"));
+  flow.className = "docs-page-flow";
+  const text = flow.appendChild(document.createElement("div"));
+  flow.style.width = "600px";
+  vi.spyOn(flow, "getBoundingClientRect").mockReturnValue({
+    top: -200,
+    width: 300,
+    height: 1900,
+  } as DOMRect);
+  vi.stubGlobal("innerHeight", 400);
+  vi.stubGlobal("requestAnimationFrame", (fn: () => void) => {
+    fn();
+    return 1;
+  });
+  vi.stubGlobal("cancelAnimationFrame", vi.fn());
+  const observed = new Set<Element>();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe(element: Element) {
+        observed.add(element);
+      }
+      disconnect() {
+        observed.clear();
+      }
+    },
+  );
+  const panel = render(h(PageCount, { editor: { view: { dom: text } } as Editor }));
+  expect(panel.container.textContent).toBe("Page 1 of 4");
+  vi.stubGlobal("innerHeight", 800);
+  act(() => {
+    window.dispatchEvent(new Event("resize"));
+  });
+  expect(panel.container.textContent).toBe("Page 2 of 4");
+  expect(observed.has(scale)).toBe(true);
+  expect(observed.has(flow)).toBe(true);
+  panel.unmount();
+  expect(observed.size).toBe(0);
 });

@@ -44,7 +44,7 @@ test("footnotes follow their signs through keyboard editing, search, print and a
   await page.keyboard.press("Control+Home");
   await page.keyboard.press("Control+ArrowRight");
   await page.getByRole("menuitem", { name: "Insert", exact: true }).press("ArrowDown");
-  await page.getByRole("menuitem", { name: "Footnote", exact: true }).press("Enter");
+  await page.getByRole("menuitem", { name: "Footnote Ctrl+Alt+F", exact: true }).press("Enter");
   await expect(first).toBeFocused();
   await page.keyboard.insertText("Morning journeys");
   const second = note(page, 2);
@@ -115,4 +115,73 @@ test("undo and redo keep notes with their text", async ({ page }) => {
   await page.keyboard.press("Control+z");
   await expect(first).toHaveText("Full report");
   await expect(body(page).locator(".docs-footnote-mark")).toHaveCount(1);
+});
+
+test("lines up the return number with the first line of each footnote", async ({ page }) => {
+  await page.keyboard.insertText("Connections");
+  await page.keyboard.press("Control+Alt+f");
+  const first = note(page, 1);
+  await expect(first).toBeFocused();
+  await page.keyboard.insertText("A train at noon");
+  const back = page.getByRole("button", { name: "Footnote 1: back to the text", exact: true });
+  await expect(back).toBeInViewport({ ratio: 1 });
+  const measure = async () =>
+    back.evaluate((element) => {
+      const centre = (part: Node) => {
+        const range = document.createRange();
+        range.selectNodeContents(part);
+        const rect = range.getBoundingClientRect();
+        return rect.top + rect.height / 2;
+      };
+      const text = element.parentElement?.querySelector("p");
+      if (!text) throw new Error("Expected the footnote");
+      return Math.abs(centre(text) - centre(element));
+    });
+  expect(await measure()).toBeLessThan(3);
+  await page.keyboard.press("Escape");
+  await back.focus();
+  await page.keyboard.press("Enter");
+  await expect(body(page)).toBeFocused();
+  await page.emulateMedia({ media: "print" });
+  expect(await measure()).toBeLessThan(3);
+  expect(await back.evaluate((el) => getComputedStyle(el).borderTopWidth)).toBe("0px");
+});
+
+test("a writer can copy the current footnote after a second tab removes its reference", async ({
+  page,
+  context,
+}, info) => {
+  await page.keyboard.insertText("Bus connections");
+  await page.keyboard.press("Control+Alt+f");
+  const first = note(page, 1);
+  await expect(first).toBeFocused();
+  await page.keyboard.insertText("Departs at ten");
+  await expect(page).toHaveURL(/\/docs\/d\//);
+  await saved(page);
+  const peer = await context.newPage();
+  await peer.goto(page.url());
+  await expect(note(peer, 1)).toHaveText("Departs at ten");
+  await first.press("Control+End");
+  await page.keyboard.insertText(" on weekdays");
+  await expect(note(peer, 1)).toHaveText("Departs at ten on weekdays");
+  await body(peer).press("Control+End");
+  await peer.keyboard.press("Backspace");
+  await expect(body(peer).locator(".docs-footnote-mark")).toHaveCount(0);
+  const dialog = page.getByRole("dialog", { name: "Footnote removed" });
+  const copy = dialog.getByRole("textbox", { name: "Removed footnote" });
+  await expect(copy).toHaveValue("Departs at ten on weekdays");
+  await expect(copy).toBeFocused();
+  await expect(peer.getByRole("dialog", { name: "Footnote removed" })).toHaveCount(0);
+  await page.screenshot({ path: `e2e/screenshots/docs-removed-footnote-${info.project.name}.png` });
+  expect(seriousViolations(await new AxeBuilder({ page }).analyze())).toEqual([]);
+  const printed = pdfPages(await page.pdf({ preferCSSPageSize: true })).join(" ");
+  expect(printed).not.toContain("Departs at ten");
+  await dialog.getByRole("button", { name: "Copy text" }).press("Enter");
+  await expect(dialog.getByRole("status")).toHaveText(/Text copied|Copy the selected text/);
+  await dialog.getByRole("button", { name: "Done" }).press("Enter");
+  await expect(body(page)).toBeFocused();
+  await expect(body(page)).toHaveText("Bus connections");
+  await expect(first).toHaveCount(0);
+  await body(peer).press("Control+z");
+  await expect(first).toHaveText("Departs at ten on weekdays");
 });

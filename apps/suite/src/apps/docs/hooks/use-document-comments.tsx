@@ -20,6 +20,7 @@ import {
   type MentionSearch,
 } from "../components/comments-sidebar";
 import { documentScopedFetch } from "../editor/document-fetch";
+import { pendingDocument } from "../editor/pending-items";
 import type { DocumentPersistence } from "../editor/persistence";
 import { captureCommentAnchor, resolveCommentAnchor } from "../lib/editor/comment-anchors";
 import {
@@ -49,7 +50,7 @@ import {
 import { afterCommentPosted, controlsDocument } from "../lib/sharing/comment-access";
 import { useCommentAuthors } from "./use-comment-authors";
 
-/** The words are kept nowhere else, so the message has them to copy. */
+/** The device copy can fail, so include the words in the message. */
 const wrote = (what: string, text: string) => ({ what, detail: `You wrote: ${text.trim()}` });
 
 export function useDocumentComments(runtime: DocumentPersistence, editor: Editor | null) {
@@ -79,7 +80,7 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
         : undefined,
     [resource, runtime.session, canManage],
   );
-  const drafts = useCommentDrafts(store);
+  const drafts = useCommentDrafts(store, pendingDocument(runtime.session, runtime.stored));
   const [open, setOpen] = useState(false);
   const [owner, setOwner] = useState(false);
   useEffect(() => {

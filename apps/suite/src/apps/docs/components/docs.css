@@ -475,6 +475,12 @@
   align-items: center;
   justify-content: space-between;
 }
+.docs-editing-controls {
+  display: contents;
+}
+.docs-editing-controls[inert] > * {
+  opacity: 0.6;
+}
 .docs-writing-area {
   display: flex;
   align-items: stretch;
@@ -612,12 +618,20 @@
 .docs-font-size {
   display: flex;
   align-items: center;
-  width: 98px;
+  flex: none;
+  width: max-content;
+  min-width: 0;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  border: 0;
 }
 .docs-font-size input {
-  width: 36px;
-  height: 28px;
-  min-width: 0;
+  flex: none;
+  width: 48px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 2px;
   appearance: textfield;
   text-align: center;
   border: 1px solid var(--input);
@@ -625,10 +639,12 @@
   background: var(--surface);
   color: var(--foreground);
   font: inherit;
-  font-size: 12px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
 }
 .docs-font-size input::-webkit-inner-spin-button,
 .docs-font-size input::-webkit-outer-spin-button {
+  margin: 0;
   appearance: none;
 }
 .docs-font-size button[data-slot] {
@@ -923,6 +939,29 @@
 }
 /* AUTHORED-BY Claude Opus 5.6 */
 /* The character itself stays for the caret and the clipboard; its number is drawn over it. */
+.docs-removed-footnote[data-slot] {
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
+  gap: 14px;
+}
+.docs-removed-footnote [data-slot="dialog-title"] {
+  margin: 0;
+  padding-inline-end: 24px;
+}
+.docs-removed-footnote [data-slot="textarea"] {
+  min-height: 96px;
+  max-height: min(220px, 40dvh);
+  resize: vertical;
+}
+.docs-removed-footnote [data-slot="dialog-footer"] {
+  flex-direction: row;
+  justify-content: flex-end;
+}
+@media print {
+  .docs-removed-footnote[data-slot] {
+    display: none;
+  }
+}
 .docs-footnote-mark {
   font-size: 0.7em;
   font-weight: 500;
@@ -1601,6 +1640,15 @@
 }
 @media (max-width: 767px) {
   /* Beside another menu there is room for the words only. */
+  .docs-more-menu.docs-editor-menu {
+    /* Leave room beside More for the formatting controls, including their touch targets. */
+    width: min(212px, calc(100vw - 164px));
+    min-width: 0;
+  }
+  .docs-more-menu [data-slot="dropdown-menu-sub-trigger"] {
+    white-space: normal;
+  }
+  .docs-more-menu.docs-editor-menu kbd,
   .docs-editor-menu[data-slot="dropdown-menu-sub-content"] kbd {
     display: none;
   }
@@ -1825,6 +1873,14 @@
     display: none;
   }
   .docs-toolbar button[data-slot] {
+    min-width: 40px;
+    min-height: 44px;
+  }
+  .docs-font-size input {
+    min-height: 44px;
+  }
+  .docs-font-size button[data-slot] {
+    width: 40px;
     min-width: 40px;
     min-height: 44px;
   }
@@ -2358,15 +2414,34 @@
   gap: 4px;
   margin-block: 12px;
 }
+.docs-comment-mentions {
+  border: 0;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+}
+.docs-comment-local label {
+  display: grid;
+  gap: 6px;
+  font-weight: 500;
+}
+.docs-comment-local textarea {
+  font-weight: 400;
+}
+.docs-comment-local .docs-comment-actions {
+  margin-bottom: 0;
+}
 .docs-comment-unanchored {
   margin-top: 16px;
   padding-top: 12px;
   border-top: 1px solid var(--border);
 }
+.docs-comment-local h3,
 .docs-comment-unanchored h3 {
   font-size: 0.9rem;
   font-weight: 600;
 }
+.docs-comment-local > p,
 .docs-comment-unanchored > p {
   color: var(--foreground-muted);
   font-size: 0.85rem;

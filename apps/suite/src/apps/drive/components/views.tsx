@@ -98,6 +98,22 @@ export function FolderView({ url }: { url?: string }) {
   // "private" for the very items that were shared with you, so that listing has no column.
   const ownFolder = !folder || isOwnStorage(folder, session.storageUrl);
   const listing = useFolder(folder);
+  const online = useOnline();
+  const refresh = listing.reload;
+  useEffect(() => {
+    if (!folder || !ownFolder || !online || typeof indexedDB === "undefined") return;
+    let mounted = true;
+    void import("../../docs/editor/drafts")
+      .then(async ({ resumeFolderDocuments }) => {
+        if (!mounted) return;
+        const changed = await resumeFolderDocuments(session, folder);
+        if (changed && mounted && session.active?.() !== false) refresh();
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, [session, folder, ownFolder, online, refresh]);
   const consent = useForeignConsent();
   const isRoot = folder === driveRoot;
   // The top of the pod, which My Drive is one folder of.

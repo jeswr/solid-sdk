@@ -369,6 +369,7 @@ function HydratedEditor({
   const [undescribed, setUndescribed] = useState<readonly UndescribedPicture[]>([]);
   const describedAll = useCallback(() => setUndescribed([]), []);
   const [busy, setBusy] = useState(false);
+  const [moving, setMoving] = useState(false);
   const handlers = useRef({
     image: (_file: File, _transfer?: RichImageTransfer): boolean => false,
     transfer: (_transfer: DataTransfer | null, _position?: number): boolean => false,
@@ -516,7 +517,7 @@ function HydratedEditor({
   useEffect(() => {
     const outsideKeys = (event: KeyboardEvent) => {
       // An open dialog or menu owns the keyboard: nothing moves behind it.
-      if (behindOverlay(event)) return;
+      if (moving || behindOverlay(event)) return;
       if (
         (event.ctrlKey || event.metaKey) &&
         event.altKey &&
@@ -554,7 +555,7 @@ function HydratedEditor({
     };
     addEventListener("keydown", outsideKeys);
     return () => removeEventListener("keydown", outsideKeys);
-  }, []);
+  }, [moving]);
   useEffect(() => {
     if (!editor) return;
     // A keyboard that comes up shortens the page: keep the line it is for in view.
@@ -632,6 +633,7 @@ function HydratedEditor({
     }
   };
   handlers.current.key = (event) => {
+    if (moving) return false;
     if (
       (event.ctrlKey || event.metaKey) &&
       event.altKey &&
@@ -786,17 +788,40 @@ function HydratedEditor({
     remove: () => {
       if (busy || !mayLeave()) return;
       void act(async () => {
-        if (!runtime.stored) return;
-        await runtime.flush();
-        const { url } = runtime.stored;
-        const document = { url, title: runtime.title };
-        const moved = await trashDocumentsWithUndo([document], runtime.session, (restored) => {
-          const back = restored.get(url);
-          if (back) router.push(`/docs/d/${encodeRef(back)}`);
-        });
-        if (!moved.length) return;
-        if (starred.includes(url)) toggle(url);
-        router.push("/docs");
+        if (!runtime.stored || !editor) return;
+        const { url, data } = runtime.stored;
+        setMoving(true);
+        try {
+          // A flush can leave a retry queued. Never move the last save away
+          // from an outstanding edit, or follow a replacement to a new file.
+          await runtime.flush();
+          if (editor.isDestroyed || runtime.session.active?.() === false) return;
+          if (
+            !runtime.online ||
+            runtime.readOnly ||
+            runtime.trashed ||
+            runtime.state !== "saved" ||
+            runtime.hasUnsentChanges ||
+            runtime.conflict ||
+            runtime.accessConflict ||
+            runtime.refused ||
+            runtime.stored?.url !== url ||
+            runtime.stored.data?.instanceId !== data?.instanceId
+          ) {
+            toast.error("Check that your changes are saved before deleting this document.");
+            return;
+          }
+          const document = { url, title: runtime.title, instanceId: data?.instanceId };
+          const moved = await trashDocumentsWithUndo([document], runtime.session, (restored) => {
+            const back = restored.get(url);
+            if (back) router.push(`/docs/d/${encodeRef(back)}`);
+          });
+          if (!moved.length) return;
+          if (starred.includes(url)) toggle(url);
+          if (!editor.isDestroyed) router.push("/docs");
+        } finally {
+          setMoving(false);
+        }
       });
     },
     help: () => setHelp(true),
@@ -823,7 +848,8 @@ function HydratedEditor({
     const action = actions.find((candidate) => candidate.label === label);
     return action && <ToolButton key={label} action={action} mac={mac} />;
   };
-  const { online, readOnly } = runtime;
+  const { online } = runtime;
+  const readOnly = runtime.readOnly || moving;
   const draft = !runtime.stored;
   const versionReason = versionDisabledReason(!draft, readOnly, online);
   const menubar = useMemo(
@@ -979,7 +1005,7 @@ function HydratedEditor({
             </span>
             <InlineTitle
               title={title}
-              readOnly={runtime.readOnly || history}
+              readOnly={readOnly || history}
               inputRef={titleRef}
               stage={(value) => {
                 setTitle(value);
@@ -1029,12 +1055,16 @@ function HydratedEditor({
                 Why?
               </Button>
             )}
-            {!history && comments.controls}
-            {sharing.button}
+            <div className="docs-editing-controls" inert={moving}>
+              {!history && comments.controls}
+              {sharing.button}
+            </div>
           </>
         }
       >
-        {menubar}
+        <div className="docs-editing-controls" inert={moving}>
+          {menubar}
+        </div>
         {sharing.dialog}
         {importing && editor && (
           <ImportDialog
@@ -1113,11 +1143,13 @@ function HydratedEditor({
             </DialogContent>
           </Dialog>
         )}
-        {!readOnly && !history && toolbar}
-        {find && editor && !history && (
-          <FindBar editor={editor} close={() => setFind(false)} inputRef={findRef} />
-        )}
-        <div className="docs-writing-area">
+        <div className="docs-editing-controls" inert={moving}>
+          {!runtime.readOnly && !history && toolbar}
+          {find && editor && !history && (
+            <FindBar editor={editor} close={() => setFind(false)} inputRef={findRef} />
+          )}
+        </div>
+        <div className="docs-writing-area" inert={moving}>
           {outline && !history && (
             <aside className="docs-outline-pane" aria-label="Document outline pane">
               <OutlinePane
@@ -1155,6 +1187,7 @@ function HydratedEditor({
               setup={setup}
               pages={pageView.pages}
               open={history}
+              moving={moving}
               close={closeHistory}
               naming={namingVersion}
               closeNaming={closeNamingVersion}
@@ -1168,7 +1201,7 @@ function HydratedEditor({
                 <Footnotes
                   editor={editor}
                   document={runtime.doc}
-                  editable={!runtime.readOnly && !history}
+                  editable={!readOnly && !history}
                   suggesting={suggesting}
                   keys={noteKeys}
                   active={setNote}
@@ -1180,7 +1213,7 @@ function HydratedEditor({
           )}
           {!history && comments.sidebar}
         </div>
-        {editor && !runtime.readOnly && !history && (
+        {editor && !readOnly && !history && (
           <BubbleMenu
             editor={editor}
             updateDelay={160}
@@ -1231,10 +1264,10 @@ function HydratedEditor({
             image={opens.image}
           />
         )}
-        {editor && !runtime.readOnly && !history && (
+        {editor && !readOnly && !history && (
           <SuggestionPopover editor={editor} session={runtime.session} />
         )}
-        {editor && resolveAll !== null && !runtime.readOnly && !history && (
+        {editor && resolveAll !== null && !readOnly && !history && (
           <ResolveAllSuggestions
             editor={editor}
             accept={resolveAll}

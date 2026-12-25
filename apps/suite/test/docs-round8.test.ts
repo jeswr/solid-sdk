@@ -432,3 +432,109 @@ it.each([
   } else await expect(creation).rejects.toThrow();
   expect((await http(occupied.url)).ok).toBe(true);
 });
+
+it.each([
+  ["April", "April", "April on the coast", "April"],
+  ["April", "April", "Trip details", "Holiday plan"],
+  ["散歩", "散歩", "春の散歩", "散歩"],
+])("uses one address for the first save of %s after the reply is lost and writing continues (%s to %s)", async (title, first, later, renamed) => {
+  const { pod, session, client } = await fixture();
+  const http = session.fetch;
+  const before = new Set(pod.snapshot().resources.map(([url]) => url));
+  let firstUrl: string | undefined;
+  vi.spyOn(session, "fetch").mockImplementation(async (input, init) => {
+    const result = await http(input, init);
+    if (
+      !firstUrl &&
+      /\/docs\/[^/]+\.ttl$/.test(String(input)) &&
+      init?.method === "PUT" &&
+      result.ok
+    ) {
+      firstUrl = String(input);
+      throw TypeError("Interrupted");
+    }
+    return result;
+  });
+  const original = client("first-address");
+  await original.open();
+  original.title = title;
+  edit(original, json(first));
+  await original.flush();
+  expect(firstUrl).toBeTruthy();
+  expect(original.state).toBe("retrying");
+  original.online = false;
+  if (title !== renamed) original.stageTitle(renamed);
+  edit(original, json(later));
+  await original.destroy();
+  const reopened = client(original.draftId);
+  await reopened.open();
+  await reopened.reconnect();
+  expect(reopened.stored?.url).toBe(firstUrl);
+  expect(reopened.state).toBe("saved");
+  expect(reopened.stored?.data.title).toBe(renamed);
+  expect(await replay(reopened.stored as StoredDocument, session)).toEqual(json(later));
+  const same = pod.snapshot().resources.filter(([url]) => !before.has(url));
+  expect(same.filter(([url]) => /\/docs\/[^/]+\.ttl$/.test(url))).toHaveLength(1);
+});
+
+it("finds the exact reserved address after a lost reply even when an earlier name becomes free", async () => {
+  const { pod, session, client } = await fixture();
+  const folder = `${session.storageUrl}docs/field-notes/`;
+  await session.fetch(folder, { method: "PUT" });
+  const http = session.fetch;
+  const url = `${session.storageUrl}docs/field-notes-2.ttl`;
+  let lost = false;
+  vi.spyOn(session, "fetch").mockImplementation(async (input, init) => {
+    const result = await http(input, init);
+    if (!lost && String(input) === url && init?.method === "PUT" && result.ok) {
+      lost = true;
+      throw TypeError("Interrupted");
+    }
+    return result;
+  });
+  const original = client("reserved-name");
+  await original.open();
+  original.title = "Field notes";
+  edit(original, json("Map of the district"));
+  await original.flush();
+  expect(lost).toBe(true);
+  expect(original.state).toBe("retrying");
+  original.online = false;
+  await original.destroy();
+  expect((await session.fetch(folder, { method: "DELETE" })).ok).toBe(true);
+  const resumed = client("reserved-name");
+  await resumed.open();
+  await resumed.reconnect();
+  expect(resumed.stored?.url).toBe(url);
+  expect(resumed.state).toBe("saved");
+  expect(
+    pod.snapshot().resources.filter(([path]) => /field-notes(?:-\d+)?\.ttl$/.test(path)),
+  ).toHaveLength(1);
+  expect(await replay(resumed.stored as StoredDocument, session)).toEqual(
+    json("Map of the district"),
+  );
+});
+
+it.each([
+  true,
+  false,
+])("closes an opened draft with its first save only while the account is active (%s)", async (active) => {
+  const { pod, session, client } = await fixture();
+  let signedIn = true;
+  const draft = client("closing-page", { ...session, active: () => signedIn });
+  await draft.open();
+  draft.title = "Guidebook";
+  edit(draft, json("At the station"));
+  signedIn = active;
+  const spy = vi.spyOn(draft.store, "create");
+  await draft.destroy();
+  expect(spy).toHaveBeenCalledTimes(active ? 1 : 0);
+  const copies = () =>
+    pod.snapshot().resources.filter(([url]) => /guidebook(?:-\d+)?\.ttl$/.test(url));
+  expect(copies()).toHaveLength(active ? 1 : 0);
+  const later = client("closing-page");
+  await later.open();
+  await later.reconnect();
+  expect(copies()).toHaveLength(1);
+  expect(await replay(later.stored as StoredDocument, session)).toEqual(json("At the station"));
+});

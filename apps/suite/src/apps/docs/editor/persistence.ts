@@ -68,10 +68,12 @@ import {
 import { AutomaticVersions } from "../lib/editor/versions";
 import {
   type BuildDocumentInput,
+  type CreatePreparation,
   createDocsStore,
   type DocsStore,
   docContainerUrls,
   documentUpdateLocation,
+  isDirectChild,
   ResourceReadError,
   ResourceWriteError,
   type StoredDocument,
@@ -1041,6 +1043,7 @@ export class DocumentPersistence {
           this.draftDefaults?.folder &&
           (await this.local.get("startFolder")) === undefined
         ) {
+          await this.local.set("startStorage", this.session.storageUrl);
           await this.local.set("startFolder", this.draftDefaults.folder);
           this.assertActive();
         }
@@ -1722,7 +1725,7 @@ export class DocumentPersistence {
       this.notify();
       return;
     }
-    if (!this.online || held || this.keeping) return;
+    if (!this.online || held || this.keeping || this.session.active?.() === false) return;
     if (this.tail) return this.tail;
     if (this.invalidVersion === this.version) return;
     const write = () => this.write(0, need === "picture");
@@ -1735,6 +1738,51 @@ export class DocumentPersistence {
     });
     return this.tail;
   }
+  /** Keep the exact address before the first PUT. The next attempt may have a
+   * different title, a different first line or a different choice of free names.
+   * Only a matching document identity can acknowledge the earlier write. */
+  private async createDraft(input: BuildDocumentInput) {
+    const address = await this.metadata<string>("allocatedUrl");
+    if (address && input.instanceId && isDirectChild(address, this.store.container)) {
+      try {
+        const saved = await this.store.read(address);
+        if (saved?.data.instanceId === input.instanceId) {
+          if (saved.readOnly) throw new ResourceWriteError(address, 403);
+          return saved;
+        }
+      } catch (error) {
+        if (!(error instanceof RdfFetchError && error.status === 404)) throw error;
+      }
+    }
+    const generation = this.mirrorGeneration;
+    const preparation: CreatePreparation = {
+      prepare: async () => {
+        // Closing an opened editor still drains the active account's pending save.
+        if (this.session.active?.() === false)
+          throw new DOMException("Account closed", "AbortError");
+        const reserved = preparation.reservation;
+        if (this.local && reserved) {
+          const kept = await this.withMirror((mirror) =>
+            updateMirrorMetadata(
+              mirror,
+              () => ({ allocatedUrl: JSON.stringify(reserved.url) }),
+              () => generation === this.mirrorGeneration,
+            ),
+          );
+          if (!kept) throw new Error("The draft changed while reserving its address");
+        }
+        if (this.session.active?.() === false)
+          throw new DOMException("Account closed", "AbortError");
+        return {
+          body: input.body ?? "",
+          format: input.format ?? "text/html",
+          wordCount: input.wordCount,
+        };
+      },
+    };
+    return this.store.create(input, this.fileName(input.title), preparation);
+  }
+
   /** The title may still be behind its line; the file is named after what the line says now. */
   private fileName(title: string): string {
     try {
@@ -1829,7 +1877,7 @@ export class DocumentPersistence {
               );
             }
             const creating = await this.metadata<StoredDocument>("creating");
-            this.stored = creating ?? (await this.store.create(allocation, this.fileName(title)));
+            this.stored = creating ?? (await this.createDraft(allocation));
             if (!creating) await this.recordTitleSave(this.stored, writtenTitle, titleSequence);
             this.creation = "creating";
             if (creating) {

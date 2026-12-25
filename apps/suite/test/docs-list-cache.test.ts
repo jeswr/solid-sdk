@@ -59,6 +59,24 @@ async function fixture(count: number) {
   return { store, http, read, rename, most: () => most };
 }
 
+it("keeps the identity of the document chosen from the list", async () => {
+  const { store, http } = await fixture(1);
+  const url = `${ROOT}docs/d0.ttl`;
+  const instanceId = crypto.randomUUID();
+  await http(url, {
+    method: "PUT",
+    headers: { "content-type": "text/turtle" },
+    body: await serializeTurtle(buildDocument(url, { title: "Plan", instanceId })),
+  });
+  const entries = await store.list();
+  expect(entries[0]?.instanceId).toBe(instanceId);
+  keepListed(account, entries);
+  expect(readListed(account)?.[0]?.instanceId).toBe(instanceId);
+  const key = Object.keys(localStorage).find((name) => name.startsWith(DOCS_LIST_PREFIX)) as string;
+  localStorage.setItem(key, JSON.stringify([{ ...entries[0], instanceId: [] }]));
+  expect(readListed(account)).toBeUndefined();
+});
+
 it("reads several documents at once, and only those that changed the next time", async () => {
   const { store, http, read, rename, most } = await fixture(20);
   vi.setSystemTime(NOW + 60_000);

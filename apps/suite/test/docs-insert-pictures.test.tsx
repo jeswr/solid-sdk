@@ -247,6 +247,8 @@ it("offers a direct Tab from writing to the description and returns there after 
   expect(fireEvent.keyDown(editor.view.dom, { key: "Tab", keyCode: 9 })).toBe(false);
   const describe = () => screen.getByLabelText(/Describe this picture/);
   expect(document.activeElement).toBe(describe());
+  expect(screen.getByRole("status").textContent).toContain("Press Enter to save");
+  expect(screen.getByRole("status").textContent).not.toContain("keep typing to skip");
   fireEvent.change(describe(), { target: { value: "A bright day" } });
   fireEvent.submit(describe().closest("form") as HTMLFormElement);
   expect(asked()?.textContent).toContain("Picture 2 of 2");

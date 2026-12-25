@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
 // AUTHORED-BY Claude Opus 5.6
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import Collaboration from "@tiptap/extension-collaboration";
 import { Editor, type JSONContent } from "@tiptap/react";
 import { yUndoPluginKey } from "@tiptap/y-tiptap";
+import { createElement } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { applyUpdate, Doc, encodeStateAsUpdate, encodeStateVector } from "yjs";
+import { Footnotes } from "../src/apps/docs/components/footnotes";
 import { baseExtensions, editorExtensions } from "../src/apps/docs/editor/extensions";
 import {
   copiedText,
@@ -29,7 +32,8 @@ import { resolveSuggestions, suggestionKey } from "../src/apps/docs/lib/editor/s
 vi.stubGlobal("ClipboardEvent", class extends Event {});
 const cleanups: (() => void)[] = [];
 afterEach(() => {
-  for (const cleanup of cleanups.splice(0).reverse()) cleanup();
+  cleanup();
+  for (const dispose of cleanups.splice(0).reverse()) dispose();
 });
 function shared(content?: string, doc = new Doc()) {
   const editor = new Editor({ extensions: editorExtensions(doc, fetch) });
@@ -349,4 +353,58 @@ it("a document that isn't shared shows signs with their numbers only", () => {
   expect(editor.view.dom.querySelector("a")?.getAttribute("href")).toBe("https://example.org/");
   expect(insertFootnote(editor)).toBe(false);
   expect(footnotesOf(editor.getJSON())).toEqual({});
+});
+
+function writingNote() {
+  const page = shared("<p>Map</p>");
+  const id = add(page, 4, "First line");
+  const peer = older();
+  pass(page.doc, peer.doc);
+  let current: Editor | undefined;
+  render(
+    createElement(Footnotes, {
+      editor: page.editor,
+      document: page.doc,
+      editable: true,
+      active: (note) => {
+        current = note;
+      },
+    }),
+  );
+  act(() => {
+    footnoteStorage(page.editor).open?.(id, { type: true });
+  });
+  const noteEditor = current as Editor | undefined;
+  if (!noteEditor) throw new Error("The footnote takes focus");
+  return { page, peer, id, noteEditor };
+}
+it("offers the writer their text when another tab removes the reference during entry", async () => {
+  const { page, peer, id, noteEditor } = writingNote();
+  act(() => {
+    noteEditor.commands.insertContent(" and more");
+  });
+  expect(readNote(page.doc, id)?.map(jsonWords)).toEqual(["First line and more"]);
+  peer.editor.commands.deleteRange({ from: 4, to: 5 });
+  act(() => pass(peer.doc, page.doc));
+  expect(signs(page.editor)).toHaveLength(0);
+  const removed = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Removed footnote" });
+  expect(removed.readOnly).toBe(true);
+  expect(removed.value).toBe("First line and more");
+  expect(screen.getByRole("dialog", { name: "Footnote removed" })).toBeTruthy();
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Copy text" }));
+  });
+  expect(document.activeElement).toBe(removed);
+  expect(removed.selectionStart).toBe(0);
+  expect(removed.selectionEnd).toBe(removed.value.length);
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(signs(page.editor)).toHaveLength(0);
+});
+it("keeps a removed footnote out of view if the reader only visited it", () => {
+  const { page, peer } = writingNote();
+  peer.editor.commands.deleteRange({ from: 4, to: 5 });
+  act(() => pass(peer.doc, page.doc));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByRole("textbox")).toBeNull();
 });

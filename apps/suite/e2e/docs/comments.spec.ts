@@ -213,3 +213,58 @@ test("keeps the draft and the updated comment separate across two tabs", async (
   await expect(saved).toBeHidden();
   await second.close();
 });
+
+test("closing a tab keeps the unsent words on this device for review", async ({
+  page,
+  context,
+}, info) => {
+  await page.goto("/docs/new");
+  const body = page.getByRole("textbox", { name: "Document body", exact: true });
+  await body.fill("Bring the maps on Friday");
+  await expect(page).toHaveURL(/\/docs\/d\//);
+  const where = page.url();
+  await body.focus();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.press("Control+Shift+ArrowLeft");
+  await page.keyboard.press("Control+Alt+m");
+  const field = page.getByRole("textbox", { name: "Add comment", exact: true });
+  await field.fill("Can we check the time?");
+  await expect
+    .poll(() =>
+      page.evaluate(async () => {
+        const info = (await indexedDB.databases()).find(({ name }) =>
+          name?.startsWith("suite.docs.comments:"),
+        );
+        if (!info?.name) return 0;
+        const name = info.name;
+        return new Promise<number>((resolve, reject) => {
+          const db = indexedDB.open(name);
+          db.onsuccess = () => {
+            const rows = db.result.transaction("items", "readonly").objectStore("items").count();
+            rows.onsuccess = () => resolve(rows.result);
+            rows.onerror = () => reject(rows.error);
+            db.result.close();
+          };
+          db.onerror = () => reject(db.error);
+        });
+      }),
+    )
+    .toBe(1);
+  await page.close();
+  const returned = await context.newPage();
+  await returned.goto(where);
+  await returned.getByRole("button", { name: "Comments, 0 open", exact: true }).click();
+  const kept = returned.getByRole("textbox", { name: "Saved comment", exact: true });
+  await expect(kept).toHaveValue("Can we check the time?");
+  await expect(kept).toHaveAttribute("readonly", "");
+  await returned.screenshot({
+    path: `e2e/screenshots/docs-saved-comment-${info.project.name}.png`,
+  });
+  await returned.getByRole("button", { name: "Discard draft", exact: true }).click();
+  await returned.getByRole("button", { name: "Discard permanently", exact: true }).click();
+  await expect(kept).toBeHidden();
+  await returned.reload();
+  await returned.getByRole("button", { name: "Comments, 0 open", exact: true }).click();
+  await expect(returned.getByRole("heading", { name: "Comments", exact: true })).toBeVisible();
+  await expect(kept).toBeHidden();
+});

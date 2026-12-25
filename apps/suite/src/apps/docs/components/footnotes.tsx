@@ -1,9 +1,19 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { IconButton, toast } from "@jeswr/suite-ui";
+import {
+  Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogTitle,
+  IconButton,
+  Textarea,
+  toast,
+} from "@jeswr/suite-ui";
 import { DOMSerializer } from "@tiptap/pm/model";
-import { Editor, Extension } from "@tiptap/react";
-import { ySyncPlugin } from "@tiptap/y-tiptap";
+import { Editor, type EditorEvents, Extension } from "@tiptap/react";
+import { ySyncPlugin, ySyncPluginKey } from "@tiptap/y-tiptap";
 import { CornerUpLeft } from "lucide-react";
 import {
   type MouseEvent,
@@ -17,6 +27,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { type Doc, XmlFragment } from "yjs";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import type { EditorAction } from "../editor/actions";
 import { CLEAR_OF_BAR } from "../editor/bar-cover";
 import { focusDocument } from "../editor/focus";
@@ -146,6 +157,57 @@ const drawn = (doc: Doc, id: string): Node =>
     noteSchema.nodeFromJSON(noteDocument(readNote(doc, id) ?? EMPTY_NOTE)).content,
   );
 
+/** A remote deletion should neither put the sign back nor strand the writer's
+ * last line. The text stays in this editor until the writer closes the dialog. */
+function RemovedNote({ text, close, editor }: { text: string; close: () => void; editor: Editor }) {
+  const field = useRef<HTMLTextAreaElement>(null);
+  const [status, setStatus] = useState("");
+  useEffect(() => warnBeforeLeaving(), []);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setStatus("Text copied");
+    } catch {
+      field.current?.focus();
+      field.current?.select();
+      setStatus("Copy the selected text.");
+    }
+  };
+  return (
+    <Dialog open onOpenChange={(open) => !open && close()}>
+      <DialogContent
+        className="docs-removed-footnote"
+        onPointerDownOutside={(event) => event.preventDefault()}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          focusDocument(editor);
+        }}
+      >
+        <DialogTitle>Footnote removed</DialogTitle>
+        <DialogDescription>
+          The reference was removed while you were writing. Copy your text before closing.
+        </DialogDescription>
+        <Textarea
+          aria-label="Removed footnote"
+          ref={field}
+          readOnly
+          value={text}
+          onFocus={(event) => event.currentTarget.select()}
+        />
+        {status && <p role="status">{status}</p>}
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={close}>
+            Done
+          </Button>
+          <Button type="button" onClick={() => void copy()}>
+            Copy text
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 /** The notes of the document under a thin line, in the order of their signs. */
 export function Footnotes({
   editor,
@@ -167,6 +229,8 @@ export function Footnotes({
   const [, redraw] = useReducer((count: number) => count + 1, 0);
   const [live, setLive] = useState<ReadonlySet<string>>(new Set());
   const notes = useRef(new Map<string, Editor>());
+  const writing = useRef<{ id: string; text: string } | undefined>(undefined);
+  const [removed, setRemoved] = useState("");
   const list = useRef<HTMLOListElement>(null);
   /** The note to go to once it is on the page. */
   const wanted = useRef<{ id: string; type: boolean } | undefined>(undefined);
@@ -176,8 +240,21 @@ export function Footnotes({
   const numbers = footnoteNumbers(ids);
   useEffect(() => {
     let known = "";
-    const moved = () => {
-      const now = (footnoteKey.getState(editor.state)?.signs ?? []).map(({ id }) => id).join();
+    const moved = (event?: EditorEvents["transaction"]) => {
+      const signs = footnoteKey.getState(editor.state)?.signs ?? [];
+      const draft = writing.current;
+      if (draft && !signs.some((sign) => sign.id === draft.id)) {
+        const remote = event?.transaction.getMeta(ySyncPluginKey);
+        if (
+          draft.id === focused.current &&
+          draft.text.trim() &&
+          remote?.isChangeOrigin &&
+          !remote.isUndoRedoOperation
+        )
+          setRemoved(draft.text);
+        writing.current = undefined;
+      }
+      const now = signs.map(({ id }) => id).join();
       if (now !== known) redraw();
       known = now;
     };
@@ -191,8 +268,13 @@ export function Footnotes({
     };
   }, [editor, doc]);
   const ready = useCallback((id: string, note: Editor | undefined) => {
-    if (note) notes.current.set(id, note);
-    else notes.current.delete(id);
+    if (note) {
+      notes.current.set(id, note);
+      note.on("update", ({ transaction }) => {
+        if (!transaction.getMeta(ySyncPluginKey)?.isChangeOrigin)
+          writing.current = { id, text: note.getText({ blockSeparator: "\n" }) };
+      });
+    } else notes.current.delete(id);
   }, []);
   /** In suggesting mode a note belongs to its sign: only one that is suggested can be written. */
   const writable = (id: string) => {
@@ -248,90 +330,99 @@ export function Footnotes({
     // Undo, or somebody else, took the note that was being written: go on in the text.
     if (focused.current && !present.includes(focused.current)) {
       focused.current = undefined;
-      if (document.activeElement === document.body) focusDocument(editor);
+      if (!removed && document.activeElement === document.body) focusDocument(editor);
     }
-  }, [shown, editor]);
-  if (!ids.length) return null;
+  }, [shown, editor, removed]);
+  const recovery = removed ? (
+    <RemovedNote text={removed} close={() => setRemoved("")} editor={editor} />
+  ) : null;
+  if (!ids.length) return recovery;
   return (
-    <section className="docs-footnotes" role="doc-endnotes" aria-label="Footnotes">
-      <ol ref={list}>
-        {ids.map((id) => {
-          const number = numbers.get(id) as number;
-          const shared = footnoteMap(doc).get(id);
-          const open = writable(id);
-          return (
-            <li
-              key={id}
-              data-note={id}
-              onFocus={() => {
-                focused.current = id;
-              }}
-              onBlur={(event) => {
-                // Taking the note away has no next place; leaving it has.
-                if (event.relatedTarget) focused.current = undefined;
-              }}
-            >
-              <button
-                type="button"
-                className="docs-footnote-number"
-                aria-label={`Footnote ${number}: back to the text`}
-                title="Back to the text"
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => {
-                  goToSign(editor, id);
-                  if (!editable) focusDocument(editor, { scrollIntoView: false });
+    <>
+      {recovery}
+      <section className="docs-footnotes" role="doc-endnotes" aria-label="Footnotes">
+        <ol ref={list}>
+          {ids.map((id) => {
+            const number = numbers.get(id) as number;
+            const shared = footnoteMap(doc).get(id);
+            const open = writable(id);
+            return (
+              <li
+                key={id}
+                data-note={id}
+                onFocus={() => {
+                  focused.current = id;
+                }}
+                onBlur={(event) => {
+                  // Taking the note away has no next place; leaving it has.
+                  if (event.relatedTarget) {
+                    focused.current = undefined;
+                    writing.current = undefined;
+                  }
                 }}
               >
-                {number}
-              </button>
-              {live.has(id) && shared instanceof XmlFragment ? (
-                <LiveNote
-                  document={doc}
-                  shared={shared}
-                  id={id}
-                  number={number}
-                  editable={open}
-                  main={editor}
-                  keys={keys}
-                  active={active}
-                  ready={ready}
-                />
-              ) : (
-                <div
-                  className="docs-footnote-text"
-                  {...(open
-                    ? {
-                        role: "textbox",
-                        "aria-multiline": "true",
-                        "aria-label": `Footnote ${number}`,
-                        tabIndex: 0,
-                        onPointerEnter: (event: PointerEvent) => {
-                          if (event.pointerType === "mouse" && shared) wake(id);
-                        },
-                        onClick: (event: MouseEvent) => {
-                          event.preventDefault();
-                          wake(id, { left: event.clientX, top: event.clientY });
-                        },
-                        onFocus: () => {
-                          // A finger's tap focuses first; its click says where.
-                          if (!list.current?.matches(":active")) wake(id, "end");
-                        },
-                      }
-                    : {
-                        onClick: () => {
-                          if (suggesting && editable)
-                            toast.info("Switch to Editing to change a footnote.");
-                        },
-                      })}
+                <button
+                  type="button"
+                  className="docs-footnote-number"
+                  aria-label={`Footnote ${number}: back to the text`}
+                  title="Back to the text"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => {
+                    goToSign(editor, id);
+                    if (!editable) focusDocument(editor, { scrollIntoView: false });
+                  }}
                 >
-                  <StillNote content={drawn(doc, id)} />
-                </div>
-              )}
-            </li>
-          );
-        })}
-      </ol>
-    </section>
+                  {number}
+                </button>
+                {live.has(id) && shared instanceof XmlFragment ? (
+                  <LiveNote
+                    document={doc}
+                    shared={shared}
+                    id={id}
+                    number={number}
+                    editable={open}
+                    main={editor}
+                    keys={keys}
+                    active={active}
+                    ready={ready}
+                  />
+                ) : (
+                  <div
+                    className="docs-footnote-text"
+                    {...(open
+                      ? {
+                          role: "textbox",
+                          "aria-multiline": "true",
+                          "aria-label": `Footnote ${number}`,
+                          tabIndex: 0,
+                          onPointerEnter: (event: PointerEvent) => {
+                            if (event.pointerType === "mouse" && shared) wake(id);
+                          },
+                          onClick: (event: MouseEvent) => {
+                            event.preventDefault();
+                            wake(id, { left: event.clientX, top: event.clientY });
+                          },
+                          onFocus: () => {
+                            // A finger's tap focuses first; its click says where.
+                            if (!list.current?.matches(":active")) wake(id, "end");
+                          },
+                        }
+                      : {
+                          onClick: () => {
+                            if (suggesting && editable)
+                              toast.info("Switch to Editing to change a footnote.");
+                          },
+                        })}
+                  >
+                    <StillNote content={drawn(doc, id)} />
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ol>
+      </section>
+    </>
   );
 }
 

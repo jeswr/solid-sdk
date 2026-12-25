@@ -46,6 +46,11 @@ test("landscape paper, margins and page numbers agree on screen and in print", a
   await expect(dialog.getByRole("alert")).toContainText("leave no room");
   await left.fill("abc");
   await expect(dialog.getByRole("alert")).toContainText("Type each margin as a number");
+  await expect(left).toHaveAttribute("aria-invalid", "true");
+  await expect(dialog.getByLabel(/^Top \(/)).not.toHaveAttribute("aria-invalid", "true");
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(left).toBeFocused();
+  await expect(left).toHaveAccessibleDescription(/Type each margin as a number/);
   await left.fill("1,25");
   await expect(dialog.getByRole("alert")).toHaveCount(0);
   await dialog.getByLabel("Header", { exact: true }).fill("Walking routes");
@@ -124,4 +129,87 @@ test("viewing a blank sheet and cancelling page setup keeps the document a draft
   await expect(dialog.getByRole("radio", { name: "Portrait" })).toBeChecked();
   await page.keyboard.press("Escape");
   await expect(page).toHaveURL(/\/docs\/new/);
+});
+
+test("page setup keeps Cancel and Save within reach when entering custom margins", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: page.viewportSize()?.width ?? 375, height: 640 });
+  await setup(page);
+  const dialog = layout(page);
+  await choose(page, dialog.getByRole("combobox", { name: "Margins" }), "Your own");
+  await choose(page, dialog.getByRole("combobox", { name: "Page numbers" }), "Bottom centre");
+  const save = dialog.getByRole("button", { name: "Save", exact: true });
+  const cancel = dialog.getByRole("button", { name: "Cancel", exact: true });
+  for (const label of ["Header", "Footer"]) {
+    await dialog.getByLabel(label, { exact: true }).fill("A line for this page");
+    await expect(save).toBeInViewport({ ratio: 1, timeout: 1200 });
+    await expect(cancel).toBeInViewport({ ratio: 1, timeout: 1200 });
+  }
+  await dialog.getByRole("combobox", { name: "Paper size" }).focus();
+  await expect(save).toBeInViewport({ ratio: 1, timeout: 1200 });
+  await expect(cancel).toBeInViewport({ ratio: 1, timeout: 1200 });
+  await cancel.click();
+  await expect(body(page)).toBeFocused();
+});
+
+test("flows text and a footnote across sheets without adding manual breaks", async ({
+  page,
+}, info) => {
+  await page.keyboard.insertText("Reading list");
+  await setup(page);
+  const dialog = layout(page);
+  await dialog.getByRole("combobox", { name: "Paper size" }).click();
+  await page.getByRole("option", { name: /^A5 / }).click();
+  await dialog.getByLabel("Header", { exact: true }).fill("This month");
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  if ((page.viewportSize()?.width ?? 0) < 768) await view(page, "Pages");
+  await body(page).press("Control+End");
+  for (let index = 1; index <= 40; index++) {
+    await page.keyboard.press("Enter");
+    await page.keyboard.insertText(`Chapter ${String(index).padStart(2, "0")}`);
+  }
+  await page.keyboard.press("Control+Alt+f");
+  const footnote = page.getByRole("textbox", { name: "Footnote 1", exact: true });
+  await expect(footnote).toBeFocused();
+  await page.keyboard.insertText("For next time");
+  await expect(footnote).toBeInViewport({ ratio: 1 });
+  const sheets = page.locator(".docs-sheet");
+  await expect.poll(() => sheets.count()).toBeGreaterThan(1);
+  const count = await sheets.count();
+  await expect(sheets.last()).toContainText("This month");
+  await expect(page.locator(".docs-page-count")).toContainText(`Page ${count} of ${count}`);
+  const spans = await sheets.evaluateAll((rows) =>
+    rows.map((sheet) => {
+      const { top, bottom } = sheet.getBoundingClientRect();
+      return { top, bottom };
+    }),
+  );
+  const lines = body(page).locator("p");
+  await expect(lines).toHaveCount(41);
+  const boxes = await lines.evaluateAll((rows) =>
+    rows.map((row) => {
+      const { top, bottom } = row.getBoundingClientRect();
+      return { top, bottom };
+    }),
+  );
+  for (const line of boxes)
+    expect(spans.some((sheet) => sheet.top < line.top && sheet.bottom > line.bottom)).toBe(true);
+  const last = await footnote.boundingBox();
+  const sheet = spans.at(-1);
+  if (!sheet || !last) throw Error("The note belongs on a sheet");
+  expect(last.y).toBeGreaterThan(sheet.top);
+  expect(last.y + last.height).toBeLessThan(sheet.bottom);
+  await page.screenshot({ path: `e2e/screenshots/docs-flow-${info.project.name}.png` });
+  const printed = pdfPages(await page.pdf({ preferCSSPageSize: true }));
+  expect(printed.length).toBeGreaterThan(1);
+  for (const paper of printed) expect(paper).toContain("This month");
+  expect(printed.join(" ")).toMatch(/Reading list.*Chapter 01.*Chapter 40.*For next time/);
+  await page.keyboard.press("Escape");
+  await expect(body(page)).toBeFocused();
+  await expect(page.locator(".docs-save")).toContainText("Saved to your pod", { timeout: 15_000 });
+  await page.reload();
+  await expect(footnote).toHaveText("For next time");
+  await expect(sheets).toHaveCount(count);
+  await expect(body(page).locator(".docs-page-break")).toHaveCount(0);
 });

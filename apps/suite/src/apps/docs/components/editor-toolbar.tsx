@@ -348,7 +348,7 @@ export function EditorToolbar({
     overflow: (
       <DropdownMenuSub>
         <DropdownMenuSubTrigger>Zoom</DropdownMenuSubTrigger>
-        <DropdownMenuSubContent>
+        <DropdownMenuSubContent className="docs-editor-menu">
           {ZOOMS.map((value) => (
             <DropdownMenuItem key={value} onSelect={choose(() => setZoom(value))}>
               {value}%
@@ -366,7 +366,7 @@ export function EditorToolbar({
     overflow: (
       <DropdownMenuSub>
         <DropdownMenuSubTrigger>Paragraph style</DropdownMenuSubTrigger>
-        <DropdownMenuSubContent>
+        <DropdownMenuSubContent className="docs-editor-menu">
           {actions
             .filter((action) =>
               [
@@ -391,7 +391,7 @@ export function EditorToolbar({
     overflow: (
       <DropdownMenuSub>
         <DropdownMenuSubTrigger>Font family</DropdownMenuSubTrigger>
-        <DropdownMenuSubContent>
+        <DropdownMenuSubContent className="docs-editor-menu">
           {FONT_FAMILIES.map((font) => (
             <DropdownMenuItem
               key={font.value}
@@ -409,12 +409,12 @@ export function EditorToolbar({
   groups.push({
     label: "Font size",
     section: "size",
-    width: 100,
+    width: touch ? 134 : 114,
     control: <FontSizeControl editor={editor} />,
     overflow: (
       <DropdownMenuSub>
         <DropdownMenuSubTrigger>Font size</DropdownMenuSubTrigger>
-        <DropdownMenuSubContent>
+        <DropdownMenuSubContent className="docs-editor-menu">
           <div className="docs-size-menu">
             <FontSizeControl editor={editor} />
           </div>
@@ -481,7 +481,7 @@ export function EditorToolbar({
       overflow: (
         <DropdownMenuSub>
           <DropdownMenuSubTrigger>Table</DropdownMenuSubTrigger>
-          <DropdownMenuSubContent>{items}</DropdownMenuSubContent>
+          <DropdownMenuSubContent className="docs-editor-menu">{items}</DropdownMenuSubContent>
         </DropdownMenuSub>
       ),
     });
@@ -508,7 +508,9 @@ export function EditorToolbar({
     overflow: (
       <DropdownMenuSub>
         <DropdownMenuSubTrigger>Text alignment</DropdownMenuSubTrigger>
-        <DropdownMenuSubContent>{align.map(menuAction)}</DropdownMenuSubContent>
+        <DropdownMenuSubContent className="docs-editor-menu">
+          {align.map(menuAction)}
+        </DropdownMenuSubContent>
       </DropdownMenuSub>
     ),
   });
@@ -524,7 +526,7 @@ export function EditorToolbar({
     overflow: (
       <DropdownMenuSub>
         <DropdownMenuSubTrigger>Line and paragraph spacing</DropdownMenuSubTrigger>
-        <DropdownMenuSubContent>
+        <DropdownMenuSubContent className="docs-editor-menu">
           <SpacingItems editor={editor} choose={choose} />
         </DropdownMenuSubContent>
       </DropdownMenuSub>
@@ -629,7 +631,7 @@ export function EditorToolbar({
           </IconButton>
         </DropdownMenuTrigger>
         <DropdownMenuContent
-          align="end"
+          align={compact ? "start" : "end"}
           className="docs-more-menu docs-editor-menu"
           onCloseAutoFocus={afterClose}
         >

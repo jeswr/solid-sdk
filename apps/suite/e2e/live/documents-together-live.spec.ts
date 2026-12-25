@@ -142,3 +142,26 @@ test("commenting access keeps the text read-only", async () => {
   await expect(body(page)).toHaveText("Please check this line");
   await expect(body(reader)).toHaveAttribute("contenteditable", "false");
 });
+
+test("two writers keep the same footnotes in reading order after reopening", async () => {
+  const { page, theirs } = await together("Meeting notes", "The morning session");
+  const notes = (tab: Page) => tab.getByRole("textbox", { name: /^Footnote \d+$/ });
+  // Start from opposite ends. Each writer may still be seeing a page with no signs at all.
+  const write = async (tab: Page, edge: "Home" | "End", text: string) => {
+    await body(tab).press(`ControlOrMeta+${edge}`);
+    await tab.keyboard.press("Control+Alt+f");
+    await expect(tab.locator('.docs-footnotes [role="textbox"]:focus')).toBeVisible();
+    await tab.keyboard.insertText(text);
+    await tab.keyboard.press("Escape");
+    await expect(body(tab)).toBeFocused();
+  };
+  await Promise.all([write(page, "End", "Last bus"), write(theirs, "Home", "First train")]);
+  const togetherAgain = async (tab: Page) => {
+    await expect(notes(tab)).toHaveText(["First train", "Last bus"], { timeout: 30_000 });
+    await expect(body(tab).locator('[role="doc-noteref"]')).toHaveCount(2);
+    await expect(body(tab)).toContainText("The morning session");
+  };
+  await Promise.all([togetherAgain(page), togetherAgain(theirs)]);
+  await Promise.all([page.reload(), theirs.reload()]);
+  await Promise.all([togetherAgain(page), togetherAgain(theirs)]);
+});

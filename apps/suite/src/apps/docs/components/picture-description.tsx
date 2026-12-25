@@ -30,6 +30,7 @@ export function PictureDescription({
   const card = useRef<HTMLFormElement>(null);
   const returnToInput = useRef(false);
   const [alt, setAlt] = useState("");
+  const [describing, setDescribing] = useState(false);
   const [decorative, setDecorative] = useState(false);
   const [preview, setPreview] = useState<string>();
   const { src, file } = pictures[index] as UndescribedPicture;
@@ -170,6 +171,8 @@ export function PictureDescription({
             disabled={decorative}
             aria-describedby={`${id}-later`}
             value={alt}
+            onFocus={() => setDescribing(true)}
+            onBlur={() => setDescribing(false)}
             onChange={(event) => setAlt(event.target.value)}
           />
           <label className="docs-checkbox">
@@ -181,8 +184,9 @@ export function PictureDescription({
             Decorative
           </label>
           <p id={`${id}-later`} role="status" className="docs-form-note">
-            Press Tab to add a description or keep typing to skip. You can add it later with Alt
-            text.
+            {describing
+              ? "Press Enter to save or Escape to skip. You can change the description later with Alt text."
+              : "Press Tab to add a description or keep typing to skip. You can add it later with Alt text."}
           </p>
           <div className="docs-picture-question-actions">
             <Button type="button" variant="ghost" onClick={next}>

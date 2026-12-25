@@ -25,8 +25,11 @@ function marginText(value: unknown): string {
   if (typeof value !== "string") return "";
   return value.replace(/\s+/gu, " ").trim().slice(0, MAX_MARGIN_TEXT).trim();
 }
+export const MAX_MARGIN_MM = 500;
 const marginLength = (value: unknown) =>
-  typeof value === "number" && value >= 0 && value <= 500 ? millimetres(value) : NORMAL_MARGIN;
+  typeof value === "number" && value >= 0 && value <= MAX_MARGIN_MM
+    ? millimetres(value)
+    : NORMAL_MARGIN;
 /** Only what Docs understands: the settings may come from a file, or from a later version. */
 export function pageSetup(value: unknown): PageSetup {
   const given = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;

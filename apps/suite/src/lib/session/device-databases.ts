@@ -65,6 +65,7 @@ export const DEVICE_DATABASES: readonly DatabaseEntry[] = [
   { prefix: "suite.photos.library:", holds: "document", as: "copy", read: webIdFirst },
   // Songs kept to play without a connection, with a copy of Music's documents.
   { prefix: "suite.music.downloads:", holds: "document", as: "copy", read: webIdFirst },
+  { prefix: "suite.docs.comments:", holds: "queue", as: "edits", read: webIdFirst },
   { prefix: "suite.docs.pictures:", holds: "queue", as: "edits", read: webIdFirst },
   { prefix: "suite.docs.root:", holds: "document", as: "edits", read: webIdFirst },
   { prefix: "suite.docs.draft:", holds: "document", as: "edits", read: webIdFirst },
@@ -154,6 +155,14 @@ async function opened<T>(
   } finally {
     db.close();
   }
+}
+
+/** Inspect a mirror without replaying a document's entire edit history. */
+export async function mirrorFields(name: string, fields: string[]): Promise<unknown[]> {
+  return opened(indexedDB, name, async (db) => {
+    const custom = db.transaction("custom", "readonly").objectStore("custom");
+    return Promise.all(fields.map((field) => settled(custom.get(field))));
+  });
 }
 
 const bytes = (value: unknown): Uint8Array | undefined =>
@@ -300,7 +309,7 @@ export async function settleCopies(
     if (!found || (owners && !owners.some((owner) => isOf(found.of, owner)))) continue;
     // A document's databases link to one another, so they are judged as one.
     const key =
-      found.entry.as === "copy"
+      found.entry.as === "copy" || found.entry.holds === "queue"
         ? name
         : JSON.stringify([found.entry.holds, found.of.webId ?? "", found.of.item]);
     const group = groups.get(key) ?? { ...found, names: [] };
