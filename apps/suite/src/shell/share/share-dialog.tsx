@@ -964,7 +964,16 @@ function SharingContent({
           open, so an Undo there could not be reached. Its own label keeps the two
           regions distinguishable. On phones it hangs below the title and stays at the top of the
           sheet as that scrolls, clear of the title, Close and Done. Elsewhere it stands above the buttons. */}
-      <div className={styles.toasts}>
+      {/* Leaving a toast gives focus back to where it was before (Sonner). Here that is Close, the
+          last control before the toasts, so Tab went round the two and never reached the rest. */}
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: Nothing to operate: it follows focus. */}
+      <div
+        className={styles.toasts}
+        onBlur={({ currentTarget, relatedTarget }) => {
+          if (relatedTarget instanceof HTMLElement && !currentTarget.contains(relatedTarget))
+            relatedTarget.focus();
+        }}
+      >
         <Toaster
           id={SHARE_TOASTER}
           containerAriaLabel="Sharing notifications"

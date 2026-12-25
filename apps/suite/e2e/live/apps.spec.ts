@@ -325,8 +325,10 @@ test("Docs keeps two documents with the same name apart", async ({ page }) => {
 
 // The second time, the folder of an earlier deletion is in the way of nothing.
 test("Docs brings a deleted document back, and lets it be deleted again", async ({ page }) => {
-  // The server moves the document's folders file by file, about a minute each way.
-  test.setTimeout(600_000);
+  // Drive moves the document's folders file by file, with its privacy checks around each one: over
+  // four minutes for the first deletion and its undoing on a busy runner. This is about the
+  // result; Drive's own tests count the requests.
+  test.setTimeout(900_000);
   await page.goto("/docs/new");
   await page.getByRole("textbox", { name: "Document title", exact: true }).fill("Bulb order");
   await page.getByRole("textbox", { name: "Document body" }).fill("Forty tulips");
@@ -341,7 +343,7 @@ test("Docs brings a deleted document back, and lets it be deleted again", async 
   };
   await remove();
   await page.getByRole("button", { name: "Undo", exact: true }).click();
-  await expect(row).toBeVisible({ timeout: 240_000 });
+  await expect(row).toBeVisible({ timeout: 420_000 });
   await settled(page);
   await row.click();
   await expect(page.getByRole("textbox", { name: "Document body" })).toContainText("Forty tulips");
@@ -410,6 +412,7 @@ test("Slides opens a PowerPoint file from Drive", async ({ page }) => {
 });
 
 test("Slides brings a deleted presentation back from Trash", async ({ page }) => {
+  test.setTimeout(240_000);
   await page.goto("/slides");
   await button(page, "Blank").click();
   const name = page.getByLabel("Presentation name", { exact: true });
@@ -425,7 +428,8 @@ test("Slides brings a deleted presentation back from Trash", async ({ page }) =>
   await settled(page);
   await page.goto("/drive/trash");
   await button(page, "Restore: Seed list").click();
-  await expect(page.getByText("Restored Seed list")).toBeVisible();
+  // Said once the server has moved it back: about as long as deleting took, 20 to 40 seconds.
+  await expect(page.getByText("Restored Seed list")).toBeVisible({ timeout: 120_000 });
   await reload(page, "/slides");
   await button(page, "Seed list").click();
   await expect(name).toHaveValue("Seed list");

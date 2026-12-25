@@ -11,17 +11,13 @@ on:
     paths:
       - "apps/extension/**"
       - "packages/solid-elements/**"
-      - "apps/suite/**"
+      # The extension's shape tests cover what Home writes.
+      - "apps/suite/src/apps/home/lib/**"
       - ".github/workflows/extension.yml"
-      - "pnpm-lock.yaml"
-  push:
-    branches: [main]
-    paths:
-      - "apps/extension/**"
-      - "packages/solid-elements/**"
-      - "apps/suite/**"
-      - ".github/workflows/extension.yml"
-      - "pnpm-lock.yaml"
+  # Every night, for what other changes break.
+  schedule:
+    - cron: "23 5 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read

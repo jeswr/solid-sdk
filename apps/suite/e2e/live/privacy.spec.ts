@@ -7,8 +7,8 @@ import { expect, openToEveryone, type SignedIn, settled, signedIn, test } from "
 test.describe.configure({ mode: "serial" });
 // These open a folder with a WAC rule and expect a folder's own rule to close it. On ACP the rules
 // of the folders above always add up, so an app cannot close it: pod-access refuses instead
-// (packages/pod-access/src/owner-only.test.ts, "rules above a CSS-dialect ACP pod").
-test.skip(/^acp/.test(process.env.SUITE_CSS_ACCESS ?? ""), "opens the pod with a WAC rule");
+// (packages/pod-access/src/owner-only.test.ts, "rules above a CSS-dialect ACP pod"), and
+// playwright.live.config.ts leaves this file out there.
 
 const mailbox = {
   name: "post.mbox",

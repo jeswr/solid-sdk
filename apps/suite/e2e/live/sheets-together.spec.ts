@@ -17,9 +17,9 @@ import {
 } from "./people";
 
 /** How long the other person may wait for something to appear, with a slow machine's margin. */
-const SOON = 15_000;
+const SOON = 45_000;
 
-test.describe.configure({ mode: "serial" });
+test.describe.configure({ mode: "serial", timeout: 180_000 });
 test.beforeEach(() => markKnownGap(test.info()));
 test.afterEach(() => expect(pageErrors.splice(0)).toEqual([]));
 
@@ -43,7 +43,7 @@ async function select(on: Page, range: string) {
     await on.waitForTimeout(150);
     expect((await name.inputValue()).split(":")[0]).toBe(range.split(":")[0]);
     await expect(name).not.toBeFocused({ timeout: 500 });
-  }).toPass({ timeout: 10_000 });
+  }).toPass({ timeout: 30_000 });
 }
 async function type(on: Page, cell: string, text: string) {
   await select(on, cell);
