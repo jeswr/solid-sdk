@@ -575,6 +575,55 @@ describe("a column that says debit or credit beside each amount", () => {
     );
     expect(found).toMatchObject({ kind: "bank", unclear: "Card" });
   });
+  it.each([
+    ["Pay,5.00,Direct Credit", false],
+    ["Gym,5.00,Direct Debit", true],
+  ])("is settled by %s for a month with both words", async (row, flip) => {
+    const first = `${typeHead}2026-07-01,${row}\n`;
+    const { mapping, sure } = columns(await read(first));
+    expect(sure).toBe(false);
+    await take(first, { ...mapping.options, ...(flip && { flip }) });
+    const next = await look(
+      `${typeHead}2026-08-01,Shop,6.00,Direct Debit\n2026-08-02,Pay,101.00,Direct Credit\n`,
+    );
+    // Turned round by hand, it stays so, as the words were read and then said to be wrong.
+    expect(next.amounts).toEqual(flip ? ["6", "-101"] : ["-6", "101"]);
+  });
+  it("is asked about again when the other word turns up in a file matched without it", async () => {
+    await take(`${typeHead}2026-07-01,Pay,5.00,Credit transfer\n2026-07-02,Fee,1.00,Fee\n`, {
+      columns: { date: 0, description: 1, amount: 2 },
+      unmarked: true,
+    });
+    expect(
+      await look(
+        `${typeHead}2026-08-01,Shop,6.00,Direct Debit\n2026-08-02,Pay,101.00,Credit transfer\n2026-08-03,Fee,1.00,Fee\n`,
+      ),
+    ).toMatchObject({ sure: false, unclear: "Type" });
+  });
+  it("is read under another name for the amounts, and below other lines", async () => {
+    const amountsOf = async (text: string) => {
+      const found = bank(await read(text));
+      const part = must(found.statement.parts[0]);
+      const rows = await previewPart(client, account, "GBP", part, found.options, []);
+      return { unclear: found.unclear, amounts: rows.map(({ row }) => row.amount) };
+    };
+    const rows = (out: string, into: string) =>
+      `2026-07-01,Shop,5.00,${out}\n2026-07-02,Pay,100.00,${into}\n`;
+    const right = ["-5", "100"];
+    expect(
+      await amountsOf(`Date,Description,Amount (GBP),Direction\n${rows("Debit", "Credit")}`),
+    ).toEqual({ unclear: undefined, amounts: right });
+    expect(
+      await amountsOf(
+        `Date,Description,Amount (GBP),Type\n${rows("Direct Debit", "Direct Credit")}`,
+      ),
+    ).toEqual({ unclear: "Type", amounts: right });
+    expect(
+      await amountsOf(
+        `Account 1234\nDate,Description,Amount,Direction\n${rows("Debit", "Credit")}`,
+      ),
+    ).toEqual({ unclear: undefined, amounts: right });
+  });
   it("isn't asked about again for a file that was started", async () => {
     const text = "Date,Description,Amount,Type\n2026-07-01,Shop,5.00,Debit\n";
     await take(text, { columns: { date: 0, description: 1, amount: 2, marker: 3 } });
@@ -583,6 +632,18 @@ describe("a column that says debit or credit beside each amount", () => {
         .sure,
     ).toBe(true);
   });
+});
+
+it("says when only signs tell which way money went in an account's first file", async () => {
+  const text = (month: string) =>
+    `Date,Description,Amount\n2026-${month}-01,Shop,5.00\n2026-${month}-02,Payment received,-100.00\n`;
+  expect((await read(text("07"))).bySign).toBe(true);
+  expect((await read(text("07").replace("Amount", "Amount (GBP)"))).bySign).toBe(true);
+  expect((await read("Date,Description,Debit,Credit\n2026-07-01,Shop,5.00,\n")).bySign).toBe(false);
+  await take(text("07"), { columns: { date: 0, description: 1, amount: 2 }, flip: true });
+  const next = await read(text("08"));
+  expect(next.bySign).toBeFalsy();
+  expect(columns(next).mapping.options.flip).toBe(true);
 });
 
 describe("a payee that was renamed after the import", () => {
