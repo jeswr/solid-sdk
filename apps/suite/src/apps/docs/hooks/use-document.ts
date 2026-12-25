@@ -56,6 +56,12 @@ export function useDocument(session: PodSession, resource: string | undefined) {
       if (current.current === next) render((n) => n + 1);
     };
     next.onCreated = (url) => {
+      // Started from a Drive folder, which shows it from now on.
+      const folder = new URL(window.location.href).searchParams.get("folder");
+      if (folder)
+        void import("../../drive/state/place-new").then(({ placeNewDocument }) =>
+          placeNewDocument(session, folder, url),
+        );
       if (current.current === next) router.replace(`/docs/d/${encodeRef(url)}`);
     };
     void next.open(resource, recovering).then(

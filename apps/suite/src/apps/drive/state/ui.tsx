@@ -49,7 +49,10 @@ import { DriveDeletePendingError } from "../lib/client/deletion";
 import { isOwnStorage } from "../lib/client/ownership";
 import { isCheckedTag } from "../lib/client/server-gaps";
 import { DriveOperationInProgressError, until } from "../lib/client/source-operations";
-import { documentApp, documentHref } from "../lib/documents/documents";
+import { documentApp, documentHref, documentNoun } from "../lib/documents/documents";
+import { type ManagedApp, managedBy } from "../lib/documents/rules";
+import { appOfDocument, placeDocument, readShortcut, subjectOf } from "../lib/documents/shortcuts";
+import { isShortcut } from "../lib/files/paths";
 import { foreignHrefFor, hrefFor } from "../lib/files/urls";
 import type { FolderColour } from "../lib/model/prefs";
 import {
@@ -99,6 +102,8 @@ export type DriveDialog =
   /** With a `name`, that name was typed in the listing and changes the file's type: ask. */
   | { kind: "rename"; item: DriveItem; name?: string }
   | { kind: "move"; items: DriveItem[] }
+  /** Choose a folder for a document that stays in its app: a shortcut goes there. */
+  | { kind: "place"; items: DriveItem[] }
   | { kind: "delete-source"; items: DriveItem[] }
   | {
       kind: "delete-forever" | "empty-trash";
@@ -677,6 +682,10 @@ export function useDriveActions() {
   const rules = useDriveRules();
 
   const starred = useMemo(() => new Set(prefs.starred), [prefs.starred]);
+  const isStarred = useCallback(
+    (item: DriveItem) => starred.has(item.target ?? item.url),
+    [starred],
+  );
 
   /** App-managed version history follows its file, or goes when the file goes (DRV-13). */
   const offerUndo = useOfferUndo();
@@ -707,6 +716,26 @@ export function useDriveActions() {
       // unasked, and nothing of the sender's written.
       const app = item.app ?? documentApp(item, session.storageUrl);
       const foreign = !isOwnStorage(item.url, session.storageUrl);
+      if (isShortcut(item.url) && !item.target) {
+        // It isn't known yet, or somebody else's. Drive's own page takes any other address, as
+        // carefully as a link that was pasted.
+        void readShortcut(client, item.url)
+          .catch(() => undefined)
+          .then((target) => {
+            if (!mayLeavePreview()) return;
+            const own = target && appOfDocument(target, session.storageUrl);
+            if (target && own) router.push(documentHref(own, target));
+            else
+              router.push(
+                foreignHrefFor(
+                  foreign && target && new URL(target).origin === new URL(item.url).origin
+                    ? { url: target, kind: target.endsWith("/") ? "folder" : "file" }
+                    : item,
+                ),
+              );
+          });
+        return;
+      }
       if ((item as { announced?: boolean }).announced || (foreign && app)) {
         if (!mayLeavePreview()) return;
         router.push(foreignHrefFor(item));
@@ -720,7 +749,7 @@ export function useDriveActions() {
       // Documents from other suite apps open in their editor, not the generic preview.
       if (app) {
         if (!mayLeavePreview()) return;
-        router.push(documentHref(app, item.url));
+        router.push(documentHref(app, item.target ?? item.url));
         return;
       }
       if (setPreview && process.env.NEXT_PUBLIC_SUITE_TARGET !== "native") {
@@ -735,7 +764,7 @@ export function useDriveActions() {
         });
       } else if (mayLeavePreview()) router.push(hrefFor(item));
     },
-    [router, session.storageUrl, mayLeavePreview],
+    [client, router, session.storageUrl, mayLeavePreview],
   );
 
   const download = useCallback(
@@ -794,13 +823,14 @@ export function useDriveActions() {
     (item: DriveItem) => {
       if (!rules.canShare(item)) toast(rules.whyNotShare(item));
       else if (navigator.onLine === false) toast(OFFLINE_REASON);
-      else openDialog({ kind: "share", item });
+      else openDialog({ kind: "share", item: subjectOf(item) });
     },
     [rules, openDialog],
   );
 
   const copyLink = useCallback(
-    async (item: DriveItem) => {
+    async (row: DriveItem) => {
+      const item = subjectOf(row);
       // Only Drive's page can tell what another person's file is.
       const page = isOwnStorage(item.url, session.storageUrl)
         ? hrefFor(item)
@@ -840,7 +870,8 @@ export function useDriveActions() {
   );
 
   const toggleStar = useCallback(
-    (items: readonly DriveItem[]) => {
+    (rows: readonly DriveItem[]) => {
+      const items = rows.map(subjectOf);
       const allStarred = items.every((item) => starred.has(item.url));
       updatePrefs((current) => {
         const next = new Set(current.starred);
@@ -1038,8 +1069,42 @@ export function useDriveActions() {
     moveRef.current = move;
   }, [move]);
 
+  /** A document's name is its title, which its app changes. */
+  const retitle = useCallback(
+    async (
+      item: DriveItem,
+      app: ManagedApp,
+      title: string,
+      { undoing = false } = {},
+    ): Promise<boolean> => {
+      const { url } = subjectOf(item);
+      const transfer = showTransfer(`Renaming ${item.name}`, QUIET_MS, { stoppable: false });
+      try {
+        const { renameDocument } = await import("./document-work");
+        await renameDocument(session, app, url, title);
+        if (!undoing)
+          offerUndo(
+            `Renamed to ${title}`,
+            () => retitle({ ...item, name: title }, app, item.name, { undoing: true }),
+            { show: toast.success },
+          );
+        return true;
+      } catch (error) {
+        toast.error(errorMessage(error, "Couldn't rename"));
+        return false;
+      } finally {
+        transfer.end();
+        invalidate(url);
+        if (item.url !== url) invalidate(item.url);
+      }
+    },
+    [session, invalidate, offerUndo],
+  );
+
   const rename = useCallback(
     async (item: DriveItem, name: string, onTaken: (message: string) => void = toast.error) => {
+      const app = managedBy(item, session.storageUrl);
+      if (app) return (await retitle(item, app, name.trim())) ? item.url : undefined;
       if (!rules.canMove([item])) return void toast.error(rules.whyNotMove([item]));
       let transfer: TransferProgress | undefined;
       try {
@@ -1084,7 +1149,80 @@ export function useDriveActions() {
         transfer?.end();
       }
     },
-    [client, invalidate, updatePrefs, rules, retargetDetails, followHistory, undoMoves, offerUndo],
+    [
+      client,
+      session.storageUrl,
+      invalidate,
+      updatePrefs,
+      rules,
+      retitle,
+      retargetDetails,
+      followHistory,
+      undoMoves,
+      offerUndo,
+    ],
+  );
+
+  /** Put documents into a folder. They stay in their apps; the folder shows them too. */
+  const place = useCallback(
+    async (items: readonly DriveItem[], folder: string, { quiet = false } = {}) => {
+      if (!rules.canAddTo(folder)) return void toast.error("Items can't be added here from Drive");
+      const placed: string[] = [];
+      let already = 0;
+      let failure: unknown;
+      for (const item of items) {
+        try {
+          const made = await placeDocument(client, folder, {
+            url: item.target ?? item.url,
+            title: item.name,
+          });
+          if (made.already) already += 1;
+          else placed.push(made.url);
+          leavingOf(client).back([made.url]);
+          invalidate(made.url);
+        } catch (error) {
+          failure ??= error;
+        }
+      }
+      if (failure !== undefined)
+        toast.error(errorMessage(failure, `Couldn't add to ${folderLabel(folder, driveRoot)}`));
+      const [first] = items;
+      const label = folderLabel(folder, driveRoot);
+      if (quiet || !first || placed.length + already === 0) return placed;
+      if (placed.length === 0)
+        toast(`${label} already has ${items.length === 1 ? first.name : "them"}`);
+      else
+        toast.success(
+          placed.length === 1 && items.length === 1
+            ? `Added ${first.name} to ${label}`
+            : `Added ${placed.length} documents to ${label}`,
+        );
+      return placed;
+    },
+    [client, rules, driveRoot, invalidate],
+  );
+
+  /** A new spreadsheet or presentation, in this folder when there is one. Answers its page. */
+  const createDocument = useCallback(
+    async (app: Exclude<ManagedApp, "docs">, folder: string | undefined) => {
+      const what = documentNoun(app).toLowerCase();
+      const note = toast.loading(`Creating your ${what}…`);
+      try {
+        const work = await import("./document-work");
+        const url = await work.createDocument(session, app);
+        invalidate(url);
+        if (folder)
+          await place([{ url, name: `Untitled ${what}`, kind: "file", app }], folder, {
+            quiet: true,
+          });
+        if (mayLeavePreview()) router.push(documentHref(app, url));
+      } catch (error) {
+        toast.error(errorMessage(error, `Couldn't create this ${what}`));
+      } finally {
+        toast.dismiss(note);
+      }
+    },
+    [session, invalidate, place, mayLeavePreview, router],
   );
 
   const copyItems = useCallback(
@@ -1133,8 +1271,47 @@ export function useDriveActions() {
     [session, share],
   );
 
+  const copyManaged = useCallback(
+    async (item: DriveItem, app: ManagedApp) => {
+      const transfer = showTransfer(`Copying ${item.name}`, 0, { stoppable: false });
+      try {
+        const work = await import("./document-work");
+        const { url, missing } = await work.copyDocument(
+          session,
+          app,
+          subjectOf(item).url,
+          item.name,
+        );
+        invalidate(url);
+        const folder = item.target ? parentOf(item.url) : undefined;
+        if (folder)
+          await place([{ url, name: `${item.name} (copy)`, kind: "file", app }], folder, {
+            quiet: true,
+          });
+        toast.success(`Copied ${item.name}`, {
+          action: { label: "Open", onClick: () => router.push(documentHref(app, url)) },
+          ...(missing
+            ? {
+                description: `${missing === 1 ? "1 picture" : `${missing} pictures`} couldn't be copied and may stop showing.`,
+              }
+            : {}),
+        });
+        return url;
+      } catch (error) {
+        toast.error(errorMessage(error, "Couldn't make a copy"));
+        return undefined;
+      } finally {
+        transfer.end();
+      }
+    },
+    [session, invalidate, place, router],
+  );
+
   const makeCopy = useCallback(
     async (item: DriveItem, folder?: string, { quiet = false } = {}) => {
+      const app = managedBy(item, session.storageUrl);
+      // Pasted into a folder, a document that stands in one stands in that one too.
+      if (app && !folder) return copyManaged(item, app);
       if (!rules.canMove([item])) return void toast.error(rules.whyNotMove([item]));
       if (folder && !rules.canAddTo(folder))
         return void toast.error("Items can't be pasted here from Drive");
@@ -1164,7 +1341,7 @@ export function useDriveActions() {
         transfer.end();
       }
     },
-    [client, invalidate, rules, noteSharedCopies],
+    [client, session.storageUrl, invalidate, rules, noteSharedCopies, copyManaged],
   );
 
   /**
@@ -1295,9 +1472,12 @@ export function useDriveActions() {
 
   /** Answers with the addresses that are gone. */
   const trashListed = useCallback(
-    async (items: readonly DriveItem[], filed: () => void): Promise<readonly string[]> => {
+    async (rows: readonly DriveItem[], filed: () => void): Promise<readonly string[]> => {
       if (!driveRoot) return [];
       let gone: readonly string[] = [];
+      let items = rows;
+      /** What goes along with a document, and isn't counted or named. */
+      const along = new Set<string>();
       const transfer = showTransfer(
         items.length === 1 ? `Deleting ${items[0]?.name}` : `Deleting ${items.length} items`,
         QUIET_MS,
@@ -1305,10 +1485,20 @@ export function useDriveActions() {
       try {
         items = await until(
           Promise.all(
-            items.map(async (item) =>
-              item.etag !== undefined ? item : { ...item, ...(await client.stat(item.url)) },
-            ),
-          ),
+            items.map(async (item): Promise<DriveItem[]> => {
+              const app = managedBy(item, session.storageUrl);
+              if (app === "docs") {
+                const { wholeDocument } = await import("./document-work");
+                const whole = await wholeDocument(client, session, item);
+                for (const { url } of whole.slice(1)) along.add(url);
+                return whole;
+              }
+              if (item.etag !== undefined) return [item];
+              const { name, ...found } = await client.stat(item.url);
+              // The storage knows a document's file name, and the listing its title.
+              return [{ ...item, ...found, name: app ? item.name : name }];
+            }),
+          ).then((all) => all.flat()),
           transfer.watch.signal,
         );
         const result = await refreshAfter(
@@ -1334,12 +1524,13 @@ export function useDriveActions() {
         );
         transfer.end();
         gone = result.done.map((entry) => entry.original);
+        const done = result.done.filter((entry) => !along.has(entry.original));
         // A new file at the old URL must not inherit this history; it stays with the trashed copy.
         await followHistory(result.done.map((entry) => ({ from: entry.original, to: entry.url })));
         for (const warning of result.warnings ?? [])
           toast.error(errorMessage(warning, warning.message));
         const stopped = result.failed.filter(({ error }) => wasCancelled(error));
-        const first = result.done[0];
+        const first = done[0] ?? result.done[0];
         if (!first && stopped[0])
           toast(
             `${stopped.length === 1 ? `${nameOf(stopped[0].url)} wasn't` : countWasnt(stopped.length)} deleted`,
@@ -1361,9 +1552,7 @@ export function useDriveActions() {
         }
         if (!first) return gone;
         const message =
-          result.done.length === 1
-            ? `Deleted '${first.name}'`
-            : `Deleted ${result.done.length} items`;
+          done.length <= 1 ? `Deleted '${first.name}'` : `Deleted ${done.length} items`;
         offerUndo(
           stopped.length ? `${message}. ${countWasnt(stopped.length)} deleted` : message,
           result.warnings?.length
@@ -1391,16 +1580,73 @@ export function useDriveActions() {
   );
 
   const trash = useCallback(
-    async (items: readonly DriveItem[]) => {
-      if (!driveRoot || items.length === 0) return;
-      if (!rules.canDelete(items)) return void toast.error(rules.whyNotDelete(items));
+    async (rows: readonly DriveItem[]) => {
+      if (!driveRoot || rows.length === 0) return;
+      if (!rules.canDelete(rows)) return void toast.error(rules.whyNotDelete(rows));
+      // A document in a folder is the document itself. The file that put it there stays behind,
+      // out of sight, so that the document is in the folder again when it comes back.
+      const items = [
+        ...new Map(
+          rows
+            .map((row) => (managedBy(row, session.storageUrl) ? subjectOf(row) : row))
+            .map((item) => [item.url, item]),
+        ).values(),
+      ];
+      const shortcuts = rows.filter((row) => !items.some(({ url }) => url === row.url));
       await leavingOf(client).run(
-        items,
+        [...items, ...shortcuts],
         (filed) => trashListed(items, filed),
+        (gone) => [
+          ...gone,
+          ...shortcuts.flatMap(({ url, target }) => (target && gone.includes(target) ? [url] : [])),
+        ],
+      );
+    },
+    [client, driveRoot, session.storageUrl, rules, trashListed],
+  );
+
+  /** Take a document out of a folder. It stays in its app, and in any other folder. */
+  const unplace = useCallback(
+    async (items: readonly DriveItem[]) => {
+      const placed = items.filter((item) => item.target);
+      const [first] = placed;
+      if (!first) return;
+      const folder = folderLabel(parentOf(first.url) ?? first.url, driveRoot);
+      const what = placed.length === 1 ? first.name : `${placed.length} documents`;
+      const back = async () => {
+        const results = await Promise.all(
+          placed.map((item) => place([item], parentOf(item.url) as string, { quiet: true })),
+        );
+        return results.every((made) => made !== undefined);
+      };
+      await leavingOf(client).run(
+        placed,
+        async (filed) => {
+          const gone: string[] = [];
+          for (const item of placed) {
+            try {
+              const { etag, verifyHeaders } = await client.stat(item.url);
+              await client.remove(item.url, {
+                ...(etag ? { ifMatch: etag } : {}),
+                ...(verifyHeaders ? { verifyHeaders } : {}),
+              });
+              gone.push(item.url);
+            } catch (error) {
+              reportFailure(error, `Couldn't remove ${item.name}`, client, invalidate);
+            } finally {
+              invalidate(item.url);
+            }
+          }
+          if (gone.length > 0) {
+            offerUndo(`Removed ${what} from ${folder}`, back);
+            filed();
+          }
+          return gone;
+        },
         (gone) => gone,
       );
     },
-    [client, driveRoot, rules, trashListed],
+    [client, driveRoot, invalidate, offerUndo, place],
   );
 
   const removeForever = useCallback(
@@ -1479,6 +1725,7 @@ export function useDriveActions() {
 
   return {
     starred,
+    isStarred,
     colours,
     setFolderColour,
     open,
@@ -1493,6 +1740,9 @@ export function useDriveActions() {
     makeCopy,
     pasteCopies,
     newFolder,
+    place,
+    unplace,
+    createDocument,
     trash,
     restore,
     removeForever,

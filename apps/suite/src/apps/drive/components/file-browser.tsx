@@ -552,8 +552,8 @@ export function FileBrowser(props: FileBrowserProps) {
   const submitName = (item: BrowserItem, typed: string, leaving: boolean): string | undefined => {
     const name = typed.trim();
     const problem =
-      validateName(typed) ??
-      (folder && items?.some((other) => other.url !== item.url && other.name === name)
+      (item.app ? (name ? undefined : "Enter a name") : validateName(typed)) ??
+      (folder && !item.app && items?.some((other) => other.url !== item.url && other.name === name)
         ? `There is already an item named ${name} here`
         : undefined);
     if (problem && !leaving) return problem;
@@ -562,7 +562,7 @@ export function FileBrowser(props: FileBrowserProps) {
       if (problem && name && name !== item.name) toast.error(problem);
       return undefined;
     }
-    if (item.kind === "file" && extensionChange(item.name, name)?.from) {
+    if (item.kind === "file" && !item.app && extensionChange(item.name, name)?.from) {
       ui.openDialog({ kind: "rename", item, name });
       return undefined;
     }
@@ -731,7 +731,7 @@ export function FileBrowser(props: FileBrowserProps) {
         return ui.setDetailsOpen((open) => !open);
       case (event.key === "F2" || (event.key === "n" && !mod)) &&
         targets.length === 1 &&
-        rules.canMove(targets):
+        rules.canRename(targets[0] as DriveItem):
         event.preventDefault();
         return ui.startRename(targets[0] as DriveItem);
       case event.key === "m" && !mod && targets.length > 0 && rules.canMove(targets):
@@ -1257,7 +1257,7 @@ export function FileBrowser(props: FileBrowserProps) {
                 >
                   {thumbnail(item)}
                   <span className="drv-card-name" data-saving={saving.has(item.url) || undefined}>
-                    {actions.starred.has(item.url) ? (
+                    {actions.isStarred(item) ? (
                       <Star aria-label="Starred" className="drv-star-mark" size={14} />
                     ) : null}
                     {saving.get(item.url) ?? item.name}
@@ -1300,7 +1300,7 @@ export function FileBrowser(props: FileBrowserProps) {
     const row = (item: BrowserItem) => {
       const isSelected = selection.selected.includes(item.url);
       const isActive = selection.focus === item.url || (!selection.focus && item === visible[0]);
-      const starred = actions.starred.has(item.url);
+      const starred = actions.isStarred(item);
       if (arriving.has(item.url))
         return (
           <tr key={item.url} data-uploading aria-busy="true">

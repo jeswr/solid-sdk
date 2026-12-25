@@ -4,12 +4,15 @@
 import { useEffect, useMemo, useState } from "react";
 import { createConcurrentMapper } from "@/lib/parallel";
 import type { DriveClient, DriveItem } from "../lib/client/client";
+import { isOwnStorage } from "../lib/client/ownership";
 import {
   asDocument,
   type DocumentText,
   isTooLargeToRead,
   readDocumentText,
 } from "../lib/documents/documents";
+import { asPlaced, findPlaced, shortcutName } from "../lib/documents/shortcuts";
+import { isShortcut } from "../lib/files/paths";
 import { useDrive } from "./drive-context";
 
 const caches = new WeakMap<DriveClient, Map<string, DocumentText>>();
@@ -24,7 +27,7 @@ const cacheFor = (client: DriveClient) => {
 
 const newestFirst = (a: DriveItem, b: DriveItem) =>
   (b.modified?.getTime() ?? 0) - (a.modified?.getTime() ?? 0);
-const isTitled = (item: DriveItem) => Boolean(item.app) && !item.workbook;
+const isTitled = (item: DriveItem) => Boolean(item.app) && !item.workbook && !item.target;
 /** Titles read before a listing shows them; a longer listing fills in as the rest arrive. */
 const TITLE_BATCH = 200;
 
@@ -57,7 +60,7 @@ export async function loadTitles(
 export function withTitles<T extends DriveItem>(client: DriveClient, items: readonly T[]): T[] {
   const cache = cacheFor(client);
   return items.map((item) => {
-    const text = item.app && !item.workbook ? cache.get(keyOf(item)) : undefined;
+    const text = isTitled(item) ? cache.get(keyOf(item)) : undefined;
     if (!text?.title && !text?.excerpt) return item;
     return {
       ...item,
@@ -67,32 +70,88 @@ export function withTitles<T extends DriveItem>(client: DriveClient, items: read
   });
 }
 
+const places = new WeakMap<DriveClient, Map<string, DriveItem | "gone">>();
+const placesFor = (client: DriveClient) => {
+  const known = places.get(client) ?? new Map<string, DriveItem | "gone">();
+  places.set(client, known);
+  return known;
+};
+
+/** Look up what the shortcuts in a listing stand for, with their titles. */
+async function loadPlaced(
+  client: DriveClient,
+  shortcuts: readonly DriveItem[],
+  isLive: () => boolean,
+  onProgress: () => void,
+): Promise<ReadonlySet<string>> {
+  const known = placesFor(client);
+  const { documents, gone } = await findPlaced(client, shortcuts);
+  const settle = () => {
+    for (const { url } of shortcuts) {
+      const document = documents.get(url);
+      if (document) known.set(url, withTitles(client, [document])[0] as DriveItem);
+      else if (gone.has(url)) known.set(url, "gone");
+      else known.delete(url);
+    }
+  };
+  await loadTitles(client, [...documents.values()], isLive);
+  if (!isLive()) return new Set();
+  settle();
+  onProgress();
+  return new Set(shortcuts.map(({ url }) => url));
+}
+
 /**
  * A listing in which documents from other suite apps carry their titles. Rows show at once
- * under readable file names and take their titles together, a batch at a time.
+ * under readable file names and take their titles together, a batch at a time. A shortcut shows
+ * as the document it stands for, and not at all while that is in Trash.
  */
 export function useTitledItems<T extends DriveItem>(
   items: readonly T[] | undefined,
 ): readonly T[] | undefined {
   const { client, session } = useDrive();
   const [version, setVersion] = useState(0);
+  const [settled, setSettled] = useState<ReadonlySet<string>>();
   const documents = useMemo(() => {
     const mapped = items?.map((item) => asDocument(item, session.storageUrl));
     // Most listings hold none, and keep their identity.
     return mapped?.some((item) => item.app) ? mapped : items;
   }, [items, session.storageUrl]);
+  const shortcuts = useMemo(
+    () =>
+      documents?.filter(
+        (item) => isShortcut(item.url) && isOwnStorage(item.url, session.storageUrl),
+      ) ?? [],
+    [documents, session.storageUrl],
+  );
   useEffect(() => {
-    if (!documents?.some((item) => item.app && !item.workbook)) return;
+    if (!documents?.some(isTitled) && shortcuts.length === 0) return;
     let live = true;
+    const isLive = () => live;
     const announce = () => setVersion((value) => value + 1);
-    void loadTitles(client, documents, () => live, announce);
+    if (documents?.some(isTitled)) void loadTitles(client, documents, isLive, announce);
+    if (shortcuts.length > 0)
+      loadPlaced(client, shortcuts, isLive, announce).then(
+        (done) => live && setSettled(done),
+        // They stay as they were last seen, or as the files they are.
+        () => live && setSettled(new Set(shortcuts.map(({ url }) => url))),
+      );
     return () => {
       live = false;
     };
-  }, [client, documents]);
+  }, [client, documents, shortcuts]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: version announces new titles
-  return useMemo(
-    () => (documents?.some((item) => item.app) ? withTitles(client, documents) : documents),
-    [client, documents, version],
-  );
+  return useMemo(() => {
+    const titled = documents?.some((item) => item.app) ? withTitles(client, documents) : documents;
+    if (shortcuts.length === 0) return titled;
+    const known = placesFor(client);
+    const urls = new Set(shortcuts.map(({ url }) => url));
+    return titled?.flatMap((item) => {
+      if (!urls.has(item.url)) return [item];
+      const document = known.get(item.url);
+      if (document === "gone") return [];
+      if (document) return [asPlaced(item, document)];
+      return settled?.has(item.url) ? [item] : [{ ...item, name: shortcutName(item.url) }];
+    });
+  }, [client, documents, shortcuts, settled, version]);
 }

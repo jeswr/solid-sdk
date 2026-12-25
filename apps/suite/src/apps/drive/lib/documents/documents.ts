@@ -178,9 +178,13 @@ export interface DocumentList {
  * Every document made in Docs, Sheets, Slides and Notes, one request for each app's folder. An
  * app that has not been used has no folder; one that cannot be read leaves the others showing.
  */
-export async function listDocuments(client: DriveClient): Promise<DocumentList> {
+export async function listDocuments(
+  client: DriveClient,
+  wanted: (folder: string) => boolean = () => true,
+): Promise<DocumentList> {
   const failed: { folder: string; error: unknown }[] = [];
-  const listings = await mapConcurrent(documentFolders(client.storageUrl), async (folder) => {
+  const folders = documentFolders(client.storageUrl).filter(wanted);
+  const listings = await mapConcurrent(folders, async (folder) => {
     const items = await client.list(folder).catch((error: unknown) => {
       if (!isMissingItem(error)) failed.push({ folder, error });
       return [];

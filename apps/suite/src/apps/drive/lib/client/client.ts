@@ -102,6 +102,11 @@ export interface DriveItem {
   readonly workbookUnknown?: true;
   /** A document another suite app made: it opens there, and `name` is its title. */
   readonly app?: DocumentApp;
+  /**
+   * This file only stands for a document, which is at this address: `app`, `name` and `modified`
+   * are the document's, `url` is the file that puts it in this folder.
+   */
+  readonly target?: string;
   /** That document's first words, when reading its title gave them. */
   readonly excerpt?: string;
   readonly contentType?: string;

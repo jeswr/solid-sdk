@@ -40,6 +40,7 @@ import { containerData, containsGraph, relocate, sameGraph } from "../client/rdf
 import { DriveOperationInProgressError } from "../client/source-operations";
 import { mayChange } from "../documents/rules";
 import { guessContentType } from "../files";
+import { isShortcut } from "../files/paths";
 import { matchesWords, queryWords } from "../find/match";
 import { folderGuard } from "../offline/guards";
 import { isNetworkFailure } from "../offline/network";
@@ -1827,7 +1828,8 @@ export async function recentFiles(
     const next: { url: string; depth: number }[] = [];
     for (const { url, depth, items } of listings) {
       for (const item of items) {
-        if (isHidden(item) || seen.has(item.url)) continue;
+        // The document that a shortcut stands for is found where its app keeps it.
+        if (isHidden(item) || isShortcut(item.url) || seen.has(item.url)) continue;
         seen.add(item.url);
         if (item.kind === "folder" && !item.workbook) {
           if (depth + 1 <= maxDepth) next.push({ url: item.url, depth: depth + 1 });
@@ -1876,7 +1878,7 @@ export async function searchByName(
     );
     for (const { url, items } of listings) {
       for (const item of items) {
-        if (isHidden(item)) continue;
+        if (isHidden(item) || isShortcut(item.url)) continue;
         if (item.kind === "folder" && !item.workbook) frontier.push(item.url);
         options.onItem?.({ ...item, folder: url });
         if (matchesWords(item.name, words)) out.push({ ...item, folder: url });
@@ -1941,7 +1943,7 @@ export async function surveyTree(
         if (item.kind === "folder") frontier.push({ url: item.url, hidden });
         else {
           bytes += item.size ?? 0;
-          if (!hidden && item.modified)
+          if (!hidden && item.modified && !isShortcut(item.url))
             recent.push({ ...item, folder: url, modified: item.modified });
         }
       }

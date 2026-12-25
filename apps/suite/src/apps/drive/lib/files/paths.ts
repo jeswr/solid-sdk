@@ -16,3 +16,7 @@ export function parentOf(url: string): string | undefined {
   if (parsed.pathname === "/") return undefined;
   return new URL(url.endsWith("/") ? ".." : ".", url).href;
 }
+
+/** How the files are named that put a document of another app in a Drive folder. */
+export const SHORTCUT_ENDING = ".shortcut.ttl";
+export const isShortcut = (url: string): boolean => url.endsWith(SHORTCUT_ENDING);

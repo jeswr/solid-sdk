@@ -38,7 +38,7 @@ export function RenameField({ item, value: typed, error, onSubmit, onCancel }: R
     opened.current = Date.now();
     element.focus();
     // Typing replaces the name and keeps the file's type.
-    const dot = item.kind === "file" ? element.value.lastIndexOf(".") : -1;
+    const dot = item.kind === "file" && !item.app ? element.value.lastIndexOf(".") : -1;
     element.setSelectionRange(0, dot > 0 ? dot : element.value.length);
     const acts = ["pointerdown", "keydown"] as const;
     const settle = () => {
@@ -52,7 +52,7 @@ export function RenameField({ item, value: typed, error, onSubmit, onCancel }: R
     }, 50);
     for (const act of acts) document.addEventListener(act, settle, true);
     return settle;
-  }, [item.kind]);
+  }, [item.kind, item.app]);
 
   const cancel = () => {
     done.current = true;

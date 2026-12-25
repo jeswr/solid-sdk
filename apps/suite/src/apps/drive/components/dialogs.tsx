@@ -37,6 +37,8 @@ import {
   type FormEvent,
   Fragment,
   type KeyboardEvent,
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useId,
@@ -45,6 +47,7 @@ import {
 } from "react";
 import { type DriveItem, nameOf, parentOf } from "../lib/client/client";
 import { isWorkbookLike } from "../lib/client/workbook";
+import { managedBy } from "../lib/documents/rules";
 import { formatFileSize } from "../lib/files";
 import { getMoveValidity } from "../lib/list";
 import { extensionChange, isHidden, validateName } from "../lib/operations/operations";
@@ -59,6 +62,8 @@ import { captureDriveFocusRemoval, hrefFor, useDriveActions, useDriveUi } from "
 import { DriveShareDialog } from "./drive-share";
 import { FolderResults, folderOptionId } from "./folder-results";
 
+const ShareManaged = lazy(() => import("./share-managed"));
+
 export function DriveDialogs() {
   const { dialog, closeDialog, restoreDialogFocus } = useDriveUi();
   const { session, invalidate } = useDrive();
@@ -68,6 +73,9 @@ export function DriveDialogs() {
     dialog?.kind === "share" && !rules.canShare(dialog.item)
       ? rules.whyNotShare(dialog.item)
       : undefined;
+  // A document is shared with its comments and pictures, which its app knows about.
+  const keeper = dialog?.kind === "share" ? managedBy(dialog.item, session.storageUrl) : undefined;
+  const managed = keeper === "sheets" ? undefined : keeper;
   useEffect(() => {
     if (!refused) return;
     toast(refused);
@@ -85,7 +93,7 @@ export function DriveDialogs() {
       />
       <MoveDialog
         key={`move-${dialog?.id}`}
-        open={dialog?.kind === "move"}
+        open={dialog?.kind === "move" || dialog?.kind === "place"}
         onOpenChange={onOpenChange}
       />
       <TrashConfirmDialog
@@ -97,7 +105,23 @@ export function DriveDialogs() {
         }
         onOpenChange={onOpenChange}
       />
-      {dialog?.kind === "share" && !refused && (
+      {dialog?.kind === "share" && !refused && managed && (
+        <Suspense>
+          <ShareManaged
+            key={dialog.id}
+            app={managed}
+            url={dialog.item.url}
+            title={dialog.item.name}
+            session={session}
+            onClose={() => {
+              closeDialog();
+              invalidate(dialog.item.url);
+            }}
+            onCloseAutoFocus={restoreDialogFocus}
+          />
+        </Suspense>
+      )}
+      {dialog?.kind === "share" && !refused && !managed && (
         <DriveShareDialog
           key={dialog.id}
           item={dialog.item}
@@ -140,7 +164,7 @@ function NameDialog({
     setValue(initial);
     setError(undefined);
     // A name typed in the listing only needs the question about its type.
-    const change = typed && rename ? extensionChange(rename.name, typed) : undefined;
+    const change = typed && rename && !rename.app ? extensionChange(rename.name, typed) : undefined;
     setConfirmExt(change);
     if (change) return;
     // Select the stem so typing replaces the name but keeps the extension (§2.9).
@@ -148,7 +172,7 @@ function NameDialog({
       const element = input.current;
       if (!element) return;
       element.focus();
-      const dot = rename?.kind === "file" ? initial.lastIndexOf(".") : -1;
+      const dot = rename?.kind === "file" && !rename.app ? initial.lastIndexOf(".") : -1;
       element.setSelectionRange(0, dot > 0 ? dot : initial.length);
     });
   }, [open, initial, typed, rename]);
@@ -176,14 +200,16 @@ function NameDialog({
 
   const onSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    const problem = validateName(value);
+    // A document's title isn't a file's name.
+    const problem = rename?.app && value.trim() ? undefined : validateName(value);
     if (problem) {
       setError(problem);
       return;
     }
     const name = value.trim();
     if (rename && name === rename.name) return closeDialog();
-    const change = rename?.kind === "file" ? extensionChange(rename.name, name) : undefined;
+    const change =
+      rename?.kind === "file" && !rename.app ? extensionChange(rename.name, name) : undefined;
     if (change?.from) {
       setConfirmExt(change);
       return;
@@ -289,7 +315,9 @@ function MoveDialog({
   const { dialog, closeDialog, restoreDialogFocus } = useDriveUi();
   const { client, driveRoot } = useDrive();
   const actions = useDriveActions();
-  const items = dialog?.kind === "move" ? dialog.items : [];
+  const items = dialog?.kind === "move" || dialog?.kind === "place" ? dialog.items : [];
+  /** Documents stay where they are, and the folder shows them too. */
+  const placing = dialog?.kind === "place";
   // Where they are now, which is where looking for another place starts.
   const parents = new Set(items.map((item) => parentOf(item.url)));
   const [parent] = parents;
@@ -359,6 +387,7 @@ function MoveDialog({
 
   const validity = (url: string): { valid: true } | { valid: false; reason: string } => {
     if (items.length === 0) return { valid: false, reason: "none" };
+    if (placing) return { valid: true };
     if (items.every((item) => parentOf(item.url) === url))
       return { valid: false, reason: "same-parent" };
     try {
@@ -581,7 +610,8 @@ function MoveDialog({
   const submit = () => {
     if (!target || !canMove) return;
     // A message counts the files and can stop the move, so nobody has to wait in here for it.
-    void actions.move(items, target);
+    if (placing) void actions.place(items, target);
+    else void actions.move(items, target);
     closeDialog();
   };
 
@@ -607,7 +637,11 @@ function MoveDialog({
       >
         <DialogHeader>
           <DialogTitle>
-            Move {items.length === 1 ? `"${items[0]?.name}"` : `${items.length} items`}
+            {placing ? "Add" : "Move"}{" "}
+            {items.length === 1
+              ? `"${items[0]?.name}"`
+              : `${items.length} ${placing ? "documents" : "items"}`}
+            {placing ? " to a folder" : ""}
           </DialogTitle>
           <DialogDescription>
             {target && inSight
@@ -720,7 +754,7 @@ function MoveDialog({
             Cancel
           </Button>
           <Button type="button" disabled={!canMove || busy} onClick={submit}>
-            Move
+            {placing ? "Add" : "Move"}
           </Button>
         </DialogFooter>
       </DialogContent>

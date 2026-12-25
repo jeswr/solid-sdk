@@ -39,7 +39,9 @@ import {
   Download,
   FileText,
   FolderInput,
+  FolderMinus,
   FolderOpen,
+  FolderPlus,
   Info,
   Link,
   Link2,
@@ -115,6 +117,12 @@ export function useItemMenu(
   const hasWorkbook = targets.some(isWorkbookLike);
   const movable = rules.canMove(targets);
   const deletable = rules.canDelete(targets);
+  /** Documents of Docs, Sheets, Slides and Notes, here or in the folder that a shortcut is in. */
+  const documents = targets.filter((item) => item.workbook || item.target || item.app);
+  const allDocuments =
+    documents.length === targets.length &&
+    targets.every((item) => isOwnStorage(item.url, session.storageUrl));
+  const allPlaced = targets.every((item) => item.target);
   // Another app's files are moved, renamed and deleted in that app, and Drive's folder stays.
   const kept = targets.some(
     (item) => isOwnStorage(item.url, session.storageUrl) && !rules.canDelete([item]),
@@ -124,7 +132,7 @@ export function useItemMenu(
   const [first] = targets;
   if (!first) return [];
   const single = targets.length === 1;
-  const allStarred = targets.every((item) => actions.starred.has(item.url));
+  const allStarred = targets.every(actions.isStarred);
   const entries: MenuEntry[] = [];
   if (single) {
     entries.push({
@@ -222,7 +230,8 @@ export function useItemMenu(
       icon: Link2,
       onSelect: () => void actions.copyLink(first),
     });
-    if (first.kind === "file") {
+    // The file that puts a document in a folder is of no use on its own.
+    if (first.kind === "file" && !first.target) {
       entries.push({
         id: "download",
         label: "Download",
@@ -240,10 +249,10 @@ export function useItemMenu(
       });
     }
     entries.push("separator");
-    if (!hasWorkbook && !kept)
+    if (rules.canRename(first) || (!hasWorkbook && !kept))
       entries.push({
         id: "rename",
-        disabled: !movable,
+        disabled: !rules.canRename(first),
         label: "Rename",
         icon: Pencil,
         shortcut: "F2",
@@ -259,7 +268,15 @@ export function useItemMenu(
       hint: "As a ZIP file",
       onSelect: () => void actions.downloadZip(targets),
     });
-  if (!hasWorkbook && !kept)
+  // A document stays in its app: it is added to folders, and only its place in one can move.
+  if (allDocuments)
+    entries.push({
+      id: "place",
+      label: "Add to folder…",
+      icon: FolderPlus,
+      onSelect: () => ui.openDialog({ kind: "place", items: [...targets] }),
+    });
+  if (movable || (!hasWorkbook && !kept && !allDocuments))
     entries.push({
       id: "move",
       disabled: !movable,
@@ -268,7 +285,7 @@ export function useItemMenu(
       shortcut: "M",
       onSelect: () => ui.openDialog({ kind: "move", items: [...targets] }),
     });
-  if (!hasWorkbook && !kept)
+  if (!allDocuments && !hasWorkbook && !kept)
     entries.push({
       id: "copy-items",
       disabled: !movable,
@@ -277,10 +294,10 @@ export function useItemMenu(
       shortcut: COPY_SHORTCUT,
       onSelect: () => actions.copyItems(targets),
     });
-  if (single && !hasWorkbook && !kept) {
+  if (single && (rules.canRename(first) || (!hasWorkbook && !kept))) {
     entries.push({
       id: "copy",
-      disabled: !movable,
+      disabled: !rules.canRename(first),
       label: "Make a copy",
       icon: Copy,
       onSelect: () => void actions.makeCopy(first),
@@ -296,6 +313,7 @@ export function useItemMenu(
   if (
     single &&
     !hasWorkbook &&
+    !first.target &&
     !first.protectionRequired &&
     !("announced" in first && first.announced) &&
     (personal || (first.kind === "file" && "publicFetch" in session)) &&
@@ -378,7 +396,14 @@ export function useItemMenu(
       ui.setDetailsOpen(true);
     },
   });
-  if (!kept)
+  if (allPlaced)
+    entries.push({
+      id: "unplace",
+      label: "Remove from folder",
+      icon: FolderMinus,
+      onSelect: () => void actions.unplace(targets),
+    });
+  if (!kept && (deletable || !allDocuments))
     entries.push({
       id: "trash",
       disabled: !deletable,
