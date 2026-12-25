@@ -47,10 +47,11 @@ import {
   useRef,
   useState,
 } from "react";
+import { useReorder } from "@/lib/reorder";
 import type { MusicTrack } from "../lib/data/library";
 import { formatDuration } from "../lib/library";
 import { currentLineAt } from "../lib/lyrics";
-import { albumHref, artistHref } from "../lib/navigation";
+import { artistHref, songHref } from "../lib/navigation";
 import { atQueueEnd } from "../lib/queue";
 import { songs } from "../lib/words";
 import type { SleepTimer } from "../playback/player";
@@ -59,7 +60,6 @@ import { useElapsed, usePlayer, usePlayerFailure } from "../state/player-context
 import { Artwork } from "./artwork";
 import { useDrawnAround } from "./drawn";
 import { Like } from "./like";
-import { useReorder } from "./reorder";
 
 const time = (seconds: number) => formatDuration(Math.floor(Math.max(0, seconds)));
 
@@ -143,10 +143,14 @@ function PlayerIdentity({ onLeave = () => {} }: { onLeave?: () => void }) {
   if (!current) return null;
   return (
     <div className="mus-player-credit">
-      <Link className="mus-player-title" href={albumHref(current.albumId)} onClick={onLeave}>
+      <Link className="mus-player-title" href={songHref(current)} onClick={onLeave}>
         {current.title}
       </Link>
-      <Link className="mus-player-artist" href={artistHref(current.artistId)} onClick={onLeave}>
+      <Link
+        className="mus-player-artist"
+        href={current.shared ? songHref(current) : artistHref(current.artistId)}
+        onClick={onLeave}
+      >
         {current.artist}
       </Link>
     </div>
@@ -662,7 +666,7 @@ function NowPlaying({ trigger }: { trigger: ReactNode }) {
         </div>
         <div className="mus-now-song">
           <PlayerIdentity onLeave={close} />
-          <Like track={current} />
+          {!current.shared && <Like track={current} />}
         </div>
         <Seek />
         <Transport size={28} />
@@ -790,7 +794,7 @@ export function MusicPlayer() {
               }
             />
             <PlayerIdentity />
-            <Like track={current} />
+            {!current.shared && <Like track={current} />}
           </div>
           <div className="mus-player-middle">
             <Transport />

@@ -70,7 +70,13 @@ for (const protocol of ["solid", "lws"] as const)
       const storage = createMemoryStorage({ root, protocol, pageSize: 1 });
       const index = typeIndex();
       const repo = mediaRepository(storage, index, verifiedFixture);
-      expect(await repo.load()).toEqual({ records: [], incomplete: false, skipped: [] });
+      expect(await repo.load()).toEqual({
+        records: [],
+        incomplete: false,
+        skipped: [],
+        lists: [],
+        ...(protocol === "lws" ? { listsUnsupported: true } : {}),
+      });
       const saved = await repo.save(entry);
       expect(saved.url).toBeTruthy();
       expect(saved.etag).toBeTruthy();
@@ -234,6 +240,7 @@ it("safely handles another writer creating the media container during initialisa
   });
   expect(await mediaRepository(storage, typeIndex(), verifiedFixture).load()).toEqual({
     records: [],
+    lists: [],
     incomplete: false,
     skipped: [],
   });
@@ -637,6 +644,7 @@ it.each([
   const listing = await mediaRepository(storage, index, verifiedFixture).load({ complete: true });
   expect(listing).toEqual({
     records: [],
+    lists: [],
     incomplete: false,
     skipped: [{ url: document.url, reason: "invalid-or-unavailable" }],
   });
@@ -675,7 +683,12 @@ it("lets a second caller cancel its own wait for shared initialisation", async (
   caller.abort();
   await rejected;
   lookup.resolve([]);
-  expect(await first).toEqual({ records: [], incomplete: false, skipped: [] });
+  expect(await first).toEqual({
+    records: [],
+    incomplete: false,
+    skipped: [],
+    lists: [],
+  });
   expect(index.register).toHaveBeenCalledOnce();
 });
 it("never starts registration after a container request exceeds the initialisation deadline", async () => {
@@ -796,7 +809,12 @@ it.each([
   const reserved = await create.mock.results[0]?.value;
   expect(remove).toHaveBeenCalledWith(reserved?.url, { ifMatch: reserved?.etag });
   await expect(storage.head(reserved?.url as string)).rejects.toMatchObject({ code: "not-found" });
-  expect(await repo.load()).toEqual({ records: [], incomplete: false, skipped: [] });
+  expect(await repo.load()).toEqual({
+    records: [],
+    incomplete: false,
+    skipped: [],
+    lists: [],
+  });
 });
 it.each([
   ["missing", "read"],
@@ -823,7 +841,12 @@ it.each([
   const remaining = [];
   for await (const resource of storage.listAll(`${root}media/`)) remaining.push(resource);
   expect(remaining).toHaveLength(1);
-  expect(await repo.load()).toEqual({ records: [], incomplete: false, skipped: [] });
+  expect(await repo.load()).toEqual({
+    records: [],
+    incomplete: false,
+    skipped: [],
+    lists: [],
+  });
 });
 
 it.each([

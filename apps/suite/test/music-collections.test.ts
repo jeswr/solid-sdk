@@ -4,6 +4,7 @@ import { ensureSample } from "../src/apps/music/demo/sample";
 import { playlistSongs, smartLists } from "../src/apps/music/lib/collections";
 import { coverImage, coverSvg } from "../src/apps/music/lib/cover";
 import {
+  deleteUnused,
   editAlbum,
   editTrack,
   removeTracks,
@@ -117,6 +118,60 @@ describe("correcting the library", () => {
     expect(after.albums).toHaveLength(library.albums.length);
     expect(after.artists).toHaveLength(library.artists.length);
     expect(after.tracks.find((track) => track.id === song.id)?.albumId).toBe(target?.id);
+  });
+
+  it("puts a song at its corrected place on the album, and only there", async () => {
+    const { pod, load, library } = await open();
+    const song = titled(library.tracks, "Morning Glass");
+    const same = {
+      title: song.title,
+      artist: song.artist,
+      album: song.albumTitle,
+      genre: song.genre ?? "",
+    };
+    const album = async () => {
+      const { albums } = await load();
+      const { tracks } = albums.find(({ id }) => id === song.albumId) as (typeof albums)[number];
+      return tracks.map(({ title }) => title);
+    };
+    const [first, second, third, fourth, fifth] = await album();
+    expect(first).toBe("Morning Glass");
+    await editTrack(pod.fetch, root, library, song.id, { ...same, track: 3, disc: 1 });
+    // Two songs with one number go by their titles until the other one is corrected too.
+    expect((await album()).slice(0, 1)).toEqual([second]);
+    expect((await album()).slice(1, 3).toSorted()).toEqual([first, third].toSorted());
+    await editTrack(pod.fetch, root, await load(), song.id, { ...same, track: 1, disc: 2 });
+    expect(await album()).toEqual([second, third, fourth, fifth, first]);
+    // Other details leave the numbers alone, and an empty field takes them away.
+    await editTrack(pod.fetch, root, await load(), song.id, { ...same, genre: "Jazz" });
+    expect(titled((await load()).tracks, "Morning Glass")).toMatchObject({
+      trackNumber: 1,
+      discNumber: 2,
+    });
+    await editTrack(pod.fetch, root, await load(), song.id, {
+      ...same,
+      track: undefined,
+      disc: undefined,
+    });
+    const bare = titled((await load()).tracks, "Morning Glass");
+    expect([bare.trackNumber, bare.discNumber]).toEqual([undefined, undefined]);
+    expect((await album()).at(-1)).toBe(first);
+  });
+
+  it("replaces a track number that came in other words", async () => {
+    const { pod, load } = await open();
+    const url = await put(pod, "tracks/elsewhere", (dataset, url) => {
+      const track = new Track(`${url}#it`, dataset).stampType();
+      track.title = "Elsewhere";
+      track.writeString("https://schema.org/position", "7");
+      track.writeString("http://purl.org/ontology/mo/track_number", "7");
+    });
+    const song = titled((await load()).tracks, "Elsewhere");
+    expect(song.trackNumber).toBe(7);
+    const details = { title: song.title, artist: song.artist, album: song.albumTitle, genre: "" };
+    await editTrack(pod.fetch, root, await load(), song.id, { ...details, track: 2 });
+    expect(titled((await load()).tracks, "Elsewhere").trackNumber).toBe(2);
+    expect(await (await pod.fetch(url)).text()).not.toMatch(/"7"/u);
   });
 
   it("keeps the cover when a song's artist is corrected, and can clear its genre", async () => {
@@ -407,7 +462,11 @@ describe("correcting the library", () => {
       .map((track) => track.contentUrl ?? "");
     const status = async (url: string) => (await pod.fetch(url, { method: "HEAD" })).status;
     expect(await status(files[0] ?? "")).toBe(200);
-    await removeTracks(pod.fetch, root, ids);
+    const removed = await removeTracks(pod.fetch, root, ids);
+    // Until it is final, their files are still there.
+    for (const url of files) expect(await status(url)).toBe(200);
+    expect(removed.files).toEqual(expect.arrayContaining(files));
+    expect(await deleteUnused(pod.fetch, root, removed.files)).toEqual([]);
     const after = await load();
     expect(after.tracks).toHaveLength(40 - ids.size);
     expect(after.albums.some(({ id }) => id === album.id)).toBe(false);
@@ -430,7 +489,8 @@ describe("correcting the library", () => {
     const doc = await loadMusic(pod.fetch, song.id.split("#")[0] as string);
     new Track(song.id, doc.dataset).contentUrl = drive;
     await saveMusic(pod.fetch, root, doc.url, doc.dataset, { ifMatch: doc.etag as string });
-    await removeTracks(watched, root, new Set([song.id]));
+    const { files } = await removeTracks(watched, root, new Set([song.id]));
+    await deleteUnused(watched, root, [...files, drive]);
     expect(deleted).not.toContain(drive);
     expect((await pod.fetch(drive)).status).toBe(200);
   });
@@ -517,7 +577,8 @@ describe("correcting the library", () => {
       else if (saved && url === musicRoot(root)) return new Response(null, { status: 503 });
       return pod.fetch(input, init);
     };
-    await removeTracks(fetch, root, new Set([song.id]));
+    const { files } = await removeTracks(fetch, root, new Set([song.id]));
+    expect(await deleteUnused(fetch, root, files)).toEqual(files);
     expect(saved).toBe(true);
     expect((await load()).tracks.some(({ id }) => id === song.id)).toBe(false);
     expect(deleted).toEqual([]);
@@ -559,7 +620,12 @@ describe("correcting the library", () => {
     added.setAlbum(album.id);
     added.contentUrl = shared?.contentUrl;
     await createDocument(pod.fetch, root, url, dataset);
-    await removeTracks(pod.fetch, root, new Set(album.tracks.map((track) => track.id)));
+    const { files } = await removeTracks(
+      pod.fetch,
+      root,
+      new Set(album.tracks.map((track) => track.id)),
+    );
+    await deleteUnused(pod.fetch, root, files);
     const status = async (url = "") => (await pod.fetch(url, { method: "HEAD" })).status;
     expect(await status(shared?.contentUrl)).toBe(200);
     expect(await status(rest[0]?.contentUrl)).toBe(404);

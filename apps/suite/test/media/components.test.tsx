@@ -31,7 +31,7 @@ import { StarInput } from "../../src/apps/media/components/stars";
 import { YearView } from "../../src/apps/media/components/year-view";
 import { readFilters } from "../../src/apps/media/lib/view";
 import { useMediaApp } from "../../src/apps/media/state/media-context";
-import { mediaContext, record, within } from "./kit";
+import { mediaContext, record, savedRecord, within } from "./kit";
 
 afterEach(() => {
   cleanup();
@@ -194,7 +194,7 @@ describe("an item's page", () => {
     vi.useFakeTimers();
     const item = record({ status: "finished" });
     const { context, unmount } = show(item);
-    const review = screen.getByLabelText("Review and notes");
+    const review = screen.getByLabelText("Review");
     fireEvent.change(review, { target: { value: "Loved" } });
     expect(context.change).not.toHaveBeenCalled();
     await act(() => vi.advanceTimersByTimeAsync(1300));
@@ -210,7 +210,7 @@ describe("an item's page", () => {
   it("leaves a trailing space or blank line in the box while it has focus", async () => {
     vi.useFakeTimers();
     const { context } = show(record({ status: "finished" }));
-    const review = screen.getByLabelText<HTMLTextAreaElement>("Review and notes");
+    const review = screen.getByLabelText<HTMLTextAreaElement>("Review");
     fireEvent.focus(review);
     fireEvent.change(review, { target: { value: "I loved it.\n\n" } });
     await act(() => vi.advanceTimersByTimeAsync(1300));
@@ -227,7 +227,7 @@ describe("an item's page", () => {
     const context = mediaContext({ records: [item] });
     vi.mocked(context.change).mockRejectedValueOnce(new Error("Offline"));
     show(item, context);
-    const review = screen.getByLabelText<HTMLTextAreaElement>("Review and notes");
+    const review = screen.getByLabelText<HTMLTextAreaElement>("Review");
     fireEvent.change(review, { target: { value: "Loved it" } });
     fireEvent.blur(review);
     expect(await screen.findByText(/Couldn't save your review/)).toBeTruthy();
@@ -291,7 +291,7 @@ describe("rating", () => {
 
 describe("adding and finishing", () => {
   it("adds from a title alone, then another, and reuses an attempt only for a retry", async () => {
-    const save = vi.fn(async () => {}).mockRejectedValueOnce(new Error("Offline"));
+    const save = vi.fn(savedRecord).mockRejectedValueOnce(new Error("Offline"));
     const close = vi.fn();
     render(within(mediaContext(), <AddDialog initialKind="book" onClose={close} onSave={save} />));
     const title = screen.getByLabelText<HTMLInputElement>("Title");
@@ -342,7 +342,7 @@ describe("adding and finishing", () => {
           initialKind="film"
           initialTitle="the copper shore"
           onClose={noop}
-          onSave={async () => {}}
+          onSave={savedRecord}
         />,
       ),
     );

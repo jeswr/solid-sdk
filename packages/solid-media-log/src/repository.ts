@@ -21,6 +21,14 @@ import {
 } from "./connectors.js";
 import { mediaImportOccurrence } from "./imports.js";
 import {
+  editMediaList,
+  type MediaList,
+  type MediaListData,
+  type MediaListEdit,
+  parseMediaList,
+  serializeMediaList,
+} from "./lists.js";
+import {
   LOG_ENTRY,
   type MediaEntry,
   parseMediaLog,
@@ -50,6 +58,17 @@ export interface MediaListing {
   incomplete: boolean;
   connectorDiscoveryUnavailable?: boolean;
   skipped?: MediaSkip[];
+  /** The person's lists; absent when none could be read. */
+  lists?: MediaList[];
+  /** Some lists are missing from these, and another try may read them. */
+  listsIncomplete?: boolean;
+  /** This storage names its own files, so lists can't be kept at the addresses they need. */
+  listsUnsupported?: boolean;
+}
+/** What deleting a list took away, so that it can be put back exactly. */
+export interface DeletedMediaList {
+  list: MediaList;
+  body: string;
 }
 export interface MediaLoadOptions {
   /** Imports must scan every source before checking duplicates, without the view's deadline. */
@@ -65,6 +84,24 @@ export interface MediaRepository {
    * again with `restoreUrl`.
    */
   remove(existing: MediaRecord): Promise<void>;
+  /**
+   * Keep a new list in a file of its own. `data` gets the list's address, which its items'
+   * identifiers begin with. The up-next list has one address: where another device made it
+   * first, `edits` are done to that one, or these items added to it.
+   */
+  createList(
+    data: (url: string) => MediaListData,
+    options?: MediaListCreateOptions,
+  ): Promise<MediaList>;
+  /** Change the latest version of a list. Changes that another device saved first stay. */
+  editList(url: string, edits: readonly MediaListEdit[]): Promise<MediaList>;
+  removeList(url: string): Promise<DeletedMediaList>;
+  restoreList(deleted: DeletedMediaList): Promise<MediaList>;
+}
+export interface MediaListCreateOptions {
+  /** The same token when trying again, so that a try whose answer was lost makes no second list. */
+  attempt?: object | undefined;
+  edits?: ((url: string) => readonly MediaListEdit[]) | undefined;
 }
 export interface MediaSaveOptions {
   /** Reuse the same token when retrying an unconfirmed new write. Defaults to the input object. */
@@ -81,6 +118,12 @@ export class MediaPrivacyError extends Error {
     );
   }
 }
+/** A list that is no longer there, such as after another device deleted it. */
+export class MediaListGoneError extends TypeError {
+  constructor() {
+    super("This list was deleted on another device.");
+  }
+}
 type VerifyPrivate = (url: string, signal: AbortSignal) => Promise<boolean>;
 const MAX_MEDIA_BYTES = 2 * 1024 * 1024;
 /** Years of viewings in one imported document, and the listing of a folder with a document for
@@ -91,6 +134,10 @@ const MAX_LIST_BYTES = 8 * 1024 * 1024;
 const READ_CONCURRENCY = 32;
 /** Registered sources scanned at once, after the media container. */
 const SOURCE_CONCURRENCY = 4;
+/** The folder of lists inside the media folder. The shelf never reads folders as entries. */
+const LISTS = "lists/";
+/** How often a change is done again when other devices keep saving first. */
+const EDIT_ATTEMPTS = 4;
 
 function strongEtag(value: string | null | undefined): value is string {
   return typeof value === "string" && /^"[\x21\x23-\x7e\x80-\xff]*"$/.test(value);
@@ -141,6 +188,15 @@ function interrupted<T>(task: Promise<T>, signal: AbortSignal): Promise<T> {
     task.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
   });
 }
+/** The pod gave no clear answer, so a change may have been made. */
+const unanswered = (error: unknown) =>
+  !(error instanceof StorageError) ||
+  error.code === "network" ||
+  error.code === "server" ||
+  error.code === "invalid-response" ||
+  !!error.committedUrl;
+const hasCode = (error: unknown, code: StorageError["code"]) =>
+  error instanceof StorageError && error.code === code;
 function reason(error: unknown): string {
   return error instanceof StorageError ? error.code : "invalid-or-unavailable";
 }
@@ -157,6 +213,8 @@ export function mediaRepository(
   seal?: (url: string) => Promise<boolean>,
 ): MediaRepository {
   const pending = new WeakMap<object, { url: string; attempted: MediaEntry }>();
+  /** Where a list may have been made by a try that got no answer. */
+  const listAttempts = new WeakMap<object, string>();
   const conventional = new URL("media/", storage.root).href;
   async function isPrivate(url: string, signal: AbortSignal): Promise<boolean> {
     try {
@@ -274,7 +332,161 @@ export function mediaRepository(
     });
     return initialising;
   }
+  async function readList(url: string, signal: AbortSignal) {
+    // Without this, a server that sent no version with an earlier write could answer from a cache.
+    const result = await interrupted(
+      storage.readRdf(url, { signal, maxBytes: MAX_MEDIA_BYTES, revalidate: true }),
+      signal,
+    );
+    const data = !accessControlDocument(result) && parseMediaList(url, result.dataset);
+    if (!data) throw new TypeError("This file is not a list");
+    return { list: { url, etag: result.etag, data } satisfies MediaList, dataset: result.dataset };
+  }
+  /** Lists are only ever written to the folder that holds them, and only while it is private. */
+  async function listsFolder(signal: AbortSignal): Promise<string> {
+    const { container, present } = await initialise();
+    if (!present) throw new MediaPrivacyError();
+    await requirePrivate(container, signal);
+    const folder = new URL(LISTS, container).href;
+    try {
+      const head = await interrupted(storage.head(folder, { signal }), signal);
+      if (head.kind !== "container") throw new TypeError("Lists need a folder of their own");
+    } catch (error) {
+      if (!(error instanceof StorageError) || error.code !== "not-found") throw error;
+      try {
+        await storage.create(container, null, { kind: "container", name: "lists", signal });
+      } catch (conflict) {
+        if (!(conflict instanceof StorageError) || conflict.code !== "conflict") throw conflict;
+      }
+    }
+    await requirePrivate(folder, signal);
+    return folder;
+  }
+  async function ownList(url: string, signal: AbortSignal) {
+    const { container } = await initialise();
+    if (isAuxiliaryResource(url) || !url.startsWith(new URL(LISTS, container).href))
+      throw new TypeError("Choose a list in your media folder");
+    await requirePrivate(url, signal);
+  }
+  const gone = (error: unknown): never => {
+    if (error instanceof StorageError && error.code === "not-found") throw new MediaListGoneError();
+    throw error;
+  };
+  function checkSize(body: string) {
+    // A longer one could be written, but never be read again.
+    if (new TextEncoder().encode(body).byteLength > MAX_MEDIA_BYTES)
+      throw new TypeError("This list is too long to save. Shorten its description or notes.");
+  }
+  /** After a write without a clear answer: the list, if the pod has it as it was written. */
+  async function writtenList(url: string, data: MediaListData): Promise<MediaList | undefined> {
+    try {
+      const { list } = await readList(url, AbortSignal.timeout(20000));
+      const same =
+        (await serializeMediaList(url, list.data)) === (await serializeMediaList(url, data));
+      return same ? list : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  async function editList(url: string, edits: readonly MediaListEdit[]): Promise<MediaList> {
+    const signal = AbortSignal.timeout(20000);
+    await ownList(url, signal);
+    for (let attempt = 1; ; attempt++) {
+      const { list, dataset } = await readList(url, signal).catch(gone);
+      if (!strongEtag(list.etag)) throw new TypeError("Reload this list before changing it");
+      const data = editMediaList(list.data, edits);
+      const body = await serializeMediaList(url, data, dataset);
+      checkSize(body);
+      try {
+        const { etag } = await storage.write(url, body, {
+          contentType: "text/turtle",
+          ifMatch: list.etag,
+          signal,
+        });
+        return { url, etag, data };
+      } catch (error) {
+        const written = unanswered(error) && (await writtenList(url, data));
+        if (written) return written;
+        if (!hasCode(error, "precondition-failed") || attempt === EDIT_ATTEMPTS) throw error;
+      }
+    }
+  }
+  async function putList(
+    url: string,
+    data: MediaListData,
+    body: string,
+    signal: AbortSignal,
+  ): Promise<MediaList> {
+    checkSize(body);
+    const folder = await listsFolder(signal);
+    try {
+      await storage.create(folder, body, {
+        contentType: "text/turtle",
+        exactUrl: url,
+        signal,
+      });
+    } catch (error) {
+      const written = unanswered(error) && (await writtenList(url, data));
+      if (written) return written;
+      throw error;
+    }
+    try {
+      return (await readList(url, signal)).list;
+    } catch {
+      // It was made, whatever the reading says. A change reads its version again.
+      return { url, etag: null, data };
+    }
+  }
   return {
+    async createList(make, { attempt, edits } = {}) {
+      const signal = AbortSignal.timeout(20000);
+      const { container } = await initialise();
+      const folder = new URL(LISTS, container).href;
+      const upNext = `${folder}up-next`;
+      const { purpose } = make(upNext);
+      const earlier = attempt && listAttempts.get(attempt);
+      const url = purpose === "up-next" ? upNext : (earlier ?? `${folder}${crypto.randomUUID()}`);
+      const data = make(url);
+      const body = await serializeMediaList(url, data);
+      try {
+        return await putList(url, data, body, signal);
+      } catch (error) {
+        if (hasCode(error, "conflict") && url === upNext)
+          return editList(url, edits?.(url) ?? [{ kind: "add", items: data.items }]);
+        // The earlier try had made it. The person may have changed the name since.
+        if (hasCode(error, "conflict") && earlier)
+          return editList(url, [
+            { kind: "details", title: data.title, description: data.description },
+            { kind: "add", items: data.items },
+          ]);
+        if (attempt && unanswered(error)) listAttempts.set(attempt, url);
+        throw error;
+      }
+    },
+    editList,
+    async removeList(url) {
+      const signal = AbortSignal.timeout(20000);
+      await ownList(url, signal);
+      const { list, dataset } = await readList(url, signal).catch(gone);
+      if (!strongEtag(list.etag)) throw new TypeError("Reload this list before deleting it");
+      const body = await serializeMediaList(url, list.data, dataset);
+      try {
+        await storage.delete(url, { ifMatch: list.etag, signal });
+      } catch (error) {
+        if (!unanswered(error)) throw error;
+        const left = await storage
+          .head(url, { signal: AbortSignal.timeout(20000), revalidate: true })
+          .then(
+            () => true,
+            (missing) => !hasCode(missing, "not-found"),
+          );
+        if (left) throw error;
+      }
+      return { list, body };
+    },
+    async restoreList({ list, body }) {
+      return putList(list.url, list.data, body, AbortSignal.timeout(20000));
+    },
     async remove(existing) {
       const { url, etag } = existing;
       if (!url || !strongEtag(etag)) throw new TypeError("This item can't be deleted from here");
@@ -325,6 +537,48 @@ export function mediaRepository(
       const connectors: ConnectorEntry[] = [];
       const seen = new Set<string>();
       const reading = limiter(READ_CONCURRENCY);
+      let lists: MediaList[] | undefined = [];
+      let listsIncomplete = false;
+      const listsUrl = new URL(LISTS, container).href;
+      async function readLists() {
+        const found: MediaList[] = [];
+        try {
+          const batch: Promise<void>[] = [];
+          for await (const { url, kind } of storage.listAll(listsUrl, {
+            signal,
+            maxBytes: MAX_MEDIA_BYTES,
+          })) {
+            if (kind !== "resource" || isAuxiliaryResource(url)) continue;
+            batch.push(
+              reading(() => readMedia(url, signal)).then(
+                (result) => {
+                  const data =
+                    !accessControlDocument(result) && parseMediaList(url, result.dataset);
+                  if (data) found.push({ url, etag: result.etag, data });
+                  else skipped.set(url, "invalid-media-list");
+                },
+                (error) => {
+                  // Deleted since the folder was read.
+                  if (hasCode(error, "not-found")) return;
+                  // One file must not hide the others, whether or not it can be read later.
+                  if (
+                    signal.aborted ||
+                    (error instanceof StorageError && (error.retryable || error.code === "server"))
+                  )
+                    listsIncomplete = true;
+                  else skipped.set(url, reason(error));
+                },
+              ),
+            );
+          }
+          await interrupted(Promise.all(batch), signal);
+          lists = found.sort((a, b) => (a.url < b.url ? -1 : 1));
+        } catch {
+          // The shelf is worth showing without them; the host says that they are missing.
+          lists = undefined;
+        }
+      }
+      let readingLists: Promise<void> | undefined;
       async function read(location: string, editable = false, modified: Date | null = null) {
         const url = documentUrl(location);
         if (seen.has(url)) return;
@@ -407,6 +661,7 @@ export function mediaRepository(
               const next = await interrupted(iterator.next(), signal);
               if (next.done) break;
               listed = true;
+              if (source === container && next.value.url === listsUrl) readingLists = readLists();
               if (next.value.kind === "resource")
                 batch.push(read(next.value.url, source === container, next.value.modified));
               if (batch.length === READ_CONCURRENCY) {
@@ -436,6 +691,7 @@ export function mediaRepository(
       const others = sources.filter((source) => source !== container);
       const scanning = limiter(SOURCE_CONCURRENCY);
       await Promise.all(others.map((source) => scanning(() => scan(source))));
+      await readingLists;
       const owned = new Set(
         records
           .filter((r) => r.url)
@@ -452,6 +708,11 @@ export function mediaRepository(
         incomplete: incomplete || signal.aborted,
         ...(connectorDiscoveryUnavailable ? { connectorDiscoveryUnavailable } : {}),
         skipped: [...skipped].map(([url, reason]) => ({ url, reason })),
+        // A listing that stopped early may have more of them.
+        ...(lists && (readingLists || !incomplete) ? { lists } : {}),
+        ...(listsIncomplete ? { listsIncomplete } : {}),
+        // A list is made at an address that is chosen here.
+        ...(storage.protocol === "lws" ? { listsUnsupported: true } : {}),
       };
     },
     async save(input, existing, options = {}) {
@@ -578,11 +839,7 @@ export function mediaRepository(
           signal,
         });
       } catch (error) {
-        const ambiguous =
-          !(error instanceof StorageError) ||
-          error.code === "network" ||
-          error.code === "server" ||
-          error.code === "invalid-response";
+        const ambiguous = unanswered(error);
         if (ambiguous && newEntry) pending.set(attempt, { url: target, attempted: data });
         if (ambiguous || claim) {
           try {

@@ -395,6 +395,73 @@
   margin-top: var(--space-4);
 }
 
+/* Sharing: what others can open, on the page of an album or playlist */
+.mus-sharing {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  margin-bottom: var(--space-4);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  font-size: var(--text-sm);
+}
+.mus-sharing > svg {
+  flex: none;
+}
+.mus-sharing-text {
+  flex: 1 1 240px;
+  min-width: 0;
+  display: grid;
+  gap: var(--space-1);
+}
+.mus-sharing-progress {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.mus-sharing-progress [data-slot="progress"] {
+  flex: 1;
+}
+.mus-shared-mark {
+  flex: none;
+  margin-inline-start: auto;
+  color: var(--foreground-muted);
+}
+.mus-sharing-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.mus-share-notice {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+}
+.mus-shared-state {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-4);
+}
+.mus-shared-state .open-with-account {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-3);
+  max-width: 26rem;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.mus-content .mus-shared-waiting {
+  margin-bottom: var(--space-4);
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+}
 /* Lists of songs */
 .mus-track-list {
   margin-top: var(--space-4);
@@ -430,6 +497,43 @@
   background: var(--surface);
   font: inherit;
   font-size: var(--text-sm);
+}
+.mus-list-tools {
+  min-height: 44px;
+}
+.mus-find {
+  display: flex;
+  align-items: center;
+  flex: 0 1 280px;
+  min-width: 0;
+  padding-inline-start: var(--space-2);
+  border: 1px solid var(--input);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--foreground-muted);
+}
+.mus-find:focus-within {
+  border-color: var(--ring);
+  outline: 1px solid var(--ring);
+}
+.mus-find > svg {
+  flex: none;
+}
+.mus-find input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  outline: none;
+}
+.mus-found:empty {
+  display: none;
+}
+.mus-found {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
 }
 .mus-rows {
   list-style: none;
@@ -529,7 +633,7 @@
   font-weight: 600;
   white-space: nowrap;
 }
-.mus-arrange {
+.mus-list-tools > .mus-arrange {
   display: none;
 }
 .mus-row-lead {
@@ -777,6 +881,15 @@ a.mus-menu-link {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
+}
+.mus-form-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-3);
+}
+.mus-form-pair > div {
+  display: grid;
+  gap: inherit;
 }
 .mus-form [data-slot="dialog-footer"] {
   margin-top: var(--space-4);
@@ -1328,6 +1441,14 @@ form.mus-new-list > div {
   min-height: 44px;
 }
 
+/* Someone else's songs have no heart. */
+.mus-shared-rows .mus-row {
+  grid-template-columns: 40px 40px minmax(0, 1.4fr) minmax(0, 1fr) 56px 36px;
+}
+.mus-shared-rows[data-variant="album"] .mus-row {
+  grid-template-columns: 40px minmax(0, 1fr) 56px 36px;
+}
+
 @media (max-width: 1100px) {
   .mus-home-columns {
     grid-template-columns: minmax(0, 1fr);
@@ -1474,9 +1595,11 @@ form.mus-new-list > div {
     display: none;
   }
   /* Putting a playlist in order: a handle for the thumb in place of the heart and the menu. */
-  .mus-arrange {
-    display: block;
-    margin-bottom: var(--space-2);
+  .mus-list-tools > .mus-arrange {
+    display: inline-flex;
+  }
+  .mus-find {
+    flex: 1 1 100%;
   }
   .mus-rows[data-arranging] .mus-row.mus-row {
     grid-template-columns: 48px minmax(0, 1fr) 48px;
@@ -1629,5 +1752,12 @@ form.mus-new-list > div {
 @media (max-width: 639px) {
   .mus-choose-drop {
     display: none;
+  }
+  .mus-shared-rows.mus-shared-rows .mus-row.mus-row,
+  .mus-shared-rows.mus-shared-rows[data-variant="album"] .mus-row.mus-row {
+    grid-template-columns: 48px minmax(0, 1fr) 44px;
+  }
+  .mus-sharing-actions button {
+    min-height: 44px;
   }
 }

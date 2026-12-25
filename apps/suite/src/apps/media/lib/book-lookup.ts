@@ -7,7 +7,7 @@
  */
 const SEARCH = "https://openlibrary.org/search.json";
 const COVERS = "https://covers.openlibrary.org/b/id/";
-const FIELDS = "key,title,author_name,first_publish_year,cover_i";
+const FIELDS = "key,title,author_name,first_publish_year,cover_i,number_of_pages_median";
 const SHOWN = 6;
 const TIMEOUT = 15_000;
 const MAX_KEPT = 50;
@@ -20,10 +20,19 @@ export interface BookMatch {
   creator?: string;
   year?: number;
   cover?: number;
+  /** How long its editions usually are. */
+  pages?: number;
 }
 function match(value: unknown): BookMatch | undefined {
   if (value === null || typeof value !== "object") return undefined;
-  const { key, title, author_name, first_publish_year, cover_i } = value as Record<string, unknown>;
+  const {
+    key,
+    title,
+    author_name,
+    first_publish_year,
+    cover_i,
+    number_of_pages_median: pages,
+  } = value as Record<string, unknown>;
   if (typeof key !== "string" || !/^\/works\/OL\d+W$/.test(key)) return undefined;
   if (typeof title !== "string" || !title.trim()) return undefined;
   const authors = Array.isArray(author_name)
@@ -40,6 +49,9 @@ function match(value: unknown): BookMatch | undefined {
       : {}),
     ...(Number.isSafeInteger(cover_i) && (cover_i as number) > 0
       ? { cover: cover_i as number }
+      : {}),
+    ...(Number.isInteger(pages) && (pages as number) > 0 && (pages as number) < 100_000
+      ? { pages: pages as number }
       : {}),
   };
 }

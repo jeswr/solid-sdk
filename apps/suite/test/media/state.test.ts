@@ -17,6 +17,7 @@ import { StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { describe, expect, it, vi } from "vitest";
 import { MediaStore } from "../../src/apps/media/state/media-store";
+import { noLists } from "./kit";
 
 const entry: MediaEntry = { title: "Paper Moons", kind: "film", status: "want", rating: 1 };
 const original: MediaRecord = {
@@ -39,6 +40,7 @@ function repository(): MediaRepository {
     load: vi.fn(async () => ({ records: [original], incomplete: false })),
     save: vi.fn(async (data, record) => ({ ...(record ?? original), etag: '"next"', data })),
     remove: vi.fn(async () => {}),
+    ...noLists,
   };
 }
 async function ready() {
@@ -449,6 +451,8 @@ it.each([
     finished: "2026-11-09",
     rating: 4.5,
     review: "A favourite",
+    // It keeps its place by when it was last changed until now.
+    added: expect.any(String),
   });
   expect(updated.etag).not.toBe(record.etag);
   expect(
@@ -610,7 +614,7 @@ it("refreshes connector records that are identified by their projected ID", asyn
 
 it("reports an invalid row while importing the rest of the batch", async () => {
   const { repo, store } = await ready();
-  const valid = { ...entry, title: "Another film" };
+  const valid = { ...entry, title: "Another film", added: "2026-01-01T12:00:00.000Z" };
   expect(await store.importEntries([{ ...entry, rating: 3.2 }, valid])).toMatchObject({
     processed: 2,
     imported: 1,
@@ -818,7 +822,80 @@ it("adds each log of Media's own export that isn't there already, without a clai
     skipped: 1,
   });
   expect(vi.mocked(repo.save).mock.calls).toEqual([
-    [again, undefined, undefined],
-    [done, undefined, undefined],
+    [{ ...again, added: expect.any(String) }, undefined, undefined],
+    [{ ...done, added: expect.any(String) }, undefined, undefined],
   ]);
+});
+it("dates what is new on the shelf, and leaves the date of the rest alone", async () => {
+  const { repo, store } = await ready();
+  await store.save({ ...entry, title: "New" });
+  const [added] = vi.mocked(repo.save).mock.lastCall ?? [];
+  expect(Math.abs(Date.now() - Date.parse(added?.added ?? ""))).toBeLessThan(60_000);
+  await store.change(original.id, { rating: 4 });
+  expect(vi.mocked(repo.save).mock.lastCall?.[0].added).toBeUndefined();
+});
+it("refuses progress past the total only when that is what is changed", async () => {
+  const { repo, store } = await ready();
+  const past: MediaRecord = {
+    ...original,
+    data: { ...entry, kind: "book", progress: 90, progressTotal: 80, progressUnit: "page" },
+  };
+  vi.mocked(repo.load).mockResolvedValue({ records: [past], incomplete: false });
+  await store.load();
+  await expect(store.change(past.id, { progress: 100 })).rejects.toThrow("past the last one");
+  await store.change(past.id, { rating: 5 });
+  expect(repo.save).toHaveBeenCalledTimes(1);
+});
+it("reads the lists with the shelf", async () => {
+  const repo = repository();
+  const read = vi.fn();
+  const store = new MediaStore(async () => repo, { reading: () => read });
+  vi.mocked(repo.load).mockResolvedValue({ records: [], incomplete: false, lists: [] });
+  await store.load();
+  expect(read).toHaveBeenCalledWith(expect.objectContaining({ lists: [] }));
+});
+
+// Entries from before the day of adding was kept jumped to the front after any change.
+it("keeps when an older entry was added, as far as that is known, through a change and an undo", async () => {
+  const { repo, store } = await ready();
+  const modified = "2025-03-01T10:00:00.000Z";
+  const old: MediaRecord = { ...original, modified };
+  vi.mocked(repo.load).mockResolvedValue({ records: [old], incomplete: false });
+  await store.load();
+  await store.change(old.id, { rating: 5 });
+  expect(vi.mocked(repo.save).mock.lastCall?.[0]).toMatchObject({ rating: 5, added: modified });
+  await store.load();
+  await store.restore(await store.remove(old));
+  expect(vi.mocked(repo.save).mock.lastCall?.[0]).toMatchObject({ added: modified });
+});
+it("takes the private note and length from an import that finishes an item", async () => {
+  const { repo, store } = await ready();
+  const wanted: MediaRecord = {
+    ...original,
+    data: { title: "Tide", kind: "book", status: "want" },
+  };
+  vi.mocked(repo.load).mockResolvedValue({ records: [wanted], incomplete: false });
+  await store.load();
+  await store.importEntries([
+    {
+      title: "Tide",
+      kind: "book",
+      status: "finished",
+      finished: "2026-01-02",
+      privateNote: "From Sam",
+      progressTotal: 200,
+      progressUnit: "page",
+    },
+  ]);
+  expect(vi.mocked(repo.save).mock.lastCall?.[0]).toMatchObject({
+    status: "finished",
+    privateNote: "From Sam",
+    progressTotal: 200,
+  });
+});
+
+it("answers with the item as it is when nothing about it was changed", async () => {
+  const { repo, store } = await ready();
+  expect(await store.save({ ...entry }, original)).toBe(original);
+  expect(repo.save).not.toHaveBeenCalled();
 });

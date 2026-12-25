@@ -73,4 +73,28 @@ describe("demo assets", () => {
     expect(wav.byteLength).toBe(songBytes(song));
     expect(new TextDecoder().decode(wav.subarray(0, 4))).toBe("RIFF");
   });
+
+  it("keeps a copy of a composed song as the song, and a changed one as it is", async () => {
+    const song = { style: "garden", seed: 8, seconds: MIN_SONG_SECONDS } as const;
+    const pod = createDemoPod({
+      root,
+      seed: [{ path: "a/b.wav", body: songMarker(song), contentType: "audio/wav" }],
+    });
+    const put = (name: string, body: Uint8Array<ArrayBuffer>) =>
+      pod.fetch(`${root}a/${name}`, {
+        method: "PUT",
+        headers: { "content-type": "audio/wav" },
+        body,
+      });
+    const wav = new Uint8Array(await (await pod.fetch(`${root}a/b.wav`)).arrayBuffer());
+    expect((await put("copy.wav", wav)).status).toBe(201);
+    const changed = wav.slice();
+    changed[changed.length - 1] = (changed.at(-1) as number) ^ 1;
+    expect((await put("changed.wav", changed)).status).toBe(201);
+    const stored = new Map(pod.snapshot().resources);
+    expect(stored.get(`${root}a/copy.wav`)?.body).toEqual(songMarker(song));
+    expect(stored.get(`${root}a/changed.wav`)?.body.byteLength).toBe(wav.byteLength);
+    const copy = new Uint8Array(await (await pod.fetch(`${root}a/copy.wav`)).arrayBuffer());
+    expect(Buffer.compare(copy, wav)).toBe(0);
+  });
 });

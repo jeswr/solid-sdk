@@ -169,3 +169,57 @@ test("two albums that are really one are joined by giving them the same title", 
   await expect(card("Small Hours")).toHaveCount(1);
   await expect(card("Soft Horizons")).toHaveCount(0);
 });
+
+test("adding music goes on in another app, which shows how far it is", async ({ page }) => {
+  const titles = Array.from({ length: 12 }, (_, n) => `Mile ${n + 1}`);
+  const root = await folder(
+    Object.fromEntries(
+      titles.map((title, n) => [
+        `Long drive/${n + 1}.wav`,
+        song({ title, artist: "Ana Example", album: "Long drive", track: n + 1 }, 2 + n / 10),
+      ]),
+    ),
+  );
+  await page.goto("/music/tracks");
+  await expect(page.locator(".mus-row").first()).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("button", { name: "Add music", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Music files…", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Add music files", exact: true });
+  await expect(dialog).toBeVisible();
+  // Its files wait until the person is in another app.
+  await page.evaluate(() => {
+    const read = File.prototype.arrayBuffer;
+    const held = new Promise<void>((resolve) => {
+      window.addEventListener("test:go-on", () => resolve(), { once: true });
+    });
+    File.prototype.arrayBuffer = async function () {
+      await held;
+      return read.call(this);
+    };
+  });
+  await dialog
+    .getByLabel("Choose audio files and lyrics")
+    .setInputFiles(titles.map((_, n) => path.join(root, "Long drive", `${n + 1}.wav`)));
+  await expect(dialog.getByRole("status")).toContainText("Adding music: 0 of 12");
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await page
+    .getByRole("link", { name: "Drive", exact: true })
+    .filter({ visible: true })
+    .first()
+    .click();
+  await expect(page).toHaveURL(/\/drive/);
+  const bar = page.getByRole("region", { name: "Adding music", exact: true });
+  await expect(bar).toContainText("Adding music: 0 of 12");
+  const axe = await new AxeBuilder({ page }).include(".mus-bar-adding").analyze();
+  expect(axe.violations).toEqual([]);
+  // It takes room of its own at the bottom, above a phone's tabs.
+  const box = await bar.boundingBox();
+  const height = page.viewportSize()?.height ?? 0;
+  expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(height);
+  await page.evaluate(() => window.dispatchEvent(new Event("test:go-on")));
+  await expect(page.getByText("Added 12 songs.", { exact: true })).toBeVisible({ timeout: 60_000 });
+  await expect(bar).toHaveCount(0);
+  await expect(page.locator("html")).not.toHaveAttribute("data-music-bar");
+  await page.goto("/music/search?q=Mile");
+  await expect(page.locator(".mus-row")).toHaveCount(12);
+});

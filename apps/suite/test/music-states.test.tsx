@@ -20,6 +20,7 @@ import { Album, historyShard, Store, Track } from "../src/apps/music/lib/model";
 import { AddMusicProvider } from "../src/apps/music/components/add-files";
 import { MusicProvider, useMusic } from "../src/apps/music/state/music-context";
 import { PlayerProvider } from "../src/apps/music/state/player-context";
+import { SharingProvider } from "../src/apps/music/state/sharing-context";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import type { PodSession } from "../src/lib/session/pod-session";
 
@@ -28,7 +29,10 @@ vi.stubGlobal("matchMedia", window.matchMedia);
 const listeners = new Set<(url: string) => void>();
 const auth = vi.hoisted(() => ({ reauth: vi.fn(), active: { kind: "solid" } }));
 vi.mock("@/shell/session/accounts-context", () => ({ useOptionalAccounts: () => auth }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn() }),
+  usePathname: () => "/music",
+}));
 vi.mock("../src/apps/music/lib/browser/audio", () => ({
   mediaPlaybackState: vi.fn(),
   mediaPosition: () => {},
@@ -101,8 +105,11 @@ async function open({
       session,
       children: h(PlayerProvider, {
         session,
-        children: h(AddMusicProvider, {
-          children: h("div", { className: "mus-content" }, h(Probe), screen()),
+        children: h(SharingProvider, {
+          session,
+          children: h(AddMusicProvider, {
+            children: h("div", { className: "mus-content" }, h(Probe), screen()),
+          }),
         }),
       }),
     }),

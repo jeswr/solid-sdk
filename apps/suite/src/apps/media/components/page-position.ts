@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 /** Which shelf or year an address is of, whatever part of it is shown and in what order. */
 const shelfOf = (address: string) => {
   const params = new URLSearchParams(address.split("?")[1]);
-  return `${params.get("kind") ?? ""} ${params.get("q") ?? ""} ${params.get("year") ?? ""}`;
+  return ["kind", "q", "year", "ref"].map((name) => params.get(name) ?? "").join(" ");
 };
 const scroller = () => document.querySelector(".suite-main");
 
@@ -15,7 +15,7 @@ const scroller = () => document.querySelector(".suite-main");
  */
 export function usePagePosition(
   address: string,
-  page: "shelf" | "item" | "year" | "diary",
+  page: "shelf" | "item" | "year" | "diary" | "lists" | "list",
   ready: boolean,
 ) {
   /** How far down each page but an item's was left. */
@@ -63,7 +63,7 @@ export function usePagePosition(
       page !== "item" && from.page === "item"
         ? [
             ...document.querySelectorAll<HTMLAnchorElement>(
-              page === "shelf" ? "#shelf a[href]" : ".media-year a[href]",
+              page === "shelf" ? "#shelf a[href]" : ":is(.media-year, .media-list-page) a[href]",
             ),
           ].find((item) => item.getAttribute("href") === from.address)
         : undefined;

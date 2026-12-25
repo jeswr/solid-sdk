@@ -12,6 +12,7 @@ const SONGS = "songs";
 const SIZES = "sizes";
 const LIBRARY = "library";
 const WANTED = "wanted";
+const FOLLOWED = "followed";
 const STORES = [SONGS, SIZES, LIBRARY];
 
 /** An answer from the pod, as it was. */
@@ -32,6 +33,12 @@ export interface KeptSong {
   readonly version?: string | undefined;
 }
 
+/**
+ * For each list by its identity, the files it has had since it was downloaded. Only others are new:
+ * one that a person removed from this device, or that could not be fetched, is not asked for again.
+ */
+export type Followed = ReadonlyMap<string, ReadonlySet<string>>;
+
 export interface DownloadStore {
   /** The files that are kept, with their size in bytes. */
   sizes(): Promise<ReadonlyMap<string, number>>;
@@ -44,6 +51,9 @@ export interface DownloadStore {
   /** Songs still to be downloaded, for when Music is opened again. */
   wanted(): Promise<readonly string[]>;
   want(urls: readonly string[]): Promise<void>;
+  /** Playlists and albums whose later songs are downloaded too. */
+  followed(): Promise<Followed>;
+  follow(lists: Followed): Promise<void>;
   pages(): Promise<Pages | undefined>;
   savePages(pages: Pages): Promise<void>;
   close(): void;
@@ -163,6 +173,12 @@ export function downloadStore(
       await run(urls.length ? "create" : "change", (store) =>
         store(LIBRARY).put([...urls], WANTED),
       );
+    },
+    followed: async () =>
+      (await run<Followed | undefined>("read", (store) => store(LIBRARY).get(FOLLOWED))) ??
+      new Map(),
+    async follow(lists) {
+      await run(lists.size ? "create" : "change", (store) => store(LIBRARY).put(lists, FOLLOWED));
     },
     pages: () => run<Pages | undefined>("read", (store) => store(LIBRARY).get(LIBRARY)),
     async savePages(pages) {

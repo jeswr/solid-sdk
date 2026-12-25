@@ -8,7 +8,7 @@
  * A demo song is not shipped at all: its marker is a recipe from which the browser composes the
  * audio when the file is read (apps/music/demo/songs). Its size follows from its length.
  */
-import { type DemoSong, songBytes, songOf } from "../../apps/music/demo/songs/spec";
+import { type DemoSong, songBytes, songMarker, songOf } from "../../apps/music/demo/songs/spec";
 
 export interface DemoAsset {
   /** A file under `/samples/` on the app's own origin. */
@@ -74,6 +74,29 @@ export function storedSize(body: Uint8Array): number {
   return assetOf(body)?.size ?? body.byteLength;
 }
 
+/** The songs composed on this page, by size and then by the hash of the finished file. */
+const composed = new Map<number, Map<string, DemoSong>>();
+async function digestOf(bytes: Uint8Array): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", bytes as Uint8Array<ArrayBuffer>);
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+async function remember(song: DemoSong, bytes: Uint8Array): Promise<void> {
+  const digest = await digestOf(bytes);
+  const alike = composed.get(bytes.byteLength) ?? new Map<string, DemoSong>();
+  composed.set(bytes.byteLength, alike.set(digest, song));
+}
+/**
+ * The body to store for a file. An exact copy of a demo song is kept as its recipe again:
+ * sharing a playlist copies every song in it, and as recordings those soon outgrow what a
+ * browser saves in one go.
+ */
+export async function storedBody(bytes: Uint8Array): Promise<Uint8Array> {
+  const alike = composed.get(bytes.byteLength);
+  if (!alike) return bytes;
+  const song = alike.get(await digestOf(bytes));
+  return song ? songMarker(song) : bytes;
+}
+
 /**
  * Streams an asset, so a slow one never holds up the demo pod's other requests. A failed load
  * breaks the body off, as a dropped connection would. The song composer is downloaded only when
@@ -89,10 +112,7 @@ export function assetStream(
       try {
         const bytes =
           "song" in asset
-            ? await (await import("../../apps/music/demo/songs/load")).loadSong(
-                asset.song,
-                reading.signal,
-              )
+            ? await songFile(asset.song, reading.signal)
             : await sampleBytes(asset, fetch);
         controller.enqueue(bytes);
         controller.close();
@@ -104,6 +124,12 @@ export function assetStream(
       reading.abort(reason);
     },
   });
+}
+async function songFile(song: DemoSong, signal: AbortSignal) {
+  const { loadSong } = await import("../../apps/music/demo/songs/load");
+  const bytes = await loadSong(song, signal);
+  await remember(song, bytes);
+  return bytes;
 }
 async function sampleBytes(asset: DemoAsset, fetch: typeof globalThis.fetch) {
   const response = await fetch(asset.path);

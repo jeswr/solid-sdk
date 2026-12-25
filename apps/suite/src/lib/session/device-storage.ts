@@ -17,6 +17,7 @@ import { DOCS_LIST_PREFIX } from "@/apps/docs/lib/list-cache";
 import { DRIVE_LISTINGS_PREFIX } from "@/apps/drive/state/listings-key";
 import { GET_STARTED_PREFIX } from "@/apps/home/state/get-started";
 import { HOME_TODAY_PREFIX } from "@/apps/home/state/today-copy-key";
+import { ENDINGS_PREFIX, FILES_PREFIX } from "@/apps/music/state/unfinished";
 import {
   CAPTURE_QUEUE_PREFIX,
   CHANGE_QUEUE_PREFIX,
@@ -501,6 +502,8 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
       ["suite:calendar:", byWebId, "Calendar view settings"],
       ["suite.connectors.v2:", byJson, "what was imported, so an import never repeats it"],
       ["suite.app-folder.kept:", byJson, "folders the person chose to keep sharing"],
+      [ENDINGS_PREFIX, byJsonAccount, "shared lists still to be closed and deleted"],
+      [FILES_PREFIX, byJsonAccount, "files of deleted songs, still to be deleted"],
       ["suite.private-container.seal-pending:", byJson, "folders still to be made private"],
       [GET_STARTED_PREFIX, byWebId, "that Home's first steps were dismissed"],
       ["agent.lastRead:", byWebId, "how far each conversation was read"],

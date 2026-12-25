@@ -19,6 +19,7 @@ import {
   type DownloadStore,
   downloadSong,
   downloadStore,
+  type Followed,
   type LibraryReading,
   readLibraryWith,
 } from "../lib/data/downloads";
@@ -36,9 +37,12 @@ export interface Downloads {
   readonly kept: ReadonlyMap<string, number>;
   /** Being downloaded, or waiting for it. */
   readonly waiting: ReadonlySet<string>;
-  download(urls: Urls): void;
-  /** Deletes the copies, and stops what has not arrived yet. */
-  remove(urls: Urls): void;
+  /** With `list`, the identity of a playlist or album, songs added to it later are downloaded too. */
+  download(urls: Urls, list?: string): void;
+  /** Deletes the copies, and stops what has not arrived yet. With `list`, that ends for it. */
+  remove(urls: Urls, list?: string): void;
+  /** Downloads what has joined the followed lists. */
+  keepUp(filesOf: (list: string) => Urls): void;
   /** Reads the library in a way that also works without a connection. */
   reading(fetch: typeof globalThis.fetch): Promise<LibraryReading>;
   /** The library as it is on the pod now: songs that left it leave this device, and waiting ones go on. */
@@ -50,6 +54,8 @@ interface Work {
   /** Songs still to come, the one that is on its way included. */
   readonly queue: Set<string>;
   current: { url: string; controller: AbortController } | undefined;
+  /** Unknown until it has been read. */
+  followed: Followed | undefined;
   readonly last: { signature?: string };
 }
 const NONE: Downloads = {
@@ -57,6 +63,7 @@ const NONE: Downloads = {
   waiting: new Set(),
   download() {},
   remove() {},
+  keepUp() {},
   reading: async (fetch) => ({
     fetch,
     offline: () => false,
@@ -68,6 +75,13 @@ const NONE: Downloads = {
 const Context = createContext<Downloads>(NONE);
 export const useDownloads = () => useContext(Context);
 
+function follow(work: Work, change: (lists: Map<string, ReadonlySet<string>>) => void): void {
+  const lists = new Map(work.followed);
+  change(lists);
+  work.followed = lists;
+  // If it can't be kept, songs added later are not downloaded by themselves, as without it.
+  void work.store.follow(lists).catch(() => {});
+}
 const full = (error: unknown) =>
   error instanceof DOMException && error.name === "QuotaExceededError";
 
@@ -83,6 +97,8 @@ export function DownloadsProvider({
   const latest = useRef(session);
   latest.current = session;
   const { webId, storageUrl } = session;
+  /** Whether the followed lists have been read, for which `keepUp` waits. */
+  const [knowsLists, setKnowsLists] = useState(false);
   /** Counts how often the copies were deleted while Music was open; each time it starts afresh. */
   const [deletions, setDeletions] = useState(0);
   const work = useRef<Work | undefined>(undefined);
@@ -174,18 +190,31 @@ export function DownloadsProvider({
       setDeletions((count) => count + 1);
     });
     const ready = store.sizes().catch(() => NONE.kept);
-    const mine: Work = { store, ready, queue: new Set(), current: undefined, last: {} };
+    const mine: Work = {
+      store,
+      ready,
+      queue: new Set(),
+      current: undefined,
+      followed: undefined,
+      last: {},
+    };
     const end = () => {
       work.current = undefined;
       mine.current?.controller.abort();
       store.close();
       setKept(NONE.kept);
       setWaiting(NONE.waiting);
+      setKnowsLists(false);
     };
     work.current = mine;
     void ready.then(async (sizes) => {
       if (work.current !== mine) return;
       if (sizes.size) setKept(sizes);
+      const lists = await store.followed().catch(() => new Map<string, ReadonlySet<string>>());
+      if (work.current !== mine) return;
+      // What was downloaded while this was being read is newer.
+      mine.followed = new Map([...lists, ...(mine.followed ?? [])]);
+      setKnowsLists(true);
       // What was still to come when Music was last closed.
       const wanted = await store.wanted().catch(() => []);
       if (work.current !== mine || !wanted.length) return;
@@ -206,25 +235,47 @@ export function DownloadsProvider({
         rememberPage(page);
   }, [any, storageUrl]);
 
-  const value = useMemo<Downloads>(
-    () => ({
+  const value = useMemo<Downloads>(() => {
+    const fetchMissing = (mine: Work, urls: Urls, asked: boolean) => {
+      const missing = urls.filter((url) => !kept.has(url));
+      if (!missing.length) return;
+      for (const url of missing) mine.queue.add(url);
+      setWaiting(new Set(mine.queue));
+      void mine.store.want([...mine.queue]).catch(() => {});
+      void start(asked);
+    };
+    return {
       kept,
       waiting,
-      download(urls) {
+      download(urls, list) {
         const mine = work.current;
         if (!mine) return;
-        const missing = urls.filter((url) => !kept.has(url));
-        if (!missing.length) return;
         // Without this, a browser may clear them when the device is short of room.
         void navigator.storage?.persist?.().catch(() => {});
-        for (const url of missing) mine.queue.add(url);
-        setWaiting(new Set(mine.queue));
-        void mine.store.want([...mine.queue]).catch(() => {});
-        void start(true);
+        if (list) follow(mine, (lists) => lists.set(list, new Set(urls)));
+        fetchMissing(mine, urls, true);
       },
-      remove(urls) {
+      keepUp(filesOf) {
+        const mine = work.current;
+        if (!knowsLists || !mine?.followed?.size) return;
+        const joined = [...mine.followed].flatMap(([list, known]) => {
+          const urls = filesOf(list).filter((url) => !known.has(url));
+          return urls.length ? [{ list, known: new Set([...known, ...urls]), urls }] : [];
+        });
+        if (!joined.length) return;
+        follow(mine, (lists) => {
+          for (const { list, known } of joined) lists.set(list, known);
+        });
+        fetchMissing(
+          mine,
+          joined.flatMap(({ urls }) => urls),
+          false,
+        );
+      },
+      remove(urls, list) {
         const mine = work.current;
         if (!mine) return;
+        if (list) follow(mine, (lists) => lists.delete(list));
         for (const url of urls) mine.queue.delete(url);
         if (mine.current && urls.includes(mine.current.url)) mine.current.controller.abort();
         setWaiting(new Set(mine.queue));
@@ -255,8 +306,7 @@ export function DownloadsProvider({
         // The pod answers, so the songs that could not be reached before get another try.
         void start(false);
       },
-    }),
-    [kept, waiting, start],
-  );
+    };
+  }, [kept, waiting, knowsLists, start]);
   return <Context value={value}>{children}</Context>;
 }

@@ -19,6 +19,7 @@ import { useMediaApp } from "../state/media-context";
 import { podImage, useLocalImage, useNear } from "./cover";
 import { coverPicture } from "./cover-image";
 import { Field, formReader, saveError } from "./fields";
+import { useLeaving } from "./leaving";
 
 interface Choice {
   id: string;
@@ -79,6 +80,8 @@ export function CoverDialog({
   const [canStore, setCanStore] = useState(true);
   const [photos, setPhotos] = useState<Choice[] | "loading" | "failed">();
   const previous = record.data.cover;
+  const [typed, setTyped] = useState(false);
+  const { onOpenChange, question } = useLeaving({ entered: typed, saving: busy, onClose });
   useEffect(() => {
     void files().then(
       (opened) => setCanStore(opened.canStore),
@@ -121,7 +124,7 @@ export function CoverDialog({
     return () => document.removeEventListener("paste", listen);
   }, []);
   return (
-    <Dialog open backLayer onOpenChange={(open) => !open && !busy && onClose()}>
+    <Dialog open backLayer onOpenChange={onOpenChange}>
       <DialogContent
         className="media-dialog"
         onDragOver={(event) => {
@@ -205,6 +208,7 @@ export function CoverDialog({
           <summary>Use an address</summary>
           <form
             className="media-form"
+            onInput={(event) => setTyped(!!formReader(event.currentTarget).text("address"))}
             onSubmit={(event) => {
               event.preventDefault();
               const address = formReader(event.currentTarget).text("address");
@@ -248,6 +252,7 @@ export function CoverDialog({
             Remove this cover
           </Button>
         )}
+        {question}
       </DialogContent>
     </Dialog>
   );

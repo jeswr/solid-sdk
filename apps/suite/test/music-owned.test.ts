@@ -2,7 +2,7 @@
 import { SetFrom, TermAs, TermFrom } from "@rdfjs/wrapper";
 import { describe, expect, it, vi } from "vitest";
 import { chosenMusic } from "../src/apps/music/lib/data/chosen";
-import { importMusic, importProblem } from "../src/apps/music/lib/data/import";
+import { importMusic, importProblem, NoLongerSharedError } from "../src/apps/music/lib/data/import";
 import {
   createDocument,
   loadLibrary,
@@ -1143,6 +1143,46 @@ it("keeps the first of two albums or artists of one name, and tries a cover agai
   expect(third.failed).toMatchObject([{ problem: "full" }]);
   const { albums } = await loadLibrary(pod.fetch, root);
   expect(albums.find(({ tracks }) => tracks.length)?.imageUrl).toContain("-cover.png");
+});
+
+// AUTHORED-BY Claude Opus 5.6
+describe("songs that can't be added", () => {
+  const song = (n: number, read?: () => Promise<ArrayBuffer>) => ({
+    path: `${n}/Song ${n}.mp3`,
+    type: "audio/mpeg",
+    release: vi.fn(),
+    read: read ?? (async () => join(id3(4, 3, true, `Song ${n}`, { track: "1" }), mpeg()).buffer),
+  });
+  const refusing =
+    (pod: ReturnType<typeof createDemoPod>, refuses: () => boolean): typeof fetch =>
+    async (input, init) =>
+      init?.method === "PUT" && String(input).endsWith(".mp3") && refuses()
+        ? new Response(null, { status: 413 })
+        : pod.fetch(input, init);
+  it("goes on after one file that is too large, and stops at the second in a row", async () => {
+    const pod = createDemoPod({ root });
+    let refused = 0;
+    const once = refusing(pod, () => refused++ === 0);
+    const files = [1, 2, 3, 4, 5, 6].map((n) => song(n));
+    const outcome = await importMusic(files, { fetch: once, storage: root, owner });
+    expect(outcome).toMatchObject({ added: { length: 5 }, failed: [{ problem: "full" }] });
+    const full = refusing(pod, () => true);
+    const others = Array.from({ length: 12 }, (_, n) => song(n + 10));
+    const stopped = await importMusic(others, { fetch: full, storage: root, owner });
+    expect(stopped.failed).toHaveLength(12);
+    expect(stopped.failed.every(({ problem }) => problem === "full")).toBe(true);
+    for (const { release } of others) expect(release).toHaveBeenCalled();
+  });
+  it("stops when somebody else's songs are not shared any more", async () => {
+    const pod = createDemoPod({ root });
+    const read = vi.fn(async () => {
+      throw new NoLongerSharedError();
+    });
+    const files = Array.from({ length: 12 }, (_, n) => ({ ...song(n, read), remote: true }));
+    const { failed } = await importMusic(files, { fetch: pod.fetch, storage: root, owner });
+    expect(failed.map(({ problem }) => problem)).toEqual(files.map(() => "unshared"));
+    expect(read.mock.calls.length).toBeLessThan(files.length);
+  });
 });
 
 // AUTHORED-BY Claude Opus 5.6

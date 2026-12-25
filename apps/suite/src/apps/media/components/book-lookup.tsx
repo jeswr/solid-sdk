@@ -110,7 +110,7 @@ export function useFoundCover(): FoundCover {
 }
 
 /**
- * Fills in a book's author, year and cover from Open Library. The site is asked nothing before the
+ * Fills in a book's author, year, length and cover from Open Library. The site is asked nothing before the
  * person has agreed, and then once for each press of the button.
  */
 export function BookLookup({
@@ -159,7 +159,7 @@ export function BookLookup({
     return (
       <section className="media-lookup" aria-label="Look up books on Open Library?">
         <p>
-          <strong>Look up its author, year and cover on Open Library?</strong>
+          <strong>Look up its author, year, number of pages and cover on Open Library?</strong>
         </p>
         <p className="media-small">
           It is a free catalogue run by the Internet Archive. When you press the button, it gets the
@@ -235,8 +235,9 @@ export function BookLookup({
                     <span>
                       <strong>{book.title}</strong>
                       <span className="media-small">
-                        {[book.creator, book.year].filter(Boolean).join(" · ") ||
-                          "No author or year"}
+                        {[book.creator, book.year, book.pages && `${book.pages} pages`]
+                          .filter(Boolean)
+                          .join(" · ") || "No author or year"}
                       </span>
                     </span>
                   </button>

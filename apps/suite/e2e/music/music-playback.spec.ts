@@ -246,10 +246,7 @@ test("removing the current song while paused stays quiet, and a deleted song lea
   await row.hover();
   await row.getByRole("button", { name: "More actions for The Long Way Home" }).click();
   await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
-  await page
-    .getByRole("dialog", { name: "Delete The Long Way Home?", exact: true })
-    .getByRole("button", { name: "Delete", exact: true })
-    .click();
+  await expect(page.getByText("Deleted “The Long Way Home”").first()).toBeVisible();
   await expect(player).toContainText("Quiet Current");
   expect((await playhead(page)).playing).toBe(false);
 });

@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 // What people do most in a music app, from the first press to the result.
+import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
 import { editSavedPod } from "../demo-storage";
@@ -381,4 +382,79 @@ test("an album gets a new cover from a picture on this device", async ({ page })
   await expect.poll(size).toEqual([1000, 1000]);
   await page.reload();
   await expect.poll(size).toEqual([1000, 1000]);
+});
+
+test("a song with a corrected track or disc number moves to its place on the album", async ({
+  page,
+}) => {
+  await page.goto("/music/albums");
+  await page
+    .locator(".mus-content")
+    .getByRole("link", { name: /Soft Horizons/ })
+    .first()
+    .click();
+  await expect(page.getByRole("heading", { level: 1, name: "Soft Horizons" })).toBeVisible();
+  await loaded(page);
+  const before = await titles(rows(page));
+  const dialog = page.getByRole("dialog", { name: "Edit song", exact: true });
+  const number = dialog.getByRole("textbox", { name: "Track number", exact: true });
+  await menu(page, rows(page).first(), "Edit details…");
+  await expect(number).toHaveValue("1");
+  await number.fill("one");
+  await dialog.getByRole("button", { name: /^Save/ }).click();
+  await expect(dialog.getByRole("alert")).toContainText("whole numbers from 1");
+  await number.fill("9");
+  await dialog.getByRole("button", { name: /^Save/ }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(rows(page).locator("strong")).toHaveText([...before.slice(1), before[0] as string]);
+
+  // On a disc of its own it comes last, under a heading for each disc.
+  await menu(page, rows(page).first(), "Edit details…");
+  await dialog.getByRole("textbox", { name: "Disc number", exact: true }).fill("2");
+  await dialog.getByRole("button", { name: /^Save/ }).click();
+  await expect(rows(page).last().locator("strong")).toHaveText(before[1] as string);
+  await expect(page.getByText("Disc 2", { exact: true })).toBeVisible();
+  await expect(page.locator(".mus-save")).toBeHidden();
+  await page.reload();
+  await expect(rows(page).last().locator("strong")).toHaveText(before[1] as string);
+});
+
+test("a song is found in a playlist, which can be seen and played in another order", async ({
+  page,
+}) => {
+  await openPlaylist(page, "After hours");
+  const list = page.getByRole("list", { name: "Playlist songs", exact: true });
+  const titles = list.locator(".mus-track-name strong");
+  await expect(titles).toHaveCount(8);
+  const own = await titles.allTextContents();
+  await page.getByRole("combobox", { name: "Sort playlist", exact: true }).selectOption("title");
+  const sorted = [...own].sort((a, b) => a.localeCompare(b));
+  await expect(titles).toHaveText(sorted);
+  await page.locator(".mus-hero").getByRole("button", { name: "Play", exact: true }).click();
+  await expect(player(page)).toContainText(sorted[0] as string);
+
+  await page.getByRole("button", { name: "Find in this playlist", exact: true }).click();
+  const field = page.getByRole("textbox", { name: "Find in this playlist", exact: true });
+  await expect(field).toBeFocused();
+  await field.fill("small hours");
+  await expect(page.locator(".mus-found")).toHaveText(/^\d of 8$/);
+  await expect(titles.first()).toHaveText(/Small Hours|Sleepless City|Passing Trains/);
+  expect(
+    (await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze()).violations,
+  ).toEqual([]);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+    ),
+  ).toBe(true);
+  await field.fill("no such song");
+  await page.getByRole("button", { name: "Show all songs", exact: true }).click();
+  await expect(field).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(
+    page.getByRole("button", { name: "Find in this playlist", exact: true }),
+  ).toBeFocused();
+  // The playlist itself has kept its order.
+  await page.getByRole("combobox", { name: "Sort playlist", exact: true }).selectOption("own");
+  await expect(titles).toHaveText(own);
 });

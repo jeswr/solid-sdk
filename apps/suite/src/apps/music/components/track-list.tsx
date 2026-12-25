@@ -42,6 +42,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { type Landing, useReorder } from "@/lib/reorder";
 import { type MusicTrack, sortTracks, withLiveState } from "../lib/data/library";
 import type { MusicPlaylist } from "../lib/data/playlists";
 import { formatDuration } from "../lib/library";
@@ -51,14 +52,14 @@ import { useMusic } from "../state/music-context";
 import { usePlayer } from "../state/player-context";
 import { AddMusicFiles } from "./add-files";
 import { Artwork } from "./artwork";
-import { useOfferUndo } from "./deleting";
+import { useDeleteSongs, useOfferUndo } from "./deleting";
 import { DownloadMark, useSongDownload } from "./downloads";
 import { useDrawn } from "./drawn";
 import { Like } from "./like";
 import { PlayTrack } from "./player";
 import { AddToPlaylist } from "./playlist-dialogs";
-import { type Landing, useReorder } from "./reorder";
-import { EditTrack, RemoveTracks } from "./track-dialogs";
+import { PlaylistTools, usePlaylistView } from "./playlist-tools";
+import { EditTrack } from "./track-dialogs";
 
 function safeSource(source: string | undefined): URL | undefined {
   if (!source || !URL.canParse(source)) return;
@@ -71,11 +72,9 @@ interface RowActions {
   play(index: number): void;
   toggle(): void;
   enqueue(track: MusicTrack, next: boolean): void;
-  open(
-    dialog: "playlist" | "edit" | "remove",
-    track: MusicTrack,
-    trigger: HTMLElement | null,
-  ): void;
+  open(dialog: "playlist" | "edit", track: MusicTrack, trigger: HTMLElement | null): void;
+  /** Takes the song out of the library. */
+  delete(track: MusicTrack, index: number): void;
   /** Choose this song, or everything from the one chosen last up to this one. */
   select(index: number, upTo: boolean): void;
   /** Only in a playlist that can be reordered. */
@@ -124,7 +123,7 @@ function TrackMenu({
     handled.current = true;
     action();
   };
-  const open = (dialog: "playlist" | "edit" | "remove") =>
+  const open = (dialog: "playlist" | "edit") =>
     choose(() => setTimeout(() => actions.open(dialog, track, trigger.current), 0));
   return (
     <DropdownMenu
@@ -181,6 +180,10 @@ function TrackMenu({
             >
               Move down
             </DropdownMenuItem>
+          </>
+        )}
+        {actions.removeAt && (
+          <>
             <DropdownMenuItem onSelect={choose(() => actions.removeAt?.(index))}>
               Remove from playlist
             </DropdownMenuItem>
@@ -211,7 +214,9 @@ function TrackMenu({
         )}
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={open("edit")}>Edit details…</DropdownMenuItem>
-        <DropdownMenuItem onSelect={open("remove")}>Delete</DropdownMenuItem>
+        <DropdownMenuItem onSelect={choose(() => actions.delete(track, index))}>
+          Delete
+        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -352,7 +357,7 @@ const Row = memo(function Row({
   );
 });
 
-type Dialogs = { kind: "playlist" | "edit" | "remove"; track: MusicTrack } | undefined;
+type Dialogs = { kind: "playlist" | "edit"; track: MusicTrack } | undefined;
 /** The dialogs a row can open, once for the whole list. */
 function useRowDialogs() {
   const [dialog, setDialog] = useState<Dialogs>();
@@ -365,7 +370,7 @@ function useRowDialogs() {
     returnFocus: () => trigger.current,
   };
   return {
-    open(kind: "playlist" | "edit" | "remove", track: MusicTrack, from: HTMLElement | null) {
+    open(kind: "playlist" | "edit", track: MusicTrack, from: HTMLElement | null) {
       trigger.current = from;
       setDialog({ kind, track });
     },
@@ -374,8 +379,6 @@ function useRowDialogs() {
         <AddToPlaylist trackIds={[dialog.track.id]} {...props} />
       ) : dialog?.kind === "edit" ? (
         <EditTrack track={dialog.track} {...props} />
-      ) : dialog?.kind === "remove" ? (
-        <RemoveTracks tracks={[dialog.track]} {...props} />
       ) : null,
   };
 }
@@ -438,17 +441,19 @@ function SelectionBar({
   total,
   onAll,
   onClear,
+  onDelete,
   onRemove,
 }: {
   chosen: readonly MusicTrack[];
   total: number;
   onAll: () => void;
   onClear: () => void;
+  onDelete: () => void;
   /** Only in a playlist, where songs are taken out rather than deleted. */
   onRemove?: (() => void) | undefined;
 }) {
   const player = usePlayer();
-  const [dialog, setDialog] = useState<"playlist" | "remove">();
+  const [dialog, setDialog] = useState<"playlist">();
   const none = !chosen.length;
   const unplayable = !chosen.some((track) => track.contentUrl);
   const dialogProps = {
@@ -501,12 +506,7 @@ function SelectionBar({
           <ListX size={18} aria-hidden="true" />
         </IconButton>
       ) : (
-        <IconButton
-          label="Delete"
-          variant="ghost"
-          disabled={none}
-          onClick={() => setDialog("remove")}
-        >
+        <IconButton label="Delete" variant="ghost" disabled={none} onClick={onDelete}>
           <Trash2 size={18} aria-hidden="true" />
         </IconButton>
       )}
@@ -514,14 +514,6 @@ function SelectionBar({
         <AddToPlaylist
           trackIds={chosen.map((track) => track.id)}
           onAdded={onClear}
-          {...dialogProps}
-        />
-      )}
-      {dialog === "remove" && (
-        <RemoveTracks
-          tracks={chosen}
-          {...(chosen.length > 1 ? { name: songs(chosen.length) } : {})}
-          onRemoved={onClear}
           {...dialogProps}
         />
       )}
@@ -540,6 +532,7 @@ function Rows({
   remove,
   arranging = false,
   currentIndex,
+  positions,
   listRef,
 }: {
   tracks: readonly MusicTrack[];
@@ -552,17 +545,31 @@ function Rows({
   remove?: (positions: readonly number[]) => void;
   arranging?: boolean;
   currentIndex?: number;
+  /** The songs' places in their playlist, where a song can be more than once. */
+  positions?: readonly number[];
   listRef?: RefObject<HTMLOListElement | null>;
 }) {
   const player = usePlayer();
   const own = useRef<HTMLOListElement>(null);
   const list = listRef ?? own;
   const dialogs = useRowDialogs();
+  const deleteAll = useDeleteSongs();
+  /** The rows go at once, and the keyboard stays where they were. */
+  const deleteSongs = (songs: readonly MusicTrack[], from: number) => {
+    void deleteAll(songs);
+    setTimeout(() => {
+      const count = list.current?.querySelectorAll("[data-row]").length ?? 0;
+      const row = list.current?.querySelector(`[data-row="${Math.min(from, count - 1)}"]`);
+      const next = row?.querySelector<HTMLElement>(".mus-more") ?? document.querySelector("h1");
+      next?.focus({ preventScroll: true });
+    }, 0);
+  };
   const [focused, setFocused] = useState(0);
   const reorder = Boolean(move);
   const { landing, start } = useReorder(list, (from, to) => move?.(from, to));
   // A song can appear twice in a playlist, where its place is its identity.
-  const keyOf = (track: MusicTrack, index: number) => (reorder ? `${index}-${track.id}` : track.id);
+  const keyOf = (track: MusicTrack, index: number) =>
+    positions ? `${positions[index]}-${track.id}` : track.id;
   const active = Math.min(focused, Math.max(0, tracks.length - 1));
   const selection = useSelection(tracks.map(keyOf), () => {
     // A song without a file has no Play button.
@@ -580,6 +587,7 @@ function Rows({
     toggle: player.toggle,
     enqueue: player.enqueue,
     open: dialogs.open,
+    delete: (track, index) => deleteSongs([track], index),
     select: (index, upTo) => {
       selection.select(index, upTo);
       // The menu that chose the first song gives way to its checkbox.
@@ -687,6 +695,13 @@ function Rows({
           total={tracks.length}
           onAll={selection.all}
           onClear={selection.clear}
+          onDelete={() => {
+            selection.clear();
+            deleteSongs(
+              selected.map((index) => tracks[index] as MusicTrack),
+              selected[0] ?? 0,
+            );
+          }}
           onRemove={
             remove &&
             (() => {
@@ -803,24 +818,33 @@ export function PlaylistTracks({
     const frame = requestAnimationFrame(() => {
       const row = list.current?.querySelector(`[data-row="${focusPosition}"]`);
       const handle = row?.querySelector<HTMLButtonElement>("[data-mus-handle]");
-      // Phones have no handle; the menu that moved the song is there instead.
+      // Phones and a sorted list have no handle; the menu that moved the song is there instead.
       const target =
-        handle && getComputedStyle(handle).display === "none"
-          ? row?.querySelector<HTMLButtonElement>(".mus-more")
-          : (handle ?? emptyFocus?.current);
-      target?.focus();
+        handle && getComputedStyle(handle).display !== "none"
+          ? handle
+          : row?.querySelector<HTMLButtonElement>(".mus-more");
+      (target ?? emptyFocus?.current)?.focus();
       setFocusPosition(undefined);
     });
     return () => cancelAnimationFrame(frame);
   }, [focusPosition, emptyFocus]);
   const tracks = new Map(music.snapshot?.library.tracks.map((track) => [track.id, track]));
+  const view = usePlaylistView(
+    playlist.id,
+    playlist.tracks.map((id) => tracks.get(id) ?? missing(id)),
+  );
+  const { shown, own } = view;
+  const positions = shown.map(({ position }) => position);
   function move(from: number, to: number) {
     if (from === to || to < 0 || to >= playlist.tracks.length) return;
     music.edit(playlist, { kind: "move", from, to });
     setAnnouncement(`Moved song from position ${from + 1} to ${to + 1}`);
     setFocusPosition(to);
   }
-  function remove(positions: readonly number[]) {
+  /** `chosen` are rows of the list as it is shown. */
+  function remove(chosen: readonly number[]) {
+    const [row = 0] = chosen;
+    const positions = chosen.map((index) => shown[index]?.position as number).sort((a, b) => a - b);
     const [first = 0] = positions;
     const one = positions.length === 1;
     const what = one
@@ -832,8 +856,8 @@ export function PlaylistTracks({
     setAnnouncement(
       one ? `Removed song at position ${first + 1}` : `Removed ${songs(positions.length)}`,
     );
-    const left = playlist.tracks.length - positions.length;
-    setFocusPosition(Math.max(0, Math.min(first, left - 1)));
+    const left = shown.length - positions.length;
+    setFocusPosition(Math.max(0, Math.min(row, left - 1)));
   }
   // Of two places with the same song, the queue tells which one is playing.
   const place = player.queue.entries.findIndex((entry) => entry.id === player.queue.currentId);
@@ -845,27 +869,45 @@ export function PlaylistTracks({
         {announcement}
       </p>
       {playlist.tracks.length > 1 && (
-        <div className="mus-arrange">
-          <Button variant="ghost" onClick={() => setArranging(!arranging)}>
-            {arranging ? (
-              <Check size={18} aria-hidden="true" />
-            ) : (
-              <ArrowDownUp size={18} aria-hidden="true" />
-            )}
-            {arranging ? "Done" : "Change order"}
-          </Button>
+        <div className="mus-list-head mus-list-tools">
+          {own && (
+            <Button
+              className="mus-arrange"
+              variant="ghost"
+              onClick={() => setArranging(!arranging)}
+            >
+              {arranging ? (
+                <Check size={18} aria-hidden="true" />
+              ) : (
+                <ArrowDownUp size={18} aria-hidden="true" />
+              )}
+              {arranging ? "Done" : "Change order"}
+            </Button>
+          )}
+          {!(own && arranging) && <PlaylistTools view={view} />}
         </div>
       )}
-      {playlist.tracks.length > 0 && (
+      {shown.length > 0 ? (
         <Rows
+          // Only the playlist's own order can be changed, so these are two kinds of list.
+          key={own ? "own" : "view"}
           listRef={list}
-          tracks={playlist.tracks.map((id) => tracks.get(id) ?? missing(id))}
+          tracks={shown.map(({ track }) => track)}
+          positions={positions}
           label="Playlist songs"
-          move={move}
+          {...(own ? { move } : {})}
           remove={remove}
-          arranging={arranging}
-          {...(here ? { currentIndex: place } : {})}
+          arranging={own && arranging}
+          {...(here ? { currentIndex: positions.indexOf(place) } : {})}
         />
+      ) : (
+        playlist.tracks.length > 0 && (
+          <EmptyState
+            variant="no-results"
+            query={view.query ?? ""}
+            primaryAction={<Button onClick={view.clear}>Show all songs</Button>}
+          />
+        )
       )}
     </>
   );

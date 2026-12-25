@@ -12,8 +12,15 @@ import {
   musicRoot,
   provision,
 } from "../src/apps/music/lib/data/library";
-import { createPlaylist, listPlaylists } from "../src/apps/music/lib/data/playlists";
+import {
+  createPlaylist,
+  listPlaylists,
+  type MusicPlaylist,
+} from "../src/apps/music/lib/data/playlists";
 import { historyShard, Store, Track } from "../src/apps/music/lib/model";
+import { DownloadButton, useDownloadsKeepUp } from "../src/apps/music/components/downloads";
+import { LIKED, listSongs } from "../src/apps/music/lib/collections";
+import { smartId } from "../src/apps/music/lib/smart/saved";
 import { MusicPlayer, usePlayingHere } from "../src/apps/music/components/player";
 import { AddSongs, AddToPlaylist } from "../src/apps/music/components/playlist-dialogs";
 import { MusicScreen } from "../src/apps/music/components/music-screen";
@@ -25,8 +32,9 @@ import {
   type PlaybackStore,
 } from "../src/apps/music/playback/store";
 import { DownloadsProvider, useDownloads } from "../src/apps/music/state/downloads-context";
-import { MusicProvider, useMusic } from "../src/apps/music/state/music-context";
+import { MusicProvider, type MusicSnapshot, useMusic } from "../src/apps/music/state/music-context";
 import { PlayerProvider, usePlayer } from "../src/apps/music/state/player-context";
+import { SharingProvider } from "../src/apps/music/state/sharing-context";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { encodeRef } from "../src/lib/refs";
 import type { PodSession } from "../src/lib/session/pod-session";
@@ -34,6 +42,7 @@ import { settleCopies } from "../src/lib/session/device-databases";
 import { leavingNeedsWarning } from "../src/shell/lib/leave-warning";
 
 vi.stubGlobal("matchMedia", window.matchMedia);
+vi.stubGlobal("FormData", window.FormData);
 // The sliders look for the form around them.
 vi.stubGlobal("HTMLFormElement", window.HTMLFormElement);
 vi.stubGlobal(
@@ -120,7 +129,10 @@ async function open(
   } as unknown as PodSession;
   const app = h(MusicProvider, {
     session,
-    children: h(PlayerProvider, { session, children: h("div", null, h(Probe), child) }),
+    children: h(PlayerProvider, {
+      session,
+      children: h(SharingProvider, { session, children: h("div", null, h(Probe), child) }),
+    }),
   });
   const view = await mount(downloads ? h(DownloadsProvider, { session, children: app }) : app);
   await vi.waitFor(
@@ -452,6 +464,131 @@ it.each([true, false])("says that songs were added only once they are (saved: %s
   }
 });
 
+function KeepUp() {
+  useDownloadsKeepUp();
+  return null;
+}
+it("downloads what joins a downloaded playlist, but nothing that was taken off this device", async () => {
+  const mix = () => music.snapshot?.playlists.find(({ name }) => name === "Mix") as MusicPlaylist;
+  const add = (...songs: string[]) =>
+    act(async () => void (await music.edit(mix(), { kind: "add", tracks: songs })));
+  const page = h(
+    "div",
+    null,
+    h(DeviceProbe),
+    h(KeepUp),
+    h(function Page() {
+      const snapshot = useMusic().snapshot as MusicSnapshot;
+      const { id } = snapshot.playlists[0] as MusicPlaylist;
+      return h(DownloadButton, { id, name: "Mix", tracks: listSongs(snapshot, root, id) });
+    }),
+  );
+  await open(
+    h(function WhenReady() {
+      return useMusic().snapshot ? page : null;
+    }),
+    withDevice(() => true, sound),
+  );
+  const ids = tracks().map(({ id }) => id);
+  const urls = tracks().map(({ contentUrl }) => contentUrl as string);
+  await add(ids[0] as string);
+  await settled();
+  expect(device.kept.size).toBe(0);
+  await click(named("Download Mix"));
+  await until(() => expect([...device.kept.keys()]).toEqual([urls[0]]));
+  await add(ids[1] as string);
+  await until(() => expect([...device.kept.keys()]).toEqual([urls[0], urls[1]]));
+  // One song's own "Remove download" stands, whatever else is added.
+  await act(async () => device.remove([urls[0] as string]));
+  await until(() => expect(device.kept.size).toBe(1));
+  await add(ids[2] as string);
+  await until(() => expect([...device.kept.keys()]).toEqual([urls[1], urls[2]]));
+
+  // Taking the whole download away ends it.
+  await click(named("Download Mix"));
+  await until(() => expect(device.kept.size).toBe(3));
+  await click(named("Remove the download of Mix"));
+  await until(() => expect(device.kept.size).toBe(0));
+  await act(async () => music.refresh());
+  expect(device.waiting.size).toBe(0);
+  expect(device.kept.size).toBe(0);
+});
+it("says whose songs any list that can be downloaded has now", async () => {
+  await open();
+  const snapshot = music.snapshot as MusicSnapshot;
+  const count = (id: string) => listSongs(snapshot, root, id).length;
+  await act(async () => music.like(tracks()[0]?.id as string, true));
+  expect(count(LIKED)).toBe(0);
+  expect(listSongs(music.snapshot as MusicSnapshot, root, LIKED)).toHaveLength(1);
+  expect(count(tracks()[0]?.albumId as string)).toBeGreaterThan(0);
+  expect(count(smartId(root, "recently-added"))).toBe(3);
+  expect(count("https://elsewhere.test/#gone")).toBe(0);
+  await settled();
+});
+
+it("finds a song in a playlist, shows it in another order, and edits the right place", async () => {
+  await open(
+    h(function Page() {
+      const [list] = useMusic().snapshot?.playlists ?? [];
+      return list ? h(MusicScreen, { view: "playlist", reference: encodeRef(list.id) }) : null;
+    }),
+  );
+  const mix = () => music.snapshot?.playlists[0] as MusicPlaylist;
+  const ids = tracks().map(({ id }) => id);
+  const [a, b, c] = ids as [string, string, string];
+  await act(async () => void (await music.edit(mix(), { kind: "add", tracks: [c, a, b, a] })));
+  await settled();
+  const titles = () =>
+    [...document.querySelectorAll(".mus-row strong")].map((title) => title.textContent);
+  const select = document.querySelector('[aria-label="Sort playlist"]') as HTMLSelectElement;
+  const sort = (value: string) =>
+    act(async () => {
+      select.value = value;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  expect(titles()).toEqual(["Song 0002", "Song 0000", "Song 0001", "Song 0000"]);
+  await sort("title");
+  expect(titles()).toEqual(["Song 0000", "Song 0000", "Song 0001", "Song 0002"]);
+  // Nothing about the playlist has changed, and its songs can't be moved while it looks different.
+  expect(mix().tracks).toEqual([c, a, b, a]);
+  expect(document.querySelector("[data-mus-handle]")).toBeNull();
+  await click(named("Play"));
+  expect(player.queue.entries.map(({ track }) => track.id)).toEqual([a, a, b, c]);
+
+  await click(named("Find in this playlist"));
+  const field = document.querySelector('input[aria-label="Find in this playlist"]');
+  expect(document.activeElement).toBe(field);
+  const type = (value: string) =>
+    act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, value);
+      field?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  await type("0000");
+  expect(titles()).toEqual(["Song 0000", "Song 0000"]);
+  expect(document.querySelector(".mus-found")?.textContent).toBe("2 of 4");
+  // The second of the two found is the last one of the playlist.
+  const trigger = document.querySelectorAll('[aria-label="More actions for Song 0000"]')[1];
+  await act(async () => (trigger as HTMLElement).focus());
+  await key(trigger as Element, "ArrowDown");
+  expect(named("Move up")).toBeUndefined();
+  await key(named("Remove from playlist"), "Enter");
+  await settled();
+  expect(mix().tracks).toEqual([c, a, b]);
+  await until(() =>
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("More actions for Song 0000"),
+  );
+  await type("nothing like it");
+  expect(document.body.textContent).toContain("nothing like it");
+  await click(named("Show all songs"));
+  expect(titles()).toHaveLength(3);
+  expect(document.activeElement).toBe(field);
+  await key(field as Element, "Escape");
+  await until(() => expect(document.activeElement).toBe(named("Find in this playlist")));
+  await sort("own");
+  expect(titles()).toEqual(["Song 0002", "Song 0000", "Song 0001"]);
+  expect(document.querySelectorAll("[data-mus-handle]")).toHaveLength(3);
+});
+
 it("deletes a playlist at once and brings it back with Undo", async () => {
   const id = `${musicRoot(root)}playlists/one.ttl#it`;
   const { pod, view } = await open(h(MusicScreen, { view: "playlist", reference: encodeRef(id) }));
@@ -481,6 +618,39 @@ it("deletes a playlist at once and brings it back with Undo", async () => {
     { id, name: "Mix", description: "For Sunday", tracks: tracks().map((track) => track.id) },
   ]);
   expect(music.snapshot?.playlists).toHaveLength(1);
+});
+
+it("corrects a song's track and disc number, and says when they are no numbers", async () => {
+  await open(h(MusicScreen, { view: "tracks" }));
+  const song = tracks()[1] as MusicTrack;
+  const trigger = named(`More actions for ${song.title}`);
+  await act(async () => trigger.focus());
+  await key(trigger, "ArrowDown");
+  await key(named("Edit details…"), "Enter");
+  await vi.waitFor(() => expect(document.querySelector('input[name="track"]')).not.toBeNull());
+  const field = (name: string) =>
+    document.querySelector<HTMLInputElement>(`input[name="${name}"]`) as HTMLInputElement;
+  const save = () =>
+    act(async () =>
+      field("track").form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
+    );
+  expect([field("track").value, field("disc").value]).toEqual(["", ""]);
+  for (const wrong of ["0", "2/9", "first", "-1", "1.5"]) {
+    field("track").value = wrong;
+    await save();
+    expect(document.querySelector('[role="dialog"] [role="alert"]')?.textContent).toContain(
+      "whole numbers from 1",
+    );
+  }
+  field("track").value = "07";
+  field("disc").value = "2";
+  await save();
+  await settled();
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(tracks().find(({ id }) => id === song.id)).toMatchObject({
+    trackNumber: 7,
+    discNumber: 2,
+  });
 });
 
 it("takes a deleted song out of the queue and a new title into it", async () => {

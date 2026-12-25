@@ -86,8 +86,8 @@ it("writes the samples once, however often React begins the render again", async
   expect(sessions.length).toBeGreaterThan(1);
   const samples = sampleMedia(new Date()).length;
   expect(requests("POST", "/media/")).toBe(samples);
-  // One more PUT gives the new folder its permissions.
-  expect(requests("PUT", "/media/")).toBeLessThanOrEqual(samples + 1);
+  // The other three are the sample list, and the permissions of the two new folders.
+  expect(requests("PUT", "/media/")).toBeLessThanOrEqual(samples + 3);
   // The check for samples, what each save reads back, and at most two reloads.
   expect(reads()).toBeLessThan(samples * 8);
 });
