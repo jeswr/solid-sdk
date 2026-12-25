@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 /**
  * What a chosen CSV is, so that a person is asked only what the file leaves open. A file whose
  * columns are plainly named is read as it is. Any other goes through the readers that Home's
@@ -26,7 +27,7 @@ import {
   parseCsv,
   saysOut,
 } from "../import";
-import { type MoneyClient, readOnce } from "./container";
+import { type MoneyClient, readOnce, storeOf } from "./container";
 import {
   cellsOf,
   hasBothWords,
@@ -97,6 +98,31 @@ interface Earlier {
   readonly options: CsvOptions;
   readonly rows: readonly string[][];
 }
+/** Plans come from storage. Ignore a damaged hint instead of applying it to a new statement. */
+function validDirections(
+  { columns, by, flip, pairs, unmarked }: CsvOptions,
+  names: readonly string[],
+) {
+  if (
+    ![undefined, "signs", "words"].includes(by) ||
+    ![undefined, false, true].includes(flip) ||
+    ![undefined, false, true].includes(unmarked)
+  )
+    return false;
+  if (
+    pairs !== undefined &&
+    (!Array.isArray(pairs) ||
+      pairs.length < 1 ||
+      pairs.length > 6 ||
+      !pairs.every((pair) => typeof pair === "string" && /^[+-](?:in|out)?$/.test(pair)))
+  )
+    return false;
+  return Object.values(columns).every((column) =>
+    typeof column === "string"
+      ? names.includes(column)
+      : Number.isInteger(column) && column >= 0 && column < names.length,
+  );
+}
 /**
  * How this account's last statements with the same columns as this file were read, the latest
  * first, so that a person settles it once and not every month. Their records already keep it.
@@ -108,27 +134,35 @@ async function matchedBefore(
   headers: readonly string[],
 ): Promise<readonly Earlier[]> {
   const latest = new Map<string, string>();
+  const folder = storeOf(client).resolve("statements/");
   for (const { account: own, derivedFrom, postingTime } of transactions)
     if (
       own === account &&
-      derivedFrom?.endsWith(".csv") &&
+      derivedFrom?.startsWith(folder) &&
+      /^statement-[a-f0-9]+\.csv$/.test(derivedFrom.slice(folder.length)) &&
       postingTime > (latest.get(derivedFrom) ?? "")
     )
       latest.set(derivedFrom, postingTime);
   const sources = [...latest].sort(([, a], [, b]) => b.localeCompare(a)).slice(0, RECENT);
   const read = async ([source]: readonly [string, string]) => {
     try {
-      const key = source.slice(source.lastIndexOf("/") + 1, -".csv".length);
+      const key = source.slice(folder.length, -".csv".length);
       const { previous } = await readImportPlan(client, key);
-      const response = await client.fetch(source, { redirect: "error" });
-      if (!response.ok || previous?.format !== "csv" || previous.options.hasHeader === false)
+      if (
+        previous?.format !== "csv" ||
+        previous.status !== "completed" ||
+        previous.account !== account ||
+        previous.options.hasHeader === false
+      )
         return undefined;
+      const response = await client.fetch(source, { redirect: "error" });
+      if (!response.ok) return undefined;
       const { only: _only, currency: _currency, ...options } = previous.options;
       const rows = parseCsv(await response.text(), options.delimiter);
       const [names = []] = rows;
       const same =
         names.length === headers.length && names.every((name, at) => name === headers[at]);
-      return same ? { options, rows } : undefined;
+      return same && validDirections(options, names) ? { options, rows } : undefined;
     } catch {
       // What an earlier file says only saves a step.
       return undefined;
@@ -148,10 +182,8 @@ function plusSettled({ options, rows }: Earlier) {
 }
 const signsAlone = ({ columns, by }: CsvOptions) =>
   columns.amount !== undefined && columns.marker === undefined && by !== "words";
-/** A card is paid off once or a few times a month. More payments than this are an account's. */
-const MOST_PAID = 4;
 /** What the signs of a file mean, as far as its own texts and an earlier file say. */
-function minusOf(paid: boolean, count: number, earlier: readonly Earlier[]): Signs["minus"] {
+function minusOf(paid: boolean, earlier: readonly Earlier[]): Signs["minus"] {
   const spent = earlier.some(({ options, rows }) => {
     const { amount, description } = options.columns;
     return (
@@ -166,7 +198,7 @@ function minusOf(paid: boolean, count: number, earlier: readonly Earlier[]): Sig
         )
     );
   });
-  return spent ? "spent" : paid && count <= MOST_PAID ? "paid" : undefined;
+  return spent ? "spent" : paid ? "paid" : undefined;
 }
 
 /**
@@ -180,7 +212,15 @@ export function directionHint(
   options: CsvOptions,
 ): "received" | "paid" | undefined {
   const out = rows.filter(({ amount }) => amount.startsWith("-"));
-  if (bySign && !options.flip && out.length * 2 <= rows.length) return "received";
+  if (bySign && !options.flip && out.length * 2 <= rows.length) {
+    // A purchase and its refund are a common short statement, with the signs already explained.
+    if (
+      out.length * 2 === rows.length &&
+      rows.every(({ amount, description }) => amount.startsWith("-") !== readsAsPaid(description))
+    )
+      return undefined;
+    return "received";
+  }
   if (minus === "spent" || !out.length || !(bySign || (options.flip && signsAlone(options))))
     return undefined;
   const paid =
@@ -296,7 +336,7 @@ export async function readBankFile(
     const earlier = await matchedBefore(once, account, transactions, mapping.headers);
     const [before] = earlier;
     const paid = mapping.rows.slice(1).every((row) => row.some(readsAsPaid));
-    const minus = minusOf(paid, mapping.rows.length - 1, earlier);
+    const minus = minusOf(paid, earlier);
     // The same names can come with dates written another way, as from another bank.
     // Nor is their use settled if a column of debits and credits, or its place beside the signs of
     // the amounts, isn't as it was.
@@ -325,10 +365,22 @@ export async function readBankFile(
           signsBeside(cellsOf(all, at(beside)), cellsOf(all, amount));
         const now = signs(mapping.rows);
         const then = signs(rows);
+        // A single label in both months has never distinguished money in from money out.
+        // If there are now amounts of both signs, a flip of that label cannot fix the preview.
+        const bothBefore = hasBothWords(cellsOf(rows, at(beside)));
+        if (now === "mixed" && !bothBefore && !hasBothWords(cellsOf(mapping.rows, at(beside)))) {
+          const { marker, ...columns } = options.columns;
+          const { flip, ...rest } = options;
+          return {
+            kind: "columns",
+            mapping: { ...mapping, unclear: headers[at(beside)], options: { ...rest, columns } },
+            sure: false,
+          };
+        }
         const same =
           now === then && now !== "mixed" && (now !== "against" || options.flip === true);
         // One word on every row can be the card's kind, which signs settled before and don't now.
-        const known = tells || then === "none" || hasBothWords(cellsOf(rows, at(beside)));
+        const known = tells || then === "none" || bothBefore;
         settled =
           saved === undefined
             ? same && now !== "none"
@@ -400,13 +452,7 @@ export async function readBankFile(
       options: { ...PART_OPTIONS, by, pairs, ...(flip && { flip }) },
       unclear: found.unclear ?? (found.open ? mapping?.doubted : undefined),
       bySign: found.bySign,
-      minus: found.paid
-        ? "paid"
-        : minusOf(
-            statement.paid === true,
-            statement.parts.reduce((sum, { rows }) => sum + rows, 0),
-            known,
-          ),
+      minus: found.paid ? "paid" : minusOf(statement.paid === true, known),
     };
   } catch (cause) {
     // Matching columns can't help a file that has nothing in them.
