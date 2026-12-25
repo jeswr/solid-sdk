@@ -18,6 +18,7 @@ import { classifyError } from "../../lib/model/errors";
 import type { StoredProject, StoredTask } from "../../lib/model/store";
 import { useMemberNames } from "../../lib/views/use-member-names";
 import { UNDO_WINDOW } from "../../state/delayed-delete";
+import { failureMessage } from "../../state/offline";
 import {
   draftKey,
   dropSentDraft,
@@ -268,9 +269,7 @@ function TaskCommentsPane({ store, taskUrl }: { store: TaskCommentStore; taskUrl
           ? "You don't have permission to do that"
           : classifyError(cause) === "conflict"
             ? "This comment changed; try again."
-            : cause instanceof Error
-              ? cause.message
-              : "Couldn't save your comment";
+            : failureMessage(cause);
       if (live.current) {
         await refresh();
         setError(message);

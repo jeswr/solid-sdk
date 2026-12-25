@@ -266,11 +266,33 @@
   color: var(--foreground);
 }
 .tsk-detail-date {
+  position: relative;
   min-width: 0;
 }
 .tsk-detail-date input {
   min-width: 0;
   width: 100%;
+}
+.tsk-detail-date-short {
+  position: absolute;
+  inset-block: 0;
+  inset-inline: 13px;
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+}
+.tsk-detail-date:focus-within .tsk-detail-date-short,
+.suite-date-field:has([aria-invalid="true"]) + .tsk-detail-date-short {
+  display: none;
+}
+.tsk-detail-date:not(:focus-within):has(.tsk-detail-date-short) input:not([aria-invalid="true"]) {
+  color: transparent;
+}
+@media (forced-colors: active) {
+  /* Forced colours show the field's own text. */
+  .tsk-detail-date .tsk-detail-date-short {
+    display: none;
+  }
 }
 .tsk-detail-date .suite-date-field > label,
 .tsk-detail-date .suite-date-note {

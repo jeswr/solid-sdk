@@ -20,10 +20,10 @@ import type { StoredProject } from "../../lib/model/store";
 import { parseVTodo, type VTodoCalendar } from "../../lib/vtodo";
 import { calendarError } from "../../lib/vtodo-adapter";
 import { calendarImport, exportCalendar, previewCalendar } from "../../state/calendar-exchange";
-import { useTasks } from "../../state/tasks-context";
+import { useTasks, useTasksNow } from "../../state/tasks-context";
 
 export function useCalendarExchange(project: StoredProject) {
-  const { cache } = useTasks();
+  const { cache } = useTasksNow()();
   const [open, setOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
   const trigger = useRef<HTMLElement | null>(null);

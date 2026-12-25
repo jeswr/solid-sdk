@@ -1,5 +1,4 @@
 // AUTHORED-BY Claude Sonnet 5.5
-import { useSyncExternalStore } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { IssuesTaskStore } from "../../src/apps/tasks/lib/issues/store";
 import { NS } from "../../src/apps/tasks/lib/model/rdf";
@@ -21,16 +20,15 @@ vi.mock("next/navigation", () => ({
 }));
 let cache: TasksCache;
 let store: IssuesTaskStore;
-vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
-  useTasks: () => ({
-    ...useSyncExternalStore(cache.subscribe, cache.getSnapshot),
+vi.mock("../../src/apps/tasks/state/tasks-context", async () => ({
+  ...(await import("./tasks-context-mock")).tasksContext(() => ({
     cache,
     issuesStore: store,
     webId,
     inboxUrl: cache.inboxUrl,
     createTask: cache.createTask.bind(cache),
     updateTask: cache.updateTask.bind(cache),
-  }),
+  })),
 }));
 
 import { TaskDetail } from "../../src/apps/tasks/components/detail/task-detail";

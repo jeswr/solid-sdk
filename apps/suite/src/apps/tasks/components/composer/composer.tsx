@@ -37,13 +37,15 @@ import {
   toast,
 } from "@jeswr/suite-ui";
 import { Bell, Flag, FolderPlus, Mic, Repeat2, Square, Tag, User, X } from "lucide-react";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useBackLayer } from "@/shell/lib/back-layer";
 import {
   applyControls,
   type ComposeOverrides,
   preferTyped,
   rebaseKeepText,
+  takenAsWritten,
 } from "../../lib/compose/draft";
 import { needsConfirm } from "../../lib/compose/paste";
 import {
@@ -65,6 +67,7 @@ import { inputLocale } from "../../lib/format/locale";
 import type { StoredProject, StoredTask } from "../../lib/model/store";
 import { reminderChoices } from "../../lib/reminders/choices";
 import { useMemberNames, useMemberNamesRead } from "../../lib/views/use-member-names";
+import { failureMessage } from "../../state/offline";
 import { offerNotificationPermission, reminderPromise } from "../../state/reminders";
 import {
   addReturned,
@@ -108,6 +111,11 @@ function readChoices(choices: string | undefined): ComposeOverrides | undefined 
 const mentionsPerson = (text: string) => /(?:^|\s)\+(?![\s\d])/.test(text);
 const hasWords = (draft: Record<string, string>) =>
   Boolean(draft.title?.trim() || draft.description?.trim());
+/** A task that starts with words from elsewhere. */
+export interface GivenTask {
+  title: string;
+  description: string;
+}
 interface DraftSave {
   revision: number;
   /** Everything needed to put the form back as it was. */
@@ -130,6 +138,7 @@ export function Composer({
   due,
   onClose,
   modal = false,
+  given,
   labels,
   parent,
 }: {
@@ -140,6 +149,11 @@ export function Composer({
   modal?: boolean;
   /** Labels every new task starts with, as in a label's own view. */
   labels?: string[] | undefined;
+  /**
+   * Words from elsewhere, such as an email's subject, to start with. They are taken as they are:
+   * a date or label is read only from what the person then types.
+   */
+  given?: GivenTask | undefined;
   /** Adds sub-tasks of this task, which stay in its project. */
   parent?: StoredTask | undefined;
 }) {
@@ -147,7 +161,7 @@ export function Composer({
   const { cache, projects, webId } = tasks;
   const mobile = usePhone();
   const [now, setNow] = useState(() => new Date());
-  const [opened] = useState(() => ({
+  const [first] = useState<NonNullable<ComposeContext["defaults"]>>(() => ({
     projectUrl: project.url,
     ...(sectionId
       ? {
@@ -158,25 +172,46 @@ export function Composer({
       : {}),
     ...(due ? { due } : {}),
   }));
-  // A project just created may have got its lasting address since this form opened.
-  const defaults: ComposeContext["defaults"] = {
-    ...opened,
-    projectUrl: cache.projectUrl(opened.projectUrl),
-  };
+  // A project that was new when this opened has its own address by now.
+  const defaults = { ...first, projectUrl: cache.addressOf(first.projectUrl as string) };
   // Each place to add from keeps its own words, so a reload gives them back where they were typed.
-  const [storageKey] = useState(() =>
+  const [day] = useState(due?.allDay ?? "");
+  const placeKey = (projectUrl: string) =>
     draftKey(
       webId,
       modal
         ? "quick-add"
         : parent
           ? `${parent.url} sub-task`
-          : `${project.url} ${sectionId ?? ""} ${due?.allDay ?? ""}`.trim(),
-    ),
-  );
+          : `${projectUrl} ${sectionId ?? ""} ${day}`.trim(),
+    );
+  const place = placeKey(project.url);
+  // Words that were given leave what was being typed in quick add alone.
+  const storageKey = given ? `${place} given` : place;
   // Words from saves that failed after their form had moved on wait here for the next form.
-  const unsavedKey = `${storageKey} unsaved`;
+  const unsavedKey = `${place} unsaved`;
+  // A save outlives this drawing of the form: it writes to the place the form has by then.
+  const latestKey = useRef({ storageKey, unsavedKey });
+  latestKey.current = { storageKey, unsavedKey };
   const [restored] = useState(() => {
+    // What a filled-in form was left with waits for the next form here, and that is this one.
+    const left = readDraft(`${place} given`);
+    if (hasWords(left)) {
+      addReturned(unsavedKey, left);
+      writeDraft(`${place} given`, {});
+    }
+    if (given) return { ...given };
+    // Typed while this project was new, before it had an address of its own.
+    const early = placeKey(cache.firstAddressOf(project.url));
+    if (early !== place) {
+      const words = readDraft(early);
+      if (hasWords(words) && !hasWords(readDraft(place))) writeDraft(place, words);
+      writeDraft(early, {});
+      for (const draft of readReturned(`${early} unsaved`)) {
+        addReturned(unsavedKey, draft);
+        dropReturned(`${early} unsaved`, draft);
+      }
+    }
     const own = readDraft(storageKey);
     return hasWords(own) ? own : (readReturned(unsavedKey)[0] ?? {});
   });
@@ -187,22 +222,19 @@ export function Composer({
     () => new Set((restored.literal?.split(" ") ?? []) as ChipId[]),
   );
   const [initial] = useState<ComposeOverrides>(() => (labels?.length ? { labels } : {}));
-  const [controls, setControls] = useState<ComposeOverrides>(() => {
+  const [chosen, setControls] = useState<ComposeOverrides>(() => {
     const choices = readChoices(restored.choices);
     if (!choices) return initial;
     const { projectUrl, ...rest } = choices;
     // The project may have gone since.
     return projects.some((item) => item.url === projectUrl) ? choices : rest;
   });
-  const kept: Record<string, string> = {
-    title: text,
-    description,
-    ...(controls !== initial && hasWords({ title: text, description })
-      ? { choices: JSON.stringify(controls) }
-      : {}),
-    ...(keepText.size && text.trim() ? { literal: [...keepText].join(" ") } : {}),
-  };
-  useKeepDraft(storageKey, kept);
+  const chosenUrl = chosen.projectUrl && cache.addressOf(chosen.projectUrl);
+  const controls = useMemo(
+    () =>
+      chosenUrl && chosenUrl !== chosen.projectUrl ? { ...chosen, projectUrl: chosenUrl } : chosen,
+    [chosen, chosenUrl],
+  );
   const [discard, setDiscard] = useState(false);
   const [batch, setBatch] = useState<PasteBatch>();
   const [confirmPaste, setConfirmPaste] = useState(false);
@@ -252,9 +284,20 @@ export function Composer({
     nameOf,
     webId,
   );
-  ctx.keepText = keepText;
   ctx.subtask = Boolean(parent);
   if (controls.projectUrl) ctx.projectUrl = controls.projectUrl;
+  // Words that came from elsewhere stay as they are; what is typed into them is read as usual.
+  const literal = given && text === given.title ? takenAsWritten(text, ctx) : keepText;
+  ctx.keepText = literal;
+  const kept: Record<string, string> = {
+    title: text,
+    description,
+    ...(controls !== initial && hasWords({ title: text, description })
+      ? { choices: JSON.stringify(controls) }
+      : {}),
+    ...(literal.size && text.trim() ? { literal: [...literal].join(" ") } : {}),
+  };
+  useKeepDraft(storageKey, kept);
   let parsed: ComposeResult = {
     title: text,
     priority: 4,
@@ -296,7 +339,7 @@ export function Composer({
       return;
     }
     try {
-      setKeepText(rebaseKeepText(text, next, keepText, ctx));
+      setKeepText(rebaseKeepText(text, next, literal, ctx));
       // What was typed last wins over a choice made earlier with a button.
       const typed = parseQuickAdd(next, ctx);
       setControls((previous) => preferTyped(previous, parsed, typed));
@@ -310,7 +353,7 @@ export function Composer({
   };
   const projectValue =
     result.project?.kind === "existing"
-      ? cache.projectUrl(result.project.url)
+      ? cache.addressOf(result.project.url)
       : result.project?.kind === "create"
         ? "__create__"
         : project.url;
@@ -336,12 +379,14 @@ export function Composer({
     focus();
   });
   useEffect(() => {
+    // They are shown by the next form that opens empty, not by one that came filled in.
+    if (given) return;
     const [returned] = readReturned(unsavedKey);
     if (returned && !hasWords(readDraft(storageKey))) {
       writeDraft(storageKey, returned);
       dropReturned(unsavedKey, returned);
     }
-  }, [storageKey, unsavedKey]);
+  }, [given, storageKey, unsavedKey]);
   useEffect(() => {
     mounted.current = true;
     input.current?.focus();
@@ -372,7 +417,7 @@ export function Composer({
   // The owning Dialog sees Escape before the input. Both paths use the same discard guard.
   const remove = (chip: Chip) => {
     revision.current++;
-    const removed = removeChip(text, chip, keepText);
+    const removed = removeChip(text, chip, literal);
     setKeepText(removed.keepText);
     setControls((previous) => {
       const next = { ...previous };
@@ -420,8 +465,8 @@ export function Composer({
             target = await createProject();
           }
         } else if (!target) {
-          const targetUrl = cache.projectUrl(
-            draft.project?.kind === "existing" ? draft.project.url : opened.projectUrl,
+          const targetUrl = cache.addressOf(
+            draft.project?.kind === "existing" ? draft.project.url : defaults.projectUrl,
           );
           target =
             snapshot.projects.find((item) => item.url === targetUrl) ??
@@ -533,7 +578,7 @@ export function Composer({
     // After signing out nothing more is written for the account.
     if (tasks.groupSession?.active?.() === false) return;
     if (!prepared.closed && revision.current === prepared.revision) return;
-    if (!prepared.returned) addReturned(unsavedKey, prepared.kept);
+    if (!prepared.returned) addReturned(latestKey.current.unsavedKey, prepared.kept);
     prepared.returned = true;
     if (prepared.closed) prepared.closed = "returned";
   }
@@ -551,19 +596,21 @@ export function Composer({
       );
       const saved = await prepared.save?.();
       if (saved && prepared.draft.reminders.length) offerNotificationPermission();
-      if (saved && revision.current === prepared.revision) {
-        reset();
-        setAdded(prepared.draft.title);
-      }
+      // At once, or an Escape before the next draw still finds the saved words and asks to discard.
+      if (saved && revision.current === prepared.revision)
+        flushSync(() => {
+          reset();
+          setAdded(prepared.draft.title);
+        });
       if (!saved) returnWords(prepared);
       else if (prepared.closed !== "sent") {
         // Tried again from its message, after the words were given back.
-        dropReturned(unsavedKey, prepared.typed);
-        if (!mounted.current) dropSentDraft(storageKey, prepared.typed);
+        dropReturned(latestKey.current.unsavedKey, prepared.typed);
+        if (!mounted.current) dropSentDraft(latestKey.current.storageKey, prepared.typed);
       }
     } catch (error) {
       returnWords(prepared);
-      toast.error(error instanceof Error ? error.message : "Couldn't add task");
+      toast.error(failureMessage(error));
     } finally {
       sending.current = undefined;
       busyRef.current = false;
@@ -599,7 +646,7 @@ export function Composer({
       if (pending.entries.some((entry) => entry.result.reminders.length))
         offerNotificationPermission();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Couldn't add tasks");
+      toast.error(failureMessage(error));
       setPasteFailed(true);
     } finally {
       busyRef.current = false;
@@ -841,7 +888,7 @@ export function Composer({
                 ].map((name) => ({ id: name, label: name }))}
                 value={result.labels.map((label) => label.name)}
                 onChange={(names) => {
-                  let kept = keepText;
+                  let kept = literal;
                   for (const chip of parsed.chips.filter(
                     (chip) => chip.kind === "label" && !names.includes(chip.label.slice(1)),
                   ))

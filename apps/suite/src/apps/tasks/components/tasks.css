@@ -219,6 +219,18 @@
 .tsk-due[data-overdue] {
   color: var(--destructive);
 }
+.tsk-due .tsk-late {
+  display: inline-block;
+  margin-inline-end: 3px;
+  vertical-align: -2px;
+}
+.tsk-meta > .tsk-priority {
+  gap: 2px;
+  font-weight: 500;
+}
+.tsk-priority[data-priority="1"] {
+  color: var(--destructive);
+}
 .tsk-project-row {
   display: flex;
   align-items: center;
@@ -1043,7 +1055,12 @@ button.tsk-due:hover {
   display: flex;
   align-items: center;
   gap: 4px;
-  width: min(240px, 50vw);
+  width: min(320px, 50vw);
+}
+.tsk-view-search-count {
+  flex: none;
+  color: var(--foreground-muted);
+  font-size: var(--text-xs);
 }
 /* The field has its own clear button. */
 .tsk-view-search input::-webkit-search-cancel-button {
@@ -1106,6 +1123,17 @@ button.tsk-due:hover {
   }
 }
 
+/* On a tablet a project's List, Board and Share leave no room for its name otherwise. */
+@media (min-width: 768px) and (max-width: 959px) {
+  .tsk-view-tools:has(> .tsk-view-toggle) .tsk-tool-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
 /* AUTHORED-BY Claude Opus 5.6: the round create button. */
 .tsk-fab {
   display: grid;
@@ -1131,6 +1159,9 @@ button.tsk-due:hover {
     padding-inline: 16px;
     overflow-x: auto;
     scrollbar-width: none;
+  }
+  .tsk-composer-sheet .tsk-composer {
+    background: transparent;
   }
   .tsk-composer-sheet .tsk-suggestions {
     position: static;

@@ -20,7 +20,6 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useId, useRef, useState } from "react";
 import { useRoutePathname } from "@/lib/route-params";
-import { unionLabels } from "../lib/model/tracker";
 import {
   type AnyFilter,
   type FilterDue,
@@ -31,6 +30,7 @@ import {
   unwritten,
   writeFilter,
 } from "../lib/views/filter-query";
+import { projectLabels } from "../lib/views/label-colours";
 import { parseQuery } from "../lib/views/query";
 import { queryProjects } from "../lib/views/query-projects";
 import type { PriorityLevel } from "../lib/views/types";
@@ -142,7 +142,7 @@ function FilterDialog({
   const [written, setWritten] = useState(filter?.query.v === 2 ? filter.query.text : undefined);
   const form = useRef<HTMLFormElement>(null);
   const labels = new Map(
-    [...unionLabels(tasks.projects.map((project) => project.tracker))].map(([key, categories]) => [
+    [...projectLabels(tasks.projects)].map(([key, categories]) => [
       key,
       categories[0]?.name ?? key,
     ]),

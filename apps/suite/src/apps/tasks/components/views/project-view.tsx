@@ -30,7 +30,7 @@ import { LabelFilterBar } from "../label-filter-bar";
 import { ProjectDot } from "../project-dot";
 import { ProjectBreadcrumb } from "../project-nesting";
 import { TaskList } from "../task-list";
-import { NoTaskMatches, TaskMatches } from "../view-search";
+import { NoTaskMatches } from "../view-search";
 import { projectHref, useViewMode } from "../view-toggle";
 import { ViewToolsSlot } from "../view-tools";
 import { GroupedTasks } from "./grouped-tasks";
@@ -38,7 +38,7 @@ import { ProjectError } from "./project-error";
 import { ProjectForbidden } from "./project-forbidden";
 
 export function ProjectView({
-  projectUrl,
+  projectUrl: address,
   inbox = false,
 }: {
   projectUrl?: string | undefined;
@@ -52,6 +52,8 @@ export function ProjectView({
   const viewId = useRoutePathname();
   const params = useSearchParams();
   const router = useRouter();
+  // A project opened while it was being created keeps this view when it gets its own address.
+  const projectUrl = address && tasks.cache.addressOf(address);
   const url = inbox ? tasks.inboxUrl : projectUrl;
   const project = tasks.projects.find((project) => project.url === url);
   const load = url ? tasks.tasks[url] : undefined;
@@ -116,12 +118,6 @@ export function ProjectView({
   // the first Enter must leave the add input open and focused.
   const content = (
     <>
-      <TaskMatches
-        count={groups.sections.reduce(
-          (count, { rows }) => count + rows.length,
-          groups.unsectioned.length,
-        )}
-      />
       {empty && query && (
         <div className="tsk-project-empty">
           <NoTaskMatches />

@@ -2,6 +2,12 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // @vitest-environment jsdom
+import {
+  addReturned,
+  draftKey,
+  readDraft,
+  writeDraft,
+} from "../../src/apps/tasks/state/session-draft";
 import "./en-gb-reader";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -389,6 +395,34 @@ describe("composer component with the real cache and model", () => {
     expect(input().value).toBe("");
   });
   // The first task's words used to stay in front of the next one's: "MilkEggs", never cleared.
+  // Enter then Escape asked "Discard task?" about a task that was already on its way.
+  it("closes at once while the entered task is being saved, and asks about words typed since", async () => {
+    const create = cache.store.createTask.bind(cache.store);
+    const releases: (() => void)[] = [];
+    vi.spyOn(cache.store, "createTask").mockImplementation(async (...args) => {
+      await new Promise<void>((resolve) => releases.push(resolve));
+      return create(...args);
+    });
+    const close = vi.fn();
+    await act(async () => root.render(createElement(Composer, { project: inbox, onClose: close })));
+    await type("Milk");
+    await act(async () => {
+      query<HTMLFormElement>("form.tsk-composer").dispatchEvent(
+        new Event("submit", { bubbles: true, cancelable: true }),
+      );
+    });
+    await act(() => vi.waitFor(() => expect(releases).toHaveLength(1)));
+    await key("Escape");
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(close).toHaveBeenCalledOnce();
+    await type("Eggs");
+    await key("Escape");
+    expect(query('[role="alertdialog"]').textContent).toContain("Discard task?");
+    expect(close).toHaveBeenCalledOnce();
+    await act(async () => releases[0]?.());
+    await act(() => vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
+    expect(cache.getSnapshot().views.map((task) => task.title)).toEqual(["Milk"]);
+  });
   it("takes the next task while the last is still being saved", async () => {
     const create = cache.store.createTask.bind(cache.store);
     const releases: (() => void)[] = [];
@@ -588,6 +622,41 @@ describe("composer component with the real cache and model", () => {
     await type("");
     await open("third");
     expect(input().value).toBe("");
+  });
+  it("finds words typed while its project was new, before the project had an address", async () => {
+    const early = `${inbox.url}-new`;
+    vi.spyOn(cache, "firstAddressOf").mockReturnValue(early);
+    writeDraft(draftKey(undefined, early), { title: "Buy paint" });
+    addReturned(`${draftKey(undefined, early)} unsaved`, { title: "Buy brushes" });
+    const open = (key: string) =>
+      act(async () =>
+        root.render(createElement(Composer, { key, project: inbox, onClose: vi.fn() })),
+      );
+    await open("first");
+    expect(input().value).toBe("Buy paint");
+    await type("");
+    await open("second");
+    expect(input().value).toBe("Buy brushes");
+    expect(readDraft(draftKey(undefined, early))).toEqual({});
+  });
+  it("keeps words that wait from a failed save when a filled-in form opens, and that form's own", async () => {
+    const place = draftKey(undefined, "quick-add");
+    addReturned(`${place} unsaved`, { title: "Buy milk" });
+    const open = (key: string, given?: { title: string; description: string }) =>
+      act(async () =>
+        root.render(
+          createElement(Composer, { key, project: inbox, modal: true, given, onClose: vi.fn() }),
+        ),
+      );
+    await open("filled", { title: "Boiler quote", description: "" });
+    expect(input().value).toBe("Boiler quote");
+    await type("Boiler quote, Ann");
+    // Left without closing, as when the page changes.
+    await open("next");
+    expect(input().value).toBe("Buy milk");
+    await type("");
+    await open("last");
+    expect(input().value).toBe("Boiler quote, Ann");
   });
   it("uses the current day for date presets after an idle midnight", async () => {
     await act(async () =>
