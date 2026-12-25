@@ -1,5 +1,6 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // @vitest-environment jsdom
+import { Blob as NodeBlob } from "node:buffer";
 import {
   type PlaceData,
   PlacesPrivacyError,
@@ -9,8 +10,12 @@ import {
 } from "@jeswr/solid-places";
 import { StorageError } from "@jeswr/storage-client";
 import { beforeEach, expect, it, vi } from "vitest";
+import { openPlaces } from "../src/apps/places/lib/data";
 import { type PlaceMode, placeCopies } from "../src/apps/places/lib/offline";
 import { placesController } from "../src/apps/places/state/controller";
+import { DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/constants";
+import { createDemoPod } from "../src/lib/demo-pod/pod";
+import { buildDemoSeed } from "../src/lib/demo-pod/seed";
 import {
   clearCopiedKeys,
   countUnsavedKeys,
@@ -339,4 +344,83 @@ it("leaves the form open if device storage is full and clears a copy it could no
   unavailable.keep([stored]);
   expect(unavailable.recall()).toEqual([]);
   expect(unavailable.waiting()).toEqual([]);
+});
+
+it("finds the one place the pod accepted even when its reply was lost before a reload", async ({
+  onTestFinished,
+}) => {
+  // The repository verifies the parent policy again using Blob.stream(), absent in jsdom.
+  vi.stubGlobal("Blob", NodeBlob);
+  onTestFinished(() => void vi.unstubAllGlobals());
+  const pod = createDemoPod({
+    root: DEMO_ROOT,
+    seed: await buildDemoSeed(Date.now(), { calendar: false }),
+  });
+  const mode: PlaceMode = { keep: true, offline: false, active: true };
+  let interrupt = false;
+  const accepted: string[] = [];
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const request = new Request(input, init);
+    const adding =
+      interrupt &&
+      ["PUT", "POST"].includes(request.method) &&
+      request.url.includes("/places/places/") &&
+      (await request.clone().text()).includes("Footbridge");
+    const response = await pod.fetch(request);
+    if (adding && response.ok) {
+      accepted.push(request.url);
+      throw new TypeError("Reply lost");
+    }
+    return response;
+  };
+  const session = {
+    mode: "demo" as const,
+    webId: DEMO_WEBID,
+    storageUrl: DEMO_ROOT,
+    fetch,
+    subscribe: pod.subscribe,
+    displayName: "Alice",
+    reset: async () => {},
+  };
+  const device = placeCopies(session, () => mode);
+  const failed = vi.fn();
+  const open = () =>
+    placesController(
+      () => openPlaces(session, vi.fn()),
+      true,
+      failed,
+      vi.fn(),
+      vi.fn(),
+      vi.fn(),
+      device,
+    );
+  const first = open();
+  await first.open();
+  expect(first.getSnapshot().snapshot.places.length).toBeGreaterThan(1);
+  interrupt = true;
+  const pending = await first.addPlace(item("Footbridge"), { canWait: true });
+  expect(accepted).toHaveLength(1);
+  expect(pending?.url).toMatch(/^urn:uuid:/);
+  expect(device.waiting()).toHaveLength(1);
+  first.dispose();
+  mode.offline = true;
+  const second = open();
+  await second.open();
+  expect(second.getSnapshot().snapshot.places.map(({ data }) => data.name)).toContain(
+    "Fern & Finch café",
+  );
+  expect(second.getSnapshot().snapshot.visits).toEqual([]);
+  mode.offline = false;
+  await second.reconnect();
+  expect(second.getSnapshot()).toMatchObject({ status: "ready", copy: false, pending: [] });
+  const saved = second
+    .getSnapshot()
+    .snapshot.places.filter(({ data }) => data.name === "Footbridge");
+  expect(saved).toHaveLength(1);
+  expect(saved[0]?.data).toMatchObject(item("Footbridge"));
+  expect(saved[0]?.data.importKey).toBeUndefined();
+  expect(second.resolve(pending!.url)).toBe(saved[0]?.url);
+  expect(accepted).toHaveLength(1);
+  expect(failed).not.toHaveBeenCalled();
+  second.dispose();
 });
