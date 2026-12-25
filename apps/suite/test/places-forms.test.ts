@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 import type { RecordValue } from "@jeswr/solid-places";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -253,4 +254,24 @@ it("explains a list name it can't take, and keeps what was typed", async () => {
   expect(document.querySelector("[role=alert]")?.textContent).toContain("already have a list");
   expect(submit).not.toHaveBeenCalled();
   expect(field("Name")?.value).toBe(" trips ");
+});
+
+it("can keep a typed place offline when the device accepts new places, without searching", async () => {
+  const submit = vi.fn(async () => {});
+  await add({ offline: true, canWait: true, submit });
+  const input = await type(SEARCH, "51.0543, 3.7205");
+  await key(input, "Enter");
+  await type("Name", "Old market");
+  await type("Notes", "Ask for the side entrance");
+  expect(button("Save on this device").disabled).toBe(false);
+  await click(button("Save on this device"));
+  expect(submit).toHaveBeenCalledWith(
+    expect.objectContaining({
+      name: "Old market",
+      notes: "Ask for the side entrance",
+      latitude: 51.0543,
+      longitude: 3.7205,
+    }),
+  );
+  expect(mocks.search).not.toHaveBeenCalled();
 });

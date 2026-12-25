@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
@@ -416,4 +417,17 @@ it("says which names are saved, and still finds another place with that name", a
   expect(await shown([saved])).toEqual([`${name}SavedFind`, `${name}SavedFind`]);
   expect(await shown([])).toEqual([`${name}Find`, `${name}Find`]);
   controller.dispose();
+});
+
+it("doesn't mistake a saved list without visit history for a list of unvisited places", async () => {
+  const saved = { ...snapshot, visits: [], journeys: [] };
+  const ui = await mount(detail({ snapshot: saved, offline: true, historyMissing: true }));
+  expect(text()).toContain("Visit history needs a connection");
+  expect(text()).not.toContain("No visits yet");
+  await ui.render(
+    h(PlacesList, { ...listProps, snapshot: saved, offline: true, historyMissing: true }),
+  );
+  expect(text()).toContain(place.data.name);
+  expect(text()).not.toContain("Not visited");
+  expect(named("Filter by visits")).toBeNull();
 });
