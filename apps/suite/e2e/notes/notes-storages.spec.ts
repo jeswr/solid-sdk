@@ -3,7 +3,7 @@
 import type { Page } from "@playwright/test";
 import { strToU8, zipSync } from "fflate";
 import { DEMO_ROOT, DEMO_WEBID } from "../../src/lib/demo-pod/constants";
-import { audit, capture, card, expect, folders, test } from "../fixtures/notes";
+import { audit, capture, card, expect, folders, navigate, test } from "../fixtures/notes";
 
 const OTHER = "https://previous-storage.example/";
 /** A note that waits on this device, as Notes keeps it while there is no connection. */
@@ -95,6 +95,51 @@ test("text being written for another storage does not fill the box or save itsel
   await page.goto("/notes");
   await expect(waiting).toContainText("Half written");
   await expect(card(page, "Half written")).toHaveCount(0);
+});
+
+// Opening the box moves this tab's draft to a key of its own, which the list used to miss.
+test("this tab's draft for another storage is saved here once and discarded at the first press", async ({
+  page,
+}) => {
+  await page.goto("/notes/archive");
+  const waiting = page.getByRole("region", { name: "Kept for another storage", exact: true });
+  /** The page closed while this very tab was writing for the storage it had open then. */
+  const wasWriting = async (title: string) => {
+    await page.evaluate(
+      ([webId, podRoot, title]) => {
+        const tabId = sessionStorage.getItem("suite.notes.tab-id");
+        if (!tabId) throw new Error("This tab has no id yet");
+        const draft = { webId, podRoot, title, body: "", labels: [], pinned: false, tabId };
+        localStorage.setItem(
+          `notes-capture-draft:${tabId}`,
+          JSON.stringify({ ...draft, colour: "default" }),
+        );
+      },
+      [DEMO_WEBID, OTHER, title] as const,
+    );
+    await page.reload();
+    await expect(waiting).toContainText(title);
+    await navigate(page, "Notes");
+    await expect(page.getByRole("textbox", { name: "Take a note", exact: true })).toBeVisible();
+  };
+  await wasWriting("Written elsewhere");
+  await waiting.getByRole("button", { name: "Save here: Written elsewhere" }).click();
+  await expect(card(page, "Written elsewhere")).toHaveAttribute("aria-busy", "false");
+  await expect(waiting).toHaveCount(0);
+  await page.reload();
+  await expect(card(page, "Written elsewhere")).toHaveCount(1);
+  await expect(waiting).toHaveCount(0);
+
+  await navigate(page, "Archive");
+  await wasWriting("Not wanted");
+  await waiting.getByRole("button", { name: "Discard Not wanted" }).click();
+  const question = page.getByRole("dialog", { name: "Discard", exact: true });
+  await question.getByRole("button", { name: "Discard", exact: true }).click();
+  await expect(waiting).toHaveCount(0);
+  await page.reload();
+  await expect(card(page, "Written elsewhere")).toHaveCount(1);
+  await expect(card(page, "Not wanted")).toHaveCount(0);
+  await expect(waiting).toHaveCount(0);
 });
 
 test("a full Takeout gives its Keep notes without the photos beside them", async ({ page }) => {
