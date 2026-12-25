@@ -6,6 +6,13 @@ export const TRIP_CHANGES_PREFIX = "trips:changes:";
 export const tripChangesKey = (webId: string, storageUrl: string) =>
   `${TRIP_CHANGES_PREFIX}${webId}\u0000${storageUrl}`;
 
+/** `trips:saved:<webId>\0<storage>`, which signing out and "Clear saved copies" remove. */
+export const SAVED_TRIPS_PREFIX = "trips:saved:";
+/** `<prefix>[webId, storageUrl]`. Listed in `lib/session/device-databases.ts`. */
+export const TICKET_COPIES_PREFIX = "suite.trips.tickets:";
+/** `<prefix><webId>\0<storage>`. Listed in `lib/session/device-storage.ts`. */
+export const SPARE_TICKETS_PREFIX = "trips:spare-tickets:";
+
 /** Pending uploads are separate from copies. Clearing saved copies must leave them in place. */
 export const TICKET_UPLOADS_PREFIX = "suite.trips.uploads:";
 export const PENDING_TICKET = "pending-ticket:";

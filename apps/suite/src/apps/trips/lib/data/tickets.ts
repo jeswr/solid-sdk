@@ -14,12 +14,15 @@ import {
   ticketName,
 } from "@jeswr/solid-trips";
 import { localDay } from "../when";
-import { PENDING_TICKET, TICKET_UPLOADS_PREFIX } from "./offline-key";
+import {
+  PENDING_TICKET,
+  SPARE_TICKETS_PREFIX,
+  TICKET_COPIES_PREFIX,
+  TICKET_UPLOADS_PREFIX,
+} from "./offline-key";
 
-/** `<prefix>[webId, storageUrl]`. Listed in `lib/session/device-databases.ts`. */
-export const TICKET_COPIES_PREFIX = "suite.trips.tickets:";
-/** `<prefix><webId>\0<storage>`. Listed in `lib/session/device-storage.ts`. */
-export const SPARE_TICKETS_PREFIX = "trips:spare-tickets:";
+export { SPARE_TICKETS_PREFIX, TICKET_COPIES_PREFIX } from "./offline-key";
+
 /** How long a ticket stays after the last booking let go of it: long enough for any undo. */
 export const SPARE_FOR = 24 * 60 * 60 * 1000;
 const FILES = "files";

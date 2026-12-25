@@ -10,7 +10,11 @@ import {
   NOTES_PICTURES_PREFIX,
   picturesWait,
 } from "@/apps/notes/lib/offline/keys";
-import { TICKET_UPLOADS_PREFIX, ticketsWait } from "@/apps/trips/lib/data/offline-key";
+import {
+  TICKET_COPIES_PREFIX,
+  TICKET_UPLOADS_PREFIX,
+  ticketsWait,
+} from "@/apps/trips/lib/data/offline-key";
 import type { DeviceAccount } from "./device-storage";
 
 type Owner = Pick<DeviceAccount, "webId" | "storageUrl">;
@@ -76,7 +80,7 @@ export const DEVICE_DATABASES: readonly DatabaseEntry[] = [
     read: webIdFirst,
   },
   // Tickets of coming trips, to open without a connection.
-  { prefix: "suite.trips.tickets:", holds: "document", as: "copy", read: webIdFirst },
+  { prefix: TICKET_COPIES_PREFIX, holds: "document", as: "copy", read: webIdFirst },
   { prefix: "suite.docs.root:", holds: "document", as: "edits", read: webIdFirst },
   { prefix: "suite.docs.draft:", holds: "document", as: "edits", read: webIdFirst },
   {

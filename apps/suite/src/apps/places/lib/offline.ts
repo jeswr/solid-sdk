@@ -6,9 +6,8 @@ import {
   type PlacesRepository,
   type RecordValue,
 } from "@jeswr/solid-places";
+import { NEW_PLACES_PREFIX, SAVED_PLACES_PREFIX } from "./offline-key";
 
-export const SAVED_PLACES_PREFIX = "places:saved:";
-export const NEW_PLACES_PREFIX = "places:changes:";
 export interface PlaceMode {
   keep: boolean;
   offline: boolean;

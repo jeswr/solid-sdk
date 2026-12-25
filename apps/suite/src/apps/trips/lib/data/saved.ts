@@ -2,7 +2,7 @@
 // AUTHORED-BY Claude Opus 5.6
 /**
  * The trips last read from the pod, kept on this device so that they can be read with no
- * connection. They are only ever shown, never written back: every change needs the pod.
+ * connection. Pending edits are kept separately, so clearing this copy leaves them intact.
  */
 import {
   isTripsDocument,
@@ -11,9 +11,8 @@ import {
   type TripSnapshot,
   type TripsStore,
 } from "@jeswr/solid-trips";
+import { SAVED_TRIPS_PREFIX } from "./offline-key";
 
-/** `trips:saved:<webId>\0<storage>`, which signing out and "Clear saved copies" remove. */
-export const SAVED_TRIPS_PREFIX = "trips:saved:";
 /** More text than this is not kept: a browser gives a site about 5 MB for everything. */
 export const MAX_SAVED = 1024 * 1024;
 export const savedTripsKey = (webId: string, storageUrl: string) =>

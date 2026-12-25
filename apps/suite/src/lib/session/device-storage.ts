@@ -25,14 +25,16 @@ import {
   NOTES_SNAPSHOT_PREFIX,
 } from "@/apps/notes/lib/offline/keys";
 import { forgetSavedPeople, PHOTO_ACCESS_PREFIX } from "@/apps/photos/state/access-saved";
-import { NEW_PLACES_PREFIX, SAVED_PLACES_PREFIX } from "@/apps/places/lib/offline";
+import { NEW_PLACES_PREFIX, SAVED_PLACES_PREFIX } from "@/apps/places/lib/offline-key";
 import {
   purgeCacheKey,
   CACHE_PREFIX as TASKS_CACHE_PREFIX,
 } from "@/apps/tasks/state/offline-cache-key";
-import { TRIP_CHANGES_PREFIX } from "@/apps/trips/lib/data/offline-key";
-import { SAVED_TRIPS_PREFIX } from "@/apps/trips/lib/data/saved";
-import { SPARE_TICKETS_PREFIX } from "@/apps/trips/lib/data/tickets";
+import {
+  SAVED_TRIPS_PREFIX,
+  SPARE_TICKETS_PREFIX,
+  TRIP_CHANGES_PREFIX,
+} from "@/apps/trips/lib/data/offline-key";
 import { WALLET_CACHE_PREFIX } from "@/apps/wallet/state/offline-cache-key";
 import { AGREEMENTS_PREFIX, forgetAgreements } from "@/lib/other-pods/agreements";
 import type { SuiteAccount } from "@/shell/session/types";
