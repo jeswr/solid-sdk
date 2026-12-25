@@ -420,13 +420,19 @@ export function CaptureBar({ label }: { label?: string }) {
     };
   }, []);
   useEffect(() => {
-    if (expanded)
-      root.current
-        ?.querySelector<HTMLInputElement | HTMLTextAreaElement>(
-          '[aria-label="List item 1"], textarea',
-        )
-        ?.focus();
+    if (!expanded) return;
+    const field = root.current?.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+      '[aria-label="List item 1"], textarea',
+    );
+    field?.focus();
+    field?.setSelectionRange(field.value.length, field.value.length);
   }, [expanded]);
+  /** Opens the box with what was entered in the closed one. */
+  const carryOn = (text: string) => {
+    if (!text) return;
+    setBody(text);
+    setExpanded(true);
+  };
   const contains = useCallback(
     (target: EventTarget | null) =>
       target instanceof Element &&
@@ -551,7 +557,22 @@ export function CaptureBar({ label }: { label?: string }) {
             ref={opening}
             aria-label="Take a note"
             placeholder="Take a note…"
-            onFocus={() => setExpanded(true)}
+            // Focus alone does not open it: closing the box leads back here, and so does coming
+            // back from another window.
+            onClick={() => setExpanded(true)}
+            onKeyDown={(event) => {
+              const altGr = event.getModifierState("AltGraph");
+              if (!altGr && (event.ctrlKey || event.metaKey || event.altKey)) return;
+              // What is typed goes on into the box, which takes the focus at once.
+              if (event.key === "Enter" && !event.nativeEvent.isComposing) event.preventDefault();
+              else if (event.key.length !== 1) return;
+              setExpanded(true);
+            }}
+            // Pasted, dictated, or put together from several keys.
+            onChange={(event) => {
+              if (!(event.nativeEvent as InputEvent).isComposing) carryOn(event.target.value);
+            }}
+            onCompositionEnd={(event) => carryOn(event.currentTarget.value)}
           />
           <IconButton
             disabled={busy}

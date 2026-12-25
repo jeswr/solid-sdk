@@ -87,6 +87,7 @@ export function Chip({
   const cardLink = useRef<HTMLAnchorElement>(null);
   const focusCard = useRef(false);
   /** Closed by a key: a pointer already resting on the item must not bring the card back. */
+  const closing = useRef<ReturnType<typeof setTimeout>>(undefined);
   const dismissed = useRef(false);
   useEffect(() => (selected ? () => setOpen(false) : undefined), [selected]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Clear metadata when the resource or session resolver changes.
@@ -139,6 +140,7 @@ export function Chip({
             if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
             if (!onSelect?.()) return;
             event.preventDefault();
+            clearTimeout(closing.current);
             setOpen(true);
             // No pointer was used: take the keyboard to the card's link, now or once it is drawn.
             if (event.detail !== 0) return;
@@ -156,7 +158,11 @@ export function Chip({
               !(event.relatedTarget instanceof Element) ||
               !event.relatedTarget.closest(".suite-chip-card")
             )
-              setOpen(false);
+              // Not before focus has arrived: a dialog that sees a node go while focus is between
+              // two controls takes it back to its top, and Tab could never pass this item.
+              closing.current = setTimeout(() => {
+                if (document.activeElement !== chip.current) setOpen(false);
+              });
           }}
           onKeyDown={(event) => {
             if (event.key === "Escape") setOpen(false);
@@ -211,6 +217,13 @@ export function Chip({
   );
 }
 
+/** Finds what may be linked. `early` hears what was found while the search is still going on. */
+export type ChipSearch = (
+  query: string,
+  signal: AbortSignal,
+  early?: (refs: ChipRef[]) => void,
+) => Promise<ChipRef[]>;
+
 /** A focused combobox keeps the editor's captured insertion range stable while searching. */
 export function ChipPicker({
   search,
@@ -218,7 +231,7 @@ export function ChipPicker({
   onChoose,
   onClose,
 }: {
-  search: (query: string, signal: AbortSignal) => Promise<ChipRef[]>;
+  search: ChipSearch;
   initialQuery?: string;
   onChoose: (ref: ChipRef) => void;
   onClose: (restoreFocus?: boolean) => void;
@@ -229,6 +242,9 @@ export function ChipPicker({
   const [items, setItems] = useState<ChipRef[]>([]);
   const [active, setActive] = useState(0);
   const [status, setStatus] = useState("Searching…");
+  /** The item that Enter would take, which stays the one when more are found. */
+  const current = useRef<string>(undefined);
+  current.current = items[active]?.iri;
   useEffect(() => {
     input.current?.focus();
   }, []);
@@ -237,11 +253,22 @@ export function ChipPicker({
     setItems([]);
     setActive(0);
     setStatus("Searching…");
+    const show = (refs: ChipRef[]) => {
+      setItems(refs);
+      setActive(
+        Math.max(
+          0,
+          refs.findIndex(({ iri }) => iri === current.current),
+        ),
+      );
+    };
     const timer = setTimeout(() => {
-      void search(query, abort.signal)
+      void search(query, abort.signal, (refs) => {
+        if (!abort.signal.aborted) show(refs);
+      })
         .then((refs) => {
           if (abort.signal.aborted) return;
-          setItems(refs);
+          show(refs);
           setStatus(refs.length ? "" : "No matches");
         })
         .catch(() => {
@@ -337,7 +364,6 @@ export function ChipPickerAnchor({ children }: { children: ReactNode }) {
   );
 }
 
-export type ChipSearch = (query: string, signal: AbortSignal) => Promise<ChipRef[]>;
 type ChipRange = NonNullable<ReturnType<typeof chipQuery>>;
 export interface ChipEditorAdapter {
   query(): ChipRange | null;

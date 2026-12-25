@@ -615,11 +615,3 @@ export function uncheckedNotice(unchecked: readonly string[] | undefined, storag
   ];
   return `${folders.length ? `Not everything in ${shortList(folders)} was checked` : "Your pod is large, so not everything in it was checked"}. More people or apps may have access there.`;
 }
-
-export function accessRequestsEnabled(json?: string): boolean {
-  try {
-    return JSON.parse(json || "{}").accessRequests === true;
-  } catch {
-    return false;
-  }
-}

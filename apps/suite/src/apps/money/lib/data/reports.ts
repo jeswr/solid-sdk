@@ -216,6 +216,12 @@ export function recordedIn(
     since > period.end ? "none" : since > addDays(period.start, FIRST_DAYS) ? "part" : "all";
   return { recorded, since };
 }
+/**
+ * How much there are records of the same days last month, which is what this month so far is
+ * compared with. Only all of it can be: records that start later leave out what was spent before.
+ */
+export const recordedLastMonth = (rows: readonly ReportTransaction[], today: string) =>
+  recordedIn(rows, presetPeriods("month", today).previous);
 /** What each category cost in the period before, for "is it going up?". */
 export type SpentBefore = ReadonlyMap<string | null, Money>;
 export interface CategoryBar {

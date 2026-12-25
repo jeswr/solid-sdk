@@ -336,6 +336,12 @@ export const pt = {
       unavailable: "O início de sessão não está disponível aqui. Tente novamente.",
       "issuer-not-authorized":
         "Essa conta não confia neste fornecedor. Experimente o seu próprio fornecedor ou o seu WebID.",
+      "provider-unconfirmed":
+        "Esse fornecedor não confirmou que o início de sessão era seu, por isso interrompemo-lo. Escolha outro fornecedor ou peça a esse que atualize o software.",
+      "provider-mismatch":
+        "Outro fornecedor respondeu a este início de sessão, por isso interrompemo-lo. Verifique o endereço do seu fornecedor e tente novamente.",
+      "provider-unsupported":
+        "Esse fornecedor não suporta o início de sessão protegido de que esta aplicação precisa. Escolha outro fornecedor.",
       "ambiguous-issuer":
         "O seu WebID indica vários fornecedores. Introduza o endereço do seu fornecedor para continuar.",
       cancelled: "O início de sessão foi cancelado.",

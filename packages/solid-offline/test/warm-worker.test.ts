@@ -222,6 +222,8 @@ it('polls fresh listing pages through the worker without falsely deleting a reta
       for (const page of [root, second]) {
         expect(gets).toContainEqual(expect.objectContaining({ url: page, cache: 'no-cache' }));
       }
+      // The notice was sent to the worker, which stops when it is closed below.
+      await vi.waitFor(async () => expect(await meta.getByUrl(members[0] ?? '')).toEqual([]));
     } finally {
       meta.close();
     }

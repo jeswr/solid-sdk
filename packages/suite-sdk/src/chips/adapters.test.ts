@@ -144,36 +144,36 @@ it("maps chip routes using the caller's encoder and preserves external and unsaf
   expect(chipHref({ ...ref, kind: "link", app: "docs" }, encode)).toContain("/docs/d/");
   expect(chipHref({ ...ref, app: "unknown" }, encode)).toContain("/docs/d/");
 });
-it("asks again while the pod is still being read and nothing was found", async () => {
-  const { signal } = new AbortController();
-  const report = { id: "https://pod.example/Report.pdf", title: "Report.pdf", type: "file" };
-  const other = { ...report, id: "https://pod.example/a.txt", title: "a.txt" };
-  const page = (results: (typeof report)[], indexing = true) => ({
-    source: "local" as const,
-    results,
-    indexing,
-  });
+
+it("asks again while the index is being built, and says what was found so far", async () => {
+  vi.useFakeTimers();
+  const file = { id: "https://pod.example/report.pdf", title: "Report.pdf", type: "file" };
   const search = vi
     .fn()
-    .mockResolvedValueOnce(page([]))
-    .mockResolvedValueOnce(page([other]))
-    .mockResolvedValue(page([other, report]));
-  const found = await createChipSearch({ search })("Report", signal);
-  expect(found.map(({ label }) => label)).toEqual(["Report.pdf"]);
+    .mockResolvedValueOnce({ source: "local", indexing: true, results: [] })
+    .mockResolvedValueOnce({ source: "local", indexing: true, results: [] })
+    .mockResolvedValue({ source: "local", results: [file] });
+  const early = vi.fn();
+  const refs = createChipSearch({ search }, async () => [{ ...bob, label: "Bob Report" }])(
+    "report",
+    new AbortController().signal,
+    early,
+  );
+  await vi.advanceTimersByTimeAsync(1000);
+  expect((await refs).map((ref) => ref.label)).toEqual(["Report.pdf", "Bob Report"]);
+  expect(early).toHaveBeenCalledTimes(2);
+  expect(early.mock.lastCall?.[0]).toEqual([{ ...bob, label: "Bob Report" }]);
   expect(search).toHaveBeenCalledTimes(3);
-  // Once all of it was read, nothing is the answer. A person who is known already doesn't wait.
-  const none = vi.fn(async () => page([], none.mock.calls.length < 2));
-  expect(await createChipSearch({ search: none })("Report", signal)).toEqual([]);
-  expect(none).toHaveBeenCalledTimes(2);
-  const busy = vi.fn(async () => page([]));
-  expect(await createChipSearch({ search: busy }, async () => [bob])("bo", signal)).toEqual([bob]);
-  expect(busy).toHaveBeenCalledTimes(1);
-  // Nor does it go on for a picker that was closed.
-  const closed = new AbortController();
-  const slow = vi.fn(async () => {
-    closed.abort();
-    return page([]);
-  });
-  await expect(createChipSearch({ search: slow })("Report", closed.signal)).rejects.toThrow();
-  expect(slow).toHaveBeenCalledTimes(1);
+});
+it("stops asking once the query is given up", async () => {
+  vi.useFakeTimers();
+  const search = vi.fn(async () => ({ source: "local" as const, indexing: true, results: [] }));
+  const abort = new AbortController();
+  const refs = createChipSearch({ search })("report", abort.signal);
+  const refused = expect(refs).rejects.toThrow();
+  await vi.advanceTimersByTimeAsync(100);
+  abort.abort();
+  await vi.advanceTimersByTimeAsync(5000);
+  await refused;
+  expect(search).toHaveBeenCalledTimes(1);
 });

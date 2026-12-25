@@ -1,10 +1,11 @@
 // AUTHORED-BY Claude Opus 5.6
 import { useCallback, useEffect, useRef, useState } from "react";
 
-/** Rows at the top of a table that are always complete, so a list of ordinary length never changes. */
-export const FIRST_ROWS = 60;
-/** How far beyond the visible part of the list rows are completed, about two screens. */
-const MARGIN = "1500px 0px";
+/** Rows at the top of a table that are always complete, so a short list never changes.
+ * Every change to a task draws the complete rows again, so more of them make each one slower. */
+export const FIRST_ROWS = 30;
+/** How far beyond the visible part of the list rows are completed, about a screen. */
+const MARGIN = "800px 0px";
 
 /**
  * A full row carries menus, popovers and drag and drop, which makes a change to a list of a

@@ -390,3 +390,17 @@ describe('request cache mode without a Cache-Control header', () => {
     expect(h.calls).toHaveLength(3);
   });
 });
+
+it('reads again without a validator when a 304 confirms bytes that were evicted', async () => {
+  const url = 'https://pod/evicted';
+  const h = await harness([
+    () => turtleResponse('first', { etag: '"v1"' }),
+    () => notModifiedResponse(),
+    () => turtleResponse('again', { etag: '"v1"' }),
+  ]);
+  await handleFetch(makeGet(url), h.deps);
+  await h.cache.delete(keyRequest(url, 'accept=text/turtle'));
+  const result = await handleFetch(freshGet(url, 'no-cache'), h.deps);
+  expect(await result.response.text()).toBe('again');
+  expect(h.calls.map((call) => call.headers.get('if-none-match'))).toEqual([null, '"v1"', null]);
+});

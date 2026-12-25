@@ -11,7 +11,7 @@
  * implementation swaps and the interface stays.
  */
 
-import { fetchRdf, parseRdf, RdfFetchError, SUPPORTED_RDF_MEDIA_TYPES } from "@jeswr/fetch-rdf";
+import { fetchRdf, parseRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { serialize } from "@jeswr/rdf-serialize";
 import { parseWacAllow } from "@jeswr/storage-capabilities";
 import { Container, Resource } from "@solid/object";
@@ -24,6 +24,7 @@ import { DriveResource } from "../model/model";
 import { canWriteFromWacAllow } from "../open-with/docs";
 import {
   type AccessBinding,
+  type AccessLook,
   type AccessState,
   accessControl,
   accessGains,
@@ -38,6 +39,7 @@ import {
   privateAcl,
   requireAccess,
   resourceDiscoveryOptions,
+  type VerifyAccess,
 } from "./access";
 import {
   type ArchivedAcl,
@@ -63,13 +65,16 @@ import {
 import { containerVersions } from "./container-versions";
 import { DriveDeletePendingError, deletionControl, isDeletionFailure } from "./deletion";
 import { protectionLedger } from "./protection-ledger";
-import { containerData, containsGraph, isomorphicGraph, relocate, sameGraph } from "./rdf";
+import { containerData, containsGraph, relocate, sameGraph } from "./rdf";
+import { holdsBytes, readBackTooLarge, storedValidator } from "./read-back";
+import { alreadyBridged, bridgeServerGaps, isCheckedTag } from "./server-gaps";
 import { sourceOperation } from "./source-operations";
 import { withWorkbook } from "./workbook";
 
 export type { ContainerPolicy } from "./ancestors";
 export { policyArchiveOf } from "./ancestors";
 export { DriveDeletePendingError } from "./deletion";
+export { BYTE_READ_BACK_LIMIT, RDF_READ_BACK_LIMIT } from "./read-back";
 
 /** Resolve historical ancestor requirements, falling back to verified owner-only access. */
 export interface AncestorPolicy {
@@ -98,6 +103,11 @@ export interface DriveItem {
   readonly workbookUnknown?: true;
   /** A document another suite app made: it opens there, and `name` is its title. */
   readonly app?: DocumentApp;
+  /**
+   * This file only stands for a document, which is at this address: `app`, `name` and `modified`
+   * are the document's, `url` is the file that puts it in this folder.
+   */
+  readonly target?: string;
   /** That document's first words, when reading its title gave them. */
   readonly excerpt?: string;
   readonly contentType?: string;
@@ -237,6 +247,7 @@ export interface DriveClient {
       readonly ifMatch?: string;
       readonly verifyHeaders?: ResourceAssertion["verifyHeaders"];
       readonly sourceGuards?: readonly ResourceIdentity[];
+      readonly watch?: TransferWatch;
     },
   ): Promise<void>;
   /** Move = copy + verified, conditional delete; returns the copied identity. */
@@ -253,6 +264,7 @@ export interface DriveClient {
       archiveContainers?: (archive: string) => Promise<void>;
       /** Approved ancestor versions, retained through partial-tree recovery. */
       readonly sourceGuards?: readonly ResourceIdentity[];
+      readonly watch?: TransferWatch;
     },
   ): Promise<MoveResult>;
   /** `ifMatch` binds files and recursive roots to the approved version. */
@@ -274,6 +286,18 @@ export interface DriveClient {
    * each item that was waiting, whether or not its deletion has finished.
    */
   recheckDeletions?(onRecheck?: (url: string) => void): Promise<readonly string[]>;
+}
+
+/** Follow a copy or move item by item, and stop it while nothing has been removed yet. */
+export interface TransferWatch {
+  /** What was copied so far is taken away again. Ignored once originals are being removed. */
+  readonly signal?: AbortSignal;
+  readonly onProgress?: (progress: {
+    readonly done: number;
+    readonly total: number;
+    /** Everything is copied and the originals are being removed: too late to stop. */
+    readonly removing: boolean;
+  }) => void;
 }
 
 export type DriveErrorKind =
@@ -335,21 +359,6 @@ export class DriveUploadError extends DriveError {
       : "Your storage didn't confirm this upload, and the stored file couldn't be verified. Check your storage before retrying.";
   }
 }
-
-// Read-back is a fallback for servers without PUT receipts. Bound graph parsing and
-// isomorphism to 5 MiB of sent RDF; other sent bodies may be at most 100 MiB.
-export const RDF_READ_BACK_LIMIT = 5 * 1024 * 1024;
-export const BYTE_READ_BACK_LIMIT = 100 * 1024 * 1024;
-const RDF_MEDIA_TYPES = new Set<string>([
-  ...SUPPORTED_RDF_MEDIA_TYPES,
-  // parseRdf currently rejects these; keep them on the RDF path to fail closed.
-  "text/n3",
-  "application/rdf+xml",
-]);
-const mediaType = (value: string | null) => value?.split(";")[0]?.trim().toLowerCase();
-const isRdf = (contentType: string | null) => RDF_MEDIA_TYPES.has(mediaType(contentType) ?? "");
-const readBackTooLarge = (sent: Blob | string, contentType: string) =>
-  new Blob([sent]).size > (isRdf(contentType) ? RDF_READ_BACK_LIMIT : BYTE_READ_BACK_LIMIT);
 
 export function isMissingItem(error: unknown): boolean {
   return error instanceof DriveError && (error.status === 404 || error.status === 410);
@@ -457,14 +466,19 @@ function verifyScopeHeaders(scope: AccessScope, url: string, headers: Headers): 
   for (const check of scope) check.binding.verifyEndpoint?.(url, headers);
 }
 
-async function recheckScope(scope: AccessScope): Promise<void> {
-  for (const check of scope) {
-    try {
-      await check.binding.recheck();
-    } catch (error) {
-      await check.compensation?.rollback();
-      throw error;
-    }
+const DISCOVERY_MS = 60_000;
+const RECHECKED_AT_ONCE = 8;
+async function recheckScope(scope: AccessScope, look: AccessLook = new Map()): Promise<void> {
+  const checks = [...scope];
+  // A folder has a check for each item in it. Several are read at once, and all of those have
+  // ended before the first that failed is rolled back.
+  for (let at = 0; at < checks.length; at += RECHECKED_AT_ONCE) {
+    const some = checks.slice(at, at + RECHECKED_AT_ONCE);
+    const results = await Promise.allSettled(some.map(({ binding }) => binding.recheck(look)));
+    const failed = results.findIndex(({ status }) => status === "rejected");
+    if (failed < 0) continue;
+    await some[failed]?.compensation?.rollback();
+    throw (results[failed] as PromiseRejectedResult).reason;
   }
 }
 
@@ -607,12 +621,30 @@ export function createSolidDriveClient(options: {
   onProtectionChange?: (url: string) => void;
 }): DriveClient {
   const { storageUrl } = options;
-  const http = wacView(options.fetch, storageUrl);
-  const access = accessControl(http, storageUrl);
+  const bridge = bridgeServerGaps(options.fetch);
+  const view = wacView(bridge, storageUrl);
+  // Access read before a write of our own says nothing about access after it.
+  const http = alreadyBridged(async (input, init) => {
+    const reads = !(input instanceof Request) && /^(GET|HEAD)$/i.test(init?.method ?? "GET");
+    if (reads) return view(input, init);
+    try {
+      return await view(input, init);
+    } finally {
+      access.looks.forget();
+    }
+  }, bridge);
+  // Some servers count access documents as part of the folder they are in, so writing one gives
+  // that folder a new version, as writing a file in it does.
+  const access = accessControl(http, storageUrl, {
+    prepare: (url) => versions.prepare(url),
+    committed: (parents, response) => versions.committed(parents, response),
+  });
   const ledger = protectionLedger(http);
   const deletion = deletionControl(http, errorFor);
   const protection = async (url: string): Promise<{ protectionRequired?: true }> =>
     (await ledger.get(url)) ? { protectionRequired: true } : {};
+  /** For each operation in progress, until when the walk of the pod at its start may be used. */
+  const discoveries = new WeakMap<DriveClient, { until: number }>();
   let owner = options.webId;
   // Scoped to this authenticated client; listings retain their declared metadata for HEAD users.
   const resources = new Map<string, Resource>();
@@ -735,13 +767,26 @@ export function createSolidDriveClient(options: {
     }));
   };
 
-  const prepareContentTargets = async (targets: readonly string[]): Promise<void> => {
+  const prepareContentTargets = async (
+    client: DriveClient,
+    targets: readonly string[],
+  ): Promise<void> => {
+    const operation = discoveries.get(client);
+    access.looks.forget();
     for (const target of targets) {
       access.assertContentDestination(target);
       // Pending deletion owns both endpoints; preserve its specific retry signal.
       await deletion.guard(target);
     }
-    await discoverContentTargets(http, storageUrl, access, targets);
+    // The walk reads every item in the pod. The steps of one operation share the walk made at its
+    // start, for as long as a walk of a large pod may take itself. What it found stays known, so
+    // each write is still checked against it, and against everything the steps themselves see.
+    if (operation && Date.now() < operation.until)
+      for (const target of targets) access.assertContentDestination(target);
+    else {
+      await discoverContentTargets(http, storageUrl, access, targets);
+      if (operation) operation.until = Date.now() + DISCOVERY_MS;
+    }
   };
 
   const stat = async (
@@ -1041,66 +1086,29 @@ export function createSolidDriveClient(options: {
   // the next write and as the identity
   // for a non-destructive post-write check, never for compensation, rollback,
   // cleanup or any captured resource identity. Any failure means "not certified".
-  const readBackValidator = async (
-    url: string,
-    sent: Blob | string,
-    contentType: string,
-  ): Promise<string | undefined> => {
-    if (readBackTooLarge(sent, contentType)) return undefined;
-    const rdf = isRdf(contentType);
-    try {
-      const current = await http(url, {
-        cache: "no-store",
-        ...(rdf ? { headers: { accept: contentType } } : {}),
-      });
-      const etag = current.headers.get("etag");
-      const responseType = current.headers.get("content-type");
-      if (
-        !current.ok ||
-        !etag ||
-        !/^"[\x21\x23-\x7e\x80-\xff]*"$/.test(etag) ||
-        (rdf ? !isRdf(responseType) : mediaType(responseType) !== mediaType(contentType))
-      ) {
-        await current.body?.cancel();
-        return undefined;
-      }
-      if (rdf) {
-        // Parse the response stream with a byte budget too: reserialization may expand
-        // a small upload. The same base resolves relative IRIs in either syntax.
-        const options = { baseIRI: url, maxBytes: RDF_READ_BACK_LIMIT };
-        const actual = await parseRdf(current.body ?? "", responseType, options);
-        const expected = await parseRdf(await new Response(sent).text(), contentType, options);
-        return isomorphicGraph(expected, actual) ? etag : undefined;
-      }
-      const expected = new Uint8Array(await new Response(sent).arrayBuffer());
-      // Compare incrementally and stop at the first mismatch or excess byte.
-      let offset = 0;
-      if (current.body) {
-        const reader = current.body.getReader();
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (
-            offset + value.length > expected.length ||
-            value.some((byte, index) => byte !== expected[offset + index])
-          ) {
-            await reader.cancel();
-            return undefined;
-          }
-          offset += value.length;
-        }
-      }
-      return offset === expected.length ? etag : undefined;
-    } catch {
-      return undefined;
-    }
-  };
+  // What Drive itself just made is different: the transport (server-gaps.ts) reads that back and
+  // names its version in the answer, so it does reach compensation, like a receipt.
+  const readBackValidator = (url: string, sent: Blob | string, contentType: string) =>
+    storedValidator(http, url, sent, contentType);
 
   const strongEtag = (etag: string | null) => (etag && !etag.startsWith("W/") ? etag : undefined);
   // Read-back validators of committed writes, kept off the Response (and so out of
   // onWritten captures and compensation). write() hands one to its caller only as
   // the If-Match for a later, user-initiated edit.
   const readBackValidators = new WeakMap<Response, string>();
+
+  /**
+   * A new file is made empty first. When its contents are then refused, nothing is to stay under
+   * that name. After a lost answer they may have arrived, so then nothing is touched.
+   */
+  const discardUnfilled = async (
+    url: string,
+    made: Awaited<ReturnType<typeof provision.file>> | undefined,
+    refusal: unknown,
+  ) => {
+    if (made && (refusal instanceof DriveError || refusal instanceof DriveAccessError))
+      await provision.discard(url, made).catch(() => undefined);
+  };
 
   // The payload/container PUT seam; quarantine clears a privately retained PUT
   // directly through commitHttp without editing a concurrently changed ACL.
@@ -1110,7 +1118,7 @@ export function createSolidDriveClient(options: {
     url: string,
     init: PayloadWrite,
     creating = false,
-    verifyAccess?: () => Promise<void>,
+    verifyAccess?: VerifyAccess,
     scope: AccessScope = new Set(),
     effects: Omit<CommitEffects, "onCommit"> &
       Pick<CommitChecks, "identityChecks" | "policyGuards" | "verifyHeaders"> & {
@@ -1139,11 +1147,13 @@ export function createSolidDriveClient(options: {
     // validator before the post-write check. Standalone writes use the same helper.
     const binding =
       !creating && !verifyAccess ? await bindAccess(access, url, url, true) : undefined;
+    // Something private is read once more by itself, whatever the other checks have just seen.
     const verifyProtection = async () => {
       if (required && accessGains(required, requireAccess(await access.effective(url), url)).length)
         throw new DriveAccessError("Owner-only protection changed");
     };
     const headers = new Headers(init.headers);
+    let unfilled: Awaited<ReturnType<typeof provision.file>> | undefined;
     // The payload's approved validator is immutable. Parent receipts can advance
     // ancestor guards during a tree operation, never a separate overwrite decision.
     let previous: { body: Blob; type: string } | undefined;
@@ -1180,8 +1190,9 @@ export function createSolidDriveClient(options: {
         () =>
           rawPut(url, "", { "content-type": init.headers["content-type"], "if-none-match": "*" }),
         () => {},
-        () => recheckScope(scope),
+        (look) => recheckScope(scope, look),
       );
+      unfilled = placeholder;
       headers.delete("if-none-match");
       // The empty placeholder's validator authorizes only this conditional content PUT.
       headers.set(
@@ -1280,7 +1291,7 @@ export function createSolidDriveClient(options: {
     });
     const ifMatch = headers.get("if-match");
     if (ifMatch) validator(url, ifMatch);
-    const parents = await versions.prepare(url);
+    let parents: readonly ResourceAssertion[] = [];
     const verifyHeaders: NonNullable<CommitChecks["verifyHeaders"]> = (headers) => {
       binding?.verifyEndpoint(url, headers);
       verifyScopeHeaders(scope, url, headers);
@@ -1289,56 +1300,63 @@ export function createSolidDriveClient(options: {
     // Discovery above may reveal a nonstandard ACL endpoint at this URL.
     // This synchronous invariant also guards demo/direct and replay writes.
     access.assertContentDestination(url);
-    response = await commitHttp({
-      ...effects,
-      verifyHeaders,
-      arm: [...(binding ? [compensation] : []), ...(effects.arm ?? [])],
-      rechecks: [
-        async () => {
-          await binding?.recheck();
-          await recheckScope(scope);
-          await verifyAccess?.();
-          await verifyProtection();
+    try {
+      parents = await versions.prepare(url);
+      response = await commitHttp({
+        ...effects,
+        verifyHeaders,
+        arm: [...(binding ? [compensation] : []), ...(effects.arm ?? [])],
+        rechecks: [
+          async () => {
+            const look = access.looks.fresh();
+            await binding?.recheck(look);
+            await recheckScope(scope, look);
+            await verifyAccess?.(look);
+            await verifyProtection();
+          },
+        ],
+        identityChecks: effects.identityChecks ?? [],
+        policyGuards: [
+          ...scopePolicyGuards(scope),
+          ...(binding?.identities ?? []),
+          ...(effects.policyGuards ?? []),
+        ],
+        finalIdentities: parents.map((identity) =>
+          finalIdentity(identity, (headers) => {
+            identity.verifyHeaders(headers);
+            binding?.verifyEndpoint(identity.url, headers);
+            verifyScopeHeaders(scope, identity.url, headers);
+          }),
+        ),
+        http,
+        url,
+        init: { ...init, headers },
+        error: (status, url) => errorFor(status === 404 || status === 410 ? 412 : status, url),
+        response: async (response) => {
+          await ensureOk(response, url);
+          if (!creating && !strongEtag(response.headers.get("etag"))) {
+            readBack = await readBackValidator(url, init.body, init.headers["content-type"]);
+            // Transfers keep their receipt-only missing-validator failure semantics.
+            if (!readBack && !verifyAccess)
+              readBackFailure = new DriveUploadError(
+                url,
+                readBackTooLarge(init.body, init.headers["content-type"]),
+              );
+          }
+          if (headers.get("if-none-match") === "*") access.recordCreation(url, response.headers);
+          effects.onWritten?.(response);
+          return response;
         },
-      ],
-      identityChecks: effects.identityChecks ?? [],
-      policyGuards: [
-        ...scopePolicyGuards(scope),
-        ...(binding?.identities ?? []),
-        ...(effects.policyGuards ?? []),
-      ],
-      finalIdentities: parents.map((identity) =>
-        finalIdentity(identity, (headers) => {
-          identity.verifyHeaders(headers);
-          binding?.verifyEndpoint(identity.url, headers);
-          verifyScopeHeaders(scope, identity.url, headers);
-        }),
-      ),
-      http,
-      url,
-      init: { ...init, headers },
-      error: (status, url) => errorFor(status === 404 || status === 410 ? 412 : status, url),
-      response: async (response) => {
-        await ensureOk(response, url);
-        if (!creating && !strongEtag(response.headers.get("etag"))) {
-          readBack = await readBackValidator(url, init.body, init.headers["content-type"]);
-          // Transfers keep their receipt-only missing-validator failure semantics.
-          if (!readBack && !verifyAccess)
-            readBackFailure = new DriveUploadError(
-              url,
-              readBackTooLarge(init.body, init.headers["content-type"]),
-            );
-        }
-        if (headers.get("if-none-match") === "*") access.recordCreation(url, response.headers);
-        effects.onWritten?.(response);
-        return response;
-      },
-    });
+      });
+    } catch (error) {
+      await discardUnfilled(url, unfilled, error);
+      throw error;
+    }
     try {
       versions.committed(parents, response);
-      await binding?.recheck();
-      await recheckScope(scope);
-      await verifyAccess?.();
+      await binding?.recheck(access.looks.recent());
+      await recheckScope(scope, access.looks.recent());
+      await verifyAccess?.(access.looks.recent());
       await verifyProtection();
       // Access HEADs cannot certify the bytes we just wrote. Keep recovery
       // armed until this PUT's own receipt survives every post-write await.
@@ -1468,7 +1486,7 @@ export function createSolidDriveClient(options: {
     body: Blob | string,
     opts: WriteOptions,
     policy: WritePolicy,
-    verifyAccess?: () => Promise<void>,
+    verifyAccess?: VerifyAccess,
     scope: AccessScope = new Set(),
     effects?: Omit<CommitEffects, "onCommit"> &
       Pick<CommitChecks, "verifyHeaders"> & {
@@ -1586,6 +1604,7 @@ export function createSolidDriveClient(options: {
     if (opts.ifMatch !== undefined) validator(url, opts.ifMatch);
     let required: OwnAccess | undefined;
     let protectedEtag: string | undefined;
+    let unfilled: Awaited<ReturnType<typeof provision.file>> | undefined;
     if (policy.kind === "owner-only") {
       const current = await http(url, { method: "HEAD", cache: "no-store" });
       opts.verifyHeaders?.(current.headers);
@@ -1612,14 +1631,14 @@ export function createSolidDriveClient(options: {
           });
         } else {
           if (current.status !== 404) throw errorFor(current.status, url);
-          const placeholder = await provision.file(
+          unfilled = await provision.file(
             url,
             required,
             url,
             () => rawPut(url, "", { "content-type": opts.contentType, "if-none-match": "*" }),
             () => {},
           );
-          protectedEtag = validator(url, placeholder.response.headers.get("etag"));
+          protectedEtag = validator(url, unfilled.response.headers.get("etag"));
         }
       }
     }
@@ -1648,7 +1667,10 @@ export function createSolidDriveClient(options: {
         },
       },
       required,
-    );
+    ).catch(async (error: unknown) => {
+      await discardUnfilled(url, unfilled, error);
+      throw error;
+    });
     // A replacement supersedes the previous listing's declarations before its refresh completes.
     resources.delete(url);
     responseTypes.delete(url);
@@ -1696,7 +1718,9 @@ export function createSolidDriveClient(options: {
       }),
     error: errorFor,
     owner: () => owner,
-    deleteVersion: (url, etag, checks) => deleteVersion(url, etag, undefined, checks),
+    deleteVersion: (url, etag, checks) =>
+      deleteVersion(url, versions.current(url, etag), undefined, checks),
+    onVersion: versions.advance,
     ...(options.onPrivateFolder ? { onPrivateFolder: options.onPrivateFolder } : {}),
     ...(options.onProtectionChange ? { onProtectionChange: options.onProtectionChange } : {}),
   });
@@ -1817,7 +1841,7 @@ export function createSolidDriveClient(options: {
   const deleteSnapshot = async (
     source: SourceSnapshot,
     deleted: string[],
-    verifyCopy: (source: SourceSnapshot) => Promise<void>,
+    verifyCopy: VerifyAccess,
     recovery: ((url: string) => string) | undefined,
     retired: (url: string) => void,
     identityCheck: (source: SourceSnapshot) => Promise<void>,
@@ -1827,8 +1851,8 @@ export function createSolidDriveClient(options: {
     scope: AccessScope = new Set(),
     policyGuards: readonly PolicyIdentity[] = [],
   ) => {
-    await verifyCopy(source);
     if (source.children?.length) {
+      await verifyCopy(access.looks.fresh());
       for (const child of source.children)
         await deleteSnapshot(
           child,
@@ -1860,7 +1884,6 @@ export function createSolidDriveClient(options: {
         throw new DriveError("conflict", 409, source.url);
       if (current.etag !== versions.current(source.url, source.etag))
         throw new DriveError("conflict", 412, source.url);
-      await verifyCopy(source);
     }
     await deleteVersion(
       source.url,
@@ -1873,7 +1896,7 @@ export function createSolidDriveClient(options: {
         },
         rechecks: [
           async () => {
-            await verifyCopy(source);
+            await verifyCopy(access.looks.fresh());
           },
         ],
         identityChecks: [
@@ -1898,11 +1921,14 @@ export function createSolidDriveClient(options: {
     to: string,
     created: CreatedResource[],
     bindAccess: (url: string, policy?: OwnAccess) => Promise<void>,
-    verifyAccess: () => Promise<void>,
+    verifyAccess: VerifyAccess,
     compensation: Compensation,
     scope: AccessScope,
+    /** Called as each item begins and once it is complete. */
+    onItem: (complete: boolean) => void,
   ) => {
-    await verifyAccess();
+    onItem(false);
+    await verifyAccess(access.looks.recent());
     const policy =
       source.targetAccess ?? (source.access.status === "known" ? source.access.policy : undefined);
     if (source.children) {
@@ -1916,7 +1942,10 @@ export function createSolidDriveClient(options: {
       if (policy) decision = { kind: "archived", acl: policy, from: source.url };
       else if (source.demo) decision = { kind: "inherit-verified" };
       else {
-        const inherited = requireAccess(await access.effective(to, true), to);
+        const inherited = requireAccess(
+          await access.effective(to, true, false, access.looks.recent()),
+          to,
+        );
         // Ordinary moves retain inheritance when it is no wider than the
         // source. Confirmed widening gets a ledger and an explicit ACL instead.
         decision =
@@ -1943,7 +1972,7 @@ export function createSolidDriveClient(options: {
         { arm: [compensation] },
       );
       if (result.policy) await bindAccess(to, result.policy);
-      await verifyAccess();
+      await verifyAccess(access.looks.recent());
       const data = relocate(source.data as Store, [[source.url, to]]);
       if (data.size) {
         await write(
@@ -1951,7 +1980,7 @@ export function createSolidDriveClient(options: {
           await serialize([...data]),
           {
             contentType: "text/turtle",
-            ifMatch: validator(to, resource.etag),
+            ifMatch: validator(to, versions.current(to, resource.etag)),
           },
           { kind: "protect-ancestors" },
           verifyAccess,
@@ -1964,7 +1993,7 @@ export function createSolidDriveClient(options: {
             },
           },
         );
-        await verifyAccess();
+        await verifyAccess(access.looks.recent());
         const current = await listing(to);
         checkContainerVersion(resource, current.etag);
         if (!sameGraph(data, containerData(current.dataset, to)))
@@ -1979,6 +2008,7 @@ export function createSolidDriveClient(options: {
           verifyAccess,
           compensation,
           scope,
+          onItem,
         );
     } else {
       let placeholder: CreatedResource | undefined;
@@ -2029,8 +2059,9 @@ export function createSolidDriveClient(options: {
           },
         },
       );
-      await verifyAccess();
+      await verifyAccess(access.looks.recent());
     }
+    onItem(true);
   };
 
   const verifySnapshotIdentity = async (source: SourceSnapshot) => {
@@ -2276,7 +2307,7 @@ export function createSolidDriveClient(options: {
     to: string,
     privateOwner?: string,
     archiveContainers?: (archive: string) => Promise<void>,
-    verifyAccess?: () => Promise<void>,
+    verifyAccess?: VerifyAccess,
     scope: AccessScope = new Set(),
   ) => {
     if (!source.demo) {
@@ -2305,9 +2336,12 @@ export function createSolidDriveClient(options: {
             dataset: privateAcl(node.url, privateOwner),
           };
         }
-        await verifyAccess?.();
-        await archiveContainers?.(JSON.stringify(containers));
-        await verifyAccess?.();
+        await verifyAccess?.(access.looks.recent());
+        // A file on its own has no folder whose rules would have to be found again.
+        if (Object.keys(containers).length > 0) {
+          await archiveContainers?.(JSON.stringify(containers));
+          await verifyAccess?.(access.looks.recent());
+        }
         await write(
           policyArchiveOf(to) as string,
           JSON.stringify(archive),
@@ -2319,7 +2353,7 @@ export function createSolidDriveClient(options: {
           undefined,
           scope,
         );
-        await verifyAccess?.();
+        await verifyAccess?.(access.looks.recent());
       } else {
         for (const node of snapshots(source)) {
           const saved = await recoveryPolicy(
@@ -2375,8 +2409,8 @@ export function createSolidDriveClient(options: {
     const effective = capturedAccess(source);
     requireAccess(effective, from);
     if (effective.status === "known") source.inheritedAccess = effective.policy;
-    const verifyMerge = async () => {
-      await binding.recheck();
+    const verifyMerge = async (look: AccessLook) => {
+      await binding.recheck(look);
       for (const identity of [
         ...capturedGuards,
         { url: from, etag: validator(from, original.etag), verifyHeaders: source.verifyHeaders },
@@ -2459,7 +2493,7 @@ export function createSolidDriveClient(options: {
         resource.protection = result.policy;
       }
       created = true;
-      await binding.recheck();
+      await binding.recheck(access.looks.recent());
     } catch (error) {
       if (!(error instanceof DriveError && error.kind === "conflict")) {
         await compensation.rollback();
@@ -2476,7 +2510,7 @@ export function createSolidDriveClient(options: {
     const check = { binding, compensation, until: from };
     const recheck = () => recheckScope(new Set([check]));
     try {
-      await binding.recheck();
+      await binding.recheck(access.looks.recent());
       const current = await listing(to);
       versions.track(to);
       if (created) checkContainerVersion(resource, current.etag);
@@ -2529,12 +2563,12 @@ export function createSolidDriveClient(options: {
           },
         },
       );
-      await binding.recheck();
+      await binding.recheck(access.looks.recent());
       const verified = await listing(to);
       checkContainerVersion(resource, verified.etag);
       if (!sameGraph(data, containerData(verified.dataset, to)))
         throw new DriveError("conflict", 409, to);
-      await binding.recheck();
+      await binding.recheck(access.looks.recent());
       scope.add(check);
       return {
         recheck,
@@ -2573,6 +2607,7 @@ export function createSolidDriveClient(options: {
     sourceGuards: readonly ResourceIdentity[] = [],
     approvedDiscovery?: ResourceAssertion["verifyHeaders"],
     approvedSource?: SourceSnapshot,
+    watch?: TransferWatch,
   ): Promise<MoveResult> => {
     access.assertContentDestination(to);
     if (moving) access.assertContentDestination(from);
@@ -2633,7 +2668,10 @@ export function createSolidDriveClient(options: {
           affected(source, false);
           if (inherited.length > 0) {
             const current = requireAccess(effective.get(source) as AccessState, from);
-            const destination = requireAccess(await access.effective(to, true), to);
+            const destination = requireAccess(
+              await access.effective(to, true, false, access.looks.recent()),
+              to,
+            );
             let approvedDestination = acceptedAccess ?? destination;
             const widened = new Set<string>();
             for (const node of inherited)
@@ -2683,9 +2721,9 @@ export function createSolidDriveClient(options: {
         for (const binding of bindings.values()) register(binding);
         let accessFailure = false;
         let widenedAccess: readonly string[] | undefined;
-        const verifyAccess = async () => {
+        const verifyAccess = async (look: AccessLook) => {
           accessFailure = true;
-          await recheckScope(scope);
+          await recheckScope(scope, look);
           accessFailure = false;
           for (const identity of capturedGuards)
             await checkResourceIdentity(
@@ -2700,7 +2738,7 @@ export function createSolidDriveClient(options: {
         const bindDestination = async (url: string, policy?: OwnAccess) => {
           let binding = bindings.get(url);
           if (!binding) {
-            await verifyAccess();
+            await verifyAccess(access.looks.recent());
             binding = await bindAccess(access, `${from}${url.slice(to.length)}`, url);
             bindings.set(url, binding);
             register(binding);
@@ -2711,9 +2749,10 @@ export function createSolidDriveClient(options: {
             const resource = created.find((resource) => resource.url === url) as CreatedResource;
             resource.protection = policy;
           }
-          await verifyAccess();
+          await verifyAccess(access.looks.recent());
         };
         const deleted: string[] = [];
+        let copied = 0;
         let deleting = false;
         let verifyingCopy = false;
         const destinations = new Map<string, MoveResource>();
@@ -2724,7 +2763,20 @@ export function createSolidDriveClient(options: {
           await checkResourceIdentity(destination.url, etag, (headers) =>
             verifyScopeHeaders(scope, destination.url, headers),
           );
+          const original = nodes.find(({ url }) => url === source.url) as SourceSnapshot;
+          if (isCheckedTag(etag) || isCheckedTag(original.etag))
+            await verifyBytes(original, destination.url);
           verifyingCopy = false;
+        };
+        /**
+         * A weak ETag may stay the same while bytes change, and the server will not hold the
+         * original still. So the copy, and the original for as long as it exists, are read again
+         * and compared with what was copied: an original goes only when all three are the same.
+         */
+        const verifyBytes = async ({ url: original, body }: SourceSnapshot, copy: string) => {
+          if (!body) return;
+          for (const url of deleted.includes(original) ? [copy] : [copy, original])
+            if (!(await holdsBytes(http, url, body))) throw new DriveError("conflict", 412, url);
         };
         try {
           await preparePolicies(
@@ -2750,9 +2802,17 @@ export function createSolidDriveClient(options: {
             verifyAccess,
             compensation,
             scope,
+            (complete) => {
+              if (complete) copied += 1;
+              else watch?.signal?.throwIfAborted();
+              watch?.onProgress?.({ done: copied, total: nodes.length, removing: false });
+            },
           );
+          watch?.signal?.throwIfAborted();
           if (moving) {
             await beforeDelete?.();
+            // Read again: a change found before any deletion can still be put to the person.
+            access.looks.forget();
             verifyingCopy = true;
             const capture = async (node: SourceSnapshot) => {
               const url = `${to}${node.url.slice(from.length)}`;
@@ -2802,16 +2862,18 @@ export function createSolidDriveClient(options: {
             for (const url of sourceUrls(source)) {
               // Each destination is checked again immediately before its source's
               // DELETE, since another child deletion may give a concurrent tab time.
-              await verifyAccess();
+              await verifyAccess(access.looks.recent());
               await verifyDestination({ url });
             }
+            watch?.signal?.throwIfAborted();
             deleting = true;
+            watch?.onProgress?.({ done: copied, total: nodes.length, removing: true });
             await deleteSnapshot(
               source,
               deleted,
-              async () => {
+              async (look) => {
                 await beforeDelete?.();
-                await verifyAccess();
+                await verifyAccess(look);
               },
               (url) => `${to}${url.slice(from.length)}`,
               (url) => {
@@ -2829,7 +2891,7 @@ export function createSolidDriveClient(options: {
             );
             // Source retirement includes durable local work. Check surviving
             // access while partial-transfer recovery is still available.
-            await verifyAccess();
+            await verifyAccess(access.looks.recent());
             for (const node of nodes) await verifyDestination(node);
           } else {
             // Copy also reports success only for the versions our PUTs created.
@@ -2898,6 +2960,7 @@ export function createSolidDriveClient(options: {
                 capturedGuards,
                 approvedDiscovery,
                 source,
+                watch,
               );
             }
             throw error;
@@ -2959,6 +3022,8 @@ export function createSolidDriveClient(options: {
       opts?.ifMatch,
       opts?.sourceGuards,
       opts?.verifyHeaders,
+      undefined,
+      opts?.watch,
     );
   };
 
@@ -2985,6 +3050,8 @@ export function createSolidDriveClient(options: {
       opts?.ifMatch,
       opts?.sourceGuards,
       opts?.verifyHeaders,
+      undefined,
+      opts?.watch,
     );
   };
 
@@ -3018,8 +3085,8 @@ export function createSolidDriveClient(options: {
       const capturedEtag = opts.ifMatch ?? observed.etag;
       assertVersion({ url, etag: validator(url, capturedEtag) }, observed.etag, errorFor);
       const verifyHeaders = access.captureEndpoint(url, capturedHeaders);
-      const verify = async () => {
-        await recheckScope(scope);
+      const verify = async (look: AccessLook = access.looks.fresh()) => {
+        await recheckScope(scope, look);
         for (const recheck of opts.commit?.rechecks ?? []) await recheck();
       };
       const identityCheck = async () => {
@@ -3111,7 +3178,7 @@ export function createSolidDriveClient(options: {
         );
       }
       if (recovery) {
-        await verify();
+        await verify(access.looks.recent());
         for (const identity of survivors)
           await checkResourceIdentity(
             identity.url,
@@ -3196,10 +3263,12 @@ export function createSolidDriveClient(options: {
         (held) => {
           const scoped = { ...this };
           scopes.set(scoped, held);
+          discoveries.set(scoped, discoveries.get(this) ?? { until: 0 });
           accessScopes.set(scoped, accessScopes.get(this) ?? new Set());
           return work(scoped);
         },
         scopes.get(this),
+        { waits: true },
       );
     },
     write(url, ...args) {
@@ -3207,10 +3276,10 @@ export function createSolidDriveClient(options: {
         [url],
         async () => {
           requirePolicy(args[2], ["protect-ancestors", "owner-only"]);
-          await prepareContentTargets([url]);
-          await recheckScope(scopeFor(this));
+          await prepareContentTargets(this, [url]);
+          await recheckScope(scopeFor(this), access.looks.recent());
           const saved = await write(url, ...args, undefined, scopeFor(this));
-          await recheckScope(scopeFor(this));
+          await recheckScope(scopeFor(this), access.looks.recent());
           return saved;
         },
         scopes.get(this),
@@ -3218,7 +3287,7 @@ export function createSolidDriveClient(options: {
     },
     async createFolder(url, policy) {
       requirePolicy(policy, ["inherit-verified", "archived", "owner-only"]);
-      await prepareContentTargets([url]);
+      await prepareContentTargets(this, [url]);
       await createFolder(url, policy);
     },
     mergeContainer(from, to, policy, opts) {
@@ -3226,15 +3295,15 @@ export function createSolidDriveClient(options: {
         [from, to],
         async () => {
           requirePolicy(policy, ["preserve-source"]);
-          await prepareContentTargets([to]);
+          await prepareContentTargets(this, [to]);
           return mergeContainer(from, to, policy, scopeFor(this), opts);
         },
         scopes.get(this),
       );
     },
-    prepareTrash: async (url, decision) => {
+    async prepareTrash(url, decision) {
       requirePolicy(decision, ["owner-only"]);
-      await prepareContentTargets([url]);
+      await prepareContentTargets(this, [url]);
       const webId = decision.webId;
       if (webId) owner = webId;
       const response = await http(url, { method: "HEAD" });
@@ -3267,10 +3336,11 @@ export function createSolidDriveClient(options: {
         [from, to],
         async (held) => {
           requirePolicy(policy, ["preserve-source"]);
-          await prepareContentTargets([to]);
+          await prepareContentTargets(this, [to]);
           return copy(from, to, policy, held, scopeFor(this), opts);
         },
         scopes.get(this),
+        { made: [to], waits: true, signal: opts?.watch?.signal },
       );
     },
     move(from, to, ...args) {
@@ -3278,23 +3348,25 @@ export function createSolidDriveClient(options: {
         [from, to],
         async (held) => {
           requirePolicy(args[0], ["preserve-source", "confirm-move"]);
-          await prepareContentTargets([from, to]);
+          await prepareContentTargets(this, [from, to]);
           return move(from, to, args[0], args[1], held, scopeFor(this));
         },
         scopes.get(this),
+        { made: [to], waits: true, signal: args[1]?.watch?.signal },
       );
     },
     remove(url, opts) {
       return sourceOperation(
         [url],
         async (held) => {
-          await prepareContentTargets([url]);
+          await prepareContentTargets(this, [url]);
           const scope = scopeFor(this);
-          await recheckScope(scope);
+          await recheckScope(scope, access.looks.recent());
           await remove(url, opts, held, scope);
           for (const check of scope) check.binding.retire(url);
         },
         scopes.get(this),
+        { waits: true },
       );
     },
     recheckDeletions: (onRecheck) => deletion.recheck(storageUrl, onRecheck),

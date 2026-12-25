@@ -18,7 +18,17 @@ export function Breadcrumbs({ folder }: { folder: string }) {
   const actions = useDriveActions();
   const rules = useDriveRules();
   const [over, setOver] = useState<string>();
-  if (!driveRoot) return null;
+  // The listing can be there before My Drive is known. The trail keeps its room, or it would push
+  // every row down under a pointer that is about to press one.
+  if (!driveRoot)
+    return (
+      <div className="drv-crumbs drv-crumbs-wait" aria-hidden="true">
+        <span className="drv-crumbs-back">{"\u00a0"}</span>
+        <ol>
+          <li>{"\u00a0"}</li>
+        </ol>
+      </div>
+    );
   let crumbs: { label: string; url: string }[];
   try {
     crumbs = [{ label: "My Drive", url: driveRoot }, ...breadcrumbs(folder, driveRoot)];

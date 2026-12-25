@@ -321,3 +321,48 @@ it("hydrates list timestamps independently of browser clocks and locale formatti
     await act(async () => root.unmount());
   }
 });
+// Shared documents are read as any visitor would, so an editor saw only "View only. Ask the owner".
+it.each([
+  ["https://dana.test/docs/plan.ttl", true, "If its owner made you an editor", true],
+  ["https://dana.test/docs/plan.ttl", false, "Ask its owner if you need to edit", false],
+  ["https://pod.test/pod-docs/plan.ttl", true, "older version of Docs", false],
+])("says why %s is view only (account can be sent: %s)", (url, grant, words, offers) => {
+  const doc = new Doc();
+  const grantResource = vi.fn();
+  const session = {
+    mode: "solid",
+    displayName: "Alice",
+    webId: "https://pod.test/profile#me",
+    storageUrl: "https://pod.test/",
+    fetch: vi.fn(),
+    ...(grant ? { grantResource } : {}),
+  } as unknown as PodSession;
+  mocks.runtime = {
+    doc,
+    session,
+    state: "saved",
+    localState: "saved",
+    online: true,
+    lastSaved: Date.now(),
+    title: "Plan",
+    readOnly: true,
+    stored: { url, data: { title: "Plan", body: "" }, readOnly: true },
+  } as unknown as DocumentPersistence;
+  try {
+    const host = document.createElement("div");
+    host.innerHTML = renderToString(
+      createElement(
+        TooltipProvider,
+        null,
+        createElement(DocumentEditor, { session, resource: url }),
+      ),
+    );
+    const notice = host.querySelector(".docs-view-only");
+    expect(notice?.textContent).toContain(words);
+    const buttons = [...(notice?.querySelectorAll("button") ?? [])].map((b) => b.textContent);
+    expect(buttons).toEqual([...(offers ? ["Open with your account"] : []), "Make a copy"]);
+    expect(grantResource).not.toHaveBeenCalled();
+  } finally {
+    doc.destroy();
+  }
+});

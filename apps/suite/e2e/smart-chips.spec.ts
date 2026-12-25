@@ -159,7 +159,7 @@ test("a checkbox is named after the linked item beside it", async ({ page }) => 
 
 test("@ finds a file while the pod is still being read", async ({ page }) => {
   await page.goto("/notes");
-  await page.getByRole("textbox", { name: "Take a note", exact: true }).focus();
+  await page.getByRole("textbox", { name: "Take a note", exact: true }).click();
   const body = page.getByRole("textbox", { name: "Note text", exact: true });
   await body.fill("Linked note");
   await page.getByRole("button", { name: "Close", exact: true }).click();
@@ -178,7 +178,7 @@ test("@ finds a file while the pod is still being read", async ({ page }) => {
 
 test("a linked item in a note shows its card without leaving the note", async ({ page }) => {
   await page.goto("/notes");
-  await page.getByRole("textbox", { name: "Take a note", exact: true }).focus();
+  await page.getByRole("textbox", { name: "Take a note", exact: true }).click();
   await page.getByRole("textbox", { name: "Note text", exact: true }).fill("Linked note");
   await page.getByRole("button", { name: "Close", exact: true }).click();
   await page.getByRole("button", { name: "Linked note", exact: true }).click();

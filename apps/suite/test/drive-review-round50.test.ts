@@ -470,7 +470,7 @@ it("permanent deletion accepts an older client's confirmed missing recovery with
   expect(f.pod.has(entry.url)).toBe(false);
 });
 
-it("a missing write validator never authorizes unconditional rollback after access changes", async () => {
+it("without a write validator, exactly the bytes it sent are taken out of a file whose access widened", async () => {
   const f = await wacPod();
   const to = `${PRIVATE}no-validator`;
   let changed = false;
@@ -496,9 +496,14 @@ it("a missing write validator never authorizes unconditional rollback after acce
       { contentType: "text/plain", ifNoneMatch: "*" },
       { kind: "protect-ancestors" },
     ),
-  ).rejects.toMatchObject({ kind: "partial-failure", cause: { kind: "missing-validator" } });
+  ).rejects.toMatchObject({
+    kind: "partial-failure",
+    retainedDestinations: [expect.stringContaining("/.drive-recovery-")],
+  });
   expect(changed).toBe(true);
   expect(f.pod.has(`${PRIVATE}secret`)).toBe(true);
+  // They are kept in a private copy, and nothing is deleted without knowing its version.
+  expect(await (await f.pod.fetch(to)).text()).toBe("");
   expect(f.calls.some(({ method }) => method === "DELETE")).toBe(false);
 });
 

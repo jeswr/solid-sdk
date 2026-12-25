@@ -135,9 +135,11 @@ function hatch(points: readonly Point[], tilt: number, e: SceneElement, random: 
       if (a[1] <= y !== b[1] <= y)
         crossings.push(a[0] + ((y - a[1]) * (b[0] - a[0])) / (b[1] - a[1]));
     }
-    // Every outline here is convex, so a line meets it twice.
+    // A line goes in and out of a shape such as a star more than once.
+    crossings.sort((a, b) => a - b);
     const slip = roughnessOf(e);
-    path += `M${at(back([Math.min(...crossings) + random() * slip, y]))}L${at(back([Math.max(...crossings) + random() * slip, y]))}`;
+    for (let i = 1; i < crossings.length; i += 2)
+      path += `M${at(back([(crossings[i - 1] as number) + random() * slip, y]))}L${at(back([(crossings[i] as number) + random() * slip, y]))}`;
   }
   return path;
 }

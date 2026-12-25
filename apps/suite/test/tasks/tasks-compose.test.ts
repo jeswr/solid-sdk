@@ -419,7 +419,7 @@ describe("reminders and keep-text", () => {
       )?.label,
     ).toBe("Doing");
     expect(
-      parse("Task", { defaults, keepText: new Set(["due:0", "project:0", "section:0"]) }),
+      parse("Task", { defaults, keepText: new Set(["due:0", "project:0", "section:-1"]) }),
     ).toMatchObject({ title: "Task", chips: [] });
   });
 });

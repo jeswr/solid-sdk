@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2-Astra
+// AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it, vi } from "vitest";
 import {
   installServiceWorker,
@@ -649,5 +650,63 @@ describe("remember-page", () => {
     const { dispatch, stores } = await installed();
     await dispatch("message", { data: { type: "forget-pages" } });
     expect(stores.has("app-shell-v2")).toBe(true);
+  });
+});
+
+describe("a link from a phone's share sheet", () => {
+  const send = async (fields: Record<string, string>, path = "/bookmarks", from = origin) => {
+    const body = new FormData();
+    for (const [name, value] of Object.entries(fields)) body.set(name, value);
+    const request = new Request(`${from}${path}`, { method: "POST", body });
+    Object.defineProperty(request, "mode", { value: "navigate" });
+    const context = scope();
+    installServiceWorker(context.sw as unknown as WorkerScope, "v2", SHELL_ROUTES);
+    const response = await context.dispatch("fetch", { request });
+    // Nothing that was shared goes to the network.
+    expect(context.fetcher).not.toHaveBeenCalled();
+    return response;
+  };
+  const given = (response: Response | undefined) => {
+    expect(response?.status).toBe(303);
+    const {
+      origin: to,
+      pathname,
+      search,
+      hash,
+    } = new URL(response?.headers.get("location") as string);
+    expect([to, pathname, search]).toEqual([origin, "/bookmarks", ""]);
+    return Object.fromEntries(new URLSearchParams(hash.slice(1)));
+  };
+
+  it("opens Bookmarks with the link, its title and the words beside it after the #", async () => {
+    const link = "https://bread.example/loaf?a=1&b=2";
+    expect(given(await send({ title: "A loaf", text: "Try this", url: link }))).toEqual({
+      add: link,
+      title: "A loaf",
+      note: "Try this",
+    });
+    expect(given(await send({ title: "", text: link, url: link }))).toEqual({ add: link });
+  });
+
+  it("takes a link that arrives as text, as most phone apps send it", async () => {
+    expect(given(await send({ title: "", text: "Look https://a.example/x" }))).toEqual({
+      add: "Look https://a.example/x",
+    });
+    expect(given(await send({ title: "Only a title" }))).toEqual({});
+  });
+
+  it("still opens Bookmarks when what was sent can't be read", async () => {
+    const request = new Request(`${origin}/bookmarks`, { method: "POST", body: "not a form" });
+    Object.defineProperty(request, "mode", { value: "navigate" });
+    const context = scope();
+    installServiceWorker(context.sw as unknown as WorkerScope, "v2", SHELL_ROUTES);
+    expect(given(await context.dispatch("fetch", { request }))).toEqual({});
+  });
+
+  it("leaves every other post alone", async () => {
+    expect(await send({ url: "https://a.example/" }, "/notes")).toBeUndefined();
+    expect(
+      await send({ url: "https://a.example/" }, "/bookmarks", "https://pod.example"),
+    ).toBeUndefined();
   });
 });

@@ -167,6 +167,42 @@ describe("configFromEnv forwarded-header trust", () => {
   });
 });
 
+describe("configFromEnv public origin", () => {
+  test.each([
+    [{ APP_PUBLIC_ORIGIN: "https://app.example" }, "https://app.example"],
+    [{ APP_PUBLIC_ORIGIN: " https://app.example ", VERCEL: "1" }, "https://app.example"],
+    [{ APP_PUBLIC_ORIGIN: "" }, undefined],
+    [{ OTHER_PUBLIC_ORIGIN: "https://app.example" }, undefined],
+    [{}, undefined],
+  ])("%o → %s", (env, expected) => {
+    expect(configFromEnv("APP", env).publicOrigin).toBe(expected);
+  });
+});
+
+describe("a public origin that is not one", () => {
+  test.each([
+    "app.example",
+    "http://app.example",
+    "https://app.example/shop",
+    "https://admin:hunter2@app.example",
+  ])("%s closes the rail (503) and names the setting", async (publicOrigin) => {
+    const guard = createPodRouteGuard({
+      config: {
+        trustedOidcIssuers: ["https://issuer.example"],
+        allowedPodOrigins: ["https://pod.example"],
+        publicOrigin,
+      },
+    });
+    const response = await guard.handle(new Request("https://app.example/api/pod"), async () =>
+      Response.json({}),
+    );
+    expect(response.status).toBe(503);
+    const { detail } = (await response.json()) as { detail: string };
+    expect(detail).toContain("publicOrigin");
+    expect(detail).not.toContain(publicOrigin);
+  });
+});
+
 describe("service identity discovery and token checks", () => {
   const issuer = "https://issuer.example";
 

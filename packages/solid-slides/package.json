@@ -1,6 +1,7 @@
 {
   "name": "@jeswr/solid-slides",
   "version": "0.1.0",
+  "securityCritical": false,
   "description": "Generated presentation and slide RDF models, Markdown interchange and atomic pod storage.",
   "type": "module",
   "license": "MIT",

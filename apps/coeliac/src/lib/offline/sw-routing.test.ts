@@ -266,6 +266,15 @@ describe("service worker — instant offline load (UX invariant #3)", () => {
     expect(response?.headers.get("Location")).toBe(`${ORIGIN}/log`);
   });
 
+  it("never caches '/', which is a page now but only hands people on to the suite", async () => {
+    for (const path of ["/", "/log"]) {
+      await dispatchFetch({ url: `${ORIGIN}${path}`, method: "GET", mode: "navigate" });
+    }
+    const cache = await fakeSelf.caches.open(SHELL_CACHE);
+    expect(await cache.match(`${ORIGIN}/log`)).toBeDefined();
+    expect(await cache.match(`${ORIGIN}/`)).toBeUndefined();
+  });
+
   it("returns a 503 offline document when nothing is cached at all", async () => {
     fakeSelf.fetch = vi.fn(async () => {
       throw new Error("offline");

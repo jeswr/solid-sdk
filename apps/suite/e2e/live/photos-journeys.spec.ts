@@ -1,0 +1,90 @@
+// AUTHORED-BY Claude Opus 5.6
+// What people do most with their photos, on a real server: several are uploaded, found again after
+// a reload in the same order, put in an album, deleted and brought back.
+import type { Page } from "@playwright/test";
+import { markKnownGap } from "./known-gaps";
+import { expect, settled, test } from "./people";
+
+test.beforeEach(() => markKnownGap(test.info()));
+
+/** Pictures without a date of their own, each of another colour. */
+const pictures = (page: Page, names: readonly string[]) =>
+  page
+    .evaluate(
+      (count) =>
+        Array.from({ length: count }, (_, index) => {
+          const canvas = document.createElement("canvas");
+          canvas.width = 96;
+          canvas.height = 64;
+          const context = canvas.getContext("2d") as CanvasRenderingContext2D;
+          context.fillStyle = ["seagreen", "olive", "teal", "sienna"][index % 4] as string;
+          context.fillRect(0, 0, 96, 64);
+          return canvas.toDataURL("image/png").split(",")[1] as string;
+        }),
+      names.length,
+    )
+    .then((data) =>
+      data.map((value, index) => ({
+        name: names[index] as string,
+        mimeType: "image/png",
+        buffer: Buffer.from(value, "base64"),
+      })),
+    );
+const photo = (page: Page, name: string) =>
+  page.getByRole("main").getByRole("link", { name: new RegExp(`^Open ${name}`) });
+
+test("Photos keeps several photos in order, an album of them, and a deleted one", async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  await page.goto("/photos");
+  await page.getByRole("button", { name: "Upload", exact: true }).first().waitFor();
+  const names = ["fern", "ivy", "moss", "oak"];
+  await page
+    .getByLabel("Upload photos and videos", { exact: true })
+    .setInputFiles(await pictures(page, names));
+  for (const name of names) await expect(photo(page, name)).toBeVisible({ timeout: 90_000 });
+  await settled(page);
+  await page.goto("/photos");
+  await expect(photo(page, "fern")).toBeVisible({ timeout: 45_000 });
+  // The last one that was chosen comes first.
+  const shown = page.getByRole("main").getByRole("link", { name: /^Open / });
+  await expect(shown).toHaveCount(4);
+  for (const [index, name] of [...names].reverse().entries())
+    await expect(shown.nth(index)).toHaveAttribute("aria-label", new RegExp(`^Open ${name}`));
+
+  await photo(page, "oak").focus();
+  await page.keyboard.press("Space");
+  await photo(page, "moss").focus();
+  await page.keyboard.press("Space");
+  await expect(page.getByText("2 selected", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Add to album", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Album name", { exact: true }).fill("Woods");
+  await dialog.getByRole("button", { name: /^Create/ }).click();
+  await expect(dialog).toHaveCount(0);
+  await settled(page);
+  await page.goto("/photos/albums");
+  await page
+    .getByRole("main")
+    .getByRole("link", { name: /^Woods/ })
+    .click({ timeout: 45_000 });
+  await expect(shown).toHaveCount(2);
+
+  await page.goto("/photos");
+  await photo(page, "ivy").click({ timeout: 45_000 });
+  const viewer = page.getByRole("dialog");
+  await viewer.getByRole("button", { name: "Delete", exact: true }).click();
+  await viewer.getByRole("button", { name: "Close photo", exact: true }).click();
+  await expect(photo(page, "ivy")).toHaveCount(0);
+  await settled(page);
+  await page.goto("/photos/trash");
+  await expect(page.getByRole("main").getByText("ivy").first()).toBeVisible({ timeout: 45_000 });
+  await page
+    .getByRole("button", { name: /^Restore/ })
+    .first()
+    .click();
+  await settled(page);
+  await page.goto("/photos");
+  await expect(photo(page, "ivy")).toBeVisible({ timeout: 45_000 });
+});

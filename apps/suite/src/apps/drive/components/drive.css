@@ -144,6 +144,9 @@
   padding: 2px var(--space-1);
   border-radius: var(--radius-sm);
 }
+.drv-crumbs-wait :is(span, li) {
+  padding-block: 2px;
+}
 .drv-crumbs a:hover {
   color: var(--foreground);
   background: var(--surface-2);
@@ -168,6 +171,11 @@
   flex-wrap: wrap;
 }
 .drv-selectionbar {
+  /* What can be done with a selection stays in reach however far down the list it goes on. */
+  position: sticky;
+  top: var(--space-1);
+  z-index: 5;
+  box-shadow: var(--shadow-1);
   background: var(--primary-soft);
   color: var(--primary-soft-foreground);
   border-radius: var(--radius-full);
@@ -222,6 +230,11 @@
   position: relative;
   flex: 1;
   min-height: 240px;
+}
+/* The room under the last row is the listing's too, so a box can start there. */
+.drv-content[data-last] {
+  margin-bottom: -96px;
+  padding-bottom: 96px;
 }
 .drv-content[data-marquee] {
   -webkit-user-select: none;
@@ -327,6 +340,9 @@
   outline-offset: -2px;
   background: var(--primary-soft);
 }
+.drv-table-box {
+  container: drive-list / inline-size;
+}
 .drv-cell-name {
   display: flex;
   align-items: center;
@@ -345,6 +361,38 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* A new name shows at once; it is quiet until the storage has it. */
+.drv-name[data-saving],
+.drv-card-name[data-saving],
+[data-uploading] :is(.drv-name, .drv-card-name, td) {
+  color: var(--foreground-muted);
+}
+.drv-rename {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.drv-cell-name .drv-rename {
+  /* Lies over the row, so the columns stay where they are. */
+  position: relative;
+  z-index: 1;
+  width: 0;
+}
+.drv-cell-name .drv-rename > * {
+  width: min(30ch, 40vw);
+}
+.drv-cell-name:has(.drv-rename) .drv-star {
+  visibility: hidden;
+}
+.drv-cell-name .drv-rename input {
+  height: 32px;
+}
+.drv-card .drv-rename {
+  padding-inline: var(--space-3) 40px;
+}
+.drv-card[data-kind="folder"] .drv-rename {
+  padding: 0;
+}
 /* DRV-12: a share the user has not opened since it arrived. */
 .drv-unread {
   margin-inline-start: 0.5rem;
@@ -359,6 +407,27 @@
   display: none;
   font-size: var(--text-xs);
   color: var(--foreground-muted);
+}
+/* The line that a search found inside a file: one line in the list, more room on a card. */
+.drv-match {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-xs);
+  color: var(--foreground-muted);
+}
+.drv-match mark {
+  background: none;
+  color: var(--foreground);
+  font-weight: 600;
+}
+.drv-card .drv-match {
+  display: -webkit-box;
+  padding-inline: var(--space-3);
+  white-space: normal;
+  text-align: start;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 .drv-col-modified,
 .drv-col-size,
@@ -589,6 +658,17 @@ tr:focus .drv-star {
   vertical-align: -2px;
 }
 
+/* Files still being uploaded: there, but not to be opened yet. */
+[data-uploading] {
+  cursor: progress;
+}
+[data-uploading] .drv-card-main {
+  cursor: inherit;
+}
+[data-uploading] :is(.drv-cell-name > :first-child, .drv-card-thumb) {
+  opacity: 0.5;
+}
+
 /* Recently changed files above My Drive: one row that scrolls sideways when it must. */
 .drv-quick ul {
   list-style: none;
@@ -717,6 +797,9 @@ tr:focus .drv-star {
 .drv-menu {
   min-width: 220px;
 }
+.drv-menu-title {
+  display: none;
+}
 .drv-menu-label {
   display: flex;
   flex-direction: column;
@@ -727,6 +810,15 @@ tr:focus .drv-star {
   font-size: var(--text-xs);
   color: var(--muted-foreground);
   white-space: normal;
+}
+/* A long name wraps before it reaches the button that closes the dialog. */
+.drv-dialog-head {
+  padding-inline: var(--space-6, 24px);
+}
+@media (min-width: 640px) {
+  .drv-dialog-head {
+    padding-inline: 0 var(--space-6, 24px);
+  }
 }
 .drv-dialog-sm {
   max-width: 420px;
@@ -799,6 +891,53 @@ tr:focus .drv-star {
 }
 .drv-tree-twisty[data-open] {
   transform: rotate(90deg);
+}
+.drv-found .drv-found-name {
+  flex: none;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.drv-found .drv-found-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-xs);
+  font-weight: 400;
+  color: var(--foreground-muted);
+}
+.drv-found .drv-tree-row {
+  padding-inline: var(--space-2);
+}
+.drv-found-note {
+  margin: 0;
+  padding: var(--space-2);
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+}
+.drv-found-note:empty {
+  display: none;
+}
+.drv-tree-new {
+  display: grid;
+  gap: var(--space-2);
+}
+.drv-tree-new > div {
+  display: flex;
+  gap: var(--space-2);
+}
+.drv-tree-new input {
+  flex: 1;
+  min-width: 0;
+}
+.drv-tree-add {
+  margin-inline-end: auto;
+}
+.drv-hint {
+  margin: 0;
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
 }
 .drv-tree-loading {
   padding: var(--space-2) var(--space-8);
@@ -1426,7 +1565,36 @@ tr:focus .drv-star {
     bottom: calc(var(--space-4) + 72px);
   }
 }
+/* Beside the details, names keep their room and the columns that details repeat give way. */
+@container drive-list (max-width: 760px) {
+  .drv-col-owner {
+    display: none;
+  }
+}
+@container drive-list (max-width: 620px) {
+  .drv-col-shared {
+    display: none;
+  }
+}
+@container drive-list (max-width: 480px) {
+  .drv-col-size {
+    display: none;
+  }
+}
 @media (max-width: 767px) {
+  /* One line of a phone ends before the words that were found. */
+  .drv-match {
+    display: -webkit-box;
+    padding-bottom: var(--space-2);
+    white-space: normal;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+  /* The buttons are stacked from the last to the first there. */
+  .drv-tree-add {
+    order: 1;
+    margin-inline-end: 0;
+  }
   .drv-page {
     /* The shell's tab-bar row now reserves the bar's height (sst-ig5t); this padding plus
        .suite-main's 16px only keeps the last row clear of the 56px FAB above the bar. */
@@ -1530,6 +1698,34 @@ tr:focus .drv-star {
   .drv-more {
     width: 44px;
     height: 44px;
+  }
+}
+/* Only for a finger: a mouse button is let go over the menu that has just come up, and would
+   choose from it. */
+@media (max-width: 767px) and (pointer: coarse) {
+  /* A file's actions come up from the bottom, within reach of the thumb that opened them. */
+  [data-radix-popper-content-wrapper]:has(> .drv-menu-sheet) {
+    /* biome-ignore lint/complexity/noImportantStyles: Radix places the menu with inline styles. */
+    inset: auto 0 0 !important;
+    /* biome-ignore lint/complexity/noImportantStyles: Radix places the menu with inline styles. */
+    transform: none !important;
+    /* biome-ignore lint/complexity/noImportantStyles: Radix sizes the wrapper inline. */
+    min-width: 0 !important;
+  }
+  .drv-menu-title {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .drv-menu-sheet {
+    width: 100%;
+    max-width: none;
+    max-height: 85dvh;
+    padding-bottom: calc(var(--space-2) + env(safe-area-inset-bottom));
+    border-width: 1px 0 0;
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    box-shadow: 0 0 0 100vmax var(--overlay);
   }
 }
 @media (prefers-reduced-motion: reduce) {

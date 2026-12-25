@@ -54,6 +54,18 @@ export function replyOverview(
   };
 }
 
+/** How many people replies speak for: whoever comes can bring others. */
+export function peopleIn(
+  response: Reply["response"],
+  replies: readonly Reply[],
+): { people: number; extra: number } {
+  const extra =
+    response === RSVP_RESPONSE.yes
+      ? replies.reduce((sum, { additionalGuests }) => sum + additionalGuests, 0)
+      : 0;
+  return { people: replies.length + extra, extra };
+}
+
 /** "5 going, 1 maybe, 1 can't go", leaving out what nobody answered. */
 export function tallyText({ attending, maybe, no }: RsvpTally): string {
   return [attending && `${attending} going`, maybe && `${maybe} maybe`, no && `${no} can't go`]

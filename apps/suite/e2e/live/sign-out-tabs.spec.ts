@@ -44,7 +44,8 @@ const APPS: App[] = [
     },
     async add(page, words) {
       await body(page).press("End");
-      await page.keyboard.type(` ${words}`);
+      // In one edit: the device keeps an entry for each, and `traces` finds only whole words.
+      await page.keyboard.insertText(` ${words}`);
       await expect(body(page)).toContainText(words);
     },
     read: async (page) => (await body(page).textContent()) ?? "",
@@ -255,3 +256,28 @@ for (const closed of [false, true])
       await expect.poll(() => traces(page, "Quincewort"), { timeout: 20_000 }).toEqual([]);
     await me.close();
   });
+
+// sst-6c4a: the sign-in used to be deleted here while the provider went on accepting it.
+test("signing out while the provider is out of reach ends the sign-in there later", async ({
+  browser,
+}) => {
+  const me = await signedIn(browser, "Wren");
+  const page = await me.context.newPage();
+  const revocation = /\/token\/revocation$/;
+  await me.context.route(revocation, (route) => route.abort());
+  await signOut(page, me.person);
+  await expect(
+    page.getByText("it will try again when you're back online", { exact: false }),
+  ).toBeVisible();
+  // Signed out here for good: a reload does not bring the account back.
+  await page.goto("/home");
+  await page.waitForURL(/\/(signin|welcome)/);
+  await settled(page);
+  await me.context.unroute(revocation);
+  const ended = me.context.waitForEvent("response", (response) => revocation.test(response.url()));
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  expect((await ended).status()).toBe(200);
+  // The same person can sign in again, on a sign-in of its own.
+  await signIn(page, me.person);
+  await me.close();
+});

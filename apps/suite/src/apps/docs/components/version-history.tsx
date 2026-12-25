@@ -14,7 +14,7 @@ import { DecorationSet } from "@tiptap/pm/view";
 import { type Editor, EditorContent, type JSONContent, useEditor } from "@tiptap/react";
 import { ySyncPluginKey, yUndoPluginKey, yXmlFragmentToProsemirrorJSON } from "@tiptap/y-tiptap";
 import Link from "next/link";
-import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useDisplayNames } from "@/lib/profile/use-display-names";
 import { copyDocument } from "../editor/copy";
 import {
@@ -31,45 +31,10 @@ import { versionDiffDecorations, versionDiffMarks } from "../lib/editor/version-
 import { groupVersions } from "../lib/editor/version-groups";
 import { versionDisabledReason } from "../lib/editor/versions";
 import { type DocumentVersion, DocumentVersionStore, versionError } from "../lib/model/versions";
-import { Hint } from "./common";
 import { PageCanvas } from "./page-canvas";
+import { VersionAction } from "./version-action";
 
-export function VersionAction({
-  reason,
-  children,
-  run,
-  busy = false,
-  variant = "default",
-}: {
-  reason: string | undefined;
-  children: ReactNode;
-  run: () => void;
-  busy?: boolean;
-  variant?: "default" | "outline" | "ghost";
-}) {
-  const id = useId();
-  return (
-    <>
-      <Hint text={reason}>
-        <Button
-          variant={variant}
-          aria-disabled={!!reason || busy}
-          aria-describedby={reason ? id : undefined}
-          onClick={() => {
-            if (!reason && !busy) run();
-          }}
-        >
-          {children}
-        </Button>
-      </Hint>
-      {reason && (
-        <span id={id} className="su-sr-only">
-          {reason}
-        </span>
-      )}
-    </>
-  );
-}
+export { VersionAction };
 
 const PREVIEW_ATTRIBUTES = {
   role: "textbox",

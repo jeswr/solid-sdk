@@ -15,12 +15,12 @@ import {
 } from "../lib/data/budget";
 import { reparent, saveCategories, usesCategory } from "../lib/data/categories";
 import { storeOf } from "../lib/data/container";
-import { deleteUnusedCategory, mergeCategory, withCategoryBack } from "../lib/data/merge-category";
 import { useMoney } from "../state/money-context";
 import { CategoryIcon, categoryLook } from "./category-look";
 import { Modal, MoneySelect } from "./money-forms";
 import { focusMoneyHeading } from "./money-states";
 import { useNewCategories } from "./new-categories";
+import { useTakeCategory } from "./take-category";
 
 /** Where a category's budget goes when no other category takes it over. */
 const READY = "ready";
@@ -28,6 +28,7 @@ const READY = "ready";
 export function CategoriesScreen() {
   const money = useMoney();
   const { addStarter } = useNewCategories();
+  const take = useTakeCategory();
   const tree = useRef<HTMLDivElement>(null);
   const after = useRef<string | undefined>(undefined);
   const [collapsed, setCollapsed] = useState(new Set<string>());
@@ -123,32 +124,9 @@ export function CategoriesScreen() {
   /** One that nothing uses goes at once, and Undo brings it back. */
   const remove = async (gone: Category) => {
     const next = besides(gone.id);
-    const children = money.categories.filter((row) => row.parent === gone.id).map(({ id }) => id);
-    const { session, mutate } = money;
-    const without = (current: readonly Category[]) =>
-      current.flatMap((row) =>
-        row.id === gone.id ? [] : [row.parent === gone.id ? reparent(row, gone.parent) : row],
-      );
-    const saving = mutate(
-      () => deleteUnusedCategory(session, gone.id),
-      (snapshot) => ({ ...snapshot, categories: without(snapshot.categories) }),
-    );
+    const taken = take(gone);
     focusBesides(next);
-    if (!(await saving)) return;
-    toast.success(`Deleted “${gone.label}”`, {
-      duration: 8000,
-      action: {
-        label: "Undo",
-        onClick: () =>
-          void mutate(
-            () => saveCategories(session, (now) => withCategoryBack(now, gone, children)),
-            (snapshot) => ({
-              ...snapshot,
-              categories: withCategoryBack(snapshot.categories, gone, children),
-            }),
-          ),
-      },
-    });
+    await taken;
   };
   const count = (id: string) => money.transactions.filter((row) => usesCategory(row, id)).length;
   const planned = (id: string) =>
@@ -310,7 +288,6 @@ export function CategoriesScreen() {
       ...(money.categories.some((row) => row.parent === id)
         ? ["The categories under it move up a level."]
         : []),
-      "This can't be undone.",
     ].join(" ");
   };
   /** One under income is income with it; anywhere else it is for the person to say. */
@@ -402,16 +379,17 @@ export function CategoriesScreen() {
                   return;
                 }
                 const target = replacement === READY ? undefined : replacement;
-                const into = money.categories.find((row) => row.id === target)?.label;
+                const into = money.categories.find((row) => row.id === target);
+                if (target !== undefined && !into) {
+                  setError("That category is gone. Choose another one.");
+                  return;
+                }
                 const next = besides(id);
-                if (!(await money.mutate(() => mergeCategory(money.session, id, target)))) return;
-                after.current = next === id ? undefined : next;
+                const outcome = await take(selected, { into });
+                if (!outcome) return;
+                // One that stopped is still there, and the way back is in the message.
+                after.current = outcome === "stopped" ? id : next;
                 setDialog(undefined);
-                toast.success(
-                  target === undefined
-                    ? `Deleted “${selected.label}”`
-                    : `Moved “${selected.label}” into ${into}`,
-                );
                 return;
               }
               // Said only when it isn't so already, so that what is stored is what was chosen.

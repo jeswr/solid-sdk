@@ -3,7 +3,7 @@ import { parseRdf } from "@jeswr/fetch-rdf";
 import { Container, Resource } from "@solid/object";
 import { DataFactory, Store, Writer } from "n3";
 import { describe, expect, it, vi } from "vitest";
-import { parseContainerMembers, readContainerMembers } from "../src/index.js";
+import { containedResources, parseContainerMembers, readContainerMembers } from "../src/index.js";
 
 const SCOPE = "https://pod.example/pod/";
 const LISTED = `${SCOPE}items/`;
@@ -120,13 +120,50 @@ describe("parseContainerMembers", () => {
     ]);
   });
 
-  it("uses the dataset's first container subject, even when it differs from containerUrl", () => {
-    const dataset = listing([`${LISTED}first`], `${SCOPE}other/`);
-    const container = new Container(LISTED, dataset, DataFactory);
-    container.contains.add(new Resource(`${LISTED}second`, dataset, DataFactory));
-    expect(parseContainerMembers(dataset, LISTED, { scope: SCOPE })).toEqual([
-      { url: `${LISTED}first`, container: false },
+  // The first subject of any ldp:contains triple once supplied the membership, so one
+  // statement about something else could replace the folder's own listing.
+  it.each([
+    ["first", `<#x> ldp:contains <other>. <> ldp:contains <a>, <b/>.`, ["a", "b/"]],
+    ["last", `<> ldp:contains <a>, <b/>. <#x> ldp:contains <other>.`, ["a", "b/"]],
+    ["alone", `<#x> ldp:contains <other>.`, []],
+    ["with a query", `<?x> ldp:contains <other>.`, []],
+    ["a sub-container", `<b/> ldp:contains <b/c>. <> ldp:contains <a>, <b/>.`, ["a", "b/"]],
+    ["a parent", `<../> ldp:contains <>, <other>. <> ldp:contains <a>.`, ["a"]],
+    ["a blank node", `[] ldp:contains <other>. <> ldp:contains <a>.`, ["a"]],
+    ["another spelling", `<../items> ldp:contains <other>. <> ldp:contains <a>.`, ["a"]],
+  ])("reads only what the requested container contains, other subject %s", async (_name, body, expected) => {
+    const dataset = await parseRdf(
+      `@prefix ldp: <http://www.w3.org/ns/ldp#> . ${body}`,
+      "text/turtle",
+      { baseIRI: LISTED },
+    );
+    expect(
+      parseContainerMembers(dataset, LISTED, { scope: SCOPE })
+        .map((member) => member.url)
+        .sort(),
+    ).toEqual(expected.map((name) => LISTED + name));
+  });
+
+  it.each([
+    ["no trailing slash", LISTED, LISTED.slice(0, -1)],
+    ["a trailing slash the request lacks", LISTED.slice(0, -1), LISTED],
+    ["default port and host case", LISTED, "https://POD.example:443/pod/items/"],
+    ["lower-case escapes", `${SCOPE}caf%C3%A9/`, `${SCOPE}caf%c3%a9/`],
+    ["unescaped letters", `${SCOPE}caf%C3%A9/`, `${SCOPE}café/`],
+    ["needlessly escaped characters", `${SCOPE}a(1)~/`, `${SCOPE}a%281%29%7E/`],
+    ["a malformed escape", `${SCOPE}100%/`, `${SCOPE}100%`],
+    ["a relative reference", LISTED, "/pod/items/"],
+    ["a query on the request", `${LISTED}?view=1`, LISTED],
+  ])("accepts another spelling of the container: %s", (_name, requested, stated) => {
+    const dataset = listing([`${SCOPE}x`, `${SCOPE}y`], stated);
+    expect(containedResources(dataset, requested).map((resource) => resource.id)).toEqual([
+      `${SCOPE}x`,
+      `${SCOPE}y`,
     ]);
+  });
+
+  it("keeps an escaped slash apart from a path separator", () => {
+    expect(containedResources(listing(["x"], `${SCOPE}a%2Fb/`), `${SCOPE}a/b/`)).toEqual([]);
   });
 
   it.each([
@@ -357,6 +394,27 @@ describe("readContainerMembers", () => {
     });
     expect(fetch.mock.calls[0]?.[0]).toBe(LISTED);
     expect(result).toEqual([{ url: `${LISTED}ok`, container: false }]);
+  });
+
+  it.each([
+    ["within the scope", `${SCOPE}moved/`, [`${SCOPE}moved/a`]],
+    ["outside the scope", "https://other.example/items/", []],
+  ])("reads the listing of the address a redirect ended at, %s", async (_name, url, expected) => {
+    const response = new Response(`<${url}> <http://www.w3.org/ns/ldp#contains> <a>, <${url}a> .`, {
+      headers: { "content-type": "text/turtle" },
+    });
+    Object.defineProperty(response, "url", { value: url });
+    const members = await readContainerMembers(async () => response, LISTED, { scope: SCOPE });
+    expect(members?.map((member) => member.url)).toEqual(expected);
+  });
+
+  it("keeps the requested address when the transport reports one of its own", async () => {
+    const response = new Response("<> <http://www.w3.org/ns/ldp#contains> <a> .", {
+      headers: { "content-type": "text/turtle" },
+    });
+    Object.defineProperty(response, "url", { value: "https://app.example/proxy?url=x" });
+    const members = await readContainerMembers(async () => response, LISTED, { scope: SCOPE });
+    expect(members).toEqual([{ url: `${LISTED}a`, container: false }]);
   });
 
   it("allows fetching the scope root itself", async () => {

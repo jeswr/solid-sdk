@@ -208,3 +208,20 @@ it("keeps a queued reply in its thread through the durable queue and delivers it
   });
   expect(send.mock.calls.map(([, text]) => text)).not.toContain("bad");
 });
+
+it("keeps that a message was forwarded, and when it was written, through a reload", async () => {
+  const at = new Date(Date.now() - 60_000);
+  const first = box(undefined, () => false);
+  await first.queue.send(room, "Passed on", undefined, { at, forwarded: true });
+  await first.queue.send(room, "Mine");
+  expect(first.queue.snapshot().map(({ forwarded }) => forwarded)).toEqual([true, undefined]);
+  first.close();
+  const send = vi.fn(async (...args: Parameters<typeof result>) => result(...args));
+  const restored = box(send, () => true);
+  await restored.queue.ready;
+  await restored.queue.flush();
+  expect(send.mock.calls.map(([, text, options]) => [text, options])).toEqual([
+    ["Passed on", expect.objectContaining({ at, forwarded: true })],
+    ["Mine", expect.not.objectContaining({ forwarded: expect.anything() })],
+  ]);
+});

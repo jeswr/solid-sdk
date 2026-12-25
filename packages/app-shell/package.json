@@ -1,6 +1,7 @@
 {
   "name": "@jeswr/app-shell",
   "version": "0.1.0",
+  "securityCritical": false,
   "description": "Framework-agnostic React shell components for the Solid app suite — light/dark theme system + a WebID account menu, usable under both Vite and Next.js (no next-themes, no next/link).",
   "author": "Claude Opus 4.8 (@jeswr PSS agent)",
   "license": "MIT",
@@ -11,7 +12,8 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
     },
     "./styles.css": "./dist/styles.css",
     "./tokens.css": "./dist/styles/tokens.css",

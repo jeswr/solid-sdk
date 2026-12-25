@@ -4,10 +4,10 @@ import { toast } from "@jeswr/suite-ui";
 import { shortWebId } from "@/lib/profile/display-name";
 import type { PodSession } from "@/lib/session/pod-session";
 import { count, nameList } from "../lib/format";
-import { cancellationEmail, guestPage } from "../lib/links";
-import { tellCancelled } from "../state/cancellation";
+import { cancellationEmail, changeEmail, guestPage } from "../lib/links";
 import { emailsOf } from "../state/contacts";
 import type { EventsController } from "../state/controller";
+import { tellGuests } from "../state/telling";
 
 export function copyInviteLink(event: Invitation): void {
   navigator.clipboard.writeText(guestPage(event.url, window.location.origin)).then(
@@ -21,10 +21,11 @@ export function openEmail(href: string): void {
   link.href = href;
   link.click();
 }
+/** Few enough that on a phone the message leaves the event's own buttons in reach. */
 const names = (guests: readonly InviteeData[]) =>
   nameList(
     guests.map((guest) => guest.displayName ?? shortWebId(guest.webId)),
-    Number.POSITIVE_INFINITY,
+    4,
   );
 /**
  * Say that an event is cancelled, and who knows. Inboxes are only written to when `tell` was
@@ -40,7 +41,7 @@ export async function afterCancelling(
   }: { guests: readonly InviteeData[]; tell: boolean; rest?: string | undefined },
 ): Promise<void> {
   const { reached, missed } = tell
-    ? await tellCancelled(session, event, guests)
+    ? await tellGuests(session, event, guests, "cancelled")
     : { reached: [], missed: [...guests] };
   const said = [
     "Event cancelled.",
@@ -65,6 +66,62 @@ export async function afterCancelling(
     duration: 30_000,
     action: { label: "Email guests", onClick: () => openEmail(cancellationEmail(event, emails)) },
   });
+}
+/** Tell guests that when or where an event is has changed, and say who could not be reached.
+ * `rest` names others who can't be told from here. */
+export async function tellOfChange(
+  session: PodSession,
+  {
+    before,
+    event,
+    guests,
+    rest,
+  }: {
+    before: Invitation;
+    event: Invitation;
+    guests: readonly InviteeData[];
+    rest?: string | undefined;
+  },
+): Promise<void> {
+  const { reached, missed } = await tellGuests(session, event, guests, "changed");
+  const said = [
+    reached.length > 0 && `Sent to the Solid inbox of ${names(reached)}.`,
+    missed.length > 0 && `Couldn't reach ${names(missed)} through their inbox.`,
+    rest,
+  ]
+    .filter(Boolean)
+    .join(" ");
+  if (!missed.length && !rest) {
+    toast.success(said);
+    return;
+  }
+  const page = guestPage(event.url, window.location.origin);
+  toast.warning(said, {
+    duration: 30_000,
+    action: {
+      label: "Email guests",
+      onClick: () =>
+        void emailsOf(
+          session,
+          missed.map(({ webId }) => webId),
+        ).then((emails) => openEmail(changeEmail(before, event, page, emails))),
+    },
+  });
+}
+/** Open a draft to everybody who was invited or replied, as far as Contacts has their address. */
+export async function emailGuests(
+  session: PodSession,
+  webIds: readonly (string | undefined)[],
+  draft: (to: readonly string[]) => string,
+): Promise<void> {
+  const people = new Set(webIds.filter((webId) => webId && webId !== session.webId));
+  const emails = await emailsOf(session, [...people]);
+  openEmail(draft(emails));
+  const missing = people.size - emails.length;
+  if (missing > 0)
+    toast.info(
+      `Contacts has no email address for ${count(missing, "guest")}, so add ${missing === 1 ? "it" : "them"} yourself.`,
+    );
 }
 /** Tell guests through their own inboxes, and name anyone who could not be reached. */
 export async function sendInvitations(

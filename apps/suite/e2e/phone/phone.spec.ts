@@ -138,7 +138,16 @@ test("menus stay clear of the system bars and the screen's edges", async ({ phon
   await inside(page.getByRole("dialog"));
   await phone.open("/drive/my/");
   await page.getByRole("button", { name: /^(More )?actions for Harbour Map/i }).click();
-  await inside(page.getByRole("menu"));
+  // Drive's menu is a sheet that reaches the bottom edge, so what counts is where its actions are.
+  const menu = page.getByRole("menu");
+  await expect(menu).toBeVisible();
+  const actions = menu.getByRole("menuitem");
+  await actions.last().scrollIntoViewIfNeeded();
+  await expect(async () => {
+    expect((await box(menu)).y).toBeGreaterThanOrEqual(insets.top);
+    const last = await box(actions.last());
+    expect(last.y + last.height).toBeLessThanOrEqual(size.height - insets.bottom);
+  }).toPass({ timeout: 5_000 });
 });
 
 test("a phone's menus leave out what only a keyboard can use", async ({ phone }) => {

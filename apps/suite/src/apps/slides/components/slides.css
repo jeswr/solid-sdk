@@ -84,10 +84,22 @@
   font-weight: 700;
   letter-spacing: -0.02em;
 }
-.sld-slide[data-theme="warm"] .sld-title .sld-fit {
+.sld-slide[data-heading="serif"] .sld-title .sld-fit {
   font-family: var(--font-serif, Georgia, serif);
   font-weight: 600;
   letter-spacing: -0.012em;
+}
+.sld-slide[data-heading="mono"] .sld-title .sld-fit {
+  font-family: var(--font-mono, monospace);
+  font-weight: 600;
+  letter-spacing: -0.04em;
+}
+.sld-slide[data-text="serif"] {
+  font-family: var(--font-serif, Georgia, serif);
+}
+/* On nearly every computer, and what PowerPoint shows by default. */
+.sld-slide[data-text="plain"] {
+  font-family: Arial, Helvetica, "Liberation Sans", sans-serif;
 }
 .sld-slide .sld-title h2 {
   margin: 0;
@@ -171,7 +183,7 @@
   font-size: 1.2em;
   line-height: 1.35;
 }
-.sld-slide[data-theme="warm"] .sld-markdown blockquote {
+.sld-slide[data-heading="serif"] .sld-markdown blockquote {
   font-family: var(--font-serif, Georgia, serif);
 }
 .sld-markdown blockquote > * + * {
@@ -202,6 +214,39 @@
   margin-bottom: 0;
   border: 0;
   border-top: 2px solid color-mix(in srgb, currentColor 30%, transparent);
+}
+.sld-markdown + .sld-markdown {
+  margin-top: 0.62em;
+}
+.sld-slide .sld-markdown table {
+  width: 100%;
+  min-width: 0 !important;
+  border-collapse: collapse;
+  font-size: 0.84em;
+  line-height: 1.35;
+}
+.sld-slide .sld-markdown :is(th, td) {
+  position: relative;
+  padding: 0.36em 0.6em;
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 28%, transparent);
+  text-align: start;
+  vertical-align: top;
+  /* Columns are made wide enough for whole words, and the text smaller if that is too wide. */
+  overflow-wrap: break-word;
+}
+.sld-slide .sld-markdown :is(th, td):empty::after {
+  content: "\200b";
+}
+.sld-slide .sld-markdown th {
+  border-bottom: 2px solid var(--sld-accent);
+  font-weight: 650;
+}
+.sld-slide .sld-markdown :is(th, td) p {
+  margin: 0;
+}
+.sld-text-edit .sld-markdown .selectedCell {
+  background: color-mix(in srgb, var(--sld-accent) 18%, transparent);
 }
 .sld-media {
   display: flex;
@@ -247,6 +292,34 @@
   font-size: 20px;
 }
 
+/* ---- Pictures, text boxes and shapes placed on a slide ---- */
+.sld-object,
+.sld-object-text {
+  position: absolute;
+}
+.sld-object-text {
+  inset: 0;
+}
+.sld-slide .sld-object img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  object-fit: contain;
+}
+.sld-shape {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+}
+.sld-placed-text .sld-fit {
+  width: 100%;
+  line-height: 1.42;
+}
+.sld-object-text[data-middle] .sld-placed-text {
+  justify-content: center;
+}
+
 /* ---- Editing on the slide ---- */
 .sld-editing {
   position: relative;
@@ -256,16 +329,202 @@
 .sld-presenter-grid .sld-frame {
   outline: 1px solid var(--border-strong);
 }
-.sld-editing .sld-region:hover:not(:focus-within) {
+.sld-editing .sld-region:not(.sld-placed-text):hover:not(:focus-within) {
   outline: 2px solid color-mix(in srgb, var(--sld-accent) 45%, transparent);
   outline-offset: 6px;
 }
-.sld-editing .sld-region:has(:is(textarea, [contenteditable="true"])):focus-within {
+.sld-editing
+  .sld-region:not(.sld-placed-text):has(:is(textarea, [contenteditable="true"])):focus-within {
   outline: 3px solid var(--sld-accent);
   outline-offset: 6px;
 }
 [data-read-only] .sld-editing .sld-region:hover {
   outline: 0;
+}
+.sld-editing:focus,
+.sld-object-hit:focus,
+.sld-object-hit:focus-visible {
+  outline: none;
+}
+/* Pressed instead of what it covers, so that a picture can be moved from anywhere on it. */
+.sld-object-hit {
+  position: absolute;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: move;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.sld-object-hit:hover:not([data-chosen], [data-line]) {
+  outline: 2px solid color-mix(in srgb, var(--sld-accent) 60%, transparent);
+  outline-offset: 2px;
+}
+.sld-object-hit[data-chosen] {
+  touch-action: none;
+}
+/* A picture that waits to be asked for has a button of its own. */
+.sld-object .sld-picture-note [data-slot="button"] {
+  position: relative;
+  z-index: 1;
+}
+.sld-object-hit[data-line] {
+  pointer-events: none;
+}
+.sld-object-hit svg {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+}
+.sld-object-hit svg path {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 28px;
+  pointer-events: stroke;
+}
+.sld-object-hit[data-line]:hover:not([data-chosen]) svg path {
+  stroke: color-mix(in srgb, var(--sld-accent) 25%, transparent);
+}
+.sld-writing {
+  width: 100%;
+}
+.sld-writing .sld-text-edit {
+  min-width: 2em;
+}
+.sld-frames {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.sld-select {
+  position: absolute;
+  outline: 2px solid var(--primary);
+  /* Seen on slides of any colour. */
+  box-shadow: 0 0 0 3px color-mix(in srgb, white 65%, transparent);
+}
+.sld-select[data-line] {
+  outline: 0;
+  box-shadow: none;
+}
+.sld-grip,
+.sld-turn {
+  position: absolute;
+  width: 11px;
+  height: 11px;
+  border: 2px solid var(--primary);
+  border-radius: 50%;
+  background: white;
+  translate: -50% -50%;
+  touch-action: none;
+  pointer-events: auto;
+}
+/* Easier to hit than it looks. */
+.sld-grip::after,
+.sld-turn::after {
+  content: "";
+  position: absolute;
+  inset: -7px;
+}
+.sld-grip:is([data-grip="nw"], [data-grip="se"]) {
+  cursor: nwse-resize;
+}
+.sld-grip:is([data-grip="ne"], [data-grip="sw"]) {
+  cursor: nesw-resize;
+}
+.sld-grip:is([data-grip="n"], [data-grip="s"]) {
+  cursor: ns-resize;
+}
+.sld-grip:is([data-grip="e"], [data-grip="w"]) {
+  cursor: ew-resize;
+}
+.sld-grip[data-end] {
+  cursor: crosshair;
+}
+.sld-turn {
+  top: -26px;
+  left: 50%;
+  cursor: grab;
+}
+.sld-turn[data-below] {
+  top: calc(100% + 26px);
+}
+.sld-turn::before {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  width: 2px;
+  height: 17px;
+  background: var(--primary);
+  translate: -50%;
+}
+.sld-turn[data-below]::before {
+  top: auto;
+  bottom: 100%;
+}
+.sld-edge {
+  position: absolute;
+  cursor: move;
+  touch-action: none;
+  pointer-events: auto;
+}
+.sld-edge:is([data-side="n"], [data-side="s"]) {
+  inset-inline: 0;
+  height: 10px;
+}
+.sld-edge:is([data-side="w"], [data-side="e"]) {
+  inset-block: 0;
+  width: 10px;
+}
+.sld-edge[data-side="n"] {
+  top: -8px;
+}
+.sld-edge[data-side="s"] {
+  bottom: -8px;
+}
+.sld-edge[data-side="w"] {
+  left: -8px;
+}
+.sld-edge[data-side="e"] {
+  right: -8px;
+}
+.sld-guide {
+  position: absolute;
+  background: var(--destructive);
+}
+.sld-guide[data-axis="x"] {
+  inset-block: 0;
+  width: 1px;
+}
+.sld-guide[data-axis="y"] {
+  inset-inline: 0;
+  height: 1px;
+}
+/* On a small slide the handles between the corners would cover the words. */
+@media (max-width: 640px) {
+  .sld-grip:is([data-grip="n"], [data-grip="s"], [data-grip="e"], [data-grip="w"]) {
+    display: none;
+  }
+}
+@media (pointer: coarse) {
+  .sld-grip,
+  .sld-turn {
+    width: 15px;
+    height: 15px;
+  }
+  .sld-grip::after,
+  .sld-turn::after {
+    inset: -15px;
+  }
+  .sld-turn {
+    top: -34px;
+  }
+  .sld-turn[data-below] {
+    top: calc(100% + 34px);
+  }
+  .sld-turn::before {
+    height: 24px;
+  }
 }
 .sld-title-edit {
   display: grid;
@@ -307,10 +566,18 @@
 .sld-title-edit textarea::placeholder {
   font-weight: 500;
 }
+/* The text takes all of its box, so a click anywhere in it starts writing. */
+.sld-body:has(.sld-text-edit) .sld-fit {
+  min-height: 100%;
+}
 .sld-body:has(.sld-text-edit) .sld-fit,
+.sld-text-edit {
+  display: flex;
+  flex-direction: column;
+}
 .sld-text-edit,
 .sld-text-edit > .sld-markdown {
-  min-height: 100%;
+  flex: 1 0 auto;
 }
 .sld-text-edit {
   position: relative;
@@ -323,7 +590,7 @@
 }
 /* Once a list or heading is started, its marker shows where the words go. */
 .sld-text-edit[data-placeholder]:has(
-  .sld-markdown > :is(ul, ol, blockquote, pre, h1, h2, h3)
+  .sld-markdown > :is(ul, ol, blockquote, pre, h1, h2, h3, table)
 )::before {
   content: none;
 }
@@ -471,7 +738,7 @@
   padding-inline: 0.5rem;
   font-weight: 500;
 }
-.sld-toolbar [aria-pressed="true"] {
+.sld-toolbar :is([aria-pressed="true"], [data-active]) {
   background: var(--primary-soft);
   color: var(--primary-soft-foreground);
 }
@@ -487,6 +754,106 @@
 }
 .sld-split > :last-child {
   padding-inline: 0.125rem;
+}
+.sld-object-tools {
+  display: flex;
+  align-items: center;
+  gap: 0.125rem;
+}
+/* The chosen colour, under the picture of what it colours. */
+.sld-colour {
+  display: grid;
+  justify-items: center;
+}
+.sld-colour svg {
+  color: var(--foreground);
+}
+.sld-colour::after {
+  content: "";
+  width: 18px;
+  height: 4px;
+  margin-top: 1px;
+  border-radius: 1px;
+  background: currentColor;
+  box-shadow: 0 0 0 1px var(--border-strong);
+}
+.sld-colour[data-none]::after {
+  background: none;
+}
+.sld-colours[data-slot],
+.sld-shapes[data-slot] {
+  width: auto;
+  max-width: calc(100vw - 1.5rem);
+  padding: 0.75rem;
+}
+.sld-colours > [role="group"],
+.sld-shapes > [role="group"] {
+  display: grid;
+  grid-template-columns: repeat(5, 2.25rem);
+  gap: 0.375rem;
+}
+.sld-swatch {
+  width: 2.25rem;
+  height: 2.25rem;
+  border: 0;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--foreground) 35%, transparent);
+  cursor: pointer;
+}
+.sld-swatch[aria-pressed="true"] {
+  outline: 3px solid var(--primary);
+  outline-offset: 1px;
+}
+.sld-swatch:focus-visible,
+.sld-shapes button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.sld-colour-more {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+.sld-colour-more label {
+  margin-inline-start: auto;
+  font-weight: 400;
+}
+.sld-colour-more input {
+  width: 2.75rem;
+  height: 2rem;
+  padding: 2px;
+  border: 1px solid var(--input);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.sld-shapes button {
+  /* Drawn in the page's colours: these are not on a slide. */
+  --sld-ink: var(--foreground);
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  cursor: pointer;
+}
+.sld-shapes button:hover {
+  background: var(--surface-2);
+}
+.sld-shapes .sld-shape {
+  position: static;
+}
+.sld-describe {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.5rem;
+}
+.sld-describe label {
+  align-self: flex-start;
 }
 .sld-toolbar .sld-style {
   justify-content: space-between;
@@ -559,6 +926,44 @@
     0 0 0 3px var(--primary),
     var(--shadow-3);
 }
+.sld-film-slide[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--primary) 16%, transparent);
+}
+.sld-film-slide[aria-pressed="true"] .sld-film-picture {
+  box-shadow: 0 0 0 2px var(--primary);
+}
+/* The others chosen, while one of them is dragged. */
+.sld-film > ol > li[data-together]:not([data-dragging]) {
+  opacity: 0.45;
+}
+.sld-film-count {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: auto;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 50%;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-size: var(--text-md);
+  font-weight: 700;
+}
+.sld-picking {
+  position: sticky;
+  inset: 0 auto auto 0;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem 0.75rem;
+  padding: 0.375rem 0.75rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  font-size: var(--text-sm);
+}
 .sld-film-hidden {
   position: absolute;
   inset: 0;
@@ -573,7 +978,10 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
-  min-height: 0;
+  /* The handles of something half off its slide stay off the toolbar and the other slides. */
+  overflow: clip;
+  /* In a low window the editor scrolls, so that the notes can be reached. */
+  min-height: min-content;
 }
 .sld-work[data-ratio="4:3"] {
   --sld-ratio: calc(4 / 3);
@@ -641,15 +1049,241 @@
   flex-basis: 100%;
 }
 
+/* ---- Comments ---- */
+.sld-editor[data-comments] {
+  grid-template: auto auto minmax(0, 1fr) / 12.5rem minmax(0, 1fr) 20rem;
+  grid-template-areas:
+    "notice notice notice"
+    "toolbar toolbar toolbar"
+    "film work comments";
+}
+.sld-film-comments {
+  position: absolute;
+  inset-block-start: 0.1875rem;
+  inset-inline-end: 0.1875rem;
+  min-width: 1.125rem;
+  padding: 0 0.25rem;
+  border-radius: 9999px;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-size: 0.6875rem;
+  font-weight: 650;
+  line-height: 1.125rem;
+  text-align: center;
+}
+.sld-comments {
+  grid-area: comments;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0.75rem 1rem;
+  overflow-y: auto;
+  border-inline-start: 1px solid var(--border);
+  background: var(--surface);
+  font-size: var(--text-sm);
+}
+.sld-comments :is(.docs-comments-sidebar, .docs-comment-message) > header {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.sld-comments .docs-comments-sidebar > header {
+  justify-content: space-between;
+}
+.sld-comments h2 {
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+.sld-comments .docs-comment-filters,
+.sld-comments .docs-comment-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  margin-block: 0.5rem;
+}
+.sld-comments .docs-comment-thread {
+  margin-block: 0.75rem;
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  overflow-wrap: anywhere;
+}
+.sld-comments .docs-comment-thread-active {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 1px var(--primary);
+}
+.sld-comments .docs-comment-quote[data-slot] {
+  justify-content: start;
+  width: 100%;
+  height: auto;
+  padding-inline: 0.375rem;
+  color: var(--foreground-muted);
+  font-size: var(--text-xs);
+  text-align: start;
+  white-space: normal;
+}
+.sld-comments blockquote {
+  color: var(--foreground-muted);
+}
+.sld-comments .docs-comment-message {
+  margin-block: 0.5rem;
+}
+.sld-comments .docs-comment-message > header > span {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+}
+.sld-comments .docs-comment-message > header > time {
+  color: var(--foreground-muted);
+  font-size: var(--text-xs);
+}
+.sld-comments .docs-comment-message > p {
+  white-space: pre-wrap;
+}
+.sld-comments .docs-mention {
+  margin-inline-end: 0.375rem;
+  color: var(--primary);
+}
+.sld-comments .docs-comment-menu {
+  position: relative;
+}
+.sld-comments .docs-comment-menu-items {
+  position: absolute;
+  z-index: 10;
+  inset-inline-end: 0;
+  display: grid;
+  min-width: 9rem;
+  padding: 0.25rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+}
+.sld-comments textarea {
+  width: 100%;
+  min-height: 5rem;
+  padding: 0.5rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.sld-comments .docs-comment-unanchored {
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+}
+.sld-comments .docs-comment-unanchored h3 {
+  font-weight: 600;
+}
+.sld-comment-add {
+  position: sticky;
+  bottom: 0;
+  flex: none;
+  margin-top: 0.75rem;
+}
+
+/* ---- Version history ---- */
+.sld-history[data-slot] {
+  display: flex;
+  flex-direction: column;
+  width: min(72rem, calc(100vw - 2rem));
+  max-width: none;
+  height: min(52rem, calc(100dvh - 2rem));
+}
+.sld-history-parts {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 18rem;
+  gap: 1rem;
+  min-height: 0;
+}
+.sld-history-slides,
+.sld-history-list {
+  min-height: 0;
+  overflow-y: auto;
+}
+.sld-history-slides {
+  padding: 1rem;
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+.sld-history-slides ol {
+  display: grid;
+  gap: 1rem;
+  max-width: 44rem;
+  margin: 0 auto;
+}
+.sld-history-slides li > p {
+  margin-bottom: 0.25rem;
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+}
+.sld-history-slides li[data-changed] > p > span {
+  color: var(--foreground);
+  font-weight: 600;
+}
+.sld-history-summary {
+  max-width: 44rem;
+  margin: 0 auto 0.75rem;
+  font-size: var(--text-sm);
+}
+.sld-history-list > button,
+.sld-history-actions > button {
+  width: 100%;
+}
+.sld-history-list ul {
+  display: grid;
+  gap: 0.125rem;
+  margin: 0.75rem 0;
+}
+.sld-history-list li button {
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--radius-md);
+  text-align: start;
+}
+.sld-history-list li button:hover {
+  background: var(--surface-2);
+}
+.sld-history-list li button[aria-current] {
+  background: var(--primary-soft);
+  color: var(--primary-soft-foreground);
+  font-weight: 600;
+}
+.sld-history-list li small {
+  display: block;
+  font-weight: 400;
+}
+.sld-history-actions {
+  position: sticky;
+  bottom: 0;
+  display: grid;
+  gap: 0.5rem;
+  padding-top: 0.5rem;
+  background: var(--popover, var(--surface));
+}
+
 /* ---- Choosing and asking ---- */
 .sld-popover[data-slot] {
   width: min(24rem, calc(100vw - 1.5rem));
+  max-height: var(--radix-popover-content-available-height);
   padding: 0.75rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.sld-popover[data-wide] {
+  width: min(33rem, calc(100vw - 1.5rem));
+  container-type: inline-size;
 }
 .sld-choices {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0.5rem;
+}
+@container (min-width: 28rem) {
+  .sld-popover[data-wide] .sld-choices {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
 }
 .sld-choice,
 .sld-templates button {
@@ -703,6 +1337,105 @@
 .sld-shape-picture path,
 .sld-shape-picture circle {
   fill: var(--surface);
+}
+.sld-look {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+  font-size: var(--text-sm);
+}
+.sld-look > h3 {
+  font-size: inherit;
+  font-weight: 600;
+}
+.sld-fonts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(5.5rem, 1fr));
+  gap: 0.375rem;
+}
+.sld-fonts button {
+  display: grid;
+  justify-items: center;
+  gap: 0.125rem;
+  min-height: 3.5rem;
+  padding: 0.375rem 0.25rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.sld-fonts button > :first-child {
+  font-size: 1.375rem;
+  line-height: 1.2;
+}
+.sld-fonts [data-typeface="serif"] {
+  font-family: var(--font-serif, Georgia, serif);
+}
+.sld-fonts [data-typeface="mono"] {
+  font-family: var(--font-mono, monospace);
+}
+.sld-fonts [data-typeface="plain"] {
+  font-family: Arial, Helvetica, "Liberation Sans", sans-serif;
+}
+.sld-fonts button:is(:hover, [aria-pressed="true"]) {
+  border-color: var(--primary);
+}
+.sld-fonts button[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 1px var(--primary);
+  font-weight: 650;
+}
+.sld-accents {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+.sld-accents :is(button, label) {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  padding: 0;
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: var(--swatch, none);
+  box-shadow: 0 0 0 1px var(--border-strong);
+  color: white;
+  cursor: pointer;
+}
+.sld-accents button[data-own] {
+  width: auto;
+  padding-inline: 0.75rem;
+  border-radius: 999px;
+  color: inherit;
+}
+.sld-accents label:not([data-chosen]) {
+  background: conic-gradient(firebrick, darkorange, green, teal, royalblue, purple, firebrick);
+}
+.sld-accents :is([aria-pressed="true"], [data-chosen]) {
+  box-shadow: 0 0 0 2px var(--primary);
+}
+.sld-accents label:has(:focus-visible),
+:is(.sld-accents, .sld-fonts) button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.sld-accents input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+@media (pointer: coarse) {
+  .sld-accents :is(button, label) {
+    min-width: 2.75rem;
+    height: 2.75rem;
+  }
 }
 .sld-ratio {
   margin: 0.75rem 0 0;
@@ -785,6 +1518,7 @@
 }
 .sld-library > header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 1rem;
   margin-bottom: 1.25rem;
@@ -928,6 +1662,103 @@
   cursor: pointer;
 }
 
+/* ---- Cropping a picture ---- */
+.sld-crop[data-slot] {
+  width: min(48rem, calc(100vw - 1.5rem));
+  max-width: none;
+}
+.sld-crop-note {
+  color: var(--muted-foreground);
+  font-size: 0.875rem;
+}
+.sld-crop-area {
+  display: grid;
+  place-items: center;
+  /* Room for the handles, which reach over the picture's edges. */
+  padding: 0.75rem;
+  overflow: hidden;
+  background: var(--surface-2);
+}
+.sld-crop-picture {
+  position: relative;
+  clip-path: inset(-0.75rem);
+  touch-action: none;
+  user-select: none;
+}
+.sld-crop-picture img {
+  display: block;
+  max-width: 100%;
+  max-height: min(60dvh, 32rem);
+}
+.sld-crop-frame {
+  position: absolute;
+  box-shadow:
+    0 0 0 2px white,
+    0 0 0 100vmax color-mix(in srgb, black 55%, transparent);
+}
+.sld-crop-frame button {
+  position: absolute;
+  padding: 0;
+  border: 0;
+  background: none;
+  touch-action: none;
+}
+.sld-crop-move {
+  inset: 0;
+  cursor: move;
+}
+.sld-crop-handle {
+  --at-x: 50%;
+  --at-y: 50%;
+  left: var(--at-x);
+  top: var(--at-y);
+  display: grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  translate: -50% -50%;
+}
+.sld-crop-handle::after {
+  content: "";
+  width: 0.875rem;
+  height: 0.875rem;
+  border: 2px solid white;
+  border-radius: 50%;
+  background: var(--primary);
+}
+.sld-crop-handle[data-sides~="left"] {
+  --at-x: 0%;
+  cursor: ew-resize;
+}
+.sld-crop-handle[data-sides~="right"] {
+  --at-x: 100%;
+  cursor: ew-resize;
+}
+.sld-crop-handle[data-sides~="top"] {
+  --at-y: 0%;
+  cursor: ns-resize;
+}
+.sld-crop-handle[data-sides~="bottom"] {
+  --at-y: 100%;
+  cursor: ns-resize;
+}
+.sld-crop-handle:is([data-sides="top left"], [data-sides="bottom right"]) {
+  cursor: nwse-resize;
+}
+.sld-crop-handle:is([data-sides="top right"], [data-sides="bottom left"]) {
+  cursor: nesw-resize;
+}
+.sld-crop-frame button:focus-visible {
+  outline: 3px solid var(--ring);
+  outline-offset: -2px;
+}
+@media (pointer: coarse) {
+  .sld-crop-handle {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+}
+
 /* ---- Presenting ---- */
 .sld-present {
   position: fixed;
@@ -951,6 +1782,99 @@
 }
 .sld-present-slide[hidden] {
   display: none;
+}
+.sld-present-slide,
+.sld-presenter-current {
+  position: relative;
+}
+.sld-present[data-laser] {
+  touch-action: none;
+}
+.sld-present[data-laser] .sld-present-slide,
+.sld-presenter-current[data-laser] {
+  cursor: none;
+  touch-action: none;
+}
+.sld-present-slide {
+  --sld-turn: 450ms;
+  overflow: hidden;
+}
+.sld-turned {
+  position: absolute;
+  inset: 0;
+}
+[data-turn] {
+  position: relative;
+  animation: var(--sld-turn) var(--ease-standard) both;
+}
+[data-turn="fade"] {
+  animation-name: sld-fade;
+}
+[data-turn="slide"] {
+  --sld-from: 100% 0;
+  animation-name: sld-move;
+}
+[data-turn="slide"][data-back] {
+  --sld-from: -100% 0;
+}
+[data-turn="rise"] {
+  --sld-from: 0 100%;
+  animation-name: sld-move;
+}
+[data-turn="rise"][data-back] {
+  --sld-from: 0 -100%;
+}
+@keyframes sld-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes sld-move {
+  from {
+    translate: var(--sld-from);
+  }
+}
+/* Red on every theme, with a pale ring so that it shows on red pictures too. */
+.sld-laser {
+  position: absolute;
+  z-index: 1;
+  width: clamp(0.75rem, 1.4vw, 1.5rem);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: color-mix(in srgb, red 90%, transparent);
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, white 70%, transparent),
+    0 0 1rem 0.375rem color-mix(in srgb, red 55%, transparent);
+  translate: -50% -50%;
+  pointer-events: none;
+}
+.sld-picker {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-width: 3.75rem;
+  min-height: 2.75rem;
+  border-radius: 999px;
+  font-size: var(--text-md);
+  font-variant-numeric: tabular-nums;
+}
+.sld-picker:hover {
+  background: color-mix(in srgb, currentcolor 14%, transparent);
+}
+.sld-picker:has(:focus-visible) {
+  outline: 2px solid currentcolor;
+  outline-offset: -2px;
+}
+/* The browser's own list, over the numbers: it works in full screen and on every phone. */
+.sld-picker select {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.sld-picker option {
+  background: var(--surface-1, Canvas);
+  color: var(--foreground, CanvasText);
 }
 .sld-present-controls {
   position: absolute;
@@ -978,12 +1902,6 @@
 .sld-present-controls :focus-visible {
   outline: 2px solid white;
   outline-offset: -2px;
-}
-.sld-present-controls > [role="status"] {
-  min-width: 3.5rem;
-  font-size: var(--text-md);
-  font-variant-numeric: tabular-nums;
-  text-align: center;
 }
 .sld-present[data-idle] .sld-present-controls:not(:hover, :has(:focus-visible)) {
   opacity: 0;
@@ -1066,6 +1984,40 @@
 }
 /* A phone: the slide first, then the tools, the strip and the notes. */
 @media (max-width: 767px) {
+  /* Comments come up over the lower half, so the slide they are about stays in sight. */
+  .sld-comments {
+    position: fixed;
+    z-index: 30;
+    inset: auto 0 0;
+    max-height: 60dvh;
+    padding-bottom: calc(0.75rem + env(safe-area-inset-bottom));
+    border: 0;
+    border-top: 1px solid var(--border);
+    box-shadow: var(--shadow-3);
+  }
+  .sld-comments textarea {
+    font-size: 1rem;
+  }
+  .sld-comments [data-slot="button"] {
+    min-height: 2.75rem;
+  }
+  /* The versions first, then the slides of the one chosen. */
+  .sld-history[data-slot] {
+    width: 100vw;
+    height: 100dvh;
+    max-height: none;
+    border-radius: 0;
+  }
+  .sld-history-parts {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 2fr) minmax(0, 3fr);
+  }
+  .sld-history-list {
+    order: -1;
+  }
+  .sld-history-slides {
+    padding: 0.5rem;
+  }
   .sld-editor {
     display: flex;
     flex-direction: column;
@@ -1098,6 +2050,22 @@
     order: 3;
     padding: 0.25rem 0.5rem;
     border-top: 1px solid var(--border);
+  }
+  .sld-object-tools {
+    order: -1;
+  }
+  .sld-shapes > [role="group"],
+  .sld-colours > [role="group"] {
+    grid-template-columns: repeat(5, 2.75rem);
+  }
+  .sld-shapes button,
+  .sld-swatch {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+  /* The handles of what reaches over the slide's edge don't make the page wider. */
+  .sld-editor {
+    overflow-x: clip;
   }
   .sld-toolbar [data-slot="button"],
   .sld-toolbar [data-slot="dropdown-menu-trigger"],
@@ -1191,7 +2159,15 @@
     padding-bottom: 7rem;
   }
   .sld-library > header {
+    row-gap: 0.5rem;
     margin-bottom: 1rem;
+  }
+  .sld-trash > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
   .sld-templates {
     grid-template-columns: none;
@@ -1225,6 +2201,31 @@
 .sld-print-deck[data-ratio="4:3"] {
   width: 10in;
 }
+.sld-print-deck[data-notes] {
+  /* Paper is white, whatever the screen is. */
+  color-scheme: light;
+  width: 7in;
+}
+.sld-print-deck[data-notes] .sld-frame {
+  outline: 1px solid color-mix(in srgb, CanvasText 40%, Canvas);
+  outline-offset: -1px;
+}
+.sld-print-notes {
+  padding-top: 0.2in;
+  color: CanvasText;
+  font-size: 12pt;
+  line-height: 1.5;
+}
+.sld-print-notes p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.sld-print-notes p:first-child {
+  padding-bottom: 0.12in;
+  color: color-mix(in srgb, CanvasText 67%, Canvas);
+  font-size: 9pt;
+}
 @media print {
   /* Named: a plain @page would set every app's paper, as styles stay loaded between apps. */
   @page suite-slides {
@@ -1235,11 +2236,18 @@
     size: 10in 7.5in;
     margin: 0;
   }
+  @page suite-slides-notes {
+    size: portrait;
+    margin: 0.6in;
+  }
   body:has(> .sld-print-deck) {
     page: suite-slides;
   }
   body:has(> .sld-print-deck[data-ratio="4:3"]) {
     page: suite-slides-standard;
+  }
+  body:has(> .sld-print-deck[data-notes]) {
+    page: suite-slides-notes;
   }
   body:has(> .sld-print-deck) > :not(.sld-print-deck) {
     display: none !important;
@@ -1253,6 +2261,18 @@
     height: 7.5in;
     overflow: hidden;
     print-color-adjust: exact;
+  }
+  .sld-print-deck[data-notes] {
+    width: auto;
+  }
+  /* Long notes go on to another sheet. */
+  .sld-print-deck[data-notes] .sld-print-page {
+    break-inside: auto;
+    height: auto;
+    overflow: visible;
+  }
+  .sld-print-deck[data-notes] .sld-frame {
+    break-inside: avoid;
   }
   .sld-print-page:last-child {
     break-after: auto;

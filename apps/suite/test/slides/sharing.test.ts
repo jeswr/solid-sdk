@@ -4,7 +4,8 @@
 
 import { newDeck, newSlide } from "@jeswr/solid-slides";
 import { expect, it, vi } from "vitest";
-import { deckFromSearch, deckHref, mayOpenDeck } from "../../src/apps/slides/lib/deck-link";
+import { deckFromSearch, deckHref } from "../../src/apps/slides/lib/deck-link";
+import { mayOpenAddress } from "../../src/lib/other-pods/address";
 
 const loads = vi.hoisted(() => [] as string[]);
 vi.mock("../../src/shell/share/verified-wac-adapter", () => ({
@@ -16,7 +17,12 @@ vi.mock("../../src/shell/share/verified-wac-adapter", () => ({
   },
 }));
 
-import { DeckSharingAdapter, deckDrawings, deckImages } from "../../src/apps/slides/lib/sharing";
+import {
+  DeckSharingAdapter,
+  deckDrawings,
+  deckImages,
+  shareNewPictures,
+} from "../../src/apps/slides/lib/sharing";
 import { ShareError } from "../../src/shell/share/types";
 
 const deck = "https://pod.example/slides/one.ttl";
@@ -104,6 +110,23 @@ function shared(held: ReturnType<typeof files>) {
     held.adapter as never,
   );
 }
+// Until its owner opened Share again, a new picture was missing for everyone else.
+it("lets the presentation's readers see a picture as soon as it is added, and nobody else", async () => {
+  const secret = "https://pod.example/private/passport.png";
+  const held = files({ [deck]: [bob, cara] }, [deck]);
+  await shareNewPictures(session, deck, [upload, secret], held.adapter as never);
+  expect(held.people[upload]).toEqual([bob, cara]);
+  expect(held.links).toContain(upload);
+  expect(held.people[secret]).toBeUndefined();
+  // They may look, whatever they may do with the presentation.
+  expect(held.adapter.setPerson.mock.calls.map(([, , role]) => role)).toEqual(["viewer", "viewer"]);
+  const alone = files({});
+  await shareNewPictures(session, deck, [upload], alone.adapter as never);
+  expect(alone.adapter.setPerson).not.toHaveBeenCalled();
+  expect(alone.adapter.setGeneral).not.toHaveBeenCalled();
+  const plain = new DeckSharingAdapter(session, deck, newDeck("d", new Date(0)), undefined);
+  await expect(plain.load(deck, signal)).resolves.not.toHaveProperty("updateWarning");
+});
 // A replaced picture kept everyone who could read it, whoever was removed later.
 it("takes a removed person off the pictures that have left the presentation too", async () => {
   const held = files({ [deck]: [bob, cara], [upload]: [bob, cara], [former]: [bob, cara] });
@@ -150,16 +173,16 @@ it("opens a link to what the slides show, and not to former pictures", async () 
 });
 it("follows links to public addresses, the reader's own server and the demo only", () => {
   const solid = { mode: "solid", storageUrl: "http://localhost:3000/bob/" } as const;
-  expect(mayOpenDeck(solid, "https://alice.example/slides/a.ttl")).toBe(true);
-  expect(mayOpenDeck(solid, "http://localhost:3000/alice/slides/a.ttl")).toBe(true);
+  expect(mayOpenAddress(solid, "https://alice.example/slides/a.ttl")).toBe(true);
+  expect(mayOpenAddress(solid, "http://localhost:3000/alice/slides/a.ttl")).toBe(true);
   for (const url of [
     "http://alice.example/a.ttl",
     "http://192.168.0.1/a.ttl",
     "https://10.0.0.2/a.ttl",
     "https://localhost/a.ttl",
   ])
-    expect(mayOpenDeck(solid, url)).toBe(false);
-  expect(mayOpenDeck({ ...solid, mode: "demo" }, "http://bea.demo.pod/a.ttl")).toBe(true);
+    expect(mayOpenAddress(solid, url)).toBe(false);
+  expect(mayOpenAddress({ ...solid, mode: "demo" }, "http://bea.demo.pod/a.ttl")).toBe(true);
 });
 it("lists each pod image a deck shows once, leaving out images held elsewhere", () => {
   const image = (id: string, url?: string) => ({ ...newSlide(id), ...(url ? { image: url } : {}) });

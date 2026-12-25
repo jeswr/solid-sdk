@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
+import type { Readers } from "@jeswr/solid-trips";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
@@ -10,12 +11,18 @@ import { BookingEditor, TripEditor } from "../src/apps/trips/components/editors"
 import { ReadNotice } from "../src/apps/trips/components/read-notice";
 import { leavingNeedsWarning } from "../src/shell/lib/leave-warning";
 
+const add = vi.fn();
 const addBooking = vi.fn();
 const editBooking = vi.fn();
 const edit = vi.fn();
+const readers = vi.fn((): Readers | undefined => undefined);
 const refusal = vi.fn((): "changed" | "deleted" | undefined => undefined);
 vi.mock("../src/apps/trips/state/trips-context", () => ({
-  useTrips: () => ({ state: { addBooking, editBooking, edit, refusal, version: () => 3 } }),
+  useTrips: () => ({
+    reservations: [],
+    store: { readers },
+    state: { add, addBooking, editBooking, edit, refusal, version: () => 3 },
+  }),
 }));
 vi.mock("@jeswr/suite-ui", () => {
   const Wrapper = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
@@ -39,6 +46,21 @@ vi.mock("@jeswr/suite-ui", () => {
       <label {...props} htmlFor={props.htmlFor}>
         {props.children}
       </label>
+    ),
+    Checkbox: ({
+      checked,
+      onCheckedChange,
+      ...props
+    }: { checked: boolean; onCheckedChange: (on: boolean) => void } & Omit<
+      React.ComponentProps<"input">,
+      "checked"
+    >) => (
+      <input
+        {...props}
+        type="checkbox"
+        checked={checked}
+        onChange={(event) => onCheckedChange(event.target.checked)}
+      />
     ),
     Button: (props: React.ComponentProps<"button">) => <button {...props} />,
     Textarea: (props: React.ComponentProps<"textarea">) => <textarea {...props} />,
@@ -71,7 +93,9 @@ async function mount(booking?: React.ComponentProps<typeof BookingEditor>["booki
   return close;
 }
 function field(name: string) {
-  const label = [...host.querySelectorAll("label")].find((entry) => entry.textContent === name);
+  const label = [...host.querySelectorAll("label")].find(
+    (entry) => entry.htmlFor && entry.textContent === name,
+  );
   return (host.querySelector(`[aria-label="${name}"]`) ??
     host.querySelector(`[id="${label?.htmlFor}"]`)) as HTMLInputElement;
 }
@@ -112,6 +136,7 @@ it("works out each offset from the airports, and never asks for one", async () =
       start: "2026-12-01T09:30:00+00:00",
       end: "2026-12-01T12:30:00+01:00",
     }),
+    undefined,
   );
   // A manual booking never claims email-markup trust.
   expect(addBooking.mock.calls[0]?.[1]).not.toHaveProperty("trust");
@@ -133,12 +158,142 @@ it("asks before the page is left with unsaved work, and not otherwise", async ()
   root = undefined;
   expect(leavingNeedsWarning()).toBe(false);
 });
+it("says what is wrong with a picture's address, and keeps what was typed", async () => {
+  root = createRoot(host);
+  const close = vi.fn();
+  await act(() => root?.render(<TripEditor trip={trip} close={close} />));
+  await type("Picture address", "holiday.jpg");
+  await submit();
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe(
+    "The picture's address must start with https://.",
+  );
+  expect(field("Picture address").value).toBe("holiday.jpg");
+  expect(close).not.toHaveBeenCalled();
+  await type("Picture address", "https://pictures.example/holiday.jpg");
+  await submit();
+  expect(close).toHaveBeenCalled();
+});
+// The message was only read out: nothing said which field it was about, and the keyboard stayed put.
+it("puts the keyboard on the field that is wrong, which says why", async () => {
+  root = createRoot(host);
+  await act(() => root?.render(<TripEditor close={vi.fn()} />));
+  const wrong = async (name: string, message: string) => {
+    await submit();
+    const input = field(name);
+    expect(document.activeElement).toBe(input);
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert?.textContent).toBe(message);
+    expect(input.getAttribute("aria-describedby")?.split(" ")).toContain(alert?.id);
+    expect(host.querySelectorAll("[aria-invalid]")).toHaveLength(1);
+  };
+  await wrong("Destination", "Give the trip a destination or a name.");
+  await type("Destination", "Porto");
+  await wrong("First day", "Choose the dates of your trip.");
+  await type("First day", "2027-05-02");
+  await type("Last day", "2027-05-01");
+  await wrong("Last day", "The last day must be on or after the first.");
+  await type("Last day", "");
+  await wrong("Last day", "Choose the dates of your trip.");
+  await act(() => root?.unmount());
+  await mount();
+  await type("Cost", "cheap");
+  await submit();
+  expect(document.activeElement).toBe(field("Cost"));
+  expect(field("Cost").getAttribute("aria-invalid")).toBe("true");
+});
+it("opens the part of the form that holds what is wrong", async () => {
+  await mount();
+  await type("Cost", "cheap");
+  const part = host.querySelector("details") as HTMLDetailsElement;
+  part.open = false;
+  await submit();
+  expect(part.open).toBe(true);
+  expect(document.activeElement).toBe(field("Cost"));
+});
+it("says who sees the cost and the notes of a booking that is shared", async () => {
+  const booking = { id: "one", kind: "EventReservation", title: "Opera" } as const;
+  const said = () => host.textContent?.includes("the people who can open it see its cost");
+  for (const [who, expected] of [
+    [undefined, false],
+    [{ people: [], link: false }, false],
+    [{ people: ["https://anna.example/#me"], link: false }, true],
+    [{ people: [], link: true }, true],
+  ] as const) {
+    readers.mockReturnValue(who);
+    await mount(booking);
+    expect(said()).toBe(expected);
+    await act(() => root?.unmount());
+  }
+  root = undefined;
+  readers.mockReset();
+});
+it("starts another trip from one, for other days, with nothing ticked off and no bookings", async () => {
+  root = createRoot(host);
+  const from = {
+    ...trip,
+    destination: "Porto",
+    notes: "Bring cash",
+    checklist: "- [x] Passport",
+    reservations: ["booking"],
+  };
+  await act(() => root?.render(<TripEditor copyOf={from} close={vi.fn()} />));
+  expect(field("Trip name").value).toBe("Example");
+  expect(field("First day").value).toBe("");
+  await type("First day", "2027-05-01");
+  await submit();
+  expect(add).toHaveBeenCalledExactlyOnceWith(
+    {
+      id: expect.stringMatching(/^pending:/),
+      name: "Example",
+      destination: "Porto",
+      startDate: "2027-05-01",
+      endDate: "2027-05-01",
+      notes: "Bring cash",
+      checklist: "- [ ] Passport",
+      cover: undefined,
+      reservations: [],
+    },
+    undefined,
+  );
+});
+it("adds something without a date, keeping what was typed when its type changes", async () => {
+  root = createRoot(host);
+  const close = vi.fn();
+  await act(() => root?.render(<BookingEditor trip={trip} idea close={close} />));
+  expect(field("Starts: date")).toBeNull();
+  await type("Activity", "Tile museum");
+  await type("Cost", "8");
+  const kind = (name: string) =>
+    [...host.querySelectorAll<HTMLLabelElement>(".tr-kinds label")]
+      .find(({ textContent }) => textContent === name)
+      ?.querySelector("input");
+  // A flight always has a day.
+  await act(() => kind("Flight")?.click());
+  expect(field("Departs: date").value).toBe("2026-12-01");
+  await act(() => kind("Restaurant")?.click());
+  await act(() => field("No date yet").click());
+  await submit();
+  expect(addBooking).toHaveBeenCalledWith(
+    trip.id,
+    expect.objectContaining({
+      kind: "FoodEstablishmentReservation",
+      title: "Tile museum",
+      price: 8,
+      start: undefined,
+      end: undefined,
+    }),
+    undefined,
+  );
+  expect(close).toHaveBeenCalledOnce();
+});
 it("saves the day alone when the time isn't known yet", async () => {
   await mount();
   await submit();
   expect(addBooking).toHaveBeenCalledWith(
     trip.id,
     expect.objectContaining({ start: "2026-12-01", end: undefined }),
+    undefined,
   );
 });
 it("explains a missing date and backwards times without creating bookings", async () => {
@@ -173,6 +328,7 @@ it("edits a stored booking through the store's own path, and keeps its type", as
     stay.id,
     expect.objectContaining({ title: "Casa da Aurora", start: stay.start, end: stay.end }),
     3,
+    undefined,
   );
 });
 // A form opened before the page read a newer version used to write its old values over that.
@@ -201,6 +357,8 @@ it("keeps the form open, with what was typed, when the record changed or went", 
   refusal.mockReturnValueOnce("changed");
   await submit();
   expect(alert()).toContain("This trip was changed somewhere else");
+  // No field is wrong, so none is called that.
+  expect(host.querySelector("[aria-invalid]")).toBeNull();
   expect(field("Trip name").value).toBe("Something else");
   expect(edit).not.toHaveBeenCalled();
   expect(close).not.toHaveBeenCalled();
@@ -209,6 +367,7 @@ it("keeps the form open, with what was typed, when the record changed or went", 
     trip.id,
     expect.objectContaining({ name: "Something else" }),
     3,
+    undefined,
   );
 });
 it("shows skipped counts and distinguishes capped partial scans from ordinary load failures", () => {

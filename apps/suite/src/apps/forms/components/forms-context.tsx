@@ -14,13 +14,18 @@ import type { PodSession } from "@/lib/session/pod-session";
 import { useAppSearchItems } from "@/shell/search/search-context";
 import type { FormAccess } from "../lib/data/access";
 import { type FormsLibrary, openForms } from "../lib/data/open-store";
+import { eraseExpired, hasExpired } from "../lib/data/remove";
 import type { StoredForm } from "../lib/data/store";
 import { formHref } from "../lib/form-url";
+import { hasClosedEverywhere } from "../lib/questions";
+import { countNew } from "../lib/seen";
 
 /** A form in the list. Who can answer and how many have arrive after the form itself. */
 export interface FormEntry extends StoredForm {
   access?: FormAccess | "unknown";
   answers?: number;
+  /** How many of them arrived since they were last looked at on this device. */
+  fresh?: number;
 }
 interface FormsState {
   status: "loading" | "ready" | "error";
@@ -28,6 +33,8 @@ interface FormsState {
   skipped: number;
 }
 interface FormsValue extends FormsState {
+  /** Deleted forms that can still be brought back, the last one deleted first. */
+  trash: FormEntry[];
   session: PodSession;
   /** Undefined until the person's forms folder is open. */
   library: FormsLibrary | undefined;
@@ -39,6 +46,29 @@ interface FormsValue extends FormsState {
   restore(form: FormEntry): void;
 }
 const FormsContext = createContext<FormsValue | undefined>(undefined);
+
+/**
+ * Who can answer a form. Once the last day its author chose has ended everywhere, a form that is
+ * still open is closed on the storage too: until then only the answer page turned people away.
+ */
+async function readAccess({ access, store }: FormsLibrary, { url, model }: StoredForm) {
+  try {
+    const found = await access.read(model.shape);
+    // Deleted while another tab or device was opening it, and not brought back since.
+    if (model.deleted && found.status !== "closed" && (await store.read(url)).model.deleted) {
+      await access.close(model.shape);
+      return { status: "closed" as const };
+    }
+    if (found.status !== "open" || !hasClosedEverywhere(model)) return found;
+    // When it can't be closed now, it is tried again the next time Forms opens.
+    return await access.close(model.shape).then(
+      () => ({ status: "closed" as const, was: found.audience }),
+      () => found,
+    );
+  } catch {
+    return "unknown" as const;
+  }
+}
 
 export function FormsProvider({ session, children }: { session: PodSession; children: ReactNode }) {
   const [library, setLibrary] = useState<FormsLibrary>();
@@ -78,21 +108,49 @@ export function FormsProvider({ session, children }: { session: PodSession; chil
           })),
         skipped: skipped.length,
       }));
-      for (const { url, model } of newest) {
+      for (const form of newest) {
+        const { url, model } = form;
         if (!live) return;
-        const [access, answers] = await Promise.all([
-          opened.access.read(model.shape).catch(() => "unknown" as const),
-          opened.store.count(model).catch(() => undefined),
+        const [access, arrivals] = await Promise.all([
+          readAccess(opened, form),
+          opened.store.arrivals(model).catch(() => undefined),
         ]);
         if (!live) return;
         setState((current) => ({
           ...current,
           entries: current.entries.map((entry) =>
             entry.url === url
-              ? { ...entry, access, ...(answers === undefined ? {} : { answers }) }
+              ? {
+                  ...entry,
+                  access,
+                  ...(arrivals && {
+                    answers: arrivals.length,
+                    fresh: countNew(session.webId, url, arrivals),
+                  }),
+                }
               : entry,
           ),
         }));
+      }
+      // One that can't be deleted now stays in the trash, and is tried again another time.
+      for (const form of newest) {
+        if (!live) return;
+        if (!hasExpired(form)) continue;
+        // It can't be brought back once this has begun, so it is not offered either.
+        let hidden = false;
+        const hide = () => {
+          hidden = true;
+          setState((current) => ({
+            ...current,
+            entries: current.entries.filter(({ url }) => url !== form.url),
+          }));
+        };
+        const kept = await eraseExpired(opened, form, hide).catch(() =>
+          // Some of it may be gone: it stays out of sight, and is tried again another time.
+          hidden ? undefined : form,
+        );
+        // What the person did here in the meantime is newer than a form that was only looked at.
+        if (kept && (hidden || !kept.model.deleted)) put(kept);
       }
     };
     load().catch(() => {
@@ -105,12 +163,20 @@ export function FormsProvider({ session, children }: { session: PodSession; chil
     return () => {
       live = false;
     };
-  }, [session, attempt]);
+  }, [session, attempt, put]);
+  const kept = useMemo(() => state.entries.filter(({ model }) => !model.deleted), [state.entries]);
+  const trash = useMemo(
+    () =>
+      state.entries
+        .filter(({ model }) => model.deleted)
+        .sort((a, b) => String(b.model.deleted).localeCompare(String(a.model.deleted))),
+    [state.entries],
+  );
   useAppSearchItems(
     session.webId,
     "forms",
     state.status === "ready"
-      ? state.entries.map(({ url, model, modified }) => ({
+      ? kept.map(({ url, model, modified }) => ({
           id: url,
           title: model.label ?? "Untitled form",
           body: model.description ?? "",
@@ -125,6 +191,8 @@ export function FormsProvider({ session, children }: { session: PodSession; chil
   const value = useMemo<FormsValue>(
     () => ({
       ...state,
+      entries: kept,
+      trash,
       session,
       library,
       put,
@@ -146,7 +214,7 @@ export function FormsProvider({ session, children }: { session: PodSession; chil
         put(form);
       },
     }),
-    [state, session, library, put],
+    [state, kept, trash, session, library, put],
   );
   return <FormsContext.Provider value={value}>{children}</FormsContext.Provider>;
 }

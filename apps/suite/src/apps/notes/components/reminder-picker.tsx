@@ -9,31 +9,43 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@jeswr/suite-ui";
-import { Bell, BellPlus } from "lucide-react";
+import { Bell, BellPlus, Repeat } from "lucide-react";
 import { useState } from "react";
+import { reminderCalendarFile } from "../lib/reminders/calendar-file";
 import {
   formatReminder,
   reminderChoices,
   reminderInput,
   reminderPreset,
 } from "../lib/reminders/dates";
+import { type NoteRepeat, noteRepeats, reminderShown, repeatLabels } from "../lib/reminders/repeat";
+import { downloadFile } from "../lib/ui/download";
 
 export function ReminderChip({
   value,
+  repeat,
   now = new Date(),
 }: {
   value: string | undefined;
+  repeat?: NoteRepeat | undefined;
   now?: Date;
 }) {
-  if (!value) return null;
+  const shown = reminderShown({ reminder: value, repeat }, now.getTime());
+  if (!shown) return null;
   return (
     <div className="notes-labels">
       <span
         className="notes-chip notes-reminder-chip"
-        data-overdue={Date.parse(value) <= now.getTime()}
+        data-overdue={Date.parse(shown) <= now.getTime()}
       >
         <Bell size={12} aria-hidden="true" />
-        <time dateTime={value}>{formatReminder(value, now)}</time>
+        <time dateTime={shown}>{formatReminder(shown, now)}</time>
+        {repeat && (
+          <>
+            <Repeat size={12} aria-hidden="true" />
+            <span className="sr-only">{repeatLabels[repeat]}</span>
+          </>
+        )}
       </span>
     </div>
   );
@@ -41,23 +53,31 @@ export function ReminderChip({
 
 export function ReminderPicker({
   value,
+  repeat,
+  note,
   disabled = false,
   onChange,
 }: {
   value: string | undefined;
+  repeat?: NoteRepeat | undefined;
+  /** What a calendar file made from the reminder is called. */
+  note?: { url: string; title: string; reminderId?: string | undefined };
   disabled?: boolean;
-  onChange: (reminder: string | null) => void;
+  onChange: (reminder: string | null, repeat?: NoteRepeat) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [picking, setPicking] = useState(false);
   const [input, setInput] = useState("");
+  const [often, setOften] = useState<NoteRepeat | "">("");
+  const shown = reminderShown({ reminder: value, repeat }, Date.now());
   const [now, setNow] = useState(() => new Date());
+  const upcoming = !!note && !!shown && Date.parse(shown) > now.getTime();
   const time = Date.parse(input);
   const past = Number.isFinite(time) && time <= now.getTime();
   const choose = (reminder: string | null) => {
     if (disabled) return;
     setOpen(false);
-    onChange(reminder);
+    onChange(reminder, (reminder !== null && often) || undefined);
   };
   return (
     <Popover
@@ -68,7 +88,8 @@ export function ReminderPicker({
         const opened = new Date();
         setNow(opened);
         // A date nobody chose yet starts at a time people are up, not at an empty field.
-        setInput(reminderInput(value ?? reminderPreset("tomorrow", opened).toISOString()));
+        setOften(repeat ?? "");
+        setInput(reminderInput(shown ?? reminderPreset("tomorrow", opened).toISOString()));
       }}
     >
       <PopoverTrigger asChild>
@@ -81,7 +102,12 @@ export function ReminderPicker({
         </IconButton>
       </PopoverTrigger>
       <PopoverContent className="notes-popover notes-reminder-picker" aria-label="Note reminder">
-        {value && <p>Set for {formatReminder(value, now)}</p>}
+        {shown && (
+          <p>
+            Set for {formatReminder(shown, now)}
+            {repeat && `, ${repeatLabels[repeat].toLowerCase()}`}
+          </p>
+        )}
         {reminderChoices(now).map(({ label, time: at, at: date }) => (
           <Button
             key={label}
@@ -113,6 +139,21 @@ export function ReminderPicker({
               required
             />
             {past && <p role="status">That time has passed. Pick a later one.</p>}
+            <label className="notes-reminder-repeat">
+              Repeat
+              <select
+                value={often}
+                disabled={disabled}
+                onChange={(event) => setOften(event.target.value as NoteRepeat | "")}
+              >
+                <option value="">Doesn't repeat</option>
+                {noteRepeats.map((name) => (
+                  <option key={name} value={name}>
+                    {repeatLabels[name]}
+                  </option>
+                ))}
+              </select>
+            </label>
             <Button type="submit" disabled={disabled || !Number.isFinite(time) || past}>
               Save
             </Button>
@@ -121,6 +162,25 @@ export function ReminderPicker({
         {value && (
           <Button variant="ghost" disabled={disabled} onClick={() => choose(null)}>
             Remove reminder
+          </Button>
+        )}
+        <p className="notes-reminder-hint">
+          Reminders show while Notes is open in this browser.
+          {upcoming && " Your calendar can remind you when it is closed."}
+        </p>
+        {upcoming && note && (
+          <Button
+            variant="ghost"
+            onClick={() => {
+              downloadFile(
+                "reminder.ics",
+                "text/calendar",
+                reminderCalendarFile(note, { reminder: shown as string, repeat }),
+              );
+              setOpen(false);
+            }}
+          >
+            Save for my calendar
           </Button>
         )}
       </PopoverContent>

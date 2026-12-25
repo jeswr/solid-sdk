@@ -36,6 +36,10 @@ export class Claims {
     for (const token of this.#reading.tokens)
       if (wanted.has(this.#reading.termOf(token))) this.#claimed.add(token);
   }
+  /** The question was matched from its first word to its last, so none of them is left over. */
+  all(): void {
+    this.#range(0, Number.POSITIVE_INFINITY);
+  }
   /** The answer is limited to the period that the question names. */
   period(): void {
     for (const [start, end] of this.#days) this.#range(start, end);

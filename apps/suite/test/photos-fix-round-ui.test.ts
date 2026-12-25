@@ -162,8 +162,12 @@ it("closes the viewer at once when the only photo is deleted", async () => {
   route.pathname = `/photos/p/${encodeRef(a.ref)}`;
   await mount(h(LightboxScreen));
   await click(getByRole(document.body, "button", { name: "Delete" }));
-  expect(library.moveToTrash).toHaveBeenCalledWith([a]);
   expect(route.go).toHaveBeenCalledWith("/photos", { scroll: false });
+  // The photo goes once the viewer has left it, so that it never shows as missing.
+  // Undo is there at once: Ctrl+Z used to undo the change before it until then.
+  expect(library.moveToTrash).toHaveBeenCalledExactlyOnceWith([a], expect.any(Promise));
+  await vi.mocked(library.moveToTrash as (photos: unknown, left: Promise<void>) => void).mock
+    .calls[0]?.[1];
 });
 
 it("puts the focus on the next photo after a bulk delete, and on the heading when none is left", async () => {

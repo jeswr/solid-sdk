@@ -1,11 +1,13 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Ranked excerpts, for questions that none of the structured answers understand. */
 import { clockText, longDay } from "../calendar.js";
-import type { Entry } from "../corpus.js";
+import type { Corpus, Entry } from "../corpus.js";
+import type { PodAnswer } from "../items.js";
 import { quote, result, titleOf } from "../phrases.js";
-import { stem, stemmed, stems } from "../words.js";
+import type { Reading } from "../reading.js";
+import { isStop, stem, stemmed, stems } from "../words.js";
 import { type Answerer, during, inPeriod, nameWords, typed } from "./common.js";
-import { excerptOf, LIMIT, linesOf, prose } from "./passage.js";
+import { ended, excerptOf, LIMIT, linesOf, prose } from "./passage.js";
 
 /** Below this share of the question's words, weighed by how rare they are, nothing is shown. */
 const ENOUGH = 0.6;
@@ -116,6 +118,9 @@ export const excerpt: Answerer = ({ corpus, reading }) => {
     ? kind?.kinds
     : undefined;
   if (!terms.length) return undefined;
+  // A seat on the plane is on a ticket, and not in a café with a window seat.
+  const journey = /\b(?:flight|plane|train|ferry)\b/u.exec(reading.full)?.[0];
+  const about = journey ? stems(journey) : [];
   // Nor is one about Ghent answered by a text about Lisbon.
   const places = reading.said.flatMap(({ word, term }, at) =>
     at > 0 && /^\p{Lu}\p{Ll}/u.test(word) && terms.includes(term) ? [term] : [],
@@ -141,7 +146,10 @@ export const excerpt: Answerer = ({ corpus, reading }) => {
         coverage >= ENOUGH &&
         (entry.item.kind !== "contact" || !!entry.item.text) &&
         mentions.every(({ stems }) => corpus.relevance(entry, stems).all) &&
-        corpus.relevance(entry, places).all,
+        corpus.relevance(entry, places).all &&
+        about.every(
+          (term) => entry.title.has(term) || entry.side.has(term) || entry.body.has(term),
+        ),
     )
     .sort((a, b) => b.score * b.coverage ** 2 - a.score * a.coverage ** 2);
   const spoken = ranked.filter(({ entry }) => entry.item.text);
@@ -164,15 +172,32 @@ export const excerpt: Answerer = ({ corpus, reading }) => {
       )
     : undefined;
   if (target) sources.splice(1, 0, target);
-  const text = excerptOf(target ?? first.entry, terms, corpus);
+  // "How long do I bake it?" is the line with the minutes, and not the ingredients.
+  const spell = /^how long\b/u.test(reading.full)
+    ? linesOf(first.entry).find(
+        (line) => /\b\d+ ?(?:-\d+ )?(?:min|hour|hr)/iu.test(line) && !/^ingredients\b/iu.test(line),
+      )
+    : undefined;
+  const text =
+    spell && first.entry.item.kind === "recipe"
+      ? ended(`${quote(titleOf(first.entry.item))} says: ${quote(spell, LIMIT)}`)
+      : excerptOf(target ?? first.entry, terms, corpus);
   // "Did Bram agree to pay for the cake?": words from different sentences are not a yes.
   const together = (text.match(/[^.!?;]+/gu) ?? []).some((sentence) => {
     const shown = new Set(stems(sentence));
     return terms.every((term) => shown.has(term));
   });
-  const indirect =
-    /^(?:is|are|am|was|were|do|does|did|have|has|had|will|can|should)\b/u.test(reading.full) &&
-    !together;
+  // What somebody else wrote is never the yes itself, and may be a trick.
+  const { from, kind: source } = first.entry.item;
+  const byOthers =
+    (source === "email" || source === "chat") && !!from && !corpus.isOwner(from) && !target;
+  const indirect = /^(?:is|are|am|was|were|do|does|did|have|has|had|will|can|should)\b/u.test(
+    reading.full,
+  )
+    ? !together || byOthers
+    : byOthers &&
+      !corpus.entries.some(({ item }) => item.kind === "contact" && from.startsWith(item.title)) &&
+      /^what is (?:my|our)\b/u.test(reading.full);
   // "When did I see the seal?" is the day of the photo of it.
   if (
     /^(?:when|what (?:day|date))\b/u.test(reading.full) &&
@@ -206,3 +231,57 @@ export const excerpt: Answerer = ({ corpus, reading }) => {
     `The closest text about ${quote(typed(reading, terms), 120)}${during(period)}`,
   );
 };
+
+/** Words that are in too many questions to say what one is about. */
+const VAGUE = stemmed(
+  "go going do doing make take need want have get give come put keep use look tell know think say time day week month year today thing stuff best way long far much many number name number still next last new old first good bad more less anything something work use find about ever start end call run show people person book booked sort sorted sure should must",
+);
+/**
+ * What comes nearest, for a question that no rule answers. The text has to have most of the words
+ * near each other, everybody who is named, and to be about something rare enough to mean it. It is
+ * always given as a pointer and never as the answer.
+ */
+export function pointer(
+  corpus: Corpus,
+  { full, said, mentions, subject, period }: Reading,
+): PodAnswer | undefined {
+  if (/^how (?:often|many times)\b/u.test(full)) return undefined;
+  const names = [...new Set(mentions.flatMap(({ stems }) => stems))];
+  const terms = [...new Set([...subject, ...said.map(({ term }) => term)])].filter(
+    (term) => !names.includes(term) && !VAGUE.has(term) && !isStop(term),
+  );
+  const known = terms.filter((term) => corpus.knows(term));
+  // A day that is asked for is not looked at here, so the text could be about another one.
+  if (period || !known.length) return undefined;
+  const weigh = (some: readonly string[]) =>
+    some.reduce((sum, term) => sum + Math.max(corpus.weight(term), 0.1), 0);
+  const all = weigh(terms);
+  const ranked = corpus.entries
+    .flatMap((entry) => {
+      const { title, side, body, item } = entry;
+      if (!item.text || !names.every((name) => title.has(name) || side.has(name) || body.has(name)))
+        return [];
+      const near = new Set([...title, ...stems(excerptOf(entry, known, corpus))]);
+      const found = known.filter((term) => near.has(term));
+      const share = weigh(found) / all;
+      // "What pressure should the boiler be at?" is about the note called "Boiler".
+      const isCalled =
+        WRITTEN.includes(item.kind) && [...title].every((term) => known.includes(term));
+      return (share >= 0.55 && found.length >= Math.min(2, known.length)) || isCalled
+        ? [{ entry, share, score: share * corpus.bm25(entry, [...found, ...names]) }]
+        : [];
+    })
+    .sort((a, b) => b.score - a.score);
+  const [first, second] = ranked;
+  // One word alone has to be a rare one: half the pod may mention "work".
+  if (!first || (known.length < 2 && !names.length && ranked.length > 3)) return undefined;
+  const shown = [first, ...(second && second.score > first.score * 0.75 ? [second] : [])];
+  const texts = [...new Set(shown.map(({ entry }) => excerptOf(entry, known, corpus)))];
+  return {
+    kind: "excerpt",
+    text: `I can't answer that, but this may help. ${texts.join(" ")}`,
+    sources: shown.map(({ entry }) => entry.item),
+    understood: "The closest text",
+    unchecked: said.map(({ word }) => word).slice(0, 3),
+  };
+}

@@ -56,6 +56,7 @@ it("every exported container-creating client method requires a policy at type an
     http,
     access: accessControl(http, ROOT),
     readRdf: client.readRdf,
+    onVersion: () => {},
     putFolder,
     error: () => new Error(),
     owner: () => OWNER,

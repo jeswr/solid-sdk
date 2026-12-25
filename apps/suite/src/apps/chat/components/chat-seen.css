@@ -1,0 +1,47 @@
+/* AUTHORED-BY Claude Opus 5.6 */
+/* Ticks sit at the end of a line of small text and take its colour until everyone has read it. */
+.chat-ticks {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  vertical-align: -2px;
+  color: var(--foreground-muted);
+}
+.chat-ticks[data-seen] {
+  color: var(--primary);
+}
+.chat-seen {
+  display: grid;
+  gap: var(--space-4);
+}
+.chat-seen h3 {
+  margin: 0 0 var(--space-1);
+  font-size: var(--text-sm);
+  line-height: var(--lh-sm);
+  font-weight: 600;
+}
+.chat-seen ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.chat-seen li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  min-height: 40px;
+}
+.chat-seen-name {
+  flex: 1 1 8rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.chat-seen-time,
+.chat-seen p,
+.chat-seen-none {
+  margin: 0;
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+  line-height: var(--lh-sm);
+}

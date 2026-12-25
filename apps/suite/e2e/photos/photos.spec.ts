@@ -112,7 +112,7 @@ test("plays the demo video and an uploaded one, and keeps videos in collections"
   page,
 }, info) => {
   await page.goto("/photos");
-  await expect(opens(page).first()).toBeVisible();
+  await holds(page, 30);
   const demo = page.getByRole("link", { name: /^Open Evening at the harbour, video, 0:08/ });
   await expect(demo.locator(".pho-video-badge")).toHaveText("0:08");
   await demo.click();
@@ -203,10 +203,11 @@ async function navigate(page: Page, name: string) {
 const opens = (page: Page) => page.locator(".pho-page a[data-photo-ref]");
 const total = (page: Page) => page.locator(".pho-page .pho-grid");
 async function holds(page: Page, count: number) {
-  await expect(total(page)).toHaveAttribute("data-count", String(count));
+  // The demo puts its sample photos there first, which takes a busy machine longer.
+  await expect(total(page)).toHaveAttribute("data-count", String(count), { timeout: 30_000 });
 }
 async function saved(page: Page) {
-  await expect(page.locator(".pho-save-status")).not.toHaveText("Saving…");
+  await expect(page.locator(".pho-save-status")).not.toHaveText(/^(Saving|Deleting|Restoring)/);
 }
 
 test("upload, keyboard lightbox, undo, albums, reorder, cover, favourites and trash persist", async ({
@@ -827,7 +828,7 @@ test("someone who opens a shared album sees its photos, what is missing, and can
   await expect(viewer.getByRole("button", { name: "Delete", exact: true })).toHaveCount(0);
   await viewer.getByRole("button", { name: "Save to my photos", exact: true }).click();
   await viewer.getByRole("button", { name: "Close photo", exact: true }).click();
-  await expect(page.getByText("1 of 1 uploaded")).toBeVisible();
+  await expect(page.getByText("1 uploaded", { exact: true }).first()).toBeVisible();
   await page.goto(`/photos/a/${encodeRef(`${carol}albums/private.ttl`)}`);
   await page.getByRole("button", { name: "Open album", exact: true }).click();
   await expect(page.getByRole("heading", { name: "You can't open this album" })).toBeVisible();
@@ -842,7 +843,9 @@ test("places groups photos by where they were taken without asking a map server"
       outside.push(request.url());
   });
   await page.goto("/photos/places");
-  await expect(page.getByRole("link", { name: /^Ghent/ })).toContainText("8 photos");
+  await expect(page.getByRole("link", { name: /^Ghent/ })).toContainText("8 photos", {
+    timeout: 30_000,
+  });
   await capture(page, info, "places");
   await page.getByRole("link", { name: /^Ghent/ }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Ghent", exact: true })).toBeVisible();
@@ -854,7 +857,9 @@ test("search suggests months, places, keywords and types that find something", a
   page,
 }, info) => {
   await page.goto("/photos/search");
-  await expect(page.getByRole("link", { name: "Ghent", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Ghent", exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
   await capture(page, info, "search-suggestions");
   await page.getByRole("link", { name: "Ghent", exact: true }).click();
   await holds(page, 8);

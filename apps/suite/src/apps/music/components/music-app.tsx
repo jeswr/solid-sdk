@@ -16,7 +16,9 @@ import {
   Toaster,
 } from "@jeswr/suite-ui";
 import {
+  CloudOff,
   Disc3,
+  Download,
   Heart,
   History,
   House,
@@ -31,11 +33,14 @@ import type { ReactNode } from "react";
 import { useRoutePathname } from "@/lib/route-params";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
+import { DOWNLOADED } from "../lib/collections";
 import { playlistHref } from "../lib/navigation";
 import { smartId } from "../lib/smart/saved";
+import { DownloadsProvider } from "../state/downloads-context";
 import { MusicProvider, useMusic } from "../state/music-context";
 import { PlayerProvider } from "../state/player-context";
-import { AddMenu } from "./add-files";
+import { useMusicSearchItems } from "../state/use-search-items";
+import { AddingStatus, AddMenu, AddMusicProvider } from "./add-files";
 import { MusicPlayer } from "./player";
 import { CreatePlaylist } from "./playlist-dialogs";
 
@@ -51,6 +56,9 @@ const navigation = [
 function Sidebar() {
   const pathname = useRoutePathname();
   const music = useMusic();
+  const downloaded = music.snapshot?.downloaded?.size
+    ? playlistHref(smartId(music.storage, DOWNLOADED))
+    : undefined;
   const lists = [
     ...(music.snapshot?.playlists ?? []).map(({ id, name }) => ({ id, name, Icon: ListMusic })),
     ...(music.snapshot?.smart?.playlists ?? []).map(({ id, name }) => ({
@@ -74,6 +82,15 @@ function Sidebar() {
             </Link>
           </li>
         ))}
+        {downloaded && (
+          <li>
+            <Link href={downloaded} aria-current={pathname === downloaded ? "page" : undefined}>
+              <Download size={18} aria-hidden="true" />
+              Downloaded
+              <span className="mus-nav-count">{music.snapshot?.downloaded?.size}</span>
+            </Link>
+          </li>
+        )}
       </ul>
       <div className="mus-sidebar-heading">
         <h2>Your playlists</h2>
@@ -138,15 +155,30 @@ function Settings() {
 function Chrome({ children }: { children: ReactNode }) {
   const pathname = useRoutePathname();
   const music = useMusic();
+  useMusicSearchItems();
   return (
     <AppFrame
       app="music"
       flush
       sidebar={<Sidebar />}
-      search={{ placeholder: "Search in Music", action: "/music/search", scopeLabel: "in Music" }}
+      search={{
+        placeholder: "Search in Music",
+        action: "/music/search",
+        scopeLabel: "in Music",
+        suggest: true,
+      }}
     >
       <div className="mus-frame-body">
         <div className="mus-content">
+          <AddingStatus />
+          {music.snapshot?.offline && (
+            <p role="status" className="mus-offline">
+              <CloudOff size={16} aria-hidden="true" />
+              {music.snapshot.downloaded?.size
+                ? "No connection. Your downloaded songs still play."
+                : "No connection. Download songs to play them offline."}
+            </p>
+          )}
           {children}
           <p role="status" aria-live="polite" className={music.saving ? "mus-save" : "mus-sr-only"}>
             {music.saving ? "Saving…" : music.notice}
@@ -187,14 +219,18 @@ function SessionGate({ children }: { children: ReactNode }) {
       </div>
     );
   return (
-    <MusicProvider
+    <DownloadsProvider
       key={`${state.session.webId}-${state.session.storageUrl}`}
       session={state.session}
     >
-      <PlayerProvider session={state.session}>
-        <Chrome>{children}</Chrome>
-      </PlayerProvider>
-    </MusicProvider>
+      <MusicProvider session={state.session}>
+        <PlayerProvider session={state.session}>
+          <AddMusicProvider>
+            <Chrome>{children}</Chrome>
+          </AddMusicProvider>
+        </PlayerProvider>
+      </MusicProvider>
+    </DownloadsProvider>
   );
 }
 export function MusicApp({ children }: { children: ReactNode }) {

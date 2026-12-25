@@ -19,6 +19,7 @@ import { assertIncomeKept, withIncomeStated } from "./budget";
 import { type MoneyClient, storeOf } from "./container";
 import { allTransactions, bulkCategorise, documentOf } from "./ledger";
 import { reconcileMutation } from "./mutations";
+import type { MovedTransaction } from "./refiled";
 export async function loadCategories(client: MoneyClient) {
   try {
     const result = await fetchRdf(storeOf(client).resolve("categories.ttl"), {
@@ -152,7 +153,12 @@ export async function assertCategoryMovable(client: MoneyClient, id: string) {
   }
   return affected;
 }
-export async function deleteCategory(client: MoneyClient, id: string, replacement?: string) {
+export async function deleteCategory(
+  client: MoneyClient,
+  id: string,
+  replacement?: string,
+  moving?: (moved: MovedTransaction) => void,
+) {
   const loaded = await storeOf(client).read("categories.ttl");
   const categories = loaded.document.categories();
   await reconcileMutation(
@@ -179,6 +185,7 @@ export async function deleteCategory(client: MoneyClient, id: string, replacemen
           affected.map((row) => row.id),
           replacement,
           id,
+          moving,
         );
       await writeCategories(client, loaded, withIncomeStated(categories, next));
     },

@@ -67,10 +67,7 @@ test("the list downloads as a table, and goes back in as duplicates", async ({ p
     buffer: Buffer.from(text),
   });
   await page.getByRole("button", { name: "Continue", exact: true }).click();
-  await expect(page.getByRole("combobox", { name: "Rows to import", exact: true })).toHaveText(
-    "Only Current account",
-  );
-  await page.getByRole("button", { name: "Preview transactions", exact: true }).click();
+  await expect(page.getByText(/only the rows of Current account\./)).toBeVisible();
   await expect(page.getByText(/^0 of \d+ transactions selected/)).toBeVisible();
 });
 

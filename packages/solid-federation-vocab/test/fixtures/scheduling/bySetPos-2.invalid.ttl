@@ -1,0 +1,6 @@
+# expect: https://jeswr.org/ns/sectors/scheduling#bySetPos
+# AUTHORED-BY Claude Opus 5.6
+@prefix ex: <https://example.org/scheduling/> .
+@prefix sched: <https://jeswr.org/ns/sectors/scheduling#> .
+
+ex:rule a sched:RecurrenceRule ; sched:frequency "MONTHLY" ; sched:bySetPos -2 .

@@ -8,6 +8,13 @@ export const SORTS: Record<RecipeSort, string> = {
   quickest: "Quickest first",
   rating: "Highest rated",
 };
+/** Minutes, as in "ready in". */
+export const TIMES: Record<number, string> = {
+  15: "15 min or less",
+  30: "30 min or less",
+  45: "45 min or less",
+  60: "1 hour or less",
+};
 export interface RecipesRoute extends RecipeFilter {
   view: "box" | "plan" | "shopping";
   /** The open recipe or, on the shopping list, the one recipe it is for. */
@@ -27,6 +34,7 @@ export const HOME: RecipesRoute = {
   cuisine: "",
   tag: "",
   favourites: false,
+  within: 0,
   sort: "newest",
 };
 
@@ -59,11 +67,12 @@ export function parseRoute(params: Pick<URLSearchParams, "get">): RecipesRoute {
     cuisine: get("cuisine"),
     tag: get("tag"),
     favourites: get("favourites") === "1",
+    within: Object.hasOwn(TIMES, get("time")) ? Number(get("time")) : HOME.within,
     sort: Object.hasOwn(SORTS, sort) ? (sort as RecipeSort) : HOME.sort,
   };
 }
 /** The address of a route within the app, leaving out everything at its usual value. */
-export function routeHref(route: RecipesRoute): string {
+export function routeHref(route: RecipesRoute, path = "/recipes"): string {
   const params = new URLSearchParams();
   const set = (key: string, value: string | undefined | false) => {
     if (value) params.set(key, value);
@@ -79,6 +88,7 @@ export function routeHref(route: RecipesRoute): string {
   set("cuisine", route.cuisine);
   set("tag", route.tag);
   set("favourites", route.favourites && "1");
+  set("time", route.within > 0 && String(route.within));
   set("sort", route.sort !== HOME.sort && route.sort);
-  return `/recipes${params.size ? `?${params}` : ""}`;
+  return `${path}${params.size ? `?${params}` : ""}`;
 }

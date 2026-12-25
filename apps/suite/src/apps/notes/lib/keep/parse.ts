@@ -19,9 +19,9 @@ function requireValue(condition: unknown): asserts condition {
   if (!condition) throw new KeepImportError("INVALID_KEEP_NOTE");
 }
 
-function record(value: unknown, keys: readonly string[]): Record<string, unknown> {
+/** Google adds fields over the years; those this reader doesn't know take nothing away. */
+function record(value: unknown): Record<string, unknown> {
   requireValue(typeof value === "object" && value !== null && !Array.isArray(value));
-  requireValue(Object.keys(value).every((key) => keys.includes(key)));
   return value as Record<string, unknown>;
 }
 
@@ -58,7 +58,7 @@ function labels(value: unknown): string[] {
   const seen = new Set<string>();
   const result: string[] = [];
   for (const entry of array(value)) {
-    const label = text(record(entry, ["name"]).name).trim();
+    const label = text(record(entry).name).trim();
     const key = label.toLowerCase();
     if (!seen.has(key)) {
       seen.add(key);
@@ -71,7 +71,9 @@ function labels(value: unknown): string[] {
 function links(value: unknown, warnings: KeepImportWarning[]): KeepWebLink[] {
   const result: KeepWebLink[] = [];
   for (const entry of array(value)) {
-    const annotation = record(entry, ["url", "title", "description", "source"]);
+    const annotation = record(entry);
+    // A preview of something in Google (a mail, a sheet) can come without an address.
+    if (annotation.url === undefined) continue;
     const url = text(annotation.url);
     const metadata: Omit<KeepWebLink, "url"> = {
       ...("title" in annotation ? { title: text(annotation.title) } : {}),
@@ -96,7 +98,7 @@ function links(value: unknown, warnings: KeepImportWarning[]): KeepWebLink[] {
 
 function attachments(value: unknown): KeepAttachment[] {
   return array(value).map((entry) => {
-    const attachment = record(entry, ["filePath", "mimetype"]);
+    const attachment = record(entry);
     const filePath = text(attachment.filePath);
     const mimetype = text(attachment.mimetype);
     if (
@@ -115,21 +117,7 @@ function attachments(value: unknown): KeepAttachment[] {
 /** Parse one bounded, serialized Takeout note; HTML is never used as a fallback. */
 export function parseKeepNote(json: string): KeepParseResult {
   requireValue(typeof json === "string");
-  const note = record(decodeKeepJson(json), [
-    "title",
-    "textContent",
-    "textContentHtml",
-    "listContent",
-    "labels",
-    "isPinned",
-    "isArchived",
-    "isTrashed",
-    "color",
-    "createdTimestampUsec",
-    "userEditedTimestampUsec",
-    "annotations",
-    "attachments",
-  ]);
+  const note = record(decodeKeepJson(json));
   // decodeKeepJson has already bounded listContent and labels before JSON.parse.
   const warnings: KeepImportWarning[] = [];
   if ("textContentHtml" in note) text(note.textContentHtml);
@@ -139,7 +127,7 @@ export function parseKeepNote(json: string): KeepParseResult {
     body = {
       kind: "checklist",
       items: array(note.listContent).map((entry) => {
-        const item = record(entry, ["text", "isChecked"]);
+        const item = record(entry);
         return { text: text(item.text), checked: flag(item.isChecked) };
       }),
     };
@@ -177,7 +165,7 @@ export function parseKeepBatch(files: readonly KeepNoteFile[]): KeepBatchResult[
   return Array.from({ length: files.length }, (_, index): KeepBatchResult => {
     let fileName: string | undefined;
     try {
-      const file = record(files[index], ["fileName", "json"]);
+      const file = record(files[index]);
       requireValue(
         typeof file.fileName === "string" && file.fileName.length <= MAX_KEEP_FILE_NAME_LENGTH,
       );

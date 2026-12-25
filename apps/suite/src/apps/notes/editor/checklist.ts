@@ -142,9 +142,57 @@ export function allTicked(item: Node): boolean {
   return ticked;
 }
 
-function foldTicked(root: HTMLElement) {
+function foldTicked(root: HTMLElement, keep: (item: HTMLElement) => boolean = () => false) {
   for (const item of root.querySelectorAll<HTMLElement>('li[data-checked="true"]'))
-    if (!item.querySelector('li[data-checked="false"]')) item.dataset.folded = "true";
+    if (!item.querySelector('li[data-checked="false"]') && !keep(item))
+      item.dataset.folded = "true";
+}
+
+/** How long after the last tick, touch or key the ticked items move out of the way. */
+export const FOLD_AFTER = 3000;
+
+/**
+ * Fold what was just ticked once the person has paused, so that a list used in a shop gets
+ * shorter while nothing moves under a finger that is still ticking.
+ */
+function foldAfterPause(view: EditorView) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let held = false;
+  const page = view.dom.ownerDocument;
+  const fold = () => {
+    if (held || tickedKey.getState(view.state)?.shown) return;
+    const { node } = view.domAtPos(view.state.selection.from);
+    foldTicked(
+      view.dom,
+      // Never take away the item that is being typed in or that the keyboard is on.
+      (item) => (view.hasFocus() && item.contains(node)) || !!item.querySelector(":focus-visible"),
+    );
+  };
+  const wait = () => {
+    clearTimeout(timer);
+    timer = setTimeout(fold, FOLD_AFTER);
+  };
+  const press = () => {
+    held = true;
+  };
+  const release = () => {
+    if (held) wait();
+    held = false;
+  };
+  view.dom.addEventListener("pointerdown", press);
+  view.dom.addEventListener("keydown", wait);
+  page.addEventListener("pointerup", release);
+  page.addEventListener("pointercancel", release);
+  return {
+    wait,
+    stop() {
+      clearTimeout(timer);
+      view.dom.removeEventListener("pointerdown", press);
+      view.dom.removeEventListener("keydown", wait);
+      page.removeEventListener("pointerup", release);
+      page.removeEventListener("pointercancel", release);
+    },
+  };
 }
 
 /** Bring the folded items around `pos` back into view. False when there are none. */
@@ -284,6 +332,19 @@ export const NotesTaskItem = TaskItem.extend({
         startDrag(editor, event, dom, pos);
       });
       dom.append(handle);
+      // The shared item puts the caret in the text at each tick, which opens a phone's keyboard
+      // over the list and takes the box away from the keyboard. Here a tick is only a tick.
+      dom.addEventListener(
+        "change",
+        (event) => {
+          const box = event.target as HTMLInputElement;
+          const pos = getPos();
+          if (box.closest("li") !== dom || !editor.isEditable || pos === undefined) return;
+          event.stopPropagation();
+          editor.view.dispatch(editor.state.tr.setNodeAttribute(pos, "checked", box.checked));
+        },
+        true,
+      );
       return {
         ...view,
         update: (node: Node, ...rest: unknown[]) => {
@@ -329,7 +390,7 @@ function tickedCounts(doc: Node, shown: boolean, toggle: (view: EditorView) => v
 
 /**
  * Folds ticked items into a count under their list, and moves the item at the caret from the
- * keyboard. Items ticked while the note is open stay in view until the list is folded again.
+ * keyboard. Items ticked while the note is open stay in view for a moment, then fold too.
  */
 export const ChecklistTools = Extension.create<{
   shown: () => boolean;
@@ -381,11 +442,16 @@ export const ChecklistTools = Extension.create<{
       new Plugin({
         key: tickedKey,
         // Whatever else puts the caret or its text in a folded item shows that item.
-        view: () => ({
-          update: (view, before) => {
-            if (view.hasFocus() && caretChanged(view.state, before)) showCaret(view);
-          },
-        }),
+        view: (view) => {
+          const pause = foldAfterPause(view);
+          return {
+            update: (view, before) => {
+              if (view.hasFocus() && caretChanged(view.state, before)) showCaret(view);
+              if (view.state.doc !== before.doc) pause.wait();
+            },
+            destroy: pause.stop,
+          };
+        },
         state: {
           init: (_, state) => {
             const shown = options.shown();

@@ -244,6 +244,7 @@ it.each([
         run: async () => ({
           skipped: [
             { label: DOCX_FORMATTING_WARNING, count: 1 },
+            { label: "Tracked changes accepted", count: 3, kept: true as const },
             ...(skipped ? [{ label: "Footnotes", count: 2 }] : []),
           ],
           done,
@@ -266,6 +267,9 @@ it.each([
   const dialog = document.querySelector('[role="dialog"]') as HTMLElement;
   if (skipped) expect(dialog.textContent).toContain("Footnotes (2) weren't imported");
   else expect(dialog.textContent).not.toContain("weren't imported");
+  // Content that arrived in another form is listed, but not as something lost.
+  expect(dialog.textContent).toContain("Tracked changes accepted (3)");
+  expect(dialog.textContent).not.toContain("Tracked changes accepted (3) weren't");
   expect(done).not.toHaveBeenCalled();
   await act(async () =>
     [...document.querySelectorAll("button")]

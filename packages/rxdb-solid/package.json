@@ -1,6 +1,7 @@
 {
   "name": "@jeswr/rxdb-solid",
   "version": "0.1.0",
+  "securityCritical": true,
   "description": "An RxDB replication plugin that syncs an RxDB collection to/from a Solid pod — one pod resource per document via an injectable authenticated fetch. JSON-default storage with an optional injectable toRdf/fromRdf Linked-Data seam, checkpoint-based incremental pull, tombstone soft-deletes, conflict resolution delegated to RxDB's conflictHandler, a fail-closed scope guard and key sanitisation.",
   "type": "module",
   "license": "MIT",

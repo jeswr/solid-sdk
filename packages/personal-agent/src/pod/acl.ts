@@ -11,9 +11,15 @@
  * scope-guarded {@link putResource}.
  */
 import { buildOwnerOnlyAclTurtle, discoverWacAcl } from "@jeswr/agentic-legacy-bridge";
+import { parseRdf } from "@jeswr/fetch-rdf";
+import { DataFactory, type Quad, Writer } from "n3";
 import type { PodFetch } from "../config.js";
 import { isSafeContainer } from "../config.js";
+import { RDF_TYPE } from "../vocab.js";
 import { putResource, throwIfNotWritten } from "./write.js";
+
+const { namedNode } = DataFactory;
+const ACL = "http://www.w3.org/ns/auth/acl#";
 
 /** Legacy CSS URL convention. Never use this as proof of an ACL association.
  * @deprecated Discover the container's ACL with discoverWacAcl instead. */
@@ -37,7 +43,39 @@ export async function writeOwnerOnlyAcl(
   }
   // buildOwnerOnlyAclTurtle re-validates BOTH inputs and throws before building a
   // single quad if either is not a canonical, injection-safe IRI.
-  const turtle = await buildOwnerOnlyAclTurtle(container, ownerWebId);
+  await putContainerAcl(fetchFn, container, await buildOwnerOnlyAclTurtle(container, ownerWebId));
+}
+
+/**
+ * Shut everyone but the owner out of `container` without vouching for what it already holds.
+ * The document gives the owner the same access as {@link writeOwnerOnlyAcl}, plus one grant of
+ * Write that names nobody. That grant lets nobody in, and `write-access.ts` refuses a document
+ * that has one, so nothing in the container is trusted until writeOwnerOnlyAcl replaces it.
+ */
+export async function writeUntrustedOwnerOnlyAcl(
+  fetchFn: PodFetch,
+  container: string,
+  ownerWebId: string,
+): Promise<void> {
+  const ownerOnly = await buildOwnerOnlyAclTurtle(container, ownerWebId);
+  const base = `${container}.acl`;
+  const writer = new Writer({ format: "text/turtle", prefixes: { acl: ACL } });
+  writer.addQuads([...(await parseRdf(ownerOnly, "text/turtle", { baseIRI: base }))] as Quad[]);
+  const nobody = namedNode(`${base}#contents-not-checked`);
+  writer.addQuad(nobody, namedNode(RDF_TYPE), namedNode(`${ACL}Authorization`));
+  writer.addQuad(nobody, namedNode(`${ACL}accessTo`), namedNode(container));
+  writer.addQuad(nobody, namedNode(`${ACL}mode`), namedNode(`${ACL}Write`));
+  const turtle = await new Promise<string>((resolve, reject) => {
+    writer.end((error, result) => (error ? reject(error) : resolve(result)));
+  });
+  await putContainerAcl(fetchFn, container, turtle);
+}
+
+async function putContainerAcl(
+  fetchFn: PodFetch,
+  container: string,
+  turtle: string,
+): Promise<void> {
   const aclUrl = await discoverWacAcl(fetchFn, container);
   const res = await putResource(fetchFn, aclUrl, turtle, {
     contentType: "text/turtle",

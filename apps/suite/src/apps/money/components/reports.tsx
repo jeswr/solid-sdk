@@ -32,7 +32,7 @@ import { useIncompleteFigures, useMoney } from "../state/money-context";
 import { CategoryIcon, categoryLook } from "./category-look";
 import { MonthBars } from "./charts";
 import { saveCsv } from "./download";
-import { dateText } from "./format";
+import { dateText, recordsStartText } from "./format";
 import { Amount, amountText } from "./money-forms";
 import { focusMoneyHeading, IncompleteNotice, SkippedNotice } from "./money-states";
 import { WorthPanel } from "./overview";
@@ -178,9 +178,7 @@ function ReportBody({
       </p>
       {report.since && report.recorded !== "all" && (
         <p className="mon-hint mon-report-period">
-          {report.recorded === "none"
-            ? `Money has no records from ${versus}. They start on ${dateText(report.since)}.`
-            : `Money's records start on ${dateText(report.since)}, partway through ${versus}.`}
+          {recordsStartText(report.recorded, report.since, versus)}
         </p>
       )}
       <SkippedNotice count={report.skipped} currency={currency} period="in this period" />

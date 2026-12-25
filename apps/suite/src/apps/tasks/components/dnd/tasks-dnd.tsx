@@ -21,7 +21,6 @@ import {
 } from "@dnd-kit/core";
 import { sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import { getEventCoordinates, isKeyboardEvent } from "@dnd-kit/utilities";
-import { toast } from "@jeswr/suite-ui";
 import { GripVertical } from "lucide-react";
 import {
   createContext,
@@ -52,6 +51,8 @@ import type { TaskView } from "../../lib/views/types";
 import { announceRetries, applyDropPlan, replanner } from "../../state/drop-actions";
 import { useTasksPreferences } from "../../state/preferences";
 import { useTasks } from "../../state/tasks-context";
+import { undoDrop } from "../../state/undo-move";
+import { undoToast } from "../../state/view-actions";
 import "./dnd.css";
 
 /** Data carried by every draggable task row or card. */
@@ -347,10 +348,11 @@ export function TasksDnd({ children }: { children: ReactNode }) {
               dropMessage(task, plan, tasks.cache.getSnapshot().views, names, manual, flat),
             announce: setStatus,
           });
+          const undo = undoDrop(next, tasks);
           void applyDropPlan(next, tasks, replan, retried).then((written) => {
             setStatus(written ? message : failedMessage(task));
             const moved = written && moveToast(next, names);
-            if (moved) toast.success(moved);
+            if (moved && undo) undoToast(moved, [undo]);
           });
         }}
       >

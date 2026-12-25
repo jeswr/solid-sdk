@@ -26,6 +26,8 @@ export interface ZipJob {
   readonly error?: string;
   /** Files left out because they could not be read. */
   readonly skipped?: number;
+  /** Documents of other apps that the folders show, which are not in the archive. */
+  readonly documents?: number;
 }
 
 interface Running {
@@ -109,9 +111,22 @@ export async function startZipDownload(
       if (!claimed)
         throw new ZipRefusedError("Another download is being saved. Try again when it finishes.");
     }
-    const entries = await planZip(client, items, { signal, ...limits });
+    let documents = 0;
+    const entries = await planZip(client, items, {
+      signal,
+      ...limits,
+      onDocument: () => {
+        documents += 1;
+      },
+    });
     if (native && entries.some((entry) => entry.url !== undefined && !own(entry.url)))
       throw new ZipRefusedError(FOREIGN);
+    if (entries.length === 0 && documents > 0)
+      throw new ZipRefusedError(
+        documents === 1
+          ? "There's only a document in here. Download it from its own app."
+          : "There are only documents in here. Download them from their own apps.",
+      );
     const total = entries.filter((entry) => entry.url !== undefined).length;
     patch(id, { status: "zipping", total });
     const { blob, failed } = await buildZip(client, entries, {
@@ -125,7 +140,11 @@ export async function startZipDownload(
     patch(
       id,
       saved
-        ? { status: "done", ...(failed.length ? { skipped: failed.length } : {}) }
+        ? {
+            status: "done",
+            ...(failed.length ? { skipped: failed.length } : {}),
+            ...(documents ? { documents } : {}),
+          }
         : { status: "cancelled" },
     );
   } catch (error) {

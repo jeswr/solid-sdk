@@ -392,3 +392,18 @@ describe('pim:Storage built-in resolution', () => {
     expect(fetched).toEqual([WEBID, WEBID, `${origin}/settings/publicTypeIndex.ttl`]);
   });
 });
+
+it('ignores a registration whose subject is a blank node', () => {
+  const index = `
+    @prefix solid: <http://www.w3.org/ns/solid/terms#> .
+    [] solid:forClass <${FINANCE}> ; solid:instanceContainer <https://alice.pod.example/hidden/> .
+    <#named> solid:forClass <${FINANCE}> ; solid:instanceContainer <https://alice.pod.example/finance/> .`;
+  expect(
+    parseTargetsForClass(
+      'https://alice.pod.example/settings/publicTypeIndex.ttl',
+      index,
+      FINANCE,
+      new Set(['https://alice.pod.example']),
+    ),
+  ).toEqual([{ url: 'https://alice.pod.example/finance/', kind: 'container' }]);
+});
