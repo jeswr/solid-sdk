@@ -262,6 +262,7 @@ describe.sequential("real CSS 7.2 migration security", () => {
       ...account.side,
       root,
       http: createPodHttp({ root, fetch: account.fetch, allowInsecureLoopback: true }),
+      publicHttp: createPodHttp({ root, fetch: boundedFetch, allowInsecureLoopback: true }),
     };
   }
 
