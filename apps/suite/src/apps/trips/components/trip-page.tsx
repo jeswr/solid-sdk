@@ -29,7 +29,7 @@ import { useNeedsConnection } from "@/shell/sync/requires-online";
 import { readView, viewHref, viewLabels } from "../lib/address";
 import { tripEntries } from "../lib/calendar-entries";
 import { countdown, localDay } from "../lib/when";
-import { useReadOnly, useTrips } from "../state/trips-context";
+import { usePodAway, useReadOnly, useTrips } from "../state/trips-context";
 import { BookingActions, Unverified } from "./booking-actions";
 import { Itinerary } from "./itinerary";
 import { offerUndo } from "./offer-undo";
@@ -69,9 +69,10 @@ export function TripPage({
   // Access is changed on what the pod holds, so a change on its way there goes first.
   const busy = saving > 0 || trip.id.startsWith("pending:");
   const connection = useReadOnly();
+  const pod = usePodAway();
   const share = {
-    disabled: busy || connection.disabled,
-    title: connection.disabled ? connection.reason : undefined,
+    disabled: busy || pod.disabled,
+    title: pod.disabled ? pod.reason : undefined,
   };
   const back = readView(trip.archived ? "archive" : trip.endDate < today ? "past" : null);
   return (

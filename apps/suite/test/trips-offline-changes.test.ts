@@ -1,0 +1,395 @@
+// AUTHORED-BY Claude Opus 5.6
+import type { Reservation, Trip } from "@jeswr/solid-trips";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  aboutOf,
+  addressed,
+  apply,
+  differences,
+  keptChanges,
+  offlineStore,
+  over,
+  queued,
+  type Records,
+  replay,
+  savedElsewhere,
+  send,
+  standing,
+} from "../src/apps/trips/lib/data/offline-changes";
+import { addItems, readWords, tickItem } from "../src/apps/trips/lib/packing";
+import { createTripsState } from "../src/apps/trips/state/trips-state";
+import { dinner, lisbon, stay, tripsPod } from "./trips-pod";
+
+const ROOT = "https://ana.example/";
+const at = (name: string) => `${ROOT}trips/${name}.ttl#it`;
+const lunch: Reservation = {
+  id: `${ROOT}trips/reservations/lunch.ttl#it`,
+  kind: "FoodEstablishmentReservation",
+  title: "Lunch",
+  origin: "manual",
+};
+const porto: Trip = {
+  id: at("porto"),
+  name: "Porto",
+  startDate: "2027-01-01",
+  endDate: "2027-01-03",
+  notes: "Bring cash",
+  checklist: "- [ ] Passport\n- [x] Charger",
+  reservations: [lunch.id],
+};
+const base: Records = { trips: [porto], reservations: [lunch] };
+const withTrip = (patch: Partial<Trip>, records = base): Records => ({
+  ...records,
+  trips: records.trips.map((trip) => (trip.id === porto.id ? { ...trip, ...patch } : trip)),
+});
+const device = () => localStorage;
+const never = new AbortController().signal;
+const memory = new Map<string, string>();
+vi.stubGlobal("localStorage", {
+  getItem: (key: string) => memory.get(key) ?? null,
+  setItem: (key: string, value: string) => void memory.set(key, value),
+  removeItem: (key: string) => void memory.delete(key),
+});
+beforeEach(() => memory.clear());
+
+describe("what the person changed", () => {
+  it("is nothing between the same records, or where only their versions differ", () => {
+    expect(differences(base, withTrip({ etag: "2", modified: "later", destination: "" }))).toEqual(
+      [],
+    );
+  });
+  it("is the fields that differ, with the dates as one", () => {
+    const now = withTrip({
+      name: "Oporto",
+      endDate: "2027-01-05",
+      notes: undefined,
+      archived: true,
+    });
+    expect(differences(base, now)).toEqual([
+      { kind: "field", id: porto.id, field: "name", from: "Porto", to: "Oporto" },
+      {
+        kind: "field",
+        id: porto.id,
+        field: "dates",
+        from: "2027-01-01 2027-01-03",
+        to: "2027-01-01 2027-01-05",
+      },
+      { kind: "field", id: porto.id, field: "archived", from: undefined, to: true },
+      { kind: "field", id: porto.id, field: "notes", from: "Bring cash", to: undefined },
+    ]);
+  });
+  it("is each item added, removed or ticked on the packing list", () => {
+    const now = withTrip({ checklist: "- [x] Passport\n- [ ] Socks\n- [ ] Socks" });
+    expect(differences(base, now)).toMatchObject([
+      { kind: "tick", text: "Passport", nth: 0, done: true },
+      { kind: "unpack", text: "Charger", nth: 0 },
+      { kind: "pack", text: "Socks", nth: 0 },
+      { kind: "pack", text: "Socks", nth: 1 },
+    ]);
+  });
+  it("is trips and bookings added, changed, taken off and deleted", () => {
+    const tea = { ...lunch, id: `${ROOT}trips/reservations/tea.ttl#it`, title: "Tea" };
+    const now: Records = {
+      trips: [{ ...porto, id: at("faro"), name: "Faro", reservations: [tea.id, lunch.id] }],
+      reservations: [{ ...lunch, title: "Brunch" }, tea],
+    };
+    expect(
+      differences(base, now).map(({ kind, id, ...op }) => [kind, id, "create" in op && op.create]),
+    ).toEqual([
+      ["new trip", at("faro"), false],
+      ["booking", lunch.id, false],
+      ["put", at("faro"), true],
+      ["put", at("faro"), false],
+      ["delete trip", porto.id, false],
+    ]);
+    expect(differences(base, withTrip({ reservations: [] }))).toMatchObject([
+      { kind: "take off", id: porto.id, item: lunch },
+    ]);
+  });
+  it("gives the person's version when made to the trips as last read, once or twice", () => {
+    const tea = { ...lunch, id: `${ROOT}trips/reservations/tea.ttl#it`, title: "Tea" };
+    const now: Records = {
+      trips: [
+        {
+          ...porto,
+          name: "Oporto",
+          notes: "Card",
+          checklist: "- [x] Passport",
+          reservations: [tea.id],
+        },
+        { ...porto, id: at("faro"), name: "Faro", reservations: [] },
+      ],
+      reservations: [{ ...lunch, title: "Brunch" }, tea],
+    };
+    const ops = differences(base, now);
+    const once = ops.reduce(apply, base);
+    expect(differences(once, now)).toEqual([]);
+    expect(ops.reduce(apply, once)).toEqual(once);
+  });
+});
+
+describe("how a change stands against the pod", () => {
+  const only = (now: Records) => differences(base, now)[0] as ReturnType<typeof differences>[0];
+  const stands = (now: Records, latest: Records) => standing(only(now), base, latest);
+  const none: Records = { trips: [], reservations: [] };
+  it("is ready where nothing else changed there, and done where the pod has it", () => {
+    for (const now of [
+      withTrip({ name: "Oporto" }),
+      withTrip({ checklist: "- [x] Passport\n- [x] Charger" }),
+      withTrip({ checklist: `${porto.checklist}\n- [ ] Socks` }),
+      withTrip({ reservations: [] }),
+      { ...base, reservations: [{ ...lunch, title: "Brunch" }] },
+      { trips: [], reservations: [lunch] },
+      { ...base, trips: [porto, { ...porto, id: at("faro"), reservations: [] }] },
+    ]) {
+      expect(stands(now, base)).toBe("ready");
+      expect(stands(now, now)).toBe("done");
+    }
+  });
+  it("is both where the same thing changed there", () => {
+    expect(stands(withTrip({ name: "Oporto" }), withTrip({ name: "Braga" }))).toBe("both");
+    expect(stands(withTrip({ name: "Oporto" }), withTrip({ notes: "Else" }))).toBe("ready");
+    const brunch = { ...base, reservations: [{ ...lunch, title: "Brunch" }] };
+    const dinner = { ...base, reservations: [{ ...lunch, title: "Dinner" }] };
+    expect(stands(brunch, dinner)).toBe("both");
+    expect(stands(withTrip({ reservations: [] }), dinner)).toBe("both");
+    const deleted = { trips: [], reservations: [lunch] };
+    expect(stands(deleted, withTrip({ notes: "Else" }))).toBe("both");
+    expect(stands(deleted, withTrip({ checklist: "- [x] Passport\n- [x] Charger" }))).toBe("both");
+    expect(stands(deleted, withTrip({ reservations: [lunch.id, "new"] }))).toBe("both");
+  });
+  it("is gone where its trip or booking was deleted", () => {
+    expect(stands(withTrip({ name: "Oporto" }), none)).toBe("gone");
+    expect(stands(withTrip({ checklist: undefined }), none)).toBe("gone");
+    expect(stands({ ...base, reservations: [{ ...lunch, title: "Brunch" }] }, none)).toBe("gone");
+    const tea = { ...lunch, id: "tea", title: "Tea" };
+    const added = { ...withTrip({ reservations: [lunch.id, "tea"] }), reservations: [lunch, tea] };
+    expect(stands(added, none)).toBe("gone");
+  });
+});
+
+describe("what is kept on the device", () => {
+  it("adds to what another tab kept, and is forgotten once nothing differs", () => {
+    const kept = keptChanges(device, "k");
+    expect(kept.read()).toBeUndefined();
+    expect(kept.add(base, withTrip({ name: "Oporto" }), 5)).toBe(true);
+    const faro = { ...porto, id: at("faro"), reservations: [] };
+    const more = { ...base, trips: [porto, faro] };
+    kept.add(more, withTrip({ notes: "Card" }, more), 6);
+    expect(queued(kept.read()).map(({ label }) => label)).toEqual([
+      "Change the name of “Oporto”",
+      "Change the notes of “Oporto”",
+    ]);
+    expect(JSON.parse(memory.get("k") as string).waiting).toHaveLength(2);
+    for (const op of differences(base, withTrip({ name: "Oporto", notes: "Card" })))
+      kept.settle(op);
+    expect(memory.size).toBe(0);
+    kept.settle({ kind: "delete trip", id: porto.id, trip: porto });
+    kept.readdress("a", "b");
+    expect(memory.size).toBe(0);
+    kept.add(base, withTrip({ name: "Oporto" }));
+    kept.discard();
+    expect(memory.size).toBe(0);
+    expect(queued(undefined)).toEqual([]);
+  });
+  it("reads nothing from words that are not a record, and says when the device is full", () => {
+    memory.set("k", "{");
+    expect(keptChanges(device, "k").read()).toBeUndefined();
+    memory.set("k", '{"base":{},"now":{},"at":1}');
+    expect(keptChanges(device, "k").read()).toBeUndefined();
+    const full = () => {
+      throw new Error("Blocked");
+    };
+    expect(keptChanges(full, "k").add(base, withTrip({ name: "Oporto" }))).toBe(false);
+  });
+  it("lays the changes over the trips as last read", () => {
+    expect(over(undefined, base)).toBe(base);
+    const now = withTrip({ name: "Oporto" });
+    expect(over({ base, now, at: 1 }, withTrip({ notes: "Else" })).trips[0]).toMatchObject({
+      name: "Oporto",
+      notes: "Else",
+    });
+  });
+  it("gives new records the address they are to have", () => {
+    const { trips, reservations } = addressed(
+      {
+        trips: [porto, { ...porto, id: "pending:a", reservations: ["pending:b"] }],
+        reservations: [lunch, { ...lunch, id: "pending:b" }],
+      },
+      ROOT,
+    );
+    expect(trips[0]).toMatchObject({ id: porto.id });
+    expect(trips[1]?.id).toMatch(/^https:\/\/ana\.example\/trips\/[\w-]+\.ttl#it$/);
+    expect(trips[1]?.reservations).toEqual([reservations[1]?.id]);
+    expect(reservations[1]?.id).toContain("/trips/reservations/");
+  });
+  it("names each change", () => {
+    const named = (now: Records) => differences(base, now).map((op) => aboutOf(op, now));
+    expect(named(withTrip({ cover: "sea", checklist: undefined, reservations: [] }))).toEqual([
+      "the cover of “Porto”",
+      "the packing list of “Porto”",
+      "the packing list of “Porto”",
+      "the booking “Lunch”",
+    ]);
+    const plain = { ...lunch, title: undefined };
+    expect(named({ ...base, reservations: [plain] })).toEqual(["the booking “Booking”"]);
+    expect(named({ ...base, reservations: [{ ...plain, kind: "LodgingReservation" }] })).toEqual([
+      "the booking “Stay”",
+    ]);
+    expect(named({ trips: [], reservations: [] })).toEqual(["the trip “Porto”"]);
+    const op = differences(base, withTrip({ name: "Oporto" }))[0];
+    expect(aboutOf(op as NonNullable<typeof op>, { trips: [], reservations: [] })).toBe(
+      "the name of “a trip”",
+    );
+  });
+});
+
+/** A pod with a trip, and Trips on this device with no connection. */
+async function away() {
+  const live = await tripsPod();
+  const id = await live.make("Lisbon", [stay]);
+  live.state.editWords(id, (now) => addItems(now, [{ text: "Passport", done: false }]));
+  await live.settle();
+  const kept = keptChanges(device, "k");
+  const { trips, reservations } = live.state.getSnapshot();
+  const root = live.store.base.replace(/trips\/$/, "");
+  const told = vi.fn();
+  const store = offlineStore(root, { trips, reservations }, (a, b) => kept.add(a, b));
+  const state = createTripsState(store, { trips, reservations }, told);
+  const idle = async () => {
+    while (state.getSnapshot().saving) await new Promise((done) => setTimeout(done, 0));
+  };
+  const back = () => replay(kept, live.state, never);
+  return { ...live, id, kept, offline: state, idle, back, told };
+}
+const nothing = { both: [], gone: [], failed: [] };
+
+describe("saving the changes once the pod answers", () => {
+  it("saves every kind of change, and nothing twice", async () => {
+    const t = await away();
+    const casa = t.booking("Casa Azul", t.id) as Reservation;
+    t.offline.edit(t.id, { name: "Lisboa", endDate: "2027-01-12" });
+    t.offline.editWords(t.id, (now) =>
+      tickItem(
+        addItems(now, [{ text: "Socks", done: false }]),
+        {
+          field: "checklist",
+          text: "Passport",
+          nth: 0,
+        },
+        true,
+      ),
+    );
+    t.offline.editWords(t.id, (now) => ({ ...now, notes: "Tram 28" }));
+    t.offline.editBooking(casa.id, { ...stay, reservationNumber: "HOTEL8" });
+    t.offline.addBooking(t.id, dinner);
+    t.offline.add({ ...lisbon, id: "pending:new", name: "Evora" });
+    await t.idle();
+    const evora = t.offline.resolveId("pending:new");
+    t.offline.addBooking(evora, { ...dinner, title: "Fialho" });
+    await t.idle();
+    expect(t.told).not.toHaveBeenCalled();
+    const copy = memory.get("k") as string;
+    expect(await t.back()).toEqual(nothing);
+    expect(memory.size).toBe(0);
+    const check = () => {
+      const { trips } = t.state.getSnapshot();
+      expect(trips.filter(({ name }) => name === "Evora")).toHaveLength(1);
+      expect(t.trip(evora).reservations).toHaveLength(1);
+      expect(t.trip(t.id)).toMatchObject({
+        name: "Lisboa",
+        endDate: "2027-01-12",
+        notes: "Tram 28",
+      });
+      expect(t.trip(t.id).reservations).toHaveLength(2);
+      expect(readWords(t.trip(t.id)).packing).toMatchObject([
+        { text: "Passport", done: true },
+        { text: "Socks", done: false },
+      ]);
+      expect(t.booking("Casa Azul", t.id)?.reservationNumber).toBe("HOTEL8");
+    };
+    check();
+    // Closed before the record was cleared: everything is there already.
+    memory.set("k", copy);
+    t.calls.length = 0;
+    expect(await t.back()).toEqual(nothing);
+    expect(t.calls.filter((call) => !/^(GET|HEAD)/.test(call))).toEqual([]);
+    expect(memory.size).toBe(0);
+    check();
+  });
+  it("deletes what was deleted, and moves a booking without deleting it", async () => {
+    const t = await away();
+    const other = await t.make("Braga", [dinner]);
+    await t.settle();
+    const { trips, reservations } = t.state.getSnapshot();
+    const casa = t.booking("Casa Azul", t.id) as Reservation;
+    const now: Records = {
+      trips: trips.map((trip) =>
+        trip.id === t.id
+          ? { ...trip, reservations: [] }
+          : trip.id === other
+            ? { ...trip, reservations: [casa.id] }
+            : trip,
+      ),
+      reservations,
+    };
+    t.kept.add({ trips, reservations }, now);
+    expect(await t.back()).toEqual(nothing);
+    expect(t.trip(t.id).reservations).toEqual([]);
+    expect(t.booking("Casa Azul", other)?.id).toBe(casa.id);
+    const after = t.state.getSnapshot();
+    t.kept.add(after, { ...after, trips: after.trips.filter(({ id }) => id !== other) });
+    expect(await t.back()).toEqual(nothing);
+    expect(t.state.getSnapshot().trips.some(({ id }) => id === other)).toBe(false);
+  });
+  it("keeps the pod's version of what changed there too, until the person chooses", async () => {
+    const t = await away();
+    t.offline.edit(t.id, { name: "Mine", destination: "Portugal" });
+    await t.idle();
+    t.state.edit(t.id, { name: "Theirs" });
+    await t.settle();
+    const { both, gone, failed } = await t.back();
+    expect([both.length, gone, failed]).toEqual([1, [], []]);
+    expect(t.trip(t.id)).toMatchObject({ name: "Theirs", destination: "Portugal" });
+    expect(queued(t.kept.read())).toHaveLength(1);
+    expect(await send(both, t.state, never, true)).toBe(true);
+    expect(t.trip(t.id).name).toBe("Mine");
+  });
+  it("tells of a trip that was deleted somewhere else, and lets the changes go", async () => {
+    const t = await away();
+    t.offline.edit(t.id, { name: "Mine" });
+    await t.idle();
+    t.state.removeTrip(t.id);
+    await t.settle();
+    expect((await t.back()).gone).toHaveLength(1);
+    expect(memory.size).toBe(0);
+  });
+  it("keeps what the pod refused", async () => {
+    const t = await away();
+    t.offline.edit(t.id, { name: "Mine" });
+    await t.idle();
+    t.wire.refuse = (method) =>
+      method === "PUT" ? new Response(null, { status: 403 }) : undefined;
+    expect((await t.back()).failed).toHaveLength(1);
+    expect(queued(t.kept.read())).toHaveLength(1);
+  });
+  it("recognises a new record that was saved at another address", () => {
+    const made = { ...porto, id: at("server"), created: "2027-01-01T10:00:00.000Z" };
+    const op = { kind: "new trip", id: at("mine"), trip: { ...made, id: at("mine") } } as const;
+    expect(savedElsewhere(op, base, { ...base, trips: [porto, made] })).toBe(at("server"));
+    const tea = { ...lunch, id: "mine", title: "Tea" };
+    const put = { kind: "put", id: porto.id, item: tea, create: true } as const;
+    const latest = {
+      ...withTrip({ reservations: [lunch.id, "theirs"] }),
+      reservations: [lunch, { ...tea, id: "theirs" }],
+    };
+    expect(savedElsewhere(put, base, latest)).toBe("theirs");
+    const kept = keptChanges(device, "k");
+    kept.add(base, {
+      ...withTrip({ reservations: [lunch.id, "mine"] }),
+      reservations: [lunch, tea],
+    });
+    kept.readdress("mine", "theirs");
+    expect(kept.read()?.now.trips[0]?.reservations).toEqual([lunch.id, "theirs"]);
+  });
+});

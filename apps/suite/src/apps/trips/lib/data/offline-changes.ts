@@ -39,7 +39,7 @@ export type Operation =
 
 const byId = <T extends { id: string }>(records: readonly T[], id: string) =>
   records.find((record) => record.id === id);
-const valueOf = (trip: Trip, field: Field): Value => {
+const valueIn = (trip: Trip, field: Field): Value => {
   if (field === "dates") return `${trip.startDate} ${trip.endDate}`;
   if (field === "notes") return readNotes(trip.notes).text.trim() || undefined;
   return trip[field] || undefined;
@@ -105,8 +105,8 @@ export function differences(base: Records, now: Records): Operation[] {
       added.push({ kind: "new trip", id: trip.id, trip: was });
     }
     for (const field of FIELDS) {
-      const from = valueOf(was, field);
-      const to = valueOf(trip, field);
+      const from = valueIn(was, field);
+      const to = valueIn(trip, field);
       if (from !== to) changed.push({ kind: "field", id: trip.id, field, from, to });
     }
     changed.push(...packingChanges(was, trip));
@@ -195,7 +195,7 @@ export function standing(op: Operation, base: Records, latest: Records) {
       if (!trip) return "done";
       const was = op.trip;
       const seen = new Set(byId(base.trips, op.id)?.reservations);
-      return FIELDS.some((field) => valueOf(was, field) !== valueOf(trip, field)) ||
+      return FIELDS.some((field) => valueIn(was, field) !== valueIn(trip, field)) ||
         packingChanges(was, trip).length ||
         trip.reservations.some((id) => !seen.has(id))
         ? "both"
@@ -217,7 +217,7 @@ export function standing(op: Operation, base: Records, latest: Records) {
     }
     case "field": {
       if (!trip) return "gone";
-      const value = valueOf(trip, op.field);
+      const value = valueIn(trip, op.field);
       return value === op.to ? "done" : value === op.from ? "ready" : "both";
     }
     default: {
@@ -466,7 +466,7 @@ export function send(
       ops.reduce(
         (words, each) => {
           if (each.kind === "field" && !chosen) {
-            const value = valueOf(words, each.field);
+            const value = valueIn(words, each.field);
             // Written somewhere else since this was asked: that stays, and this waits.
             if (value !== each.from && value !== each.to) {
               overtaken = true;
@@ -566,7 +566,15 @@ export async function replay(
       kept.readdress(op.kind === "put" ? op.item.id : op.id, elsewhere);
       continue;
     }
-    const stands = standing(op, base, latest);
+    // Half of a move: without the other trip having it, taking it off this one would delete it.
+    const moved = (list: Operation[]) =>
+      op.kind === "take off" &&
+      list.some((other) => other.kind === "put" && other.item.id === op.item.id);
+    if (moved(result.failed)) {
+      pass(result.failed, op);
+      continue;
+    }
+    const stands = moved(result.gone) ? "done" : standing(op, base, latest);
     if (stands === "both") pass(result.both, op);
     else if (stands !== "ready") {
       if (stands === "gone") result.gone.push(op);
