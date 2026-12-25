@@ -97,7 +97,7 @@ import { ConversationList } from "./chat-list";
 import { Thread, type ThreadRequests } from "./chat-thread";
 import { useMemoryDecisions } from "./memories";
 import { redrawPicture } from "./redraw-picture";
-import { RepeatStrip } from "./repeat-question";
+import { RepeatStrip, useRepeats } from "./repeat-question";
 import { SetupSteps } from "./setup-steps";
 import { useDaemonStatus } from "./status-pill";
 import { useFileDrop } from "./use-file-drop";
@@ -155,6 +155,7 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
   const { client, session } = useAgentWorkspace();
   const now = useAgentClock();
   const params = useSearchParams();
+  const repeats = useRepeats();
   const router = useRouter();
   const device = useApprovalDevice();
   const status = useDaemonStatus();
@@ -753,6 +754,7 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
               discard={discard}
               again={again}
               ask={send}
+              repeats={repeats}
             />
           </>
         ) : (

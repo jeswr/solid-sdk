@@ -56,10 +56,14 @@ export async function renameConversation(
 }
 
 /** A message that arrives meanwhile keeps the folder from going, and is deleted next. */
-export async function deleteConversation(client: AgentClient, conversation: string): Promise<void> {
+export async function deleteConversation(
+  client: AgentClient,
+  conversation: string,
+  look?: (urls: readonly string[]) => Promise<void>,
+): Promise<void> {
   for (let attempt = 1; ; attempt++) {
     try {
-      await emptyConversation(client, conversation);
+      await emptyConversation(client, conversation, look);
       break;
     } catch (error) {
       if (attempt >= TRIES) throw error;

@@ -33,6 +33,7 @@ import {
   readProposals,
   readTurns,
 } from "../src/apps/agent/lib/readers";
+import { saveRepeat, WEEKDAYS } from "../src/apps/agent/lib/repeats";
 import { demoApprovalKey } from "../src/apps/agent/lib/seed";
 import { createAgentVerifier } from "../src/apps/agent/lib/verify";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
@@ -981,4 +982,45 @@ it("tries again to say that a message is held back when a stop came first", asyn
   await f.stop("Resume");
   await f.runtime.pass();
   expect((await f.talk()).at(-1)).toContain("I haven't sent it");
+});
+
+it("answers a repeating question once when its time comes, and not while stopped", async () => {
+  const { client, id, now, runtime, say, stop, talk } = await fixture();
+  const asked = await say("What can you do?");
+  const conversation = `${client.paths.conversations}${id}/`;
+  const repeat = {
+    conversation,
+    question: asked.id,
+    owner: DEMO_WEBID,
+    days: WEEKDAYS,
+    time: "12:30",
+    timeZone: "UTC",
+    since: now().toISOString(),
+  };
+  await saveRepeat(client, repeat);
+  await runtime.pass();
+  expect(await talk()).toHaveLength(2);
+  // Half an hour goes by.
+  for (let second = 0; second < 1800; second++) now();
+  await stop("Halt");
+  await runtime.pass();
+  expect(await talk()).toHaveLength(2);
+  await stop("Resume");
+  await runtime.pass();
+  const [, first, again] = await talk();
+  expect(again).toBe(
+    first?.replace(
+      "agent: ",
+      "agent: You asked me to answer this again today: “What can you do?”\n\n",
+    ),
+  );
+  await runtime.pass();
+  expect(await talk()).toHaveLength(3);
+  // Somebody else's entry, or one for a message that isn't there, does nothing.
+  await saveRepeat(client, { ...repeat, owner: "https://mallory.example/#me", time: "12:31" });
+  for (let second = 0; second < 120; second++) now();
+  await runtime.pass();
+  await saveRepeat(client, { ...repeat, question: `${conversation}99.ttl`, time: "12:31" });
+  await runtime.pass();
+  expect(await talk()).toHaveLength(3);
 });

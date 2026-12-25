@@ -54,6 +54,7 @@ import { loadedRecords } from "../lib/readers";
 import {
   hiddenConversations,
   keepConversation,
+  keepLate,
   restoreConversation,
 } from "../lib/restore-conversation";
 import { whileSaving } from "../lib/while-saving";
@@ -188,7 +189,10 @@ export function ConversationList({
       return;
     }
     const left = deleted(resourceSlug(id) as string);
-    const going = whileSaving(deleteConversation(client, id));
+    const late = new Map<string, ConversationTurn>();
+    const going = whileSaving(
+      deleteConversation(client, id, (urls) => keepLate(client, kept, late, urls)),
+    );
     const ask = askWhileSaving();
     let undone = false;
     const undo = async () => {
@@ -197,7 +201,7 @@ export function ConversationList({
       // What is still being deleted would go after it had come back.
       await going.catch(() => {});
       try {
-        await restoreConversation(client, kept, left.saved());
+        await restoreConversation(client, kept, [...left.saved(), ...late.values()]);
         ask(false);
         left.back();
       } catch {

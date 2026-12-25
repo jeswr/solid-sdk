@@ -75,6 +75,25 @@ export async function keepConversation(
   }
 }
 
+/**
+ * Read the messages that are not in the copy, because the agent or another device wrote them after
+ * it was made. One that can't be read stops the deletion.
+ */
+export async function keepLate(
+  client: AgentClient,
+  kept: KeptConversation,
+  late: Map<string, ConversationTurn>,
+  urls: readonly string[],
+): Promise<void> {
+  const known = new Set(kept.turns.map(({ id }) => id));
+  for (const url of urls) {
+    if (known.has(url) || late.has(url)) continue;
+    const row = await readTurn(client, url);
+    if (!isLoaded(row)) throw new Error("A message that just arrived can't be read");
+    late.set(url, row.record);
+  }
+}
+
 const there = (error: unknown) => {
   if (!(error instanceof ConflictError)) throw error;
 };

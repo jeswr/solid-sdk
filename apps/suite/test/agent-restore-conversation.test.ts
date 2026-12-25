@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import "./drive-ui-dom";
 
+import type { ConversationTurn } from "@jeswr/agent-model";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type DraftFile, readFile } from "../src/apps/agent/lib/attachments";
 import {
@@ -24,6 +25,7 @@ import {
   KEEP_TURNS,
   type KeptConversation,
   keepConversation,
+  keepLate,
   restoreConversation,
 } from "../src/apps/agent/lib/restore-conversation";
 import { whileSaving } from "../src/apps/agent/lib/while-saving";
@@ -121,6 +123,24 @@ describe("bringing a deleted conversation back", () => {
       "And the greenhouse?",
       "One more thing",
     ]);
+  });
+  it("reads what another device wrote after the copy, before it is deleted", async () => {
+    const { client, connect, say, through } = await garden();
+    await say("Plan the garden");
+    const kept = (await keepConversation(client, GARDEN)) as KeptConversation;
+    await appendOwnerTurn(connect(), "garden", DEMO_WEBID, "From my phone");
+    const late = new Map<string, ConversationTurn>();
+    const look = (urls: readonly string[]) => keepLate(client, kept, late, urls);
+    through((method, url) =>
+      method === "GET" && url.endsWith("/1.ttl") ? new Response(null, { status: 500 }) : undefined,
+    );
+    // One that can't be read is not deleted.
+    await expect(deleteConversation(client, GARDEN, look)).rejects.toThrow("just arrived");
+    through(() => undefined);
+    expect(await texts(connect())).toEqual(["Plan the garden", "From my phone"]);
+    await deleteConversation(client, GARDEN, look);
+    await restoreConversation(client, kept, [...late.values()]);
+    expect(await texts(connect())).toEqual(["Plan the garden", "From my phone"]);
   });
   it("brings back an empty one, without a name", async () => {
     const { client } = await garden();

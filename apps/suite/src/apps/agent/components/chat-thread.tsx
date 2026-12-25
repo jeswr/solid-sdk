@@ -19,6 +19,7 @@ import type { StagedMemory } from "../lib/memory";
 import { resourceSlug } from "../lib/paths";
 import type { ProposalProgress } from "../lib/proposal-state";
 import type { AnswerProgress } from "../lib/readers";
+import type { Repeat } from "../lib/repeats";
 import type { Lookup } from "../lib/use-requests";
 import { AnotherAnswer, ReadAloud } from "./answer-actions";
 import { MessageFiles } from "./chat-files";
@@ -85,6 +86,7 @@ export function Thread({
   discard,
   again,
   ask,
+  repeats,
 }: {
   /** Oldest first. */
   turns: ConversationTurn[];
@@ -107,6 +109,8 @@ export function Thread({
   again(turn: ConversationTurn): void;
   /** Send words that the owner chose from a menu. */
   ask(words: string): void;
+  /** The questions that the agent answers again at a set time. */
+  repeats: readonly Repeat[];
 }) {
   const storage = session.storageUrl;
   const box = useRef<HTMLDivElement>(null);
@@ -263,7 +267,7 @@ export function Thread({
                           <Pencil size={14} aria-hidden="true" />
                         </IconButton>
                       )}
-                      {turn.role === "owner" && <RepeatQuestion turn={turn} />}
+                      {turn.role === "owner" && <RepeatQuestion turn={turn} repeats={repeats} />}
                       {turn.text.trim() && (
                         <IconButton
                           variant="ghost"

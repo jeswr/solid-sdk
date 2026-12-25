@@ -41,9 +41,15 @@ export function useRepeats(): readonly Repeat[] {
 }
 
 /** On one of the owner's messages: have it answered again by itself. */
-export function RepeatQuestion({ turn }: { turn: ConversationTurn }) {
+export function RepeatQuestion({
+  turn,
+  repeats,
+}: {
+  turn: ConversationTurn;
+  repeats: readonly Repeat[];
+}) {
   const [open, setOpen] = useState(false);
-  const known = useRepeats().find(({ question }) => question === turn.id);
+  const known = repeats.find(({ question }) => question === turn.id);
   if (!canRepeat(turn)) return null;
   return (
     <>
@@ -179,7 +185,8 @@ function RepeatDialog({
             ))}
           </ToggleGroup>
           <Label htmlFor="agent-repeat-time">
-            Time{known && known.time === time && known.timeZone !== here() && ` (${known.timeZone})`}
+            Time
+            {known && known.time === time && known.timeZone !== here() && ` (${known.timeZone})`}
           </Label>
           <Input
             id="agent-repeat-time"

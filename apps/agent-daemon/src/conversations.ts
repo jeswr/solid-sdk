@@ -346,6 +346,8 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
       // The answer stays pending, for if they undo that.
       if (!numbered.some(({ n }) => n === request.n)) {
         gone.add(conversation);
+        // As it was published: what was withheld from an owner who had deleted it stays withheld.
+        await o.results.put(key, { ...result, reply: { text: reply.text, state: "pending" } });
         return true;
       }
       // An agent turn after the request (an earlier write whose bookkeeping was lost) answers it.
@@ -687,13 +689,10 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
       // Durable before any proposal, audit record or turn escapes, as for an ordinary answer.
       await o.results.put(key, result);
     }
-    // Stopped or deleted while the model ran: nothing is asked of the owner either. The calls that
-    // were made are audited all the same.
-    const stopped = !(await o.running());
-    if (stopped || !(await o.workspace.turns(conversation)).some(({ url }) => url === question)) {
-      await o.recordCalls(result.calls, task);
+    // Stopped or deleted while the model ran: nothing is asked of the owner either.
+    if (!(await o.running())) return "waiting";
+    if (!(await o.workspace.turns(conversation)).some(({ url }) => url === question))
       return "waiting";
-    }
     const published = await o.publish(key, result, task);
     return (await writeRepeat(repeat, key, result, published)) ? "answered" : "waiting";
   }

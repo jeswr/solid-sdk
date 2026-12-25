@@ -132,13 +132,19 @@ export async function restoreTurn(client: AgentClient, turn: ConversationTurn): 
  * says whether the agent owes an answer, so what is left of an interrupted deletion never asks for
  * a new one.
  */
-export async function emptyConversation(client: AgentClient, conversation: string): Promise<void> {
+export async function emptyConversation(
+  client: AgentClient,
+  conversation: string,
+  /** Sees each message before the first of them is deleted. */
+  look?: (urls: readonly string[]) => Promise<void>,
+): Promise<void> {
   const members = await client.list(conversation);
-  await discardFolders(client, members);
   const turns = members
     .filter(({ container }) => !container)
     .map(({ url }) => url)
     .sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+  await look?.(turns);
+  await discardFolders(client, members);
   const last = turns.pop();
   await mapBounded(turns, client.discard);
   if (last) await client.discard(last);
