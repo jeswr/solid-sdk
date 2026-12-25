@@ -2,6 +2,7 @@
 
 import type { EventData, InviteeData, RsvpData } from "./generated/model.js";
 import { entities } from "./generated/model.js";
+import { validateRepeat } from "./repeat.js";
 
 export type { EventData, InviteeData, RsvpData };
 export { entities };
@@ -88,6 +89,7 @@ export function validateEvent(data: EventData): void {
     (!Number.isFinite(data.rsvpDeadline.getTime()) || data.rsvpDeadline > data.startDate)
   )
     throw new TypeError("The reply deadline must be before the event starts");
+  validateRepeat(data);
   if (
     data.capacity !== undefined &&
     (!Number.isSafeInteger(data.capacity) || data.capacity < 0 || data.capacity > 1000000)

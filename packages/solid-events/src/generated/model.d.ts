@@ -10,7 +10,10 @@ export interface EventData {
   "modified": Date;
   "guestListVisible": boolean;
   "publication": "draft" | "published";
+  "repeats"?: string;
   "rsvpDeadline"?: Date;
+  "skippedDates"?: Date[];
+  "timeZone"?: string;
   "visibility": "invitees" | "link";
   "address"?: string;
   "description"?: string;
@@ -30,7 +33,10 @@ export interface EventWrapper extends EntityWrapper {
   "modified"?: Date;
   "guestListVisible"?: boolean;
   "publication"?: "draft" | "published";
+  "repeats"?: string;
   "rsvpDeadline"?: Date;
+  readonly "skippedDates": Set<Date>;
+  "timeZone"?: string;
   "visibility"?: "invitees" | "link";
   "address"?: string;
   "description"?: string;
@@ -101,6 +107,7 @@ export interface InviteeEntity {
 
 export interface RsvpData {
   "guestKey"?: string;
+  "onDate"?: Date;
   "additionalGuests": number;
   "agent"?: string;
   "comment"?: string;
@@ -112,6 +119,7 @@ export interface RsvpData {
 
 export interface RsvpWrapper extends EntityWrapper {
   "guestKey"?: string;
+  "onDate"?: Date;
   "additionalGuests"?: number;
   "agent"?: string;
   "comment"?: string;

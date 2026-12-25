@@ -1,0 +1,276 @@
+// AUTHORED-BY Claude Opus 5.6
+/**
+ * Events that repeat. One document holds them all: it says when the first date is, how it repeats
+ * (an iCalendar rule), by which time zone's clock, and which days are left out. Every date is known
+ * by the day it starts on in that zone, so that a reply to it survives a new starting time.
+ */
+import type { EventData, RsvpData } from "./model.js";
+
+const DAY = 86_400_000;
+/** No event is looked at further than this many dates from its first. */
+const MAX_DATES = 20_000;
+/** The most dates a rule may count. */
+export const MAX_REPEATS = 730;
+const MAX_INTERVAL = 99;
+
+export interface Repeat {
+  every: "day" | "week" | "month";
+  /** 2 with "week" is every other week. */
+  interval: number;
+  /** For "month": on the same day of the month, or the same weekday in it ("second Tuesday"). */
+  by?: "date" | "weekday";
+  /** How many dates there are in all. Never with `until`. */
+  count?: number;
+  /** The last moment a date may start. */
+  until?: Date;
+}
+/** One date of an event. */
+export interface EventDate {
+  /** The day it starts on in the event's time zone, "2027-01-07". */
+  day: string;
+  start: Date;
+  end?: Date;
+  /** When replies for it are due. */
+  deadline?: Date;
+  /** The host has called this one off. */
+  skipped: boolean;
+}
+type Timing = Pick<
+  EventData,
+  "startDate" | "endDate" | "rsvpDeadline" | "repeats" | "timeZone" | "skippedDates"
+>;
+
+const clocks = new Map<string, Intl.DateTimeFormat>();
+function clock(zone: string): Intl.DateTimeFormat {
+  let found = clocks.get(zone);
+  if (!found) {
+    found = new Intl.DateTimeFormat("en-US", {
+      timeZone: zone,
+      calendar: "iso8601",
+      numberingSystem: "latn",
+      hourCycle: "h23",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+    clocks.set(zone, found);
+  }
+  return found;
+}
+/** What the zone's clock shows then, as if it were UTC. */
+function wallOf(instant: number, zone: string): number {
+  const part = Object.fromEntries(
+    clock(zone)
+      .formatToParts(instant)
+      .map(({ type, value }) => [type, Number(value)]),
+  ) as Record<string, number>;
+  return Date.UTC(
+    part.year as number,
+    (part.month as number) - 1,
+    part.day,
+    part.hour,
+    part.minute,
+    part.second,
+  );
+}
+/** When the zone's clock shows that: the first time if it does twice, and as much later as the
+ * clocks jump if it never does. */
+function instantOf(wall: number, zone: string): number {
+  const [before, after] = [wall - DAY, wall + DAY].map(
+    (near) => wall - (wallOf(near, zone) - near),
+  );
+  const right = [before, after].filter((at) => wallOf(at as number, zone) === wall) as number[];
+  return right.length ? Math.min(...right) : (before as number);
+}
+export const dayKey = (date: Date): string => date.toISOString().slice(0, 10);
+/** The value a day has in the model. */
+export const dayDate = (day: string): Date => new Date(`${day}T00:00:00Z`);
+
+const WEEKDAYS = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
+/** Which of its weekdays in the month a day is: 1 to 4, or -1 for the last. */
+const ordinalOf = (date: number) => (date > 28 ? -1 : Math.ceil(date / 7));
+
+/** The rule for an event that starts at `start`. */
+export function repeatRule(repeat: Repeat, start: Date, zone: string): string {
+  const first = new Date(wallOf(+start, zone));
+  const freq = { day: "DAILY", week: "WEEKLY", month: "MONTHLY" }[repeat.every];
+  return [
+    `FREQ=${freq}`,
+    repeat.interval > 1 && `INTERVAL=${repeat.interval}`,
+    repeat.every === "month" &&
+      repeat.by === "weekday" &&
+      `BYDAY=${ordinalOf(first.getUTCDate())}${WEEKDAYS[first.getUTCDay()]}`,
+    repeat.count !== undefined && `COUNT=${repeat.count}`,
+    repeat.count === undefined &&
+      repeat.until &&
+      `UNTIL=${repeat.until.toISOString().replace(/[-:]|\.\d+/g, "")}`,
+  ]
+    .filter(Boolean)
+    .join(";");
+}
+
+/** How an event repeats; undefined when it doesn't, or in a way that isn't understood here. */
+export function repeatOf(event: Timing): Repeat | undefined {
+  if (!event.repeats || !event.timeZone) return undefined;
+  const parts = new Map(
+    event.repeats.split(";").map((part) => part.split("=", 2) as [string, string]),
+  );
+  const known = ["FREQ", "INTERVAL", "BYDAY", "COUNT", "UNTIL"];
+  if (parts.size !== event.repeats.split(";").length) return undefined;
+  if ([...parts.keys()].some((key) => !known.includes(key))) return undefined;
+  const every = ({ DAILY: "day", WEEKLY: "week", MONTHLY: "month" } as const)[
+    parts.get("FREQ") as "DAILY"
+  ];
+  const number = (key: string, most: number) => {
+    const value = parts.get(key) ?? "";
+    return /^[1-9]\d{0,3}$/.test(value) && Number(value) <= most ? Number(value) : undefined;
+  };
+  const interval = parts.has("INTERVAL") ? number("INTERVAL", MAX_INTERVAL) : 1;
+  const count = number("COUNT", MAX_REPEATS);
+  const until = /^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z$/.exec(parts.get("UNTIL") ?? "");
+  const last = until && new Date(until[0].replace(/^(.{4})(..)(..)T(..)(..)/, "$1-$2-$3T$4:$5:"));
+  if (!every || !interval) return undefined;
+  if (parts.has("COUNT") && (!count || parts.has("UNTIL"))) return undefined;
+  if (parts.has("UNTIL") && (!last || last < event.startDate)) return undefined;
+  let first: Date;
+  try {
+    first = new Date(wallOf(+event.startDate, event.timeZone));
+  } catch {
+    // Not a time zone this device knows.
+    return undefined;
+  }
+  const by = parts.get("BYDAY");
+  // The first date has to be one that the rule names.
+  if (
+    by !== undefined &&
+    (every !== "month" || by !== `${ordinalOf(first.getUTCDate())}${WEEKDAYS[first.getUTCDay()]}`)
+  )
+    return undefined;
+  return {
+    every,
+    interval,
+    ...(every === "month" && { by: by === undefined ? ("date" as const) : ("weekday" as const) }),
+    ...(count && { count }),
+    ...(last && { until: last }),
+  };
+}
+
+/** The clock times of its dates in order, as `wallOf` gives them. */
+function* walls(first: number, repeat: Repeat): Generator<number> {
+  const at = new Date(first);
+  const time = first % DAY;
+  for (let step = 0; step < MAX_DATES; step++) {
+    if (repeat.every !== "month") {
+      yield first + step * repeat.interval * (repeat.every === "week" ? 7 : 1) * DAY;
+      continue;
+    }
+    const [year, month] = [at.getUTCFullYear(), at.getUTCMonth() + step * repeat.interval];
+    const length = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+    let day = at.getUTCDate();
+    if (repeat.by === "weekday") {
+      const ordinal = ordinalOf(day);
+      const begins = new Date(Date.UTC(year, month, 1)).getUTCDay();
+      day = 1 + ((at.getUTCDay() - begins + 7) % 7) + (ordinal === -1 ? 28 : (ordinal - 1) * 7);
+      if (day > length) day -= 7;
+    }
+    // A month without a 31st has no date.
+    if (day <= length) yield Date.UTC(year, month, day) + time;
+  }
+}
+
+/** Its dates from `from` on, one that is still going included, up to `most` of them. An event that
+ * doesn't repeat has one. */
+export function eventDates(
+  event: Timing,
+  { from, most = 100, skipped = false }: { from?: Date; most?: number; skipped?: boolean } = {},
+): EventDate[] {
+  const repeat = repeatOf(event);
+  const { startDate, endDate, rsvpDeadline } = event;
+  if (!repeat) {
+    const only = {
+      day: dayKey(startDate),
+      start: startDate,
+      ...(endDate && { end: endDate }),
+      ...(rsvpDeadline && { deadline: rsvpDeadline }),
+      skipped: false,
+    };
+    return from && (endDate ?? startDate) < from ? [] : [only];
+  }
+  const zone = event.timeZone as string;
+  const length = endDate ? +endDate - +startDate : 0;
+  const first = wallOf(+startDate, zone);
+  const due = rsvpDeadline && wallOf(+rsvpDeadline, zone);
+  const left = new Set(event.skippedDates?.map(dayKey));
+  const last = repeat.until && wallOf(+repeat.until, zone);
+  const dates: EventDate[] = [];
+  let nth = 0;
+  for (const wall of walls(first, repeat)) {
+    if (repeat.count !== undefined && nth === repeat.count) break;
+    if (last !== undefined && wall > last) break;
+    if (dates.length === most) break;
+    nth++;
+    // The clock can be a day away from UTC; only dates near enough are worked out.
+    if (from && wall + length + 2 * DAY < +from) continue;
+    const day = new Date(wall).toISOString().slice(0, 10);
+    if (left.has(day) && !skipped) continue;
+    const start = nth === 1 ? startDate : new Date(instantOf(wall, zone));
+    const end = endDate && new Date(+start + length);
+    if (from && (end ?? start) < from) continue;
+    dates.push({
+      day,
+      start,
+      ...(end && { end }),
+      ...(due !== undefined && { deadline: new Date(instantOf(wall - first + due, zone)) }),
+      skipped: left.has(day),
+    });
+  }
+  return dates;
+}
+
+/** The date that is on or comes next; undefined when all are over. */
+export const nextDate = (event: Timing, now = new Date()): EventDate | undefined =>
+  eventDates(event, { from: now, most: 1 })[0];
+
+/** The event as it is on one of its dates. */
+export function onDate<Event extends Timing>(event: Event, date: EventDate): Event {
+  const { endDate: _end, rsvpDeadline: _deadline, ...rest } = event;
+  return {
+    ...rest,
+    startDate: date.start,
+    ...(date.end && { endDate: date.end }),
+    ...(date.deadline && { rsvpDeadline: date.deadline }),
+  } as Event;
+}
+/** The event on the date that is on or comes next, or on its last when all are over. */
+export function currentDate<Event extends Timing>(event: Event, now = new Date()): Event {
+  if (!repeatOf(event)) return event;
+  const date = nextDate(event, now) ?? eventDates(event, { most: MAX_DATES }).at(-1);
+  return date ? onDate(event, date) : event;
+}
+
+/** The replies that count for one date: those about every date, and those about this one. The
+ * newest of a person's then says whether they come, so answering for all dates later replaces
+ * what they said about one. */
+export function repliesOn<Reply extends Pick<RsvpData, "onDate">>(
+  replies: readonly Reply[],
+  day: string,
+): Reply[] {
+  return replies.filter((reply) => !reply.onDate || dayKey(reply.onDate) === day);
+}
+
+/** Refuses a repetition that can't be kept to. */
+export function validateRepeat(event: Timing): void {
+  if (event.repeats === undefined) {
+    if (event.timeZone !== undefined || event.skippedDates?.length)
+      throw new TypeError("Only an event that repeats has a time zone or skipped dates");
+    return;
+  }
+  const repeat = repeatOf(event);
+  if (!repeat) throw new TypeError("Choose how the event repeats");
+  const days = { day: 1, week: 7, month: 28 }[repeat.every] * repeat.interval;
+  if (event.endDate && +event.endDate - +event.startDate > days * DAY)
+    throw new TypeError("Each date has to end before the next one starts");
+}

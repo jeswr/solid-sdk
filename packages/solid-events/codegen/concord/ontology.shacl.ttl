@@ -13,7 +13,7 @@
 
 <https://jeswr.org/ns/events/shapes> a owl:Ontology ;
     rdfs:label "SHACL shapes derived from Event invitations"@en ;
-    dcterms:source <https://jeswr.org/ns/events/0.1.0> .
+    dcterms:source <https://jeswr.org/ns/events/0.2.0> .
 
 #################################################################
 ### Shapes
@@ -101,15 +101,26 @@ evsh:EventShape a sh:NodeShape ;
             sh:maxCount 1 ;
             sh:minCount 1 ;
             sh:path ev:publication ] ,
+        [ sh:codeIdentifier "repeats" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path ev:repeats ] ,
         [ sh:codeIdentifier "rsvpDeadline" ;
             sh:maxCount 1 ;
             sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
             sh:path ev:rsvpDeadline ] ,
+        [ sh:codeIdentifier "skippedDate" ;
+            sh:datatype xsd:date ;
+            sh:path ev:skippedDate ] ,
         [ sh:codeIdentifier "startDate" ;
             sh:maxCount 1 ;
             sh:minCount 1 ;
             sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
             sh:path schema:startDate ] ,
+        [ sh:codeIdentifier "timeZone" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path ev:timeZone ] ,
         [ sh:codeIdentifier "url" ;
             sh:maxCount 1 ;
             sh:nodeKind sh:BlankNodeOrIRI ;
@@ -195,6 +206,10 @@ evsh:RsvpActionShape a sh:NodeShape ;
             sh:minCount 1 ;
             sh:nodeKind sh:BlankNodeOrIRI ;
             sh:path schema:object ] ,
+        [ sh:codeIdentifier "onDate" ;
+            sh:datatype xsd:date ;
+            sh:maxCount 1 ;
+            sh:path ev:onDate ] ,
         [ sh:codeIdentifier "rsvpResponse" ;
             sh:in ( schema:RsvpResponseMaybe schema:RsvpResponseNo schema:RsvpResponseYes ) ;
             sh:maxCount 1 ;
