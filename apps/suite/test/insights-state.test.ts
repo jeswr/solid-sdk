@@ -3,7 +3,7 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Source } from "../src/apps/insights/lib/sources";
-import { createInsightsStore } from "../src/apps/insights/state/store";
+import { createInsightsStore, type LastRead } from "../src/apps/insights/state/store";
 import type { PodSession } from "../src/lib/session/pod-session";
 
 const session = {
@@ -329,7 +329,7 @@ describe("a refresh that fails, and sources turned off", () => {
       ],
     };
     const load = vi.fn().mockResolvedValue([health]);
-    const onRead = vi.fn();
+    const onRead = vi.fn<(read: LastRead) => void>();
     const store = createInsightsStore(session, "UTC", dependencies(load), undefined, onRead);
     await store.refresh();
     await store.setOn("health.weight", false);
@@ -343,6 +343,7 @@ describe("a refresh that fails, and sources turned off", () => {
     expect(hidden.sources[0]?.series[0]).not.toHaveProperty("weightUnit");
     expect(hidden.sources[0]?.series[1]).toEqual(health.series[1]);
     expect(onRead).toHaveBeenLastCalledWith({ now, sources: hidden.sources });
+    const saved = onRead.mock.calls.at(-1)?.[0];
     await store.refresh();
     expect(load).toHaveBeenCalledTimes(2);
     expect(store.getSnapshot().sources).toEqual(hidden.sources);
@@ -350,14 +351,14 @@ describe("a refresh that fails, and sources turned off", () => {
     expect(load).toHaveBeenCalledTimes(2);
     expect(store.getSnapshot().sources[0]).toEqual(health);
     await store.setOn("health.weight", false);
-    const other = createInsightsStore(session, "UTC", dependencies(load), hidden);
+    const other = createInsightsStore(session, "UTC", dependencies(load), saved);
     await other.setOn("health.weight", true);
     expect(load).toHaveBeenCalledTimes(3);
     expect(other.getSnapshot().sources[0]).toEqual(health);
     await store.follow();
     expect(store.getSnapshot().sources[0]).toEqual(health);
     const offline = createInsightsStore(session, "UTC", dependencies(load));
-    offline.connection(false, hidden);
+    offline.connection(false, saved);
     expect(offline.getSnapshot().sources[0]?.series[0]).toMatchObject({
       suppressed: "unread",
       points: [],

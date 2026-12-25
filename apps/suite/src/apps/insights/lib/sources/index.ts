@@ -277,7 +277,7 @@ export async function loadSources(
           status: "error",
           days: 0,
           series: [],
-          ...(denied && { denied: true }),
+          ...(denied ? { denied: true } : {}),
           message: denied
             ? "Check that this account has access, then refresh."
             : "Couldn't read this. Check your connection, then refresh.",
