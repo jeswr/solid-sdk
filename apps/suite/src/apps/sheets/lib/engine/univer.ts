@@ -1300,7 +1300,8 @@ export const mountUniver: MountEngine = async (container, options) => {
       charts = JSON.parse(JSON.stringify(value));
       notify();
     },
-    peek: () => tools.filled(peek()),
+    // The panels ask once more while an engine that has gone is being replaced.
+    peek: () => (disposed ? peek() : tools.filled(peek())),
     view() {
       if (!view) {
         view = gridView(container, univerAPI, injector, () => workbook);

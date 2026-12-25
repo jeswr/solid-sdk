@@ -237,6 +237,8 @@ async function pair(snapshot = initial()) {
   const dispose = () => {
     left.engine.dispose();
     right.engine.dispose();
+    // The panels ask once more while a restored workbook's engine takes over: the page crashed.
+    expect(left.engine.peek?.().sheets).toBeTruthy();
     a.destroy();
     b.destroy();
   };
