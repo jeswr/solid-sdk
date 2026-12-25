@@ -363,7 +363,7 @@ it("lists the places a file has no position for, and which of them are there by 
     traces: 0,
     unplaced: [
       heron,
-      { name: place.data.name.toUpperCase(), lists: [] },
+      { name: "Heron bridge", url: "https://www.google.com/maps/place/Heron/data=!1s0x3:0x4" },
       { name: place.data.name, lists: ["Want to go", "Tea"] },
     ],
   });
@@ -373,12 +373,47 @@ it("lists the places a file has no position for, and which of them are there by 
   await mount(h(ImportView, { controller, ...importView, find, addToLists }));
   expect(text()).toContain("3 places without a position");
   expect(text()).not.toContain("Nothing to import");
-  expect(document.querySelectorAll(".pl-unplaced button")).toHaveLength(3);
+  expect(document.querySelectorAll(".pl-unplaced button")).toHaveLength(4);
   // One that is saved already can join the list it is in here, or be another place of that name.
   await click(named(`Add to list Want to go and Tea: ${place.data.name}`));
   expect(addToLists).toHaveBeenCalledExactlyOnceWith(place.url, ["Want to go", "Tea"]);
   expect(named(`Find ${place.data.name}`)).toBeDefined();
   await click(named("Find Heron bridge"));
   expect(find).toHaveBeenCalledExactlyOnceWith(heron);
+  controller.dispose();
+});
+// Saving one of two places with one name used to mark both of them as saved, with no way to the other.
+it("says which names are saved, and still finds another place with that name", async () => {
+  const controller = placesController(
+    {
+      base: "x",
+      ...unused(),
+      initialize: async () => ({}),
+      load: async () => snapshot,
+      importTimeline: vi.fn(),
+    },
+    false,
+    vi.fn(),
+  );
+  const { name } = place.data;
+  mocks.read.mockResolvedValue({
+    places: [],
+    visits: [],
+    journeys: [],
+    skipped: 0,
+    traces: 0,
+    unplaced: [
+      { name, url: "x", lists: ["Tea"] },
+      { name, url: "y", lists: ["Tea"] },
+    ],
+  });
+  await controller.readFile(new File(["x"], "Tea.csv"));
+  const saved = { ...place, data: { ...place.data, lists: ["Tea"] } };
+  const shown = async (places: (typeof place)[]) => {
+    const view = await mount(h(ImportView, { controller, ...importView, places }));
+    return [...view.host.querySelectorAll(".pl-unplaced li")].map((item) => item.textContent);
+  };
+  expect(await shown([saved])).toEqual([`${name}SavedFind`, `${name}SavedFind`]);
+  expect(await shown([])).toEqual([`${name}Find`, `${name}Find`]);
   controller.dispose();
 });

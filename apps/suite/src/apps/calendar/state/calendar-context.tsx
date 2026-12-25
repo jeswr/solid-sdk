@@ -50,6 +50,7 @@ import {
   eventMutations,
   loadRange,
 } from "./repository";
+import { findReturnPlace, placeOf, type ReturnPlace } from "./return-focus";
 import { selectionHref } from "./selection";
 import { SharedSaveError } from "./shared";
 import { useSharedCalendars } from "./shared-calendars";
@@ -145,6 +146,8 @@ interface CalendarContextValue {
   settingsPlace: SettingsPlace | undefined;
   selected: Occurrence | undefined;
   focusRequest: { current: { view: CalendarView; date: string; slot: number } | undefined };
+  /** Where the calendar takes focus once the editor has closed. */
+  returnPlace: { current: ReturnPlace | undefined };
   openEvent: (event: Occurrence, trigger: HTMLElement, day?: HTMLElement) => void;
   /** Follow the address: open or close an event without changing the address or the focus. */
   showEvent: (event: Occurrence | undefined) => void;
@@ -243,6 +246,7 @@ function SessionCalendarProvider({
   }, []);
   const trigger = useRef<HTMLElement>(null);
   const returnDay = useRef<HTMLElement | null>(null);
+  const returnPlace = useRef<ReturnPlace | undefined>(undefined);
   const focusRequest = useRef<{ view: CalendarView; date: string; slot: number } | undefined>(
     undefined,
   );
@@ -614,13 +618,17 @@ function SessionCalendarProvider({
     writeSelection(undefined);
   }, [selected, prefs.hidden, select]);
   const closeEvent = useCallback(() => {
+    const closed = selectedRef.current;
     select(undefined);
     writeSelection(undefined);
+    // Closed already, as when its deletion took it away first: focus isn't pulled back again.
+    if (!closed) return;
     requestAnimationFrame(() => {
       const day = returnDay.current;
       const fallback = day?.isConnected
         ? (day.querySelector<HTMLElement>(".cal-more") ?? day)
-        : document.getElementById("main-content");
+        : (findReturnPlace(document, placeOf(closed.data)) ??
+          document.getElementById("main-content"));
       const target = trigger.current?.isConnected ? trigger.current : fallback;
       trigger.current = target;
       target?.focus();
@@ -673,6 +681,7 @@ function SessionCalendarProvider({
         settingsPlace,
         selected,
         focusRequest,
+        returnPlace,
         openEvent,
         showEvent: select,
         closeEvent,
@@ -887,10 +896,14 @@ export function useEventsInRange(
       live = false;
     };
   }, [session, key, revision, calendars.status, cache, zone]);
+  // After a reload another window of the same calendars may be the one to load. What is on screen
+  // stays until it has: a moment of "loading" would take the grid away, and the focus in it.
+  const held = loadWindow(snapshot.key ? [snapshot.key] : [], session.webId, identities, from, to);
+  const holds = snapshot.key === rangeKey(session.webId, identities, held.from, held.to);
   // biome-ignore lint/correctness/useExhaustiveDependencies: key includes visible calendar metadata
   const state: EventsState = useMemo(() => {
     if (calendars.status === "error") return calendars;
-    if (calendars.status !== "ready" || snapshot.key !== key) return { status: "loading" };
+    if (calendars.status !== "ready" || !holds) return { status: "loading" };
     const state = snapshot.state;
     if (state.status !== "ready") return state;
     const shown = [
@@ -925,7 +938,7 @@ export function useEventsInRange(
     }
     events = [...events].sort((a, b) => +new Date(a.data.start) - +new Date(b.data.start));
     return { ...state, events, warnings: [...calendars.warnings, ...state.warnings] };
-  }, [snapshot, key, writes, calendars, beside, from, to, zone]);
+  }, [snapshot, key, holds, writes, calendars, beside, from, to, zone]);
   useEffect(() => {
     if (reconcileSelection && state.status === "ready")
       reconcile(state.events, from, to, [

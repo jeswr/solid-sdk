@@ -31,7 +31,7 @@ it("the worker returns structured-clone-safe results and friendly parse failures
     new MessageEvent("message", { data: new File(["Title,URL\nPier,x"], "Want to go.csv") }),
   );
   expect(context.postMessage.mock.lastCall?.[0].data.unplaced).toEqual([
-    { name: "Pier", lists: ["Want to go"] },
+    { name: "Pier", lists: ["Want to go"], url: "x" },
   ]);
   await context.onmessage?.(
     new MessageEvent<File>("message", {

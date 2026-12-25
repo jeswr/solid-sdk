@@ -27,6 +27,8 @@ export interface UnplacedPlace {
   notes?: string;
   /** The lists of the person's own that the file has it in. */
   lists?: string[];
+  /** The link the file has for it, which tells places of one name apart. Never open it. */
+  url?: string;
 }
 export type Obj = Record<string, unknown>;
 export function obj(value: unknown): Obj {

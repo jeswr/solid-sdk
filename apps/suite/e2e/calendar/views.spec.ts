@@ -296,7 +296,7 @@ test("creates a named calendar with a persisted colour", async ({ page }) => {
   await navigation.getByRole("button", { name: "Create calendar", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Create calendar", exact: true });
   await dialog.getByRole("textbox", { name: "Name", exact: true }).fill("Family");
-  await dialog.getByRole("radio", { name: "Colour 3", exact: true }).check();
+  await dialog.getByRole("radio", { name: "Green", exact: true }).check();
   await dialog.getByRole("button", { name: "Create", exact: true }).click();
   await expect(dialog).toBeHidden();
   await expect(
@@ -452,7 +452,8 @@ test("open details follow a remote rename and close after remote deletion", asyn
   await expect(
     page.getByRole("heading", { name: "Renamed in another tab", exact: true }),
   ).toHaveCount(0);
-  await expect(page.locator("#main-content")).toBeFocused();
+  // Focus stays where the event was in the week.
+  await expect(page.locator('[data-slot="2026-10-26:19"]')).toBeFocused();
 });
 
 for (const path of ["profile/card", "settings/privateTypeIndex.ttl"]) {

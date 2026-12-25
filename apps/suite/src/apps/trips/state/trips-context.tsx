@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import type { TripsStore } from "@jeswr/solid-trips";
+import type { TripSnapshot, TripsStore } from "@jeswr/solid-trips";
 import { toast } from "@jeswr/suite-ui";
 import {
   createContext,
@@ -76,12 +76,12 @@ export function TripsProvider({
     if (!keep) return forgetTrips(device, key);
     if (!ready || ready.savedAt !== undefined || ready.session !== session) return;
     const { state } = ready;
-    let last: unknown;
+    let last: Pick<TripSnapshot, "trips" | "reservations"> | undefined;
     const save = () => {
       const { saving, trips, reservations, ...rest } = state.getSnapshot();
       // While something is on its way, the pod doesn't hold what is on screen.
-      if (saving || last === trips) return;
-      last = trips;
+      if (saving || (last?.trips === trips && last.reservations === reservations)) return;
+      last = { trips, reservations };
       keepTrips(device, key, { ...rest, trips, reservations }, Date.now());
     };
     save();

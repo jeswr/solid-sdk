@@ -13,7 +13,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { plainTextLinks } from "@/lib/plain-text-links";
 import { placeOf } from "../lib/calendar-entries";
 import { money, tripCost } from "../lib/cost";
-import { readWords, writeWords } from "../lib/packing";
+import { readWords, type Written } from "../lib/packing";
 import { clock, countdown, localDay, longDay, shortDay, upcoming } from "../lib/when";
 import { BookingCard, Confirmation, MapLink, NEXT_ID } from "./booking-card";
 import { PackingList } from "./packing-list";
@@ -39,7 +39,7 @@ export function Itinerary({
   /** Add a booking on a day. */
   add?: (day: string) => void;
   /** Change what is written on the trip. Hands over what makes the change to the latest of it. */
-  write?: (change: (trip: Trip) => Pick<Trip, "notes" | "checklist">) => void;
+  write?: (change: (now: Written) => Written) => void;
   /** Add something that has no date yet. */
   addIdea?: () => void;
   /** Nothing can be changed just now. */
@@ -62,7 +62,7 @@ export function Itinerary({
       actions={actions?.(moment.item)}
     />
   );
-  const { text, packing } = readWords(trip);
+  const { text } = readWords(trip);
   const all = tripBookings(trip, bookings);
   const { totals, priced, counted } = tripCost(all);
   const extras = (
@@ -79,18 +79,7 @@ export function Itinerary({
           )}
         </p>
       )}
-      <PackingList
-        items={packing}
-        disabled={disabled}
-        change={
-          write &&
-          ((edit) =>
-            write((latest) => {
-              const now = readWords(latest);
-              return writeWords({ ...now, packing: edit(now.packing) });
-            }))
-        }
-      />
+      <PackingList trip={trip} disabled={disabled} change={write} />
     </>
   );
   // Someone on their way looks for today. A journey that began yesterday is still under way.

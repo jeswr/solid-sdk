@@ -52,7 +52,7 @@ import {
   zoneCity,
 } from "../lib/booking-form";
 import { currencies, likelyCurrency } from "../lib/cost";
-import { readWords, writeWords } from "../lib/packing";
+import { readWords, unticked, writeText } from "../lib/packing";
 import { useTrips } from "../state/trips-context";
 import { bookingInput } from "../state/trips-state";
 
@@ -185,16 +185,13 @@ export function TripEditor({
             if (start > end) return refuse("end", "The last day must be on or after the first.");
             if (cover.trim() && !/^https?:\/\/[^/\s]/i.test(cover.trim()))
               return refuse("cover", "The picture's address must start with https://.");
-            const words = readWords(trip ?? copyOf ?? {});
-            const packing = copyOf
-              ? words.packing.map((item) => ({ ...item, done: false }))
-              : words.packing;
             const patch = {
               name: title,
               destination: place || undefined,
               startDate: start,
               endDate: end,
-              ...writeWords({ ...words, text: notes, packing }),
+              ...(copyOf && { checklist: unticked(copyOf.checklist) }),
+              notes: writeText(trip ? trip.notes : unticked(copyOf?.notes), notes),
               cover: cover.trim() || undefined,
             };
             const refused =

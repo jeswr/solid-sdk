@@ -98,6 +98,7 @@ function point(latitude: unknown, longitude: unknown): Point | undefined {
 }
 const NOTES = 10_000;
 const ADDRESS = 1000;
+const URL_LENGTH = 2048;
 
 /** Points of a GeoJSON FeatureCollection, including Google Takeout's "Saved Places.json". */
 export function parseGeoJsonPlaces(root: Obj): TimelineImport {
@@ -128,29 +129,50 @@ export function parseGeoJsonPlaces(root: Obj): TimelineImport {
   return found.result();
 }
 
-/** A comma, quotes and line breaks may stand inside quotes, where a quote is written twice. */
-const CELL = /(?:"((?:[^"]+|"")*)"|([^",\r\n]*))[ \t]*(,|\r\n|\n|\r|$)/y;
+const BARE = /[^",\r\n]*/y;
+const END = /[ \t]*(,|\r\n|\n|\r|$)/y;
 const COLUMNS = 64;
+/**
+ * A comma, quotes and line breaks may stand inside quotes, where a quote is written twice. Each
+ * character is passed once, whatever is wrong with the file.
+ */
 function* csvRows(source: string): Generator<string[]> {
+  const broken = () => new TypeError("This file is not valid CSV");
+  const take = (pattern: RegExp) => {
+    pattern.lastIndex = at;
+    const found = pattern.exec(source);
+    if (!found) throw broken();
+    at = pattern.lastIndex;
+    return found;
+  };
   let row: string[] = [];
-  CELL.lastIndex = source.startsWith("\uFEFF") ? 1 : 0;
-  while (CELL.lastIndex < source.length || row.length) {
-    const cell = CELL.exec(source);
-    if (!cell) throw new TypeError("This file is not valid CSV");
-    const [, quoted, bare, end] = cell;
+  let at = source.startsWith("\uFEFF") ? 1 : 0;
+  while (at < source.length || row.length) {
+    let cell: string;
+    if (source[at] === '"') {
+      const from = at + 1;
+      let close = source.indexOf('"', from);
+      while (close >= 0 && source[close + 1] === '"') close = source.indexOf('"', close + 2);
+      if (close < 0) throw broken();
+      cell = source.slice(from, close).replaceAll('""', '"');
+      at = close + 1;
+    } else [cell] = take(BARE);
+    const [, end] = take(END);
     // The rest of a row that is too long says nothing a list of places has.
-    if (row.length < COLUMNS) row.push(quoted?.replaceAll('""', '"') ?? (bare as string));
+    if (row.length < COLUMNS) row.push(cell);
     if (end === ",") continue;
-    const { lastIndex } = CELL;
     yield row;
-    CELL.lastIndex = lastIndex;
     row = [];
     if (!end) return;
   }
 }
-/** The position in a map link: Google writes that of a place as !3d…!4d…. */
+/**
+ * The position in a map link. Google writes that of the place as !3d…!4d…, and before it the
+ * middle of the screen as /@….
+ */
+const PLACE = /!3d([+-]?\d{1,3}\.\d+)!4d([+-]?\d{1,3}\.\d+)/i;
 const LINKED =
-  /(?:!3d|\/@|\/search\/|[?&](?:q|query|ll)=)([+-]?\d{1,3}\.\d+)(?:!4d|,|%2C)([+-]?\d{1,3}\.\d+)/i;
+  /(?:\/@|\/search\/|[?&](?:q|query|ll)=)([+-]?\d{1,3}\.\d+)(?:,|%2C)([+-]?\d{1,3}\.\d+)/i;
 /** The names of lists, each once whatever its capitals. "Saved" is the star, which is no list. */
 const listsOf = (names: readonly string[]) =>
   missingLists(
@@ -187,19 +209,24 @@ export function parseCsvPlaces(source: string, filename: string): TimelineImport
     const read = (name: string) => cells[columns?.get(name) ?? -1];
     // The first column has the name in every language, whatever it is called.
     const name = text(read("title") ?? read("name") ?? cells[0]);
-    const link = LINKED.exec(read("url") ?? "");
+    const url = read("url") ?? "";
+    const link = PLACE.exec(url) ?? LINKED.exec(url);
     const at = point(link?.[1] ?? read("latitude"), link?.[2] ?? read("longitude"));
     const lists = listsOf([list, ...(read("tags") ?? "").split(",")]);
     const words = [read("note"), read("comment")].map((value) => text(value, NOTES / 2));
     const notes = text(words.filter(Boolean).join("\n"), NOTES);
     if (at) found.place(at, name, text(read("address"), ADDRESS), notes, lists);
     else if (name) {
-      const twin = unplaced.get(name.toLowerCase());
+      // Two places can have one name; their links tell them apart.
+      const address = text(url, URL_LENGTH);
+      const id = key([name.toLowerCase(), address]);
+      const twin = unplaced.get(id);
       const known = twin?.lists ?? [];
-      unplaced.set(name.toLowerCase(), {
+      unplaced.set(id, {
         name,
         ...(notes || twin?.notes ? { notes: notes ?? twin?.notes } : {}),
         lists: [...known, ...missingLists(known, lists)],
+        ...(address ? { url: address } : {}),
       });
     } else found.skip();
   }

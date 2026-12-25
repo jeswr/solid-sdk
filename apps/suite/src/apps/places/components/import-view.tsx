@@ -189,43 +189,42 @@ export function ImportView({
                   const missing = same.map(({ data }) =>
                     (place.lists ?? []).filter((list) => !inList(data, list)),
                   );
+                  // It may be another place with that name, so it can still be found.
+                  const saved = missing.some((lists) => !lists.length);
                   // With several of one name, only the person knows which one is meant.
                   const only = same.length === 1 ? same[0] : undefined;
                   const full = !!only && listNames(only.data).length >= MAX_EACH;
                   return (
-                    <li key={place.name} tabIndex={-1}>
+                    <li key={`${place.name}\n${place.url}`} tabIndex={-1}>
                       <span>{place.name}</span>
-                      {missing.some((lists) => !lists.length) ? (
-                        <span className="pl-muted">Saved</span>
-                      ) : (
-                        <span className="pl-actions">
-                          {only && !full && (
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              disabled={offline}
-                              aria-label={`Add to list ${missing[0]?.join(" and ")}: ${place.name}`}
-                              onClick={(event) => {
-                                // The button goes once the place is in the list.
-                                setJoined(place.name);
-                                event.currentTarget.closest("li")?.focus();
-                                addToLists(only.url, missing[0] as string[]);
-                              }}
-                            >
-                              Add to list
-                            </Button>
-                          )}
+                      <span className="pl-actions">
+                        {saved && <span className="pl-muted">Saved</span>}
+                        {only && !full && !!missing[0]?.length && (
                           <Button
                             variant="outline"
                             size="sm"
                             disabled={offline}
-                            aria-label={`Find ${place.name}`}
-                            onClick={() => find(place)}
+                            aria-label={`Add to list ${missing[0].join(" and ")}: ${place.name}`}
+                            onClick={(event) => {
+                              // The button goes once the place is in the list.
+                              setJoined(place.name);
+                              event.currentTarget.closest("li")?.focus();
+                              addToLists(only.url, missing[0] as string[]);
+                            }}
                           >
-                            Find
+                            Add to list
                           </Button>
-                        </span>
-                      )}
+                        )}
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={offline}
+                          aria-label={`Find ${place.name}`}
+                          onClick={() => find(place)}
+                        >
+                          Find
+                        </Button>
+                      </span>
                     </li>
                   );
                 })}

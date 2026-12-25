@@ -147,10 +147,10 @@ it("renders week recurrence, filters Work everywhere and persists visibility per
   await settle();
   expect(buttons(mounted.host, "Team stand-up,")).toHaveLength(0);
   expect(mounted.host.querySelectorAll('.cal-month [role="gridcell"]')).toHaveLength(42);
-  // On desktop a cell is named by its date alone, however many bars and chips it holds.
+  // On desktop a cell is named by its date and how much is on it, not by every bar and chip.
   expect(
     mounted.host.querySelector('.cal-month [data-day="2026-11-01"]')?.getAttribute("aria-label"),
-  ).toBe("Sunday, 1 November 2026");
+  ).toBe("Sunday, 1 November 2026, 9 events");
 });
 it("moves month focus, handles date navigation and opens quick-create", async () => {
   mocks.path = "/calendar/month";
@@ -507,6 +507,34 @@ it.each([
       fallback === "overflow" ? more : fallback === "day" ? day : main,
     );
   else expect(context.eventTrigger.current).toBeNull();
+  // Closing again, with nothing open, leaves the person where they have gone since.
+  const elsewhere = document.createElement("button");
+  mounted.host.append(elsewhere);
+  elsewhere.focus();
+  await act(() => context.closeEvent());
+  await settle();
+  expect(document.activeElement).toBe(elsewhere);
+});
+it("keeps events on screen while they are read again, whichever window that takes", async () => {
+  let context!: ReturnType<typeof useCalendarState>;
+  const seen: string[] = [];
+  // Its longer range is loaded first, and its window covers the other's too.
+  function Wide() {
+    useEventsInRange("2026-10-31", "2026-12-02");
+    return null;
+  }
+  function Narrow() {
+    context = useCalendarState();
+    seen.push(useEventsInRange("2026-11-10", "2026-11-12").status);
+    return null;
+  }
+  await mount(h(CalendarProvider, { children: [h(Wide, { key: 1 }), h(Narrow, { key: 2 })] }));
+  await settle();
+  expect(seen.at(-1)).toBe("ready");
+  seen.length = 0;
+  await act(() => context.reload());
+  await settle();
+  expect(new Set(seen)).toEqual(new Set(["ready"]));
 });
 it("hides an event that is being taken away, though it was only just saved", async () => {
   let context!: ReturnType<typeof useCalendarState>;
@@ -922,6 +950,9 @@ it("picks the first visible calendar, never a hidden one, and names why the list
   const select = () => mounted.host.querySelector("select") as HTMLSelectElement;
   // Still loading: not "Create a calendar first", and no create button.
   expect(select().options[0]?.textContent).toBe("Loading calendars…");
+  // No calendar, no colour: an empty swatch would look like a checkbox.
+  const swatch = () => mounted.host.querySelector(".cal-swatch");
+  expect(swatch()).toBeNull();
   expect(select().disabled).toBe(true);
   release();
   await settle();
@@ -940,10 +971,12 @@ it("picks the first visible calendar, never a hidden one, and names why the list
   expect(picked).toEqual([]);
   expect(select().options[0]?.textContent).toBe("Choose a calendar");
   expect(select().value).toBe("");
+  expect(swatch()).toBeNull();
   expect(select().disabled).toBe(false);
   chosen = `${all[0]?.url}#it`;
   await act(() => context.setPrefs((prefs) => ({ ...prefs })));
   expect(select().value).toBe(chosen);
+  expect(swatch()).not.toBeNull();
   expect([...select().options].map((option) => option.textContent)).not.toContain(
     "Choose a calendar",
   );
@@ -1138,7 +1171,8 @@ it.each([
   await settle();
   const trigger = buttons(mounted.host, "Team stand-up,")[0] as HTMLElement;
   const day = trigger.closest<HTMLElement>("[data-day]");
-  const fallback = day ?? mounted.host.querySelector("#main-content");
+  // The week has no button for the day: its half-hour stands for where the event was.
+  const fallback = day ?? mounted.host.querySelector('[data-slot="2026-10-26:19"]');
   await click(trigger);
   const account = mocks.session as PodSession;
   const io = calendarIO(account.fetch, account.storageUrl);
@@ -1829,10 +1863,19 @@ it("creates a weekly series from the full editor and announces invalid end dates
   expect(editor.querySelector('[role="alert"]')?.textContent).toBe(
     "The last day can't be before the first.",
   );
+  const endDate = editor.querySelector('[aria-label="End date"]') as HTMLInputElement;
+  expect(document.activeElement).toBe(endDate);
+  expect(endDate.getAttribute("aria-invalid")).toBe("true");
+  expect(document.getElementById(endDate.getAttribute("aria-describedby") ?? "")?.textContent).toBe(
+    "The last day can't be before the first.",
+  );
   await changeField(
     editor.querySelector('[aria-label="End date"]') as HTMLInputElement,
     "2027-01-04",
   );
+  expect(endDate.hasAttribute("aria-invalid")).toBe(false);
+  expect(endDate.hasAttribute("aria-describedby")).toBe(false);
+  expect(editor.querySelector('[role="alert"]')).toBeNull();
   expect((editor.querySelector('[aria-label="Title"]') as HTMLInputElement).value).toBe(
     "Weekly planning",
   );

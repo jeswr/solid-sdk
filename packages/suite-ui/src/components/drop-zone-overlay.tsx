@@ -126,9 +126,10 @@ export function DropZoneOverlay({
     }
   }
   return (
-    <section
+    // No landmark: it holds everything the app shows, and the overlay says where a drop goes.
+    // biome-ignore lint/a11y/noStaticElementInteractions: files are dropped by pointer; the buttons inside do the same by keyboard
+    <div
       className="su-drop-zone"
-      aria-label={`Upload to ${folderName}`}
       aria-busy={reading}
       onDragEnter={(event) => {
         if (!disabled && event.dataTransfer.types.includes("Files")) {
@@ -258,6 +259,6 @@ export function DropZoneOverlay({
       <p className="su-sr-only" role="status">
         {dragging ? `Drop to upload to ${folderName}` : ""}
       </p>
-    </section>
+    </div>
   );
 }

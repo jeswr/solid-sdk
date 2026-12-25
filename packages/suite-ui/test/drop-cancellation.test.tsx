@@ -5,6 +5,8 @@ import { expect, test, vi } from "vitest";
 import { DropZoneOverlay } from "../src/components/drop-zone-overlay.js";
 import type { DropEntry } from "../src/uploads/drop.js";
 
+const zoneOf = () => document.querySelector(".su-drop-zone") as HTMLElement;
+
 function stalledDrop(zone: HTMLElement) {
   let finish = (_entries: DropEntry[]) => {};
   const entry: DropEntry = {
@@ -36,7 +38,7 @@ test("Escape cancels a stalled traversal, restores focus and accepts another dro
   );
   const action = screen.getByRole("button", { name: "Open folder" });
   action.focus();
-  const zone = screen.getByRole("region");
+  const zone = zoneOf();
   const finish = stalledDrop(zone);
   expect(zone.getAttribute("aria-busy")).toBe("true");
   expect(action.closest("[inert]")).not.toBeNull();
@@ -58,7 +60,7 @@ test("Escape cancels a stalled traversal, restores focus and accepts another dro
 test("unmount aborts traversal before late entries can be read or delivered", async () => {
   const onFiles = vi.fn();
   const { unmount } = render(<DropZoneOverlay folderName="Projects" onFiles={onFiles} />);
-  const finish = stalledDrop(screen.getByRole("region"));
+  const finish = stalledDrop(zoneOf());
   unmount();
   const file = vi.fn();
   await act(async () => finish([{ name: "late", isFile: true, isDirectory: false, file }]));
@@ -72,7 +74,7 @@ test("configured traversal limits and timeouts leave busy state with recovery fe
     render(
       <DropZoneOverlay folderName="Projects" onFiles={vi.fn()} readOptions={{ timeoutMs: 10 }} />,
     );
-    const zone = screen.getByRole("region");
+    const zone = zoneOf();
     stalledDrop(zone);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(10);

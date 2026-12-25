@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { plainTextLinks } from "@/lib/plain-text-links";
 import { characterShortcutsEnabled } from "@/shell/lib/shortcut-settings";
+import { isShortcutLayerTarget } from "@/shell/lib/shortcuts";
 import { useCalendarState } from "../state/calendar-context";
 import { editorHref, type SeriesMode } from "../state/editing";
 import { entrySource } from "../state/selection";
@@ -60,11 +61,8 @@ export function EventDetails() {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
-      const target = event.target as HTMLElement;
-      // A question on top of the details, or another part of the page being typed in, comes first.
-      if (target.closest("input, textarea, select, [contenteditable], [role=alertdialog]")) return;
-      const dialog = target.closest("[role=dialog]");
-      if (dialog && !dialog.querySelector(".cal-details")) return;
+      // A question or menu on top of the details, or a field being typed in, comes first.
+      if (isShortcutLayerTarget(event.target, ".cal-details")) return;
       const run =
         event.key === "Delete" || event.key === "Backspace"
           ? keys.current.remove

@@ -111,13 +111,13 @@ it("ticks, adds and removes what to pack without touching the other notes", asyn
   const paste = new Event("paste", { bubbles: true, cancelable: true });
   Object.assign(paste, { clipboardData: { getData: () => "Socks\nHat" } });
   await act(() => input.dispatchEvent(paste));
-  // A list that was kept among the notes moves to its own field.
-  expect(words).toEqual({
-    notes: "Bring cash",
-    checklist: "- [x] Passport\n- [x] Charger\n- [ ] Socks\n- [ ] Hat",
-  });
+  // This list is kept among the notes, and stays there.
+  expect(words.notes).toBe(
+    "Bring cash\n\n- [x] Passport\n- [x] Charger\n- [ ] Socks\n- [ ] Hat",
+  );
+  expect(words.checklist).toBeUndefined();
   await act(() => list.querySelector<HTMLButtonElement>('[aria-label="Remove Socks"]')?.click());
-  expect(words.checklist).toBe("- [x] Passport\n- [x] Charger\n- [ ] Hat");
+  expect(words.notes).toBe("Bring cash\n\n- [x] Passport\n- [x] Charger\n- [ ] Hat");
 });
 it("lets a reader see the packing list and not change it", async () => {
   await show([flight]);
