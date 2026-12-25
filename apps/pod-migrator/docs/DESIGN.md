@@ -99,6 +99,9 @@ and dot segments. The check for dot segments runs before URL parsing can collaps
      bad files gets no new containers, placeholders or ACLs. Keep a SHA-256 digest of the
      exact upload bytes and release the body after the write. Memory for file contents
      depends on the largest file and its conversions. Metadata scales with the item count.
+     Recheck the source immediately before filling a file and after review for files
+     already matched, including those still waiting for sharing. With a weak or absent
+     version tag, read the file again and compare the media type and upload digest.
    - *Lock.* Create missing parents top down. Empty source folders also move. Immediately
      after creating a folder, write an
      owner-only ACL/ACR on it (owner gets Read, Write, Control on the container and its members;

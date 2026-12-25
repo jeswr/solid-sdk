@@ -11,6 +11,49 @@ it.each([
   "edited",
   "missing",
   "refused",
+  "weak",
+  "unversioned",
+] as const)("does not verify or grant an earlier match when its source is %s after review", async (what) => {
+  const { source, target } = await pods("acp", "wac");
+  const from = `${source.root}matched`,
+    to = `${target.root}matched`;
+  source.store(from, "draft");
+  source.store(`${source.root}other`, "go ahead");
+  target.store(to, "draft");
+  source.setAcl(from, await acl(source, from, policy(grant())));
+  target.setAcl(to, await acl(target, to));
+  const item = source.data.get(from);
+  if (!item) throw new Error("Missing source");
+  if (what === "weak") item.etag = 'W/"first"';
+  if (what === "unversioned") item.etag = "";
+  const sides = { source: source.side(), target: target.side(), unshared: [to] };
+  const plan = await planMigration(sides);
+  expect(plan.resources.find((file) => file.sourceUrl === from)?.already).toBe(true);
+  const reviewed = finalizePlan(plan, resolve(plan));
+  if (what === "missing") source.data.delete(from);
+  else if (what === "refused") source.denied.set(`HEAD ${from}`, 403);
+  else if (what === "edited") source.store(from, "new text");
+  else item.bytes.set(new TextEncoder().encode("later"));
+  const result = await executeMigration(reviewed, sides);
+  expect(await target.permissions(to)).toEqual(new Set());
+  expect(result.failed).toEqual([]);
+  expect(result.copied).toEqual([`${target.root}other`]);
+  expect(result.skipped.filter(({ url }) => url === from)).toEqual([
+    {
+      url: from,
+      reason: what === "missing" || what === "refused" ? reasons[what] : reasons.changed,
+    },
+  ]);
+  expect(result.verified).toBe(true);
+  expect(
+    target.requests.filter(({ method, url }) => method === "PUT" && url === target.acl(to)),
+  ).toEqual([]);
+});
+
+it.each([
+  "edited",
+  "missing",
+  "refused",
 ] as const)("leaves a file %s after download but before its content PUT out of the move", async (change) => {
   const { source, target } = await pods("acp", "wac");
   const from = `${source.root}draft`,

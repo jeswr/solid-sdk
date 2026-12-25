@@ -88,7 +88,7 @@ export async function executeMigration(
     log: [],
   };
   let current = state.target.root;
-  const active = resources.filter((entry) => !entry.skipped);
+  let active = resources.filter((entry) => !entry.skipped);
   const bySource = new Map(active.map((entry) => [entry.state.resource.sourceUrl, entry]));
   /** Copies that wait for their sharing, kept in the record so that another run can finish it. */
   const waiting = new Set(
@@ -103,7 +103,8 @@ export async function executeMigration(
   const stillPrivate = new Set(
     resources.filter((entry) => entry.staysPrivate).map((entry) => entry.state.resource.targetUrl),
   );
-  for (const entry of resources.filter((entry) => entry.skipped || entry.shareOnly))
+  for (const entry of resources.filter((entry) => entry.skipped || entry.shareOnly)) {
+    if (entry.state.match && !entry.leftOut) continue;
     result.skipped.push({
       url: entry.state.resource.sourceUrl,
       reason:
@@ -113,6 +114,7 @@ export async function executeMigration(
             ? reasons.leftOut
             : reasons.notChosen,
     });
+  }
   for (const url of state.unmovable) result.skipped.push({ url, reason: reasons.name });
   for (const [url, reason] of state.unavailable) result.skipped.push({ url, reason });
   const context = {
@@ -124,9 +126,55 @@ export async function executeMigration(
   let targetInventory = new AccessInventory();
   const aclEtags = new Map<string, string>();
   const copies = new Map<string, { hash: string; contentType: string }>();
-  for (const entry of resources)
-    if (entry.state.match && !entry.leftOut)
-      copies.set(entry.state.resource.targetUrl, entry.state.match);
+  const places = new Map(
+    resources.map(({ state: { resource } }) => [resource.sourceUrl, resource.targetUrl]),
+  );
+  const readCopy = (entry: (typeof active)[number]) => {
+    const { sourceUrl, targetUrl } = entry.state.resource;
+    return movedContent(sourceUrl, targetUrl, {
+      version: entry.state.sourceVersion,
+      source: state.source,
+      target: state.target,
+      rewriteIris: state.rewriteIris,
+      rewriteWebId: state.rewriteWebId,
+      places,
+      signal: opts.signal,
+      onGraphProofOnly: (reason) =>
+        log(
+          "warn",
+          `${reason}. Copied the received bytes; their RDF graph matches the complete source graph, but duplicate triples, comments or formatting may differ.`,
+        ),
+    });
+  };
+  function readProblem(error: unknown) {
+    opts.signal?.throwIfAborted();
+    if (pauseFor(error)) throw error;
+    if (error instanceof SourceChanged) return error.reason;
+    return (error instanceof PodResponseError && refusedFile(error.status)) || reasons.invalid;
+  }
+  // Only a strong validator is evidence of byte equality. With weaker evidence
+  // read this one file again, applying the same chosen link changes.
+  async function checkSource(
+    entry: (typeof active)[number],
+    expected: { hash: string; contentType: string },
+  ) {
+    try {
+      const { sourceVersion, resource } = entry.state;
+      const head = requireOk(
+        await state.source.http.head(resource.sourceUrl, { signal: opts.signal }),
+      );
+      if (sourceVersion && versionOf(head) !== sourceVersion) throw new SourceChanged();
+      if (strongTag(sourceVersion)) return;
+      const copy = await readCopy(entry);
+      if (
+        extractMediaType(copy.contentType) !== extractMediaType(expected.contentType) ||
+        (await contentHash(copy.bytes)) !== expected.hash
+      )
+        throw new SourceChanged();
+    } catch (error) {
+      throw new SourceChanged(readProblem(error));
+    }
+  }
   const receipts = new Map<string, MoveRow>();
   async function record(
     entry: (typeof active)[number],
@@ -391,6 +439,27 @@ export async function executeMigration(
   }
   try {
     checkCancel();
+    // Comparison belongs to planning. Check its evidence again after the
+    // person has reviewed the plan, including on a sharing-only resumption.
+    const matches = resources.filter((entry) => entry.state.match && !entry.leftOut);
+    for (const [index, entry] of matches.entries()) {
+      const { sourceUrl, targetUrl } = entry.state.resource;
+      const match = entry.state.match as NonNullable<typeof entry.state.match>;
+      current = targetUrl;
+      try {
+        await checkSource(entry, match);
+        copies.set(targetUrl, match);
+        result.skipped.push({ url: sourceUrl, reason: reasons.already });
+      } catch (error) {
+        if (!(error instanceof SourceChanged)) throw error;
+        entry.skipped = true;
+        waiting.delete(targetUrl);
+        stillPrivate.delete(targetUrl);
+        omit(entry, error.reason, error);
+      }
+      progress("compare", index + 1, matches.length, sourceUrl);
+    }
+    active = active.filter((entry) => !entry.skipped);
     // Folders that stay as they are show the names of what is copied into them.
     const usedFolders = new Set<string>();
     for (const entry of active) {
@@ -535,9 +604,6 @@ export async function executeMigration(
         !e.shareOnly &&
         !omitted.has(e.state.resource.sourceUrl),
     );
-    const places = new Map(
-      resources.map(({ state: { resource } }) => [resource.sourceUrl, resource.targetUrl]),
-    );
     const readFile = async (index: number, entry: (typeof active)[number]) => {
       checkCancel();
       current = entry.state.resource.targetUrl;
@@ -545,32 +611,11 @@ export async function executeMigration(
       progress("read", index, files.length, sourceUrl);
       checkCancel();
       try {
-        const moved = await movedContent(sourceUrl, targetUrl, {
-          version: entry.state.sourceVersion,
-          source: state.source,
-          target: state.target,
-          rewriteIris: state.rewriteIris,
-          rewriteWebId: state.rewriteWebId,
-          places,
-          signal: opts.signal,
-          onGraphProofOnly: (reason) =>
-            log(
-              "warn",
-              `${reason}. Copied the received bytes; their RDF graph matches the complete source graph, but duplicate triples, comments or formatting may differ.`,
-            ),
-        });
+        const moved = await readCopy(entry);
         if (moved.oldLinks) oldLinks.push(targetUrl);
         return moved;
       } catch (error) {
-        checkCancel();
-        if (pauseFor(error)) throw error;
-        omit(
-          entry,
-          error instanceof SourceChanged
-            ? reasons.changed
-            : (error instanceof PodResponseError && refusedFile(error.status)) || reasons.invalid,
-          error,
-        );
+        omit(entry, readProblem(error), error);
       }
     };
     // A folder containing only unreadable files must not leave a trail of empty
@@ -659,12 +704,7 @@ export async function executeMigration(
       await record(entry, "copying", { hash, contentType, etag });
       const checkFill = async () => {
         const from = entry.state.resource.sourceUrl;
-        const head = await state.source.http.head(from, { signal: opts.signal });
-        const refusal = refusedFile(head.status);
-        if (refusal) throw new SourceChanged(refusal);
-        requireOk(head);
-        if (entry.state.sourceVersion && versionOf(head) !== entry.state.sourceVersion)
-          throw new SourceChanged();
+        await checkSource(entry, { hash, contentType });
         // Receipt writes and rate limits can separate the lock from the content PUT.
         // A WAC lock replaces inheritance. ACP still requires every ancestor.
         const locked = !entry.state.exists || entry.state.needsLock;
@@ -935,7 +975,7 @@ export async function executeMigration(
       }
     const checked = [
       ...arrived,
-      ...resources.filter((entry) => entry.skipped && entry.state.match && !entry.leftOut),
+      ...matches.filter((entry) => entry.skipped && copies.has(entry.state.resource.targetUrl)),
     ];
     for (const [index, entry] of checked.entries()) {
       checkCancel();
