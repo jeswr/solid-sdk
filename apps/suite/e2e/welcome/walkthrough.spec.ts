@@ -6,7 +6,10 @@ test("walkthrough ticks survive reload and Go starts the demo with a collapsible
 }) => {
   await page.goto("/welcome/walkthrough");
   const home = page.getByRole("checkbox", { name: "I have tried Home", exact: true });
-  await home.check();
+  // Not `check()`, which reads the box at once: while the page is still starting, React can put the
+  // tick in a moment after the click.
+  await home.click();
+  await expect(home).toBeChecked();
   await expect
     .poll(() =>
       page.evaluate(() => JSON.parse(localStorage.getItem("suite.walkthrough.v1") ?? "null")),
