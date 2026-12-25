@@ -353,6 +353,7 @@ function OfflineEffects({ pageTitle, outbox }: { pageTitle?: string; outbox: Out
     if (inherited === pathname || !isRecordablePath(pathname)) return;
     // Next may apply a route's title after its pathname changes, including streamed metadata.
     const revision = recentItemsRevision();
+    const key = recentItemsKey(accountId);
     let recorded: { title: string; href: string } | undefined;
     const record = () => {
       // Account changes invalidate writes synchronously, before React cleans up this effect.
@@ -363,7 +364,6 @@ function OfflineEffects({ pageTitle, outbox }: { pageTitle?: string; outbox: Out
       if (title === recorded?.title && href === recorded.href) return;
       recorded = { title, href };
       try {
-        const key = recentItemsKey(accountId);
         const next = recordRecentItem(
           parseRecentItems(localStorage.getItem(key)),
           { title, href },
@@ -379,10 +379,17 @@ function OfflineEffects({ pageTitle, outbox }: { pageTitle?: string; outbox: Out
     // A page can also name itself once its content loads.
     observer.observe(document.head, { childList: true, subtree: true, characterData: true });
     rememberPage(pathname);
-    return () => {
+    const stop = () => {
       window.clearTimeout(timer);
       observer.disconnect();
+      window.removeEventListener("storage", cleared);
     };
+    // A deletion in another tab ends this visit just as a clear here does.
+    function cleared(event: StorageEvent) {
+      if (event.newValue === null && (event.key === null || event.key === key)) stop();
+    }
+    window.addEventListener("storage", cleared);
+    return stop;
   }, [
     status,
     webId,

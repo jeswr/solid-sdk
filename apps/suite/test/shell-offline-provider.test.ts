@@ -124,6 +124,32 @@ it("a late title cannot refill the recent list after clearing saved copies", asy
   expect(localStorage.getItem("suite.recent.v1.one")).toContain("/docs");
 });
 
+it.each([
+  "suite.recent.v1.one",
+  null,
+])("a tab with an open page respects a clear of %s in another tab", async (cleared) => {
+  const view = render(h(OfflineProvider, { children: h(Snapshot) }));
+  const key = "suite.recent.v1.one";
+  window.dispatchEvent(new window.StorageEvent("storage", { key: "suite.recent.v1.two" }));
+  window.dispatchEvent(new window.StorageEvent("storage", { key, newValue: "[]" }));
+  await tick();
+  const oldValue = localStorage.getItem(key);
+  expect(oldValue).toContain("/drive/my");
+  localStorage.removeItem(key);
+  await reactAct(async () => {
+    window.dispatchEvent(
+      new window.StorageEvent("storage", { key: cleared, oldValue, newValue: null }),
+    );
+  });
+  document.title = "Late title · Drive · Solid Suite";
+  await tick();
+  expect(localStorage.getItem(key)).toBeNull();
+  fixture.pathname = "/docs";
+  view.rerender(h(OfflineProvider, { children: h(Snapshot) }));
+  await tick();
+  expect(localStorage.getItem(key)).toContain("/docs");
+});
+
 it("honours opt-out before recording, clears history when disabled and leaves other accounts", async () => {
   localStorage.setItem("suite.recent.v1.two", "[]");
   fixture.settings.ready = false;

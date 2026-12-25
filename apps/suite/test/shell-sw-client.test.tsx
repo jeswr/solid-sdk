@@ -229,6 +229,31 @@ describe("rememberPage", () => {
   };
   const browser = globalThis.navigator;
   afterEach(() => vi.stubGlobal("navigator", browser));
+  function holdCleanup(id: string | null) {
+    const started = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<string[]>();
+    const checking = reconcileRememberedPages(id, localStorage, {
+      keys() {
+        started.resolve();
+        return finish.promise;
+      },
+      delete: async () => true,
+    });
+    return { started, finish, checking };
+  }
+  it("drops a late visit during and after sign-out even if the worker is ready", async () => {
+    const postMessage = worker();
+    await reconcileRememberedPages("alice", localStorage, caches(ALL));
+    const { started, finish, checking } = holdCleanup(null);
+    await started.promise;
+    rememberPage("/music/downloaded");
+    await settle();
+    finish.resolve([]);
+    await checking;
+    rememberPage("/docs/private");
+    await settle();
+    expect(postMessage).not.toHaveBeenCalled();
+  });
   it("cannot claim the cache back from a tab that just signed out", async () => {
     const postMessage = worker();
     const checking = reconcileRememberedPages("alice", localStorage, caches(ALL));
@@ -241,17 +266,22 @@ describe("rememberPage", () => {
     await settle();
     expect(postMessage).not.toHaveBeenCalled();
   });
-  it("does not restore a first visit if an explicit clear overtakes account cleanup", async () => {
-    const started = Promise.withResolvers<void>();
-    const finish = Promise.withResolvers<string[]>();
+  it("saves the first page of a new sign-in after clearing the signed-out state", async () => {
     const postMessage = worker();
-    const checking = reconcileRememberedPages("alice", localStorage, {
-      keys() {
-        started.resolve();
-        return finish.promise;
-      },
-      delete: async () => true,
-    });
+    await reconcileRememberedPages(null, localStorage, caches([]));
+    const { started, finish, checking } = holdCleanup("alice");
+    await started.promise;
+    rememberPage("/home");
+    await settle();
+    expect(postMessage).not.toHaveBeenCalled();
+    finish.resolve([]);
+    await checking;
+    await settle();
+    expect(postMessage.mock.calls).toEqual([[{ type: "remember-page", path: "/home" }]]);
+  });
+  it("does not restore a first visit if an explicit clear overtakes account cleanup", async () => {
+    const postMessage = worker();
+    const { started, finish, checking } = holdCleanup("alice");
     rememberPage("/search");
     await started.promise;
     await clearSavedCopies({ cacheStorage: caches([]) });

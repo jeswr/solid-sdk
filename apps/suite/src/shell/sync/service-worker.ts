@@ -59,6 +59,7 @@ function stillCurrent() {
  * its account in memory, and its visited paths must not join the other account's pages.
  */
 function ownsRememberedPages(): boolean {
+  if (tabOwner === "") return false;
   if (tabOwner === undefined) return true;
   try {
     const recorded = localStorage.getItem(PAGES_OWNER_KEY);
@@ -207,7 +208,10 @@ export async function reconcileRememberedPages(
   const owner = await ownerToken(activeId, storage);
   // A later switch owns the outcome; this one must not claim or record a stale account.
   if (superseded()) return false;
-  checking = undefined;
+  // A late download or page effect must not refill a signed-out tab during deletion.
+  if (!owner) tabOwner = "";
+  // On a first sign-in the new tab has no owner to save a visit for until deletion ends.
+  if (tabOwner) checking = undefined;
   // The visits survive only this account's own cleanup. A clear here or in a
   // different tab, either side of that cleanup, must still cancel them.
   const keep = before();
@@ -228,6 +232,7 @@ export async function reconcileRememberedPages(
   // Claimed only once the caches are cleared and the owner recorded, so a page remembered during
   // the switch is neither dropped as foreign nor kept under the old owner.
   tabOwner = owner;
+  checking = undefined;
   if (keep && owner) for (const path of visits) rememberPage(path);
   return previous !== owner;
 }
