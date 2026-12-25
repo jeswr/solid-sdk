@@ -1,0 +1,129 @@
+/* AUTHORED-BY Claude Opus 5.6 */
+.chat-poll {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: min(20rem, 100%);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.chat-poll p,
+.chat-poll ul,
+.chat-poll-rows ul,
+.chat-poll-voters ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.chat-poll-question {
+  font-weight: 600;
+}
+.chat-poll-hint,
+.chat-poll-foot {
+  font-size: var(--text-sm);
+}
+.chat-poll-answer {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: var(--space-1) var(--space-2);
+  align-items: center;
+  width: 100%;
+  min-height: 44px;
+  padding-block: var(--space-1);
+  color: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.chat-poll-answer:disabled {
+  cursor: default;
+}
+.chat-poll-mark {
+  display: grid;
+  place-items: center;
+  width: 1.125rem;
+  height: 1.125rem;
+  border: 1.5px solid currentcolor;
+  border-radius: 50%;
+}
+.chat-poll-count {
+  font-variant-numeric: tabular-nums;
+}
+.chat-poll-bar {
+  grid-column: 2 / -1;
+  height: 4px;
+  border: 1px solid currentcolor;
+  border-radius: 2px;
+  overflow: hidden;
+}
+.chat-poll-bar > span {
+  display: block;
+  height: 100%;
+  background: currentcolor;
+  transition: width 0.2s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-poll-bar > span {
+    transition: none;
+  }
+}
+.chat-poll-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+}
+.chat-poll-foot button {
+  height: auto;
+  min-height: 32px;
+  padding-inline: 0;
+  color: inherit;
+  text-decoration: underline;
+}
+.chat-poll-rows ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-block: var(--space-1) var(--space-2);
+}
+.chat-poll-rows li,
+.chat-poll-several,
+.chat-poll-voters li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.chat-poll-rows li > input {
+  flex: 1;
+  min-width: 0;
+}
+.chat-poll-several {
+  justify-content: space-between;
+}
+.chat-poll-problem {
+  color: var(--danger-text, var(--foreground));
+  font-size: var(--text-sm);
+}
+.chat-poll-problem:empty {
+  display: none;
+}
+.chat-poll-voters h3 {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-block: var(--space-2) var(--space-1);
+  font-size: var(--text-sm);
+}
+.chat-poll-voters h3 span {
+  flex: none;
+  color: var(--foreground-muted);
+}
+.chat-poll-voters li {
+  min-height: 44px;
+}
+/* A narrow screen keeps the width for the words once there are any. */
+@media (max-width: 767px) {
+  .chat-compose-row:has(textarea:not(:placeholder-shown)) > .chat-poll-new {
+    display: none;
+  }
+}

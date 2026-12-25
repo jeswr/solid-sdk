@@ -598,7 +598,7 @@ export function RoomView({
       ]),
     ).values(),
   ]
-    .filter((message) => message.author === session.webId && !message.deleted)
+    .filter((message) => message.author === session.webId && !message.deleted && !message.poll)
     .sort(
       (a, b) => (a.published ?? "").localeCompare(b.published ?? "") || a.id.localeCompare(b.id),
     )
@@ -606,6 +606,9 @@ export function RoomView({
   /** What is written while looking back belongs with the latest messages: go there. */
   const sendHere = (text: string) => {
     send.send(text);
+    written();
+  };
+  const written = () => {
     // Whoever answers has read what was new.
     setOpened({ lastRead: undefined });
     // A voice message can take a while to upload: someone may be elsewhere by then.
@@ -831,6 +834,10 @@ export function RoomView({
           send={sendHere}
           attach={attach}
           detach={detach}
+          poll={async (input, attempt) => {
+            await actions.sendPoll(url, input, attempt);
+            written();
+          }}
           editing={editing}
           onEdit={setEditing}
           lastOwn={canRewrite ? lastOwn : undefined}

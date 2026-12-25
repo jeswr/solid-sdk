@@ -7,6 +7,7 @@ import { notifySavedText } from "@jeswr/suite-sdk/chips";
 import { Button, IconButton, toast } from "@jeswr/suite-ui";
 import { Paperclip, Send, X } from "lucide-react";
 import {
+  type ComponentProps,
   type Ref,
   useEffect,
   useId,
@@ -25,6 +26,7 @@ import { useKeepUploaded } from "../state/media";
 import { DraftFile } from "./draft-file";
 import { EmojiButton } from "./emoji";
 import { MentionField } from "./mention-field";
+import { PollButton } from "./poll";
 import { VoiceButton } from "./voice";
 
 /** Files taken from one choice, paste or drop. */
@@ -46,6 +48,7 @@ export function Composer({
   detach,
   room,
   focus,
+  poll,
 }: {
   url: string;
   send: (text: string) => void;
@@ -65,6 +68,8 @@ export function Composer({
   room?: Room | undefined;
   /** Given a function that moves to the end of the message field. */
   focus?: Ref<() => void> | undefined;
+  /** Asks a question to vote on; absent, no Create poll button shows. */
+  poll?: ComponentProps<typeof PollButton>["onCreate"] | undefined;
 }) {
   const { local } = useChat();
   const needsConnection = useNeedsConnection();
@@ -307,6 +312,7 @@ export function Composer({
             </RequiresOnline>
           </>
         )}
+        {poll && !editing && <PollButton onCreate={poll} disabled={!!disabledReason} />}
         <EmojiButton
           disabled={!!disabledReason || saving}
           onPick={insert}

@@ -29,6 +29,7 @@ import { messageElement } from "./message-focus";
 import { copyMessageLink } from "./message-link";
 import { MessageText } from "./message-text";
 import { PersonMenu } from "./person-menu";
+import { PollCard } from "./poll";
 import {
   AddReaction,
   AllReactions,
@@ -194,6 +195,14 @@ export function MessageArticle({
           <div className="chat-bubble-line">
             {message.deleted ? (
               <p className="chat-deleted">Message deleted</p>
+            ) : message.poll && settled ? (
+              <PollCard
+                url={url}
+                message={message}
+                poll={message.poll}
+                own={own}
+                readOnly={readOnly}
+              />
             ) : (
               <MessageText text={message.content} room={url} about={`${name}, ${time}`} />
             )}
@@ -380,7 +389,12 @@ export function MessageArticle({
               )}
               {own && canRewrite && (
                 <>
-                  <DropdownMenuItem onSelect={after(() => onEdit(message))}>Edit</DropdownMenuItem>
+                  {/* People have voted on what it says. */}
+                  {!message.poll && (
+                    <DropdownMenuItem onSelect={after(() => onEdit(message))}>
+                      Edit
+                    </DropdownMenuItem>
+                  )}
                   <DropdownMenuItem onSelect={() => onDelete(message)}>Delete</DropdownMenuItem>
                 </>
               )}
