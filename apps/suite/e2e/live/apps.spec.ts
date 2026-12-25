@@ -10,8 +10,8 @@ import { powerPointFile, zip } from "../../test/slides/pptx-fixtures";
 import { markKnownGap } from "./known-gaps";
 import {
   expect,
-  fileMenu,
   onWrite,
+  openWith,
   PHONE,
   podTrouble,
   searchFor,
@@ -179,11 +179,7 @@ test("Slides opens a PowerPoint file from Drive", async ({ page }) => {
   // The row is there before its contents are.
   await expect(page.getByRole("heading", { name: "1 upload complete" })).toBeVisible();
   const file = page.getByRole("row", { name: /Harbour map\.pptx/ }).first();
-  await fileMenu(file);
-  const openWith = page.getByRole("menuitem", { name: "Open with", exact: true });
-  if (PHONE) await openWith.click();
-  else await openWith.press("ArrowRight");
-  await page.getByRole("menuitem", { name: /^Slides/ }).click();
+  await openWith(file, /^Slides/);
   const name = page.getByLabel("Presentation name", { exact: true });
   await expect(name).toHaveValue("Harbour map");
   await reload(page, "/slides");
@@ -337,12 +333,18 @@ test("Calendar's settings, names and deletions are kept in the pod", async ({ pa
   await expect(ask).toBeHidden();
   await reload(page);
   // The list has loaded: another journey may have left a calendar in this account.
+  // On a phone it is in the sidebar, so there the page's own words say that it has.
   await expect(
     page
       .getByRole("heading", { name: "Your calendar starts here", exact: true })
-      .or(page.getByRole("checkbox", { name: /^Show .* calendar$/ }))
+      .or(
+        PHONE
+          ? page.getByText(/events loaded/)
+          : page.getByRole("checkbox", { name: /^Show .* calendar$/ }),
+      )
       .first(),
-  ).toBeVisible();
+  ).toBeAttached();
+  await showCalendars(page);
   await expect(box("Garden")).toHaveCount(0);
 });
 

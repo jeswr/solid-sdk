@@ -45,6 +45,8 @@ const track = (page: Page) => {
     // page handles the refusal. A request the server does refuse still fails its journey's steps.
     if (LIVE_BROWSER === "webkit" && / due to access control checks\.?$/.test(error.message))
       return;
+    // The browser's own notice that sizes settle in the next frame: no code has thrown.
+    if (error.message === "ResizeObserver loop completed with undelivered notifications.") return;
     // WebKit can leave the stack empty.
     pageErrors.push(`${page.url()} ${error.stack || `${error.name}: ${error.message}`}`);
   });
@@ -181,7 +183,10 @@ export const onWrite = (
 ) => page.exposeFunction("answerWrite", answer);
 
 /** What a pod says instead of its own answer: a status, or 0 for a connection that fails. */
-type Trouble = (request: { method: string; url: string }) => number | undefined;
+type Trouble = (request: {
+  method: string;
+  url: string;
+}) => number | undefined | Promise<number | undefined>;
 const troubles = new WeakMap<Page | BrowserContext, { now?: Trouble | undefined }>();
 /**
  * The pod is in trouble for a page, or for every page of a context, until this is called again
@@ -594,6 +599,16 @@ export const fileMenu = (row: Locator) =>
     ? row.getByRole("button", { name: /^More actions for / }).click()
     : row.click({ button: "right" });
 
+/** Opens a file in Drive with this app, from the file's menu. */
+export async function openWith(row: Locator, app: RegExp) {
+  await fileMenu(row);
+  const page = row.page();
+  const others = page.getByRole("menuitem", { name: "Open with", exact: true });
+  if (PHONE) await others.click();
+  else await others.press("ArrowRight");
+  await page.getByRole("menuitem", { name: app }).click();
+}
+
 /** Holds a finger on something, as a phone opens the menu a mouse finds beside it. */
 export async function hold(on: Locator) {
   const { x, y, width, height } = (await on.boundingBox()) as NonNullable<
@@ -648,6 +663,8 @@ export async function sheetCsv(page: Page): Promise<string> {
 
 /** Why a journey failed, in the log: the pictures and traces stay on the machine that ran it. */
 export async function describePage(page: Page) {
+  // A hosted account is somebody's: nothing it holds belongs in a public log.
+  if (HOST) return;
   const shown = await page
     .getByRole("main")
     .first()

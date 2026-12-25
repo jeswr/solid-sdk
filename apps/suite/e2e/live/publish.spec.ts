@@ -4,7 +4,7 @@
 import type { Browser, Page } from "@playwright/test";
 import { markKnownGap } from "./known-gaps";
 import { POD_ORIGIN } from "./origins";
-import { expect, newContext, settled, test } from "./people";
+import { expect, newContext, podTrouble, settled, test } from "./people";
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 /** The first site is offered as "Create site"; another journey may have made this person one. */
@@ -226,9 +226,13 @@ test("a site made private in Permissions stays private until it is opened again"
   await expect(page.getByText("Your site is public again.")).toBeVisible();
   expect((await visitor.get(address)).text).toContain("Just for us");
   await visitor.close();
+});
 
-  // A storage that fails takes neither the app's own frame nor the way out of it.
-  await page.route(`${me.person.storage}**`, (route) => route.fulfill({ status: 500 }));
+test("a storage that fails takes neither Publish's own frame nor the way out of it", async ({
+  page,
+  me,
+}) => {
+  await podTrouble(page, ({ url }) => (url.startsWith(me.person.storage) ? 500 : undefined));
   await page.goto("/publish");
   await expect(button(page, "Try again")).toBeVisible({ timeout: 60_000 });
   await expect(page.getByRole("banner")).toBeVisible();

@@ -16,6 +16,7 @@ import {
   type Person,
   PHONE,
   pageErrors,
+  podTrouble,
   type SignedIn,
   sendMessage,
   settled,
@@ -480,7 +481,7 @@ test.describe("two people", () => {
     await expect(theirs.getByText("Yes, two metres across")).toBeVisible();
     await expect(shape(theirs, /diamond at/)).toHaveCount(1);
     // Alice's pod stops answering while Bob draws, and he leaves the board: he keeps his drawing.
-    await theirs.route("**/*.excalidraw", (route) => route.abort());
+    await podTrouble(theirs, ({ url }) => (url.endsWith(".excalidraw") ? 0 : undefined));
     await add(theirs, "n");
     await theirs.keyboard.type("Compost here");
     await theirs.keyboard.press("Escape");
@@ -488,7 +489,7 @@ test.describe("two people", () => {
     await theirs.getByRole("button", { name: "All boards", exact: true }).click();
     await expect(theirs.getByRole("heading", { level: 1, name: "Whiteboards" })).toBeVisible();
     await expect(theirs.getByText(/last changes to “Plot plan” aren't saved yet/)).toBeVisible();
-    await theirs.unroute("**/*.excalidraw");
+    await podTrouble(theirs);
     await theirs.goto(link);
     await theirs.getByRole("button", { name: "Open with your account", exact: true }).click();
     await expect(shape(theirs, /sticky note “Compost here”/)).toHaveCount(1);
