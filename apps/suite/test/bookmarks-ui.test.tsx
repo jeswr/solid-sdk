@@ -702,10 +702,12 @@ it("keeps a link until the pod has it, also when the page closing is what failed
   await click(button("Save"));
   await act(async () => answer(false));
   expect(kept()).toBe(1);
-  // The page is still here, and the link is back in the box: that is the one copy now.
+  // The link is back in the box, and a reload would empty that: the copy stays as long.
   await act(async () => vi.advanceTimersByTime(1000));
-  expect(kept()).toBe(0);
+  expect(kept()).toBe(1);
   expect(field("Link to save").value).toBe("example.com/cut-off");
+  await type(field("Link to save"), "");
+  expect(kept()).toBe(0);
 });
 
 it("keeps a failed link for next time when the box can't take it back", async () => {
@@ -721,22 +723,24 @@ it("keeps a failed link for next time when the box can't take it back", async ()
   expect(field("Link to save").value).toBe("https://example.com/a");
   const kept = () =>
     JSON.parse(sessionStorage.getItem(unsentKey) ?? "[]").map(({ id }: { id: string }) => id);
-  expect(kept()).toEqual(["b"]);
-  // Opening another app or account closes the box while the link is still being saved.
-  let answer = (_ok: boolean) => {};
-  vi.mocked(store.add).mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+  expect(kept()).toEqual(["a", "b"]);
+  // Opening another app or account closes the box while the links are still being saved.
+  const answers: ((ok: boolean) => void)[] = [];
+  vi.mocked(store.add).mockImplementation(() => new Promise((resolve) => answers.push(resolve)));
   await act(async () => root.unmount());
   root = createRoot(host);
   await render();
-  expect(store.add).toHaveBeenCalledTimes(3);
+  expect(store.add).toHaveBeenCalledTimes(4);
   await act(async () => root.unmount());
-  await act(async () => answer(false));
+  await act(async () => {
+    for (const answer of answers) answer(false);
+  });
   await act(async () => vi.advanceTimersByTime(1000));
-  expect(kept()).toEqual(["b"]);
+  expect(kept()).toEqual(["a", "b"]);
   root = createRoot(host);
   vi.mocked(store.add).mockImplementation(async () => true);
   await render();
-  expect(store.add).toHaveBeenCalledTimes(4);
+  expect(store.add).toHaveBeenCalledTimes(6);
   expect(kept()).toEqual([]);
 });
 
