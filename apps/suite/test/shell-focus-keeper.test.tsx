@@ -643,7 +643,7 @@ it("goes on from the next row when an item opened from a list is deleted on a ph
   get("delete").focus();
   go("/places?view=list");
   draw(list(["fern", "harbour"]));
-  await settle();
+  await settle(600);
   expect(focused()).toBe("row-harbour");
 });
 
@@ -665,4 +665,78 @@ it("does better than the page as a whole, which a closing pane falls back on", a
   get("main-content").focus();
   await settle();
   expect(focused()).toBe("main-content");
+});
+
+it.each([
+  ["renamed", ["fern", "grove", "harbour"], "row-grove"],
+  ["renamed and the next one has gone", ["fern", "grove"], "row-fern"],
+])("on a phone, goes to the item or beside it when it was %s", async (_, names, expected) => {
+  const list = (names: string[]) =>
+    `<ul>${names.map((name) => `<li id="row-${name}"><button id="${name}">${name}</button></li>`).join("")}</ul>`;
+  go("/places?view=list");
+  draw(list(["fern", "garden", "harbour"]));
+  get("garden").focus();
+  go("/places?view=list&place=garden");
+  draw(`<h1 id="title" tabindex="-1">garden</h1><button id="edit">Edit</button>`);
+  get("edit").focus();
+  go("/places?view=list");
+  draw(list(names));
+  await settle(600);
+  expect(focused()).toBe(expected);
+});
+it("waits for the item's own row when the rows come one after another", async () => {
+  const main = get("main-content").innerHTML;
+  get("open-b").focus();
+  go("/drive/f/b");
+  draw(`<h1 id="title">Harbour Map</h1><a id="back" href="/drive">Back</a>`);
+  await settle();
+  get("back").focus();
+  go("/drive");
+  draw(main);
+  const row = get("row-b");
+  row.remove();
+  await settle(200);
+  get("row-a").after(row);
+  await settle(200);
+  expect(focused()).toBe("open-b");
+});
+it("stays on the page as a whole when there is nothing better yet", async () => {
+  // Opening someone else's chat room shows only its outline at first.
+  draw(`<button id="open">Open</button>`);
+  get("open").focus();
+  draw("<p>Loading</p>");
+  get("main-content").focus();
+  await settle(600);
+  expect(focused()).toBe("main-content");
+});
+it("returns to the opener when its list was drawn again under the dialog", async () => {
+  get("open-b").focus();
+  document.body.insertAdjacentHTML(
+    "beforeend",
+    `<div role="dialog" id="dialog"><input id="name"></div>`,
+  );
+  get("name").focus();
+  get("list").replaceWith(get("list").cloneNode(true));
+  await settle();
+  get("dialog").remove();
+  await settle();
+  expect(focused()).toBe("open-b");
+});
+it("finds the place in a drawer when a menu and its dialog close together over it", async () => {
+  document.body.insertAdjacentHTML(
+    "beforeend",
+    `<div role="dialog" id="drawer" tabindex="-1"><ul><li id="x"><button id="more-x" aria-haspopup="menu">X</button></li><li><button id="more-y" aria-haspopup="menu">Y</button></li></ul></div>
+     <div role="menu" id="menu"><button id="item">Delete</button></div>`,
+  );
+  get("more-x").focus();
+  get("item").focus();
+  document.body.insertAdjacentHTML(
+    "beforeend",
+    `<div role="dialog" id="dialog"><button id="yes">Delete</button></div>`,
+  );
+  get("yes").focus();
+  for (const id of ["x", "menu", "dialog"]) get(id).remove();
+  get("drawer").focus();
+  await settle();
+  expect(focused()).toBe("more-y");
 });

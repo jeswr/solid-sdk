@@ -30,6 +30,8 @@ const SETTLE_MS = 50;
 const POLL_MS = 100;
 /** How long a page may take to draw its heading, or the list that is being returned to. */
 const PATIENCE_MS = 2_000;
+/** How long the row of an item gets to come back before the ones beside it will do. */
+const LISTED_MS = 400;
 /** A field that is still there this long after it lost focus was left on purpose. */
 const LET_GO_MS = 150;
 
@@ -53,6 +55,8 @@ interface Place {
   /** Nothing like it was left when it went, so one that comes later is the same control. */
   only?: boolean;
 }
+/** The words of the rows after and before one. */
+type Near = [next: string | undefined, previous: string | undefined];
 
 const address = () => location.pathname + location.search;
 const isAt = ({ url, later }: Place, at: string) => url === at || later === at;
@@ -76,12 +80,10 @@ function signatureOf(el: Element): string {
   ].join("|");
 }
 
-/** The words of the rows after and before the one `el` is in. */
-function neighbours(el: Element): string[] {
+function neighbours(el: Element): Near {
   const row = el.closest(ROW);
-  return [row?.nextElementSibling, row?.previousElementSibling].flatMap((at) =>
-    at?.matches(ROW) && nameOf(at) ? [nameOf(at)] : [],
-  );
+  const words = (at?: Element | null) => (at?.matches(ROW) && nameOf(at)) || undefined;
+  return [words(row?.nextElementSibling), words(row?.previousElementSibling)];
 }
 
 function usable(el: HTMLElement): boolean {
@@ -108,7 +110,7 @@ export function keepFocus(): () => void {
   let places: Place[] = [];
   /** The pages that led here, for telling a return from a first visit. */
   let trail = [address()];
-  const left = new Map<string, { signature: string; near: string[] }>();
+  const left = new Map<string, { signature: string; near: Near }>();
   let returning = false;
   /** The address that Back or Forward has just led to. */
   let popped: string | undefined;
@@ -119,8 +121,11 @@ export function keepFocus(): () => void {
   /** The last press was a key or on a link, so whoever is here wants to be on the new page. */
   let following = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  /** The keeper itself found nothing better than the page as a whole. */
+  /** The page as a whole, given focus only because the opener of a pane has gone. */
+  let fellBack: Element | undefined;
+  /** The keeper itself found nothing better than that. */
   let resorting = false;
+  const lost = () => nothingFocused() || (!!fellBack && document.activeElement === fellBack);
 
   // The page stays put under a mouse or a finger: whoever scrolled on would be thrown back.
   const focus = (el: HTMLElement, scroll = input === "key"): boolean => {
@@ -145,8 +150,7 @@ export function keepFocus(): () => void {
     trail = returning ? trail.slice(0, before + 1) : [...trail, url].slice(-REMEMBERED);
   };
 
-  const twin = (signature: string | undefined) => {
-    if (signature === undefined) return undefined;
+  const twins = (signature: string) => {
     const main = document.querySelector("main");
     // Another item's "Remove" looks the same without a row whose words tell them apart, and one
     // called "Remove image 2" becomes "Remove image 1" when the first has gone.
@@ -154,9 +158,29 @@ export function keepFocus(): () => void {
       el.matches(ACTS) &&
       REMOVES.test(nameOf(el)) &&
       !short(el.closest(ROW)?.textContent?.replace(el.textContent ?? "", ""));
-    return [...(main?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])].find(
+    return [...(main?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])].filter(
       (el) => signatureOf(el) === signature && usable(el) && !mistakable(el),
     );
+  };
+  const twin = (signature: string | undefined) =>
+    signature === undefined ? undefined : twins(signature)[0];
+
+  /**
+   * The row between the two that were beside an item, when its words changed while it was open;
+   * the next or the previous one, when it was deleted.
+   */
+  const between = ([next, previous]: Near): Element | undefined => {
+    const rows = [...document.querySelectorAll("main :is(li, tr, article, [role])")].filter((el) =>
+      el.matches(ROW),
+    );
+    const after = next && rows.find((el) => nameOf(el) === next);
+    const before = previous ? rows.find((el) => nameOf(el) === previous) : undefined;
+    const changed = after ? after.previousElementSibling : before?.nextElementSibling;
+    if (changed && changed !== before && changed.matches(ROW)) {
+      const alone = before ? changed.previousElementSibling === before : !previous;
+      if (alone && !(before && !after && next)) return changed;
+    }
+    return after || before || undefined;
   };
 
   /** Whether a second Enter, meant for the control that was lost, would do something here. */
@@ -241,9 +265,13 @@ export function keepFocus(): () => void {
   const isOwnOverlay = (el: Element | null) => {
     const overlay = places.at(-1)?.overlay;
     if (!el || !overlay) return false;
-    return el === overlay || el === places.findLast((place) => place.overlay !== overlay)?.overlay;
+    // Such as a menu and its dialog, closed together over a drawer.
+    const under = places.findLast(
+      (place) => place.overlay !== overlay && place.overlay?.isConnected !== false,
+    );
+    return el === overlay || el === under?.overlay;
   };
-  const adrift = () => nothingFocused() || isOwnOverlay(document.activeElement);
+  const adrift = () => lost() || isOwnOverlay(document.activeElement);
 
   const toHeading = (): boolean => {
     // Not one that is being written in an editor.
@@ -258,10 +286,10 @@ export function keepFocus(): () => void {
   const arrive = (until = Date.now() + PATIENCE_MS) => {
     clearTimeout(timer);
     timer = undefined;
-    if (!nothingFocused()) return;
+    if (!lost()) return;
     if (returning) {
       const here = address();
-      const { signature: known, near = [] } = left.get(here) ?? {};
+      const { signature: known, near } = left.get(here) ?? {};
       // The list may have been there all along, beside the item.
       const row = places.findLast((place) => isAt(place, here) && place.signature === known);
       if (row && focus(row.el)) return;
@@ -269,13 +297,11 @@ export function keepFocus(): () => void {
       if (back && focus(back)) return;
       // The row has gone since: the item was deleted.
       if (row && beside(row)) return;
-      // On a phone the whole list was away while the item was open.
-      const rows = [...document.querySelectorAll<HTMLElement>("main :is(li, tr, article, [role])")];
-      for (const name of near) {
-        const neighbour = rows.find((el) => el.matches(ROW) && nameOf(el) === name);
-        const link = neighbour?.querySelector<HTMLElement>("a[href]");
-        if ((link && focus(link)) || focusRow(neighbour ?? null)) return;
-      }
+      // On a phone the whole list was away while the item was open. Its rows may still be coming.
+      const neighbour =
+        near && Date.now() > until - PATIENCE_MS + LISTED_MS ? between(near) : undefined;
+      const link = neighbour?.querySelector<HTMLElement>("a[href]");
+      if ((link && focus(link)) || focusRow(neighbour ?? null)) return;
     }
     const waiting = Date.now() < until;
     // The list that is being returned to may still be loading; its heading is there already.
@@ -286,6 +312,7 @@ export function keepFocus(): () => void {
       resorting = true;
       document.querySelector<HTMLElement>("main")?.focus({ preventScroll: true });
       resorting = false;
+      fellBack = undefined;
     }
   };
 
@@ -314,7 +341,8 @@ export function keepFocus(): () => void {
       const again = earlier.only ? twin(earlier.signature) : undefined;
       if ((again && focus(again)) || beside(earlier)) return;
     }
-    if (nothingFocused()) toHeading();
+    if (lost()) toHeading();
+    fellBack = undefined;
   };
 
   const observer = new MutationObserver((records) => {
@@ -334,7 +362,11 @@ export function keepFocus(): () => void {
         // Later records may take away what this one was in.
         if (target.isConnected) break;
       }
-      place.only = !!place.hole && !place.overlay && !twin(place.signature);
+      const alike = place.hole && !place.overlay ? twins(place.signature) : undefined;
+      // One that came at the same moment is the list drawn again.
+      const redrawn = (el: Element) =>
+        records.some(({ addedNodes }) => [...addedNodes].some((node) => node.contains(el)));
+      place.only = !!alike && (!alike[0] || (alike.length === 1 && redrawn(alike[0])));
     }
     // The control itself, or the form it is in, was only busy.
     const freed = records.find(
@@ -373,11 +405,12 @@ export function keepFocus(): () => void {
     if (last && !last.el.isConnected && isOwnOverlay(target)) return;
     // The page as a whole is what the frame falls back on when a pane's opener has gone.
     if (last && !last.el.isConnected && !letGo && !resorting && target.matches("main")) {
-      target.blur();
+      fellBack = target;
       timer ??= setTimeout(recover, SETTLE_MS);
       return;
     }
     stay();
+    fellBack = undefined;
     clearTimeout(leaving);
     letGo = false;
     noteAddress();
@@ -415,6 +448,7 @@ export function keepFocus(): () => void {
     if (opener?.el.isConnected) opener.later = address();
   };
   const onPointerDown = (event: PointerEvent) => {
+    fellBack = undefined;
     stillHere();
     input = event.pointerType === "touch" ? "touch" : "mouse";
     following = false;
@@ -428,6 +462,7 @@ export function keepFocus(): () => void {
     popped = address();
   };
   const onKeyDown = ({ key }: KeyboardEvent) => {
+    fellBack = undefined;
     stillHere();
     // Page Down scrolls on, as a wheel does.
     input = key.startsWith("Page") ? "mouse" : "key";
