@@ -170,3 +170,30 @@ it("shows a reader what the writers save, and leaves the demo alone", async () =
   await act(async () => vi.advanceTimersByTimeAsync(0));
   expect(mocks.watch).not.toHaveBeenCalled();
 });
+
+it("rechecks the document after a quiet interval even with a notification subscription", async () => {
+  const log = "https://pod.example/docs/plan/updates/";
+  mocks.shape = { collaboration: { shouldPoll: false, store: { container: log } } };
+  renderHook(() => useDocument(session, "https://pod.example/docs/plan.ttl"));
+  await act(async () => vi.advanceTimersByTimeAsync(0));
+  expect(mocks.watch).not.toHaveBeenCalled();
+  await act(async () => vi.advanceTimersByTimeAsync(30_000));
+  expect(mocks.reconnect).toHaveBeenCalledOnce();
+  visibility = "hidden";
+  await act(async () => vi.advanceTimersByTimeAsync(30_000));
+  expect(mocks.reconnect).toHaveBeenCalledOnce();
+  visibility = "visible";
+  await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+  expect(mocks.reconnect).toHaveBeenCalledTimes(2);
+});
+
+it("stops periodic reads as soon as this account signs out", async () => {
+  let signedIn = true;
+  const account = { ...session, active: () => signedIn };
+  renderHook(() => useDocument(account, "https://pod.example/docs/plan.ttl"));
+  await act(async () => vi.advanceTimersByTimeAsync(30_000));
+  expect(mocks.reconnect).toHaveBeenCalledOnce();
+  signedIn = false;
+  await act(async () => vi.advanceTimersByTimeAsync(60_000));
+  expect(mocks.reconnect).toHaveBeenCalledOnce();
+});

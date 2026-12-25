@@ -184,13 +184,14 @@ export function useDocument(session: PodSession, resource: string | undefined) {
     addEventListener("offline", offline);
     addEventListener("online", online);
     document.addEventListener("visibilitychange", visibility);
-    // Poll-based merge (DOC-06 §6.1): one run at a time, only while visible and online.
+    // Even a healthy subscription can miss a change to access or an entire new log.
+    // Recheck the document itself one run at a time, only while visible and online.
     const stopPolling = startPollMerge(() => current.current?.reconnect(), {
       visible: () => document.visibilityState === "visible",
       online: () =>
         !!current.current?.online &&
         navigator.onLine !== false &&
-        (current.current.collaboration?.shouldPoll ?? true),
+        current.current.session.active?.() !== false,
       tick: () => current.current?.notify(),
       onVisible: (listener) => {
         const changed = () => {
