@@ -53,7 +53,8 @@ as an `xsd:date` and given in the data as midnight UTC of that day, so a reply t
 - `repeatRule` writes a rule and `repeatOf` reads one. It understands `FREQ=DAILY`, `WEEKLY` or `MONTHLY` with
   `INTERVAL` (up to 99), `COUNT` (up to 730) or `UNTIL` (UTC, inclusive), and for a month `BYDAY` with one numbered weekday that
   the first date is on, such as `2TU` or `-1FR`. An event with any other rule, or a time zone that the device doesn't know, is shown as its first date only.
-- `eventDates(event, { from, most, skipped })` lists dates. `nextDate` gives the one that is on or comes next.
+- `eventDates(event, { from, most, skipped, only })` lists dates. Pass a set of day keys in `only` to find specific dates.
+  `nextDate` gives the one that is on or comes next.
   `lastDate` finds the last date, leaving out those called off unless given `{ skipped: true }`.
   `currentDate` gives the event as it is on its next date, or on its last. `onDate` gives the event as it is on a given date. Each date keeps the
   clock time, the length and the reply deadline of the first. A time that the clocks skip moves on by as much as they do; one that comes twice is the first.

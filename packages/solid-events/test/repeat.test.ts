@@ -59,6 +59,19 @@ it("finds the last actual date without expanding every occurrence", () => {
   expect(lastDate(single())).toEqual(eventDates(single())[0]);
 });
 
+it("finds just the named days in a single pass, including called-off dates when requested", () => {
+  const only = new Set(["2027-01-14", "2027-01-16", "2027-07-01"]);
+  const weekly = event({ skippedDates: [dayDate("2027-07-01")] });
+  expect(days(weekly, { only })).toEqual(["2027-01-14"]);
+  expect(starts(weekly, { only, skipped: true })).toEqual([
+    "2027-01-14T19:00Z",
+    "2027-07-01T18:00Z",
+  ]);
+  expect(days(single(), { only })).toEqual([]);
+  only.add("2027-01-07");
+  expect(days(single(), { only })).toEqual(["2027-01-07"]);
+});
+
 describe("rules", () => {
   it.each<[string, Repeat, string, string[]]>([
     [

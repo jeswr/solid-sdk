@@ -223,29 +223,40 @@ function dateAt(
   };
 }
 
-/** Its dates from `from` on, one that is still going included, up to `most` of them. An event that
- * doesn't repeat has one. */
+/** Its dates from `from` on, one that is still going included, up to `most` of them. `only`
+ * restricts the result to the given days without converting every other date to an instant. */
 export function eventDates(
   event: Timing,
-  { from, most = 100, skipped = false }: { from?: Date; most?: number; skipped?: boolean } = {},
+  {
+    from,
+    only,
+    most = only?.size ?? 100,
+    skipped = false,
+  }: {
+    from?: Date;
+    only?: ReadonlySet<string>;
+    most?: number;
+    skipped?: boolean;
+  } = {},
 ): EventDate[] {
   const repeat = repeatOf(event);
   const { startDate, endDate, rsvpDeadline } = event;
   if (!repeat) {
-    const only = {
+    const once = {
       day: dayKey(startDate),
       start: startDate,
       ...(endDate && { end: endDate }),
       ...(rsvpDeadline && { deadline: rsvpDeadline }),
       skipped: false,
     };
-    return from && (endDate ?? startDate) < from ? [] : [only];
+    return (only && !only.has(once.day)) || (from && (endDate ?? startDate) < from) ? [] : [once];
   }
   const length = endDate ? +endDate - +startDate : 0;
   const left = new Set(event.skippedDates?.map(dayKey));
   const dates: EventDate[] = [];
   if (most < 1) return dates;
   for (const each of daysOf(event, repeat)) {
+    if (only && !only.has(each.day)) continue;
     // The clock can be a day away from UTC; only dates near enough are worked out.
     if (from && each.wall + length + 2 * DAY < +from) continue;
     if (left.has(each.day) && !skipped) continue;
