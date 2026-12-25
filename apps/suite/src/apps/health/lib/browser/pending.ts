@@ -2,10 +2,9 @@
 import { z } from "zod";
 import { deviceWritesEnded } from "@/lib/session/device-storage";
 import type { PodSession } from "@/lib/session/pod-session";
-import { type DoseRecord, doseIri, medicationOf } from "../data/doses";
+import { type DoseRecord, doseIri } from "../data/doses";
 import { MOST_IN_A_MONTH } from "../data/import";
-import { changeShard, type HealthStore, MANUAL } from "../data/metrics";
-import { loadRecords } from "../data/records";
+import { changeShard, type HealthStore, MANUAL, readShard } from "../data/metrics";
 import {
   addMeasurement,
   doses,
@@ -171,20 +170,25 @@ export async function writeManual(
  * made elsewhere always wins. Deleted or changed medicines require the person to review. */
 export async function sendEntry(store: HealthStore, owner: string, entry: PendingEntry) {
   if (entry.type === "reading") return writeManual(store, owner, manualReadings(store, entry));
-  const record = (await loadRecords(store, "medications")).find(
-    ({ iri }) => iri === entry.statement,
-  );
-  if (!record || !entry.etag || record.etag !== entry.etag)
-    throw new LogConflict(
-      "The medicine changed. Check the medicine and its doses before discarding the copy here.",
-    );
-  const medication = await medicationOf(store, record);
   const dose = pendingDose(store, entry);
   const url = dose.iri.split("#")[0] as string;
   await changeShard(
     store,
     url,
     async (document) => {
+      // Use the address from the pod and read the version, patient and product together.
+      // A retry after a concurrent change to the dose month must recheck the medicine too.
+      const path = (await store.listing("medications/")).find(
+        (item) => item === entry.statement.split("#")[0],
+      );
+      const source = path ? await readShard(store, path) : null;
+      const statement =
+        source &&
+        [...source.document.medicationStatements].find((item) => item.value === entry.statement);
+      if (!statement || statement.patient !== owner || !entry.etag || entry.etag !== source?.etag)
+        throw new LogConflict(
+          "The medicine changed. Check the medicine and its doses before discarding the copy here.",
+        );
       const stored = doses(document);
       const known = stored.find(({ iri }) => iri === dose.iri);
       if (
@@ -207,7 +211,7 @@ export async function sendEntry(store: HealthStore, owner: string, entry: Pendin
           ))
       )
         throw changed();
-      putDose(document, { ...dose, medication, patient: owner });
+      putDose(document, { ...dose, medication: statement.medication, patient: owner });
       return true;
     },
     "doses/",

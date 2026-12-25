@@ -16,6 +16,7 @@ import {
 import { doseRange, loadDoses, logDoses } from "../src/apps/health/lib/data/doses";
 import { loadRecords, saveRecord } from "../src/apps/health/lib/data/records";
 import { createHealthDataStore } from "../src/apps/health/lib/data/store";
+import { HealthIoError } from "../src/apps/health/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import {
   allowDeviceWrites,
@@ -127,7 +128,15 @@ it("does not split a paired reading when there is one space in the month", async
 });
 async function medicine() {
   const { fetch } = createDemoPod({ root });
-  const store = createHealthDataStore(fetch, root, owner);
+  const reads: string[] = [];
+  const store = createHealthDataStore(
+    async (input, init) => {
+      if (!init?.method || init.method === "GET") reads.push(String(input));
+      return fetch(input, init);
+    },
+    root,
+    owner,
+  );
   const draft = {
     name: "Example",
     dose: "",
@@ -158,7 +167,8 @@ async function medicine() {
     at,
     outcome: "taken",
   };
-  return { store, record, entry, logged: () => loadDoses(store, doseRange(new Date(at))) };
+  reads.length = 0;
+  return { store, record, entry, reads, logged: () => loadDoses(store, doseRange(new Date(at))) };
 }
 it("rechecks both the medicine and the scheduled dose before sending, including across months", async () => {
   const { store, entry, logged, record } = await medicine();
@@ -185,6 +195,40 @@ it("rechecks both the medicine and the scheduled dose before sending, including 
   await expect(
     sendEntry(store, owner, { ...entry, statement: "https://elsewhere.test/record" }),
   ).rejects.toThrow("medicine changed");
+});
+it("rechecks the medicine on each retry of the doses month and preserves the local decision", async () => {
+  const { store, record, entry, logged } = await medicine();
+  keepEntry(account, entry);
+  vi.spyOn(store, "write").mockImplementationOnce(async () => {
+    await saveRecord(
+      store,
+      owner,
+      "medications",
+      "example",
+      { ...record, name: "Replacement medicine" },
+      { etag: record.etag as string },
+      new Date(at),
+    );
+    throw new HealthIoError(412, "write");
+  });
+  await expect(sendEntry(store, owner, entry)).rejects.toThrow("medicine changed");
+  expect(await logged()).toEqual([]);
+  expect(waiting(account).entries).toEqual([entry]);
+});
+it("does not apply a pending dose to another patient or an unversioned medicine", async () => {
+  const { store, entry, logged } = await medicine();
+  await expect(sendEntry(store, "https://another.example/#me", entry)).rejects.toThrow(
+    "medicine changed",
+  );
+  await expect(sendEntry(store, owner, { ...entry, etag: null })).rejects.toThrow(
+    "medicine changed",
+  );
+  expect(await logged()).toEqual([]);
+});
+it("uses the listed medicine's product and version from a single read", async () => {
+  const { store, entry, reads } = await medicine();
+  await sendEntry(store, owner, entry);
+  expect(reads.filter((path) => path.endsWith("/medications/example.ttl"))).toHaveLength(1);
 });
 it("sends separate as-needed doses once each", async () => {
   const { store, entry, logged } = await medicine();
